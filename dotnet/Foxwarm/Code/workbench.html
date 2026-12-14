@@ -17,6 +17,21 @@
 </head>
 <body aria-label=""></body>
 <script>
+  // In a WebUI page, this document is inert while its frame is (a hidden workbench tab): Code
+  // focuses itself when it finishes loading, and `inert` on the frame's host doesn't reach in.
+  (() => {
+    let frame = null;
+    try { frame = window.frameElement; } catch {}
+    if (!frame) return;
+    const sync = () => { document.documentElement.inert = !!frame.closest('[inert]'); };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(frame.ownerDocument.documentElement, { attributes: true, attributeFilter: ['inert'], subtree: true });
+    // The parent document outlives this one; its observer would keep the whole workbench alive.
+    window.addEventListener('pagehide', event => { if (!event.persisted) observer.disconnect(); });
+  })();
+</script>
+<script>
   Object.defineProperty(globalThis, '__foxwarmSha256Digest', {
     configurable: false,
     writable: false,

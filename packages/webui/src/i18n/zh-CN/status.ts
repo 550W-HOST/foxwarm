@@ -11,6 +11,7 @@ const zh: Translation<typeof en> = {
   'status.detailsFor': '运行详情：{label}',
   'status.details': '运行详情',
   'status.continue': '继续',
+  'status.retryNow': '立即重试',
   'status.cancelCompaction': '取消压缩',
   'status.queued': '排队 {count} 条',
   'status.runQueued': '立即处理排队消息',

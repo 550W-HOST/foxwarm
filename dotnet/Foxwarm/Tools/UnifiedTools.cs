@@ -61,7 +61,7 @@ internal static partial class UnifiedTools
                 : 5;
         var currentNode = CurrentNode(owner);
         var external =
-            owner?.Entry.WithState(state => ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope))
+            owner?.Entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
             == true;
         var collected = new List<SearchTool>();
         var warnings = new List<string>();
@@ -90,7 +90,7 @@ internal static partial class UnifiedTools
             )
                 continue;
             var definition = external
-                ? ClaudeRuntimeToolSupport.Project(entry.Definition)
+                ? ExternalRuntimeToolSupport.Project(entry.Definition)
                 : entry.Definition;
             var name = SessionWait.Text(definition["name"])!;
             var description = SessionWait.Text(definition["description"]) ?? "";
@@ -151,7 +151,7 @@ internal static partial class UnifiedTools
                     var declared =
                         nodeId == currentNode && declaredNode.TryGetValue(name, out var native)
                             ? external
-                                ? ClaudeRuntimeToolSupport.Project(native)
+                                ? ExternalRuntimeToolSupport.Project(native)
                                 : native
                             : null;
                     var shown = declared ?? definition;

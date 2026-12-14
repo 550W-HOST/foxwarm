@@ -198,7 +198,7 @@ public sealed partial class SessionSaveLane
                         ["system"] = SessionBoundary.ChildReminder(
                             parentSessionId,
                             externalRuntime: entry.WithState(state =>
-                                ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                                ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                             )
                         ),
                     },

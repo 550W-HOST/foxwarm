@@ -326,13 +326,15 @@ internal sealed partial class SessionCatalog : IDisposable
         Changed?.Invoke();
     }
 
-    private void UpsertLocked(JsonObject[] records)
+    private void UpsertLocked(JsonObject[] records) => WriteTransactionLocked(() => WriteRowsLocked(records));
+
+    private void WriteTransactionLocked(Action write)
     {
         EnsureInitialized();
         Execute(db!, "BEGIN IMMEDIATE");
         try
         {
-            WriteRowsLocked(records);
+            write();
             Execute(db!, "COMMIT");
             revision++;
         }
@@ -374,16 +376,64 @@ internal sealed partial class SessionCatalog : IDisposable
         var id = Text(authority["id"])!;
         BeforeAuthorityProjection?.Invoke(id);
         lock (gate)
-        {
-            if (Get(id) is { } main)
-                OverlayMain(authority, main);
-            else if (!allowInsert)
-                throw new InvalidOperationException(
-                    "Session catalog membership is no longer current."
-                );
-            UpsertLocked([Project(authority)]);
-        }
+            UpsertLocked([PrepareAuthorityLocked(authority, allowInsert)]);
         Changed?.Invoke();
+    }
+
+    private JsonObject PrepareAuthorityLocked(JsonObject authority, bool allowInsert)
+    {
+        if (Get(Text(authority["id"])!) is { } main)
+            OverlayMain(authority, main);
+        else if (!allowInsert)
+            throw new InvalidOperationException("Session catalog membership is no longer current.");
+        return Project(authority);
+    }
+
+    internal void PublishFinalAuthorities(JsonObject[] authorities)
+    {
+        if (authorities.Length == 0)
+            return;
+        try
+        {
+            foreach (var row in authorities)
+                BeforeAuthorityProjection?.Invoke(Text(row["id"])!);
+            lock (gate)
+                WriteTransactionLocked(() =>
+                {
+                    foreach (var row in authorities)
+                        WriteRowsLocked([PrepareAuthorityLocked(row, false)]);
+                });
+        }
+        catch (Exception batchError)
+        {
+            // JSON is already committed. A bad projection must not strand the healthy
+            // peers that shared its rolled-back transaction, including restart candidates.
+            var errors = new List<Exception> { batchError };
+            foreach (var row in authorities)
+                try
+                {
+                    PublishAuthority(row);
+                }
+                catch (Exception rowError)
+                {
+                    errors.Add(rowError);
+                }
+            throw new AggregateException("Final Session catalog transaction failed.", errors);
+        }
+
+        // Each ordinary publication invalidates observers once, after the transaction.
+        List<Exception>? notificationErrors = null;
+        foreach (var row in authorities)
+            try
+            {
+                Changed?.Invoke();
+            }
+            catch (Exception error)
+            {
+                (notificationErrors ??= []).Add(error);
+            }
+        if (notificationErrors is not null)
+            throw new AggregateException(notificationErrors);
     }
 
     internal void Rename(string id, string? name)

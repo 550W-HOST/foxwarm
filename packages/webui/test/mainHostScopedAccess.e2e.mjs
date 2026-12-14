@@ -267,6 +267,8 @@ try {
   assert.deepEqual(await readFile(join(downloads, 'Image 1')), png); assert(signedInApp && scopedNative)
   await cdp.send('Fetch.disable')
   assert(!scopedRequests.some(path => /\/(?:models|commands|nodes|setup|code)(?:\/|$)/.test(path)), JSON.stringify(scopedRequests))
+  // Proposals are the administrator's: no count, review status or review request from a scoped page.
+  assert(!scopedRequests.some(path => /\/api\/proposals(?:\/|$)|\/review(?:\/|$)/.test(path)), JSON.stringify(scopedRequests))
   assert.deepEqual(browserErrors, []); assert.deepEqual(errors, [])
   await context.close()
   const administrator = await host.openApp()

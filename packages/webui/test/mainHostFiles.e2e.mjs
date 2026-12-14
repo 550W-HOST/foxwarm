@@ -165,6 +165,32 @@ PY`, timeout: 5 })
   const budgetRef = ref(await invoke('write', { filePath: 'existing.txt', content: 'B'.repeat(2 * 1024 * 1024) }, budgetOwner))
   for (let i = 0; i < 4; i++) ref(await invoke('write', { filePath: 'existing.txt', content: 'C'.repeat(2 * 1024 * 1024) }, await create()))
   assert((await invoke('write', { filePath: 'budget-evicted.txt', contentRef: budgetRef, overwrite: true }, budgetOwner)).error)
+  // Every edit form: success receipts differ, failures carry `error`; the timeline status follows `error` only.
+  const editOwner = await create()
+  await writeFile(join(workRoot, 'edit-target.txt'), 'alpha\nbeta\ngamma\n')
+  const editCalls = [
+    [true, { filePath: 'edit-target.txt', oldText: 'alpha', newText: 'ALPHA' }],
+    [true, { filePath: 'edit-target.txt', edits: [{ oldText: 'beta', newText: 'BETA' }, { oldText: 'gamma', newText: 'GAMMA' }] }],
+    [true, { apply_patch: '*** Begin Patch\n*** Update File: edit-target.txt\n@@\n-ALPHA\n+patched\n*** Add File: edit-added.txt\n+added\n*** End Patch' }],
+    [false, { filePath: 'edit-target.txt', oldText: 'absent-text', newText: 'x' }],
+    [false, { filePath: 'edit-target.txt', edits: [{ oldText: 'BETA', newText: 'b' }, { oldText: 'absent-text', newText: 'x' }] }],
+    [false, { apply_patch: '*** Begin Patch\n*** Update File: edit-missing.txt\n@@\n-a\n+b\n*** End Patch' }],
+  ]
+  const editResults = []
+  for (const [ok, args] of editCalls) editResults.push(await invoke('edit', args, editOwner))
+  editCalls.forEach(([ok], index) => assert.equal(editResults[index].error === undefined, ok, JSON.stringify(editResults[index])))
+  assert.equal(editResults[0].output, editResults[1].output)
+  assert(editResults[2].output.startsWith('Patch applied successfully.') && editResults[2].output !== editResults[0].output, editResults[2].output)
+  assert.equal(await readFile(join(workRoot, 'edit-target.txt'), 'utf8'), 'patched\nBETA\nGAMMA\n')
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), editOwner)
+  await page.waitForFunction(last => document.body.textContent.includes(last), {}, 'FILE-DONE-' + taskCounter)
+  await page.evaluate(() => document.querySelectorAll('[aria-label="Expand activity"]').forEach(button => button.click()))
+  await sleep(500)
+  // Conversation view shows successful cards neutral; only the three failures use the error tone.
+  const editTones = await page.evaluate(() => [...document.querySelectorAll('[data-tool-header-tone]')]
+    .filter(header => header.querySelector('[data-tool-call-tag]')?.textContent.trim() === 'edit')
+    .map(header => [header.dataset.toolHeaderTone, header.querySelector('[data-tool-call-tag]').dataset.toolTagTone]))
+  assert.deepEqual(editTones, editCalls.map(([ok]) => ok ? ['neutral', 'neutral'] : ['error', 'error']))
   const restartRef = ref(await invoke('write', { filePath: 'existing.txt', content: 'RESTART' }))
   await page.evaluate(id => { window.history.replaceState(null, '', '/?session=' + encodeURIComponent(id)); location.reload() }, flow)
   await page.waitForFunction(() => typeof window.foxwarmTest?.switchToSession === 'function')

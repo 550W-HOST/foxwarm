@@ -23,7 +23,8 @@ public sealed partial class MainToolScriptTests
         internal static async Task<Fixture> Create(
             string? skillsRoot = null,
             ResponsesClientOptions? suppliedOptions = null,
-            bool linkedDataRoot = false
+            bool linkedDataRoot = false,
+            HostModels? models = null
         )
         {
             var f = new Fixture();
@@ -48,7 +49,13 @@ public sealed partial class MainToolScriptTests
                         "",
                         713
                     );
-                f.Manager = new(f.Data, f.Work, options, HostModels.ForTest(options), skillsRoot);
+                f.Manager = new(
+                    f.Data,
+                    f.Work,
+                    options,
+                    models ?? HostModels.ForTest(options),
+                    skillsRoot
+                );
                 await f.Manager.LoadMainHostAsync();
                 f.Owner = await f.Manager.CreateNamedAsync("main", "script", null, null);
                 f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { File, Image, X } from 'lucide-react'
+import { File, Image, Music, X } from 'lucide-react'
 import type { ComposerAttachmentSegment } from '../composerDraft'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
 import { formatCount } from '../i18n/format'
+import { isAudioMimeType } from '../audioInputSupport'
 
 interface AttachmentTileProps {
   attachment: ComposerAttachmentSegment
@@ -27,13 +28,16 @@ function AttachmentTile({ attachment, file, number, disabled, onOpen, onRemove }
     return () => URL.revokeObjectURL(url)
   }, [file, image])
   const src = preview?.file === file ? preview?.url : undefined
-  const Icon = image ? Image : File
-  return <div role="listitem" data-attachment-preview-ref={attachment.ref} className="composer-attachment-tile">
+  const audio = isAudioMimeType(attachment.mimeType)
+  const Icon = image ? Image : audio ? Music : File
+  return <div role="listitem" data-attachment-preview-ref={attachment.ref} data-attachment-audio={audio || undefined} className="composer-attachment-tile">
     <button type="button" disabled={disabled} onClick={onOpen}
       aria-label={file ? t('composer.attachment.preview', { number, name: attachment.name }) : t('composer.attachment.previewReattach', { number, name: attachment.name })}
       title={`${attachment.name} · ${attachment.mimeType} · ${formatCount(attachment.size)} B`}
       className="composer-attachment-preview">
-      {src && !failed ? <img src={src} alt="" onError={() => setFailed(true)} /> : <Icon size={26} aria-hidden="true" className="text-fw-text-muted" />}
+      {src && !failed ? <img src={src} alt="" onError={() => setFailed(true)} />
+        : audio ? <span className="composer-attachment-audio"><Icon size={22} aria-hidden="true" /><span className="composer-attachment-kind">{t('composer.attachment.audio')}</span></span>
+        : <Icon size={26} aria-hidden="true" className="text-fw-text-muted" />}
       <span aria-hidden="true" data-attachment-number className="composer-attachment-number">{number}</span>
       <span className="composer-attachment-filename">{attachment.name}</span>
       {!file && <span className="composer-attachment-missing">{t('composer.attachment.reattach')}</span>}

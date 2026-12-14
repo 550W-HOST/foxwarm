@@ -82,6 +82,31 @@ internal sealed class ModelRouting(Func<long>? clock = null)
         }
     }
 
+    /// <summary>Failover targets cooling now: route, target and the time the cooldown ends.</summary>
+    internal System.Text.Json.Nodes.JsonArray Cooldowns()
+    {
+        var now = Now;
+        var result = new System.Text.Json.Nodes.JsonArray();
+        lock (gate)
+            foreach (var (route, value) in active.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            foreach (
+                var (target, health) in value.Health.OrderBy(
+                    pair => pair.Key,
+                    StringComparer.Ordinal
+                )
+            )
+                if (health.CooldownUntil > now)
+                    result.Add(
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["route"] = route,
+                            ["target"] = target,
+                            ["until"] = health.CooldownUntil,
+                        }
+                    );
+        return result;
+    }
+
     internal void Clear(string key)
     {
         lock (gate)

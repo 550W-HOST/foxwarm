@@ -80,10 +80,19 @@ export function getAgentMainSessionId(agent: string): string {
 }
 
 /**
- * Agent tag for a top-level tree row: any unpinned row other than its Agent's main Session,
- * except rows of the default `main` Agent and rows whose visible title already names the Agent.
+ * Agent tag of a tree row, as the Agent ID. A top-level row: any unpinned row other than its
+ * Agent's main Session, except rows of the default `main` Agent and rows whose visible title
+ * already names the Agent. A child row: whenever its Agent differs from its parent row's Agent.
  */
-export function getSessionListAgentTag(session: { id: string; agent?: string; pinned?: boolean }, title: string): string | null {
+export function getSessionListAgentTag(
+  session: { id: string; agent?: string; pinned?: boolean },
+  title: string,
+  parent?: { agent?: string } | null,
+): string | null {
+  if (parent) {
+    const agent = session.agent || 'main'
+    return agent === (parent.agent || 'main') ? null : agent
+  }
   const agent = session.agent
   if (!agent || agent === 'main' || session.pinned || session.id === getAgentMainSessionId(agent)) return null
   return title.startsWith(`${agent}/`) ? null : agent

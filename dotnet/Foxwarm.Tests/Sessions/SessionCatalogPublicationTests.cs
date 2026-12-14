@@ -7,6 +7,49 @@ namespace Foxwarm.Tests;
 
 public sealed class SessionCatalogPublicationTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Final_projections_notify_after_commit_and_salvage_healthy_restart_candidates(bool failMiddle)
+    {
+        using var temp = new TempDirectory();
+        using var catalog = new SessionCatalog(temp.Path);
+        var rows = new[] { "one", "two", "three" }.Select(id => SessionCatalogTests.Row(id, 0)).ToArray();
+        catalog.Upsert(rows);
+        foreach (var row in rows)
+            row["queueLength"] = 1;
+        if (failMiddle)
+        {
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = catalog.FilePath,
+                Pooling = false,
+            }.ToString());
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                CREATE TRIGGER reject_projection BEFORE UPDATE ON session_catalog
+                WHEN NEW.session_id = 'two' AND NEW.queue_length = 1
+                BEGIN SELECT RAISE(ABORT,'projection rejected'); END;
+                """;
+            command.ExecuteNonQuery();
+        }
+        var visible = new List<string[]>();
+        catalog.Changed += () => visible.Add(catalog.RestartIds());
+        if (failMiddle)
+        {
+            Assert.Throws<AggregateException>(() => catalog.PublishFinalAuthorities(rows));
+            Assert.Equal(2, visible.Count);
+            Assert.Equal(new[] { "one", "three" }, catalog.RestartIds().Order());
+        }
+        else
+        {
+            catalog.PublishFinalAuthorities(rows);
+            Assert.Equal(3, visible.Count);
+            Assert.All(visible, ids => Assert.Equal(3, ids.Length));
+        }
+    }
+
     [Fact]
     public async Task Idle_committed_settings_failure_keeps_hot_projection_and_cold_newer_JSON_without_catalog_reconstruction()
     {

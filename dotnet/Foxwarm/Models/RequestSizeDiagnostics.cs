@@ -18,7 +18,8 @@ internal static class RequestSizeDiagnostics
         string instructions,
         string baseInstructions,
         JsonArray? tools,
-        RequestHistory history
+        RequestHistory history,
+        int audioTokensPerSecond
     )
     {
         // Session callers compose the unchanged base followed by the saved memory snapshot.
@@ -41,7 +42,9 @@ internal static class RequestSizeDiagnostics
             : 0;
         var remainder = RequestHistoryRepair
             .SelectAndRepair(history)
-            .Messages.Sum(message => Foxwarm.Images.ImageTokenEstimate.Message(message).Tokens);
+            .Messages.Sum(message =>
+                Foxwarm.Images.ImageTokenEstimate.Message(message, audioTokensPerSecond).Tokens
+            );
         return $"Estimated request tokens: base instructions {baseTokens}; memory snapshot {memoryTokens}; tool declarations {toolTokens}; history/request remainder {remainder}; total {baseTokens + memoryTokens + toolTokens + remainder}.";
     }
 }

@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useState } from 'react'
 import { ArrowUp, BellOff, Ellipsis, Hourglass, Trash2 } from 'lucide-react'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { useI18n } from '../i18n/react'
 
@@ -23,7 +23,7 @@ export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery,
 }) {
   const { t } = useI18n()
   const act = useContext(QueuedMessageActionsContext)
-  const [anchor, setAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const held = isHeldDelivery(delivery) ? delivery : null
   if (queued && sentToModel) return <div data-search-exclude className="mt-1 text-xs text-fw-text-muted">{t('timeline.delivery.sentToModel')}</div>
   const manageable = queued && !!act && !!clientMessageId
@@ -52,13 +52,10 @@ export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery,
         aria-expanded={!!anchor}
         aria-label={t('timeline.delivery.manage')}
         title={t('timeline.delivery.manage')}
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect()
-          setAnchor(anchor ? null : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
-        }}
+        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
         className="inline-flex h-5 w-6 items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
       ><Ellipsis size={14} /></button>}
-      {manageable && <ContextMenu open={!!anchor} anchorRect={anchor} preferredPlacement="bottom-end" entries={entries} onClose={() => setAnchor(null)} />}
+      {manageable && <ContextMenu open={!!anchor} anchor={anchor} preferredPlacement="bottom-end" entries={entries} onClose={() => setAnchor(null)} />}
     </div>
   )
 })

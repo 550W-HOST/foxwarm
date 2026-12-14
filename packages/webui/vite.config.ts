@@ -1,15 +1,20 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { bootHtmlPlugin } from './build/bootHtml'
+import { startupPreloadPlugin } from './build/startupPreload'
 import { loginHtmlPlugin } from './build/loginHtml'
 import { ctlRegistryPlugin } from './build/ctlRegistry'
+import { yamlLanguageServerShims } from './build/yamlLanguageServerShims'
 
 export default defineConfig({
-  plugins: [ctlRegistryPlugin(), react(), loginHtmlPlugin(), bootHtmlPlugin()],
+  plugins: [ctlRegistryPlugin(), react(), loginHtmlPlugin(), bootHtmlPlugin(), startupPreloadPlugin()],
   base: './', // Use relative paths for assets
   build: {
     // Keep the pre-upgrade syntax target instead of adopting Vite's newer default.
     target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14']
+  },
+  worker: {
+    plugins: () => [yamlLanguageServerShims()]
   },
   resolve: {
     dedupe: ['react', 'react-dom']

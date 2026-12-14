@@ -221,14 +221,15 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
     }
 }
 
-// Time a ToolScript slice spent waiting for approval decisions, which does not count toward
-// the slice's wall-clock limit.
+// Time spent waiting for approval decisions. It does not count toward a ToolScript slice's
+// wall-clock limit or a tool call's recorded duration. Meters nest: a wait counts for every
+// meter entered around it (a nested call, its host call, its run, the enclosing call).
 internal sealed class ToolApprovalWaitMeter
 {
-    private static readonly AsyncLocal<ToolApprovalWaitMeter?> current = new();
-    private long ticks;
+    private sealed record Frame(ToolApprovalWaitMeter Meter, Frame? Outer);
 
-    internal static ToolApprovalWaitMeter? Current => current.Value;
+    private static readonly AsyncLocal<Frame?> current = new();
+    private long ticks;
 
     internal TimeSpan Total => TimeSpan.FromTicks(Interlocked.Read(ref ticks));
 
@@ -237,13 +238,18 @@ internal sealed class ToolApprovalWaitMeter
     internal static IDisposable Enter(ToolApprovalWaitMeter meter)
     {
         var previous = current.Value;
-        current.Value = meter;
+        current.Value = new Frame(meter, previous);
         return new Restore(() => current.Value = previous);
     }
 
     internal static long Start() => Stopwatch.GetTimestamp();
 
-    internal static void Stop(long started) => Current?.Add(Stopwatch.GetElapsedTime(started));
+    internal static void Stop(long started)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        for (var frame = current.Value; frame is not null; frame = frame.Outer)
+            frame.Meter.Add(elapsed);
+    }
 
     private sealed class Restore(Action restore) : IDisposable
     {

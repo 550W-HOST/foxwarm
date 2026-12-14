@@ -1,6 +1,6 @@
 # Unit: webui-chat-shared
 
-Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs
+Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs, packages/webui/test/toolResponseStatus.test.mjs
 Secondary files: packages/webui/src/components/SpecialBlock.tsx
 
 ## Purpose
@@ -23,6 +23,7 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 - `copyTextToClipboard` — clipboard utility with fallback
 - `getSlashCommandCompletions` — produces autocomplete suggestions for slash commands
 - `formatToolResponseSummary` — summarizes tool responses for display
+- `getToolResponseStatus` — success/error status of one tool result, shared by tool cards, counted group tags, timeline group summaries and the context scrollbar. A result is an error exactly when it carries a non-null top-level `error` (the string or the legacy `{type, message}` object of [D-tool-error-shape](./tools-registry.md#d-tool-error-shape)); receipt text such as `edit`'s single-replacement or patch summary is never compared, because every host reports `edit` failures through `error`.
 - `parseApplyPatchPreview` — parses patch text into structured preview operations
 - `buildPatchHunkSnippets` — extracts old/new text from a patch hunk
 - `computeUnifiedDiffLines` — generates unified diff output from two strings

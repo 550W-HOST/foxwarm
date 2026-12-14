@@ -1,6 +1,6 @@
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
-import { PanelLeftOpen, Plus, Search, ClipboardList, Network, Server } from 'lucide-react'
+import { PanelLeftOpen, Plus, Search, ClipboardList, Network, Server, Lightbulb } from 'lucide-react'
 import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
 import type { Session } from './SessionListCore'
 import { getSessionRuntimeStateName, isSessionRuntimeActive, getSessionRuntimeSummary } from '../sessionRuntimeState'
@@ -14,12 +14,14 @@ interface CollapsedSidebarProps {
   onSelectSearch: () => void
   onSelectArchitecture?: () => void
   /** Highlights the matching navigation icon. */
-  activeView?: 'system' | 'tasks' | 'search'
+  activeView?: 'system' | 'tasks' | 'proposals' | 'search'
   onSelectSetup: () => void
   onSelectLogs: () => void
   /** Highlights the Setup gear while Setup or Logs is the current view. */
   setupActive?: boolean
   onSelectTasks?: () => void
+  onSelectProposals?: () => void
+  openProposalCount?: number
   onToggleCollapsed: () => void
   unreadSessionIds?: ReadonlySet<string>
   /** The Nodes menu, opened beside the rail. */
@@ -46,6 +48,8 @@ export default function CollapsedSidebar({
   onSelectLogs,
   setupActive = false,
   onSelectTasks,
+  onSelectProposals,
+  openProposalCount = 0,
   onToggleCollapsed,
   unreadSessionIds = new Set(),
   nodesMenu,
@@ -74,6 +78,9 @@ export default function CollapsedSidebar({
           <div className="my-1 h-px w-6 bg-fw-border" aria-hidden="true" />
           {onSelectArchitecture && <RailButton label={t('sidebar.nav.system')} active={activeView === 'system'} onClick={onSelectArchitecture}><Network className="h-4 w-4" /></RailButton>}
           {onSelectTasks && <RailButton label={t('sidebar.nav.tasks')} active={activeView === 'tasks'} onClick={onSelectTasks}><ClipboardList className="h-4 w-4" aria-hidden="true" /></RailButton>}
+          {onSelectProposals && <RailButton label={openProposalCount > 0 ? t('sidebar.nav.proposalsOpen', { count: openProposalCount }) : t('sidebar.nav.proposals')} active={activeView === 'proposals'} onClick={onSelectProposals}>
+            <span className="relative inline-flex"><Lightbulb className="h-4 w-4" aria-hidden="true" />{openProposalCount > 0 && <span data-proposal-count-dot className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />}</span>
+          </RailButton>}
           <RailButton label={t('sidebar.nav.searchTitle')} active={activeView === 'search'} onClick={onSelectSearch}><Search className="h-4 w-4" /></RailButton>
           {nodesMenu && <NodesRailButton options={nodesMenu} />}
         </div>

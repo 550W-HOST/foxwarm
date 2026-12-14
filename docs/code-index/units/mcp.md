@@ -36,6 +36,8 @@ Secrets, including the URL parts that [summaries redact](#d-mcp-safe-summary), a
 
 Normalize internal results immediately after MCP invocation: remove plain JSON duplicates of structured data and unwrap structured-only or safe single-text results. Internal callers, including ToolScript, receive the real result fields without an added output wrapper. Preserve errors, explanatory/block metadata and multimodal information; raw external passthrough keeps wire compatibility. No dispatch layer reparses or independently unwraps MCP output.
 
+[User decision, 2026-12-12] Audio content blocks leave `content` like image blocks and travel as `inlineDataItems`; Main stores a supported clip as an audio part of the call and replaces bytes it can't use with a short "Audio content was not kept" note, so base64 never reaches the model as text ([D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input)).
+
 ### D-mcp-safe-summary
 
 Model/admin summaries expose configuration shape, names, and counts, never token/header/env values or command argument content.

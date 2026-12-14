@@ -27,6 +27,8 @@ Administrator list subscribers also receive `timers-changed` after each committe
 
 The administrator-only file-backed Logs topic shares the same physical socket and sender, with an independent logical lifetime, reconnect cursor and bounded outbound backlog. It never enters the Session initialization pending list or restarts for an unrelated revision. The [managed Main Logs unit](./dotnet-webui-logs.md) owns reader/tail/producer behavior and queue accounting. Existing Session/list revision and queue policies remain unchanged.
 
+The administrator-only `overview` topic follows the same lifetime rules: `overview: {id}` starts it behind the applied barrier, the same ID survives revisions, and replacement, omission or disconnect stops it, with stale queued frames dropped at the send gate. Its frames come from the Main-owned [live overview feed](./live-overview.md), which checks this socket's outbound backlog (512 KiB, like Logs) before each send and answers a full backlog with a gap and a fresh snapshot.
+
 ## Tests
 
-`WebUiRealtimeRevisionTests` drives real WebSockets and verifies that a missing authority reports the affected Session in the error frame before the close handshake.
+`WebUiRealtimeRevisionTests` drives real WebSockets and verifies that a missing authority reports the affected Session in the error frame before the close handshake. `OverviewRealtimeTests` covers the overview topic's administrator-only rule and lifetime.

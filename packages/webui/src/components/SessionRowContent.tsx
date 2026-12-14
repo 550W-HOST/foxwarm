@@ -1,3 +1,4 @@
+import { externalRuntimeLabel } from '../agentCreation'
 import { Fragment, type ReactNode } from 'react'
 import { Archive, GitBranch, MessageCircleQuestion, Server, ShieldAlert } from 'lucide-react'
 import type { Session } from './SessionListCore'
@@ -104,12 +105,20 @@ function DetailedChildrenToggle({ total, expanded, activeCount, labelled, placem
   )
 }
 
+export interface SessionRowAgentTag {
+  id: string
+  /** The Agent's display name, else its ID. */
+  label: string
+}
+
 export interface SessionRowContentProps {
   session: Session
   title: string
   compact: boolean
-  /** The Agent tag the row names, or null. */
-  agentTag: string | null
+  /** The Agent the row's tag names (its ID and shown name), or null. */
+  agentTag: SessionRowAgentTag | null
+  /** Mobile list: the shown name of the row's Agent. */
+  agentName?: string
   paddingLeft: string
   displayId: string
   /** Real row only: the compact row's disclosure or its placeholder. */
@@ -142,6 +151,7 @@ export default function SessionRowContent({
   title,
   compact,
   agentTag,
+  agentName,
   paddingLeft,
   displayId,
   leading,
@@ -170,11 +180,11 @@ export default function SessionRowContent({
   // The title truncates first; the tag keeps up to 45% of the row so the Agent stays readable.
   const agentTagBadge = agentTag && (
     <span
-      {...hook('data-session-agent-tag', agentTag)}
-      title={t('common.agentLabel', { agent: agentTag })}
+      {...hook('data-session-agent-tag', agentTag.id)}
+      title={agentTag.label === agentTag.id ? t('common.agentLabel', { agent: agentTag.id }) : t('common.agentNamedLabel', { name: agentTag.label, agent: agentTag.id })}
       className="max-w-[45%] shrink-0 truncate rounded bg-fw-neutral-surface px-1.5 py-0.5 text-[10px] font-normal leading-none text-fw-text-muted"
     >
-      {agentTag}
+      {agentTag.label}
     </span>
   )
 
@@ -206,8 +216,8 @@ export default function SessionRowContent({
       <div className="flex flex-1 min-w-0 items-center gap-1.5 py-1 pr-2 min-h-10" style={{ paddingLeft }}>
         {leading}
         <span className={"min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong"} title={`${title} · ${session.id}`} {...hook('data-session-title')}>
-          {title}{session.runtime === 'claude-code' && <span className="ml-1 text-xs font-normal text-fw-text-muted">Claude Code</span>}
-          {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{session.agent ? `${session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
+          {title}{externalRuntimeLabel(session) && <span className="ml-1 text-xs font-normal text-fw-text-muted">{externalRuntimeLabel(session)}</span>}
+          {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{session.agent ? `${agentName || session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
         </span>
         {agentTagBadge}
         {questionBadge}
@@ -329,7 +339,7 @@ export default function SessionRowContent({
             <span className="inline-flex w-4 shrink-0 items-center justify-center">{childrenToggle('title')}</span>
           )}
           <span className="min-w-0 flex-1 truncate" title={`${title} · ${displayId}`} {...hook('data-session-title')}>
-            {title}{session.runtime === 'claude-code' && <span className="ml-1 text-xs font-normal text-fw-text-muted">Claude Code</span>}
+            {title}{externalRuntimeLabel(session) && <span className="ml-1 text-xs font-normal text-fw-text-muted">{externalRuntimeLabel(session)}</span>}
             {unread && (
               <span className="ml-1.5 inline-flex items-center align-middle">
                 <span className="h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />

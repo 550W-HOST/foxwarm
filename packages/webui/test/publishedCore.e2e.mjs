@@ -127,22 +127,20 @@ try {
   assert.equal(await page.$('#setup-tab-models'), null)
   await page.waitForSelector('[data-setup-first-run] [data-models-view="yaml"]'); await page.click('[data-setup-first-run] [data-models-view="yaml"]')
   const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
-  await page.waitForSelector(editor)
-  await page.evaluate(async value => {
-    const moduleUrl = performance.getEntriesByType('resource').map(entry => entry.name)
-      .find(name => /(?:\/|^)(?:monaco-editor|editor\.main)(?:-[^/]+)?\.js(?:\?|$)/.test(new URL(name).pathname))
-    const imported = await import(moduleUrl), monaco = imported.a ?? imported.default ?? imported
-    const editor = monaco.editor.getEditors().find(candidate => candidate.getModel()?.uri.toString() === 'inmemory://foxwarm/setup/foxwarm-models.yaml')
-    if (!editor) throw Error('Original Models editor is missing')
-    editor.getModel().setValue(value)
-  }, models)
+  await page.waitForSelector(editor); await page.focus(editor)
+  await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+  await page.keyboard.sendCharacter(models)
   const saved = page.waitForResponse(response => response.url().endsWith('/api/setup/models') && response.request().method() === 'POST')
   await page.evaluate(() => [...document.querySelectorAll('[data-setup-first-run] button')].find(button => button.textContent === 'Save and continue')?.click())
   const saveResponse = await saved
   assert.equal(saveResponse.status(), 200, await saveResponse.text())
   await until(async () => (await readFile(join(data, 'state/models.yaml'), 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === models, 'original setup saves model configuration')
   assert.equal((await api('GET', '/api/setup/status')).body.oobe, false)
-  // The save's welcome Session replaces the first-run surface.
+  // The mode choice follows; choosing full mode creates the welcome Session, which replaces the
+  // first-run surface.
+  await page.waitForSelector('[data-mode-choice]', { timeout: 15000 })
+  await page.click('[data-mode-option="full"]')
+  await page.click('[data-mode-choice-continue]')
   await page.waitForFunction(() => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main'
     && !document.querySelector('[data-first-run-surface]'), { timeout: 15000 })
   assert.equal(requests.length, 0)

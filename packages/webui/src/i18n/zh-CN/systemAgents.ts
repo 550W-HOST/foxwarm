@@ -19,6 +19,7 @@ const zh: Translation<typeof en> = {
 
   'systemAgents.row.memoryFrom': '记忆来自 {agent}',
   'systemAgents.row.ownMemory': '独立记忆',
+  'systemAgents.row.frozenForTransfer': '已冻结以便迁移',
   'systemAgents.row.startsOn': '在 {node} 启动',
   'systemAgents.row.active': '{count} 个正在运行',
   'systemAgents.row.sessions': '{count} 个会话',

@@ -39,6 +39,9 @@ internal sealed class RecallWindowStore
             "raw_start_seq",
             "raw_end_seq",
             "block_id",
+            // Sequences of the raw rows shown for this source, after leaving out the
+            // caller's active rows; a cursor page shows exactly these again.
+            "selected_seqs",
             "chunk_text",
             "matched_facts",
             "_distance",

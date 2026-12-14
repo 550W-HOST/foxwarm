@@ -1,6 +1,6 @@
 # Unit: WebUI fox loaders
 
-Files: packages/webui/src/updateReload.ts, packages/webui/src/components/FoxLoaders.tsx, packages/webui/src/components/FoxLoaders.css, packages/webui/src/components/FoxThinkingText.tsx, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaderPreview.tsx, packages/webui/src/boot.ts, packages/webui/src/boot.css, packages/webui/src/bootTypes.d.ts, packages/webui/build/bootHtml.ts
+Files: packages/webui/src/updateReload.ts, packages/webui/src/components/FoxLoaders.tsx, packages/webui/src/components/FoxLoaders.css, packages/webui/src/components/FoxThinkingText.tsx, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaderPreview.tsx, packages/webui/src/boot.ts, packages/webui/src/boot.css, packages/webui/src/bootTypes.d.ts, packages/webui/build/bootHtml.ts, packages/webui/build/startupPreload.ts, packages/webui/src/bootPreload.ts, packages/webui/src/bootRoot.ts, packages/webui/test/startupPreload.e2e.mjs
 Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.node.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx
 
 ## Purpose
@@ -25,7 +25,7 @@ Theme-aware inline SVG loaders for HTML startup, lazy workbench views, and ordin
 - The HTML owns a visible startup illustration before React or any external JavaScript, stylesheet, or font loads. The build hook reuses the same SVG geometry and loader CSS as the React illustrations; generated output is not a separately maintained palette or animation source.
 - The inline script resolves colors through the real theme selection, built-in registry, and strict custom manifest validator. It projects canvas, accent, text, and filled-accent foreground only. The complete theme runtime still initializes before React and owns subsequent theme changes. No extra persisted palette cache or custom-manifest migration is introduced.
 - Initial HTML stylesheet links load with non-applying media so they cannot block the inline screen’s first paint. The inline load handler enables each sheet without changing document/cascade order; content readiness waits for these actual sheets too. The app root remains hidden until that readiness gate completes, including in popup/embedded roots, avoiding an unstyled reveal. There is no general resource manager or timeout.
-- Startup waits only for content/style readiness; there is no minimum display time. From readiness the screen is removed within 300ms (see [Startup exit](#startup-exit)). The inline controller retains the detached node for recovery after startup. `main.tsx` signals readiness only after authentication and the selected root's real mount; authentication failure also signals readiness so loading cannot obscure the sign-in recovery link. Entry execution or `window.load` is not readiness.
+- Startup waits only for content/style readiness; there is no minimum display time. From readiness the screen is removed within 300ms (see [Startup exit](#startup-exit)). The inline controller retains the detached node for recovery after startup. `main.tsx` signals readiness only after authentication and the selected root's real mount; [2026-12-09] for the standalone administrator page `WebUiModeRoot` signals it instead, once the chosen app (workbench or [simple mode](./webui-simple-mode.md)) has committed and, while the mode choice is pending, the choice screen too, so a hidden splash still means the app, and its test hooks, are mounted; authentication failure also signals readiness so loading cannot obscure the sign-in recovery link. Entry execution or `window.load` is not readiness.
 - Readiness is idempotent during a page load. Reduced motion skips the fast-forward and fade and disables SVG motion. The leaving screen becomes transparent, hidden, and pointer-inert before removal. Escape cannot dismiss startup.
 - Strict popup/embedded target parsers are reused by the inline script. Valid leaf roots have no full-screen startup animation or exit delay, but initial resource failures still expose the recovery screen. Post-mount update/stale-resource notices are standalone top-level only.
 - Before readiness, resource errors from module scripts, module-preloads, and stylesheets marked by the HTML transform display recovery. Uncaught execution errors are attributed by exact filename to those marked scripts and module-preloads; URL resolution preserves deployment prefixes and cross-origin asset hosting. Vite emits the entry static dependency preloads, so their execution exceptions are covered without a separate dependency registry. Scripts/styles injected after the build transform, including same-origin resources, do not own startup recovery. Filename-less errors (including opaque cross-origin classic-script exceptions) and exceptions attributed only to the HTML document remain browser diagnostics because their ownership is unknown. Browsers can report a primitive module throw, such as `throw null`, against the document rather than its module; explicit `foxwarmBoot.fail` and root callbacks remain source-independent. In development, the source entry is marked, but static source dependencies absent from the HTML are not globally attributed; explicit application failure callbacks still apply. The React root boundary covers uncaught root/lazy-render failures. Vite's `vite:preloadError` remains observed after startup. Before real content mounts it uses full-screen recovery; after `contentReady` the standalone top-level window uses a dismissible non-modal notice with the original error and Reload, preserving an already usable app or supported local fallback. If initial CSS is still pending, that notice waits for the same startup gate to complete rather than blocking readiness. Entry stylesheet failures and uncaught root render failures remain fatal full-screen errors, irrespective of a mounted root. These handlers preserve ordinary console/error propagation and do not prevent Vite's default throw.
@@ -45,7 +45,33 @@ Fatal bootstrap recovery uses a compact 88px fox, centered heading/action row, a
 - Both the leave and the removal timers are scheduled from readiness, so a late leave timer does not also delay removal. The screen is pointer-inert from `leaving` and absent from the DOM at removal.
 - Failure during the exit cancels both timers and shows recovery as before. A build update or post-mount resource failure that arrives during the exit still waits for removal and then appears as the live notice.
 
+## Startup preload
+
+**Decision (user, 2026-12-13): a cold load fetches the startup chain's lazy chunks with the entry instead of one after another.** Before, the entry, the language catalog, `/api/auth/session`, the mode root and the workbench each waited for the previous step, about six dependent round trips before App and Chat began downloading.
+
+- `startupPreloadPlugin` runs at build time, after the boot transform. It computes three chunk lists, each minus what the entry already loads:
+  - the catalog chunks per language;
+  - the static closure of `WebUiModeRoot`;
+  - the rest of the closure of `App` (Chat and its direct dependencies).
+  
+  It inlines `bootPreload.ts` with those lists, bundled with esbuild, after the entry. The build emits no static links for them. Simple mode, the mode choice, Setup and the other lazy workbench views, charts, and the scoped-identity, popup and embedded roots stay on demand. The build fails if a listed startup module has no chunk.
+- The catalog preload is unconditional: the language comes from `currentLocale` in `i18n/locale.ts`, the same rule `initializeLocale` uses. English is bundled and preloads nothing.
+- The mode root and workbench preloads apply only to a standalone page. Popup and embedded URLs are told apart with the same strict parsers `main.tsx` uses.
+- Simple mode and scoped identities are known only from the API, so the last standalone start's outcome is remembered in `localStorage` (`foxwarm_boot_root_v1`, `bootRoot.ts`):
+  - `WebUiModeRoot` writes `workbench` or `simple` once it has resolved;
+  - `main.tsx` writes `identity` for a scoped identity.
+  
+  A remembered `simple` preloads the mode root only; `identity` preloads neither. A first visit, or one without storage, preloads both. A wrong guess only costs or misses a preload.
+- URLs use the configured relative base (`./assets/...`), so deployment prefixes work unchanged.
+- The preloads are hints, not startup-owned resources: they lack `data-foxwarm-boot-resource`, so a failed preload doesn't show recovery by itself. A failure surfaces only when the app imports the module, through the same startup recovery as without preloading; this holds for the catalog too.
+- With per-request bandwidth sharing, the entry chunk now finishes later because the preloaded chunks share the link. The chain after it is three round trips shorter, so content still appears earlier.
+
 ## Verification
+
+`startupPreload.e2e.mjs` checks the inline step's chunk lists in the built `index.html`, and in Chromium under a deployment prefix:
+
+- the catalog preload follows the browser language and the stored choice;
+- popup and embedded URLs and a remembered simple-mode or identity start emit no workbench preload.
 
 The HTML boot fixture loads its actual Vite configuration with the supported runner loader, allowing the retained resource-failure and geometry scenarios to run with read-only installed dependencies.
 

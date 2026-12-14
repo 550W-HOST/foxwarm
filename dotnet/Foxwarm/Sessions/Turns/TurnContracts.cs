@@ -141,6 +141,10 @@ public sealed record ChatResult(
 )
 {
     internal HistoryAppendFinalizer? HistoryAppend { get; init; }
+
+    // The concrete model that answered, set when the attempt settles; a response without an
+    // assistant message has no __meta to carry it.
+    internal string? ConcreteModelId { get; init; }
     internal IReadOnlyList<JsonObject> CommittedSegments { get; init; } = [];
 
     // Its terminal frame preceded cancellation of the outstanding steering exchange. Keep

@@ -46,10 +46,19 @@ internal static class ImageTokenEstimate
     private static bool MimeImage(JsonObject obj) =>
         ImageBlobStore.Mime(obj).StartsWith("image/", StringComparison.Ordinal);
 
-    internal static (int Tokens, int Images) Part(JsonObject part)
+    internal static (int Tokens, int Images) Part(JsonObject part, int audioTokensPerSecond = 32)
     {
         var tokens = 0;
         var images = 0;
+        // A clip costs its duration at the target's rate; an omitted one is a short note.
+        if (part["audioRef"] is JsonObject audio)
+            tokens += ProviderAudioParts.IsOmitted(part)
+                ? 40
+                : 20
+                    + (int)
+                        Math.Ceiling(
+                            ProviderAudioParts.DurationMs(audio) / 1000.0 * audioTokensPerSecond
+                        );
         foreach (var key in new[] { "text", "system", "thinking" })
             tokens += CompactCandidateBuilder.Tokens(SessionWait.Text(part[key]) ?? "");
         if (part["functionCall"] is JsonObject call)
@@ -86,13 +95,16 @@ internal static class ImageTokenEstimate
         return (tokens, images);
     }
 
-    internal static (int Tokens, int Images) Message(JsonObject message)
+    internal static (int Tokens, int Images) Message(
+        JsonObject message,
+        int audioTokensPerSecond = 32
+    )
     {
         var tokens = 0;
         var images = 0;
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
         {
-            var value = Part(part);
+            var value = Part(part, audioTokensPerSecond);
             tokens += value.Tokens;
             images += value.Images;
         }

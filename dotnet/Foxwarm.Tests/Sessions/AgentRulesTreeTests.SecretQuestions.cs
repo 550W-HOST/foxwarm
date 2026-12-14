@@ -90,10 +90,10 @@ public sealed partial class AgentRulesTreeTests
             Record()["questions"]![0]!["secret"]!.ToJsonString()
         );
         Assert.Equal(new[] { id }, SessionWait.Strings(asker.WaitSnapshot()!["waitQuestionIds"]));
-        var channel = SessionQuestions.ChannelText(Record());
-        Assert.Contains("Secret `ci-token`: enter it in the WebUI.", channel);
-        Assert.EndsWith("Answer in the WebUI.", channel);
-        Assert.DoesNotContain("Reply to answer", channel);
+        Assert.Equal(
+            "1. Paste the CI token.\n(Secret `ci-token`: enter it in the WebUI.)\n\n2. Which repository?\n\nAnswer in the WebUI.",
+            SessionQuestions.ChannelText(Record())
+        );
 
         // A message wakes the Session but never answers a question set that asks for a secret.
         await asker.Entry.SaveLane.AdmitAsync(

@@ -61,7 +61,11 @@ internal sealed partial class SessionManager
         if (!await FileToolWrite.WriteBytesAtomic(path, bytes, false, () => { }, token))
             throw new IOException("Inbound file already exists.");
         var image = isImage ?? Foxwarm.Images.ImageInputPolicy.IsImageInput(mime);
-        var descriptor = ChannelFileNames.Descriptor(filename, path, mime, "master", image);
+        var audio = image
+            ? null
+            : await Images.AudioAttachmentAsync(bytes, filename, "master", path, token);
+        var descriptor =
+            audio?.Descriptor ?? ChannelFileNames.Descriptor(filename, path, mime, "master", image);
         var parts = new List<JsonObject>
         {
             new()
@@ -71,6 +75,8 @@ internal sealed partial class SessionManager
                     : caption + "\n\n" + descriptor,
             },
         };
+        if (audio is { } clip)
+            parts.Add(clip.Part);
         if (image)
         {
             var imageId = "image_" + Guid.NewGuid();

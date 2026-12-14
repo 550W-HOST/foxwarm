@@ -64,6 +64,7 @@ export default {
   'systemUsage.purpose.compactPlan': 'Context compaction',
   'systemUsage.purpose.btw': 'Side questions',
   'systemUsage.purpose.toolscript': 'ToolScript model calls',
+  'systemUsage.purpose.toolscriptRequest': 'ToolScript conversation requests',
   'systemUsage.purpose.background': 'Session titles',
   'systemUsage.purpose.setupTest': 'Setup checks',
   'systemUsage.purpose.cli': 'Command line',

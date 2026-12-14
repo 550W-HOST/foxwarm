@@ -7,6 +7,7 @@ export * from './tokenCount';
 export * from './fileToolCore';
 export * from './fileOperations';
 export * from './rasterImageMime';
+export * from './audioClip';
 export * from './processOperations';
 export * from './nodeTools';
 export * from './webuiToolRendering';

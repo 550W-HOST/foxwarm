@@ -13,6 +13,7 @@ export default {
   'systemWebhooks.outcome.queued': 'Queued',
   'systemWebhooks.outcome.running': 'Running',
   'systemWebhooks.outcome.completed': 'Completed',
+  'systemWebhooks.outcome.interrupted': 'Interrupted by shutdown',
   'systemWebhooks.outcome.paused': 'Paused',
   'systemWebhooks.outcome.failed': 'Failed',
   'systemWebhooks.outcome.rejected': 'Rejected',

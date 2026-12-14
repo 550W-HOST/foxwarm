@@ -77,8 +77,12 @@ public sealed partial class ToolAuthorizationEffectsTests
         );
     }
 
-    [Fact]
-    public async Task A_version1_ask_on_a_script_asks_once_per_slice_and_a_request_deny_still_applies()
+    [Theory]
+    [InlineData("request_model_without_context('hi', model)")]
+    [InlineData("request_model([{'role': 'user', 'parts': [{'text': 'hi'}]}], model=model)")]
+    public async Task A_version1_ask_on_a_script_asks_once_per_slice_and_a_request_deny_still_applies(
+        string request
+    )
     {
         using var temp = new TempDirectory();
         await Seed(temp.Path);
@@ -87,13 +91,13 @@ public sealed partial class ToolAuthorizationEffectsTests
         var owner = await manager.RequiredAsync("opaque");
         var execution = TimerExecutor(manager, owner, temp.Path);
         await using var mcp = execution.Mcp;
-        const string Twice = """{"code":"out = []\nfor model in ['missing', 'missing', 'other']:\n    try:\n        request_model_without_context('hi', model)\n    except RuntimeError as e:\n        out.append(str(e))\nreturn out"}""";
+        var twice = """{"code":"out = []\nfor model in ['missing', 'missing', 'other']:\n    try:\n        REQUEST\n    except RuntimeError as e:\n        out.append(str(e))\nreturn out"}""".Replace("REQUEST", request);
 
         await Policy(
             manager,
             "version: 1\nrules:\n- {id: no-other, op: model.request, model: other, action: deny}\n- {id: confirm, tool: {source: builtin, name: run_script}, action: ask}\n"
         );
-        var call = Call(execution.Tools, "run_script", Obj(Twice));
+        var call = Call(execution.Tools, "run_script", Obj(twice));
         var pending = await PendingApprovalAsync(owner);
         await Approve(manager, owner, SessionWait.Text(pending["id"])!);
         var result = await call.WaitAsync(TimeSpan.FromSeconds(30));
@@ -111,7 +115,7 @@ public sealed partial class ToolAuthorizationEffectsTests
             manager,
             "version: 1\nrules:\n- {id: confirm-model, op: model.request, action: ask}\n"
         );
-        call = Call(execution.Tools, "run_script", Obj("""{"code":"out = []\nfor model in ['missing', 'missing']:\n    try:\n        request_model_without_context('hi', model)\n    except RuntimeError as e:\n        out.append(str(e))\nreturn out"}"""));
+        call = Call(execution.Tools, "run_script", Obj("""{"code":"out = []\nfor model in ['missing', 'missing']:\n    try:\n        REQUEST\n    except RuntimeError as e:\n        out.append(str(e))\nreturn out"}""".Replace("REQUEST", request)));
         for (var index = 0; index < 2; index++)
         {
             pending = await PendingApprovalAsync(owner);

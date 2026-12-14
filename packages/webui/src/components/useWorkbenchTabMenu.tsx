@@ -1,6 +1,6 @@
 import { useMemo, useState, type MouseEvent } from 'react'
 import { Bookmark, Copy, ExternalLink, X } from 'lucide-react'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import { useI18n } from '../i18n/react'
 
@@ -16,9 +16,8 @@ export interface WorkbenchTabMenuOptions {
 
 interface TabContextMenuState {
   tabId: string
-  x: number
-  y: number
-  anchorRect?: ContextMenuAnchorRect
+  point?: { x: number; y: number }
+  anchor?: HTMLElement
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
 }
 
@@ -137,15 +136,13 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
     event.stopPropagation()
     setContextMenu({
       tabId,
-      x: event.clientX,
-      y: event.clientY,
+      point: { x: event.clientX, y: event.clientY },
       preferredPlacement: 'point',
     })
   }
 
   const openMenuAtElement = (tabId: string, element: HTMLElement) => {
-    const rect = element.getBoundingClientRect()
-    setContextMenu({ tabId, x: rect.left, y: rect.bottom, anchorRect: rect, preferredPlacement: 'bottom-start' })
+    setContextMenu({ tabId, anchor: element, preferredPlacement: 'bottom-start' })
   }
 
   return {
@@ -155,8 +152,8 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
       <ContextMenu
         open={!!contextMenuTab}
         entries={menuEntries}
-        point={contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null}
-        anchorRect={contextMenu?.anchorRect || null}
+        point={contextMenu?.point ?? null}
+        anchor={contextMenu?.anchor ?? null}
         preferredPlacement={contextMenu?.preferredPlacement || 'point'}
         onClose={() => setContextMenu(null)}
       />

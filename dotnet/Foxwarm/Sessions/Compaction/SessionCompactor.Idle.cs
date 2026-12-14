@@ -70,7 +70,7 @@ internal sealed partial class SessionCompactor
             || snapshot.Busy
             || snapshot.Stopping
             || snapshot.Queue.Any(Ordinary)
-            || ClaudeRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+            || ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
             || Active
         )
             return null;

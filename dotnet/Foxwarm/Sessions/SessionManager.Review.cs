@@ -65,7 +65,7 @@ internal sealed partial class SessionManager
         CancellationToken cancellationToken
     )
     {
-        ClaudeRuntimeState.RequireFoxwarm(owner, "Review");
+        ExternalRuntimeState.RequireFoxwarm(owner, "Review");
         using var lifetime = TrackCreation();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -106,7 +106,10 @@ internal sealed partial class SessionManager
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
             secrets: secrets
-        );
+        )
+        {
+            Overview = Overview,
+        };
         var persistent =
             SessionWait.Text(snapshot.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken promptToken)
@@ -117,7 +120,8 @@ internal sealed partial class SessionManager
                     snapshot.Id,
                     leaf.Key,
                     promptToken,
-                    AgentMemory.Selection(snapshot.AuthorityEnvelope)
+                    AgentMemory.Selection(snapshot.AuthorityEnvelope),
+                    topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
                 );
             return clientOptions.Instructions.Length == 0
                 ? persistent

@@ -39,6 +39,7 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                 Cancel = CancellationTokenSource.CreateLinkedTokenSource(
                     context.Owner.Entry.IdentityLossToken,
                     granted.Lifetime,
+                    context.Shutdown,
                     token
                 );
                 var left = granted.Deadline - Now();
@@ -48,7 +49,9 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     Cancel.CancelAfter(TimeSpan.FromMilliseconds(left));
             }
             else
-                Cancel = new CancellationTokenSource();
+                Cancel = context.Shutdown.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(context.Shutdown)
+                    : new CancellationTokenSource();
             hostCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, Cancel.Token);
             Token = hostCancellation.Token;
             CommittedStatus = record["snapshotBase64"] is not null ? "waiting" : null;
@@ -543,13 +546,32 @@ internal sealed partial class MainToolScript : IAsyncDisposable
 
     internal void CancelForegroundForShutdown(SessionEntry entry)
     {
-        // Stop may already have taken the foreground handle. Timer slices do not carry its cancelled token.
+        // Stop may already have taken the foreground handle. Unattended deliveries own their deadline.
         foreach (var run in active.Values)
             if (
                 ReferenceEquals(run.Context.Owner.Entry, entry)
+                && !run.Context.Shutdown.CanBeCanceled
                 && run.Caller.IsCancellationRequested
             )
                 run.RequestCancel();
+    }
+
+    // Each unattended scheduler closes admission first. The deadline covers the VM, its
+    // started effects and the scheduler's own result publication, not unrelated work.
+    internal static async Task DrainUnattendedAsync(Task settled, CancellationTokenSource shutdown)
+    {
+        if (!settled.IsCompleted)
+            shutdown.CancelAfter(SessionTurnRunner.ShutdownGrace);
+        try
+        {
+            await settled.WaitAsync(
+                SessionTurnRunner.ShutdownGrace + SessionTurnRunner.CancellationGrace
+            );
+        }
+        catch (TimeoutException error) when (!settled.IsFaulted)
+        {
+            throw new SessionTurnDrainException(error);
+        }
     }
 
     internal void BeginShutdown()

@@ -113,7 +113,7 @@ A terminal handoff can also end a turn, with or without a Session activity wait.
 - **Parallel exec:** all approvals of a segment are requested before any member starts.
 - **Deadlines:** foreground calls wait without a default deadline unless the rule sets `approval.timeoutSeconds`; unattended timer script slices and webhook handler runs default to one hour.
 
-The Claude Code runtime calls tools over its Foxwarm MCP server. That server entry declares a timeout of the longest approval deadline plus a margin, so the effective bound there is the rule's deadline or that server timeout, whichever is shorter. This bound is taken from Claude Code's documented MCP timeout behavior and still needs qualification with a real CLI.
+External runtimes call tools over their Foxwarm MCP server, and an approval expires before the agent's own tool-call timeout. Claude Code's timeout is set (`MCP_TOOL_TIMEOUT`) to the longest approval deadline plus a margin, so its effective bound is the rule's deadline; agy abandons a call after three minutes, so its approvals are capped below that.
 
 ## ToolScript completion is not a return-value control protocol
 

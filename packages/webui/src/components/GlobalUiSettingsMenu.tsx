@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, FileText, RefreshCw, Settings } from 'lucide-react'
+import { ChevronDown, FileText, MessageCircle, RefreshCw, Settings } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { useI18n } from '../i18n/react'
+import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 
 const COLOR_MODE_KEYS = {
   auto: 'sidebar.settings.colorMode.auto',
@@ -26,6 +27,10 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
   const theme = useTheme()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  // Only the standalone page switches modes; popups and embedded roots never do.
+  const modeSwitch = useWebUiMode().switchable
+  const [switching, setSwitching] = useState(false)
+  const [switchFailed, setSwitchFailed] = useState(false)
   const menuId = useId()
   const rail = variant === 'rail'
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -173,6 +178,12 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
                 <span className="inline-flex items-center gap-2"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.reload')}</span>
               </ReloadAppButton>
               {onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
+              {modeSwitch && <button type="button" data-switch-simple-mode className={menuButtonClass} disabled={switching} onClick={async () => {
+                setSwitching(true)
+                setSwitchFailed(false)
+                try { await saveWebUiMode('simple') } catch { setSwitchFailed(true) } finally { setSwitching(false) }
+              }}><span className="inline-flex items-center gap-2"><MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />{t('simple.menu.switchToSimple')}</span></button>}
+              {switchFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
             </div>
           </div>
         </div>

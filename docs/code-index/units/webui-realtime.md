@@ -35,7 +35,7 @@ The WebUI identity connection authenticates through the WebUI identity verifier 
 
 Client message:
 
-- `set-subscriptions` — positive `revision`, `sessionListActive`, `sessionListIds`, `sessionIds`, and optional `logs: { id, cursor?: { fileId, offset } }`.
+- `set-subscriptions` — positive `revision`, `sessionListActive`, `sessionListIds`, `sessionIds`, optional `logs: { id, cursor?: { fileId, offset } }` and optional `overview: { id }` (administrator connections only).
 
 Server messages:
 
@@ -45,6 +45,7 @@ Server messages:
 - `model-stream-snapshot` — exact-owner cumulative transient draft with stream/iteration/sequence watermark, server `startedAt`, existing outer `llmRequestId`, and optional indexed Responses `parts`, or `draft:null`; following live events carry the same request identity and inclusive sequence coverage ranges so the browser can distinguish Worker coalescing from presentation loss and reconcile exact canonical history rows;
 - `subscriptions-applied` — snapshot plus buffered-live initialization completed;
 - `logs-snapshot`, `logs-delta`, `logs-gap`, `logs-reset`, and `logs-error` — independently cursor-addressed optional logger-file frames with a logical `logsId`;
+- `overview-snapshot`, `overview-delta` and `overview-gap` — the [live overview feed](./live-overview.md#subscription-and-frames) with a logical `overviewId`; the client delivers only frames of its current ID, and every Overview on the page shares one topic whose ID a new subscriber renews;
 - `protocol-error` — invalid subscription or initialization failure; the connection is then failed rather than left partially initialized.
 
 Reconnect does not require durable event replay. The client resends its complete subscription set, list consumers run their bounded refresh scheduler, and Chat runs its existing history reconciliation.

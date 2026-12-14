@@ -56,6 +56,18 @@ internal sealed partial class ProposalService
 
     internal bool IsRunning(string key) => running.ContainsKey(key);
 
+    // Test seams: the shared run slots and the cancellation token of an in-flight run.
+    internal SemaphoreSlim Slots => slots;
+
+    internal CancellationToken RunToken(string key) => running[key].Token;
+
+    // Sessions with a running review; fact-promotion runs are keyed by Agent and left out.
+    internal IReadOnlyList<string> RunningReviews() =>
+        running
+            .Keys.Where(key => !key.StartsWith("facts:", StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
     internal bool Cancel(string key)
     {
         if (!running.TryGetValue(key, out var source))
@@ -82,14 +94,20 @@ internal sealed partial class ProposalService
             source.Dispose();
             return false;
         }
+        // Queued here, before TryStart returns, so waiting runs start in call order.
+        var acquire = slots.WaitAsync(source.Token);
         var task = Task.Run(async () =>
         {
             string summary;
             try
             {
-                await slots.WaitAsync(source.Token);
+                await acquire;
                 try
                 {
+                    // SemaphoreSlim can still grant the slot to a waiter whose token was just
+                    // cancelled (a Release lands before the cancelled waiter is dequeued), so a
+                    // run cancelled while queued must not start.
+                    source.Token.ThrowIfCancellationRequested();
                     summary = await run(source.Token);
                 }
                 finally
@@ -109,6 +127,7 @@ internal sealed partial class ProposalService
             {
                 running.TryRemove(new KeyValuePair<string, CancellationTokenSource>(key, source));
                 source.Dispose();
+                RaiseChanged();
             }
             if (report is not null)
                 try
@@ -122,6 +141,7 @@ internal sealed partial class ProposalService
         });
         tasks[task] = 0;
         _ = task.ContinueWith(done => tasks.TryRemove(done, out _), TaskScheduler.Default);
+        RaiseChanged();
         return true;
     }
 

@@ -27,30 +27,53 @@ export function terminalThemeFromSnapshot(snapshot: ThemeRuntimeSnapshot) {
   }
 }
 
-export function monacoThemeFromSnapshot(snapshot: ThemeRuntimeSnapshot) {
-  const colors = snapshot.activeTheme.variants[snapshot.effectiveMode].colors
+/** The code editor's (CodeMirror) palette and syntax colors for the active variant. */
+export function codeEditorThemeFromSnapshot(snapshot: ThemeRuntimeSnapshot) {
+  const variant = snapshot.activeTheme.variants[snapshot.effectiveMode]
+  const colors = variant.colors
   return {
-    base: snapshot.effectiveMode === 'dark' ? 'vs-dark' as const : 'vs' as const,
-    inherit: true,
-    rules: [],
+    dark: snapshot.effectiveMode === 'dark',
+    fontFamily: variant.typography.codeFontFamily,
     colors: {
-      'editor.background': colors.codeSurface,
-      'editor.foreground': colors.codeText,
-      'editorCursor.foreground': colors.accent,
-      'editor.selectionBackground': colors.terminalSelection,
-      'editor.inactiveSelectionBackground': colors.selected,
-      'editor.lineHighlightBackground': colors.hover,
-      'editorLineNumber.foreground': colors.textSubtle,
-      'editorLineNumber.activeForeground': colors.text,
-      'editorWidget.background': colors.surfaceRaised,
-      'editorWidget.border': colors.border,
-      'input.background': colors.input,
-      'input.foreground': colors.text,
-      'input.border': colors.border,
-      'focusBorder': colors.focusRing,
+      background: colors.codeSurface,
+      foreground: colors.codeText,
+      caret: colors.accent,
+      selection: colors.terminalSelection,
+      inactiveSelection: colors.selected,
+      activeLine: colors.hover,
+      lineNumber: colors.textSubtle,
+      activeLineNumber: colors.text,
+      widgetBackground: colors.surfaceRaised,
+      widgetBorder: colors.border,
+      widgetText: colors.text,
+      widgetMutedText: colors.textMuted,
+      selectedItem: colors.accentSurface,
+      selectedItemText: colors.textStrong,
+      input: colors.input,
+      inputText: colors.text,
+      focusRing: colors.focusRing,
+      searchMatch: colors.warningSurfaceStrong,
+      searchMatchBorder: colors.warningBorder,
+      foldPlaceholder: colors.neutralSurface,
+      error: colors.danger,
+      warning: colors.warning,
+      info: colors.info,
+    },
+    syntax: {
+      comment: colors.syntaxComment,
+      string: colors.syntaxString,
+      number: colors.syntaxNumber,
+      keyword: colors.syntaxKeyword,
+      literal: colors.syntaxLiteral,
+      heading: colors.syntaxHeading,
+      tag: colors.syntaxTag,
+      attribute: colors.syntaxAttribute,
+      property: colors.syntaxProperty,
     },
   }
 }
+
+export type CodeEditorTheme = ReturnType<typeof codeEditorThemeFromSnapshot>
 
 export function mermaidThemeFromSnapshot(snapshot: ThemeRuntimeSnapshot) {
   const colors = snapshot.activeTheme.variants[snapshot.effectiveMode].colors

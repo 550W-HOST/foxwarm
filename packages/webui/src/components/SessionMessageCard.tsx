@@ -36,14 +36,14 @@ export default function SessionMessageCard({ communication, children, renderPrev
   const preview = !revealed && layout?.preview && renderPreview ? renderPreview(layout.preview) : null
   return <div ref={ref} role="region" data-session-communication={communication.direction} data-task-event={task?.event} aria-label={user ? t('timeline.communication.fromYou') : sent ? t('timeline.communication.toSession', { session: label }) : t('timeline.communication.fromSession', { session: label })}
     className="my-1 min-w-0 rounded-lg border border-fw-system-border bg-fw-system-surface/35 px-3 py-2.5 dark:bg-fw-system-surface/10">
-    <header className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
+    <header className="mb-2 flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-fw-text-muted">
       <Icon size={14} aria-hidden="true" className="shrink-0" />
       {sent ? <ArrowUpRight size={13} aria-hidden="true" className="shrink-0" /> : <ArrowDownLeft size={13} aria-hidden="true" className="shrink-0" />}
-      <span>{sent ? t('timeline.communication.to') : t('timeline.communication.from')}</span>
+      <span className="shrink-0">{sent ? t('timeline.communication.to') : t('timeline.communication.from')}</span>
       <span className="min-w-0 truncate font-medium" title={user ? undefined : peer}>{user || peer.startsWith('<') ? label : <SessionHashLink sessionId={peer} displayName={label} className="text-fw-text-strong" />}</span>
-      {task && <><span aria-hidden="true">·</span><span className="shrink-0" data-task-event-label>{taskEventLabel(task)}</span></>}
-      {layout && <><span aria-hidden="true">·</span><span className="min-w-0 truncate text-fw-text" data-task-title title={layout.title}>{layout.title}</span></>}
-      {communication.origin === 'background' && <><span aria-hidden="true">·</span><span className="shrink-0" data-background-delivery>{t('timeline.communication.background')}</span></>}
+      {task && <><span aria-hidden="true" className="shrink-0">·</span><span className="shrink-0" data-task-event-label>{taskEventLabel(task)}</span></>}
+      {layout && <><span aria-hidden="true" className="shrink-0">·</span><span className="min-w-0 truncate text-fw-text" data-task-title title={layout.title}>{layout.title}</span></>}
+      {communication.origin === 'background' && <><span aria-hidden="true" className="shrink-0">·</span><span className="shrink-0" data-background-delivery>{t('timeline.communication.background')}</span></>}
       {(communication.truncated || task && openTask) && <span className="ml-auto flex shrink-0 items-center gap-2">
         {communication.truncated && <span className="text-fw-text-muted">{t('timeline.communication.preview')}</span>}
         {task && openTask && <button type="button" data-task-link={task.taskId} title={task.title || task.taskId} aria-label={t('timeline.task.open', { taskId: task.taskId })}

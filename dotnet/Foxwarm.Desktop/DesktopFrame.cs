@@ -102,8 +102,12 @@ internal sealed class DesktopFrame
             ApplyButtonColors(message.Dark);
             ApplyRegions();
         };
+        // The blank page behind a native message (stopped, unreachable) is titled with its URL.
         core.DocumentTitleChanged += (_, _) =>
-            window.Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "Foxwarm" : core.DocumentTitle;
+            window.Title =
+                string.IsNullOrWhiteSpace(core.DocumentTitle) || DesktopNavigation.IsBlank(core.Source)
+                    ? "Foxwarm"
+                    : core.DocumentTitle;
         core.NavigationStarting += (_, _) =>
         {
             // A new document has no drag surfaces until it reports them.

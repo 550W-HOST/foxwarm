@@ -75,7 +75,7 @@ internal sealed partial class SessionListQueries
         return Catalog.BusyDescendants(ids.Distinct(StringComparer.Ordinal).ToArray(), busy);
     }
 
-    public JsonObject Descendants(string requested, int limit)
+    public JsonObject Descendants(string requested, int limit, int offset = 0)
     {
         var resolution = Catalog.Resolve(requested);
         var kind = SessionCatalog.Text(resolution["kind"]);
@@ -87,7 +87,7 @@ internal sealed partial class SessionListQueries
                 "Session alias is ambiguous."
             );
         var id = SessionCatalog.Text(resolution["sessionId"])!;
-        var baseRows = Catalog.Descendants(id, limit);
+        var baseRows = Catalog.Descendants(id, limit, offset);
         var projections = runtime.Projections(baseRows.Rows.Select(Id).ToArray(), true);
         var descendants = Catalog.FilterDescendants(id, projections.Select(Id).ToArray());
         AdjustSummary(

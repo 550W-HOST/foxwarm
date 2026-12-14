@@ -302,9 +302,11 @@ public sealed partial class LlmRequestJournalStore
     /// only inserts prepared rows in small batches, so live journal commands wait at most for
     /// one batch. Progress is checkpointed per batch; reruns are idempotent.
     /// </summary>
+    /// <param name="written">Receives the row count of each inserted batch.</param>
     internal async Task BackfillUsageAsync(
         CancellationToken token,
-        int batchSize = UsageBackfillBatch
+        int batchSize = UsageBackfillBatch,
+        Action<int>? written = null
     )
     {
         CheckOpen();
@@ -324,6 +326,7 @@ public sealed partial class LlmRequestJournalStore
             );
             token.ThrowIfCancellationRequested();
             high = await WriteUsageBatchAsync(rows.Rows, HighKey, end, token).ConfigureAwait(false);
+            written?.Invoke(rows.Rows.Count);
         }
         while (low > 1)
         {
@@ -332,6 +335,7 @@ public sealed partial class LlmRequestJournalStore
             var next = batch.Scanned < batchSize ? 1 : batch.Lowest;
             token.ThrowIfCancellationRequested();
             await WriteUsageBatchAsync(batch.Rows, LowKey, next, token).ConfigureAwait(false);
+            written?.Invoke(batch.Rows.Count);
             low = next;
         }
     }

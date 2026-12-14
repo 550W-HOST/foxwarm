@@ -113,6 +113,10 @@ internal sealed class WebUiUploadedFiles(SessionManager sessions)
                         source.Position = 0;
                     }
                 }
+                // A supported clip within the per-clip limits is also heard, like an image is seen.
+                var audioBytes = isImage
+                    ? null
+                    : await ImageBlobStore.ReadAudioCandidateAsync(source, token);
                 await StageAsync(owner, "before-copy");
                 await sessions.WaitForIdentityMutationAsync(owner.Id, token);
                 sessions.RequireFileIngressOwner(owner);
@@ -187,18 +191,31 @@ internal sealed class WebUiUploadedFiles(SessionManager sessions)
                 }
                 await StageAsync(owner, "after-copy");
                 scoped?.Require(owner.Id);
+                var audio = audioBytes is null
+                    ? null
+                    : await sessions.Images.AudioAttachmentAsync(
+                        audioBytes,
+                        filename,
+                        "master",
+                        destination,
+                        token
+                    );
                 parts.Add(
                     new JsonObject
                     {
-                        ["text"] = ChannelFileNames.Descriptor(
-                            filename,
-                            destination,
-                            mime,
-                            "master",
-                            isImage
-                        ),
+                        ["text"] =
+                            audio?.Descriptor
+                            ?? ChannelFileNames.Descriptor(
+                                filename,
+                                destination,
+                                mime,
+                                "master",
+                                isImage
+                            ),
                     }
                 );
+                if (audio is { } clip)
+                    parts.Add(clip.Part);
                 if (isImage)
                 {
                     var imageId = "image_" + Guid.NewGuid();

@@ -27,6 +27,9 @@ internal sealed class ModelRequestOwner(
 
     internal const int DefaultMaxAttempts = 6;
 
+    /// <summary>Reports each attempt to System › Overview; null outside a Main server.</summary>
+    internal Foxwarm.Overview.OverviewFeed? Overview { get; init; }
+
     internal const string RedactionFailoverRefused =
         "Can't fail over to {0}: this request started on a model that uses text redaction, and {0} doesn't. Nothing was sent to {0}.";
 
@@ -198,7 +201,8 @@ internal sealed class ModelRequestOwner(
         CompactPlannerHistory? plannerHistory = null,
         SessionSteering? steering = null,
         Func<bool>? steeringSettingsUnchanged = null,
-        Func<ChatResult, bool>? steeringNeedsSafePoint = null
+        Func<ChatResult, bool>? steeringNeedsSafePoint = null,
+        RetryBackoffWake? retryWake = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -212,6 +216,24 @@ internal sealed class ModelRequestOwner(
         Task manifestCompletion = Task.CompletedTask;
         var interaction = diagnostics?.Begin(journalIteration);
         bool? redactionRequired = null;
+        // The attempt in progress was reported to Overview (counted, and a flight when watched);
+        // its end is reported once. Attempts that never reached the prepared stage aren't.
+        var overviewOpen = false;
+        long overviewFlight = 0;
+        void OverviewEnded(
+            string outcome,
+            string? status = null,
+            string? errorKind = null,
+            bool retry = false,
+            bool cooldown = false
+        )
+        {
+            if (!overviewOpen)
+                return;
+            overviewOpen = false;
+            Overview!.ModelAttemptEnded(overviewFlight, outcome, status, errorKind, retry, cooldown);
+            overviewFlight = 0;
+        }
         try
         {
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
@@ -356,6 +378,12 @@ internal sealed class ModelRequestOwner(
                         HistoryBaseEffort = MessageEffort.BaseEffort(records, leaf.Key) ?? effort,
                     };
                 }
+                // Attribution of the finished response, like its model; never request input.
+                var responseEffort = MessageEffort.Response(
+                    options,
+                    history.Messages,
+                    leaf.ProviderType == "anthropic"
+                );
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
@@ -487,6 +515,10 @@ internal sealed class ModelRequestOwner(
                                     meta["llmRequestId"] = currentJournalRequestId;
                                 meta["llmAttempt"] = currentJournalAttempt;
                                 meta["modelId"] = leaf.Key;
+                                if (responseEffort is null)
+                                    meta.Remove("effort");
+                                else
+                                    meta["effort"] = responseEffort;
                                 if (request is not null)
                                     meta["virtualModelKey"] = route.Key;
                                 return await commitAssistantSegment(message, deliver)
@@ -501,6 +533,19 @@ internal sealed class ModelRequestOwner(
                         // A cancelled plan still records its durable start/abort, without a new notice.
                         if (!cancellationToken.IsCancellationRequested)
                             beginAttempt?.Invoke();
+                        if (!overviewOpen && Overview is { } overview)
+                        {
+                            overviewOpen = true;
+                            overviewFlight = overview.ModelAttemptStarted(
+                                sessionId,
+                                journalPurpose,
+                                captured.RouteKey,
+                                request is null ? null : route.Key,
+                                leaf.Key,
+                                leaf.ProviderKey,
+                                attempt
+                            );
+                        }
                         if (journal is not null && currentJournalRequestId is not null)
                             await JournalAttemptStartAsync(
                                     journal,
@@ -521,7 +566,11 @@ internal sealed class ModelRequestOwner(
                 };
                 async Task<ChatResult> SettleAsync(ChatResult result)
                 {
-                    result = result with { Usage = ModelUsageCost.Complete(leaf, result) };
+                    result = result with
+                    {
+                        Usage = ModelUsageCost.Complete(leaf, result),
+                        ConcreteModelId = attributedModel,
+                    };
                     var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     var duration = Stopwatch
                         .GetElapsedTime(requestStarted ?? Stopwatch.GetTimestamp())
@@ -537,6 +586,10 @@ internal sealed class ModelRequestOwner(
                             ["durationMs"] = duration,
                         };
                         meta["modelId"] = attributedModel;
+                        if (responseEffort is null)
+                            meta.Remove("effort");
+                        else
+                            meta["effort"] = responseEffort;
                         if (currentJournalRequestId is not null)
                         {
                             meta["llmRequestId"] = currentJournalRequestId;
@@ -721,7 +774,8 @@ internal sealed class ModelRequestOwner(
                             token: cancellationToken,
                             concreteModelId: leaf.Key,
                             compatibility: options.HistoryCompatibility,
-                            imageInput: leaf.ImageInput
+                            imageInput: leaf.ImageInput,
+                            audioInput: leaf.AudioInput
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)
@@ -729,12 +783,33 @@ internal sealed class ModelRequestOwner(
                         throw new ModelPreparationException(error.Message, error);
                     }
                 }
+                var firstOutput = false;
                 var service = ConfiguredModelRequests.CreatePreparedService(
                     http,
                     leaf,
                     options,
                     providerCache,
-                    progress,
+                    // Only a watched attempt reports its first output: the first text, reasoning
+                    // or tool call, not an empty output item.
+                    progress is null || Overview is not { Active: true } feed
+                        ? progress
+                        : (id, value) =>
+                        {
+                            if (
+                                !firstOutput
+                                && overviewFlight != 0
+                                && (
+                                    value.Text.Length > 0
+                                    || value.Reasoning.Length > 0
+                                    || value.ToolCalls.Count > 0
+                                )
+                            )
+                            {
+                                firstOutput = true;
+                                feed.ModelFirstToken(overviewFlight);
+                            }
+                            progress(id, value);
+                        },
                     websockets,
                     scope
                 );
@@ -752,10 +827,12 @@ internal sealed class ModelRequestOwner(
                     result = await SettleAsync(result);
                     if (request is not null)
                         routing.Success(request, leaf.Key);
+                    OverviewEnded("ok");
                     succeeded = true;
                     return result;
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException error)
+                    when (error is SessionTurnShutdownException || cancellationToken.IsCancellationRequested)
                 {
                     FoxwarmTraces.End(attemptSpan, "cancelled", nameof(OperationCanceledException));
                     await RecordFailedAttemptAsync(
@@ -833,7 +910,8 @@ internal sealed class ModelRequestOwner(
                             instructions,
                             requestDefaults.Instructions,
                             requestDefaults.Tools,
-                            history
+                            history,
+                            ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
                     await RecordFailedAttemptAsync(
                         "failure",
@@ -868,6 +946,7 @@ internal sealed class ModelRequestOwner(
                     journalAttempt = 0;
                     if (attempt == maxAttempts)
                         maxAttempts++;
+                    OverviewEnded("error", failure.Status, failure.Kind, retry: true);
                     continue;
                 }
                 // Key, access and model-ID rejections do not improve by repeating the same
@@ -896,6 +975,13 @@ internal sealed class ModelRequestOwner(
                     || terminalTarget
                     || attempt == maxAttempts
                     || cause is not null && !failsOver;
+                OverviewEnded(
+                    "error",
+                    failure.Status,
+                    failure.Kind,
+                    retry: !final,
+                    cooldown: routed?.EnteredCooldown == true
+                );
                 var reason =
                     ModelAttemptFailure.Summary(
                         ConfiguredModelRequests.SafeReason(failure.Message, leaf)
@@ -909,6 +995,8 @@ internal sealed class ModelRequestOwner(
                         attempt,
                         retryIntervals?.Invoke(captured.RouteKey) ?? route.RetryIntervalsMs
                     );
+                // Armed before the notice, so Retry now also ends a wait that hasn't started yet.
+                using var backoff = final ? null : retryWake?.Arm(cancellationToken);
                 var value = new ModelRetryEvent(
                     attempt,
                     maxAttempts,
@@ -921,7 +1009,8 @@ internal sealed class ModelRequestOwner(
                     final ? null : retryDelay,
                     final,
                     cause,
-                    explanation
+                    explanation,
+                    backoff?.Id
                 );
                 var delivered = false;
                 if (retry is not null)
@@ -951,10 +1040,17 @@ internal sealed class ModelRequestOwner(
                     {
                         TerminalNoticeDelivered = delivered,
                     };
-                if (delay is null)
-                    await Task.Delay(retryDelay, cancellationToken);
-                else
-                    await delay(retryDelay, cancellationToken);
+                try
+                {
+                    // Yield, so Retry now's caller never runs the next attempt inline.
+                    await (delay ?? Task.Delay)(retryDelay, backoff?.Token ?? cancellationToken)
+                        .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // Retry now ended the backoff.
+                }
+                backoff?.Dispose();
                 cancellationToken.ThrowIfCancellationRequested();
                 // Semantic owner preparation is awaited outside provider failure/health handling.
                 if (scope == ModelRequestScope.Canonical && prepareRetry is not null)
@@ -975,6 +1071,9 @@ internal sealed class ModelRequestOwner(
         }
         catch (Exception preparationOrRequestError)
         {
+            OverviewEnded(
+                preparationOrRequestError is OperationCanceledException ? "abort" : "error"
+            );
             if (interaction is not null)
                 await interaction.MoveToErrorAsync().ConfigureAwait(false);
             // Local preparation can fail before the accepted manifest settles. Resolve it before returning.

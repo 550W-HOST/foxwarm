@@ -106,11 +106,14 @@ internal sealed partial class SessionCatalog
             result["approvals"] = (long)Math.Min(approvals, SessionApprovals.MaxPending);
         if (Flag(questions["waiting"]))
             result["waiting"] = true;
+        if (Strings(questions["waitingQuestionIds"], SessionQuestions.MaxOpen, 256) is { } waited)
+            result["waitingQuestionIds"] = waited;
         return result;
     }
 
     internal static JsonObject Project(JsonObject raw)
     {
+        raw = ExternalRuntimeState.Current(raw);
         var id = Text(raw["id"]);
         if (string.IsNullOrEmpty(id))
             throw new InvalidDataException("Invalid Session catalog ID.");
@@ -224,13 +227,13 @@ internal sealed partial class SessionCatalog
         };
         if (meta.Count > 0)
             result["meta"] = meta;
-        if (Text(raw["runtime"]) == ClaudeRuntimeState.Kind)
+        if (ExternalRuntimeState.IsExternalKind(Text(raw["runtime"])))
         {
-            result["runtime"] = ClaudeRuntimeState.Kind;
+            result["runtime"] = Text(raw["runtime"]);
             var external = new JsonObject();
-            foreach (var key in new[] { "status", "model", "authMethod", "lastResult" })
+            foreach (var key in ExternalRuntimeState.PresentedKeys)
                 Copy(raw["externalRuntime"] as JsonObject, external, key);
-            external["canContinue"] = ClaudeRuntimeState.CanContinue(
+            external["canContinue"] = ExternalRuntimeState.CanContinue(
                 raw,
                 Number(result["queueLength"]) > 0
             );

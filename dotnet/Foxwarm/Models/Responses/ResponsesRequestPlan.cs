@@ -12,11 +12,8 @@ internal static class ResponsesRequestPlan
     {
         if (options.ImageGenerationOnly)
             return ImageGenerationRequests.Build(history, options);
-        var messageEffort =
-            MessageEffort.Applies(options) && options.ExtraFields?.ContainsKey("input") != true;
-        var effort = messageEffort
-            ? MessageEffort.TopLevel(options, history)
-            : options.Effort;
+        var messageEffort = MessageEffort.Replays(options, anthropic: false);
+        var effort = messageEffort ? MessageEffort.TopLevel(options, history) : options.Effort;
         var body = ResponsesRequestSerializer.BuildRequestWithImages(
             history,
             options.RequestModel,

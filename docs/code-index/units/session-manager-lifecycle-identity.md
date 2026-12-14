@@ -1,6 +1,6 @@
 # Unit: Session manager lifecycle, deletion, and identity moves
 
-Files: `dotnet/Foxwarm/Sessions/SessionManager.AgentAdmission.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AgentDeletion.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Deletion.cs`, `dotnet/Foxwarm/Sessions/SessionManager.DeletionClaims.cs`, `dotnet/Foxwarm/Sessions/SessionManager.IdentityArtifacts.cs`, `dotnet/Foxwarm/Sessions/SessionManager.IdentityMove.cs`, `dotnet/Foxwarm/Sessions/SessionManager.IdentityRecovery.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Lifecycle.cs`
+Files: `dotnet/Foxwarm/Sessions/SessionManager.AgentAdmission.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AgentDeletion.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Deletion.cs`, `dotnet/Foxwarm/Sessions/SessionManager.DeletionClaims.cs`, `dotnet/Foxwarm/Sessions/SessionManager.IdentityArtifacts.cs`, `dotnet/Foxwarm/Sessions/SessionManager.IdentityMove.cs`, `dotnet/Foxwarm/Sessions/SessionManager.IdentityRecovery.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Lifecycle.cs`, `dotnet/Foxwarm/Sessions/HostShuttingDownException.cs`
 
 ## Purpose
 
@@ -13,6 +13,8 @@ Lifecycle methods claim exact identity/deletion gates before changing owner/stor
 ## Contract and side effects
 
 Concurrent create/delete/move/queue/busy races resolve through manager claims, not catalog guesses. A registered runner carries a transient exact-entry execution scope through settlement. During host closure, that scope permits its own committed tool/cwd settlement on the ordinary mutation/save lane without reopening processing admission. It is not a long-held mutation lease: normal deletion can still claim a busy target and send Stop before waiting for its owner, and unrelated/new callers remain rejected. Pending/ambiguous identity evidence fails startup or operation closed; historical aliases remain read-only. A post-rename/post-authority failure is reported as committed/partial, never silently compensated by deleting pre-existing Archive rows.
+
+After `BeginShutdown` closes admission, manager and runtime entry points refuse new work with `HostShuttingDownException` ("Host is shutting down."). It derives from `InvalidOperationException`, so existing callers keep their handling; HTTP answers it with a [retryable 503](./dotnet-webui-core.md#contract-and-side-effects).
 
 Catalog removal commits before synchronous topology notification. WebUI revocation uses its [HTTP registration lifetime fence](./dotnet-access-identities.md#browser-boundary-and-retained-effects) so a concurrently completed request cannot turn that notification into disposed-context access; genuine callback failures retain the same partial/committed outcomes.
 

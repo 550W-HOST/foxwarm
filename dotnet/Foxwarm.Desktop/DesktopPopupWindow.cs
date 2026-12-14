@@ -42,6 +42,11 @@ internal sealed partial class DesktopPopupWindow : Window
         if (frameKind != DesktopWindowFrame.System)
             frame = new DesktopFrame(this, view, webViews.IsAppUri, frameKind, webViews.InstanceMenu is { } menu ? anchor => menu(this, anchor) : null);
         Place(opener, width, height);
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState != WindowActivationState.Deactivated)
+                webViews.Activated?.Invoke();
+        };
         Closed += (_, _) =>
         {
             closed = true;

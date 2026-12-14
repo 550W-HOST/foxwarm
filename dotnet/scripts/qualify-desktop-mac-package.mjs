@@ -291,8 +291,16 @@ try {
 
   stage = 'Setup save and native ToolScript turn'
   const models = JSON.stringify({ default: 'fixture', providers: { fixture: { providerType: 'openai-responses', baseUrl: provider, models: ['wire'], asyncCompact: false } } })
-  assert.equal((await api('POST', '/api/setup/models', { yaml: models })).status, 200)
+  const saved = await api('POST', '/api/setup/models', { yaml: models })
+  assert.equal(saved.status, 200)
   assert.equal((await api('GET', '/api/setup/status')).body.oobe, false)
+  // The first save leaves the mode choice pending; choosing full mode, as the WebUI's choice
+  // screen does, creates the welcome Session, so the restarted window opens on the workbench.
+  assert.equal(saved.body.modeChoicePending, true)
+  const chosen = await api('POST', '/api/webui/settings', { mode: 'full' })
+  assert.equal(chosen.status, 200, JSON.stringify(chosen.body))
+  assert.equal(chosen.body.firstSessionId, 'main')
+  assert.match(JSON.stringify((await api('GET', '/api/sessions/main/history')).body), /Foxwarm/)
   const session = (await api('POST', '/api/sessions', {})).body.sessionId
   assert(session)
   const route = '/api/sessions/' + encodeURIComponent(session)

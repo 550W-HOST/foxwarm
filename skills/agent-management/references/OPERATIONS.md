@@ -8,21 +8,22 @@ Agents use tools and `ctl` commands. Run `ctl help` or `ctl <noun> --help` for t
 
 | Tool or command | Use |
 | --- | --- |
-| `ctl agent create` (`create_agent`) | Create an Agent, optionally with initial local rules and placement defaults |
+| `ctl agent create` (`create_agent`) | Create an Agent, optionally with a display name, a description, initial local rules and placement defaults |
+| `ctl agent update` (`update_agent`) | Change an Agent's display name or description; an empty string clears a field |
 | `ctl agent set-rules` (`set_agent_rules`) | Replace the local rules of an Agent created from yours |
 | `ctl agent inherit` (`set_agent_inherit`) | Set or clear memory inheritance |
 | `ctl session create` (`create_session`) | Create a Session under an existing Agent |
 | `create_child_session` | Create a child Session, also in another Agent, optionally assigned a Task (`taskId`) and placed on a Node (`node`) |
 | `ctl session move` (`move_session`) | Rename a Session or move it to another Agent; the old ID remains an alias |
 | `ctl session delete` (`delete_session`) | Delete another Session's live record; its archive is kept |
-| `ctl agent list`, `ctl session list`, `ctl session status` | Inspect Agents and Sessions |
+| `ctl agent list`, `ctl session list`, `ctl session status` | Inspect Agents (with their display names and descriptions) and Sessions |
 | `ctl session refresh-snapshot` | Rebuild one Session's system prompt now |
 | `ctl memory read`, `write`, `edit`, `patch`, `delete` | The current Agent's memory, or another Agent's with `--agent <name>` |
 | `task`, `ctl node ...` | Assignments and execution environments |
 
 Policy rules name the builtin in parentheses, not the command.
 
-Users have commands: `/agent list|create|delete|inherit`, `/session ...` (including `move`, `parent`, `unparent`, `delete` and `refresh-snapshot`) and `/node ...`. When a step needs a command, tell the user exactly what to run. Do not simulate a user request to run a command yourself.
+Users have commands: `/agent list|create|update|delete|inherit`, `/session ...` (including `move`, `parent`, `unparent`, `delete` and `refresh-snapshot`) and `/node ...`. When a step needs a command, tell the user exactly what to run. Do not simulate a user request to run a command yourself.
 
 ## What an Agent's Sessions see
 

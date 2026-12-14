@@ -87,6 +87,11 @@ internal sealed partial class HostModels
             ?? provider["imageInput"]?.DeepClone()
             ?? defaults["imageInput"]?.DeepClone()
             ?? JsonValue.Create(true);
+        config["audioInput"] =
+            model?["audioInput"]?.DeepClone()
+            ?? provider["audioInput"]?.DeepClone()
+            ?? defaults["audioInput"]?.DeepClone()
+            ?? JsonValue.Create(false);
         foreach (var scope in new[] { provider, model })
             if (
                 scope?.ContainsKey("keepReasoningOnError") == true
@@ -270,6 +275,7 @@ internal sealed partial class HostModels
                             or "maxOutput"
                             or "providerImageOutputFormat"
                             or "imageInput"
+                            or "audioInput"
                             or "retryIntervalsMs"
                             or "textRedaction"
                             or "idleCompactMinutes"
@@ -315,6 +321,12 @@ internal sealed partial class HostModels
             && (scope["imageInput"] is not JsonValue flag || !flag.TryGetValue<bool>(out _))
         )
             throw new InvalidDataException(label + ".imageInput must be boolean.");
+        if (
+            modelsScope
+            && scope.ContainsKey("audioInput")
+            && (scope["audioInput"] is not JsonValue audio || !audio.TryGetValue<bool>(out _))
+        )
+            throw new InvalidDataException(label + ".audioInput must be boolean.");
     }
 
     internal static IReadOnlyList<int> DefaultRetryIntervalsMs { get; } =

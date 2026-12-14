@@ -117,4 +117,102 @@ public sealed class CodeRoutesTests
             (await f.Client.GetAsync("/vscode-web/static/missing.js")).StatusCode
         );
     }
+
+    [Fact]
+    public async Task Inline_read_serves_a_sandboxed_document_typed_by_extension()
+    {
+        await using var f = await Fixture.Create();
+        var html = Path.Combine(f.Work, "report.html");
+        await File.WriteAllTextAsync(html, "<script>document.title='x'</script>");
+        var pdf = Path.Combine(f.Work, "paper.pdf");
+        await File.WriteAllTextAsync(pdf, "%PDF-1.4");
+        var fakePdf = Path.Combine(f.Work, "fake.pdf");
+        await File.WriteAllTextAsync(fakePdf, "<h1>not a pdf</h1>");
+        var notes = Path.Combine(f.Work, "notes.unknownext");
+        await File.WriteAllTextAsync(notes, "plain words");
+        var binary = Path.Combine(f.Work, "data.bin");
+        await File.WriteAllBytesAsync(binary, [1, 0, 2, 3]);
+        using var anonymous = new HttpClient { BaseAddress = f.Client.BaseAddress };
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await anonymous.GetAsync(f.Fs("read-file", html) + "&inline=1")).StatusCode
+        );
+
+        async Task<HttpResponseMessage> Inline(string path)
+        {
+            var response = await f.Client.GetAsync(f.Fs("read-file", path) + "&inline=1");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+            return response;
+        }
+
+        using var page = await Inline(html);
+        Assert.Equal("text/html", page.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("inline", page.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.StartsWith("sandbox", page.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.DoesNotContain(
+            "allow-same-origin",
+            page.Headers.GetValues("Content-Security-Policy").Single()
+        );
+        using var document = await Inline(pdf);
+        Assert.Equal("application/pdf", document.Content.Headers.ContentType!.MediaType);
+        Assert.False(document.Headers.Contains("Content-Security-Policy"));
+        using var fake = await Inline(fakePdf);
+        Assert.Equal("application/octet-stream", fake.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", fake.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.StartsWith("sandbox", fake.Headers.GetValues("Content-Security-Policy").Single());
+        using var text = await Inline(notes);
+        Assert.Equal("text/plain", text.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("inline", text.Content.Headers.ContentDisposition!.DispositionType);
+        using var other = await Inline(binary);
+        Assert.Equal("application/octet-stream", other.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", other.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal([1, 0, 2, 3], await other.Content.ReadAsByteArrayAsync());
+        using var plain = await f.Client.GetAsync(f.Fs("read-file", html));
+        Assert.Equal("application/octet-stream", plain.Content.Headers.ContentType!.MediaType);
+        Assert.Null(plain.Content.Headers.ContentDisposition);
+    }
+
+    [Fact]
+    public async Task Read_serves_byte_ranges_for_media_players()
+    {
+        await using var f = await Fixture.Create();
+        var clip = Path.Combine(f.Work, "clip.mov");
+        var bytes = Enumerable.Range(0, 1000).Select(index => (byte)index).ToArray();
+        await File.WriteAllBytesAsync(clip, bytes);
+
+        async Task<HttpResponseMessage> Read(string query, string? range)
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                f.Fs("read-file", clip) + query
+            );
+            if (range is not null)
+                request.Headers.Add("Range", range);
+            return await f.Client.SendAsync(request);
+        }
+
+        using var whole = await Read("&inline=1", null);
+        Assert.Equal(HttpStatusCode.OK, whole.StatusCode);
+        Assert.Equal("bytes", whole.Headers.AcceptRanges.Single());
+        Assert.Equal("video/quicktime", whole.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(1000, whole.Content.Headers.ContentLength);
+
+        using var middle = await Read("&inline=1", "bytes=100-199");
+        Assert.Equal(HttpStatusCode.PartialContent, middle.StatusCode);
+        Assert.Equal("bytes 100-199/1000", middle.Content.Headers.ContentRange!.ToString());
+        Assert.Equal(bytes[100..200], await middle.Content.ReadAsByteArrayAsync());
+        Assert.Equal("video/quicktime", middle.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("inline", middle.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal("no-store", middle.Headers.CacheControl!.ToString());
+
+        using var tail = await Read("", "bytes=-10");
+        Assert.Equal(HttpStatusCode.PartialContent, tail.StatusCode);
+        Assert.Equal(bytes[990..], await tail.Content.ReadAsByteArrayAsync());
+        Assert.Equal("application/octet-stream", tail.Content.Headers.ContentType!.MediaType);
+
+        using var outside = await Read("&inline=1", "bytes=5000-");
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, outside.StatusCode);
+        Assert.Equal("bytes */1000", outside.Content.Headers.ContentRange!.ToString());
+    }
 }

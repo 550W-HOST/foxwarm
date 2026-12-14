@@ -90,7 +90,10 @@ internal sealed class SessionChatService(
                     hosted.Id,
                     leaf.Key,
                     token,
-                    hosted.Entry.WithState(state => AgentMemory.Selection(state.AuthorityEnvelope))
+                    hosted.Entry.WithState(state => AgentMemory.Selection(state.AuthorityEnvelope)),
+                    topLevel: hosted.Entry.WithState(state =>
+                        AgentMemory.TopLevel(state.AuthorityEnvelope)
+                    )
                 );
                 await hosted.Entry.SaveLane.CommitMemorySnapshotAsync(value);
             }
@@ -171,15 +174,20 @@ internal sealed class SessionChatService(
                     token.ThrowIfCancellationRequested();
                     // Dispatch tools against the same concrete leaf used for this attempt's declarations.
                     hosted.ToolModel = new(captured.Catalog, leaf, selectedRawModel);
+                    var (node, cwd) = hosted.Entry.WithState(state =>
+                        (
+                            hosted.ExecutionNode(state.AuthorityEnvelope),
+                            SessionWait.Text(state.AuthorityEnvelope["cwd"]) ?? ""
+                        )
+                    );
                     var current = new EffectiveRequestSelection(
                         leaf.Key,
-                        hosted.Entry.WithState(state =>
-                            hosted.ExecutionNode(state.AuthorityEnvelope)
-                        ),
+                        node,
                         effort,
                         selectedRawModel is not null && !captured.Catalog.Contains(selectedRawModel)
                             ? selectedRawModel
-                            : null
+                            : null,
+                        cwd
                     );
                     var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
                         current,
@@ -218,7 +226,9 @@ internal sealed class SessionChatService(
                                 ) ?? ""
                             ) == capturedSnapshot;
                     }),
-                steeringNeedsSafePoint: parent => hosted.Compactor.NeedsThresholdMaintenance(parent)
+                steeringNeedsSafePoint: parent =>
+                    hosted.Compactor.NeedsThresholdMaintenance(parent),
+                retryWake: hosted.RetryWake
             );
         }
         catch (SessionTurnShutdownException)

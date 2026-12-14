@@ -1,4 +1,5 @@
 // Installs the demo fetch, WebSocket and image-source shims before the WebUI boots.
+import { disableRawFileView } from '../../src/nodeFiles'
 import { createDemoServer, showReadOnlyNotice, type DemoServer, type DemoSnapshot } from './mock'
 
 type Listener = (event: any) => void
@@ -24,6 +25,7 @@ class DemoSocket {
   onerror: Listener | null = null
   private listeners = new Map<string, Set<Listener>>()
   private sentSessions = new Set<string>()
+  private overviewId = ''
 
   constructor(readonly url: string, private readonly server: DemoServer, private readonly realtime: boolean) {
     setTimeout(() => {
@@ -76,7 +78,11 @@ class DemoSocket {
     if (message.logs?.id) {
       this.emit({ type: 'logs-error', logsId: message.logs.id, message: 'Logs are not available in the demo.' })
     }
+    const overviewId = typeof message.overview?.id === 'string' ? message.overview.id : ''
+    const newOverview = overviewId && overviewId !== this.overviewId
+    this.overviewId = overviewId
     this.emit({ type: 'subscriptions-applied', revision: message.revision })
+    if (newOverview) this.emit(this.server.overviewSnapshot(overviewId))
   }
 
   close(code = 1000, reason = '') {
@@ -117,6 +123,9 @@ export function installDemo(snapshot: DemoSnapshot): DemoServer {
   } as unknown as typeof WebSocket
   Object.assign(DemoWebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })
   window.WebSocket = DemoWebSocket
+
+  // Open in new tab navigates to the raw file on the server, which the static site doesn't have.
+  disableRawFileView()
 
   // Images, file previews and other element sources do not go through fetch.
   const rewrite = (value: unknown) => typeof value === 'string' ? server.resourceUrl(value) ?? value : value

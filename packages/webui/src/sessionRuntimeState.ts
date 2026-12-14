@@ -9,6 +9,8 @@ export interface SessionRuntimeRetryDetails {
   maxAttempts: number
   nextAttempt?: number
   retryAt?: number
+  /** The pending backoff's transient ID, which Retry now addresses. */
+  waitId?: string
   reason?: string
 }
 

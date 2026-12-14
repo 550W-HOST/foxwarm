@@ -9,6 +9,7 @@ This is a render-only boundary. Provider data and persisted request timing remai
 ## Units and integration
 
 - [Image preview](../units/webui-image-preview.md) — shared full-viewport attachment viewer across composer, history/tools and reply files.
+- [File viewer](../units/webui-file-viewer.md) — the shared modal file viewer and the file-link menu.
 - [Timeline renderer](../units/webui-chat-timeline.md) — maps derived rows to ordinary and nested surfaces.
 - [Timeline rows](../units/webui-timeline-rows.md) — grouping, Reasoning ownership, Conversation projection and Search disclosure.
 - [Usage and timing](../units/webui-timeline-usage-timing.md) — request attribution, Activity intervals and time markers.

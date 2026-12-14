@@ -16,6 +16,10 @@ internal sealed class MainHost : IAsyncDisposable
     private readonly MainLog? log;
     private readonly FoxwarmTraces? traces;
     private readonly LogRotation rotation;
+
+    // Phase timings for the Main log; only hosts that capture it keep them.
+    private readonly MainPhaseTimeline? startup;
+    private MainPhaseTimeline? shutdownPhases;
     internal WebApplication App =>
         host as WebApplication
         ?? throw new InvalidOperationException("HTTP is disabled for this host.");
@@ -66,7 +70,8 @@ internal sealed class MainHost : IAsyncDisposable
         McpInboundHttp? inboundMcp,
         MainLog? log,
         FoxwarmTraces? traces,
-        string dataRoot
+        string dataRoot,
+        MainPhaseTimeline? startup
     )
     {
         this.sessions = sessions;
@@ -75,6 +80,7 @@ internal sealed class MainHost : IAsyncDisposable
         this.host = host;
         this.log = log;
         this.traces = traces;
+        this.startup = log is null ? null : startup;
         if (sessions.ManagedChannels is { } channels)
             channelStopping = Lifetime.ApplicationStopping.Register(() =>
             {
@@ -84,12 +90,30 @@ internal sealed class MainHost : IAsyncDisposable
         rotation = new LogRotation(Path.Combine(dataRoot, "state", "logs"), sessions.ExecLogRoots);
         if (log is not null)
             Lifetime.ApplicationStarted.Register(() =>
+            {
                 Console.WriteLine(
                     HttpEnabled
                         ? "Main HTTP listening: " + string.Join(", ", App.Urls)
                         : "Main started without HTTP."
-                )
-            );
+                );
+                if (this.startup is { } phases)
+                {
+                    phases.Mark("hostStart");
+                    Console.WriteLine("Main startup phases (ms): " + phases.Format() + ".");
+                }
+            });
+    }
+
+    // The first observed stop request or disposal starts the shutdown timeline.
+    private MainPhaseTimeline? BeginShutdownTiming(string trigger)
+    {
+        if (log is null)
+            return null;
+        var created = MainPhaseTimeline.StartNow();
+        if (Interlocked.CompareExchange(ref shutdownPhases, created, null) is { } existing)
+            return existing;
+        Console.WriteLine($"Main shutdown started ({trigger}).");
+        return created;
     }
 
     internal static Task<MainHost> CreateAsync(
@@ -97,7 +121,8 @@ internal sealed class MainHost : IAsyncDisposable
         ModelConfiguration configuration,
         HttpServerSettings http,
         string? distRoot = null,
-        bool captureDiagnostics = false
+        bool captureDiagnostics = false,
+        MainPhaseTimeline? startup = null
     ) =>
         CreateAsync(
             args,
@@ -107,7 +132,8 @@ internal sealed class MainHost : IAsyncDisposable
             http,
             distRoot,
             configuration.Paths,
-            captureDiagnostics: captureDiagnostics
+            captureDiagnostics: captureDiagnostics,
+            startup: startup
         );
 
     internal static async Task<MainHost> CreateAsync(
@@ -119,9 +145,12 @@ internal sealed class MainHost : IAsyncDisposable
         string? distRoot,
         HostPaths? paths = null,
         Foxwarm.Channels.ChannelTransportDependencies? channelDependencies = null,
-        bool captureDiagnostics = false
+        bool captureDiagnostics = false,
+        MainPhaseTimeline? startup = null
     )
     {
+        // An entry that started timing earlier (process start, lock) passes its timeline.
+        var phases = captureDiagnostics ? startup ?? MainPhaseTimeline.StartNow() : null;
         if (http.HttpEnabled)
             configuration.Access.ReserveInstanceToken(http.Token);
         configuration.Secrets.Open();
@@ -156,6 +185,7 @@ internal sealed class MainHost : IAsyncDisposable
             log?.Dispose();
             throw;
         }
+        phases?.Mark("construction");
         if (
             log is not null
             && configuration
@@ -171,17 +201,19 @@ internal sealed class MainHost : IAsyncDisposable
         IHost? headless = null;
         try
         {
-            await sessions.LoadMainHostAsync();
+            await sessions.LoadMainHostAsync(phases);
             terminals = new TerminalRegistry(dataRoot, CancellationToken.None);
+            phases?.Mark("terminals");
             var runtime = new SessionRuntime(sessions);
             var router = new MessageRouter(runtime);
             sessions.InitializeChannels(router, configuration, channelDependencies);
+            phases?.Mark("channels");
             if (!http.HttpEnabled)
             {
                 var builder = Host.CreateApplicationBuilder(
                     new HostApplicationBuilderSettings
                     {
-                        Args = args,
+                        Args = HttpServer.HostArguments(args),
                         ContentRootPath = paths?.ApplicationRoot ?? AppContext.BaseDirectory,
                     }
                 );
@@ -190,7 +222,7 @@ internal sealed class MainHost : IAsyncDisposable
                 headless
                     .Services.GetRequiredService<IHostApplicationLifetime>()
                     .ApplicationStopping.Register(sessions.BeginShutdown);
-                return new MainHost(sessions, terminals, headless, null, log, traces, dataRoot);
+                return new MainHost(sessions, terminals, headless, null, log, traces, dataRoot, phases);
             }
             server = new HttpServer(
                 args,
@@ -202,7 +234,8 @@ internal sealed class MainHost : IAsyncDisposable
                 http.Address,
                 http.WebUiEnabled,
                 http.BindAddress,
-                http.Desktop
+                http.Desktop,
+                phases
             );
             if (server.WebUiEnabled)
             {
@@ -210,6 +243,7 @@ internal sealed class MainHost : IAsyncDisposable
                     server.App
                 );
                 Console.WriteLine("WebUI transport registered.");
+                phases?.Mark("webui");
             }
             return new MainHost(
                 sessions,
@@ -218,7 +252,8 @@ internal sealed class MainHost : IAsyncDisposable
                 server.InboundMcp,
                 log,
                 traces,
-                dataRoot
+                dataRoot,
+                phases
             );
         }
         catch (Exception error)
@@ -246,9 +281,12 @@ internal sealed class MainHost : IAsyncDisposable
     internal async Task WaitForShutdownAsync()
     {
         var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Registered after the host's own stopping callbacks, so this one runs first.
         using var registration = Lifetime.ApplicationStopping.Register(() =>
-            stopping.TrySetResult()
-        );
+        {
+            BeginShutdownTiming("stop requested");
+            stopping.TrySetResult();
+        });
         await stopping.Task.ConfigureAwait(false);
     }
 
@@ -261,15 +299,25 @@ internal sealed class MainHost : IAsyncDisposable
     private async Task DisposeCoreAsync()
     {
         using var traceOwner = traces;
+        var phases = BeginShutdownTiming(
+            Lifetime.ApplicationStopping.IsCancellationRequested
+                ? "stop requested"
+                : "host disposal"
+        );
+        phases?.Mark("handoff");
         sessions.BeginShutdown();
         if (sessions.ManagedChannels is { } channels)
             await channels.StopIngressAsync();
+        phases?.Mark("ingress");
         if (inboundMcp is not null)
             await inboundMcp.DisposeAsync().ConfigureAwait(false);
+        phases?.Mark("inboundMcp");
         try
         {
             // Do not let RunAsync dispose ASP.NET (including Node sockets) first.
-            await sessions.ShutdownAsync().ConfigureAwait(false);
+            await sessions.ShutdownAsync(phases).ConfigureAwait(false);
+            // Any remainder when another caller had already started Session shutdown.
+            phases?.Mark("sessionShutdown");
         }
         catch (SessionTurnDrainException error)
         {
@@ -280,16 +328,24 @@ internal sealed class MainHost : IAsyncDisposable
         }
         if (sessions.ManagedChannels is { } managed)
             await managed.DisposeAsync();
+        phases?.Mark("channels");
         await terminals.DisposeAsync().ConfigureAwait(false);
+        phases?.Mark("terminals");
         await host.StopAsync().ConfigureAwait(false);
+        phases?.Mark("httpStop");
         if (host is IAsyncDisposable asyncHost)
             await asyncHost.DisposeAsync().ConfigureAwait(false);
         else
             host.Dispose();
+        phases?.Mark("hostDispose");
         await rotation.DisposeAsync().ConfigureAwait(false);
         channelStopping.Dispose();
-        await sessions.DisposeAsync().ConfigureAwait(false);
+        phases?.Mark("logRotation");
+        await sessions.DisposeAsync(phases).ConfigureAwait(false);
         sessions.Secrets?.Dispose();
+        phases?.Mark("secrets");
+        if (phases is not null)
+            Console.WriteLine("Main shutdown phases (ms): " + phases.Format() + ".");
         if (log is not null)
             Console.WriteLine("Main stopped.");
         log?.Dispose();

@@ -10,15 +10,16 @@ import SystemTimers, { SessionTimersSection } from './SystemTimers'
 import SystemWebhooks, { useWebhookList } from './SystemWebhooks'
 import SystemUsage from './SystemUsage'
 import SystemActivity from './SystemActivity'
+import SystemOverview from './SystemOverview'
 import type { ActivityFilters } from '../activity'
 import type { UsagePeriod } from '../usageOverview'
 import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type AgentTab } from './SystemAgents'
 import type { InstallationPrompt } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { renderMetaBadge } from './SystemShared'
-import { buildAgentCreationBody, type AgentSettingsChanges } from '../agentCreation'
+import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
-import { missingNodeTarget } from '../nodeTargets'
+import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -34,9 +35,10 @@ import type { MessageKey } from '../i18n/core'
 // The Timeline shares Chat rendering pieces; load them only when it is opened.
 const SessionSequenceView = lazy(() => import('./SessionSequenceView'))
 
-export type SystemSection = 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity'
+export type SystemSection = 'overview' | 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity'
 
 export const SYSTEM_SECTIONS = [
+  { id: 'overview', label: 'system.section.overview' },
   { id: 'agents', label: 'system.section.agents' },
   { id: 'sessions', label: 'system.section.sessions' },
   { id: 'nodes', label: 'system.section.nodes' },
@@ -48,6 +50,7 @@ export const SYSTEM_SECTIONS = [
 ] as const satisfies ReadonlyArray<{ id: SystemSection; label: MessageKey }>
 
 const SECTION_SUBTITLES = {
+  overview: 'system.subtitle.overview',
   agents: 'system.subtitle.agents',
   sessions: 'system.subtitle.sessions',
   nodes: 'system.subtitle.nodes',
@@ -65,7 +68,7 @@ interface SystemViewProps {
   section?: SystemSection
   onSectionChange?: (section: SystemSection) => void
   onCreateAgent?: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession?: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code') => Promise<void>
+  onCreateSession?: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection) => Promise<void>
   onAgentsChanged?: () => void | Promise<void>
   onOpenAgentMemory?: (memoryRoot: string, filePath?: string) => void
   /** Opens Setup on its Authorization tab. */
@@ -84,6 +87,16 @@ interface SystemViewProps {
 
 /** The Agents inspector's selection, kept while System is unmounted (one System tab exists). */
 const agentSelectionMemory: { agent: string | null; tab: AgentTab; request: number } = { agent: null, tab: 'overview', request: 0 }
+// The last Sessions filter request applied; like an Agent request, a remount doesn't replay it.
+let appliedSessionsRequest = 0
+
+/** Node order in System: master, then online Nodes, then by name. */
+function compareDisplayNodes(left: WebUiNodeTarget, right: WebUiNodeTarget) {
+  if (left.id === 'master') return -1
+  if (right.id === 'master') return 1
+  if (left.online !== right.online) return left.online ? -1 : 1
+  return left.displayName.localeCompare(right.displayName)
+}
 
 export default function SystemView({
   currentSession,
@@ -127,7 +140,8 @@ export default function SystemView({
   const { nodes: nodeTargets, agentDefaultNode, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory()
   // Before the first load completes or fails, Nodes the directory doesn't list yet are loading, not unavailable.
   const nodeTargetsSettled = nodeDirectoryLoaded || !!nodeTargetsError
-  const [section, setSectionState] = useState<SystemSection>(requestedSection || 'sessions')
+  // A System page without a requested section opens on Overview.
+  const [section, setSectionState] = useState<SystemSection>(requestedSection || 'overview')
   useEffect(() => { if (requestedSection) setSectionState(requestedSection) }, [requestedSection])
   const onSectionChangeRef = useRef(onSectionChange); onSectionChangeRef.current = onSectionChange
   // The phone section strip scrolls sideways; keep the selected section in view.
@@ -161,7 +175,8 @@ export default function SystemView({
     setAgentDetailRequest(value => value + 1)
   }, [agentRequest?.agent, agentRequest?.nonce])
   useEffect(() => {
-    if (!sessionsRequest) return
+    if (!sessionsRequest || sessionsRequest.nonce <= appliedSessionsRequest) return
+    appliedSessionsRequest = sessionsRequest.nonce
     setSection('sessions')
     setSessionsView('list')
     setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
@@ -377,15 +392,24 @@ export default function SystemView({
     for (const nodeId of nodeSessionCounts.keys()) {
       if (!byId.has(nodeId)) byId.set(nodeId, missingNodeTarget(nodeId, !nodeTargetsSettled))
     }
-    return [...byId.values()].sort((left, right) => {
-      if (left.id === 'master') return -1
-      if (right.id === 'master') return 1
-      if (left.online !== right.online) return left.online ? -1 : 1
-      return left.displayName.localeCompare(right.displayName)
-    })
+    return [...byId.values()].sort(compareDisplayNodes)
   }, [nodeTargets, nodeSessionCounts, nodeTargetsSettled])
+  // Loaded Sessions per effective Node, counted once per Session list change.
+  const loadedNodeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const session of sessions) { const nodeId = getArchitectureSessionNodeId(session); counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
+    return counts
+  }, [sessions])
 
   const nodeMap = useMemo(() => new Map(displayNodes.map(node => [node.id, node])), [displayNodes])
+  // Where Agents start: the installation default and each Agent's own start Node.
+  const startNodes = useMemo(() => {
+    const result = new Map<string, NodeStartUse>()
+    const use = (id: string) => { let item = result.get(id); if (!item) result.set(id, item = { installation: false, agents: [] }); return item }
+    if (agentDefaultNode) use(agentDefaultNode).installation = true
+    for (const agent of agentRegistry) if (agent.defaultNode) use(agent.defaultNode).agents.push(agent.id)
+    return result
+  }, [agentDefaultNode, agentRegistry])
   const inspectedSession = inspectedSessionId ? sessionMap.get(inspectedSessionId) || null : null
   const inspectedParentId = inspectedSession ? normalizedParentMap.get(inspectedSession.id) : null
   const inspectedParent = inspectedParentId ? sessionMap.get(inspectedParentId) || null : null
@@ -432,7 +456,7 @@ export default function SystemView({
     await loadAgentRegistry(); setSelectedRegistryAgentId(agentId); await onAgentsChanged?.()
   }
 
-  const createSessionFromRegistry = async (agentId: string, sessionId?: string, runtime: 'foxwarm' | 'claude-code' = 'foxwarm') => {
+  const createSessionFromRegistry = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm') => {
     if (onCreateSession) await onCreateSession(agentId, sessionId, runtime)
     else {
       const response = await fetch(`${API_BASE_PATH}/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId, sessionId: sessionId || undefined, runtime }) })
@@ -469,7 +493,15 @@ export default function SystemView({
     { id: 'queued' as const, label: 'system.sessions.summary.queued' as const, value: summary.queuedSessions },
   ]
   const nodeLabels = useMemo(() => new Map(displayNodes.map(node => [node.id, node.displayName || node.id])), [displayNodes])
-  const nodeOptions = displayNodes.map(node => ({ id: node.id, label: node.displayName || node.id, count: sessions.filter(session => getArchitectureSessionNodeId(session) === node.id).length }))
+  // The node filter is local over loaded rows: it offers the directory, the Nodes loaded Sessions are on and
+  // the current filter, so the selected ID stays visible even after it leaves the other two.
+  const nodeOptions = useMemo(() => {
+    const byId = new Map(nodeTargets.map(node => [node.id, node]))
+    for (const nodeId of [...loadedNodeCounts.keys(), ...(nodeFilter ? [nodeFilter] : [])]) {
+      if (!byId.has(nodeId)) byId.set(nodeId, nodeMap.get(nodeId) ?? missingNodeTarget(nodeId, !nodeTargetsSettled))
+    }
+    return [...byId.values()].sort(compareDisplayNodes).map(node => ({ id: node.id, label: node.displayName || node.id, count: loadedNodeCounts.get(node.id) || 0 }))
+  }, [nodeTargets, loadedNodeCounts, nodeFilter, nodeMap, nodeTargetsSettled])
   /** Shows a Session in the Sessions list with its details. */
   const showSession = (sessionId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
@@ -482,6 +514,12 @@ export default function SystemView({
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null); setSelectedAgent(agentId)
     setSessionsView('list')
     setSection('sessions')
+  }
+  const showAgent = (agent: string) => {
+    setSelectedRegistryAgentId(agent)
+    setAgentTab('overview')
+    setSection('agents')
+    setAgentDetailRequest(value => value + 1)
   }
   const showNodeSessions = (nodeId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setModelFilter(null); setNodeFilter(nodeId)
@@ -586,14 +624,17 @@ export default function SystemView({
   const agentToolbar = (
     <div className="flex items-center gap-2">
       <span className="text-xs text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentCount })}</span>
-      <AgentCreationMenu agents={agentRegistry.map(agent => ({ id: agent.id, inherit: agent.inherit || undefined }))} currentAgent={selectedRegistryAgentId || undefined} compact onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
+      <AgentCreationMenu agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} compact onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
     </div>
   )
   const inspectSessionFromSection = (sessionId: string) => sessionMap.has(sessionId) ? showSession(sessionId) : onSelectSession(sessionId)
   // Sections whose list and details fill the pane and scroll separately when it is wide.
   const splitSection = section === 'agents' || section === 'timers' || section === 'webhooks' || (section === 'sessions' && sessionsView === 'list')
   const content = (
-    section === 'sessions' ? (
+    section === 'overview' ? (
+      <div className="pb-4"><SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={showAgent}
+        onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} /></div>
+    ) : section === 'sessions' ? (
       sessionsView === 'timeline' ? (
         <div className="space-y-4 pb-4">
           {sessionsHeaderRow}
@@ -622,7 +663,7 @@ export default function SystemView({
         agents={agentRegistry}
         error={agentRegistryError}
         sessions={sessions}
-        nodes={displayNodes}
+        nodes={nodeTargets}
         installDefaultNode={agentDefaultNode}
         installationPrompt={installationPrompt}
         selectedId={selectedRegistryAgentId}
@@ -650,7 +691,7 @@ export default function SystemView({
     ) : section === 'timers' ? (
       <SystemTimers phone={phone} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
     ) : (
-      <SystemNodes nodes={nodeTargets} loaded={nodeTargetsSettled} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
+      <SystemNodes nodes={nodeTargets} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
     )
   )
 

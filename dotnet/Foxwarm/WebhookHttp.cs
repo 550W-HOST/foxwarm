@@ -361,6 +361,8 @@ internal sealed class WebhookHttp
             await Reply(context, 503, Error("Webhook delivery could not be accepted."));
             return;
         }
+        if (admitted && !refused)
+            runtime.Manager.Overview.InputAdmitted(target, "webhook", id);
         if (refused)
         {
             activity.Refused(id);
@@ -414,9 +416,9 @@ internal sealed class WebhookHttp
                 action,
                 delivery,
                 target,
-                () =>
+                shutdown =>
                     Current(id, identity, hook)
-                        ? runtime.RunWebhookScriptAsync(target, script, id)
+                        ? runtime.RunWebhookScriptAsync(target, script, id, shutdown)
                         : throw new InvalidOperationException(
                             "The webhook configuration changed before its handler ran."
                         )
@@ -424,6 +426,7 @@ internal sealed class WebhookHttp
         )
         {
             case WebhookHandlerAdmission.Queued:
+                runtime.Manager.Overview.InputAdmitted(target, "webhook", id);
                 await Reply(context, 202, new JsonObject { ["accepted"] = true });
                 return;
             case WebhookHandlerAdmission.Duplicate:

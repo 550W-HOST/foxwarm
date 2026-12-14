@@ -131,7 +131,6 @@ export interface TimelineRowView {
   readonly suppressWebSearchCards: boolean
   readonly usageBadge: TimelineUsageBadgeView | null
   readonly timeMarker: TimelineTimeMarker | null
-  readonly usageAnchorRelative: boolean
   readonly systemLikeMessage: boolean
   readonly interleavedToolGroup: boolean
   readonly marginClass: string
@@ -145,7 +144,6 @@ export interface TimelineRowsInput {
   /** Original part ownership supplied to the nested Conversation detail timeline. */
   readonly reasoningPresentation?: ReasoningPresentation
   readonly isRunningTool?: boolean
-  readonly isMobile: boolean
   readonly showInterAgentMessages?: boolean
   readonly showCommentary?: boolean
   readonly timelineView: TimelineView
@@ -193,17 +191,21 @@ const normalizeMessageUsage = (value: unknown): NormalizedTokenUsage | null => {
 
 const getModelMessageUsage = (msg: Message) => msg.role === 'model' ? normalizeMessageUsage(msg.__meta?.usage) : null
 
-const formatUsageModel = (msg: Message): string => {
-  const modelId = typeof msg.__meta?.modelId === 'string' && msg.__meta.modelId.trim()
-    ? msg.__meta.modelId.trim()
-    : null
-  const virtualModelKey = typeof msg.__meta?.virtualModelKey === 'string' && msg.__meta.virtualModelKey.trim()
-    ? msg.__meta.virtualModelKey.trim()
-    : null
+const metaText = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim() : null
 
-  if (virtualModelKey) return `${virtualModelKey} → ${modelId || t('timeline.usage.unavailable')}`
-  return modelId || t('timeline.usage.unavailable')
+/** One response's model attribution: the concrete model with its recorded effort token, if any. */
+export const formatUsageModel = (msg: Message): string => {
+  const modelId = metaText(msg.__meta?.modelId)
+  const effort = metaText(msg.__meta?.effort)
+  const virtualModelKey = metaText(msg.__meta?.virtualModelKey)
+  const model = modelId ? (effort ? `${modelId} (${effort})` : modelId) : t('timeline.usage.unavailable')
+
+  return virtualModelKey ? `${virtualModelKey} → ${model}` : model
 }
+
+/** A group lists each distinct model attribution once, in first-seen order. */
+export const formatUsageModels = (models: string[]): string => [...new Set(models)].join(' • ')
 
 const getUsageTimestamp = (msg: Message): number | null | 'invalid' => {
   const timestamp = msg.__meta?.timestamp
@@ -243,10 +245,6 @@ const getGroupableSystemKind = (msg: Message): 'event' | 'goal-reminder' | 'task
   if (part.text && !/^\r?\n/.test(wrapper.slice(opening.length))) return null
   return wrapper.slice(opening.length).trimEnd().endsWith('</foxwarm-system>') ? kind : null
 }
-
-const systemKindLabel = (kind: 'event' | 'goal-reminder' | 'task-reminder') => (
-  kind === 'event' ? t('timeline.group.event') : kind === 'goal-reminder' ? t('timeline.group.goalReminder') : t('timeline.group.taskReminder')
-)
 
 const isGroupableSystemMessage = (msg: Message): boolean => getGroupableSystemKind(msg) !== null
 
@@ -331,10 +329,13 @@ const conversationRequests = (history: readonly Message[], visible: readonly Mes
 }
 
 /** Ordinary model output breaks a tool run; tool-linked images stay with their tool response. */
+/** An `ask_user` call that asks (not one that closes): its question card is content, not a tool. */
+const isQuestionCall = (call: FunctionCall | undefined): boolean => !!call && isAskUserCall(call) && typeof askUserArgs(call)?.close !== 'string'
+
 export const getGroupContentPartIndex = (msg: Message): number => msg.parts.findIndex((part) => (
   (part.text && part.text.trim()) || (part.system && String(part.system).trim()) ||
   (msg.role === 'model' && !part.toolUseId && !part.functionResponse &&
-    (part.inlineData || part.inlineDataRef || part.inlineDataUnavailable))
+    (part.inlineData || part.inlineDataRef || part.inlineDataUnavailable || isQuestionCall(part.functionCall)))
 ))
 
 const hasToolCalls = (msg: Message): boolean => msg.parts.some((part) => part.functionCall)
@@ -356,6 +357,15 @@ const precedingPairedModelCallIndex = (messages: Message[], index: number): numb
   return previousIndex >= 0 && messages[previousIndex].role === 'model' && hasToolCalls(messages[previousIndex])
     ? previousIndex
     : -1
+}
+
+/**
+ * A model message asking the user, and the response its card renders, stand outside tool runs: the
+ * asking call is a content break like model text, and its row is never a group member.
+ */
+const isQuestionRow = (messages: Message[], index: number): boolean => {
+  const owner = messages[index].role === 'tool' ? precedingPairedModelCallIndex(messages, index) : index
+  return owner !== -1 && messages[owner].role === 'model' && messages[owner].parts.some(part => isQuestionCall(part.functionCall))
 }
 
 /** A tool response that the preceding model call already renders stays in that call's card. */
@@ -467,7 +477,8 @@ const deriveGroup = (messages: Message[], scan: GroupScan, requestTimings: Deriv
         items.push({ name: 'system-llm-error', label: t('timeline.group.llmError'), tone: 'system' })
       }
     } else if (systemKind) {
-      items.push({ name: `system-${systemKind}`, label: systemKindLabel(systemKind), tone: 'system' })
+      // The kind's protocol name, as the card's tag shows it, untranslated like tool names.
+      items.push({ name: `system-${systemKind}`, label: systemKind, tone: 'system' })
     }
     const parts = index === start ? msg.parts.slice(startPartFrom) : msg.parts
     parts.forEach((part) => {
@@ -608,7 +619,6 @@ const sameRowView = (a: TimelineRowView, b: TimelineRowView): boolean => (
   && a.widthClass === b.widthClass
   && a.anchorKey === b.anchorKey
   && a.scrollbarAnchorKey === b.scrollbarAnchorKey
-  && a.usageAnchorRelative === b.usageAnchorRelative
   && (a.timeMarker === b.timeMarker || a.timeMarker?.timestamp === b.timeMarker?.timestamp)
   && sameRequestTiming(a.requestTiming, b.requestTiming)
   && sameUsageBadge(a.usageBadge, b.usageBadge)
@@ -715,7 +725,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     messages: input.messages.filter(message => !preview(message)),
     ...(input.historyMessages ? { historyMessages: input.historyMessages.filter(message => !preview(message)) } : {}),
   }
-  const { messages, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
+  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
   const grouped = timelineView === 'grouped'
   const reasoningPresentation = input.reasoningPresentation || deriveReasoningPresentation(messages, message => (
     !!getContextBlockMetaFromMessage(message) || message.role === 'user' && !isGroupableSystemMessage(message)
@@ -788,17 +798,13 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       suppressWebSearchCards: collapsedGroup,
       usageBadge,
       timeMarker: ownsAnchor ? timeMarkers[index] ?? null : null,
-      usageAnchorRelative: usageBadge !== null && !isMobile,
       systemLikeMessage,
       interleavedToolGroup: pairedToolResponse !== null,
       marginClass: activityDetails ? '' : nestedDepth > 0 ? 'mt-2' : (shouldSkipMargin ? '' : 'mt-4'),
-      widthClass: systemLikeMessage
-        ? (isMobile || nestedDepth > 0 ? 'w-full' : 'w-full max-w-[80%]')
-        : msg.role === 'user'
-          ? (nestedDepth > 0 ? 'max-w-[85%]' : 'max-w-[80%]')
-          : isMobile || nestedDepth > 0
-            ? 'w-full'
-            : 'w-full max-w-[80%]',
+      // Non-user messages fill the timeline's content width; user bubbles keep their cap.
+      widthClass: !systemLikeMessage && msg.role === 'user'
+        ? (nestedDepth > 0 ? 'max-w-[85%]' : 'max-w-[80%]')
+        : 'w-full',
       ...(nestedDepth === 0 && ownsAnchor ? { anchorKey: getMessageViewportAnchorKey(msg) || undefined } : {}),
       ...(nestedDepth === 0 && ownsAnchor ? { scrollbarAnchorKey: getContextScrollbarAnchorKey(msg) || undefined } : {}),
     }
@@ -936,7 +942,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         const foldedText = hasConversationText(part) && !textBody
         const image = hasConversationImage(part)
         const call = part.functionCall
-        if (call && isAskUserCall(call) && typeof askUserArgs(call)?.close !== 'string' && !msg.__meta?.queuedPreview) {
+        if (call && isQuestionCall(call) && !msg.__meta?.queuedPreview) {
           flushActivity()
           emitRow(index, null, false, null, { key: `${messageKeys[index]}-question-${call.id || partIndex}`, partIndex, question: call })
           return
@@ -1033,8 +1039,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
   }
   let cursor = 0
   while (cursor < messages.length) {
-    if (!isToolGroupableMessage(messages[cursor])) {
-      emitDetailedRow(cursor, null, false, null)
+    if (!isToolGroupableMessage(messages[cursor]) || isQuestionRow(messages, cursor)) {
+      // Thinking before an asking call stays folded with the group its break ended.
+      emitDetailedRow(cursor, null, false, isQuestionRow(messages, cursor) ? foldedThinkingOwnerKey : null)
       foldedThinkingOwnerKey = null
       cursor += 1
       continue

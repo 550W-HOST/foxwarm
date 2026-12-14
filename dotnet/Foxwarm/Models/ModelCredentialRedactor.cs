@@ -126,10 +126,12 @@ internal sealed class ModelCredentialRedactor
     {
         foreach (var secret in secrets)
             text = text.Replace(secret, "[redacted]", StringComparison.Ordinal);
+        // Hydrated images and audio never reach diagnostics as bytes.
         return Regex.Replace(
             text,
-            @"data:image/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]*",
-            "data:image/omitted;base64,[image omitted from diagnostics]"
+            @"data:(image|audio)/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]*",
+            match =>
+                $"data:{match.Groups[1].Value}/omitted;base64,[{match.Groups[1].Value} omitted from diagnostics]"
         );
     }
 }

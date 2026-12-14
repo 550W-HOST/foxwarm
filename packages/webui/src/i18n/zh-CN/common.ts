@@ -12,6 +12,7 @@ const zh: Translation<typeof en> = {
   'common.unavailable': '不可用',
   'common.loading': '正在加载…',
   'common.agentLabel': 'Agent：{agent}',
+  'common.agentNamedLabel': 'Agent：{name}（{agent}）',
   'common.nodeLabel': '节点：{node}',
   'common.back': '返回',
   'common.sentences': '{first}{second}',

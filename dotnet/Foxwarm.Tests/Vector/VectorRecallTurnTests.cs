@@ -27,6 +27,8 @@ public sealed class VectorRecallTurnTests
             owner,
             VectorFixture.Message("violet archived context")
         );
+        // Recall leaves out rows still in the caller's own active context.
+        await RecallNavigationTests.ClearActiveAsync(owner);
         await manager.ForceVectorIndexAsync(owner);
         var embeddingRequestsBefore = fixture.Peer.Requests.Count;
         fixture.Peer.Fail = embeddingFails;

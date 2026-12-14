@@ -144,6 +144,8 @@ internal sealed partial class SessionManager
             if (localVisible.Remove(previous))
                 volatileSequence++;
         }
+        // The old ID's Overview row leaves; the new one is marked by the owner's next change.
+        Overview.SessionChanged(previous);
     }
 
     internal Task<JsonObject> MoveIdentityAsync(
@@ -321,7 +323,7 @@ internal sealed partial class SessionManager
                 throw new InvalidDataException("Target Session ID is already reserved.");
             archiveIdentities.ValidateRename(old, target);
             deletionChannels.ValidateIdentityAuthority();
-            if (ClaudeRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
+            if (ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
             {
                 RuntimeCredentials.Revoke(owner);
                 if (owner.Processing || owner.Metadata().Busy)

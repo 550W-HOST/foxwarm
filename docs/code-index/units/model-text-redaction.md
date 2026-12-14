@@ -104,7 +104,8 @@ The neutral journal manifest still contains local original input; successful jou
 These paths do not pass through this wrapper; enabling `textRedaction` does not protect them:
 
 - Embedding requests (Vector) receive only stage-S secret masking.
-- The Claude runtime sends its prompt file and stdin through stage S only; Claude Code's own model requests and the tool results it receives are not redacted.
+- External runtimes send their instructions and prompt through stage S only; the agent's own model requests and the tool results it receives are not redacted.
+- Audio (user decision, 2026-12-12): clip bytes bypass text redaction. A hydrated clip is held outside the request JSON until serialization, so no slot walk or detector call sees it; its `[AUDIO: …]` label and the file locator are ordinary part text and are redacted. Speech inside the audio is sent as recorded ([D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input)).
 - Thinking replay: by decision, thinking is never detected or restored. Thinking produced before redaction was enabled, or by an unredacted history-compatible leaf, is replayed verbatim and may contain originals.
 
 ## Evidence

@@ -20,4 +20,10 @@ export default {
   'systemNodes.column.lastSeen': 'Last seen',
   'systemNodes.column.sessions': 'Sessions',
   'systemNodes.column.actions': 'Actions',
+  'systemNodes.missing.nodes': { one: '{count} Node no longer exists', other: '{count} Nodes no longer exist' },
+  'systemNodes.missing.sessions': { one: 'referenced by {count} Session', other: 'referenced by {count} Sessions' },
+  'systemNodes.missing.more': 'Show {count} more',
+  'systemNodes.missing.shown': '{shown} of {total}',
+  'systemNodes.startNode.installation': 'Default start Node of the installation',
+  'systemNodes.startNode.agents': { one: 'Start Node of Agent {agents}', other: 'Start Node of Agents {agents}' },
 } as const

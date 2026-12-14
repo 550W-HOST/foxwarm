@@ -14,7 +14,8 @@ internal sealed partial class SessionManager
 
     internal async Task RunBtwAsync(SessionOwner source, string question)
     {
-        ClaudeRuntimeState.RequireFoxwarm(source, "BTW");
+        using var input = BeginTransferInput(source);
+        ExternalRuntimeState.RequireFoxwarm(source, "BTW");
         // Join the existing accepted-operation lifetime, not foreground processing or Stop.
         using var lifetime = TrackCreation();
         SessionSnapshot snapshot;
@@ -45,7 +46,10 @@ internal sealed partial class SessionManager
                 retryIntervals: models.GetRetryIntervals,
                 secrets: secrets,
                 traces: Traces
-            );
+            )
+            {
+                Overview = Overview,
+            };
             var history = RequestHistory
                 .FromSnapshot(snapshot.History)
                 .WithContext([
@@ -76,7 +80,8 @@ internal sealed partial class SessionManager
                         snapshot.Id,
                         leaf.Key,
                         token,
-                        AgentMemory.Selection(snapshot.AuthorityEnvelope)
+                        AgentMemory.Selection(snapshot.AuthorityEnvelope),
+                        topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
                     );
                 return clientOptions.Instructions.Length == 0
                     ? persistent

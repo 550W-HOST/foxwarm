@@ -7,6 +7,10 @@ on:
         description: Upload each package directly and keep build evidence separate
         type: boolean
         default: false
+      skip-macos:
+        description: Build only the Windows package (the release workflow's pushes to testing)
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -18,14 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: win-x64
-            runner: windows-latest
-            extension: zip
-          - target: osx-arm64
-            runner: macos-15
-            extension: tar.gz
-    runs-on: ${{ matrix.runner }}
+        # A direct manual run has no workflow_call inputs and builds both. The runner and archive
+        # type follow from the target, so that leaving out macOS needs no matrix include entry.
+        target: ${{ fromJSON(inputs.skip-macos && '["win-x64"]' || '["win-x64", "osx-arm64"]') }}
+    runs-on: ${{ matrix.target == 'win-x64' && 'windows-latest' || 'macos-15' }}
+    env:
+      EXTENSION: ${{ matrix.target == 'win-x64' && 'zip' || 'tar.gz' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -56,8 +58,8 @@ jobs:
             --source-commit "$GITHUB_SHA" --source-epoch "$(git show -s --format=%ct HEAD)" \
             --build-id "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           mkdir -p .temp/native-extracted
-          archive='.temp/native-cli-downloads/assets/downloads/native-cli-node-${{ matrix.target }}-latest-v3.${{ matrix.extension }}'
-          if [ '${{ matrix.extension }}' = zip ]; then
+          archive='.temp/native-cli-downloads/assets/downloads/native-cli-node-${{ matrix.target }}-latest-v3.'"$EXTENSION"
+          if [ "$EXTENSION" = zip ]; then
             python3 -m zipfile -e "$archive" .temp/native-extracted
           else
             tar -xzf "$archive" -C .temp/native-extracted
@@ -91,7 +93,7 @@ jobs:
         if: inputs.standalone-artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          path: .temp/native-cli-downloads/assets/downloads/native-cli-node-${{ matrix.target }}-latest-v3.${{ matrix.target == 'win-x64' && 'zip' || 'tar.gz' }}
+          path: .temp/native-cli-downloads/assets/downloads/native-cli-node-${{ matrix.target }}-latest-v3.${{ env.EXTENSION }}
           include-hidden-files: true
           archive: false
           if-no-files-found: error

@@ -105,14 +105,21 @@ public sealed partial class SessionSaveLane
             var cache = Guid.NewGuid().ToString();
             envelope["nextBlockId"] = nextBlock;
             envelope["promptCacheKey"] = cache;
-            if (ClaudeRuntimeState.IsExternal(envelope))
-                envelope["externalRuntime"] = new JsonObject { ["status"] = "new" };
+            if (ExternalRuntimeState.IsExternal(envelope))
+                envelope["externalRuntime"] = ExternalRuntimeState.NewCheckpoint(
+                    ExternalRuntimeState.RuntimeName(envelope)!
+                );
             var meta = (JsonObject)snapshot.Meta.DeepClone();
             meta["messageCount"] = 0;
             meta["lastMessageTime"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             meta.Remove("wait");
             meta.Remove("runQueuedAfterStop");
             meta.Remove("llmFailed");
+            // A new external context starts from its own currentNode tag, like a new Session.
+            meta.Remove("lastRuntimeNode");
+            meta.Remove("lastRuntimeCwd");
+            // Its opening tag names the cwd; the native baseline adopts it as an unknown one.
+            (meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
             var staged = snapshot with
             {
                 History = SessionHistory.Empty,
@@ -138,7 +145,7 @@ public sealed partial class SessionSaveLane
                 state.BusyStartedAt = null;
                 state.Stopping = false;
                 state.AuthorityEnvelope["promptCacheKey"] = cache;
-                if (ClaudeRuntimeState.IsExternal(envelope))
+                if (ExternalRuntimeState.IsExternal(envelope))
                     state.AuthorityEnvelope["externalRuntime"] = envelope[
                         "externalRuntime"
                     ]!.DeepClone();
@@ -146,6 +153,9 @@ public sealed partial class SessionSaveLane
                 state.Meta.Remove("wait");
                 state.Meta.Remove("runQueuedAfterStop");
                 state.Meta.Remove("llmFailed");
+                state.Meta.Remove("lastRuntimeNode");
+                state.Meta.Remove("lastRuntimeCwd");
+                (state.Meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
             }
             try
             {

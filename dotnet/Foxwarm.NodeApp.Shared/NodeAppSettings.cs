@@ -12,7 +12,7 @@ internal sealed record NodeAppConnectionSettings(string BaseUrl, string NodeId)
 }
 
 // settings.json in the state directory:
-// {"connection":{"baseUrl","nodeId","paused"},"loginStartDefaulted","updateCheckedAt"}.
+// {"connection":{"baseUrl","nodeId","paused"},"loginStartDefaulted","updateCheckedAt","desktopControl"}.
 // One connection object, so a later connections[] can be read-old/write-new. Unreadable
 // settings read as defaults (not paused); the credential decides whether the app is paired.
 internal sealed record NodeAppSettings
@@ -24,6 +24,9 @@ internal sealed record NodeAppSettings
 
     // Last automatic update check, Unix milliseconds.
     internal long? UpdateCheckedAt { get; init; }
+
+    // The desktop_* tools; on unless the person turned them off in the menu.
+    internal bool DesktopControl { get; init; } = true;
 
     internal static NodeAppSettings Load(string path)
     {
@@ -46,6 +49,7 @@ internal sealed record NodeAppSettings
                     stored["updateCheckedAt"] is JsonValue checkedAt && checkedAt.TryGetValue<long>(out var at)
                         ? at
                         : null,
+                DesktopControl = !(stored["desktopControl"] is JsonValue desktop && desktop.TryGetValue<bool>(out var on) && !on),
             };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
@@ -67,6 +71,7 @@ internal sealed record NodeAppSettings
         content["loginStartDefaulted"] = LoginStartDefaulted;
         if (UpdateCheckedAt is { } at)
             content["updateCheckedAt"] = at;
+        content["desktopControl"] = DesktopControl;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

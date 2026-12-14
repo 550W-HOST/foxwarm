@@ -1,5 +1,5 @@
 import MobilePageHeader from './MobilePageHeader'
-import ContextMenu, {type ContextMenuAnchorRect, type ContextMenuEntry} from './ContextMenu'
+import ContextMenu, {type ContextMenuEntry} from './ContextMenu'
 import { createPortal } from 'react-dom'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, ClipboardList, Copy, X, Plus, RefreshCw, List, Columns3, SlidersHorizontal, Search } from 'lucide-react'
@@ -184,7 +184,7 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
   const [detailsError, setDetailsError] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
-  const [mobileViewAnchor, setMobileViewAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [mobileViewAnchor, setMobileViewAnchor] = useState<HTMLElement | null>(null)
   const mobileSearchRef = useRef<HTMLInputElement>(null)
   const mobileViewRef = useRef<HTMLButtonElement>(null)
 
@@ -462,7 +462,7 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
   }} data-tasks-view data-task-narrow={isNarrow || undefined} aria-busy={loading} className={`tasks-workbench ${mobileHome ? 'mobile-page-root mobile-tasks-page' : ''} flex h-full min-h-0 min-w-0 flex-col bg-fw-canvas text-fw-text`}>
     {mobileHome ? <MobilePageHeader title={t('tasks.title')} actions={<>
       <button type="button" className="mobile-header-circle" aria-label={t('tasks.search')} data-filtered={!!search || undefined} aria-expanded={mobileSearchOpen} onClick={() => {setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true}))}}><Search size={20} /></button>
-      <button ref={mobileViewRef} type="button" className="mobile-header-circle" aria-label={t('tasks.displayOptions')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current!.getBoundingClientRect())}><SlidersHorizontal size={20} /></button>
+      <button ref={mobileViewRef} type="button" className="mobile-header-circle" aria-label={t('tasks.displayOptions')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)}><SlidersHorizontal size={20} /></button>
       <button type="button" className="mobile-header-circle" aria-label={t('tasks.new')} onClick={() => {setCreateError('');setTaskWarning('');setCreateOwner(readLastTaskOwner());setCreateOpen(true)}}><Plus size={20} /></button>
     </>}>
       {mobileSearchOpen && <input ref={mobileSearchRef} aria-label={t('tasks.filter')} value={search} onChange={event => setSearch(event.target.value)} placeholder={t('tasks.search')} className="mobile-header-search w-full" />}
@@ -499,7 +499,7 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
       </div>
     </header>
     )}
-    <ContextMenu open={!!mobileViewAnchor} anchorRect={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null);mobileViewRef.current?.focus({preventScroll:true})}} entries={[
+    <ContextMenu open={!!mobileViewAnchor} anchor={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null);mobileViewRef.current?.focus({preventScroll:true})}} entries={[
       {key:'head-scope',type:'header',label:t('tasks.title')},
       ...TASK_SCOPES.map(value => ({key:`scope-${value}`,label:t(TASK_SCOPE_LABELS[value]),checked:scope===value,selection:'radio' as const,onSelect:()=>setScope(value)})),
       {key:'head-view',type:'header',label:t('tasks.viewHeader')},

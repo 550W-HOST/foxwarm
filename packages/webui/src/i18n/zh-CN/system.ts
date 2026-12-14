@@ -4,6 +4,7 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'system.title': '系统',
   'system.sections': '系统分区',
+  'system.section.overview': '总览',
   'system.section.agents': 'Agent',
   'system.section.sessions': '会话',
   'system.section.nodes': '节点',
@@ -11,6 +12,7 @@ const zh: Translation<typeof en> = {
   'system.section.usage': '用量',
   'system.section.activity': '活动',
   'system.section.webhooks': 'Webhook',
+  'system.subtitle.overview': 'Foxwarm 此刻在做什么。',
   'system.subtitle.agents': 'Agent 的工作区、继承关系和记忆。',
   'system.subtitle.sessions': '会话的状态、位置和用量，以及会话之间如何协作。',
   'system.subtitle.nodes': '已连接的节点，以及如何添加更多节点。',

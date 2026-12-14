@@ -44,6 +44,7 @@ internal sealed partial class SessionManager
         new("skill", "load", "agentName", KnownArgs("action", "agentName")),
         new("set_agent_inherit", null, "agentName", KnownArgs("agentName")),
         new("set_agent_rules", null, "agentName", KnownArgs("agentName")),
+        new("update_agent", null, "agentName", KnownArgs("agentName")),
     ];
 
     internal SessionListVisibility SessionVisibilityFor(SessionOwner owner, bool memoize = true) =>
@@ -171,7 +172,7 @@ internal sealed partial class SessionManager
             string? sourceParent
         )
         {
-            if (context.ExternalRuntime && !ClaudeRuntimeToolSupport.Visible("builtin", probe.Name))
+            if (context.ExternalRuntime && !ExternalRuntimeToolSupport.Visible("builtin", probe.Name))
                 return false;
             var args = new JsonObject();
             if (probe.Action is not null)

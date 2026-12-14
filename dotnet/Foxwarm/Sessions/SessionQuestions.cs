@@ -19,6 +19,7 @@ internal static class SessionQuestions
     internal const int MaxDescriptionLength = 1000;
     internal const int MaxAnswerTextLength = 8000;
     internal const int MaxNoteLength = 2000;
+    internal const int MaxContextLength = 8000;
     internal const int MaxOpen = 32;
     internal const int RetainedResolved = 20;
 
@@ -198,6 +199,26 @@ internal static class SessionQuestions
         return stored;
     }
 
+    /// <summary>
+    /// Validates the optional Markdown `context` of an ask: what the user weighs before
+    /// answering. Surrounding blank lines and trailing whitespace are dropped; blank is absent.
+    /// </summary>
+    internal static string? ParseContext(JsonNode? node)
+    {
+        if (node is null)
+            return null;
+        if (SessionWait.Text(node) is not { } text)
+            throw new InvalidDataException("context must be a string.");
+        text = Regex.Replace(text.TrimEnd(), @"\A(?:[ \t]*\r?\n)+", "");
+        if (text.Length == 0)
+            return null;
+        if (text.Length > MaxContextLength)
+            throw new InvalidDataException(
+                $"context is longer than {MaxContextLength.ToString(CultureInfo.InvariantCulture)} characters."
+            );
+        return text;
+    }
+
     internal static string? SecretName(JsonObject question) =>
         SessionWait.Text(question["secret"]?["name"]);
 
@@ -212,7 +233,9 @@ internal static class SessionQuestions
         string id,
         JsonArray questions,
         string? toolCallId,
-        bool waiting
+        bool waiting,
+        string? context = null,
+        long? callSeq = null
     )
     {
         if (Open(meta).Length >= MaxOpen)
@@ -226,8 +249,14 @@ internal static class SessionQuestions
             ["createdAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             ["questions"] = questions.DeepClone(),
         };
+        if (context is not null)
+            record["context"] = context;
         if (!string.IsNullOrEmpty(toolCallId))
             record["toolCallId"] = toolCallId;
+        // The history message holding the asking ask_user call, where its timeline card is;
+        // absent for an ask from a ToolScript, which has no card of its own.
+        if (callSeq is not null)
+            record["callSeq"] = callSeq;
         if (waiting)
             record["afterAsk"] = "wait";
         Container(meta)["items"]!.AsArray().Add(record);
@@ -262,7 +291,12 @@ internal static class SessionQuestions
             ? $"Question {id} is no longer open; it was {Status(record)}."
             : $"Question {id} does not exist in this Session.";
 
-    /// <summary>Bounded list/catalog projection: open count, waiting flag and change revision.</summary>
+    /// <summary>
+    /// Bounded list/catalog projection: open count, waiting flag, change revision and the
+    /// question IDs the current wait lists (`waitingQuestionIds`, as the questions view reports
+    /// them). The IDs change whenever a question wait is declared or ends, including inside a
+    /// busy tool batch, where neither the revision nor the runtime state's wait changes.
+    /// </summary>
     internal static JsonObject? Projection(JsonObject meta)
     {
         if (meta["questions"] is not JsonObject)
@@ -280,6 +314,10 @@ internal static class SessionQuestions
             result["approvals"] = approvals;
         if (approvals > 0 || open.Any(record => waited.Contains(SessionWait.Text(record["id"]))))
             result["waiting"] = true;
+        if (waited.Length > 0)
+            result["waitingQuestionIds"] = new JsonArray(
+                waited.Take(MaxOpen).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
+            );
         return result;
     }
 
@@ -558,15 +596,45 @@ internal static class SessionQuestions
         return builder.ToString();
     }
 
+    // The options a channel may offer as buttons: only for one waited, single-select question
+    // with options. Other question sets are answered by a reply, so their prompt is text alone.
+    internal static IReadOnlyList<Foxwarm.Channels.ChannelChoice> ChannelChoices(JsonObject record)
+    {
+        if (
+            SessionWait.Text(record["afterAsk"]) != "wait"
+            || record["questions"] is not JsonArray { Count: 1 } questions
+            || questions[0] is not JsonObject question
+            || SecretName(question) is not null
+            || question["multiSelect"]?.GetValue<bool>() == true
+            || question["options"] is not JsonArray options
+        )
+            return [];
+        return options
+            .OfType<JsonObject>()
+            .Select(
+                (option, index) =>
+                    new Foxwarm.Channels.ChannelChoice(
+                        (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        index + 1,
+                        SessionWait.Text(option["label"]) ?? "",
+                        option["recommended"]?.GetValue<bool>() == true
+                    )
+            )
+            .ToArray();
+    }
+
     /// <summary>Plain-text rendering for external channels, which have no answer card.</summary>
     internal static string ChannelText(JsonObject record)
     {
         var questions = record["questions"]!.AsArray().OfType<JsonObject>().ToArray();
         var builder = new StringBuilder();
-        builder.Append(questions.Length == 1 ? "Question:" : "Questions:");
+        // The context is Markdown written for the user; it leads, as it does in the WebUI.
+        if (SessionWait.Text(record["context"]) is { Length: > 0 } context)
+            builder.Append(context);
         for (var index = 0; index < questions.Length; index++)
         {
-            builder.Append("\n\n");
+            if (builder.Length > 0)
+                builder.Append("\n\n");
             if (questions.Length > 1)
                 builder.Append(index + 1).Append(". ");
             builder.Append(SessionWait.Text(questions[index]["question"]));
@@ -599,9 +667,8 @@ internal static class SessionQuestions
         }
         // A secret is never entered in a channel message, so its question set is answered in
         // the WebUI as a whole.
-        builder.Append(
-            SecretNames(record).Length > 0 ? "\n\nAnswer in the WebUI." : "\n\nReply to answer."
-        );
+        if (SecretNames(record).Length > 0)
+            builder.Append("\n\nAnswer in the WebUI.");
         return builder.ToString();
     }
 
@@ -623,6 +690,7 @@ internal static class SessionQuestions
                 || SessionWait.Text(record["id"]) is not { Length: > 0 } id
                 || !ids.Add(id)
                 || !Statuses.Contains(SessionWait.Text(record["status"]))
+                || record["context"] is { } context && SessionWait.Text(context) is null
                 || record["questions"] is not JsonArray { Count: > 0 } questions
                 || questions.Any(question =>
                     question is not JsonObject value || SessionWait.Text(value["question"]) is null

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm;
 
@@ -26,6 +27,7 @@ internal sealed class WebhookActivity
     private readonly object gate = new();
     private readonly Dictionary<string, Lane> lanes = new(StringComparer.Ordinal);
     private bool closed;
+    private readonly CancellationTokenSource handlerShutdown = new();
     private readonly TimeSpan notifyInterval;
     private readonly object notifyGate = new();
     private long lastNotify = long.MinValue / 2;
@@ -43,7 +45,7 @@ internal sealed class WebhookActivity
     private sealed class Lane
     {
         internal readonly LinkedList<JsonObject> History = new();
-        internal readonly Queue<(JsonObject Entry, Func<Task<JsonObject?>> Run)> Pending = new();
+        internal readonly Queue<(JsonObject Entry, Func<CancellationToken, Task<JsonObject?>> Run)> Pending = new();
         internal readonly LinkedList<string> Receipts = new();
         internal readonly HashSet<string> ReceiptSet = new(StringComparer.Ordinal);
         internal Task? Worker;
@@ -144,7 +146,7 @@ internal sealed class WebhookActivity
         string? action,
         string? delivery,
         string sessionId,
-        Func<Task<JsonObject?>> run
+        Func<CancellationToken, Task<JsonObject?>> run
     )
     {
         lock (gate)
@@ -180,7 +182,7 @@ internal sealed class WebhookActivity
         while (true)
         {
             JsonObject entry;
-            Func<Task<JsonObject?>> run;
+            Func<CancellationToken, Task<JsonObject?>> run;
             lock (gate)
             {
                 if (lane.Pending.Count == 0)
@@ -196,7 +198,11 @@ internal sealed class WebhookActivity
             string? failure = null;
             try
             {
-                outcome = await run().ConfigureAwait(false);
+                outcome = await run(handlerShutdown.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (handlerShutdown.IsCancellationRequested)
+            {
+                outcome = new JsonObject { ["status"] = "interrupted" };
             }
             catch (Exception error)
             {
@@ -213,6 +219,7 @@ internal sealed class WebhookActivity
                     {
                         "completed" => "completed",
                         "waiting" => "paused",
+                        "interrupted" => "interrupted",
                         _ => "failed",
                     };
                 if (SessionWait.Text(outcome?["runId"]) is { Length: > 0 } runId)
@@ -237,14 +244,14 @@ internal sealed class WebhookActivity
     }
 
     /// <summary>
-    /// Stops new handler runs, fails pending ones and waits for running ones. Called by Session
-    /// shutdown before ToolScript closes, as timers drain their accepted slice.
+    /// Rejects new deliveries and fails queued handlers before another worker can start them.
     /// </summary>
-    internal async Task DrainAsync()
+    internal void CloseAdmission()
     {
-        Task[] workers;
         lock (gate)
         {
+            if (closed)
+                return;
             closed = true;
             foreach (var lane in lanes.Values)
             {
@@ -254,10 +261,17 @@ internal sealed class WebhookActivity
                     pending.Entry["error"] = "Foxwarm stopped before the handler ran.";
                 }
             }
-            workers = lanes.Values.Select(lane => lane.Worker).OfType<Task>().ToArray();
         }
         Notify();
-        await Task.WhenAll(workers).ConfigureAwait(false);
+    }
+
+    internal async Task DrainAsync()
+    {
+        Task workers;
+        lock (gate)
+            workers = Task.WhenAll(lanes.Values.Select(lane => lane.Worker).OfType<Task>());
+        await MainToolScript.DrainUnattendedAsync(workers, handlerShutdown);
+        handlerShutdown.Dispose();
     }
 
     /// <summary>History and handler state of one identity, for the administrator status view.</summary>

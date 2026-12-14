@@ -4,7 +4,7 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'sessionMenu.title': '会话选项',
   'sessionMenu.open': '打开会话选项',
-  'sessionMenu.input': '输入',
+  'sessionMenu.input': '发送快捷键',
   'sessionMenu.sendKey': '按 {key} 发送',
   'sessionMenu.chat': '显示',
   'sessionMenu.timelineView': '时间线视图',

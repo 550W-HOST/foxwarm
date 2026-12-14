@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronLeft, KeyRound, MessageCircleQuestion, ShieldAlert, X } from 'lucide-react'
 import {
   askUserArgs,
@@ -8,6 +8,7 @@ import {
   canSubmitQuestionDraft,
   describeQuestionAnswer,
   isQuestionAnswered,
+  normalizeQuestionContext,
   QuestionAnswerError,
   questionOutcomeLabel,
   storedSecretLabel,
@@ -17,13 +18,14 @@ import {
   type QuestionItem,
   type QuestionRecord,
 } from '../sessionQuestions'
-import { useSessionQuestionsContext } from '../sessionQuestionsState'
+import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
 import { questionContentSummary } from '../questionContent'
 import QuestionContent from './QuestionContent'
+import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
-import { approvalToolLabel, type ToolApprovalRecord } from '../sessionApprovals'
+import { approvalPlainSummary, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
@@ -160,37 +162,7 @@ function QuestionBody({ question, entry, onChange, otherId, compact, disabled }:
   return (
     <fieldset className="min-w-0" disabled={disabled}>
       <legend className={`mb-2 whitespace-pre-wrap break-words font-medium text-fw-text-strong ${compact ? 'text-sm' : 'text-[15px]'}`}>{question.question}</legend>
-      {question.multiSelect && options.length > 0 && <div className="-mt-1 mb-2 text-xs text-fw-text-muted">{t('questions.chooseMany')}</div>}
-      {options.length > 0 && (
-        <div role={question.multiSelect ? 'group' : 'radiogroup'} className="flex flex-col gap-1">
-          {options.map((option, index) => {
-            const selected = entry.selected.includes(option.label)
-            return (
-              <button
-                key={option.label}
-                type="button"
-                role={question.multiSelect ? 'checkbox' : 'radio'}
-                aria-checked={selected}
-                data-question-option={option.label}
-                onClick={() => onChange(toggleQuestionOption(question, entry, option.label))}
-                className={`flex min-w-0 items-start gap-2.5 rounded-md border px-2.5 py-2 text-left transition ${selected ? 'border-fw-accent-border bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : 'border-fw-border hover:bg-fw-hover'}`}
-              >
-                <span aria-hidden="true" className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center border ${question.multiSelect ? 'rounded' : 'rounded-full'} ${selected ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-border-strong'}`}>
-                  {selected && (question.multiSelect ? <Check size={12} strokeWidth={3} /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />)}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-1.5 text-sm text-fw-text-strong">
-                    <span className="break-words">{option.label}</span>
-                    {option.recommended && <span className="rounded bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('questions.recommended')}</span>}
-                  </span>
-                  {option.description && <span className="mt-0.5 block break-words text-xs text-fw-text-muted">{option.description}</span>}
-                </span>
-                {!compact && <kbd aria-hidden="true" className="hidden shrink-0 rounded border border-fw-border px-1 text-[10px] text-fw-text-muted sm:inline">{index + 1}</kbd>}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <QuestionOptionRows question={question} selected={entry.selected} onToggle={label => onChange(toggleQuestionOption(question, entry, label))} compact={compact} />
       <label htmlFor={otherId} className={`block text-xs text-fw-text-muted ${options.length ? 'mt-2' : ''}`}>{options.length ? t('questions.other') : t('questions.yourAnswer')}</label>
       <textarea
         id={otherId}
@@ -201,6 +173,54 @@ function QuestionBody({ question, entry, onChange, otherId, compact, disabled }:
         className={`mt-1 block max-h-40 w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none [field-sizing:content] placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring ${options.length ? '' : 'min-h-[3.375rem]'}`}
       />
     </fieldset>
+  )
+}
+
+/**
+ * A question's options as the answer form shows them: label, recommended mark, description and
+ * the selection. Without `onToggle` the rows are read-only, as in a resolved card.
+ */
+function QuestionOptionRows({ question, selected, onToggle, compact }: {
+  question: QuestionItem
+  selected: readonly string[]
+  onToggle?: (label: string) => void
+  compact: boolean
+}) {
+  const { t } = useI18n()
+  const options = question.options || []
+  if (!options.length) return null
+  return (
+    <>
+      {question.multiSelect && <div className="-mt-1 mb-2 text-xs text-fw-text-muted">{t('questions.chooseMany')}</div>}
+      <div role={question.multiSelect ? 'group' : 'radiogroup'} aria-readonly={onToggle ? undefined : true} className="flex flex-col gap-1">
+        {options.map((option, index) => {
+          const checked = selected.includes(option.label)
+          const Row = onToggle ? 'button' : 'div'
+          return (
+            <Row
+              key={option.label}
+              {...(onToggle ? { type: 'button' as const, onClick: () => onToggle(option.label) } : {})}
+              role={question.multiSelect ? 'checkbox' : 'radio'}
+              aria-checked={checked}
+              data-question-option={option.label}
+              className={`flex min-w-0 items-start gap-2.5 rounded-md border px-2.5 py-2 text-left transition ${checked ? 'border-fw-accent-border bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : `border-fw-border ${onToggle ? 'hover:bg-fw-hover' : ''}`}`}
+            >
+              <span aria-hidden="true" className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center border ${question.multiSelect ? 'rounded' : 'rounded-full'} ${checked ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-border-strong'}`}>
+                {checked && (question.multiSelect ? <Check size={12} strokeWidth={3} /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-1.5 text-sm text-fw-text-strong">
+                  <span className="break-words">{option.label}</span>
+                  {option.recommended && <span className="rounded bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('questions.recommended')}</span>}
+                </span>
+                {option.description && <span className="mt-0.5 block break-words text-xs text-fw-text-muted">{option.description}</span>}
+              </span>
+              {onToggle && !compact && <kbd aria-hidden="true" className="hidden shrink-0 rounded border border-fw-border px-1 text-[10px] text-fw-text-muted sm:inline">{index + 1}</kbd>}
+            </Row>
+          )
+        })}
+      </div>
+    </>
   )
 }
 
@@ -255,13 +275,26 @@ export function QuestionOutcome({ record }: { record: QuestionRecord }) {
         <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${expanded ? 'rotate-180' : ''}`} />
       </button>
       {expanded && (
-        <dl className="mt-2 flex flex-col gap-2 text-sm">
-          {record.questions.map((question, index) => (
-            <div key={index} className="min-w-0">
-              <dt className="mb-1 text-fw-text-muted"><QuestionContent text={question.question} /></dt>
-              {record.status === 'answered' && <dd className="min-w-0 rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={describeQuestionAnswer(record, index) || t('questions.noAnswer')} viaMessage={record.answer?.viaMessage} /></dd>}
-            </div>
-          ))}
+        <dl className="mt-2 flex flex-col gap-3 text-sm">
+          {record.questions.map((question, index) => {
+            // The options read as they did in the answer form, with what was chosen marked; a
+            // free-text, Other, secret or by-message answer follows in its own box.
+            const entry = record.status === 'answered' && !record.answer?.viaMessage ? record.answer?.answers?.[index] : undefined
+            const options = !!question.options?.length
+            const text = record.status !== 'answered' ? ''
+              : record.answer?.viaMessage || entry?.secret || !options ? describeQuestionAnswer(record, index) || t('questions.noAnswer')
+                : entry?.text || (entry?.selected?.length ? '' : t('questions.noAnswer'))
+            return (
+              <div key={index} className="min-w-0">
+                <dt className="mb-2 font-medium text-fw-text-strong"><QuestionContent text={question.question} /></dt>
+                <QuestionOptionRows question={question} selected={entry?.selected || []} compact />
+                {text && <dd className="mt-2 min-w-0">
+                  {options && entry?.text && <div className="mb-1 text-xs text-fw-text-muted">{t('questions.other')}</div>}
+                  <div className="rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={text} viaMessage={record.answer?.viaMessage} /></div>
+                </dd>}
+              </div>
+            )
+          })}
           {record.answer?.note && <div className="text-fw-text-muted"><span className="text-xs">{t('questions.note')}</span><QuestionContent text={record.answer.note} /></div>}
           {record.status === 'closed' && record.closeNote && <div className="text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
         </dl>
@@ -307,12 +340,51 @@ function QuestionPreview({ questions }: { questions: QuestionItem[] }) {
   )
 }
 
+/**
+ * The asking call's Markdown context, above its questions, in full: it reads in the flow of the
+ * timeline (or of the dock body's scroll) with no height or scroll of its own.
+ */
+export function QuestionContextView({ text }: { text?: string }) {
+  const { t } = useI18n()
+  if (!text) return null
+  return (
+    <div data-question-context role="region" aria-label={t('questions.context')} className="mb-2 min-w-0 border-b border-fw-border-muted pb-2">
+      <MessageMarkdownSurface><MarkdownContent citations={false} text={text} /></MessageMarkdownSurface>
+    </div>
+  )
+}
+
+/**
+ * The Chat timeline's question cards, for the dock. `reachable` says whether the current view can
+ * show a record's card: its asking message is in active history (Detailed, Grouped) or has a
+ * seq to navigate to (Conversation). `reveal` brings the card into view: unchanged when it is
+ * fully visible, otherwise with its top at the top of the visible timeline. The dock reveals when
+ * the user expands it on a question, switches to one, or moves on to one after answering.
+ */
+export interface QuestionCardReveal {
+  reachable: (record: QuestionRecord) => boolean
+  reveal: (record: QuestionRecord) => void
+}
+export const QuestionCardRevealContext = createContext<QuestionCardReveal | null>(null)
+
+/**
+ * Whether a dock item's question has its card in this Chat's timeline: the Session's own ask_user
+ * call that the view can reach. Asks from a ToolScript (no `callSeq`), cards compacted out of
+ * active history and a simple-mode topic's descendants have none there, so the dock shows their
+ * context itself.
+ */
+const hasTimelineCard = (item: DockItem, sessionId: string | undefined, cards: QuestionCardReveal | null): boolean =>
+  item.kind === 'question' && item.sessionId === sessionId && item.record.callSeq !== undefined && !!cards?.reachable(item.record)
+
 const cardClass = (tone: 'open' | 'waiting' | 'resolved') => `my-1 min-w-0 rounded-lg border px-3 py-2.5 ${
   tone === 'resolved' ? 'border-fw-border bg-fw-surface/60' : tone === 'waiting' ? 'border-fw-warning-border bg-fw-warning-surface/40 dark:bg-fw-warning-surface-strong/10' : 'border-fw-accent-border bg-fw-accent-surface/40 dark:bg-fw-accent-surface-strong/10'
 }`
 
-/** Timeline presentation of an `ask_user` call: an answer card while open, its outcome after. */
-export function AskUserToolCard({ call, response }: { call: FunctionCall; response?: FunctionResponse }) {
+/**
+ * Timeline presentation of an `ask_user` call: an answer card while open, its outcome after.
+ * `headerEnd` (the request's usage badge) ends the header line, after the status.
+ */
+export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionCall; response?: FunctionResponse; headerEnd?: ReactNode }) {
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const args = askUserArgs(call)
@@ -330,30 +402,36 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
         <X size={13} aria-hidden="true" className="shrink-0" />
         <span className="shrink-0">{error ? t('questions.closeFailed') : t('questions.closed')}</span>
         {typeof args.closeNote === 'string' && args.closeNote && <span className="min-w-0 truncate">· {args.closeNote}</span>}
+        {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
     )
   }
   const asked = Array.isArray(args?.questions) ? (args!.questions as QuestionItem[]).filter(item => item && typeof item.question === 'string') : []
+  // The record's context when it is still kept; otherwise the call's own argument.
+  const context = record ? record.context : normalizeQuestionContext(args?.context)
   const waiting = !!record && questions?.waitingIds.has(record.id)
   const tone = !record || record.status !== 'open' ? 'resolved' : waiting ? 'waiting' : 'open'
+  const answerable = tone !== 'resolved' && !questions?.readOnly
   return (
-    <div data-ask-user-card={record?.id || call.id} data-question-status={record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${tone !== 'resolved' ? 'cursor-pointer' : ''}`}
-      onClick={tone !== 'resolved' && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
+    <div data-ask-user-card={record?.id || call.id} data-question-status={record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${answerable ? 'cursor-pointer' : ''}`}
+      onClick={answerable && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
       <header className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
         <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : tone === 'open' ? 'text-fw-accent' : ''}`} />
-        <span>{t('questions.forYou', { count: asked.length })}</span>
+        <span className="min-w-0 truncate">{t('questions.forYou', { count: asked.length })}</span>
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
+        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' ? 'ml-auto' : ''}`}>{headerEnd}</span>}
       </header>
+      <QuestionContextView text={context} />
       {error ? (
         <><QuestionPreview questions={asked} /><div className="mt-2 text-xs text-fw-danger">{t('questions.askFailed')}</div></>
       ) : record?.status === 'open' && questions ? (
         <>
           <QuestionPreview questions={record.questions} />
-          <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)}
+          {!questions.readOnly && <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)}
             className="mt-2 inline-flex items-center gap-1 rounded-md border border-fw-border bg-fw-surface px-2.5 py-1 text-sm text-fw-text-strong hover:bg-fw-hover">
             {t('questions.answerBelow')}
-          </button>
+          </button>}
         </>
       ) : record ? (
         <QuestionOutcome record={record} />
@@ -364,10 +442,24 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
   )
 }
 
-type DockItem = { kind: 'approval'; id: string; record: ToolApprovalRecord } | { kind: 'question'; id: string; record: QuestionRecord }
+/**
+ * One pending approval or open question in a dock. Items of another Session (a background task
+ * of the current topic) name it in `ownerLabel`; answers always go to `sessionId`, its owner.
+ */
+export type DockItem = ({ kind: 'approval'; record: ToolApprovalRecord } | { kind: 'question'; record: QuestionRecord }) & {
+  id: string
+  sessionId: string
+  waiting: boolean
+  ownerLabel?: string
+  submit?: (body: QuestionAnswerBody) => Promise<void>
+  decide?: (body: ApprovalDecisionBody) => Promise<void>
+}
 
-const dockItemTitle = (item: DockItem): string => item.kind === 'approval'
-  ? [approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
+const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => `${item.sessionId}\n${item.id}`
+
+// Simple mode names an approval by what it does, never by the tool.
+const dockItemTitle = (item: DockItem, simple = false): string => item.kind === 'approval'
+  ? simple ? approvalPlainSummary(item.record) : [approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
   : item.record.questions[0]?.question || ''
 
 function dockHeading(approvals: number, questions: number): string {
@@ -376,68 +468,143 @@ function dockHeading(approvals: number, questions: number): string {
   return t('questions.dock.requests', { count: approvals + questions })
 }
 
+/** The current Session's own dock items from its question state: approvals first, waited questions next. */
+export function ownDockItems(questions: SessionQuestionsState | null): DockItem[] {
+  if (!questions) return []
+  return [
+    ...questions.approvals.map(record => ({ kind: 'approval' as const, id: record.id, record, sessionId: questions.sessionId, waiting: true, decide: (body: ApprovalDecisionBody) => questions.decide(record.id, body) })),
+    ...[...questions.open]
+      .sort((a, b) => Number(questions.waitingIds.has(b.id)) - Number(questions.waitingIds.has(a.id)))
+      .map(record => ({ kind: 'question' as const, id: record.id, record, sessionId: questions.sessionId, waiting: questions.waitingIds.has(record.id), submit: (body: QuestionAnswerBody) => questions.submit(record.id, body) })),
+  ]
+}
+
 /**
  * Pinned dock above the composer, driven by Session state: pending tool approvals, which the
  * agent always waits on, then open questions answerable in place.
  */
 export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { isMobile?: boolean; sendKeyMode?: SendKeyMode }) {
+  const questions = useSessionQuestionsContext()
+  return <QuestionDockView items={ownDockItems(questions)} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} />
+}
+
+/**
+ * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
+ * Session's question state) expands it on that item.
+ */
+export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
+  items: DockItem[]
+  /** Tabs listed until "Show all" (the Session panel); the selected one is always listed. */
+  tabLimit?: number
+  /** The body takes its natural height and the container scrolls (the Session panel), instead of its own capped scroller. */
+  uncapped?: boolean
+  /** Simple mode's plain copy. */
+  simple?: boolean
+  /** A change (another Session) collapses the dock back to its default. */
+  resetKey?: string
+  isMobile?: boolean
+  sendKeyMode?: SendKeyMode
+}) {
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
-  const open = questions?.open || []
-  const approvals = questions?.approvals || []
-  const waitingAny = approvals.length > 0 || open.some(record => questions?.waitingIds.has(record.id))
+  const cards = useContext(QuestionCardRevealContext)
+  const approvals = items.filter(item => item.kind === 'approval').length
+  const waitingAny = items.some(item => item.waiting)
   const [expanded, setExpanded] = useState<boolean | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const sessionId = questions?.sessionId
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [focusToken, setFocusToken] = useState(0)
-  useEffect(() => { setExpanded(null); setSelectedId(null) }, [sessionId])
+  const [allTabs, setAllTabs] = useState(false)
+  useEffect(() => { setExpanded(null); setSelectedKey(null); setAllTabs(false) }, [resetKey])
+  // Expansion kept after an answer lasts until the dock is empty.
+  const empty = items.length === 0
+  useEffect(() => { if (empty) setExpanded(null) }, [empty])
   const request = questions?.dockRequest
+  const requestKey = request && questions ? dockItemKey({ sessionId: questions.sessionId, id: request.questionId }) : null
   useEffect(() => {
-    if (!request) return
+    if (!request || !requestKey) return
     setExpanded(true)
-    setSelectedId(request.questionId)
+    setSelectedKey(requestKey)
     setFocusToken(request.nonce)
-  }, [request])
-  if (!questions || open.length + approvals.length === 0) return null
-  const ordered: DockItem[] = [
-    ...approvals.map(record => ({ kind: 'approval' as const, id: record.id, record })),
-    ...[...open]
-      .sort((a, b) => Number(questions.waitingIds.has(b.id)) - Number(questions.waitingIds.has(a.id)))
-      .map(record => ({ kind: 'question' as const, id: record.id, record })),
-  ]
-  const current = ordered.find(item => item.id === selectedId) || ordered[0]
+  }, [request, requestKey])
+  const current = items.find(item => dockItemKey(item) === selectedKey) || items[0]
+  const currentKey = current ? dockItemKey(current) : null
   const isExpanded = expanded ?? waitingAny
-  const isWaiting = (item: DockItem) => item.kind === 'approval' || questions.waitingIds.has(item.id)
-  const Icon = approvals.length ? ShieldAlert : MessageCircleQuestion
-  const waitingLabel = approvals.length ? t('approvals.status.pending') : t('questions.waitingForAnswer')
+  // A user action that shows a question in the dock brings its card into view once the dock has
+  // laid out (it shrinks the timeline). Automatic expansion and a card's own click don't.
+  const [reveal, setReveal] = useState<{ key: string; nonce: number } | null>(null)
+  const requestReveal = (key: string) => setReveal(previous => ({ key, nonce: (previous?.nonce ?? 0) + 1 }))
+  // The item answered or skipped here; once it has left while still shown (not after a tab
+  // switch), the dock has moved on to `current`.
+  const answeredKeyRef = useRef<string | null>(null)
+  const shownKeyRef = useRef<string | null>(null)
+  const revealedRef = useRef(0)
+  const currentRef = useRef(current)
+  currentRef.current = current
+  const ownSessionId = questions?.sessionId
+  useLayoutEffect(() => {
+    if (!reveal || reveal.nonce === revealedRef.current) return
+    revealedRef.current = reveal.nonce
+    const item = currentRef.current
+    if (item?.kind === 'question' && dockItemKey(item) === reveal.key && hasTimelineCard(item, ownSessionId, cards)) cards?.reveal(item.record)
+  }, [reveal, cards, ownSessionId])
+  useLayoutEffect(() => {
+    const answered = answeredKeyRef.current
+    if (!answered || items.some(item => dockItemKey(item) === answered)) return
+    answeredKeyRef.current = null
+    if (shownKeyRef.current === answered && isExpanded && current?.kind === 'question' && hasTimelineCard(current, ownSessionId, cards)) cards?.reveal(current.record)
+  }, [items, current, isExpanded, cards, ownSessionId])
+  useLayoutEffect(() => { shownKeyRef.current = isExpanded ? currentKey : null })
+  if (!current || !currentKey) return null
+  const Icon = approvals ? ShieldAlert : MessageCircleQuestion
+  const waitingLabel = approvals ? t('approvals.status.pending') : t('questions.waitingForAnswer')
+  const itemFocus = currentKey === requestKey ? focusToken : 0
   return (
     <div data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
-      <button type="button" aria-expanded={isExpanded} onClick={() => setExpanded(!isExpanded)} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
+      <button type="button" aria-expanded={isExpanded} onClick={() => { setExpanded(!isExpanded); if (!isExpanded) requestReveal(currentKey) }} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
-        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals.length, open.length)}</span>
-        {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {dockItemTitle(current)}</span>}
+        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, items.length - approvals)}</span>
+        {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {current.ownerLabel ? `${current.ownerLabel}: ` : ''}{dockItemTitle(current, simple)}</span>}
         {waitingAny && <span className="ml-auto shrink-0 text-xs font-medium text-fw-warning">{isMobile ? t('questions.waiting') : waitingLabel}</span>}
         <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
-        <div className="max-h-[min(55vh,28rem)] overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
-          {ordered.length > 1 && (
+        <div data-question-dock-body className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] overflow-y-auto '}border-t border-fw-border px-3 pb-3 pt-2`}>
+          {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
-              {ordered.map((item, index) => (
-                <button key={item.id} type="button" role="tab" aria-selected={item.id === current.id} data-dock-item={item.kind} onClick={() => setSelectedId(item.id)}
-                  className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${item.id === current.id ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
-                  title={dockItemTitle(item)}>
-                  {isWaiting(item) ? '● ' : ''}{index + 1}. {item.kind === 'approval' ? approvalToolLabel(item.record.tool) : dockItemTitle(item)}
+              {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (
+                <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => { setSelectedKey(dockItemKey(item)); requestReveal(dockItemKey(item)) }}
+                  className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${dockItemKey(item) === currentKey ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
+                  title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item, simple)}` : dockItemTitle(item, simple)}>
+                  {item.waiting ? '● ' : ''}{index + 1}. {item.ownerLabel ? `${item.ownerLabel}: ` : ''}{item.kind === 'approval' && !simple ? approvalToolLabel(item.record.tool) : dockItemTitle(item, simple)}
                 </button>
               ))}
             </div>
           )}
+          {!allTabs && tabLimit !== undefined && items.length > tabLimit && (
+            <button type="button" data-dock-show-all onClick={() => setAllTabs(true)}
+              className="-mt-1 mb-2 rounded-md px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong">
+              {t('questions.dock.showAll', { count: items.length })}
+            </button>
+          )}
+          {current.ownerLabel && !(simple && current.kind === 'approval') && (
+            <div data-dock-item-owner className="mb-1.5 min-w-0 truncate text-xs font-medium text-fw-text-muted" title={current.ownerLabel}>
+              {current.kind === 'approval' ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('questions.dock.questionFrom', { name: current.ownerLabel })}
+            </div>
+          )}
           {current.kind === 'approval' ? (
-            <ApprovalDecisionForm key={current.id} record={current.record} sessionId={questions.sessionId} focusToken={current.id === request?.questionId ? focusToken : 0} onDecide={body => questions.decide(current.id, body)} />
+            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={body => current.decide ? current.decide(body) : Promise.resolve()}
+              simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
           ) : (
             <>
-              {!isWaiting(current) && <div className="mb-1 text-xs text-fw-text-muted">{t('questions.agentKeepsWorking')}</div>}
-              <QuestionAnswerForm key={current.id} sessionId={questions.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={current.id === request?.questionId ? focusToken : 0} onSubmit={body => questions.submit(current.id, body)} />
+              {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
+              {!hasTimelineCard(current, ownSessionId, cards) && <QuestionContextView key={`context\n${currentKey}`} text={current.record.context} />}
+              <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus}
+                onSubmit={async body => {
+                  // Answering is a user action: the dock stays open on whatever remains.
+                  setExpanded(true)
+                  answeredKeyRef.current = currentKey
+                  try { if (current.submit) await current.submit(body) } catch (error) { answeredKeyRef.current = null; throw error }
+                }} />
             </>
           )}
         </div>

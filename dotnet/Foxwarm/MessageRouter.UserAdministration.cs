@@ -40,12 +40,21 @@ internal sealed partial class MessageRouter
             var count = rows.Count(row => SessionWait.Text(row["agent"]) == agent);
             var inherit = SessionWait.Text(metadata[agent]?["inherit"]);
             var ruleCount = manager.AgentRuleCount(agent);
+            var displayName = SessionWait.Text(metadata[agent]?["displayName"]);
+            var description = SessionWait.Text(metadata[agent]?["description"]);
             output +=
                 $"`{agent}`"
+                + (displayName is null ? "" : $" - {displayName}")
+                + (metadata[agent]?["transferFreeze"] is not null ? " - frozen for transfer" : "")
                 + (count > 0 ? $" - {count} session{(count > 1 ? "s" : "")}" : "")
                 + (inherit is null ? "" : $" - inherits `{inherit}`")
                 + (ruleCount > 0 ? $" - {ruleCount} rule(s)" : "")
-                + "\n";
+                + "\n"
+                + (
+                    description is null
+                        ? ""
+                        : string.Concat(description.Split('\n').Select(line => "  " + line + "\n"))
+                );
         }
         await command.Reply(names.Length == 0 ? "No agents found." : output);
     }
@@ -59,7 +68,13 @@ internal sealed partial class MessageRouter
             AgentCatalog.ValidateName(name);
             var soul =
                 $"# SOUL.md - Who You Are\n\n*You are {name}, an AI assistant.*\n\n## Core Identity\n- Helpful and precise\n- Focus on your assigned tasks\n\n## Working Style\n- Think before acting\n- Collaborate using send_to_session when needed\n";
-            var created = await runtime.Manager.CreateAgentAsync(name, createMain, initialSoul: soul);
+            var created = await runtime.Manager.CreateAgentAsync(
+                name,
+                createMain,
+                initialSoul: soul,
+                displayName: command.Text("displayName"),
+                description: command.Text("description")
+            );
             await command.Reply(
                 $"✅ Agent \"{name}\" created successfully!\n\nAgent folder: `agents/{name}`"
                     + (
@@ -73,6 +88,35 @@ internal sealed partial class MessageRouter
         {
             throw new UserCommandException("❌ Failed to create agent: " + error.Message);
         }
+    }
+
+    private async Task AgentUpdateAsync(UserCommand command)
+    {
+        var manager = runtime.Manager;
+        var agent = command.Text("agentName")!;
+        if (!command.Has("displayName") && !command.Has("description"))
+            throw new UserCommandException("❌ Provide --display-name or --description.");
+        try
+        {
+            await manager.SetAgentDescriptionAsync(
+                agent,
+                command.Has("displayName"),
+                command.Text("displayName"),
+                command.Has("description"),
+                command.Text("description")
+            );
+        }
+        catch (Exception error)
+        {
+            throw new UserCommandException("❌ Failed to update agent: " + error.Message);
+        }
+        var displayName = manager.AgentDisplayName(agent);
+        var description = manager.AgentDescription(agent);
+        await command.Reply(
+            $"✅ Updated agent \"{agent}\"."
+                + $"\nDisplay name: {displayName ?? "(none)"}"
+                + $"\nDescription: {description ?? "(none)"}"
+        );
     }
 
     private async Task AgentInheritAsync(UserCommand command)

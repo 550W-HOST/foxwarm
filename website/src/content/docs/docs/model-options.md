@@ -115,6 +115,7 @@ These go on a model object (`- id: ...`) or, for all of a provider's models, on 
 | `extraFields`, `extraHeaders` | Extra request-body fields or HTTP headers an endpoint needs. |
 | `providerImageOutputFormat` | Format for images Foxwarm optimizes before sending them: `webp` (default) or `jpeg`. |
 | `imageInput` | Set `false` for a text-only model. Images stay in the Session, but requests to this model carry a short note that the image was not sent. Switching back to an image-capable model sends them again. Default `true`. |
+| `audioInput` | Set `true` for a model that accepts audio input (OpenAI Responses providers only). Audio clips (wav, mp3, m4a, webm, ogg; up to 20 minutes each and 20 minutes per request) are then sent as audio; other models get a short note that the audio was not sent. Default `false`. |
 
 To change a setting for every model, use the root `defaults` block. For example, to set default input and output limits:
 

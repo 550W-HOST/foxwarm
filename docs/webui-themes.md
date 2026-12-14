@@ -72,7 +72,7 @@ Validation also reports warnings for important low-contrast text/surface pairs. 
 
 The selected variant is applied before React renders. Auto mode follows the operating-system color preference and updates live. Other tabs/windows on the same origin converge through browser storage events.
 
-Semantic theme tokens style the WebUI and are adapted to xterm.js, Monaco, and Mermaid. Components do not branch on a built-in theme ID. `componentTreatment` is a bounded layout/component grammar; it is not an arbitrary CSS injection surface. Consequently, an exported and reimported console theme follows the same rendering path as the 550A and 550A Mono built-ins.
+Semantic theme tokens style the WebUI and are adapted to xterm.js, CodeMirror, and Mermaid. Components do not branch on a built-in theme ID. `componentTreatment` is a bounded layout/component grammar; it is not an arbitrary CSS injection surface. Consequently, an exported and reimported console theme follows the same rendering path as the 550A and 550A Mono built-ins.
 
 ## Troubleshooting
 

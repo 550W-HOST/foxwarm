@@ -1,0 +1,112 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Foxwarm.Tools;
+using ScriptFixture = Foxwarm.Tests.MainToolScriptTests.Fixture;
+
+namespace Foxwarm.Tests;
+
+// A call's recorded duration is its working time from its start, without approval waits:
+// `durationMs` equals `completedAt - startedAt`, and `startedAt` moves later by the wait.
+public sealed partial class ToolApprovalGateTests
+{
+    private static (long Started, long Completed, long Duration) Timing(TurnToolExecution execution)
+    {
+        var timing = execution.Timing ?? throw new InvalidOperationException("No timing.");
+        var value = (
+            timing["startedAt"]!.GetValue<long>(),
+            timing["completedAt"]!.GetValue<long>(),
+            timing["durationMs"]!.GetValue<long>()
+        );
+        Assert.Equal(value.Item2 - value.Item1, value.Item3);
+        return value;
+    }
+
+    private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    [Fact]
+    public async Task Master_local_call_records_its_whole_call_as_whole_milliseconds()
+    {
+        await using var f = await ScriptFixture.Create();
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "local.txt"), "local");
+        var before = Now();
+        var clock = Stopwatch.StartNew();
+        var execution = await Start(f, "call-local", "read", new() { ["filePath"] = "local.txt" });
+        var wall = clock.ElapsedMilliseconds;
+        var after = Now();
+        Assert.Null(execution.Response!["error"]);
+        var (started, completed, duration) = Timing(execution);
+        Assert.InRange(duration, 0, wall + 1);
+        Assert.InRange(started, before - 1, after);
+        Assert.InRange(completed, started, after);
+    }
+
+    [Fact]
+    public async Task Approval_wait_is_left_out_of_the_recorded_duration_and_its_interval()
+    {
+        await using var f = await ScriptFixture.Create();
+        await Policy(f.Manager, AskWrite);
+        var before = Now();
+        var call = Start(f, "call-waits", "write", Write("waited.txt"));
+        var pending = Assert.Single(await PendingAsync(f.Owner));
+        await Task.Delay(1500);
+        var decidedAt = Now();
+        await f.Manager.DecideToolApprovalAsync(
+            f.Owner,
+            pending["id"]!.GetValue<string>(),
+            true,
+            null,
+            Administrator
+        );
+        var execution = await call.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(execution.Response!["error"]);
+        var (started, completed, duration) = Timing(execution);
+        Assert.True(completed - before >= 1500);
+        Assert.True(duration < 1000, $"durationMs {duration} includes the approval wait");
+        // The interval ends at completion and does not cover the wait.
+        Assert.True(started >= decidedAt - 500, $"startedAt {started} precedes the decision");
+    }
+
+    [Fact]
+    public async Task ToolScript_subcall_duration_leaves_out_its_approval_wait_and_so_does_the_run()
+    {
+        await using var f = await ScriptFixture.Create();
+        await Policy(f.Manager, AskWrite);
+        var before = Now();
+        var call = Start(
+            f,
+            "call-script-waits",
+            "run_script",
+            new()
+            {
+                ["code"] =
+                    "call_tool('write', {'filePath': 'nested.txt', 'content': 'x'})\nreturn 'done'",
+            }
+        );
+        var pending = Assert.Single(await PendingAsync(f.Owner));
+        Assert.Equal("write", pending["tool"]!["name"]!.GetValue<string>());
+        await Task.Delay(1500);
+        var decidedAt = Now();
+        await f.Manager.DecideToolApprovalAsync(
+            f.Owner,
+            pending["id"]!.GetValue<string>(),
+            true,
+            null,
+            Administrator
+        );
+        var execution = await call.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(execution.Response!["error"]);
+        var (started, completed, duration) = Timing(execution);
+        Assert.True(completed - before >= 1500);
+        Assert.True(
+            duration <= completed - before - 1400,
+            $"run durationMs {duration} includes its subcall's approval wait"
+        );
+        Assert.True(started >= before + 1400);
+        var subcall = Assert.Single(execution.ToolScriptSubCalls!.OfType<JsonObject>());
+        var subDuration = subcall["durationMs"]!.GetValue<long>();
+        var subStarted = subcall["startedAt"]!.GetValue<long>();
+        Assert.True(subDuration < 1000, $"subcall durationMs {subDuration} includes the wait");
+        Assert.True(subStarted >= decidedAt - 500, $"subcall startedAt {subStarted} not moved");
+        Assert.True(subStarted + subDuration <= completed + 1);
+    }
+}

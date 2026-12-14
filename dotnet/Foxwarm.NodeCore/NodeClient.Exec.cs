@@ -159,6 +159,7 @@ internal sealed partial class NodeClient
             && (
                 Text(frame, "tool") == "exec"
                 || Text(frame, "tool")?.StartsWith("browser_", StringComparison.Ordinal) == true
+                || IsHostTool(frame)
             )
         )
         {
@@ -321,6 +322,33 @@ internal sealed partial class NodeClient
             pause
         );
         return await browserTools.Execute(
+            Text(frame, "tool")!,
+            frame["args"] as JsonObject,
+            call.Token
+        );
+    }
+
+    // A Session call of a host-added tool; external owners keep their own allowlist.
+    private bool IsHostTool(JsonObject frame) =>
+        !frame.ContainsKey("owner")
+        && options.HostTools is { } host
+        && Text(frame, "tool") is { } tool
+        && host.Handles(tool);
+
+    private async Task<JsonNode> ExecuteHostTool(
+        Connection connection,
+        JsonObject frame,
+        CancellationTokenSource? cancellation,
+        CancellationToken pause
+    )
+    {
+        // Main's Stop, Pause and the connection's close end the call.
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellation?.Token ?? CancellationToken.None,
+            pause,
+            connection.ApprovalStop.Token
+        );
+        return await options.HostTools!.Execute(
             Text(frame, "tool")!,
             frame["args"] as JsonObject,
             call.Token

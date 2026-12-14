@@ -7,8 +7,8 @@ export type WorkbenchTab =
   | (WorkbenchTabBase & { type: 'chat'; sessionId: string; preview?: boolean })
   | (WorkbenchTabBase & { type: 'terminal'; terminalId?: string; nodeId?: string; cwd?: string; createMode?: 'new' | 'reuse' })
   | (WorkbenchTabBase & { type: 'vscode'; nodeId: string; path: string })
-  /** The System page (Agents, Sessions, Nodes, Timers, Webhooks, Usage); its ID and type predate the page's name. */
-  | (WorkbenchTabBase & { type: 'agents'; section?: 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity' })
+  /** The System page (Overview, Agents, Sessions, Nodes, Timers, Webhooks, Usage, Activity); its ID and type predate the page's name. */
+  | (WorkbenchTabBase & { type: 'agents'; section?: 'overview' | 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity' })
   | (WorkbenchTabBase & {
       type: 'search'
       /** Browser-local draft metadata; archive results remain ephemeral to the tab instance. */
@@ -20,6 +20,7 @@ export type WorkbenchTab =
     })
   | (WorkbenchTabBase & { type: 'logs' })
   | (WorkbenchTabBase & { type: 'tasks' })
+  | (WorkbenchTabBase & { type: 'proposals' })
   | (WorkbenchTabBase & { type: 'setup' })
 
 export type WorkbenchPaneNode = {

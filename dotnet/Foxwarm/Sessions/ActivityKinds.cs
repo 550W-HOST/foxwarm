@@ -50,6 +50,7 @@ internal static class ActivityKinds
         new("mcp", "mcp", []),
         new("exec", null, ["exec", "terminal_open", "terminal_send", "terminal_close"]),
         new("read", null, ["node", "task", "session"], ReadActions),
+        new("read", null, ["proposals"], ["list", "show"]),
         new(
             "read",
             null,
@@ -112,6 +113,7 @@ internal static class ActivityKinds
                 "move_session",
                 "stop_session",
                 "create_agent",
+                "review_session",
             ]
         ),
         new("tasks", null, ["task"]),
@@ -125,10 +127,12 @@ internal static class ActivityKinds
                 "add_secret",
                 "set_agent_inherit",
                 "set_agent_rules",
+                "update_agent",
                 "mcp_config",
                 "set_session_model",
                 "set_session_child_model",
                 "set_session_compact_threshold",
+                "proposals",
             ]
         ),
         new(

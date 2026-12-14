@@ -1,12 +1,12 @@
 # Unit: webui-chat-composer
 
 Files: packages/webui/src/components/ChatComposer.tsx, packages/webui/src/sendDelivery.ts, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/composerEditorModel.ts, packages/webui/src/components/ComposerAttachmentGrid.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/components/modelFilter.ts, packages/webui/src/messageAttachmentDrafts.ts, packages/webui/test/composerDraft.test.mjs
-Secondary files: packages/webui/src/imageInputSupport.ts, packages/webui/src/attachmentRefs.ts, packages/webui/src/attachmentSend.ts, packages/webui/src/components/NodePicker.tsx, packages/webui/test/attachmentSend.test.mjs
+Secondary files: packages/webui/src/imageInputSupport.ts, packages/webui/src/audioInputSupport.ts, packages/webui/src/attachmentRefs.ts, packages/webui/src/attachmentSend.ts, packages/webui/src/components/NodePicker.tsx, packages/webui/test/attachmentSend.test.mjs
 Integration files: packages/webui/src/index.css
 
 ## Purpose
 
-For [Claude Code Sessions](./session-claude-runtime.md), the composer replaces the Foxwarm model/effort picker with the observed CLI model and labeled CLI cost estimate. Business-tool Node selection remains separate from the trusted Main-local driver.
+For external Sessions ([Claude Code](./session-claude-runtime.md), [ACP](./session-acp-runtime.md)), the composer replaces the Foxwarm model/effort picker with the runtime label, the observed model and, when the agent reports one, its labeled USD cost estimate (`externalCostEstimate`). Business-tool Node selection remains separate from the trusted Main-local driver.
 
 A rich chat composer component for the web UI that handles ordered ordinary text, pasted-text blocks, and inline image/file attachment segments, plus slash-command autocomplete, audio transcription, model selection, and message submission with versioned draft persistence.
 
@@ -113,6 +113,10 @@ The administrator composer uses the short “Message this session” desktop pla
 - Chat builds optimistic legacy-shaped descriptor parts from the ordinary upload response. The backend remains unaware of composer refs and keeps its existing append/order behavior. Canonical descriptor grammar remains [D-channel-file-descriptor](./dotnet-external-channels.md#d-channel-file-descriptor).
 
 ## Design decisions
+
+### D-composer-audio-attachments
+
+[User decision, 2026-12-12] An audio attachment shows a music tile with an Audio chip; when the current model lacks `audioInput: true`, the composer shows the audio counterpart of the image-input hint. The microphone stays dictation. See [D-audio-cards](../threads/webui-attachment-presentation.md#d-audio-cards).
 
 ### D-composer-picker-opening-scroll
 

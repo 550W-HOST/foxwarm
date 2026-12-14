@@ -25,7 +25,8 @@ internal sealed record CtlToken(string Text, bool Quoted, int Start, int Plain)
 
 // POSIX-style word splitting without any expansion. Shell operators are rejected for callers
 // that might expect a shell (shell: true); user commands treat them as ordinary characters. Tokens are read on demand so a trailing
-// rest parameter can take the remaining raw text without tokenizing it.
+// rest parameter can take the remaining raw text without tokenizing it (WholeQuoted unquotes
+// rest text that is one quoted string, for model and external callers).
 internal sealed class CtlLexer(string text, bool shell = true)
 {
     private int position;
@@ -49,6 +50,52 @@ internal sealed class CtlLexer(string text, bool shell = true)
         var rest = text[position..];
         position = text.Length;
         return rest;
+    }
+
+    // The content of text that is exactly one complete quoted string, optionally followed by
+    // whitespace, read by the same quote rules as Next: double quotes take `\"` and `\\`, single
+    // quotes take everything literally. Null for any other text, including an unbalanced quote.
+    internal static string? WholeQuoted(string text)
+    {
+        if (text.Length == 0 || text[0] is not ('\'' or '"'))
+            return null;
+        int end;
+        string content;
+        if (text[0] == '\'')
+        {
+            end = text.IndexOf('\'', 1);
+            if (end < 0)
+                return null;
+            content = text[1..end];
+        }
+        else
+        {
+            var builder = new StringBuilder();
+            end = -1;
+            for (var index = 1; index < text.Length; index++)
+            {
+                var inner = text[index];
+                if (inner == '"')
+                {
+                    end = index;
+                    break;
+                }
+                if (inner == '\\' && index + 1 < text.Length && text[index + 1] is '"' or '\\')
+                {
+                    builder.Append(text[index + 1]);
+                    index++;
+                    continue;
+                }
+                builder.Append(inner);
+            }
+            if (end < 0)
+                return null;
+            content = builder.ToString();
+        }
+        for (var index = end + 1; index < text.Length; index++)
+            if (!char.IsWhiteSpace(text[index]))
+                return null;
+        return content;
     }
 
     internal bool PeekStartsWith(string prefix)

@@ -30,3 +30,5 @@ The desktop Sidebar's top: the brand row, the navigation row and the Nodes menu,
 - The Code-embedded sidebar is unchanged: its fixed `open-terminal` host message has no Node or path, so it keeps its own launcher. The mobile home keeps its Code and Terminal tool forms with the remembered Code Node and path.
 
 - The collapsed rail keeps the same entries at the top: expand, the stacked Setup gear/settings dropdown, then System, Tasks, Search and Nodes icons; `New session` leads the Session rail. Mobile keeps its own shell contract.
+
+[2026-12-07] User decision ([D-proposals-v1](./proposals.md#d-proposals-v1)): a `Proposals` entry joins the row after `Tasks` (`data-sidebar-nav=proposals`), with the open proposal count as trailing text; the collapsed rail shows it after Tasks with a dot while proposals are open, and the mobile home lists it in the More menu. It opens the [Proposals tab](./webui-proposals.md).

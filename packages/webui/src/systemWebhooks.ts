@@ -3,7 +3,7 @@ import { t, type MessageKey } from './i18n'
 
 export type WebhookOutcome =
   | 'delivered' | 'duplicate' | 'ignored' | 'queued' | 'running' | 'completed' | 'paused' | 'failed'
-  | 'rejected' | 'rate-limited' | 'unavailable'
+  | 'rejected' | 'rate-limited' | 'unavailable' | 'interrupted'
 
 export type WebhookDelivery = {
   at: number
@@ -48,6 +48,7 @@ export const WEBHOOK_OUTCOME_LABELS = {
   running: 'systemWebhooks.outcome.running',
   completed: 'systemWebhooks.outcome.completed',
   paused: 'systemWebhooks.outcome.paused',
+  interrupted: 'systemWebhooks.outcome.interrupted',
   failed: 'systemWebhooks.outcome.failed',
   rejected: 'systemWebhooks.outcome.rejected',
   'rate-limited': 'systemWebhooks.outcome.rateLimited',
@@ -57,7 +58,7 @@ export const WEBHOOK_OUTCOME_LABELS = {
 export const webhookOutcomeTone = (outcome: string): WebhookTone =>
   outcome === 'delivered' || outcome === 'completed' ? 'success'
     : outcome === 'failed' || outcome === 'rejected' || outcome === 'unavailable' ? 'danger'
-      : outcome === 'rate-limited' || outcome === 'paused' ? 'warning'
+      : outcome === 'rate-limited' || outcome === 'paused' || outcome === 'interrupted' ? 'warning'
         : outcome === 'queued' || outcome === 'running' ? 'active'
           : 'muted'
 

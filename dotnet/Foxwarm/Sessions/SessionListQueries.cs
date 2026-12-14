@@ -62,6 +62,22 @@ internal sealed partial class SessionListQueries
         return number;
     }
 
+    /// <summary>A page's starting row: absent is 0.</summary>
+    public static int Offset(string? value)
+    {
+        if (value is null)
+            return 0;
+        if (
+            !System.Text.RegularExpressions.Regex.IsMatch(value, "^(0|[1-9][0-9]*)$")
+            || !int.TryParse(value, out var number)
+        )
+            throw new SessionListQueryException(
+                "SESSION_LIST_OFFSET_INVALID",
+                "offset must be a non-negative integer."
+            );
+        return number;
+    }
+
     public static void Keys(IEnumerable<string> actual, params string[] allowed)
     {
         if (actual.Any(key => !allowed.Contains(key, StringComparer.Ordinal)))

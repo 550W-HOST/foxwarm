@@ -210,6 +210,45 @@ public sealed class WebUiStartupTests
     }
 
     [Fact]
+    public async Task Actual_restart_logs_startup_and_shutdown_phase_timings()
+    {
+        await using var h = new Host();
+        h.Start();
+        await h.WaitForListening();
+        await h.Ready((await File.ReadAllTextAsync(h.TokenPath)).Trim());
+        await h.Stop();
+        var lines = (
+            await File.ReadAllLinesAsync(Path.Combine(h.Data, "state", "logs", "foxwarm.log"))
+        )
+            .Select(line => line[(line.IndexOf("] ", StringComparison.Ordinal) + 2)..])
+            .ToList();
+        int Index(string prefix) =>
+            lines.FindIndex(line => line.StartsWith(prefix, StringComparison.Ordinal));
+        static void AssertPhases(string line)
+        {
+            var entries = System.Text.RegularExpressions.Regex.Matches(
+                line,
+                @"(?:: |, )([A-Za-z]+)=(\d+)"
+            );
+            Assert.Equal("total", entries[0].Groups[1].Value);
+            // Several named phases, each a whole number of milliseconds.
+            Assert.True(entries.Count > 4, line);
+        }
+        var listening = Index("INFO: Main HTTP listening: ");
+        var startup = Index("INFO: Main startup phases (ms): ");
+        Assert.True(listening >= 0 && startup > listening, string.Join("\n", lines));
+        AssertPhases(lines[startup]);
+        var began = Index("INFO: Main shutdown started");
+        var shutdown = Index("INFO: Main shutdown phases (ms): ");
+        var stopped = Index("INFO: Main stopped.");
+        Assert.True(
+            began > startup && shutdown > began && stopped > shutdown,
+            string.Join("\n", lines)
+        );
+        AssertPhases(lines[shutdown]);
+    }
+
+    [Fact]
     public async Task Actual_invalid_secret_evidence_is_not_replaced()
     {
         await using var h = new Host();
@@ -349,6 +388,68 @@ public sealed class WebUiStartupTests
         var assigned = await assign.Content.ReadFromJsonAsync<JsonObject>();
         Assert.Equal(ownerId, assigned!["task"]!["ownerSessionId"]!.GetValue<string>());
 
+        // A Session's list holds the Tasks it created or owns; an unknown Session is not found.
+        async Task<string[]> SessionTasks(string id) =>
+            (
+                await h.Client.GetFromJsonAsync<JsonObject>(
+                    $"/api/tasks?sessionId={Uri.EscapeDataString(id)}"
+                )
+            )!["tasks"]!
+                .AsArray()
+                .Select(task => task!["id"]!.GetValue<string>())
+                .ToArray();
+        Assert.Equal([taskId], await SessionTasks(ownerId));
+        // Paging: the rows after `offset`, with the same total.
+        var paged = await h.Client.GetFromJsonAsync<JsonObject>(
+            $"/api/tasks?sessionId={Uri.EscapeDataString(ownerId)}&offset=1"
+        );
+        Assert.Empty(paged!["tasks"]!.AsArray());
+        Assert.Equal(1, paged["total"]!.GetValue<int>());
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (
+                await h.Client.GetAsync(
+                    $"/api/tasks?sessionId={Uri.EscapeDataString(ownerId)}&offset=-1"
+                )
+            ).StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await h.Client.GetAsync("/api/tasks?sessionId=no-such-session")).StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await h.Client.GetAsync("/api/tasks?sessionId=")).StatusCode
+        );
+        // After a restart, before anything opens the Session again.
+        await h.Stop();
+        h.Start();
+        await h.Ready();
+        Assert.Equal([taskId], await SessionTasks(ownerId));
+
+        // The Session panel's files: groups and coverage for one Session or its subtree.
+        foreach (var query in new[] { "", "?tree=1", "?tree=1&offset=200" })
+        {
+            var files = await h.Client.GetFromJsonAsync<JsonObject>(
+                $"/api/sessions/{Uri.EscapeDataString(ownerId)}/files{query}"
+            );
+            Assert.Equal(ownerId, files!["sessionId"]!.GetValue<string>());
+            foreach (var group in new[] { "changed", "memory", "sent" })
+                Assert.Equal(0, files[group]!["total"]!.GetValue<int>());
+            Assert.NotNull(files["coverage"]?["complete"]);
+            Assert.Equal(h.Work, files["cwd"]!.GetValue<string>());
+        }
+        foreach (
+            var (route, status) in new[]
+            {
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?tree=2", HttpStatusCode.BadRequest),
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?limit=5", HttpStatusCode.BadRequest),
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?offset=x", HttpStatusCode.BadRequest),
+                ("/api/sessions/no-such-session/files", HttpStatusCode.NotFound),
+            }
+        )
+            Assert.Equal(status, (await h.Client.GetAsync(route)).StatusCode);
+
         var observerSession = await h.Client.PostAsJsonAsync(
             "/api/sessions",
             new { agentId = "main", sessionId = "task-observer" }
@@ -357,6 +458,7 @@ public sealed class WebUiStartupTests
         var observerId = (await observerSession.Content.ReadFromJsonAsync<JsonObject>())![
             "sessionId"
         ]!.GetValue<string>();
+        Assert.Empty(await SessionTasks(observerId));
         var title = new string('t', 198) + "😀";
         var rename = await h.Client.PatchAsJsonAsync(
             $"/api/tasks/{taskId}",

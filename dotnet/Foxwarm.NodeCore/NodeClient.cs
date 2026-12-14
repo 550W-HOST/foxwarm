@@ -37,6 +37,9 @@ internal sealed record NodeClientOptions(
 
     // Called after the activity snapshot may have changed; read it with NodeClient.Activity().
     internal Action? OnActivityChanged { get; init; }
+
+    // Tools the host adds to this Node (the desktop app's desktop_* tools). Null adds none.
+    internal INodeHostTools? HostTools { get; init; }
 }
 
 internal sealed partial class NodeClient
@@ -198,7 +201,8 @@ internal sealed partial class NodeClient
                             ["launchInfo"] = LaunchInfo(),
                             ["capabilities"] = Capabilities(
                                 options.ToolCallInterceptor is not null,
-                                browserTools.Definitions()
+                                browserTools.Definitions(),
+                                options.HostTools?.Definitions()
                             ),
                             ["nodeProtocol"] = new JsonObject { ["min"] = ProtocolMin, ["max"] = ProtocolMax },
                             ["requestedName"] = Authenticated ? null : requestedName,
@@ -645,6 +649,8 @@ internal sealed partial class NodeClient
                         )
                     : Text(frame, "tool")?.StartsWith("browser_", StringComparison.Ordinal) == true
                         ? await ExecuteBrowser(frame, cancellation, pause)
+                    : IsHostTool(frame)
+                        ? await ExecuteHostTool(connection, frame, cancellation, pause)
                     : await tools.Execute(
                         Text(frame, "tool") ?? "",
                         frame["args"] as JsonObject,
@@ -823,7 +829,11 @@ internal sealed partial class NodeClient
 
     private static string? Text(JsonObject value, string key) => NodeFileTools.Text(value[key]);
 
-    internal static JsonObject Capabilities(bool intercepted = false, JsonArray? browser = null)
+    internal static JsonObject Capabilities(
+        bool intercepted = false,
+        JsonArray? browser = null,
+        JsonArray? host = null
+    )
     {
         using var stream = typeof(NodeClient).Assembly.GetManifestResourceStream(
             "Foxwarm.CliNode.Capabilities.json"
@@ -847,6 +857,9 @@ internal sealed partial class NodeClient
         }
         if (browser is not null)
             foreach (var definition in browser)
+                capabilities["tools"]!.AsArray().Add(definition?.DeepClone());
+        if (host is not null)
+            foreach (var definition in host)
                 capabilities["tools"]!.AsArray().Add(definition?.DeepClone());
         if (
             !OperatingSystem.IsLinux()

@@ -25,6 +25,12 @@ internal sealed record ConcreteHostModel(
     internal string ProviderImageOutputFormat =>
         HostModels.Text(Configuration, "providerImageOutputFormat") ?? "webp";
     internal bool ImageInput => !ModelRoutingFingerprint.False(Configuration["imageInput"]);
+
+    // Unlike images, audio is opt-in: a wrong true is a hard provider rejection.
+    internal bool AudioInput =>
+        Configuration["audioInput"] is JsonValue audio
+        && audio.TryGetValue<bool>(out var accepted)
+        && accepted;
     internal IReadOnlyList<int> RetryIntervalsMs { get; init; } =
         HostModels.DefaultRetryIntervalsMs;
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
@@ -58,6 +64,7 @@ internal sealed partial class HostModels
         "maxOutput",
         "providerImageOutputFormat",
         "imageInput",
+        "audioInput",
         "textRedaction",
         "streamContentInactivityTimeoutMs",
         "effort",
@@ -413,6 +420,7 @@ internal sealed partial class HostModels
             );
             // Presentation only; each request still decides from its concrete target.
             resolved["imageInput"] = leaves.All(leaf => leaf.ImageInput);
+            resolved["audioInput"] = leaves.All(leaf => leaf.AudioInput);
             resolved["fingerprint"] = ModelRoutingFingerprint.Build(
                 type,
                 canonicalTargets,

@@ -1,11 +1,13 @@
+import { agentDisplayNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus } from 'lucide-react'
+import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb } from 'lucide-react'
+import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
 import MobilePageHeader from './MobilePageHeader'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import SessionListQuestionHint from './SessionListQuestionHint'
 import SessionListSectionHeader, { SESSION_ROW_PADDING_PX } from './SessionListSectionHeader'
 import { copyTextToClipboard } from './chatShared'
@@ -46,7 +48,9 @@ export interface Session {
   runningExecs?: number
   /** Plain-text first line of the latest committed model reply, from the Main catalog. */
   lastReplyExcerpt?: string | null
-  runtime?: 'foxwarm' | 'claude-code'
+  runtime?: SessionRuntimeKind
+  /** Configured ACP runtime name of an `acp` Session. */
+  runtimeName?: string
   displayName?: string
   archived?: boolean
   pinned?: boolean
@@ -106,6 +110,8 @@ interface SessionListCoreProps {
   onOpenAgentSettings?: (agent: string) => void
   /** Starts a conversation from the empty list. */
   onStartSession?: () => void
+  /** Known Agents, for their display names in tags and group headers. */
+  agents?: readonly AgentSummary[]
   bounded: BoundedSessionListPresentationProps
 }
 
@@ -125,9 +131,10 @@ const PINNED_COLLAPSED_KEY = 'foxwarm_session_list_pinned_collapsed_v1'
 
 interface ContextMenuState {
   sessionId: string
-  x: number
-  y: number
-  anchorRect?: ContextMenuAnchorRect
+  /** Right-click position; the menu stays there. */
+  point?: { x: number; y: number }
+  /** Row or row button the menu opened from; the menu follows it. */
+  anchor?: HTMLElement
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
   /** Opened from the keyboard: focus moves into the menu and returns to this row when it closes. */
   returnFocus?: HTMLElement
@@ -476,7 +483,9 @@ function DraggableSessionRow({
   )
 }
 
-export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onSearchMessages, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, bounded }: SessionListCoreProps) {
+export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onSearchMessages, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
+  const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
+  const agentName = (agent: string) => agentNames.get(agent) || agent
   const { t, rich } = useI18n()
   const { active } = useDndContext()
   const [compact, toggleCompact] = useSessionListCompact()
@@ -493,7 +502,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
   const [filterText, setFilterText] = useState('')
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
-  const [mobileViewAnchor, setMobileViewAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [mobileViewAnchor, setMobileViewAnchor] = useState<HTMLElement | null>(null)
   const mobileSearchRef = useRef<HTMLInputElement>(null)
   const mobileViewRef = useRef<HTMLButtonElement>(null)
 
@@ -642,7 +651,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // stay ungrouped; the server assigns every group member, the list only places loaded rows.
   const groupView = bounded.groupView
   const grouping: SessionListGrouping = groupView && !isFiltering && !mobileList ? groupView.grouping : 'none'
-  const showAgentTags = !isFiltering && !mobileList && viewMode !== 'flat-time' && grouping !== 'agent'
+  // Rows inside an Agent group omit the tag; the Pinned and question sections above the groups keep it.
+  const showAgentTags = !isFiltering && !mobileList && viewMode !== 'flat-time'
   const groupedRoots = useMemo(
     () => grouping === 'none' || !groupView
       ? null
@@ -668,7 +678,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     try { localStorage.setItem(PINNED_COLLAPSED_KEY, value ? '0' : '1') } catch { /* Keep the in-memory choice. */ }
     return !value
   })
-  const [displayAnchor, setDisplayAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [displayAnchor, setDisplayAnchor] = useState<HTMLElement | null>(null)
   const displayButtonRef = useRef<HTMLButtonElement>(null)
 
   // Open questions lift a Session above Pinned; the Agent is waiting on the strongest of them.
@@ -717,10 +727,12 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   }
   // Presentation changes reset disclosure; selection only adds the new active path below.
   useEffect(() => { setExpandedSessions(new Set()) }, [viewMode, filterText])
+  // A row menu or dialog acts on its own Session, so the current Session changing (or its alias resolving
+  // once its row loads) keeps it open; a new presentation closes it.
   useEffect(() => {
     relationGenerationRef.current += 1; setContextMenu(null); setDeleteConfirm(null); setArchiveConfirm(null); setRelationRows(new Map())
     descendantSummaryGenerationRef.current.clear(); setDescendantSummaries(new Map()); setDescendantSummaryLoading(new Set())
-  }, [viewMode, filterText, resolvedCurrentSessionId])
+  }, [viewMode, filterText])
   // Rows arriving or leaving elsewhere in the list keep an open menu or dialog; only its own row leaving closes it.
   useEffect(() => {
     const present = new Set(sessions.map(session => session.id))
@@ -865,8 +877,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     if (performance.now() - keyboardMenuOpenedAtRef.current < 1000) return
     setContextMenu({
       sessionId,
-      x: e.clientX,
-      y: e.clientY,
+      point: { x: e.clientX, y: e.clientY },
       preferredPlacement: 'point',
     })
     void loadDescendantSummary(sessionId)
@@ -881,12 +892,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     e.stopPropagation()
     keyboardMenuOpenedAtRef.current = performance.now()
     const row = e.currentTarget
-    const rect = row.getBoundingClientRect()
     setContextMenu({
       sessionId,
-      x: rect.left,
-      y: rect.bottom,
-      anchorRect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+      anchor: row,
       preferredPlacement: 'bottom-start',
       returnFocus: row,
     })
@@ -897,21 +905,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // Handle menu button click (for mobile)
   const handleMenuClick = (e: React.MouseEvent, sessionId: string) => {
     e.stopPropagation()
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    
-    // Position menu below button, right-aligned to prevent overflow on mobile
+    // Below the button, right-aligned to prevent overflow on mobile
     setContextMenu({
       sessionId,
-      x: rect.left,
-      y: rect.bottom,
-      anchorRect: {
-        left: rect.left,
-        top: rect.top,
-        right: rect.right,
-        bottom: rect.bottom,
-        width: rect.width,
-        height: rect.height,
-      },
+      anchor: e.currentTarget as HTMLElement,
       preferredPlacement: 'bottom-end',
     })
     void loadDescendantSummary(sessionId)
@@ -1215,7 +1212,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
           const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
-          const label = group.label
+          const label = agentGroup ? agentName(group.key) : group.label
           return (
             <section key={group.key} aria-label={label} data-session-group={group.key} data-session-group-kind={view.grouping} className="mb-1">
               <SessionListSectionHeader
@@ -1224,7 +1221,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 collapsed={collapsed}
                 onToggle={() => collapsed ? view.expandGroup(group.key) : view.collapseGroup(group.key)}
                 toggleLabel={collapsed ? t('sessionList.group.expand', { label }) : t('sessionList.group.collapse', { label })}
-                title={agentGroup ? t('common.agentLabel', { agent: group.key }) : group.key === label ? t('common.nodeLabel', { node: group.key }) : t('sessionList.group.nodeWithId', { label, node: group.key })}
+                title={agentGroup ? (label === group.key ? t('common.agentLabel', { agent: group.key }) : t('common.agentNamedLabel', { name: label, agent: group.key })) : group.key === label ? t('common.nodeLabel', { node: group.key }) : t('sessionList.group.nodeWithId', { label, node: group.key })}
                 count={group.count}
                 toggleAttributes={{ 'data-session-group-toggle': group.key }}
                 labelAttributes={{ 'data-session-group-label': '' }}
@@ -1242,8 +1239,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   <button
                     type="button"
                     onClick={() => onRequestSession({ agent: group.key })}
-                    aria-label={t('sessionList.group.newSession', { agent: group.key })}
-                    title={t('sessionList.group.newSession', { agent: group.key })}
+                    aria-label={t('sessionList.group.newSession', { agent: label })}
+                    title={t('sessionList.group.newSession', { agent: label })}
                     data-session-group-create={group.key}
                     className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100"
                   >
@@ -1251,7 +1248,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   </button>
                 ) : undefined}
               />
-              {!collapsed && members.map(session => renderSession(session))}
+              {!collapsed && members.map(session => renderSession(session, 0, null, false, agentGroup))}
               {!collapsed && remaining > 0 && (
                 continuationRow({ onClick: () => view.loadMoreGroup(group.key), label: t('sessionList.showMore', { count: remaining }), contentX: SESSION_ROW_PADDING_PX, owner: `group:${group.key}`, attributes: { 'data-session-group-more': group.key } })
               )}
@@ -1263,7 +1260,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     )
   }
 
-  const renderSession = (session: Session, level: number = 0, parentSession: Session | null = null, lastInBranch = false) => {
+  const renderSession = (session: Session, level: number = 0, parentSession: Session | null = null, lastInBranch = false, inAgentGroup = false) => {
     const children = childrenMap.get(session.id) || []
     const boundedChildPage = bounded.childPages.get(session.id)
     const branchLoadState = bounded.branchLoadStates.get(session.id)
@@ -1289,8 +1286,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const isDirectChild = !!parentSession && resolveSessionId(session.parentSessionId) === parentSession.id
     const displayId = getSessionListDisplayId(session.id, parentSession?.id, isDirectChild)
     const title = session.displayName || displayId
-    // Top-level tree rows name their Agent, except inside an Agent group.
-    const agentTag = showAgentTags && !parentSession ? getSessionListAgentTag(session, title) : null
+    // Top-level rows and children of another Agent's Session name their Agent, except inside an Agent group.
+    const agentTagId = showAgentTags && !inAgentGroup ? getSessionListAgentTag(session, title, parentSession) : null
+    const agentTag = agentTagId ? { id: agentTagId, label: agentName(agentTagId) } : null
     const isCurrentSession = resolvedCurrentSessionId === session.id
     const rowParentSessionId = visibleParentMap.get(session.id) || null
     const targetParentWouldCreateCycle = rowParentSessionId
@@ -1403,6 +1401,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 title={title}
                 compact={compact}
                 agentTag={agentTag}
+                agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft="12px"
                 displayId={displayId}
                 detailedFields={detailedFields}
@@ -1429,6 +1428,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 title={title}
                 compact={compact}
                 agentTag={agentTag}
+                agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft={contentPaddingLeft}
                 displayId={displayId}
                 leading={compact ? (hasChildren ? disclosure : treeColumn ? <span className="session-compact-disclosure w-4 shrink-0" aria-hidden="true" /> : null) : undefined}
@@ -1460,7 +1460,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
         {hasChildren && isExpanded && (
           <div>
-            {children.map((child, index) => renderSession(child, level + 1, session, index === children.length - 1 && auxRows.length === 0))}
+            {children.map((child, index) => renderSession(child, level + 1, session, index === children.length - 1 && auxRows.length === 0, inAgentGroup))}
             {showBranchLoading && branchRow('loading', (
               <div
                 data-session-branch-loading={session.id}
@@ -1540,6 +1540,16 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         icon: <GitFork size={14} />,
         label: t('sessionList.menu.fork'),
         onSelect: () => { void forkSession(contextMenu.sessionId) },
+      },
+      {
+        key: 'review',
+        icon: <Lightbulb size={14} />,
+        label: t('proposals.review.sessionAction'),
+        onSelect: () => {
+          // The Session's review bar starts it and shows its progress.
+          requestSessionReview(contextMenu.sessionId)
+          onSelectSession(contextMenu.sessionId)
+        },
       },
       ...(onRequestSession ? [{
         key: 'create-child',
@@ -1639,7 +1649,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <div className={`relative flex h-full min-h-0 flex-col ${customMobileHeader ? 'mobile-page-root' : ''}`} data-session-list-density={compact ? 'normal' : 'detailed'} data-session-list-mode={viewMode} data-session-list-mobile={mobileList || undefined}>
         {customMobileHeader ? <MobilePageHeader title={t('sessionList.mobileTitle')} actions={<>
           <button type="button" aria-label={t('sessionList.search')} data-filtered={!!filterText || undefined} aria-expanded={mobileSearchOpen} onClick={() => { setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true})) }} className="mobile-header-circle"><Search size={20} /></button>
-          <button ref={mobileViewRef} type="button" aria-label={t('sessionList.display.label')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current!.getBoundingClientRect())} className="mobile-header-circle"><SlidersHorizontal size={20} /></button>
+          <button ref={mobileViewRef} type="button" aria-label={t('sessionList.display.label')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)} className="mobile-header-circle"><SlidersHorizontal size={20} /></button>
           {mobileHeaderActions}
         </>}>
           {mobileSearchOpen && <div className="relative"><input ref={mobileSearchRef} type="search" aria-label={t('sessionList.filter')} placeholder={t('sessionList.search')} value={filterText} onChange={event => setFilterText(event.target.value)} onKeyDown={event => {if(event.key === 'Escape') {setMobileSearchOpen(false); setFilterText('')}}} className="mobile-header-search w-full pr-10" />{filterText && <button type="button" aria-label={t('sessionList.clearSearch')} onClick={() => setFilterText('')} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center"><X size={16} /></button>}</div>}
@@ -1672,7 +1682,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
             <button
               ref={displayButtonRef}
               type="button"
-              onClick={() => setDisplayAnchor(displayButtonRef.current!.getBoundingClientRect())}
+              onClick={() => setDisplayAnchor(displayButtonRef.current)}
               aria-label={t('sessionList.display.label')}
               aria-haspopup="menu"
               aria-expanded={!!displayAnchor}
@@ -1688,8 +1698,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         </div>
 
         )}
-        <ContextMenu open={!!displayAnchor} entries={displayEntries} anchorRect={displayAnchor} preferredPlacement="bottom-end" onClose={() => { setDisplayAnchor(null); displayButtonRef.current?.focus({ preventScroll: true }) }} />
-        <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchorRect={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
+        <ContextMenu open={!!displayAnchor} entries={displayEntries} anchor={displayAnchor} preferredPlacement="bottom-end" onClose={() => { setDisplayAnchor(null); displayButtonRef.current?.focus({ preventScroll: true }) }} />
+        <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
         <div className="relative flex min-h-0 flex-1 flex-col">
           <SessionListQuestionHint scroller={listScroller} section={questionSection} count={questionRoots.length} />
           <div ref={setListScroller} className="min-h-0 flex-1 touch-pan-y overflow-y-auto" data-session-list-scroll-container>
@@ -1758,8 +1768,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <ContextMenu
         open={!!contextMenu}
         entries={contextMenuEntries}
-        point={contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null}
-        anchorRect={contextMenu?.anchorRect || null}
+        point={contextMenu?.point ?? null}
+        anchor={contextMenu?.anchor ?? null}
         preferredPlacement={contextMenu?.preferredPlacement || 'point'}
         focusOnOpen={!!contextMenu?.returnFocus}
         onClose={() => {

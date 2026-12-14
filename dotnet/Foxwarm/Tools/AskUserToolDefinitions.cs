@@ -19,6 +19,12 @@ internal static class AskUserToolDefinitions
                 ["required"] = new JsonArray(),
                 ["properties"] = new JsonObject
                 {
+                    ["context"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["description"] =
+                            "What the user needs to weigh before answering: the plan, options and evidence, as Markdown. Shown above the questions in the WebUI and sent with them to channels.",
+                    },
                     ["questions"] = new JsonObject
                     {
                         ["type"] = "array",

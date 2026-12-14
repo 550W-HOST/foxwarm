@@ -1,0 +1,42 @@
+import type en from '../en/sessionPanel'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'sessionPanel.label': '会话面板：{name}',
+  'sessionPanel.show': '显示会话面板',
+  'sessionPanel.hide': '隐藏会话面板',
+  'sessionPanel.showShortcut': '显示会话面板（{shortcut}）',
+  'sessionPanel.hideShortcut': '隐藏会话面板（{shortcut}）',
+  'sessionPanel.menuItem': '会话面板',
+  'sessionPanel.resize': '调整会话面板宽度',
+  'sessionPanel.requests': '需要你回答',
+  'sessionPanel.ownRequests': '本会话有 {count} 个待处理请求',
+  'sessionPanel.showInDock': '查看',
+  'sessionPanel.children': '子会话',
+  'sessionPanel.noChildren': '没有子会话',
+  'sessionPanel.finished': '已结束（{count}）',
+  'sessionPanel.showMore': '显示更多',
+  'sessionPanel.showAll': '显示全部（{count}）',
+  'sessionPanel.state.done': '已完成',
+  'sessionPanel.state.stopped': '已停止',
+  'sessionPanel.open': '打开 {name}',
+  'sessionPanel.tasks': '任务',
+  'sessionPanel.noTasks': '没有任务',
+  'sessionPanel.task.ownedHere': '由本会话负责',
+  'sessionPanel.task.owner': '负责人：{name}',
+  'sessionPanel.task.unassigned': '未分配',
+  'sessionPanel.task.open': '打开任务 {title}',
+  'sessionPanel.files': '文件',
+  'sessionPanel.noFiles': '没有改动或发送的文件',
+  'sessionPanel.files.includeChildren': '包含子会话',
+  'sessionPanel.files.changed': '已改动',
+  'sessionPanel.files.memory': '记忆',
+  'sessionPanel.files.sent': '已发送',
+  'sessionPanel.files.edits': '{count} 次改动',
+  'sessionPanel.files.sends': '发送 {count} 次',
+  'sessionPanel.files.deleted': '已删除',
+  'sessionPanel.files.indexing': '较早的活动仍在建立索引',
+  'sessionPanel.unavailable': '无法加载',
+}
+
+export default zh

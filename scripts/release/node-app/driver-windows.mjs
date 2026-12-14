@@ -12,7 +12,7 @@ const powershell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0
 const schemeKey = 'HKCU:\\Software\\Classes\\foxwarm-node'
 const runKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 
-export const capabilities = { installerUpgrade: true, exitSwitch: true, launchAgent: false, uiaMenu: true }
+export const capabilities = { installerUpgrade: true, exitSwitch: true, launchAgent: false, uiaMenu: true, desktop: true }
 
 async function run(file, args, { env = process.env, timeout = 120000, check = true } = {}) {
   const child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })

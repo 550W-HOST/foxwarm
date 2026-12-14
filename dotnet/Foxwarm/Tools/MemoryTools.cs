@@ -81,6 +81,40 @@ internal static class MemoryTools
     private static string Named(JsonObject args, string agent) =>
         args["agentName"] is null ? "" : $" (Agent {agent})";
 
+    /// <summary>
+    /// The memory-relative name a path argument resolves to, as <see cref="PathOf"/> resolves
+    /// it (an optional leading slash and `memory/` dropped, `.` and `..` folded), with `/`
+    /// separators; null when it would not name a file inside the memory directory. Activity
+    /// records use it so one file has one name.
+    /// </summary>
+    internal static string? RelativeName(string raw, bool patch = false)
+    {
+        var trimmed = raw.Trim();
+        var relative = patch ? trimmed : trimmed.TrimStart('/', '\\');
+        if (
+            relative.StartsWith("memory/", StringComparison.Ordinal)
+            || relative.StartsWith("memory\\", StringComparison.Ordinal)
+        )
+            relative = relative[7..].TrimStart('/', '\\');
+        if (relative.StartsWith('/') || relative.StartsWith('\\') || Path.IsPathRooted(relative))
+            return null;
+        var segments = new List<string>();
+        foreach (var segment in relative.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+                continue;
+            if (segment == "..")
+            {
+                if (segments.Count == 0)
+                    return null;
+                segments.RemoveAt(segments.Count - 1);
+                continue;
+            }
+            segments.Add(segment);
+        }
+        return segments.Count == 0 ? null : string.Join('/', segments);
+    }
+
     private static string PathOf(
         SessionManager manager,
         JsonObject args,

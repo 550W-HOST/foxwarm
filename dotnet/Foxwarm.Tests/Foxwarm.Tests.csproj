@@ -18,6 +18,7 @@
     <None Update="Images/Fixtures/*.heic" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Vector/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="ToolScript/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../packages/shared/src/audio-fixtures/*.*" Exclude="../../packages/shared/src/audio-fixtures/README.md" Link="Audio/Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../packages/shared/src/toolResponseFormatting.fixtures.json" Link="Tools/Fixtures/toolResponseFormatting.fixtures.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../packages/shared/src/toolAuthorizationPolicySchema.fixtures.json" Link="Tools/Fixtures/toolAuthorizationPolicySchema.fixtures.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../Foxwarm/Foxwarm.csproj" />

@@ -87,6 +87,15 @@ internal sealed partial class SessionManager
         var timeout =
             options.TimeoutSeconds
             ?? (unattended ? SessionApprovals.UnattendedTimeoutSeconds : null);
+        // An ACP agent abandons a tool call after its own timeout; expire the approval first.
+        if (
+            AcpRuntimeConfiguration.ApprovalLimitSeconds(
+                this,
+                owner.Entry.Snapshot().AuthorityEnvelope
+            )
+            is long limit
+        )
+            timeout = Math.Min(timeout ?? limit, limit);
         var id = SessionApprovals.NewId();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var record = new JsonObject
@@ -206,8 +215,13 @@ internal sealed partial class SessionManager
                 "This Session is stopping. The call was not started."
             );
         }
-        // External channels cannot decide; they only learn that the WebUI has a request.
-        BroadcastTransientText(owner, ChannelApprovalText(required, record));
+        // External channels learn that the WebUI has a request; a channel that renders buttons
+        // may offer the decision, and MessageRouter.HandleExternalPressAsync decides who may.
+        BroadcastPrompt(
+            owner,
+            new("approval", id, ChannelApprovalText(required, record), ApprovalChoices)
+        );
+        Overview.ApprovalRequested(owner.Id, id, resolved, rules);
         return new(
             id,
             required.Checks.Select(check => check.Fingerprint).ToHashSet(StringComparer.Ordinal),
@@ -217,6 +231,12 @@ internal sealed partial class SessionManager
             required.Stage
         );
     }
+
+    private static readonly Foxwarm.Channels.ChannelChoice[] ApprovalChoices =
+    [
+        new("approve", 1, "Approve", true, Callback: true, Confirm: "Approve this tool call?"),
+        new("reject", 2, "Reject", false, Callback: true),
+    ];
 
     // The one-line channel notice of a pending approval.
     internal static string ChannelApprovalText(
@@ -244,11 +264,12 @@ internal sealed partial class SessionManager
         CancellationToken token
     )
     {
+        JsonObject? settled = null;
         try
         {
             try
             {
-                return pending.TimeoutSeconds is long seconds
+                return settled = pending.TimeoutSeconds is long seconds
                     ? await pending
                         .Waiter.Decision.Task.WaitAsync(TimeSpan.FromSeconds(seconds), token)
                         .ConfigureAwait(false)
@@ -256,7 +277,8 @@ internal sealed partial class SessionManager
             }
             catch (TimeoutException)
             {
-                return await SettleToolApprovalAsync(owner, pending.Id, "expired", "timeout")
+                return settled =
+                    await SettleToolApprovalAsync(owner, pending.Id, "expired", "timeout")
                     ?? throw new InvalidOperationException(
                         "This Session is stopping. The call was not started."
                     );
@@ -287,6 +309,11 @@ internal sealed partial class SessionManager
         finally
         {
             owner.ApprovalWaiters.Remove(pending.Id);
+            Overview.ApprovalSettled(
+                owner.Id,
+                pending.Id,
+                (settled is null ? null : SessionApprovals.Status(settled)) ?? "cancelled"
+            );
         }
     }
 

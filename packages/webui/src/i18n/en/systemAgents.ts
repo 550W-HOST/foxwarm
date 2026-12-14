@@ -18,6 +18,7 @@ export default {
 
   'systemAgents.row.memoryFrom': 'memory from {agent}',
   'systemAgents.row.ownMemory': 'own memory',
+  'systemAgents.row.frozenForTransfer': 'Frozen for transfer',
   'systemAgents.row.startsOn': 'starts on {node}',
   'systemAgents.row.active': '{count} active',
   'systemAgents.row.sessions': { one: '{count} session', other: '{count} sessions' },

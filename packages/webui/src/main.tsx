@@ -13,8 +13,9 @@ import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
 import { initializeLocale } from './i18n'
+import { rememberBootRoot } from './bootRoot'
 
-const App = lazy(() => import('./App'))
+const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
 const PopupWebUiApp = lazy(() => import('./PopupWebUiApp'))
 const EmbeddedSidebarApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedSidebarApp })))
@@ -35,6 +36,8 @@ window.addEventListener('pageshow', syncViewportHeight)
 
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search)
+// The standalone page's mode root signals boot readiness itself, once the chosen app has mounted.
+const modeRoot = !popupTarget && !embeddedTarget
 const content = popupTarget
   ? <PopupWebUiApp target={popupTarget} />
   : embeddedTarget?.kind === 'sidebar'
@@ -45,7 +48,7 @@ const content = popupTarget
       ? <EmbeddedAgentsApp target={embeddedTarget} />
       : embeddedTarget?.kind === 'setup'
         ? <EmbeddedSetupApp target={embeddedTarget} />
-    : <App />
+    : <WebUiModeRoot />
 
 type AuthSession = { role: 'webui'; identityId: string; sessionIds: string[] } | { role: 'admin' }
 
@@ -61,6 +64,7 @@ function AuthenticatedWebUiRoot() {
       if (!active) return
       if (data?.role === 'webui' && Array.isArray(data.sessionIds) && typeof data.identityId === 'string') {
         renewAuthenticatedBrowserCookie()
+        if (modeRoot) rememberBootRoot('identity')
         setAuth({ role: 'webui', identityId: data.identityId, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
@@ -72,7 +76,7 @@ function AuthenticatedWebUiRoot() {
   useEffect(() => { if (failed) markBootReady() }, [failed])
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href="login.html">Sign in again</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}<BootReadySignal />{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <>{auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}{(auth.role === 'webui' || !modeRoot) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

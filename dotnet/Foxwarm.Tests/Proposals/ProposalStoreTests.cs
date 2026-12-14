@@ -256,7 +256,11 @@ public sealed class ProposalStoreTests
         Assert.Equal(first.Id, again.Id);
         Assert.Single(store.Get(first.Id)!.Occurrences!);
 
-        f.Manager.Proposals.Reject(first.Id, "test", "too generic");
+        await f.Manager.Proposals.RejectAsync(
+            first.Id,
+            ProposalDecider.Administrator(f.Manager, "test"),
+            "too generic"
+        );
         Assert.All(
             store.FactStatesOf("aaa"),
             state => Assert.Equal(FactStates.Dropped, state.State)
