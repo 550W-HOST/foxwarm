@@ -136,3 +136,24 @@ test('wires: configured routes stay faint, live flows light up and finished ones
   assert.equal(new Map(overviewWires(store, 1_200, visible()).map(wire => [wire.id, wire])).get(wireIds.sessionModel('main/busy', 'fast')).state, 'linger')
   assert.ok(!overviewWires(store, 60_000, visible()).some(wire => wire.id === wireIds.sessionModel('main/busy', 'fast')))
 })
+
+test('a provider shows its latest error and its age, within the window only', async () => {
+  const { OverviewStore, providerViews } = await load()
+  const store = new OverviewStore()
+  // The snapshot's recent list gives the latest error; an older one of another status doesn't count.
+  store.apply(snapshot({ recent: [
+    { kind: 'model', id: 5, sessionId: 'main/busy', route: 'fast', model: 'p1/m', provider: 'p1', attempt: 1, startedAt: 500, endedAt: 600, outcome: 'error', status: '429' },
+    { kind: 'model', id: 4, sessionId: 'main/busy', route: 'fast', model: 'p1/m', provider: 'p1', attempt: 1, startedAt: 300, endedAt: 400, outcome: 'error', status: '503' },
+  ] }), 1_000)
+  assert.deepEqual(providerViews(store, 1_000).providers.find(view => view.key === 'p1').error, { status: '429', at: 600 })
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_100, events: [{ kind: 'model', phase: 'end', id: 1, outcome: 'error', errorKind: 'timeout', at: 1_100 }] }, 1_100)
+  assert.deepEqual(providerViews(store, 1_100).providers.find(view => view.key === 'p1').error, { status: undefined, at: 1_100 }, 'an error without a status shows only its age')
+  assert.equal(providerViews(store, 1_100 + 15 * 60_000).providers.find(view => view.key === 'p1').error, undefined, 'it leaves with the window')
+})
+
+test('Nodes carry the kind Main reports, and an unknown kind shows none', async () => {
+  const { OverviewStore, nodeViews } = await load()
+  const store = new OverviewStore()
+  store.apply(snapshot({ topology: { ...topology, nodes: [{ id: 'master', name: 'master', kind: 'main', online: true, sessions: 1 }, { id: 'box', kind: 'provider', online: true }, { id: 'odd', kind: 'teleport', online: true }] } }), 1_000)
+  assert.deepEqual(nodeViews(store).nodes.map(node => [node.id, node.kind]), [['master', 'main'], ['box', 'provider'], ['odd', undefined]])
+})

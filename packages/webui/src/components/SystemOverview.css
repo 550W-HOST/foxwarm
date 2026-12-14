@@ -67,6 +67,8 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-hub > header b { font-size: 13.5px; font-weight: 600; color: var(--foxwarm-color-text-strong); flex: none; }
 .ov-hub > header .ov-subtle { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ov-hub > header .ov-right { margin-left: auto; flex: none; }
+.ov-trace { min-width: 0; }
+.ov-trace > header b { flex: 0 1 auto; min-width: 0; }
 .ov-subtle { color: var(--foxwarm-color-text-subtle); }
 .ov-muted { color: var(--foxwarm-color-text-muted); }
 .ov-pill { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; height: 18px; border-radius: 999px; font-size: 10.5px; font-weight: 600; border: 1px solid var(--foxwarm-color-border); color: var(--foxwarm-color-text-muted); white-space: nowrap; }

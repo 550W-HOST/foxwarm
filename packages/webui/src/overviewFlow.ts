@@ -1,14 +1,15 @@
 // Geometry and packet animation for System › Overview. Wires are cubic curves between anchor
-// elements, flattened once per layout so a packet's position is a binary search rather than a
-// path measurement per frame. The engine asks for animation frames only while packets or marks
-// are on screen; an idle stage costs nothing.
+// elements. Anchors are measured only when the stage's structure or size changes, and a wire is
+// flattened only when its ends move, so a packet's position is a binary search rather than a path
+// measurement per frame. The engine asks for animation frames only while packets or marks are on
+// screen; an idle stage costs nothing.
 import type { AnchorRef, FlightSpec, MarkSpec, WireSpec, WireTone } from './overview'
 
 export type OverviewLayoutMode = 'wide' | 'stacked'
 export type AnchorBox = { x: number; y: number; w: number; h: number }
 export type AnchorPoint = { x: number; y: number; nx: number; ny: number }
 type Flat = { xs: Float64Array; ys: Float64Array; len: Float64Array; total: number }
-export type WireGeometry = { spec: WireSpec; d: string; flat: Flat }
+export type WireGeometry = { spec: WireSpec; d: string; flat: Flat; ends: string }
 export type OverviewGeometry = { anchors: Map<string, AnchorBox>; wires: Map<string, WireGeometry>; mode: OverviewLayoutMode; key: string }
 
 const STEPS = 48
@@ -68,19 +69,23 @@ export function curve(a: AnchorPoint, b: AnchorPoint, arc?: number): { d: string
   return { d: `M${f(p[0])} ${f(p[1])}C${f(p[2])} ${f(p[3])} ${f(p[4])} ${f(p[5])} ${f(p[6])} ${f(p[7])}`, flat: flatten(p) }
 }
 
-/** Lays out every wire whose two ends are on the stage. `key` changes only when a path moves. */
-export function layoutWires(stage: HTMLElement, specs: WireSpec[], mode: OverviewLayoutMode): OverviewGeometry {
-  const anchors = measureAnchors(stage)
+/**
+ * Lays out every wire whose two ends are among the measured anchors, reusing the flattened
+ * curve of a wire from `previous` whose ends did not move. `key` changes when a wire appears,
+ * changes state or moves, or when the anchors were measured again (`measurement`).
+ */
+export function layoutWires(anchors: Map<string, AnchorBox>, specs: WireSpec[], mode: OverviewLayoutMode, previous?: OverviewGeometry | null, measurement = 0): OverviewGeometry {
   const wires = new Map<string, WireGeometry>()
-  const parts: string[] = [mode]
+  const parts: string[] = [mode, String(measurement)]
   for (const spec of specs) {
     const from = resolveAnchor(anchors, spec.from, mode), to = resolveAnchor(anchors, spec.to, mode)
     if (!from || !to || (Math.abs(from.x - to.x) < 1 && Math.abs(from.y - to.y) < 1)) continue
-    const { d, flat } = curve(from, to, spec.arc)
-    wires.set(spec.id, { spec, d, flat })
-    parts.push(spec.id, spec.state, spec.tone || '', d)
+    const ends = [from.x, from.y, from.nx, from.ny, to.x, to.y, to.nx, to.ny, spec.arc || 0].map(value => value.toFixed(1)).join(',')
+    const prior = previous?.wires.get(spec.id)
+    const shape = prior && prior.ends === ends ? prior : curve(from, to, spec.arc)
+    wires.set(spec.id, { spec, d: shape.d, flat: shape.flat, ends })
+    parts.push(spec.id, spec.state, spec.tone || '', ends)
   }
-  for (const [key, box] of anchors) parts.push(key, String(Math.round(box.x)), String(Math.round(box.y)), String(Math.round(box.w)), String(Math.round(box.h)))
   return { anchors, wires, mode, key: parts.join('|') }
 }
 

@@ -45,7 +45,7 @@ export type OverviewTopology = {
   agents?: Array<{ agent: string; sessions: number }>
   models?: { default?: string; routes?: OverviewRoute[]; providers?: Array<{ key: string; type?: string }> }
   rules?: { available?: boolean; defaultAction?: string; rules?: number; agentLayers?: number }
-  nodes?: Array<{ id: string; name?: string; type?: string; online?: boolean; sessions?: number }>
+  nodes?: Array<{ id: string; name?: string; kind?: string; online?: boolean; sessions?: number }>
   mcp?: Array<{ name: string; enabled?: boolean; transport?: string; status?: string; toolCount?: number }>
   inputs?: {
     channels?: Array<{ id: string; type?: string; running?: boolean; enabled?: boolean; error?: boolean }>
@@ -290,7 +290,8 @@ export class OverviewStore {
   private flashes = new Map<string, Flash>()
   private lingers = new Map<string, Linger>()
   private seenRoutes = new Map<string, number>()
-  private providerErrors = new Map<string, { status: string; count: number; at: number }>()
+  // Each provider's latest error (status when the provider gave one) at client time.
+  private providerErrors = new Map<string, { status?: string; at: number }>()
 
   reset(): void {
     this.topology = {}; this.rows.clear(); this.models.clear(); this.tools.clear(); this.asks.clear()
@@ -321,7 +322,7 @@ export class OverviewStore {
     this.recent = array(frame.recent).map(readRecent).filter((item): item is OverviewRecent => !!item).slice(0, RECENT_LIMIT)
     for (const item of this.recent) if (item.kind === 'model') {
       this.seenRoutes.set(item.route, now)
-      if (item.outcome === 'error') this.noteProviderError(item.provider, item.status || item.errorKind || 'error', item.endedAt + this.skew)
+      if (item.outcome === 'error') this.noteProviderError(item.provider, item.status, item.endedAt + this.skew)
     }
     this.cooldowns = this.readCooldowns(frame.cooldowns)
     this.counters = frame.counters && typeof frame.counters === 'object' ? frame.counters : {}
@@ -361,7 +362,7 @@ export class OverviewStore {
         const tone: WireTone = outcome === 'error' ? 'err' : 'model'
         this.linger(sessionModelWire(flight, 'linger', outcome === 'error' && value.retry === true ? 'model' : tone), now)
         this.linger(routeProviderWire(flight.route, flight.provider, 'linger', tone), now)
-        if (outcome === 'error') this.noteProviderError(flight.provider, status || text(value.errorKind) || 'error', now)
+        if (outcome === 'error') this.noteProviderError(flight.provider, status, now)
         events.push({ kind: 'model-end', flight, outcome, status, retry: value.retry === true || undefined, short: started.has('model:' + flight.id) })
       } else if (kind === 'tool' && phase === 'start') {
         const flight = readToolFlight(value); if (!flight) continue
@@ -431,9 +432,9 @@ export class OverviewStore {
     this.lingers.set(wire.id, { ...wire, state: 'linger', until: now + duration })
   }
 
-  private noteProviderError(provider: string, status: string, at: number): void {
+  private noteProviderError(provider: string, status: string | undefined, at: number): void {
     const prior = this.providerErrors.get(provider)
-    this.providerErrors.set(provider, { status, count: (prior && prior.status === status ? prior.count : 0) + 1, at: Math.max(at, prior?.at || 0) })
+    if (!prior || at >= prior.at) this.providerErrors.set(provider, { status, at })
   }
 
   /** The earliest time a linger or flash ends, so the view can redraw then; null when none. */
@@ -473,8 +474,10 @@ export class OverviewStore {
     return [...this.lingers.values()].filter(value => value.until > now)
   }
 
-  providerError(provider: string): { status: string; count: number; at: number } | undefined {
-    return this.providerErrors.get(provider)
+  /** The provider's latest error inside the counters' window, if any. */
+  providerError(provider: string, now: number): { status?: string; at: number } | undefined {
+    const error = this.providerErrors.get(provider)
+    return error && now - error.at < (this.counters.windowMinutes || 15) * 60_000 ? error : undefined
   }
 
   routeSeen(route: string): boolean { return this.seenRoutes.has(route) }
@@ -593,12 +596,12 @@ export function routeViews(store: OverviewStore, now: number): { routes: RouteVi
   return { routes: keep, more: views.length - keep.length }
 }
 
-export type ProviderView = { key: string; type?: string; inFlight: number; error?: { status: string; count: number; at: number } }
+export type ProviderView = { key: string; type?: string; inFlight: number; error?: { status?: string; at: number } }
 
-export function providerViews(store: OverviewStore): { providers: ProviderView[]; more: number } {
+export function providerViews(store: OverviewStore, now: number): { providers: ProviderView[]; more: number } {
   const inFlight = new Map<string, number>()
   for (const flight of store.models.values()) inFlight.set(flight.provider, (inFlight.get(flight.provider) || 0) + 1)
-  const views = array<{ key: string; type?: string }>(store.topology.models?.providers).map(provider => ({ key: provider.key, type: provider.type, inFlight: inFlight.get(provider.key) || 0, error: store.providerError(provider.key) }))
+  const views = array<{ key: string; type?: string }>(store.topology.models?.providers).map(provider => ({ key: provider.key, type: provider.type, inFlight: inFlight.get(provider.key) || 0, error: store.providerError(provider.key, now) }))
   if (views.length <= PROVIDER_LIMIT) return { providers: views, more: 0 }
   const busy = views.filter(view => view.inFlight || view.error)
   const rest = views.filter(view => !view.inFlight && !view.error)
@@ -607,12 +610,14 @@ export function providerViews(store: OverviewStore): { providers: ProviderView[]
   return { providers: views.filter(view => kept.has(view.key)), more: views.length - keep.length }
 }
 
-export type NodeView = { id: string; name: string; type?: string; online: boolean; sessions: number; running: number }
+export type NodeKind = 'main' | 'provider' | 'app' | 'cli' | 'shell' | 'browser' | 'android'
+export type NodeView = { id: string; name: string; kind?: NodeKind; online: boolean; sessions: number; running: number }
+const NODE_KINDS = new Set<string>(['main', 'provider', 'app', 'cli', 'shell', 'browser', 'android'])
 
 export function nodeViews(store: OverviewStore): { nodes: NodeView[]; offline: number; more: number } {
   const running = new Map<string, number>()
   for (const flight of store.tools.values()) if (flight.tool.source === 'node') { const node = flight.tool.node || 'master'; running.set(node, (running.get(node) || 0) + 1) }
-  const all = array<any>(store.topology.nodes).map(node => ({ id: node.id, name: text(node.name) || node.id, type: text(node.type), online: node.online === true, sessions: number(node.sessions) || 0, running: running.get(node.id) || 0 }))
+  const all = array<any>(store.topology.nodes).map(node => ({ id: node.id, name: text(node.name) || node.id, kind: NODE_KINDS.has(node.kind) ? node.kind as NodeKind : undefined, online: node.online === true, sessions: number(node.sessions) || 0, running: running.get(node.id) || 0 }))
   const online = all.filter(node => node.online || node.running)
   const offline = all.length - online.length
   const ordered = [...online.filter(node => node.running), ...online.filter(node => !node.running)]

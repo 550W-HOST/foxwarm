@@ -308,6 +308,41 @@ public sealed class OverviewFeedTests
     }
 
     [Fact]
+    public async Task A_flight_evicted_at_the_cap_resynchronizes_so_clients_end_with_nothing_in_flight()
+    {
+        await using var feed = new OverviewFeed(Sources(), TimeSpan.FromMilliseconds(20));
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(feed);
+        await sink.TypeAsync("overview-snapshot");
+        // Batches stay below one delta's event limit, so only the eviction can resynchronize.
+        var ids = new List<long>();
+        void Start(int count)
+        {
+            for (var index = 0; index < count; index++)
+                ids.Add(feed.ToolStarted("main/a", "node", "exec", null, "master", false, false));
+        }
+        Start(300);
+        await sink.WaitAsync(_ => sink.Tools.Count == 300);
+        var mark = sink.Frames.Length;
+        Start(OverviewState.MaxInFlight - 300 + 1);
+        await sink.TypeAsync("overview-gap", mark);
+        var snapshot = await sink.TypeAsync("overview-snapshot", mark);
+        var held = snapshot["inFlight"]!["tools"]!
+            .AsArray()
+            .Select(value => value!["id"]!.GetValue<long>())
+            .ToArray();
+        Assert.Equal(OverviewState.MaxInFlight, held.Length);
+        Assert.DoesNotContain(ids[0], held);
+        // The evicted call's end is unknown to the feed; the others end the flights clients hold.
+        foreach (var id in ids.Take(300))
+            feed.ToolEnded(id, ok: true);
+        await sink.WaitAsync(_ => sink.Tools.Count == OverviewState.MaxInFlight - 299);
+        foreach (var id in ids.Skip(300))
+            feed.ToolEnded(id, ok: true);
+        await sink.WaitAsync(_ => sink.Tools.Count == 0);
+    }
+
+    [Fact]
     public async Task Unwatched_hooks_only_count_without_allocating()
     {
         // One minute throughout: the first count of a new minute allocates its bucket.

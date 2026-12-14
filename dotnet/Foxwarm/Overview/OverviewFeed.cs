@@ -578,8 +578,8 @@ internal sealed class OverviewFeed : IAsyncDisposable
     // period (or a later one) and is owed a snapshot.
     private void StartGeneration(long generation)
     {
+        // A pending overflow stays set: the dropped records may belong to this period.
         stateGeneration = generation;
-        Volatile.Write(ref overflowed, 0);
         state.Reset();
         state.Initialize(sources.ActiveRows());
         Volatile.Write(ref topologyDirty, 1);
@@ -640,12 +640,12 @@ internal sealed class OverviewFeed : IAsyncDisposable
         state.RefreshRows(sources.Row);
         state.SetCounters(Counters.Snapshot());
         var at = now();
-        var overfull = state.Overfull;
+        // More events than one delta carries, or a flight evicted at the cap: a snapshot is
+        // the only way to hand subscribers a consistent view.
+        var overfull = state.Overfull | state.TakeEvicted();
         var delta = state.Pending ? state.TakeDelta(at) : null;
         if (overfull)
         {
-            // Too many events to forward one by one: everyone resynchronizes from a snapshot,
-            // which carries the work in flight.
             delta = null;
             foreach (var subscriber in current)
             {

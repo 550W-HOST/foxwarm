@@ -6,10 +6,10 @@ import { formatAge, formatCount, formatPhraseDuration } from '../i18n/format'
 import type { ActivityFilters } from '../activity'
 import {
   OverviewStore, inputViews, mcpViews, nodeViews, overviewChoreography, overviewHalos, overviewStandingMarks, overviewWires,
-  providerViews, recentAt, routeViews, sessionGroups, shortSessionId, toolTargetName,
-  type OverviewEvent, type OverviewRecent, type RowActivity, type RowView,
+  providerViews, recentAt, routeViews, rowActivity, sessionGroups, shortSessionId, toolTargetName,
+  type NodeKind, type OverviewEvent, type OverviewRecent, type RowActivity, type RowView,
 } from '../overview'
-import { OverviewFlowEngine, layoutWires, resolveAnchor, type OverviewGeometry } from '../overviewFlow'
+import { OverviewFlowEngine, layoutWires, measureAnchors, resolveAnchor, type AnchorBox, type OverviewGeometry } from '../overviewFlow'
 
 type Translate = ReturnType<typeof useI18n>['t']
 type Mode = 'wide' | 'stacked' | 'list'
@@ -21,10 +21,25 @@ const INPUT_STATUS = {
   off: 'systemOverview.input.status.off',
 } as const
 const RULE_ACTIONS = { allow: 'systemOverview.action.allow', ask: 'systemOverview.action.ask', deny: 'systemOverview.action.deny' } as const
+const NO_RULES = { allow: 'systemOverview.rules.none', ask: 'systemOverview.rules.noneAsk', deny: 'systemOverview.rules.noneDeny' } as const
+const NODE_KINDS: Record<NodeKind, 'systemOverview.node.kind.main' | 'systemOverview.node.kind.provider' | 'systemOverview.node.kind.app' | 'systemOverview.node.kind.cli' | 'systemOverview.node.kind.shell' | 'systemOverview.node.kind.browser' | 'systemOverview.node.kind.android'> = {
+  main: 'systemOverview.node.kind.main', provider: 'systemOverview.node.kind.provider', app: 'systemOverview.node.kind.app', cli: 'systemOverview.node.kind.cli',
+  shell: 'systemOverview.node.kind.shell', browser: 'systemOverview.node.kind.browser', android: 'systemOverview.node.kind.android',
+}
+
+/** The installation rules' summary, or null while it is not known. */
+function policyText(t: Translate, rules: { available?: boolean; defaultAction?: string; rules?: number } | undefined): string | null {
+  if (!rules) return null
+  if (rules.available === false) return t('systemOverview.rules.unavailable')
+  const action = rules.defaultAction === 'allow' || rules.defaultAction === 'ask' || rules.defaultAction === 'deny' ? rules.defaultAction : null
+  if (rules.rules) return action ? t('systemOverview.rules.count', { count: rules.rules, action: t(RULE_ACTIONS[action]) }) : t('systemOverview.rules.countOnly', { count: rules.rules })
+  return action ? t(NO_RULES[action]) : null
+}
 
 export interface SystemOverviewProps {
   phone?: boolean
   onOpenSession: (sessionId: string) => void
+  /** Shows the Session in System › Sessions when it is loaded there, otherwise opens it. */
   onInspectSession: (sessionId: string) => void
   onShowAgent: (agent: string) => void
   onShowNodes: () => void
@@ -146,6 +161,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [geometry, setGeometry] = useState<OverviewGeometry | null>(null)
+  const measured = useRef<{ structure: string; anchors: Map<string, AnchorBox>; count: number } | null>(null)
   const visible = useHostVisible(rootRef)
   const reducedMotion = useReducedMotion()
   const mode: Mode = phone || (size.width > 0 && size.width < 760) ? 'list' : size.width > 0 && size.width < 1100 ? 'stacked' : 'wide'
@@ -203,7 +219,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const view = useMemo(() => {
     const groups = sessionGroups(store, now, expanded)
     const routes = routeViews(store, now)
-    const providers = providerViews(store)
+    const providers = providerViews(store, now)
     const nodes = nodeViews(store)
     const mcp = mcpViews(store)
     const inputs = inputViews(store)
@@ -212,12 +228,26 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, version, now, expanded])
 
-  // After each render: lay out the wires again when an anchor moved, then fly the packets of
-  // the deltas this render shows.
+  // What decides where anchors sit: the stage's size and the rows, keys and targets it shows.
+  // Text inside a row or card doesn't move them.
+  const structure = useMemo(() => [
+    mode, size.width, size.height, store.ready, !!store.topology.rules?.agentLayers, selected,
+    view.groups.agents.map(group => [group.agent, group.more, group.expanded, ...group.rows.map(item => item.row.id)].join(',')).join(';'),
+    view.groups.quiet.length,
+    view.routes.routes.map(route => route.route.key + ':' + route.cooling.length).join(','), view.routes.more,
+    view.providers.providers.map(provider => provider.key).join(','), view.providers.more,
+    view.nodes.nodes.map(node => node.id).join(','), view.nodes.more, view.nodes.offline,
+    view.mcp.servers.map(server => server.name).join(','), view.mcp.more,
+    view.inputs.map(input => input.key).join(','),
+  ].join('|'), [mode, size, store, view, selected])
+
+  // After each render: measure the anchors again when the structure changed, lay out the wires
+  // whose ends moved, then fly the packets of the deltas this render shows.
   useLayoutEffect(() => {
     const stage = stageRef.current
     if (!stage || mode === 'list') { pending.current = []; return }
-    const next = layoutWires(stage, view.wires, mode)
+    if (measured.current?.structure !== structure) measured.current = { structure, anchors: measureAnchors(stage), count: (measured.current?.count || 0) + 1 }
+    const next = layoutWires(measured.current.anchors, view.wires, mode, geometryRef.current, measured.current.count)
     if (next.key !== geometryRef.current?.key) {
       geometryRef.current = next
       engineRef.current?.setGeometry(next)
@@ -229,7 +259,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     }
   })
 
-  const flowing = !!geometry && [...geometry.wires.values()].some(wire => wire.spec.state === 'flow')
+  const flowing = mode !== 'list' && !!geometry && [...geometry.wires.values()].some(wire => wire.spec.state === 'flow')
   useEffect(() => {
     if (!flowing || reducedMotion || !visible) return
     let offset = 0
@@ -246,9 +276,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const routeCount = topology.models?.routes?.length || 0
   const rules = topology.rules || {}
   const statusLabel = status === 'connected' ? t('systemOverview.live') : status === 'reconnecting' ? t('systemOverview.reconnecting') : t('systemOverview.connecting')
-  const policyText = rules.available === false ? t('systemOverview.rules.unavailable')
-    : rules.rules ? t('systemOverview.rules.count', { count: rules.rules, action: t(RULE_ACTIONS[rules.defaultAction === 'deny' ? 'deny' : rules.defaultAction === 'ask' ? 'ask' : 'allow']) })
-      : t('systemOverview.rules.none')
+  const policy = policyText(t, topology.rules)
   const select = (sessionId: string) => setSelected(current => current === sessionId ? null : sessionId)
 
   const row = (item: RowView) => {
@@ -341,14 +369,15 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
             <span className="ov-rules-edge" data-side="in" data-ov-anchor="rules-in" />
             <span className="ov-rules-edge" data-side="out" data-ov-anchor="rules-out" />
             <header>
-              <b>{t('systemOverview.rules')}</b><span className="ov-subtle">{t('systemOverview.rules.subtitle')}</span>
-              {store.asks.size ? <span className="ov-right ov-pill ov-tone-ask">{t('systemOverview.rules.waiting', { count: store.asks.size })}</span> : null}
+              <b>{t('systemOverview.rules')}</b>
+              {/* The waiting badge takes the subtitle's place. */}
+              {store.asks.size ? <span className="ov-right ov-pill ov-tone-ask">{t('systemOverview.rules.waiting', { count: store.asks.size })}</span> : <span className="ov-subtle">{t('systemOverview.rules.subtitle')}</span>}
             </header>
             <div className="ov-rules-body">
-              <div className="ov-rline">
-                <span className="ov-dot" data-status={rules.available === false ? 'error' : 'ok'} />
+              <div className="ov-rline" data-overview-policy>
+                <span className="ov-dot" data-status={!topology.rules ? undefined : rules.available === false ? 'error' : 'ok'} />
                 <span>{t('systemOverview.rules.policy')}</span><span className="ov-grow" />
-                <span className="ov-muted" title={policyText}>{policyText}</span>
+                {policy ? <span className="ov-muted" title={policy}>{policy}</span> : null}
               </div>
               {rules.agentLayers ? <div className="ov-rline"><span className="ov-dot" data-status="ok" /><span>{t('systemOverview.rules.agents')}</span><span className="ov-grow" /><span className="ov-muted">{t('systemOverview.rules.agentCount', { count: rules.agentLayers })}</span></div> : null}
               <button type="button" className="ov-counts-row text-left" title={t('systemOverview.rules.open')} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' })}>
@@ -372,10 +401,10 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
         <div className="ov-outside-group">
           <div className="ov-kicker" data-ov-anchor="apis">{t('systemOverview.apis')}</div>
           {view.providers.providers.map(provider => {
-            const error = provider.error && now - provider.error.at < windowMinutes * 60_000 ? provider.error : null
+            const error = provider.error
             return <div key={provider.key} className="ov-card ov-api" data-ov-anchor={'api:' + provider.key} data-lit={provider.inFlight ? 'model' : undefined} data-overview-provider={provider.key}>
               <b className="ov-strong truncate">{provider.key}</b>
-              {error ? <span className={`ov-pill ${error.status === '429' ? 'ov-tone-ask' : 'ov-tone-err'}`}>{t('systemOverview.api.error', { status: error.status, count: error.count, age: formatAge(error.at, now) })}</span>
+              {error ? <span className={`ov-pill ${error.status === '429' ? 'ov-tone-ask' : 'ov-tone-err'}`} data-overview-provider-error>{error.status ? t('systemOverview.api.error', { status: error.status, age: formatAge(error.at, now) }) : t('systemOverview.api.errorNoStatus', { age: formatAge(error.at, now) })}</span>
                 : <span className={`ov-pill${provider.inFlight ? ' ov-tone-model' : ''}`}>{t('systemOverview.inFlight', { count: provider.inFlight })}</span>}
               {provider.type ? <span className="ov-host">{provider.type}</span> : null}
             </div>
@@ -386,7 +415,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
           <div className="ov-kicker" data-ov-anchor="nodes">{t('systemOverview.nodes')}</div>
           {view.nodes.nodes.map(node => <button key={node.id} type="button" className="ov-card ov-trow" data-ov-anchor={'node:' + node.id} data-online={node.online} data-lit={node.running ? 'tool' : undefined} title={t('systemOverview.node.open')} onClick={onShowNodes}>
             <span className="ov-dot" />
-            <span className="truncate"><b className="ov-strong">{node.name}</b>{node.type ? <span className="ov-type">{node.type}</span> : null}</span>
+            <span className="truncate"><b className="ov-strong">{node.name}</b>{node.kind ? <span className="ov-type">{t(NODE_KINDS[node.kind])}</span> : null}</span>
             <span className="ov-right">{node.running ? <span>{t('systemOverview.node.running', { count: node.running })}</span> : null}<span>{formatCount(node.sessions)}</span></span>
           </button>)}
           {view.nodes.more ? <div className="ov-trow-more" data-ov-anchor="node:more">{t('systemOverview.more', { count: view.nodes.more })}</div> : null}
@@ -442,6 +471,15 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   </div>
 }
 
+// Row activities that mean work in progress, with the trace state they show.
+const OVERLAY_STATES = {
+  ask: { tone: 'ask', label: 'systemOverview.state.approval' },
+  model: { tone: 'model', label: 'systemOverview.state.requesting' },
+  tool: { tone: 'tool', label: 'systemOverview.state.running' },
+  compacting: { tone: 'model', label: 'systemOverview.state.running' },
+  execs: { tone: 'tool', label: 'systemOverview.state.running' },
+} as const
+
 function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }: { t: Translate; store: OverviewStore; sessionId: string | null; now: number; onOpen: (id: string) => void; onInspect: (id: string) => void; onClose: () => void }) {
   if (!sessionId) return <div className="ov-card ov-hint">{t('systemOverview.trace.hint')}</div>
   const feedNow = store.feedNow(now)
@@ -472,9 +510,17 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }:
     lines.push({ tone: 'tool', text: target ? t('systemOverview.trace.tool', { tool: flight.tool.name, target, duration }) : t('systemOverview.trace.toolBuiltin', { tool: flight.tool.name, duration }) })
     if (state.tone === 'idle') state = { tone: 'tool', label: t('systemOverview.state.running') }
   }
+  // Work that began before this view opened is known only from the Session's row: show what the
+  // row shows, without timings or rules the feed never saw.
+  const overlay = !model && !tools.length && !asks.length && row ? rowActivity(store, row, now).activity : null
+  const overlayState = overlay && OVERLAY_STATES[overlay.kind as keyof typeof OVERLAY_STATES]
+  if (overlay && overlayState) {
+    lines.push({ tone: overlayState.tone, text: activityText(t, overlay), pending: overlay.kind === 'model' && overlay.phase === 'requesting' })
+    state = { tone: overlayState.tone, label: t(overlay.kind === 'model' && overlay.phase === 'answering' ? 'systemOverview.state.answering' : overlayState.label) }
+  }
   // What happened last, while nothing of that kind is in flight.
   const last = recent[0]
-  if (last && !model && !tools.length && !asks.length) {
+  if (last && !model && !tools.length && !asks.length && !overlayState) {
     if (last.kind === 'model') {
       const duration = formatPhraseDuration(last.endedAt - last.startedAt)
       lines.push({ tone: last.outcome === 'ok' ? 'model' : 'err', text: last.outcome === 'ok' ? t('systemOverview.trace.answered', { model: last.model, duration })
@@ -500,9 +546,9 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }:
     </header>
     <ol>{lines.map((line, index) => <li key={index} data-pending={line.pending || undefined}><span className={`ov-dot ov-tone-${line.tone}`} /><span>{line.text}</span></li>)}</ol>
     <div className="ov-trace-actions">
-      <button type="button" className="ov-link" onClick={() => onOpen(sessionId)}>{t('systemOverview.trace.open')}</button>
-      <button type="button" className="ov-link" onClick={() => onInspect(sessionId)}>{t('systemOverview.trace.inspect')}</button>
-      <button type="button" className="ov-link ml-auto" onClick={onClose}>{t('systemOverview.trace.close')}</button>
+      <button type="button" className="ov-link" data-overview-trace-action="open" onClick={() => onOpen(sessionId)}>{t('systemOverview.trace.open')}</button>
+      <button type="button" className="ov-link" data-overview-trace-action="inspect" onClick={() => onInspect(sessionId)}>{t('systemOverview.trace.inspect')}</button>
+      <button type="button" className="ov-link ml-auto" data-overview-trace-action="close" onClick={onClose}>{t('systemOverview.trace.close')}</button>
     </div>
   </section>
 }

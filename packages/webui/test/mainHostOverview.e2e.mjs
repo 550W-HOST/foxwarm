@@ -2,7 +2,9 @@
 // follows real traffic. The status bar's running count opens it; a turn's input, a provider
 // error and its retry, a streamed answer, an asked and approved write, a denied edit and a
 // Session in another Agent appear as rows, wires, marks and counters. Hidden, the page drops
-// the overview topic; shown again, it starts from a fresh snapshot.
+// the overview topic; shown again, it starts from a fresh snapshot, and a request that began
+// meanwhile shows from its Session's row in the trace. Inspect selects the Session in System ›
+// Sessions. The page also renders in zh-CN.
 // FOXWARM_OVERVIEW_SHOTS=<dir> also writes light and dark screenshots and the frames of a
 // recording of one turn (request out and back, an ask and a denial) there.
 import assert from 'node:assert/strict'
@@ -115,6 +117,8 @@ try {
   const agents = await page.$$eval('[data-overview-agent]', nodes => nodes.map(node => node.dataset.overviewAgent))
   assert.deepEqual(agents, [], 'idle Agents share the quiet line')
   assert.match(await page.$eval('.ov-quiet', node => node.textContent), /main.*ops/)
+  assert.equal(await page.$eval('[data-overview-policy]', node => node.textContent), 'Installation rules2 rules · else allow')
+  assert.equal(await page.$eval('[data-ov-anchor="node:master"] .ov-type', node => node.textContent), 'Main server')
 
   // One turn: input, a 503 and its retry, a streamed answer, an asked write, a denied edit.
   const frames = []
@@ -201,6 +205,45 @@ try {
   await page.waitForSelector('[data-system-tab="overview"][aria-selected="true"]')
   await until(() => overviewSent().at(-1).overview?.id, 'the overview topic again')
   await until(() => received('overview-snapshot') > snapshots, 'a fresh snapshot')
+
+  // A request that began while nobody watched is known only from the Session's row.
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), main)
+  await until(() => !overviewSent().at(-1).overview, 'the overview topic dropped again')
+  await send(watch, 'OV:hold-late')
+  await until(() => requests.some(item => item.key === 'hold-late'), 'the late request')
+  await page.click('[data-status-running]')
+  const watchRow = `[data-overview-session="${watch}"]`
+  await page.waitForSelector(`${watchRow}[data-overview-activity="model"]`, { timeout: 10000 })
+  await page.click(watchRow)
+  const trace = `[data-overview-trace="${watch}"]`
+  await page.waitForSelector(`${trace} .ov-pill.ov-tone-model`)
+  assert.match(await page.$eval(trace, node => node.textContent), /requesting/)
+  // Inspect selects that Session in System › Sessions.
+  await page.click(`${trace} [data-overview-trace-action="inspect"]`)
+  await page.waitForSelector('[data-system-tab="sessions"][aria-selected="true"]')
+  await page.waitForSelector(`[data-architecture-session-id="${watch}"][data-architecture-session-selected="true"]`)
+
+  // zh-CN, with an approval waiting.
+  await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+  await page.reload({ waitUntil: 'networkidle0' })
+  await send(main, 'OV:turn-three')
+  await page.waitForSelector('[data-status-running]')
+  await page.click('[data-status-running]')
+  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await page.click(row)
+  await page.waitForSelector(`[data-overview-trace="${main}"]`)
+  assert.match(await page.$eval('.ov-rules header', node => node.textContent), /1 个等待审批|等待审批/)
+  assert.equal(await page.$eval('[data-ov-anchor="node:master"] .ov-type', node => node.textContent), '主服务器')
+  if (shots) {
+    await page.setViewport({ width: 1440, height: 940, deviceScaleFactor: 2 })
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }])
+    await sleep(600)
+    await page.screenshot({ path: join(shots, 'overview-zh-CN.png'), captureBeyondViewport: false })
+    await page.setViewport({ width: 1440, height: 940 })
+  }
+  await decide(main, 'reject')
+  holds.get('hold-late')?.()
+  await Promise.all([idle(main), idle(watch)])
 
   assert.deepEqual(errors, [])
   await host.stop()

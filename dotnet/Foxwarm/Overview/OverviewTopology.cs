@@ -122,7 +122,7 @@ internal static class OverviewTopology
                 {
                     ["id"] = id,
                     ["name"] = SessionWait.Text(node["displayName"]) ?? id,
-                    ["type"] = SessionWait.Text(node["type"]),
+                    ["kind"] = NodeKind(id, node),
                     ["online"] =
                         SessionCatalog.Flag(node["online"])
                         || SessionWait.Text(node["availability"]) == "ready",
@@ -131,6 +131,25 @@ internal static class OverviewTopology
             );
         }
         return nodes;
+    }
+
+    // What kind of Node this is, as Overview labels it; null when the type says nothing useful.
+    private static string? NodeKind(string id, JsonObject node)
+    {
+        if (id == "master")
+            return "main";
+        if (node["provider"] is not null)
+            return "provider";
+        if (SessionWait.Text(node["launch"]?["method"]) == "app")
+            return "app";
+        return SessionWait.Text(node["type"]) switch
+        {
+            "cli-node" or "cli" => "cli",
+            "shell-node" => "shell",
+            "browser-node" => "browser",
+            "android-node" => "android",
+            _ => null,
+        };
     }
 
     private static JsonArray Mcp(SessionManager manager)

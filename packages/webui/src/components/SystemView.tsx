@@ -87,6 +87,8 @@ interface SystemViewProps {
 
 /** The Agents inspector's selection, kept while System is unmounted (one System tab exists). */
 const agentSelectionMemory: { agent: string | null; tab: AgentTab; request: number } = { agent: null, tab: 'overview', request: 0 }
+// The last Sessions filter request applied; like an Agent request, a remount doesn't replay it.
+let appliedSessionsRequest = 0
 
 export default function SystemView({
   currentSession,
@@ -165,7 +167,8 @@ export default function SystemView({
     setAgentDetailRequest(value => value + 1)
   }, [agentRequest?.agent, agentRequest?.nonce])
   useEffect(() => {
-    if (!sessionsRequest) return
+    if (!sessionsRequest || sessionsRequest.nonce <= appliedSessionsRequest) return
+    appliedSessionsRequest = sessionsRequest.nonce
     setSection('sessions')
     setSessionsView('list')
     setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
@@ -604,7 +607,7 @@ export default function SystemView({
   const splitSection = section === 'agents' || section === 'timers' || section === 'webhooks' || (section === 'sessions' && sessionsView === 'list')
   const content = (
     section === 'overview' ? (
-      <div className="pb-4"><SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={showSession} onShowAgent={showAgent}
+      <div className="pb-4"><SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={showAgent}
         onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} /></div>
     ) : section === 'sessions' ? (
       sessionsView === 'timeline' ? (

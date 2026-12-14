@@ -356,7 +356,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
         agents: [...agents].map(([agent, sessions]) => ({ agent, sessions })),
         models: { routes: [], providers: [] },
         rules: { available: true, defaultAction: 'allow', rules: 0, agentLayers: 0 },
-        nodes: [{ id: 'master', name: 'master', type: 'main', online: true, sessions: snapshot.sessions.length }],
+        nodes: [{ id: 'master', name: 'master', kind: 'main', online: true, sessions: snapshot.sessions.length }],
         mcp: [],
         inputs: { channels: [], webhooks: [], mcpClients: 0, timers: 0 },
       },

@@ -28,6 +28,10 @@ internal sealed class OverviewState
 
     internal bool Initialized { get; private set; }
 
+    // A flight was dropped at the in-flight cap. Clients still hold it, and its end would be
+    // dropped as unknown, so everyone resynchronizes from a snapshot (see TakeEvicted).
+    private bool evicted;
+
     // More events than one delta forwards: subscribers take a snapshot instead.
     internal bool Overfull => events.Count > OverviewFeed.MaxEventsPerDelta;
     internal JsonObject? Topology { get; private set; }
@@ -58,7 +62,16 @@ internal sealed class OverviewState
         CooldownsDirty = false;
         counters = new JsonObject();
         countersChanged = false;
+        evicted = false;
         Initialized = false;
+    }
+
+    /// <summary>Whether a flight was evicted since the last call.</summary>
+    internal bool TakeEvicted()
+    {
+        var value = evicted;
+        evicted = false;
+        return value;
     }
 
     /// <summary>
@@ -216,7 +229,10 @@ internal sealed class OverviewState
                 if (value.Rule is not null)
                     ask["rule"] = value.Rule.ToJson();
                 if (asks.Count >= MaxInFlight && !asks.ContainsKey(value.ApprovalId))
+                {
                     asks.Remove(asks.First().Key);
+                    evicted = true;
+                }
                 asks[value.ApprovalId] = ask;
                 Event("ask", "start", value.At, ask);
                 Touch(value.SessionId);
@@ -292,11 +308,14 @@ internal sealed class OverviewState
         events.Add(value);
     }
 
-    private static void Track(Dictionary<long, JsonObject> flights, long id, JsonObject flight)
+    private void Track(Dictionary<long, JsonObject> flights, long id, JsonObject flight)
     {
         // An end that was never reported (a host fault) must not grow the view without bound.
         if (flights.Count >= MaxInFlight)
+        {
             flights.Remove(flights.Keys.Min());
+            evicted = true;
+        }
         flights[id] = flight;
     }
 
