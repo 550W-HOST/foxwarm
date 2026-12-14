@@ -17,6 +17,8 @@ export type OverviewRow = {
   queue?: number
   compacting?: boolean
   execs?: number
+  /** Running background commands by the Node they run on (not necessarily `node`). */
+  execNodes?: Record<string, number>
   tool?: OverviewTool & { approval?: string }
   requestModel?: string
 }
@@ -175,9 +177,16 @@ function readRow(value: any): OverviewRow | null {
     queue: number(value.queue),
     compacting: value.compacting === true || undefined,
     execs: number(value.execs),
+    execNodes: readCounts(value.execNodes),
     tool,
     requestModel: text(value.requestModel),
   }
+}
+
+function readCounts(value: any): Record<string, number> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const counts = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => !!entry[0] && typeof entry[1] === 'number' && entry[1] > 0))
+  return Object.keys(counts).length ? counts : undefined
 }
 
 function readRecent(value: any): OverviewRecent | null {
@@ -309,6 +318,9 @@ export class OverviewStore {
   }
 
   apply(frame: any, now: number): OverviewEvent[] {
+    // Expired entries go with every frame too: under steady traffic the view's own timer, which
+    // also prunes, keeps being rescheduled before it fires.
+    this.prune(now)
     if (typeof frame?.at === 'number') this.skew = now - frame.at
     if (frame?.type === 'overview-snapshot') { this.snapshot(frame, now); return [] }
     if (frame?.type === 'overview-delta') return this.delta(frame, now)
@@ -320,12 +332,14 @@ export class OverviewStore {
   feedNow(now: number): number { return now - this.skew }
 
   private snapshot(frame: any, now: number): void {
-    // A resynchronizing snapshot keeps the order of the cards that still have work.
+    // A resynchronizing snapshot keeps the order of the cards and their lingers, and work that
+    // ended across the gap lingers like work that ended in a delta.
     // (reset clears these maps in place, so they are set aside first.)
-    const keepSeen = this.seenRoutes, keepPromoted = this.promoted
-    this.seenRoutes = new Map(); this.promoted = new Map()
+    const before = this.ready ? this.workTargets() : new Set<string>()
+    const keepSeen = this.seenRoutes, keepPromoted = this.promoted, keepLingers = this.targetLingers
+    this.seenRoutes = new Map(); this.promoted = new Map(); this.targetLingers = new Map()
     this.reset()
-    this.seenRoutes = keepSeen; this.promoted = keepPromoted
+    this.seenRoutes = keepSeen; this.promoted = keepPromoted; this.targetLingers = keepLingers
     this.topology = frame.topology && typeof frame.topology === 'object' ? frame.topology : {}
     for (const value of array(frame.sessions)) { const row = readRow(value); if (row?.active) this.rows.set(row.id, row) }
     for (const value of array(frame.inFlight?.models)) { const flight = readModel(value); if (flight) { this.models.set(flight.id, flight); this.seenRoutes.set(flight.route, now) } }
@@ -339,6 +353,32 @@ export class OverviewStore {
     this.cooldowns = this.readCooldowns(frame.cooldowns)
     this.counters = frame.counters && typeof frame.counters === 'object' ? frame.counters : {}
     this.ready = true
+    const models = [...this.models.values()].sort((a, b) => a.startedAt - b.startedAt)
+    const tools = [...this.tools.values()].sort((a, b) => a.startedAt - b.startedAt)
+    for (const flight of models) this.promote('api:' + flight.provider)
+    for (const flight of tools) this.promote(toolTargetKey(flight.tool))
+    for (const row of this.rows.values()) for (const node of Object.keys(row.execNodes || {})) this.promote('node:' + node)
+    this.lingerLost(before, now)
+  }
+
+  /** Targets with work in flight now: calls, and background commands by their Node. */
+  private workTargets(): Set<string> {
+    const keys = new Set<string>()
+    for (const flight of this.models.values()) keys.add('api:' + flight.provider)
+    for (const flight of this.tools.values()) { const key = toolTargetKey(flight.tool); if (key !== 'builtin') keys.add(key) }
+    for (const row of this.rows.values()) for (const node of Object.keys(row.execNodes || {})) keys.add('node:' + node)
+    return keys
+  }
+
+  // A target whose in-flight work just ended keeps its card for the Session rows' linger.
+  private lingerLost(before: Set<string>, now: number): void {
+    const after = this.workTargets()
+    for (const key of before) if (!after.has(key)) this.targetLingers.set(key, now + ROW_LINGER_MS)
+  }
+
+  // Gives a target its card place when its work starts, so cards follow the order of events.
+  private promote(key: string): void {
+    if (key !== 'builtin' && !this.promoted.has(key)) this.promoted.set(key, ++this.promotions)
   }
 
   private readCooldowns(value: unknown): OverviewCooldown[] {
@@ -355,11 +395,15 @@ export class OverviewStore {
     for (const value of raw) if (value?.phase === 'end' && (value.kind === 'model' || value.kind === 'tool')) ended.add(value.kind + ':' + value.id)
     const started = new Set<string>()
     const events: OverviewEvent[] = []
+    // Targets with work at any point in this delta, including calls that start and end in it.
+    const touched = this.workTargets()
+    const begin = (key: string) => { if (key !== 'builtin') { touched.add(key); this.promote(key) } }
     for (const value of raw) {
       const kind = value?.kind, phase = value?.phase
       if (kind === 'model' && phase === 'start') {
         const flight = readModel(value); if (!flight) continue
         this.models.set(flight.id, flight); this.seenRoutes.set(flight.route, now); started.add('model:' + flight.id)
+        begin('api:' + flight.provider)
         events.push({ kind: 'model-start', flight, short: ended.has('model:' + flight.id) })
       } else if (kind === 'model' && phase === 'first') {
         const flight = this.models.get(value.id); if (!flight) continue
@@ -374,12 +418,12 @@ export class OverviewStore {
         const tone: WireTone = outcome === 'error' ? 'err' : 'model'
         this.linger(sessionModelWire(flight, 'linger', outcome === 'error' && value.retry === true ? 'model' : tone), now)
         this.linger(routeProviderWire(flight.route, flight.provider, 'linger', tone), now)
-        this.targetLingers.set('api:' + flight.provider, now + ROW_LINGER_MS)
         if (outcome === 'error') this.noteProviderError(flight.provider, status, now)
         events.push({ kind: 'model-end', flight, outcome, status, retry: value.retry === true || undefined, short: started.has('model:' + flight.id) })
       } else if (kind === 'tool' && phase === 'start') {
         const flight = readToolFlight(value); if (!flight) continue
         this.tools.set(flight.id, flight); started.add('tool:' + flight.id)
+        begin(toolTargetKey(flight.tool))
         events.push({ kind: 'tool-start', flight, short: ended.has('tool:' + flight.id) })
       } else if (kind === 'tool' && phase === 'end') {
         const flight = this.tools.get(value.id); if (!flight) continue
@@ -388,7 +432,6 @@ export class OverviewStore {
         this.remember({ ...flight, kind: 'tool', ok, endedAt: number(value.at) ?? this.feedNow(now) })
         this.linger(sessionRulesWire(flight.sessionId, 'linger', 'tool'), now)
         this.linger(rulesTargetWire(toolTargetKey(flight.tool), 'linger', ok ? 'tool' : 'err'), now)
-        if (toolTargetKey(flight.tool) !== 'builtin') this.targetLingers.set(toolTargetKey(flight.tool), now + ROW_LINGER_MS)
         events.push({ kind: 'tool-end', flight, ok, short: started.has('tool:' + flight.id) })
       } else if (kind === 'deny') {
         const sessionId = text(value.sessionId); if (!sessionId) continue
@@ -428,12 +471,17 @@ export class OverviewStore {
     }
     for (const value of array(frame.sessions)) {
       const row = readRow(value); if (!row) continue
-      if (row.active) { this.rows.set(row.id, row); this.lingerRows.delete(row.id); continue }
+      if (row.active) {
+        this.rows.set(row.id, row); this.lingerRows.delete(row.id)
+        for (const node of Object.keys(row.execNodes || {})) begin('node:' + node)
+        continue
+      }
       const prior = this.rows.get(row.id)
       this.rows.delete(row.id)
       // The Session just went idle (or an event named an idle one): keep its row for a moment.
       this.lingerRows.set(row.id, { row: { ...(prior || {}), ...row, state: 'idle', tool: undefined }, until: now + ROW_LINGER_MS })
     }
+    this.lingerLost(touched, now)
     return events
   }
 
@@ -471,19 +519,23 @@ export class OverviewStore {
     for (const [key, value] of this.flashes) if (value.until <= now) this.flashes.delete(key)
     for (const [key, value] of this.lingerRows) if (value.until <= now) this.lingerRows.delete(key)
     for (const [key, until] of this.targetLingers) if (until <= now) this.targetLingers.delete(key)
+    const window = (this.counters.windowMinutes || 15) * 60_000
+    for (const [key, error] of this.providerErrors) if (now - error.at >= window) this.providerErrors.delete(key)
+    this.liveTargets(now)
   }
 
   /**
-   * Targets with work now (a call in flight, a running command, a recent provider error, a
-   * cooling model or a linger after their work), keyed like their anchors, in the order they
-   * started having work. A target that has none any more leaves; one that starts again is added
-   * at the end, so cards keep their order while they are shown.
+   * Targets with work now (a call in flight, a running background command, a recent provider
+   * error, a cooling model, or the linger after in-flight work ended), keyed like their anchors,
+   * in the order their work started (`promote`; an error or cooldown alone comes last). A target
+   * that has none any more leaves; one that starts again is added at the end, so cards keep
+   * their order while they are shown.
    */
   liveTargets(now: number): ReadonlyMap<string, number> {
     const live = new Set<string>()
     for (const flight of this.models.values()) live.add('api:' + flight.provider)
     for (const flight of this.tools.values()) { const key = toolTargetKey(flight.tool); if (key !== 'builtin') live.add(key) }
-    for (const row of this.rows.values()) if (row.execs) live.add('node:' + (row.node || 'master'))
+    for (const row of this.rows.values()) for (const node of Object.keys(row.execNodes || {})) live.add('node:' + node)
     for (const provider of this.providerErrors.keys()) if (this.providerError(provider, now)) live.add('api:' + provider)
     const feedNow = this.feedNow(now)
     for (const cooldown of this.cooldowns) if (cooldown.until > feedNow) live.add('api:' + this.providerOf(cooldown.target))
@@ -673,7 +725,10 @@ export function nodeViews(store: OverviewStore, now: number): { nodes: NodeView[
   const running = new Map<string, number>(), active = new Map<string, number>()
   const add = (map: Map<string, number>, node: string, count = 1) => map.set(node, (map.get(node) || 0) + count)
   for (const flight of store.tools.values()) if (flight.tool.source === 'node') add(running, flight.tool.node || 'master')
-  for (const row of store.rows.values()) { const node = row.node || 'master'; add(active, node); if (row.execs) add(running, node, row.execs) }
+  for (const row of store.rows.values()) {
+    add(active, row.node || 'master')
+    for (const [node, count] of Object.entries(row.execNodes || {})) add(running, node, count)
+  }
   const live = store.liveTargets(now)
   const all = array<any>(store.topology.nodes).filter(node => text(node?.id)).map(node => ({ key: 'node:' + node.id, id: node.id as string, name: text(node.name) || node.id, kind: NODE_KINDS.has(node.kind) ? node.kind as NodeKind : undefined, online: node.online === true, running: running.get(node.id) || 0, active: active.get(node.id) || 0 }))
   const shown = all.filter(node => node.online || live.has(node.key))

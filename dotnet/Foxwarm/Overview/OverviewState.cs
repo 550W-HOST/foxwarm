@@ -482,6 +482,9 @@ internal sealed class OverviewState
             projected["compacting"] = true;
         if (SessionWait.Number(row["_runningExecs"]) is > 0 and var execs)
             projected["execs"] = execs;
+        // Background commands by the Node they run on; the Session may have moved since.
+        if (row["_runningExecNodes"] is JsonObject execNodes && execNodes.Count > 0)
+            projected["execNodes"] = execNodes.DeepClone();
         if (runtime["tool"] is JsonObject tool && SessionWait.Text(tool["name"]) is { } name)
         {
             var value = new JsonObject

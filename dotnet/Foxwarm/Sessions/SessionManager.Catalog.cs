@@ -234,7 +234,8 @@ internal sealed partial class SessionManager
         var meta = owner.Metadata();
         var context = ExecutionPlacement(owner);
         var runtime = owner.RuntimeSnapshot(meta);
-        var runningExecs = RunningExecs(owner).Length;
+        var execs = RunningExecs(owner);
+        var runningExecs = execs.Length;
         var active =
             runningExecs > 0
             || runtime["processing"]?.GetValue<bool>() == true
@@ -294,7 +295,14 @@ internal sealed partial class SessionManager
             projected["_runtimeState"] = runtime;
         // Volatile only: a Session keeps its local projection while background commands run.
         if (runningExecs > 0)
+        {
             projected["_runningExecs"] = runningExecs;
+            // Where they run, which need not be the Session's current Node.
+            var nodes = new JsonObject();
+            foreach (var group in execs.GroupBy(exec => exec.NodeId, StringComparer.Ordinal))
+                nodes[group.Key] = group.Count();
+            projected["_runningExecNodes"] = nodes;
+        }
         var persisted = Catalog.Get(owner.Id);
         if (persisted is not null)
             SessionCatalog.OverlayMain(projected, persisted);
