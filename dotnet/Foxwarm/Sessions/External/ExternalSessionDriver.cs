@@ -87,6 +87,9 @@ internal abstract class ExternalSessionDriver(
     // Removes per-run files after the process and admitted tool work have drained.
     protected virtual void Cleanup() { }
 
+    // Largest tool-result text the agent hands its model in full, or null (AcpProfile).
+    protected virtual int? ToolResultTextBytes => null;
+
     internal async Task<ChatResult> RunAsync(CancellationToken token)
     {
         if (!OperatingSystem.IsLinux())
@@ -159,7 +162,7 @@ internal abstract class ExternalSessionDriver(
                 run.Require();
                 if (ToolCallRefusal() is { } refusal)
                     return McpInboundCatalog.Error(refusal);
-                return await host.ExecuteRuntimeToolAsync(
+                var result = await host.ExecuteRuntimeToolAsync(
                     new JsonObject
                     {
                         ["id"] = "runtime-" + Guid.NewGuid().ToString("N"),
@@ -168,6 +171,7 @@ internal abstract class ExternalSessionDriver(
                     },
                     requestToken
                 );
+                return await WithMidTurnInputAsync(result, requestToken);
             }
             catch (ToolAuthorizationUnavailableException error)
             {
@@ -312,6 +316,40 @@ internal abstract class ExternalSessionDriver(
         Run.ChildAlive = () => !process.HasExited;
         processStop = Run.Cancellation.Token.Register(process.Interrupt);
         return process;
+    }
+
+    // Input that arrived during the turn reaches the agent in the result of its next Foxwarm tool
+    // call, after the call's own content, as a native Session reads queued input at its next
+    // step: the same rows and blocks a prompt would carry. Only after the prompt was submitted, so
+    // the advanced frontier stays ahead of MarkSubmittedAsync. A protocol that can steer a running
+    // turn itself would replace this carrier, not the selection and commit in the host.
+    private async Task<JsonObject> WithMidTurnInputAsync(JsonObject result, CancellationToken token)
+    {
+        if (
+            !inputMayBeAccepted
+            || token.IsCancellationRequested
+            || result["content"] is not JsonArray content
+        )
+            return result;
+        // Input that the agent would move out of its model's view waits for a later call.
+        int? budget = ToolResultTextBytes - RuntimeMcpService.TextBytes(content);
+        if (budget <= 0)
+            return result;
+        var rows = await host.AppendMidTurnInputAsync(Checkpoint, budget);
+        if (rows.Count == 0)
+            return result;
+        Checkpoint["submittedThroughSeq"] = rows[^1]["__meta"]!["seq"]!.DeepClone();
+        var hydrated = await manager.Images.HydrateAsync(
+            rows,
+            "anthropic",
+            token: CancellationToken.None
+        );
+        foreach (var block in RuntimeMcpService.InputContent(hydrated))
+            content.Add(RedactInput(block));
+        // Claude Code hands its model structuredContent in place of the content blocks when a
+        // result has both; the text block carries the same result.
+        result.Remove("structuredContent");
+        return result;
     }
 
     // Records the input frontier before the input is written: from here its outcome is unknown.

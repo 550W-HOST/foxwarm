@@ -167,6 +167,10 @@ internal sealed class AntigravityProfile : AcpProfile
     // agy abandons an MCP tools/call after three minutes and closes its connection.
     internal override TimeSpan? ToolCallTimeout => TimeSpan.FromMinutes(3);
 
+    // agy writes a tool result whose text exceeds 10,240 bytes to a file and gives the model a
+    // head and tail preview (measured with 1.5.30); the margin absorbs redaction and drift.
+    internal override int? ToolResultTextBytes => 10_240 - 512;
+
     internal override IReadOnlyList<string> Arguments(string? home) =>
         [
             "acp",

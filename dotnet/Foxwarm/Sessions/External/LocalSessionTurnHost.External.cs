@@ -69,4 +69,98 @@ public sealed partial class LocalSessionTurnHost
             await RuntimeTools.EndBatchAsync().ConfigureAwait(false);
         }
     }
+
+    // Input an external turn reads at its next Foxwarm tool call: what a busy native Session
+    // reads at its next step and that wakes it, so `now` delivery of a kind the runner accepts.
+    // No-wake, passive and held when-idle input stay queued for the next turn.
+    internal static bool MidTurnInput(QueueItem item) =>
+        SessionTurnRunner.Deliverable(item)
+        && item.Delivery == QueueDelivery.Now
+        && item.Trigger
+        && !item.Withdrawn
+        && item.Type
+            is not (
+                QueueItemType.Tools
+                or QueueItemType.Retry
+                or QueueItemType.Wait
+                or QueueItemType.Managed
+                or QueueItemType.Channel
+            );
+
+    // Commits the input queued while an external turn runs, right after the tool exchange whose
+    // result carries it to the agent, and advances the input frontier of `checkpoint` over it in
+    // the same save: from here the input counts as submitted, so it is never sent again, even
+    // after a crash. Returns the committed rows, which carry the queued-input hint of a native
+    // tool-continuation safe point. With `textBudget`, only the leading input whose text blocks
+    // fit it is taken; the rest stays queued in order.
+    internal async Task<IReadOnlyList<JsonObject>> AppendMidTurnInputAsync(
+        JsonObject checkpoint,
+        int? textBudget = null
+    )
+    {
+        if (
+            Closing
+            || entry.WithState(state =>
+                state.Meta.ContainsKey("runQueuedAfterStop")
+                || MidTurnSelection(state, textBudget).Count == 0
+            )
+        )
+            return [];
+        var appended = await entry
+            .SaveLane.CommitCanonicalAppendWithResultAsync(
+                state =>
+                {
+                    var items = MidTurnSelection(state, textBudget);
+                    // The rendered copies carry the mark; the originals leave the queue.
+                    var messages = QueuedMessages(
+                        state,
+                        [.. items.Select(Marked)],
+                        out var updateLastMessageTime
+                    );
+                    JsonObject? frontier = null;
+                    if (messages.Count > 0)
+                    {
+                        frontier = (JsonObject)checkpoint.DeepClone();
+                        frontier["submittedThroughSeq"] = state.NextMessageSeq + messages.Count - 1;
+                    }
+                    return PrepareCanonicalAppend(
+                        state,
+                        messages,
+                        items,
+                        updateLastMessageTime,
+                        finalizing: false,
+                        clock,
+                        externalRuntime: frontier
+                    );
+                },
+                notifyMessages: false
+            )
+            .ConfigureAwait(false);
+        NoteInitiator(appended);
+        entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        return appended;
+    }
+
+    private static List<QueueItem> MidTurnSelection(SessionState state, int? textBudget)
+    {
+        var items = new List<QueueItem>();
+        if (state.Stopping)
+            return items;
+        var used = 0;
+        foreach (var item in state.Queue.Where(MidTurnInput))
+        {
+            if (textBudget is int budget)
+            {
+                used += RuntimeMcpService.TextBytes(
+                    RuntimeMcpService.InputContent(QueuedMessages(state, [Marked(item)], out _))
+                );
+                if (used > budget)
+                    break;
+            }
+            items.Add(item);
+        }
+        return items;
+    }
+
+    private static QueueItem Marked(QueueItem item) => item with { QueuedInput = true };
 }

@@ -58,6 +58,8 @@ internal sealed class AcpSessionDriver(
 
     protected override TimeSpan CredentialLifetime => config.CredentialLifetime;
 
+    protected override int? ToolResultTextBytes => Profile.ToolResultTextBytes;
+
     protected override void Configure(JsonObject envelope)
     {
         var name =

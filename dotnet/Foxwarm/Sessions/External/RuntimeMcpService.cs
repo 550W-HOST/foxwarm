@@ -212,6 +212,38 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
         }
     }
 
+    // Input rows delivered with a tool result, as a prompt carries them: each text part, envelope
+    // included, as its own text block and each attachment as an image block.
+    internal static IEnumerable<JsonObject> InputContent(IEnumerable<JsonObject> rows)
+    {
+        foreach (var row in rows)
+        foreach (var part in (row["parts"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (SessionWait.Text(part["text"] ?? part["system"]) is { } text)
+                yield return new JsonObject { ["type"] = "text", ["text"] = text };
+            if (
+                part["inlineData"] is JsonObject inline
+                && SessionWait.Text(inline["mimeType"]) is { } mime
+                && SessionWait.Text(inline["data"]) is { } data
+            )
+                yield return new JsonObject
+                {
+                    ["type"] = "image",
+                    ["mimeType"] = mime,
+                    ["data"] = data,
+                };
+        }
+    }
+
+    // UTF-8 bytes of the text blocks as an agent joins them, one newline each.
+    internal static int TextBytes(IEnumerable<JsonNode?> blocks) =>
+        blocks
+            .OfType<JsonObject>()
+            .Where(block => SessionWait.Text(block["type"]) == "text")
+            .Sum(block =>
+                System.Text.Encoding.UTF8.GetByteCount(SessionWait.Text(block["text"]) ?? "") + 1
+            );
+
     internal static JsonObject ToolResult(JsonObject row)
     {
         var parts = (row["parts"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
