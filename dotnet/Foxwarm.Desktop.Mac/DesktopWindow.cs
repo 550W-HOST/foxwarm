@@ -299,7 +299,11 @@ internal sealed class DesktopWindow
         }
     }
 
-    /// <summary>Blocks HTTP(S) loads outside the scope, in this window and its app windows.</summary>
+    /// <summary>
+    /// Blocks HTTP(S) loads outside the scope, in this window and its app windows. New windows are
+    /// exempt: WebKit checks window.open's address against the rules as a popup load before the UI
+    /// delegate sees it, and a blocked one returns null silently; CreateWebView decides them.
+    /// </summary>
     private async Task<WKContentRuleList> CompileRulesAsync(Uri target)
     {
         var prefix = target.GetLeftPart(UriPartial.Authority) + target.AbsolutePath;
@@ -308,6 +312,15 @@ internal sealed class DesktopWindow
             {
                 ["trigger"] = new JsonObject { ["url-filter"] = "^https?://" },
                 ["action"] = new JsonObject { ["type"] = "block" },
+            },
+            new JsonObject
+            {
+                ["trigger"] = new JsonObject
+                {
+                    ["url-filter"] = "^https?://",
+                    ["resource-type"] = new JsonArray("popup"),
+                },
+                ["action"] = new JsonObject { ["type"] = "ignore-previous-rules" },
             },
             Allow("^" + Regex.Escape(prefix))
         );
