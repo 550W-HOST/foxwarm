@@ -76,7 +76,10 @@ internal sealed partial class SessionManager
                 diagnostics: diagnostics,
                 retryIntervals: models.GetRetryIntervals,
                 secrets: secrets
-            );
+            )
+            {
+                Overview = Overview,
+            };
             var captured = requests.Capture(
                 catalog,
                 selected.RawModel ?? catalog.DefaultKey,

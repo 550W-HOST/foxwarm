@@ -39,6 +39,41 @@ internal sealed partial class SessionToolExecutor(
         JsonObject? target = null
     )
     {
+        AuthorizationAssessment? denied = null;
+        try
+        {
+            await AuthorizeGateAsync(resolved, token, target, assessment => denied = assessment);
+        }
+        // Approvals reach Overview when they are requested and settled; every other refusal here
+        // is a denial, named by its rule when the call's own check denied.
+        catch (ToolAuthorizationDeniedException error)
+            when (error is not (ToolApprovalOutcomeException or ToolApprovalRequiredException))
+        {
+            var layer = denied?.Layers.FirstOrDefault(layer =>
+                layer.Decision.Effect == ToolAuthorizationEffect.Deny
+            );
+            sessions.Overview.ToolDenied(
+                hosted.Id,
+                resolved.Source,
+                resolved.Name,
+                resolved.Server,
+                resolved.ExecutionNode,
+                layer is null ? null
+                : layer.Layer is null ? "global"
+                : "agent:" + layer.Layer,
+                layer is null ? null : SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction"
+            );
+            throw;
+        }
+    }
+
+    private async Task AuthorizeGateAsync(
+        ResolvedTool resolved,
+        CancellationToken token,
+        JsonObject? target,
+        Action<AuthorizationAssessment> denied
+    )
+    {
         void RequireRuntime()
         {
             if (
@@ -86,6 +121,12 @@ internal sealed partial class SessionToolExecutor(
                     token,
                     observe: assessment =>
                     {
+                        if (
+                            assessment.Layers.Any(layer =>
+                                layer.Decision.Effect == ToolAuthorizationEffect.Deny
+                            )
+                        )
+                            denied(assessment);
                         if (target is not null)
                             target["rules"] = RuleRecord(assessment);
                     }
@@ -922,9 +963,22 @@ internal sealed partial class SessionToolExecutor(
                 approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended ? null : hosted.BeginTool(ToolRuntime(resolved));
+            var overviewTool = sessions.Overview.ToolStarted(
+                hosted.Id,
+                resolved.Source,
+                resolved.Name,
+                resolved.Server,
+                resolved.ExecutionNode,
+                ToolApprovalScope.Current is { } approved
+                    && ReferenceEquals(approved.Owner, hosted)
+                    && approved.Grants.Count > 0,
+                Programmatic
+            );
+            var overviewOk = false;
             try
             {
                 var result = await registry.ExecuteAsync(resolved, this, cancellationToken);
+                overviewOk = ToolFailure.Message(result) is null;
                 // The approver's note reaches the model beside the result; native ToolScript
                 // values are never altered.
                 if (
@@ -945,6 +999,7 @@ internal sealed partial class SessionToolExecutor(
                     current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
                     hosted.EndTool(runtimeLease);
+                sessions.Overview.ToolEnded(overviewTool, overviewOk);
             }
         }
         catch (TaskError error)

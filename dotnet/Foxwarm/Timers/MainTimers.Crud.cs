@@ -29,6 +29,17 @@ internal sealed partial class MainTimers
     /// <summary>Lists ordinary timers whose owner matches, with their recent run results.</summary>
     internal JsonArray ListAll(Func<string, bool> owner) => ListWhere(owner, recentRuns: true);
 
+    /// <summary>Ordinary timers that are not paused, or null while the store is unavailable.</summary>
+    internal int? ScheduledCount()
+    {
+        if (!loaded || unavailable is not null || closed)
+            return null;
+        lock (gate)
+            return records.Values.Count(record =>
+                !record.Internal && !record.Ambiguous && record.Ordinary && !record.Paused
+            );
+    }
+
     /// <summary>Returns one owned timer as shown in the timer list, with recent run results.</summary>
     internal JsonObject Detail(string id, string owner) => View(Get(id, owner), recentRuns: true);
 

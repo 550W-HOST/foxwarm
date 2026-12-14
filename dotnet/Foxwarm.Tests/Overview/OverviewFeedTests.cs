@@ -1,0 +1,515 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Foxwarm.Overview;
+
+namespace Foxwarm.Tests;
+
+public sealed class OverviewFeedTests
+{
+    private static OverviewSources Sources(
+        Func<IReadOnlyList<JsonObject>>? rows = null,
+        Func<string, JsonObject?>? row = null,
+        Func<CancellationToken, Task<JsonObject>>? topology = null
+    ) =>
+        new(
+            topology
+                ?? (
+                    _ =>
+                        Task.FromResult(
+                            new JsonObject
+                            {
+                                ["agents"] = new JsonArray(
+                                    new JsonObject { ["agent"] = "main", ["sessions"] = 3 }
+                                ),
+                            }
+                        )
+                ),
+            rows ?? (() => []),
+            row ?? (_ => null),
+            () => []
+        );
+
+    private static JsonObject ActiveRow(string id) =>
+        new()
+        {
+            ["id"] = id,
+            ["agent"] = "main",
+            ["displayName"] = "Busy one",
+            ["model"] = "fast",
+            ["currentNode"] = "master",
+            ["_runtimeState"] = new JsonObject
+            {
+                ["state"] = "running-tool",
+                ["since"] = 1000,
+                ["queueLength"] = 0,
+                ["tool"] = new JsonObject
+                {
+                    ["id"] = "call-1",
+                    ["name"] = "exec",
+                    ["source"] = "node",
+                    ["executionNode"] = "build/box",
+                    ["argsPreview"] = "rm -rf secret-path",
+                },
+            },
+        };
+
+    private static string Kinds(IEnumerable<JsonObject> events) =>
+        string.Join(
+            " ",
+            events.Select(value =>
+                value["kind"]!.GetValue<string>()
+                + (value["phase"] is { } phase ? "/" + phase.GetValue<string>() : "")
+            )
+        );
+
+    [Fact]
+    public async Task Snapshot_then_deltas_carry_every_flow_kind_in_order()
+    {
+        await using var feed = new OverviewFeed(
+            Sources(rows: () => [ActiveRow("main/busy")]),
+            TimeSpan.FromMilliseconds(50)
+        );
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(feed, "ov-1");
+        var snapshot = await sink.TypeAsync("overview-snapshot");
+        Assert.Equal("ov-1", snapshot["overviewId"]!.GetValue<string>());
+        Assert.Equal("main", snapshot["topology"]!["agents"]![0]!["agent"]!.GetValue<string>());
+        var busy = Assert.Single(snapshot["sessions"]!.AsArray())!;
+        Assert.Equal("main/busy", busy["id"]!.GetValue<string>());
+        Assert.Equal("Busy one", busy["name"]!.GetValue<string>());
+        Assert.Equal("running-tool", busy["state"]!.GetValue<string>());
+        Assert.Equal("exec", busy["tool"]!["name"]!.GetValue<string>());
+        Assert.Equal("build/box", busy["tool"]!["node"]!.GetValue<string>());
+        // Tool name and target only: never arguments.
+        Assert.DoesNotContain("secret-path", snapshot.ToJsonString());
+
+        var model = feed.ModelAttemptStarted(
+            "main/busy",
+            "normal-turn",
+            "fast",
+            "fast",
+            "p/m",
+            "p",
+            1
+        );
+        feed.ModelFirstToken(model);
+        var tool = feed.ToolStarted("main/busy", "node", "exec", null, "build/box", false, false);
+        feed.ToolEnded(tool, ok: true);
+        feed.ToolDenied(
+            "main/busy",
+            "builtin",
+            "send_to_session",
+            null,
+            "master",
+            "agent:main",
+            "no-send"
+        );
+        feed.ApprovalRequested(
+            "main/busy",
+            "ap-1",
+            "node",
+            "write",
+            null,
+            "master",
+            "global",
+            "confirm"
+        );
+        feed.ApprovalSettled("main/busy", "ap-1", "approved");
+        feed.InputAdmitted("main/quiet", "webhook", "github");
+        feed.MessageDelivered("main/quiet", "main/busy", "task_1", "assigned");
+        feed.ModelAttemptEnded(model, "ok");
+
+        const string expected =
+            "model/start model/first tool/start tool/end deny ask/start ask/end input message model/end";
+        var events = await sink.EventsAsync(events => events.Length >= 10);
+        Assert.Equal(expected, Kinds(events));
+        Assert.Equal("fast", events[0]["route"]!.GetValue<string>());
+        Assert.Equal("p/m", events[0]["model"]!.GetValue<string>());
+        Assert.Equal("p", events[0]["provider"]!.GetValue<string>());
+        Assert.Equal("no-send", events[4]["rule"]!["id"]!.GetValue<string>());
+        Assert.Equal("agent:main", events[4]["rule"]!["layer"]!.GetValue<string>());
+        Assert.Equal("approved", events[6]["status"]!.GetValue<string>());
+        Assert.Equal("github", events[7]["ref"]!.GetValue<string>());
+        Assert.Equal("main/busy", events[8]["from"]!.GetValue<string>());
+        Assert.Equal("task_1", events[8]["taskId"]!.GetValue<string>());
+
+        // A Session named only by an event gets a row, inactive because it has no overlay row.
+        var quiet = sink.Of("overview-delta")
+            .SelectMany(frame => (frame["sessions"] as JsonArray ?? []).OfType<JsonObject>())
+            .First(row => row["id"]!.GetValue<string>() == "main/quiet");
+        Assert.False(quiet["active"]!.GetValue<bool>());
+        var counters = sink.Of("overview-delta").Last(frame => frame["counters"] is not null)[
+            "counters"
+        ]!;
+        Assert.Equal(1, counters["modelRequests"]!.GetValue<long>());
+        Assert.Equal(1, counters["toolCalls"]!.GetValue<long>());
+        Assert.Equal(1, counters["denied"]!.GetValue<long>());
+        Assert.Equal(1, counters["asked"]!.GetValue<long>());
+        Assert.Equal(1, counters["inputs"]!.GetValue<long>());
+        Assert.Equal(1, counters["messages"]!.GetValue<long>());
+        Assert.Empty(sink.Models);
+        Assert.Empty(sink.Tools);
+        Assert.Empty(sink.Asks);
+
+        // A later subscriber starts from a snapshot holding what is still in flight.
+        var open = feed.ToolStarted("main/busy", "mcp", "search", "docs", "master", false, true);
+        var late = new OverviewSink();
+        using (late.Subscribe(feed, "ov-2"))
+        {
+            var second = await late.TypeAsync("overview-snapshot");
+            Assert.Equal("ov-2", second["overviewId"]!.GetValue<string>());
+            var flight = Assert.Single(second["inFlight"]!["tools"]!.AsArray())!;
+            Assert.Equal(open, flight["id"]!.GetValue<long>());
+            Assert.Equal("docs", flight["tool"]!["server"]!.GetValue<string>());
+            Assert.True(flight["script"]!.GetValue<bool>());
+            Assert.NotEmpty(second["recent"]!.AsArray());
+        }
+    }
+
+    [Fact]
+    public async Task Deltas_are_coalesced_to_the_flush_interval()
+    {
+        await using var feed = new OverviewFeed(Sources());
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(feed);
+        await sink.TypeAsync("overview-snapshot");
+        var emitted = 0;
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(1.5))
+        {
+            feed.InputAdmitted("main/a", "timer", "t-" + emitted);
+            emitted++;
+            await Task.Delay(5);
+        }
+        var events = await sink.EventsAsync(events => events.Length >= emitted);
+        Assert.Equal(emitted, events.Length);
+        var deltas = sink
+            .Frames.Where(entry => entry.Frame["type"]!.GetValue<string>() == "overview-delta")
+            .Select(entry => entry.At)
+            .ToArray();
+        // 250 ms between deltas: at most 4 a second, plus the immediate first one.
+        Assert.InRange(deltas.Length, 2, 9);
+        for (var index = 1; index < deltas.Length; index++)
+            Assert.True(
+                deltas[index] - deltas[index - 1] >= TimeSpan.FromMilliseconds(200),
+                $"Deltas {index - 1} and {index} arrived {(deltas[index] - deltas[index - 1]).TotalMilliseconds} ms apart."
+            );
+    }
+
+    [Fact]
+    public async Task Full_backlog_receives_a_gap_then_a_fresh_snapshot()
+    {
+        await using var feed = new OverviewFeed(Sources(), TimeSpan.FromMilliseconds(50));
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(feed);
+        await sink.TypeAsync("overview-snapshot");
+        sink.Room = false;
+        var during = feed.ToolStarted("main/a", "node", "exec", null, "master", false, false);
+        await Task.Delay(300);
+        Assert.Empty(sink.Of("overview-delta"));
+        var before = sink.Frames.Length;
+        sink.Room = true;
+        await sink.TypeAsync("overview-gap", before);
+        var fresh = await sink.TypeAsync("overview-snapshot", before);
+        var types = sink
+            .Frames.Skip(before)
+            .Select(entry => entry.Frame["type"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(["overview-gap", "overview-snapshot"], types.Take(2));
+        Assert.Equal(during, fresh["inFlight"]!["tools"]![0]!["id"]!.GetValue<long>());
+        Assert.Contains(during, sink.Tools);
+        feed.ToolEnded(during, ok: false);
+        await sink.EventsAsync(events =>
+            events.Any(value => value["kind"]!.GetValue<string>() == "tool")
+        );
+        Assert.Empty(sink.Tools);
+    }
+
+    [Fact]
+    public async Task Dropped_records_resynchronize_every_subscriber()
+    {
+        using var stall = new ManualResetEventSlim();
+        await using var feed = new OverviewFeed(
+            Sources(row: id =>
+            {
+                if (id == "main/stall")
+                    stall.Wait(TimeSpan.FromSeconds(30));
+                return null;
+            }),
+            TimeSpan.FromMilliseconds(20)
+        );
+        var first = new OverviewSink();
+        var second = new OverviewSink();
+        using var one = first.Subscribe(feed, "one");
+        using var two = second.Subscribe(feed, "two");
+        await first.TypeAsync("overview-snapshot");
+        await second.TypeAsync("overview-snapshot");
+        // The pump stalls reading this row while hooks keep writing.
+        feed.SessionChanged("main/stall");
+        await Task.Delay(200);
+        for (var index = 0; index < OverviewFeed.QueueCapacity + 100; index++)
+            feed.InputAdmitted("main/a", "webui");
+        Assert.True(feed.Dropped > 0);
+        var started = feed.ToolStarted("main/a", "builtin", "task", null, "master", false, false);
+        var marks = (first.Frames.Length, second.Frames.Length);
+        stall.Set();
+        foreach (var (sink, mark) in new[] { (first, marks.Item1), (second, marks.Item2) })
+        {
+            await sink.TypeAsync("overview-gap", mark);
+            var snapshot = await sink.WaitAsync(
+                frame =>
+                    frame["type"]!.GetValue<string>() == "overview-snapshot"
+                    && sink.Frames.Any(entry =>
+                        entry.Frame["type"]!.GetValue<string>() == "overview-gap"
+                    ),
+                mark
+            );
+            // The records were lost, so the snapshot starts again from overlay rows.
+            Assert.Empty(snapshot["inFlight"]!["tools"]!.AsArray());
+            Assert.DoesNotContain(started, sink.Tools);
+        }
+    }
+
+    [Fact]
+    public async Task More_events_than_one_delta_forwards_resynchronize_instead()
+    {
+        using var stall = new ManualResetEventSlim();
+        await using var feed = new OverviewFeed(
+            Sources(row: id =>
+            {
+                if (id == "main/stall")
+                    stall.Wait(TimeSpan.FromSeconds(30));
+                return null;
+            }),
+            TimeSpan.FromMilliseconds(20)
+        );
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(feed);
+        await sink.TypeAsync("overview-snapshot");
+        feed.SessionChanged("main/stall");
+        await Task.Delay(200);
+        var open = feed.ToolStarted("main/a", "node", "exec", null, "master", false, false);
+        for (var index = 0; index < OverviewFeed.MaxEventsPerDelta + 50; index++)
+            feed.InputAdmitted("main/a", "webui");
+        Assert.Equal(0, feed.Dropped);
+        var mark = sink.Frames.Length;
+        stall.Set();
+        await sink.TypeAsync("overview-gap", mark);
+        var snapshot = await sink.TypeAsync("overview-snapshot", mark);
+        Assert.Equal(open, snapshot["inFlight"]!["tools"]![0]!["id"]!.GetValue<long>());
+        Assert.All(
+            sink.Of("overview-delta"),
+            frame =>
+                Assert.True(
+                    ((frame["events"] as JsonArray)?.Count ?? 0) <= OverviewFeed.MaxEventsPerDelta
+                )
+        );
+    }
+
+    [Fact]
+    public async Task Unwatched_hooks_only_count_without_allocating()
+    {
+        await using var feed = new OverviewFeed(Sources());
+        Assert.False(feed.Active);
+        void Round()
+        {
+            var model = feed.ModelAttemptStarted(
+                "main/a",
+                "normal-turn",
+                "fast",
+                null,
+                "p/m",
+                "p",
+                1
+            );
+            feed.ModelFirstToken(model);
+            feed.ModelAttemptEnded(model, "error", "500", "http-error", retry: true);
+            var tool = feed.ToolStarted("main/a", "node", "exec", null, "master", false, false);
+            feed.ToolEnded(tool, ok: true);
+            feed.ToolDenied("main/a", "node", "exec", null, "master", "global", "deny-exec");
+            feed.ApprovalRequested(
+                "main/a",
+                "ap-1",
+                "node",
+                "write",
+                null,
+                "master",
+                "global",
+                "ask"
+            );
+            feed.ApprovalSettled("main/a", "ap-1", "rejected");
+            feed.InputAdmitted("main/a", "webui");
+            feed.MessageDelivered("main/b", "main/a", null, null);
+            feed.SessionChanged("main/a");
+            feed.TopologyChanged();
+        }
+        for (var index = 0; index < 1000; index++)
+            Round();
+        const int rounds = 100_000;
+        var clock = new Stopwatch();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        clock.Start();
+        for (var index = 0; index < rounds; index++)
+            Round();
+        clock.Stop();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(0, feed.QueuedSignals);
+        // Twelve hooks per round; a generous bound for a loaded test machine.
+        var perHook = clock.Elapsed.TotalNanoseconds / (rounds * 12.0);
+        Assert.True(perHook < 1000, $"An unwatched hook took {perHook:F1} ns on average.");
+        var counts = feed.Counters.Snapshot();
+        Assert.Equal(rounds + 1000, counts["modelRequests"]!.GetValue<long>());
+        Assert.Equal(rounds + 1000, counts["providerErrors"]!.GetValue<long>());
+        Assert.Equal(rounds + 1000, counts["denied"]!.GetValue<long>());
+        Assert.Equal(rounds + 1000, counts["messages"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task Unsubscribing_stops_recording_and_a_new_subscriber_starts_clean()
+    {
+        await using var feed = new OverviewFeed(Sources(), TimeSpan.FromMilliseconds(20));
+        var sink = new OverviewSink();
+        var subscription = sink.Subscribe(feed);
+        await sink.TypeAsync("overview-snapshot");
+        Assert.True(feed.Active);
+        feed.ToolStarted("main/a", "node", "exec", null, "master", false, false);
+        await sink.EventsAsync(events => events.Length == 1);
+        subscription.Dispose();
+        subscription.Dispose();
+        Assert.False(feed.Active);
+        Assert.Equal(0, feed.ToolStarted("main/a", "node", "exec", null, "master", false, false));
+        var next = new OverviewSink();
+        using var again = next.Subscribe(feed);
+        var snapshot = await next.TypeAsync("overview-snapshot");
+        Assert.Empty(snapshot["inFlight"]!["tools"]!.AsArray());
+        Assert.Equal(2, snapshot["counters"]!["toolCalls"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public void Rolling_counters_forget_minutes_older_than_the_window()
+    {
+        long now = 0;
+        var counters = new OverviewCounters(() => now);
+        counters.Add(OverviewMetric.ToolCalls);
+        now = 5 * 60_000;
+        counters.Add(OverviewMetric.ToolCalls);
+        counters.Add(OverviewMetric.Inputs);
+        Assert.Equal(2, counters.Snapshot()["toolCalls"]!.GetValue<long>());
+        now = 15 * 60_000;
+        Assert.Equal(1, counters.Snapshot()["toolCalls"]!.GetValue<long>());
+        now = 20 * 60_000;
+        Assert.Equal(0, counters.Snapshot()["toolCalls"]!.GetValue<long>());
+        // A slot reused 16 minutes later starts from zero.
+        now = 21 * 60_000;
+        counters.Add(OverviewMetric.ToolCalls);
+        Assert.Equal(1, counters.Snapshot()["toolCalls"]!.GetValue<long>());
+        Assert.Equal(15, counters.Snapshot()["windowMinutes"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Busy_load_keeps_a_replaying_client_consistent()
+    {
+        await using var feed = new OverviewFeed(Sources());
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(feed);
+        await sink.TypeAsync("overview-snapshot");
+        var stop = DateTime.UtcNow.AddSeconds(1.5);
+        var hookTime = new long[8];
+        var hooks = new long[8];
+        void Session(int index, bool burst)
+        {
+            var session = "load/s" + index;
+            var cycle = 0;
+            var clock = new Stopwatch();
+            // A burst stays below the queue capacity: 600 cycles of 8 records.
+            while (burst ? cycle < 150 : DateTime.UtcNow < stop)
+            {
+                clock.Restart();
+                var model = feed.ModelAttemptStarted(
+                    session,
+                    "normal-turn",
+                    "fast",
+                    null,
+                    "p/m",
+                    "p",
+                    1
+                );
+                feed.ModelFirstToken(model);
+                feed.ModelAttemptEnded(model, "ok");
+                var tool = feed.ToolStarted(session, "node", "exec", null, "master", false, false);
+                feed.ApprovalRequested(
+                    session,
+                    $"ap-{index}-{cycle}",
+                    "node",
+                    "write",
+                    null,
+                    "master",
+                    "global",
+                    "ask"
+                );
+                feed.ApprovalSettled(session, $"ap-{index}-{cycle}", "approved");
+                feed.ToolEnded(tool, ok: true);
+                feed.SessionChanged(session);
+                clock.Stop();
+                hookTime[index] += clock.Elapsed.Ticks;
+                hooks[index] += 8;
+                cycle++;
+                if (!burst)
+                    Thread.Sleep(25);
+            }
+        }
+        // Steady load across several Sessions, then a burst that exceeds one delta.
+        await Task.WhenAll(
+            Enumerable.Range(0, 4).Select(index => Task.Run(() => Session(index, false)))
+        );
+        var steadyDeltas = sink.Of("overview-delta").Length;
+        await Task.WhenAll(
+            Enumerable.Range(4, 4).Select(index => Task.Run(() => Session(index, true)))
+        );
+        // Let the burst settle, so the marker travels in an ordinary delta.
+        while (true)
+        {
+            var seen = sink.Frames.Length;
+            await Task.Delay(600);
+            if (sink.Frames.Length == seen)
+                break;
+        }
+        var marker = feed.ToolStarted(
+            "load/marker",
+            "builtin",
+            "task",
+            null,
+            "master",
+            false,
+            false
+        );
+        feed.ToolEnded(marker, ok: true);
+        await sink.WaitAsync(frame =>
+            frame["type"]!.GetValue<string>() == "overview-delta"
+            && (frame["events"] as JsonArray ?? []).Any(value =>
+                value!["id"]?.GetValue<long>() == marker
+                && value["phase"]!.GetValue<string>() == "end"
+            )
+        );
+        Assert.Equal(0, feed.Dropped);
+        Assert.Empty(sink.Models);
+        Assert.Empty(sink.Tools);
+        Assert.Empty(sink.Asks);
+        Assert.True(steadyDeltas >= 3, $"Only {steadyDeltas} deltas under steady load.");
+        // The burst was resynchronized rather than forwarded event by event.
+        Assert.NotEmpty(sink.Of("overview-gap"));
+        var deltaTimes = sink
+            .Frames.Where(entry =>
+                entry.Frame["type"]!.GetValue<string>() is "overview-delta" or "overview-snapshot"
+            )
+            .Select(entry => entry.At)
+            .ToArray();
+        for (var index = 1; index < deltaTimes.Length; index++)
+            Assert.True(
+                deltaTimes[index] - deltaTimes[index - 1] >= TimeSpan.FromMilliseconds(200)
+            );
+        var perHook = TimeSpan.FromTicks(hookTime.Sum()).TotalNanoseconds / hooks.Sum();
+        Assert.True(perHook < 20_000, $"A watched hook took {perHook:F0} ns on average.");
+    }
+}

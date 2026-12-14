@@ -361,6 +361,8 @@ internal sealed class WebhookHttp
             await Reply(context, 503, Error("Webhook delivery could not be accepted."));
             return;
         }
+        if (admitted && !refused)
+            runtime.Manager.Overview.InputAdmitted(target, "webhook", id);
         if (refused)
         {
             activity.Refused(id);

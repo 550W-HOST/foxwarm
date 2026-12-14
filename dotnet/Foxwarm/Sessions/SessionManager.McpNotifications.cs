@@ -107,6 +107,7 @@ internal sealed partial class SessionManager
                         Check();
                     }
                 );
+                Overview.InputAdmitted(owner.Id, "mcp-server", server);
             },
             token
         );

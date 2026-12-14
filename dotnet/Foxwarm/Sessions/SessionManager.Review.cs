@@ -106,7 +106,10 @@ internal sealed partial class SessionManager
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
             secrets: secrets
-        );
+        )
+        {
+            Overview = Overview,
+        };
         var persistent =
             SessionWait.Text(snapshot.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken promptToken)

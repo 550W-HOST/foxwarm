@@ -627,6 +627,13 @@ internal sealed partial class SessionManager
             && target.Registry.HasRunnableWork(target.Entry)
         )
             target.Registry.Trigger(target.Id);
+        if (!selfSend)
+            Overview.MessageDelivered(
+                target.Id,
+                source.Id,
+                taskId.Length > 0 ? taskId : null,
+                taskEvent.Length > 0 ? taskEvent : null
+            );
         // Only a send that wakes the parent is the child's report.
         if (
             relation == "direct-child"

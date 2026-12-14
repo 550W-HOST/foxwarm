@@ -53,6 +53,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     /// <summary>Installation activity: the derived index of tool effects and its records.</summary>
     internal ActivityIndex Activity { get; }
+
+    /// <summary>The live feed behind System › Overview, and its rolling counters.</summary>
+    internal Foxwarm.Overview.OverviewFeed Overview { get; }
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
     internal TaskService Tasks { get; }
@@ -143,6 +146,16 @@ internal sealed partial class SessionManager : IAsyncDisposable
         );
         Catalog.Changed += () => TopologyChanged?.Invoke();
         Catalog.BeforePresentationMutation = BeginCatalogMutation;
+        Overview = new(
+            new(
+                token => Foxwarm.Overview.OverviewTopology.BuildAsync(this, token),
+                LocalProjections,
+                // An idle Session named by an event has no overlay row; its catalog row names it.
+                id => LocalProjection(id) ?? Catalog.Get(id),
+                modelRouting.Cooldowns
+            )
+        );
+        TopologyChanged += Overview.TopologyChanged;
         var recoveringMove = IdentityJournal.Read();
         agents = new AgentCatalog(
             this.root,
@@ -627,7 +640,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (!IsCurrentOwner(owner))
                 return;
             if (value.Kind is SessionEventKind.StateChanged or SessionEventKind.MessageCommitted)
+            {
                 CaptureLocalProjection(owner);
+                Overview.SessionChanged(owner.Id);
+            }
             if (
                 servicesReady
                 && !IsDeletionClaimed(owner.Id)
@@ -751,7 +767,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
             retryIntervals: models.GetRetryIntervals,
             secrets: secrets,
             threadAvailability: threadAvailability
-        );
+        )
+        {
+            Overview = Overview,
+        };
         JsonArray Definitions(ConcreteHostModel leaf) =>
             ModelDefinitions(CaptureModelTools(hosted), leaf);
         var chat = new SessionChatService(
@@ -990,6 +1009,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         // A failed drain is not permission to close dependencies beneath its owner.
         await ShutdownAsync(phases);
         await DrainPublicationsAsync();
+        // Its pump reads the catalogs and services closed below.
+        await Overview.DisposeAsync();
         await waitTimeouts.DisposeAsync();
         await waitLiveness.DisposeAsync();
         await ToolScript.DisposeAsync();

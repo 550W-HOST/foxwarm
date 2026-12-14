@@ -1,0 +1,62 @@
+# Unit: Live overview feed
+
+Files: `dotnet/Foxwarm/Overview/OverviewFeed.cs`, `dotnet/Foxwarm/Overview/OverviewState.cs`, `dotnet/Foxwarm/Overview/OverviewCounters.cs`, `dotnet/Foxwarm/Overview/OverviewTopology.cs`
+Secondary files: `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Models/ModelRouting.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Approvals.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Catalog.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Timers.cs`, `dotnet/Foxwarm/Sessions/SessionManager.McpNotifications.cs`, `dotnet/Foxwarm/MessageRouter.cs`, `dotnet/Foxwarm/MessageRouter.External.cs`, `dotnet/Foxwarm/McpInboundSessions.cs`, `dotnet/Foxwarm/WebhookHttp.cs`, `dotnet/Foxwarm/Sessions/AgentCatalog.Rules.cs`, `dotnet/Foxwarm/Timers/MainTimers.Crud.cs`
+
+## Purpose
+
+Shows the administrator what the installation is doing right now: input arriving at Sessions, model requests going out to providers and coming back, tool calls passing the rules to built-in tools, Nodes and MCP servers, approvals waiting, and messages between Sessions ([D-live-overview](#d-live-overview)). It is a Main-owned presentation feed. It never changes a Session, a request or a tool call, and nothing it produces reaches a model.
+
+## Contracts
+
+- **Main-owned and owner-neutral.** The feed lives on `SessionManager.Overview` and runs on its own pump. Hooks on owner, request and tool paths write one small record into a bounded queue and return; row projection, topology reads and JSON happen on the pump. It never loads a Session: rows come from the visible overlay (`LocalProjection`, the same overlay the Session list uses) and, for an idle Session named by an event, its catalog row. Cold Sessions appear only as per-Agent counts in the topology. See [D-process-topology-stable-operation-ownership](../threads/process-topology-and-rpc.md#d-process-topology-stable-operation-ownership).
+- **Not model-facing.** Nothing here enters prompts, reminders, tool declarations, history or `runtimeState`; the request prefix is unaffected ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)).
+- **Unwatched cost.** Without a subscriber a hook reads one flag and bumps a rolling counter (an index computation and an interlocked increment, no allocation, no shared lock), then returns. Counting runs unwatched so that a newly opened Overview shows the last 15 minutes. While watched, a hook allocates one record. The queue holds 8,192 records; a full queue drops the record and the next flush resynchronizes every subscriber.
+- **Arguments stay out.** Tool flights carry the tool's source, name, MCP server and execution Node; asks and denials add the deciding rule's layer and ID. Argument summaries, message text, queue bodies and results are never read. Inputs carry their kind and the channel, webhook, timer, MCP client or MCP server they came through.
+- **In-flight work is known from the first subscription on.** Model attempts, tools and asks started before anyone watched appear only through their Session's overlay row (state, running tool name and target). When the last subscriber leaves, the pump drops what it held; the next subscriber starts again from the overlay.
+
+## Subscription and frames
+
+The topic shares the WebUI realtime socket ([realtime publisher](./dotnet-webui-realtime.md)). A client adds `overview: {id}` to `set-subscriptions`; the ID is a logical subscription ID of 1 to 128 characters, and any other shape is a protocol error. Scoped identities get the same protocol error as for catalog and log topics. The topic starts behind the revision's `subscriptions-applied` frame, an unchanged ID survives later revisions, and replacing it, leaving it out or disconnecting stops it. Every overview frame carries `overviewId`; queued frames of a stopped ID are dropped at the send gate.
+
+- `overview-snapshot`: `topology`, `sessions` (active rows, at most 1,000), `inFlight` (`models`, `tools`, `asks`), `recent` (the last 20 finished flows), `cooldowns` (failover targets cooling now: route, target, end time) and `counters`.
+- `overview-delta`: any of `events`, `sessions` (changed rows; `active: false` means the Session went idle and leaves the active set), `topology`, `cooldowns`, `counters`. Events, in hook order: `model` (`start` with Session, purpose, route, virtual route, concrete model, provider and attempt; `first` at the first streamed output; `end` with outcome `ok`/`error`/`abort`, status, error kind, `retry` and `cooldown`), `tool` (`start` with `approved` and `script`; `end` with `ok`), `deny`, `ask` (`start`; `end` with `approved`, `rejected`, `expired` or `cancelled`), `input` and `message` (target, source Session, Task ID and event).
+- `overview-gap`: the subscriber missed records. A fresh snapshot follows immediately.
+
+Deltas are flushed at most every 250 ms; the first change after a quiet period goes out at once. A subscriber whose outbound backlog (shared with the rest of its socket) reaches 512 KiB stops receiving deltas and gets a gap and a snapshot once it drains. More than 400 events in one interval are not forwarded one by one: every subscriber gets a gap and a snapshot instead. Topology is rebuilt every 10 seconds and after catalog or Node changes, at most every 2 seconds, and is sent only when it changed.
+
+## Hooks
+
+| Flow | Where | Notes |
+|---|---|---|
+| Model attempt start | `ModelRequestOwner` `AttemptPrepared` | after the body is complete, once per attempt; every request purpose |
+| First output | the attempt's progress callback | only for callers that stream progress |
+| Attempt end | success after settlement; failure after routing decided retry and cooldown; any other exit in the request's outer catch | `abort` for cancellation |
+| Tool dispatch | `SessionToolExecutor.ExecuteCoreAsync` after authorization | `approved` when the call's approval scope holds a grant; `script` for ToolScript subcalls |
+| Denial | `SessionToolExecutor.AuthorizeAsync` | every refusal except approval outcomes; rule from the denying layer when the call's own check denied |
+| Ask | `BeginToolApprovalAsync` after the record is committed; `AwaitToolApprovalAsync` when it settles | |
+| Input | WebUI messages (`MessageRouter`), channels, inbound MCP, MCP server notifications, webhooks, timers | after admission |
+| Message | `SendAsync` after the delivery commits | Session messages and Task notifications; not self-sends |
+| Session row | the owner's `StateChanged`/`MessageCommitted` handler, after the overlay is captured | marks the row; it is read at the next flush |
+
+## Topology
+
+`OverviewTopology` reads only Main-owned catalogs and configuration: Session total and per-Agent counts, model routes (key, provider, type, targets) and providers, the global rule count and default action plus the number of Agents with their own rule layer, Nodes from the cached summaries with Session counts (no Provider listing), MCP servers with the last observed status (no connection), channels without WebUI and TUI (running, enabled, whether an error is recorded), webhooks with their target Session, the number of inbound MCP identities and the number of scheduled timers.
+
+## Counters
+
+`modelRequests`, `providerErrors`, `toolCalls`, `asked`, `denied` (rule denials), `inputs` and `messages` over a rolling 15-minute window of one-minute buckets in Main memory. They start at zero with each Main process.
+
+## Design Decisions
+
+### D-live-overview
+
+[2026-12-14, user decision] System › Overview shows live flows in the "Flow" layout: inputs on the left; Sessions grouped by Agent with the Models and Rules hubs and built-in tools inside the Main server; model APIs, Nodes and MCP servers on the right. Data comes from a Main-owned `overview` topic on the WebUI socket, administrator-only: a snapshot, then at most four deltas a second, and a gap followed by a fresh snapshot. Hooks cost one flag read when nobody watches. Version 1 covers model requests (attempt start, first output, end, failover), tool calls with allow, ask and deny, inputs (channels, WebUI, webhooks, timers) and messages between Sessions with Task handoffs. Overview is the first System section and a newly opened System tab shows it; the popup leaf is `overview`, and the status bar's active count opens it. A selected flow shows only the tool name and target, without arguments. Counters are a rolling 15 minutes in Main memory, reset on restart.
+
+## Tests
+
+`OverviewFeedTests` checks the snapshot and every event kind in order, coalescing to the flush interval, a full backlog's gap and snapshot, resynchronization after dropped records and after an overfull interval, the cost of unwatched hooks (no allocation, bounded time, counting only), a clean restart after the last subscriber leaves, the rolling window, and a busy load replayed by a client model that must end with nothing in flight. `OverviewHookTests` drives real tool dispatch with ask, approval, denial and an allowed call, a Session message, and a normal turn against a stub provider that fails once and then streams. `OverviewRealtimeTests` uses real WebSockets for the administrator-only rule, an invalid subscription, a WebUI message reaching a delta, and the topic's lifetime across revisions.
+
+## Open questions
+
+- Whether scoped identities should later get an Overview of their own Sessions.

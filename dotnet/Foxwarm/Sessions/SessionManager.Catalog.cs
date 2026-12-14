@@ -26,6 +26,13 @@ internal sealed partial class SessionManager
             return localVisible.Values.Select(row => (JsonObject)row.DeepClone()).ToArray();
     }
 
+    /// <summary>One Session's visible overlay row, or null when it has none. Never loads an owner.</summary>
+    internal JsonObject? LocalProjection(string id)
+    {
+        lock (presentationGate)
+            return localVisible.TryGetValue(id, out var row) ? (JsonObject)row.DeepClone() : null;
+    }
+
     private static JsonObject SnapshotProjection(SessionSnapshot snapshot)
     {
         var raw = new JsonObject { ["id"] = snapshot.Id };

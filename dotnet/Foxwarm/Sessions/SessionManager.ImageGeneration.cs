@@ -102,7 +102,10 @@ internal sealed partial class SessionManager
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
             secrets: secrets
-        );
+        )
+        {
+            Overview = Overview,
+        };
         ChatResult result;
         try
         {

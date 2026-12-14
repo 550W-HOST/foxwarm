@@ -208,6 +208,17 @@ internal sealed partial class SessionManager
             owner,
             new("approval", id, ChannelApprovalText(required, record), ApprovalChoices)
         );
+        var asking = rules.OfType<JsonObject>().FirstOrDefault();
+        Overview.ApprovalRequested(
+            owner.Id,
+            id,
+            resolved.Source,
+            resolved.Name,
+            resolved.Server,
+            resolved.ExecutionNode,
+            SessionWait.Text(asking?["layer"]),
+            SessionWait.Text(asking?["id"])
+        );
         return new(
             id,
             required.Checks.Select(check => check.Fingerprint).ToHashSet(StringComparer.Ordinal),
@@ -250,11 +261,12 @@ internal sealed partial class SessionManager
         CancellationToken token
     )
     {
+        JsonObject? settled = null;
         try
         {
             try
             {
-                return pending.TimeoutSeconds is long seconds
+                return settled = pending.TimeoutSeconds is long seconds
                     ? await pending
                         .Waiter.Decision.Task.WaitAsync(TimeSpan.FromSeconds(seconds), token)
                         .ConfigureAwait(false)
@@ -262,7 +274,8 @@ internal sealed partial class SessionManager
             }
             catch (TimeoutException)
             {
-                return await SettleToolApprovalAsync(owner, pending.Id, "expired", "timeout")
+                return settled =
+                    await SettleToolApprovalAsync(owner, pending.Id, "expired", "timeout")
                     ?? throw new InvalidOperationException(
                         "This Session is stopping. The call was not started."
                     );
@@ -293,6 +306,11 @@ internal sealed partial class SessionManager
         finally
         {
             owner.ApprovalWaiters.Remove(pending.Id);
+            Overview.ApprovalSettled(
+                owner.Id,
+                pending.Id,
+                (settled is null ? null : SessionApprovals.Status(settled)) ?? "cancelled"
+            );
         }
     }
 

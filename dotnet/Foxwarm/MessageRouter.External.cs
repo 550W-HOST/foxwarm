@@ -84,6 +84,7 @@ internal sealed partial class MessageRouter
         try
         {
             await runtime.SubmitChannelAsync(owner, item);
+            runtime.Manager.Overview.InputAdmitted(owner.Id, "channel", source.Instance);
         }
         catch (AgentFrozenException error)
         {

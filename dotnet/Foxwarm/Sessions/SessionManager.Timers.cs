@@ -287,6 +287,7 @@ internal sealed partial class SessionManager
                 [new JsonObject { ["system"] = MainTimers.TriggeredMessage(timer) }]
             )
         );
+        Overview.InputAdmitted(target.Id, "timer", SessionWait.Text(timer["id"]));
         return null;
     }
 
