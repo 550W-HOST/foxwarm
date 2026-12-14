@@ -118,9 +118,10 @@ Desktop startup does not enable it.
 ## Window and tray
 
 Each window shows its own instance; the instance menu's **Open in new window**
-button, or Ctrl-click on a row, opens another one. The open windows reopen at the
-next start. Closing the main (first) window hides it to the tray; other windows
-close. Double-click the fox tray icon or use **Open** to restore the main window.
+button, or Ctrl-click on a row, opens another one. Choosing an instance that
+another window already shows brings that window to the front instead. The open
+windows reopen at the next start. Closing the main (first) window hides it to the
+tray; other windows close. Double-click the fox tray icon or use **Open** to restore the main window.
 Started with `--tray`, as the sign-in start is, the app runs Main with only the
 tray icon; the windows and WebView2 start when it is first opened. The icon returns if Explorer recreates the taskbar while Foxwarm is
 running. Use **Exit** to stop the app and backend. Starting the app again while

@@ -34,7 +34,7 @@ internal sealed partial class DesktopApplication
             "desktopcomputer",
             LocalRunning ? ("stop.circle", "Stop Local Instance", () => _ = StopLocalAsync(target)) : null,
             trailingColumn,
-            () => _ = target.SwitchAsync(null),
+            () => SwitchTo(target, null),
             () => OpenWindow(null, target)
         ));
         foreach (var remote in instances.Remotes)
@@ -46,7 +46,7 @@ internal sealed partial class DesktopApplication
                 // A remote that a window shows stays until no window shows it.
                 Shows(remote) ? null : ("xmark.circle", "Remove", () => RemoveRemote(remote)),
                 trailingColumn,
-                () => _ = target.SwitchAsync(remote),
+                () => SwitchTo(target, remote),
                 () => OpenWindow(remote, target)
             ));
         }
@@ -135,7 +135,7 @@ internal sealed partial class DesktopApplication
             target.SheetOpen = false;
         }
         if (!Exiting && !target.IsClosed)
-            await target.SwitchAsync(instances.Add(url));
+            SwitchTo(target, instances.Add(url));
     }
 
     private async Task<bool> ConfirmStopAsync(DesktopWindow asking, string detail)

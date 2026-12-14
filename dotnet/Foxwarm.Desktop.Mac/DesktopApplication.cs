@@ -23,6 +23,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
     private DesktopInstances? instances;
     // The instance window that was key last, directly or through one of its app windows.
     private DesktopWindow? lastActive;
+    // The open instance windows that have been key, most recently first, counting their app windows.
+    private readonly List<DesktopWindow> recent = [];
     private NSTimer? saveTimer;
 
     internal bool Exiting { get; private set; }
@@ -164,6 +166,7 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
     internal void WindowClosed(DesktopWindow window)
     {
         windows.Remove(window);
+        recent.Remove(window);
         ruleNumbers.Remove(window.RuleNumber);
         if (lastActive == window)
             lastActive = null;
@@ -171,7 +174,44 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
             SaveWindows();
     }
 
-    internal void WindowActivated(DesktopWindow window) => lastActive = window;
+    internal void WindowActivated(DesktopWindow window)
+    {
+        lastActive = window;
+        recent.Remove(window);
+        recent.Insert(0, window);
+    }
+
+    /// <summary>
+    /// The instance menu's ordinary choice for <paramref name="from"/>: when another visible or
+    /// minimized instance window shows that instance, the most recently key one comes to the front
+    /// instead and <paramref name="from"/> keeps its instance; otherwise <paramref name="from"/>
+    /// switches, also when it already shows the instance.
+    /// </summary>
+    internal void SwitchTo(DesktopWindow from, Uri? instance)
+    {
+        if (Exiting)
+            return;
+        var shown =
+            from.Instance == instance
+                ? null
+                : recent
+                    .Concat(windows)
+                    .FirstOrDefault(window =>
+                        window != from
+                        && !window.IsClosed
+                        && (window.Window.IsVisible || window.Window.IsMiniaturized)
+                        && window.Instance == instance
+                    );
+        if (shown is null)
+        {
+            _ = from.SwitchAsync(instance);
+            return;
+        }
+        shown.Show();
+        // Choosing the local instance starts it, also when that window shows it stopped or failed.
+        if (shown.WaitingForLocal)
+            _ = shown.SwitchAsync(null);
+    }
 
     /// <summary>
     /// The window the menu bar acts on (the Instances menu switches it, New Window opens its
