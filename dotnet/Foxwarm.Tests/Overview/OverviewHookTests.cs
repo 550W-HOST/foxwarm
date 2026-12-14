@@ -242,6 +242,10 @@ public sealed class OverviewHookTests
     {
         using var temp = new TempDirectory();
         var calls = 0;
+        // The answer waits until the test has seen the Session's row go active.
+        var answering = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var provider = builder.Build();
@@ -255,6 +259,7 @@ public sealed class OverviewHookTests
                     await context.Response.WriteAsync("{\"error\":{\"message\":\"temporary\"}}");
                     return;
                 }
+                await answering.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 var answer = new JsonObject
                 {
                     ["type"] = "message",
@@ -328,8 +333,22 @@ public sealed class OverviewHookTests
         Assert.Equal("stub/m", models["default"]!.GetValue<string>());
         Assert.Equal("stub", models["providers"]![0]!["key"]!.GetValue<string>());
 
+        bool Row(JsonObject frame, bool active) =>
+            (frame["sessions"] as JsonArray ?? [])
+                .OfType<JsonObject>()
+                .Any(row =>
+                    row["id"]!.GetValue<string>() == hosted.Id
+                    && row["active"]!.GetValue<bool>() == active
+                );
         await hosted.Registry.Ingress.EnqueueAsync(hosted.Id, QueueItem.UserText("say hello"));
-        await hosted.Registry.Runner.ProcessQueueAsync(hosted.Id);
+        var processing = hosted.Registry.Runner.ProcessQueueAsync(hosted.Id);
+        // Rows are read at each flush, at most every 250 ms, so a turn that ends inside one
+        // interval reaches clients only as its events and an idle row. Held, the turn is still
+        // running at a flush and its row is delivered active.
+        await sink.WaitAsync(frame => Row(frame, active: true));
+        var answered = sink.Frames.Length;
+        answering.SetResult();
+        await processing;
         Assert.Null(hosted.Entry.LastBackgroundProcessorFailure);
 
         var events = await sink.EventsAsync(events =>
@@ -360,19 +379,8 @@ public sealed class OverviewHookTests
             "say hello",
             string.Join("", sink.Frames.Select(entry => entry.Frame.ToJsonString()))
         );
-        // The Session's row went active during the turn and idle after it.
-        var rows = sink.Of("overview-delta")
-            .SelectMany(frame => (frame["sessions"] as JsonArray ?? []).OfType<JsonObject>())
-            .Where(row => row["id"]!.GetValue<string>() == hosted.Id)
-            .ToArray();
-        Assert.Contains(rows, row => row["active"]!.GetValue<bool>());
-        await sink.WaitAsync(frame =>
-            (frame["sessions"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Any(row =>
-                    row["id"]!.GetValue<string>() == hosted.Id && !row["active"]!.GetValue<bool>()
-                )
-        );
+        // After the turn the Session's row goes idle.
+        await sink.WaitAsync(frame => Row(frame, active: false), answered);
         var counters = manager.Overview.Counters.Snapshot();
         Assert.Equal(1, counters["providerErrors"]!.GetValue<long>());
         await provider.StopAsync();
