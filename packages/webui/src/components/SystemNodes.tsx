@@ -1,10 +1,12 @@
 // System › Nodes: every Node in one table. Sessions are not listed here (the Sidebar groups them
-// by Node); each row's count opens the Sessions list filtered to that Node.
+// by Node); each row's count opens the Sessions list filtered to that Node. Node IDs that Sessions
+// still name but the directory no longer lists fold into one collapsed row at the bottom, paged when
+// expanded; one that is still an Agent's start Node stays in the table, marked.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, MoreHorizontal, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { Session } from './SessionListCore'
-import { canReconnectNode, missingNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
+import { canReconnectNode, splitNodeRows, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
 import { NodeTargetStatus } from './StatusBadge'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodeActionsModal from './NodeActionsModal'
@@ -18,19 +20,26 @@ import { useI18n } from '../i18n/react'
 
 /** Pane width below which the table becomes a two-line list. */
 const NODE_TABLE_MIN_WIDTH = 640
+const NO_START_NODES = new Map<string, NodeStartUse>()
+/** Rows of the folded missing Nodes shown at a time. */
+const MISSING_PAGE = 50
 
 /** Code and Terminal on a Node row, opened like the Sidebar's Nodes menu does. */
 export type SystemNodeLaunch = NodeLaunchHandlers & { current: NodeLaunchContext }
 
-export default function SystemNodes({ nodes, loaded = true, error, sessions, sessionCounts, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending }: {
+export default function SystemNodes({ nodes, loaded = true, directoryLoaded = loaded, error, sessions, sessionCounts, startNodes = NO_START_NODES, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending }: {
   nodes: WebUiNodeTarget[]
   /** The first directory load has completed or failed; until then a Node it doesn't list is loading. */
   loaded?: boolean
+  /** The directory has loaded successfully at least once, so a Node it doesn't list is gone. */
+  directoryLoaded?: boolean
   error?: string | null
   /** Loaded Sessions, for the active count. */
   sessions: Session[]
   /** Sessions per Node across the installation. */
   sessionCounts: Map<string, number>
+  /** Start Nodes by ID; one outside the directory stays in the table instead of being folded. */
+  startNodes?: Map<string, NodeStartUse>
   phone: boolean
   onNodesChanged: () => Promise<void>
   onShowSessions: (nodeId: string) => void
@@ -56,6 +65,8 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
   const [reconnecting, setReconnecting] = useState<WebUiNodeTarget | null>(null)
   const [menu, setMenu] = useState<{ node: WebUiNodeTarget; trigger: HTMLButtonElement } | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [missingOpen, setMissingOpen] = useState(false)
+  const [missingShown, setMissingShown] = useState(MISSING_PAGE)
   const ownPending = useNodePendingApprovals(!sharedPending)
   const pending = sharedPending ?? ownPending
   const active = useMemo(() => {
@@ -64,16 +75,21 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
     return result
   }, [sessions])
   // Sessions can name a Node the directory no longer lists.
-  const rows = useMemo(() => {
-    const known = new Set(nodes.map(node => node.id))
-    const unknown = [...sessionCounts.keys()].filter(id => !known.has(id)).sort()
-      .map(id => missingNodeTarget(id, !loaded))
-    return [...nodes, ...unknown]
-  }, [nodes, sessionCounts, loaded])
+  const { rows, folded, foldedSessions } = useMemo(() => splitNodeRows(nodes, sessionCounts, startNodes, { loaded, directoryLoaded }), [nodes, sessionCounts, startNodes, loaded, directoryLoaded])
+  const foldedRows = missingOpen ? folded.slice(0, missingShown) : []
+  const foldedMore = missingOpen ? Math.min(MISSING_PAGE, folded.length - foldedRows.length) : 0
   const online = nodes.filter(node => node.online).length
   const status = (node: WebUiNodeTarget) => <NodeTargetStatus node={node} />
   // A protocol explanation stays visible on the row, not only in its details.
   const protocolNote = (node: WebUiNodeTarget) => node.protocolMessage && node.protocolMessage !== 'upgrade required' ? <div className="mt-0.5 text-xs text-fw-warning" data-node-protocol-message>{node.protocolMessage}</div> : null
+  // A start Node that no longer exists is a configuration problem; say whose it is.
+  const startNote = (node: WebUiNodeTarget) => {
+    const use = node.unavailable ? startNodes.get(node.id) : undefined
+    if (!use) return null
+    const text = [use.installation ? t('systemNodes.startNode.installation') : '', use.agents.length ? t('systemNodes.startNode.agents', { count: use.agents.length, agents: use.agents.join(', ') }) : ''].filter(Boolean).join(' · ')
+    return <div className="mt-0.5 text-xs text-fw-warning" data-node-start-note>{text}</div>
+  }
+  const notes = (node: WebUiNodeTarget) => protocolNote(node) || startNote(node) ? <>{protocolNote(node)}{startNote(node)}</> : null
   // A Node is named once: its ID only when it differs from the display name, its type only when it
   // differs from both.
   const nodeId = (node: WebUiNodeTarget) => node.id !== node.displayName ? node.id : ''
@@ -82,7 +98,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
       const platform = nodeAppPlatform(node.launch.platform)
       return platform === 'windows' ? t('systemNodes.type.appWindows') : platform === 'macos' ? t('systemNodes.type.appMacos') : t('systemNodes.type.app')
     }
-    return node.type !== node.id && node.type !== node.displayName ? node.type : ''
+    return !node.unavailable && node.type !== node.id && node.type !== node.displayName ? node.type : ''
   }
   const lastSeen = (node: WebUiNodeTarget) => node.id === 'master' ? t('systemNodes.thisServer') : node.online ? t('systemNodes.connected') : node.lastSeenAt ? formatRelativeTime(node.lastSeenAt) : '—'
   const sessionsCell = (node: WebUiNodeTarget) => {
@@ -110,6 +126,46 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
       {node.unavailable ? <span className="text-xs text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
     </div>
   ) : null
+  // Folded rows are all known to be gone, so they leave out the status the fold row already states.
+  const listItem = (node: WebUiNodeTarget, inFold = false) => (
+    <li key={node.id} className="px-3 py-2.5" data-system-node-id={node.id}>
+      <div className="flex items-center gap-2">
+        {toggle(node)}
+        <div className="min-w-0 flex-1"><div className={`truncate text-sm font-medium ${inFold ? 'text-fw-text' : 'text-fw-text-strong'}`}>{node.displayName}</div>{node.unavailable ? null : <div className="mt-0.5 truncate text-xs text-fw-text-muted">{[nodeId(node), nodeType(node), lastSeen(node)].filter(Boolean).join(' · ')}</div>}{notes(node)}</div>
+        {inFold ? null : status(node)}{launchActions(node)}{actions(node)}
+      </div>
+      <div className="mt-1 pl-6 text-xs text-fw-text-muted">{rich('systemNodes.sessionsCell', { sessions: sessionsCell(node) })}</div>
+      <div className="pl-6">{details(node)}</div>
+    </li>
+  )
+  const tableRow = (node: WebUiNodeTarget, inFold = false) => (
+    <Fragment key={node.id}>
+      <tr className="align-middle hover:bg-fw-hover/50" data-system-node-id={node.id}>
+        <td className="px-4 py-2"><div className="flex items-center gap-1.5">{toggle(node)}<span className={`text-sm font-medium ${inFold ? 'text-fw-text' : 'text-fw-text-strong'}`}>{node.displayName}</span>{nodeId(node) ? <span className="font-mono text-[11px] text-fw-text-muted">{node.id}</span> : null}</div>{notes(node) ? <div className="pl-6">{notes(node)}</div> : null}</td>
+        <td className="px-3 py-2">{inFold ? null : status(node)}</td>
+        <td className="px-3 py-2 text-fw-text-muted">{nodeType(node)}</td>
+        <td className="px-3 py-2 text-fw-text-muted">{lastSeen(node)}</td>
+        <td className="px-3 py-2">{sessionsCell(node)}</td>
+        <td className="px-2 py-2"><div className="flex items-center justify-end gap-0.5">{launchActions(node)}{actions(node)}</div></td>
+      </tr>
+      {expanded === node.id ? <tr className="!border-t-0"><td colSpan={6} className="px-4 pb-2 pl-10">{details(node)}</td></tr> : null}
+    </Fragment>
+  )
+  // The folded IDs: one row with their count, expanding to pages of ordinary rows.
+  const missingToggle = (
+    <button type="button" aria-expanded={missingOpen} data-system-node-missing={folded.length} onClick={() => setMissingOpen(open => !open)}
+      className="flex w-full min-w-0 items-center gap-1.5 text-left text-xs text-fw-text-muted hover:text-fw-text">
+      <span className="rounded p-0.5">{missingOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</span>
+      <span className="text-sm font-medium">{t('systemNodes.missing.nodes', { count: folded.length })}</span>{' '}
+      <span className="truncate">· {t('systemNodes.missing.sessions', { count: foldedSessions })}</span>
+    </button>
+  )
+  const missingMore = (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <button type="button" data-system-node-missing-more onClick={() => setMissingShown(shown => shown + MISSING_PAGE)} className="font-medium text-fw-accent hover:underline">{t('systemNodes.missing.more', { count: foldedMore })}</button>
+      <span className="text-fw-text-muted">{t('systemNodes.missing.shown', { shown: foldedRows.length, total: folded.length })}</span>
+    </div>
+  )
   return (
     <div ref={ref} className="pb-4" data-node-surface>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
@@ -123,17 +179,10 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
       <div className="rounded-xl border border-fw-border bg-fw-surface">
         {narrow ? (
           <ul className="divide-y divide-fw-border-muted" data-system-node-table="list">
-            {rows.map(node => (
-              <li key={node.id} className="px-3 py-2.5" data-system-node-id={node.id}>
-                <div className="flex items-center gap-2">
-                  {toggle(node)}
-                  <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-fw-text-strong">{node.displayName}</div><div className="mt-0.5 truncate text-xs text-fw-text-muted">{[nodeId(node), nodeType(node), lastSeen(node)].filter(Boolean).join(' · ')}</div>{protocolNote(node)}</div>
-                  {status(node)}{launchActions(node)}{actions(node)}
-                </div>
-                <div className="mt-1 pl-6 text-xs text-fw-text-muted">{rich('systemNodes.sessionsCell', { sessions: sessionsCell(node) })}</div>
-                <div className="pl-6">{details(node)}</div>
-              </li>
-            ))}
+            {rows.map(node => listItem(node))}
+            {folded.length ? <li className="px-3 py-2.5">{missingToggle}</li> : null}
+            {foldedRows.map(node => listItem(node, true))}
+            {foldedMore > 0 ? <li className="px-3 py-2 pl-9">{missingMore}</li> : null}
           </ul>
         ) : (
           <table className="w-full text-left text-xs" data-system-node-table="table">
@@ -141,19 +190,10 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
               <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">{t('systemNodes.column.node')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.status')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.type')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.lastSeen')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.sessions')}</th><th className="px-2 py-2"><span className="sr-only">{t('systemNodes.column.actions')}</span></th></tr>
             </thead>
             <tbody className="divide-y divide-fw-border-muted">
-              {rows.map(node => (
-                <Fragment key={node.id}>
-                  <tr className="align-middle hover:bg-fw-hover/50" data-system-node-id={node.id}>
-                    <td className="px-4 py-2"><div className="flex items-center gap-1.5">{toggle(node)}<span className="text-sm font-medium text-fw-text-strong">{node.displayName}</span>{nodeId(node) ? <span className="font-mono text-[11px] text-fw-text-muted">{node.id}</span> : null}</div>{protocolNote(node) ? <div className="pl-6">{protocolNote(node)}</div> : null}</td>
-                    <td className="px-3 py-2">{status(node)}</td>
-                    <td className="px-3 py-2 text-fw-text-muted">{nodeType(node)}</td>
-                    <td className="px-3 py-2 text-fw-text-muted">{lastSeen(node)}</td>
-                    <td className="px-3 py-2">{sessionsCell(node)}</td>
-                    <td className="px-2 py-2"><div className="flex items-center justify-end gap-0.5">{launchActions(node)}{actions(node)}</div></td>
-                  </tr>
-                  {expanded === node.id ? <tr className="!border-t-0"><td colSpan={6} className="px-4 pb-2 pl-10">{details(node)}</td></tr> : null}
-                </Fragment>
-              ))}
+              {rows.map(node => tableRow(node))}
+              {folded.length ? <tr><td colSpan={6} className="px-4 py-2">{missingToggle}</td></tr> : null}
+              {foldedRows.map(node => tableRow(node, true))}
+              {foldedMore > 0 ? <tr><td colSpan={6} className="px-4 py-2 pl-10">{missingMore}</td></tr> : null}
             </tbody>
           </table>
         )}

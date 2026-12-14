@@ -19,7 +19,7 @@ import { SessionFilterBar, SessionInspector, SystemSessionsList } from './System
 import { renderMetaBadge } from './SystemShared'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
-import { missingNodeTarget } from '../nodeTargets'
+import { missingNodeTarget, type NodeStartUse } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -393,6 +393,14 @@ export default function SystemView({
   }, [nodeTargets, nodeSessionCounts, nodeTargetsSettled])
 
   const nodeMap = useMemo(() => new Map(displayNodes.map(node => [node.id, node])), [displayNodes])
+  // Where Agents start: the installation default and each Agent's own start Node.
+  const startNodes = useMemo(() => {
+    const result = new Map<string, NodeStartUse>()
+    const use = (id: string) => { let item = result.get(id); if (!item) result.set(id, item = { installation: false, agents: [] }); return item }
+    if (agentDefaultNode) use(agentDefaultNode).installation = true
+    for (const agent of agentRegistry) if (agent.defaultNode) use(agent.defaultNode).agents.push(agent.id)
+    return result
+  }, [agentDefaultNode, agentRegistry])
   const inspectedSession = inspectedSessionId ? sessionMap.get(inspectedSessionId) || null : null
   const inspectedParentId = inspectedSession ? normalizedParentMap.get(inspectedSession.id) : null
   const inspectedParent = inspectedParentId ? sessionMap.get(inspectedParentId) || null : null
@@ -476,7 +484,9 @@ export default function SystemView({
     { id: 'queued' as const, label: 'system.sessions.summary.queued' as const, value: summary.queuedSessions },
   ]
   const nodeLabels = useMemo(() => new Map(displayNodes.map(node => [node.id, node.displayName || node.id])), [displayNodes])
+  // Node IDs the directory no longer lists are offered only while a loaded Session is on one, or it is the filter.
   const nodeOptions = displayNodes.map(node => ({ id: node.id, label: node.displayName || node.id, count: sessions.filter(session => getArchitectureSessionNodeId(session) === node.id).length }))
+    .filter(option => !nodeMap.get(option.id)?.unavailable || option.count > 0 || option.id === nodeFilter)
   /** Shows a Session in the Sessions list with its details. */
   const showSession = (sessionId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
@@ -638,7 +648,7 @@ export default function SystemView({
         agents={agentRegistry}
         error={agentRegistryError}
         sessions={sessions}
-        nodes={displayNodes}
+        nodes={nodeTargets}
         installDefaultNode={agentDefaultNode}
         installationPrompt={installationPrompt}
         selectedId={selectedRegistryAgentId}
@@ -666,7 +676,7 @@ export default function SystemView({
     ) : section === 'timers' ? (
       <SystemTimers phone={phone} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
     ) : (
-      <SystemNodes nodes={nodeTargets} loaded={nodeTargetsSettled} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
+      <SystemNodes nodes={nodeTargets} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
     )
   )
 

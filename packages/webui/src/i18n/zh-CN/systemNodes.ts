@@ -21,6 +21,12 @@ const zh: Translation<typeof en> = {
   'systemNodes.column.lastSeen': '最后在线',
   'systemNodes.column.sessions': '会话',
   'systemNodes.column.actions': '操作',
+  'systemNodes.missing.nodes': '{count} 个节点已不存在',
+  'systemNodes.missing.sessions': '仍被 {count} 个会话引用',
+  'systemNodes.missing.more': '再显示 {count} 个',
+  'systemNodes.missing.shown': '{shown} / {total}',
+  'systemNodes.startNode.installation': '实例默认的启动节点',
+  'systemNodes.startNode.agents': 'Agent {agents} 的启动节点',
 }
 
 export default zh
