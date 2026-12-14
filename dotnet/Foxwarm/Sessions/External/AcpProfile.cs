@@ -125,6 +125,11 @@ internal abstract class AcpProfile
     // agent hands its model in full, or null when it has no known limit. Input that arrives
     // during a turn joins a tool result only while the whole text stays within it.
     internal virtual int? ToolResultTextBytes => null;
+
+    // Whether the agent hands its model a tool result's structuredContent in place of its text
+    // blocks. The bridge then omits structuredContent, so the model reads the shared tool-result
+    // text that native Sessions read.
+    internal virtual bool PrefersStructuredContent => false;
 }
 
 internal static class AcpProfiles

@@ -90,6 +90,9 @@ internal abstract class ExternalSessionDriver(
     // Largest tool-result text the agent hands its model in full, or null (AcpProfile).
     protected virtual int? ToolResultTextBytes => null;
 
+    // Whether the agent reads structuredContent in place of text blocks (AcpProfile).
+    protected virtual bool PrefersStructuredContent => false;
+
     internal async Task<ChatResult> RunAsync(CancellationToken token)
     {
         if (!OperatingSystem.IsLinux())
@@ -169,7 +172,8 @@ internal abstract class ExternalSessionDriver(
                         ["name"] = name,
                         ["args"] = args.DeepClone(),
                     },
-                    requestToken
+                    requestToken,
+                    textOnly: PrefersStructuredContent
                 );
                 return await WithMidTurnInputAsync(result, requestToken);
             }
@@ -346,9 +350,6 @@ internal abstract class ExternalSessionDriver(
         );
         foreach (var block in RuntimeMcpService.InputContent(hydrated))
             content.Add(RedactInput(block));
-        // Claude Code hands its model structuredContent in place of the content blocks when a
-        // result has both; the text block carries the same result.
-        result.Remove("structuredContent");
         return result;
     }
 

@@ -187,17 +187,22 @@ try {
 
   // Input sent while a turn runs reaches the model in the next Foxwarm tool result and opens no
   // further turn. agy writes a result whose text exceeds 10,240 bytes to a file and shows the model
-  // only a preview, so input waits for a call whose result stays below that.
+  // only a preview, so input waits for a call whose result stays below that. The admitted
+  // read_file of that file shows the middle the preview left out.
   const small = join(fixture.work, 'agy-small.txt'), large = join(fixture.work, 'agy-large.txt')
   await writeFile(small, 'AGY-SMALL-RESULT\n')
   await writeFile(large, Array.from({ length: 300 }, (_, line) => 'AGY-LARGE-' + String(line).padStart(4, '0') + ' ' + 'x'.repeat(84)).join('\n'))
   const send = text => async () => assert.equal((await fixture.api('POST', route + '/message', { text })).status, 202)
+  const offloadedText = contents => /file:\/\/(\/[^\s"\\]*\/output\.txt)/.exec(JSON.stringify(contents))?.[1]
   const steered = await turn('steer', [
     { before: send('AGY-STEER-ONE'), call: { name: 'mcp_foxwarm_read', args: { filePath: small } } },
     { before: send('AGY-STEER-TWO'), call: { name: 'mcp_foxwarm_read', args: { filePath: large } } },
+    { call: contents => ({ name: 'read_file', args: { Path: offloadedText(contents) || 'no offloaded path', StartLine: 140, EndLine: 160 } }) },
     { call: { name: 'mcp_foxwarm_read', args: { filePath: small } } },
     { text: 'AGY-DONE-steer' },
   ])
+  const middle = JSON.stringify(responsesOf(steered.requests.slice(-1)).findLast(item => item.name === 'read_file'))
+  assert(middle.includes('AGY-LARGE-0150') && !/denied/.test(middle), 'read_file of the offloaded text: ' + middle.slice(0, 600))
   const reads = responsesOf(steered.requests.slice(-1)).filter(item => item.name === 'mcp_foxwarm_read').slice(-3).map(item => JSON.stringify(item))
   assert(reads[0].includes('AGY-SMALL-RESULT') && reads[0].includes('AGY-STEER-ONE'), 'input after a small result: ' + reads[0].slice(0, 800))
   assert(/truncated due to being too long/.test(reads[1]) && !reads[1].includes('AGY-STEER-TWO'), 'input kept out of an offloaded result: ' + reads[1].slice(-800))

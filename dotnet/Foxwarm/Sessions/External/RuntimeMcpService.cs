@@ -244,7 +244,9 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
                 System.Text.Encoding.UTF8.GetByteCount(SessionWait.Text(block["text"]) ?? "") + 1
             );
 
-    internal static JsonObject ToolResult(JsonObject row)
+    // `textOnly` omits structuredContent; a value the text blocks don't carry becomes one more
+    // text block, so nothing the model would read is lost.
+    internal static JsonObject ToolResult(JsonObject row, bool textOnly = false)
     {
         var parts = (row["parts"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var response = parts
@@ -257,6 +259,25 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
         if (response is JsonObject value && value["error"] is not null)
             result["isError"] = true;
         var content = result["content"]!.AsArray();
+        // Results in MCP content form keep their own blocks, which may not repeat the value.
+        var structured = result["structuredContent"];
+        if (textOnly)
+            result.Remove("structuredContent");
+        if (
+            textOnly
+            && structured is not null
+            && response is JsonObject { } passed
+            && passed["content"] is JsonArray
+        )
+            content.Add(
+                new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = Foxwarm.Tools.ToolResponseFormatting.FormatStructuredValue(
+                        structured
+                    ),
+                }
+            );
         foreach (var part in parts)
             if (
                 part["inlineData"] is JsonObject inline

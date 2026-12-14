@@ -60,6 +60,8 @@ internal sealed class AcpSessionDriver(
 
     protected override int? ToolResultTextBytes => Profile.ToolResultTextBytes;
 
+    protected override bool PrefersStructuredContent => Profile.PrefersStructuredContent;
+
     protected override void Configure(JsonObject envelope)
     {
         var name =

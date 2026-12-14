@@ -169,7 +169,8 @@ try {
   assert.equal(second.state.session.externalRuntime?.status, 'complete')
 
   // Input sent while a turn runs reaches the model in the next Foxwarm tool result, also after a
-  // large text result, and opens no further turn.
+  // large text result, and opens no further turn. Every result shows the model the formatted text,
+  // not structuredContent JSON.
   const small = join(fixture.work, 'claude-small.txt'), large = join(fixture.work, 'claude-large.txt')
   await writeFile(small, 'CLAUDE-SMALL-RESULT\n')
   await writeFile(large, Array.from({ length: 300 }, (_, line) => 'CLAUDE-LARGE-' + String(line).padStart(4, '0') + ' ' + '狐'.repeat(100)).join('\n'))
@@ -177,9 +178,11 @@ try {
   const steered = await turn('steer', [
     { before: send('CLAUDE-STEER-ONE'), tool: 'mcp__foxwarm__read', input: { filePath: small } },
     { before: send('CLAUDE-STEER-TWO'), tool: 'mcp__foxwarm__read', input: { filePath: large } },
+    { tool: 'mcp__foxwarm__read', input: { filePath: small } },
     { text: 'CLAUDE-DONE-steer' },
   ])
-  const reads = resultsOf(steered.requests.slice(-1)).slice(-2).map(block => JSON.stringify(block.content))
+  const reads = resultsOf(steered.requests.slice(-1)).slice(-3).map(block => JSON.stringify(block.content))
+  assert(reads[2].includes('CLAUDE-SMALL-RESULT\\n---\\nFile has 1 line.') && !reads[2].includes('\\"output\\"'), 'formatted text of a plain result: ' + reads[2].slice(0, 800))
   assert(reads[0].includes('CLAUDE-SMALL-RESULT') && reads[0].includes('CLAUDE-STEER-ONE'), 'input after a small result: ' + reads[0].slice(0, 800))
   assert(reads[1].includes('CLAUDE-LARGE-0299') && reads[1].includes('CLAUDE-STEER-TWO'), 'input after a large result: ' + reads[1].slice(0, 400) + ' … ' + reads[1].slice(-800))
   const steeredText = JSON.stringify(steered.state.messages)

@@ -13,7 +13,8 @@ public sealed partial class LocalSessionTurnHost
     // This reuses the normal attribution, image, receipt and complete-row settlement owners.
     internal async Task<JsonObject> ExecuteRuntimeToolAsync(
         JsonObject call,
-        CancellationToken token
+        CancellationToken token,
+        bool textOnly = false
     )
     {
         if ((call["args"] as JsonObject)?.ContainsKey("__cancelAllToolsThisTurn") == true)
@@ -62,7 +63,7 @@ public sealed partial class LocalSessionTurnHost
                     )
                     .ConfigureAwait(false)
                 : [committed[^1]];
-            return RuntimeMcpService.ToolResult(projected[0]);
+            return RuntimeMcpService.ToolResult(projected[0], textOnly);
         }
         finally
         {
@@ -71,12 +72,10 @@ public sealed partial class LocalSessionTurnHost
     }
 
     // Input an external turn reads at its next Foxwarm tool call: what a busy native Session
-    // reads at its next step and that wakes it, so `now` delivery of a kind the runner accepts.
-    // No-wake, passive and held when-idle input stay queued for the next turn.
+    // reads at its next step, including no-wake and passive input, of a kind the runner accepts.
+    // Held when-idle input stays queued until the turn ends idle.
     internal static bool MidTurnInput(QueueItem item) =>
         SessionTurnRunner.Deliverable(item)
-        && item.Delivery == QueueDelivery.Now
-        && item.Trigger
         && !item.Withdrawn
         && item.Type
             is not (

@@ -88,9 +88,8 @@ public sealed partial class AcpRuntimeTests
         // The tool's own content first, then each input as the prompt would carry it, envelope
         // and native queued-input hint included.
         Assert.NotEqual(true, steered!["isError"]?.GetValue<bool>());
-        // Claude Code would hand its model structuredContent in place of the blocks.
-        Assert.Null(steered["structuredContent"]);
-        Assert.NotNull(later!["structuredContent"]);
+        // agy reads the blocks, so the agy result keeps structuredContent.
+        Assert.NotNull(steered["structuredContent"]);
         var texts = Texts(steered);
         Assert.Equal(3, texts.Length);
         Assert.DoesNotContain("steer now", texts[0]);
@@ -102,6 +101,7 @@ public sealed partial class AcpRuntimeTests
         Assert.EndsWith("[job] Finished: exit code 0</foxwarm-system>", texts[2]);
         Assert.Equal(0, queued);
         Assert.Single(Texts(later!));
+        Assert.NotNull(later!["structuredContent"]);
 
         // Recorded once, right after the tool exchange that carried it.
         var history = Rows(f);
@@ -198,12 +198,12 @@ public sealed partial class AcpRuntimeTests
     }
 
     [Fact]
-    public async Task No_wake_and_when_idle_input_waits_for_the_next_turns_as_before()
+    public async Task No_wake_input_is_read_mid_turn_and_when_idle_input_waits_for_the_idle_end()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
         var output = Path.Combine(f.Main.Manager.AgentDirectory("main"), "effect.txt");
         JsonObject? result = null;
-        var prompts = new List<string>();
+        string? next = null;
         await f.RunAsync(
             "first input",
             async peer =>
@@ -219,24 +219,55 @@ public sealed partial class AcpRuntimeTests
             {
                 await peer.OpenAsync();
                 var prompt = await peer.NextAsync("session/prompt");
-                prompts.Add(prompt["params"]!["prompt"]!.ToJsonString());
+                next = prompt["params"]!["prompt"]!.ToJsonString();
+                await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
+            }
+        );
+        Assert.Null(f.Failure);
+        // A running Session reads no-wake input at its next step, like a native one.
+        Assert.Equal(["quiet"], Texts(result!).Skip(1));
+        Assert.Equal("no-wake", UserRow(f, "quiet")["__meta"]!["delivery"]!.GetValue<string>());
+        // Held when-idle input opens the next turn only once this one ends idle.
+        Assert.Contains("held", next);
+        Assert.DoesNotContain("quiet", next);
+        Assert.Empty(f.Owner.Entry.Snapshot().Queue);
+
+        // No-wake input after the last tool call is read past the final answer, as a native
+        // running Session reads it: the busy processor opens the next turn with it.
+        string? continued = null;
+        await f.RunAsync(
+            "third input",
+            async peer =>
+            {
+                var (_, mcp) = await peer.OpenAsync();
+                var prompt = await peer.NextAsync("session/prompt");
+                await InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(output, "two"));
+                await EnqueueAsync(f, "late quiet", QueueDelivery.NoWake);
                 await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
             },
             async peer =>
             {
                 await peer.OpenAsync();
                 var prompt = await peer.NextAsync("session/prompt");
-                prompts.Add(prompt["params"]!["prompt"]!.ToJsonString());
+                continued = prompt["params"]!["prompt"]!.ToJsonString();
                 await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
             }
         );
         Assert.Null(f.Failure);
-        Assert.Single(Texts(result!));
-        Assert.Equal(2, prompts.Count);
-        Assert.Contains("quiet", prompts[0]);
-        Assert.DoesNotContain("held", prompts[0]);
-        Assert.Contains("held", prompts[1]);
-        Assert.Empty(f.Owner.Entry.Snapshot().Queue);
+        Assert.Contains("late quiet", continued);
+
+        // No-wake input to an idle Session opens no turn on its own.
+        var triggers = 0;
+        var trigger = f.Owner.Registry.TriggerOverride;
+        f.Owner.Registry.TriggerOverride = id =>
+        {
+            Interlocked.Increment(ref triggers);
+            return trigger?.Invoke(id) ?? Task.CompletedTask;
+        };
+        await EnqueueAsync(f, "idle quiet", QueueDelivery.NoWake);
+        Assert.Equal(0, Volatile.Read(ref triggers));
+        Assert.Equal(QueueDelivery.NoWake, Assert.Single(f.Owner.Entry.Snapshot().Queue).Delivery);
+        Assert.False(f.Owner.Entry.Snapshot().Busy);
     }
 
     [Fact]

@@ -67,7 +67,7 @@ On an opted-in `openai-ws` leaf, a running ordinary turn can send the eligible t
 
 ### External runtimes
 
-An [external runtime](../units/session-claude-runtime.md) turn (Claude Code, agy) can't take input into its running prompt. `now` input reaches the agent in the result of its next Foxwarm tool call instead, after that call's own content, and Chat records it right after that tool exchange. Input that arrives after the agent's last tool call, no-wake and held when-idle input, and input too large for the agent to show with that result open the next turn, as before. Contract: [D-external-mid-turn-input](../units/session-claude-runtime.md#d-external-mid-turn-input).
+An [external runtime](../units/session-claude-runtime.md) turn (Claude Code, agy) can't take input into its running prompt. Input a running native Session would read at its next step (`now` and no-wake delivery) reaches the agent in the result of its next Foxwarm tool call instead, after that call's own content, and Chat records it right after that tool exchange. Input that arrives after the agent's last tool call, and input too large for the agent to show with that result, opens the next turn as before; held when-idle input waits until the turn ends idle. Contract: [D-external-mid-turn-input](../units/session-claude-runtime.md#d-external-mid-turn-input).
 
 ### Example: a correction arrives during work
 
