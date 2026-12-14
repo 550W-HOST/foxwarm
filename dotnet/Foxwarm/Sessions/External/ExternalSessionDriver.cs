@@ -335,22 +335,87 @@ internal abstract class ExternalSessionDriver(
             || result["content"] is not JsonArray content
         )
             return result;
-        // Input that the agent would move out of its model's view waits for a later call.
-        int? budget = ToolResultTextBytes - RuntimeMcpService.TextBytes(content);
-        if (budget <= 0)
+        var candidates = host.MidTurnCandidates();
+        if (candidates.Count == 0)
             return result;
-        var rows = await host.AppendMidTurnInputAsync(Checkpoint, budget);
+        // Each candidate is prepared as the agent would receive it. Only the leading ones that are
+        // ready and fit are taken: within the agent's inline text limit, since text it moves out
+        // of its model's view would hide the input, and within the bridge's result limit. The rest
+        // stays queued in order for a later call or the next turn.
+        var text = RuntimeMcpService.TextBytes(content);
+        long bytes = Encoding.UTF8.GetByteCount(result.ToJsonText());
+        var selected = new List<QueueItem>();
+        foreach (var candidate in candidates)
+        {
+            JsonNode[] blocks;
+            try
+            {
+                var prepared = await manager.Images.HydrateAsync(
+                    candidate.Rows,
+                    "anthropic",
+                    token: token
+                );
+                blocks = [.. RuntimeMcpService.InputContent(prepared).Select(RedactInput)];
+            }
+            catch (Exception)
+            {
+                // A cancelled call takes nothing; input that can't be prepared waits, in order.
+                if (token.IsCancellationRequested)
+                    return result;
+                break;
+            }
+            text += RuntimeMcpService.TextBytes(blocks);
+            bytes += blocks.Sum(block => Encoding.UTF8.GetByteCount(block.ToJsonText()) + 1L);
+            if (text > ToolResultTextBytes || bytes > McpInboundHttp.MaxResultBytes - ResultMargin)
+                break;
+            selected.Add(candidate.Item);
+        }
+        IReadOnlyList<JsonObject> rows;
+        try
+        {
+            rows = await host.AppendMidTurnInputAsync(Checkpoint, selected, token);
+        }
+        catch (AuthorityCommittedException)
+        {
+            // The input is submitted even though the call reports the failure: a later
+            // checkpoint save must not write the older frontier back.
+            AdoptPublishedFrontier();
+            throw;
+        }
         if (rows.Count == 0)
             return result;
-        Checkpoint["submittedThroughSeq"] = rows[^1]["__meta"]!["seq"]!.DeepClone();
-        var hydrated = await manager.Images.HydrateAsync(
-            rows,
-            "anthropic",
-            token: CancellationToken.None
-        );
-        foreach (var block in RuntimeMcpService.InputContent(hydrated))
+        AdoptPublishedFrontier();
+        IReadOnlyList<JsonObject> delivered;
+        try
+        {
+            delivered = await manager.Images.HydrateAsync(
+                rows,
+                "anthropic",
+                token: CancellationToken.None
+            );
+        }
+        catch (Exception)
+        {
+            // Prepared a moment ago; should it fail now, the committed text still arrives.
+            delivered = rows;
+        }
+        foreach (var block in RuntimeMcpService.InputContent(delivered))
             content.Add(RedactInput(block));
         return result;
+    }
+
+    // Room left in the bridge's result limit for the committed rows' sequence numbers, which
+    // can differ slightly from the prepared candidates'.
+    private const int ResultMargin = 64 * 1024;
+
+    // Takes over the input frontier the host committed with mid-turn input.
+    private void AdoptPublishedFrontier()
+    {
+        var published = owner.Entry.WithState(state =>
+            SessionWait.Number(state.AuthorityEnvelope["externalRuntime"]?["submittedThroughSeq"])
+        );
+        if (published > (SessionWait.Number(Checkpoint["submittedThroughSeq"]) ?? 0))
+            Checkpoint["submittedThroughSeq"] = (long)published!.Value;
     }
 
     // Records the input frontier before the input is written: from here its outcome is unknown.

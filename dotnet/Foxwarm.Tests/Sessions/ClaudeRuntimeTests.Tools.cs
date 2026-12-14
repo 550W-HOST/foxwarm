@@ -101,6 +101,70 @@ public sealed partial class ClaudeRuntimeTests
     }
 
     [Fact]
+    public async Task Input_past_the_bridge_result_limit_waits_and_the_prefix_that_fits_arrives()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync(claude: true);
+        var path = Path.Combine(f.Main.Manager.AgentDirectory("main"), "steered.txt");
+        // Three inputs of 5.5 MiB: two fit the bridge's 16 MiB result limit, the third doesn't.
+        var body = new string('x', 5 * 1024 * 1024 + 512 * 1024);
+        JsonObject? result = null;
+        string[] left = [];
+        string? next = null;
+        await f.RunAsync(
+            "input",
+            async peer =>
+            {
+                var id = ContextName(peer);
+                var (_, mcp) = await peer.OpenAsync(id, "0.115.1");
+                var prompt = await peer.NextAsync("session/prompt");
+                await peer.ClaudeInitAsync(id);
+                foreach (var marker in new[] { "A", "B", "C" })
+                    await f.Owner.Registry.Ingress.EnqueueAsync(
+                        f.Owner.Id,
+                        QueueItem.UserText(marker + body)
+                    );
+                result = await InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(path, "yes"));
+                left =
+                [
+                    .. f
+                        .Owner.Entry.Snapshot()
+                        .Queue.Select(item =>
+                            SessionWait.Text(item.Parts?[0]?["text"])?[..1] ?? ""
+                        ),
+                ];
+                // The queued rest opens the next turn, which resumes this context.
+                var transcript = ClaudeProfile.TranscriptPath(
+                    f.Checkpoint["cwd"]!.GetValue<string>(),
+                    id
+                );
+                Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
+                await File.WriteAllTextAsync(transcript, "{}\n");
+                await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
+            },
+            async peer =>
+            {
+                var id = ContextName(peer);
+                await peer.OpenAsync(id, "0.115.1");
+                var prompt = await peer.NextAsync("session/prompt");
+                await peer.ClaudeInitAsync(id);
+                next = prompt["params"]!["prompt"]!.ToJsonString();
+                await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
+            }
+        );
+        Assert.Null(f.Failure);
+        Assert.NotEqual(true, result!["isError"]?.GetValue<bool>());
+        Assert.Equal(
+            ["A", "B"],
+            result["content"]!
+                .AsArray()
+                .Skip(1)
+                .Select(block => block!["text"]!.GetValue<string>()[..1])
+        );
+        Assert.Equal(["C"], left);
+        Assert.Contains("\"C" + body[..16], next);
+    }
+
+    [Fact]
     public void Text_only_results_keep_a_structured_value_their_blocks_do_not_carry()
     {
         static JsonObject Row(JsonNode response) =>

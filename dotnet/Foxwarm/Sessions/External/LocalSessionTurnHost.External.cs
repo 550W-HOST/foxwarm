@@ -86,79 +86,112 @@ public sealed partial class LocalSessionTurnHost
                 or QueueItemType.Channel
             );
 
-    // Commits the input queued while an external turn runs, right after the tool exchange whose
-    // result carries it to the agent, and advances the input frontier of `checkpoint` over it in
-    // the same save: from here the input counts as submitted, so it is never sent again, even
-    // after a crash. Returns the committed rows, which carry the queued-input hint of a native
-    // tool-continuation safe point. With `textBudget`, only the leading input whose text blocks
-    // fit it is taken; the rest stays queued in order.
+    // One queued input a running external turn could read now, with the rows it would commit:
+    // rendered as now, sequence numbers predicted from the current history.
+    internal sealed record MidTurnCandidate(QueueItem Item, IReadOnlyList<JsonObject> Rows);
+
+    // The input a running external turn would read at this tool boundary, in queue order. The
+    // caller prepares each candidate as the agent would receive it and commits a leading prefix.
+    internal IReadOnlyList<MidTurnCandidate> MidTurnCandidates()
+    {
+        if (Closing)
+            return [];
+        return entry.WithState(state =>
+        {
+            if (state.Stopping)
+                return (IReadOnlyList<MidTurnCandidate>)[];
+            var seq = state.NextMessageSeq;
+            var candidates = new List<MidTurnCandidate>();
+            foreach (var item in state.Queue.Where(MidTurnInput))
+            {
+                var rows = QueuedMessages(state, [Marked(item)], out _);
+                foreach (var row in rows)
+                {
+                    var meta = row["__meta"] as JsonObject ?? new JsonObject();
+                    row["__meta"] = meta;
+                    meta["seq"] = seq++;
+                    InputWrapperMetadata.StampSequence(row);
+                }
+                candidates.Add(new(item, rows));
+            }
+            return candidates;
+        });
+    }
+
+    // Commits `selected`, the leading candidates the agent will receive with a tool result, right
+    // after that tool exchange, and advances the input frontier of `checkpoint` over them in the
+    // same save: from here the input counts as submitted, so it is never sent again, even after a
+    // crash. A cancelled call, Stop, Run queued or shutdown at any point before the commit takes
+    // nothing: the check is repeated inside the save lane and the token reaches the commit point.
+    // Items that left the queue or were replaced end the prefix. Returns the committed rows, with
+    // the queued-input hint of a native tool-continuation safe point, or none.
     internal async Task<IReadOnlyList<JsonObject>> AppendMidTurnInputAsync(
         JsonObject checkpoint,
-        int? textBudget = null
+        IReadOnlyList<QueueItem> selected,
+        CancellationToken token
     )
     {
-        if (
-            Closing
-            || entry.WithState(state =>
-                state.Meta.ContainsKey("runQueuedAfterStop")
-                || MidTurnSelection(state, textBudget).Count == 0
-            )
-        )
+        if (selected.Count == 0)
             return [];
-        var appended = await entry
-            .SaveLane.CommitCanonicalAppendWithResultAsync(
-                state =>
-                {
-                    var items = MidTurnSelection(state, textBudget);
-                    // The rendered copies carry the mark; the originals leave the queue.
-                    var messages = QueuedMessages(
-                        state,
-                        [.. items.Select(Marked)],
-                        out var updateLastMessageTime
-                    );
-                    JsonObject? frontier = null;
-                    if (messages.Count > 0)
+        IReadOnlyList<JsonObject> staged = [];
+        IReadOnlyList<JsonObject> appended;
+        try
+        {
+            appended = await entry
+                .SaveLane.CommitCanonicalAppendWithResultAsync(
+                    state =>
                     {
-                        frontier = (JsonObject)checkpoint.DeepClone();
+                        if (token.IsCancellationRequested || state.Stopping || Closing)
+                            throw new OperationCanceledException(token);
+                        var items = state
+                            .Queue.Where(MidTurnInput)
+                            .Zip(selected)
+                            .TakeWhile(pair => ReferenceEquals(pair.First, pair.Second))
+                            .Select(pair => pair.First)
+                            .ToList();
+                        // The rendered copies carry the mark; the originals leave the queue.
+                        var messages = QueuedMessages(
+                            state,
+                            [.. items.Select(Marked)],
+                            out var updateLastMessageTime
+                        );
+                        if (messages.Count == 0)
+                            throw new OperationCanceledException(token);
+                        var frontier = (JsonObject)checkpoint.DeepClone();
                         frontier["submittedThroughSeq"] = state.NextMessageSeq + messages.Count - 1;
-                    }
-                    return PrepareCanonicalAppend(
-                        state,
-                        messages,
-                        items,
-                        updateLastMessageTime,
-                        finalizing: false,
-                        clock,
-                        externalRuntime: frontier
-                    );
-                },
-                notifyMessages: false
-            )
-            .ConfigureAwait(false);
+                        var operation = PrepareCanonicalAppend(
+                            state,
+                            messages,
+                            items,
+                            updateLastMessageTime,
+                            finalizing: false,
+                            clock,
+                            externalRuntime: frontier
+                        );
+                        staged = operation.AppendedMessages;
+                        return operation;
+                    },
+                    notifyMessages: false,
+                    cancellationToken: token
+                )
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return [];
+        }
+        catch (AuthorityCommittedException)
+        {
+            // Committed and published, though its projection failed: the queue changed.
+            entry.InvokeQueuedCommitted(
+                entry.Snapshot(),
+                [.. staged.Select(row => (JsonObject)row.DeepClone())]
+            );
+            throw;
+        }
         NoteInitiator(appended);
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
         return appended;
-    }
-
-    private static List<QueueItem> MidTurnSelection(SessionState state, int? textBudget)
-    {
-        var items = new List<QueueItem>();
-        if (state.Stopping)
-            return items;
-        var used = 0;
-        foreach (var item in state.Queue.Where(MidTurnInput))
-        {
-            if (textBudget is int budget)
-            {
-                used += RuntimeMcpService.TextBytes(
-                    RuntimeMcpService.InputContent(QueuedMessages(state, [Marked(item)], out _))
-                );
-                if (used > budget)
-                    break;
-            }
-            items.Add(item);
-        }
-        return items;
     }
 
     private static QueueItem Marked(QueueItem item) => item with { QueuedInput = true };
