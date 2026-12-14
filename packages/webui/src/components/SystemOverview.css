@@ -40,7 +40,8 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-agent > header button { font-weight: 600; color: var(--foxwarm-color-text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ov-agent > header .ov-counts { margin-left: auto; font-size: 11px; color: var(--foxwarm-color-text-muted); white-space: nowrap; }
 .ov-agent[data-folded="true"] > header { border-bottom: 0; }
-.ov-srow { display: grid; grid-template-columns: 8px minmax(0, 96px) minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; height: 29px; padding: 0 10px 0 8px; border-top: 1px solid var(--foxwarm-color-border-muted); border-left: 2px solid transparent; text-align: left; transition: background-color .2s; }
+/* The name takes the free width; the activity keeps its own width and truncates only once the name is down to a few characters. */
+.ov-srow { display: grid; grid-template-columns: 8px minmax(4.5em, 1fr) minmax(0, max-content) auto; align-items: center; gap: 8px; width: 100%; height: 29px; padding: 0 10px 0 8px; border-top: 1px solid var(--foxwarm-color-border-muted); border-left: 2px solid transparent; text-align: left; transition: background-color .2s; }
 .ov-agent > header + .ov-srow { border-top: 0; }
 .ov-srow:hover { background: var(--foxwarm-color-hover); }
 .ov-srow[aria-pressed="true"] { background: var(--foxwarm-color-selected); }
@@ -115,7 +116,8 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-trow[data-online="false"] .ov-dot { background: transparent; border: 1.5px solid var(--foxwarm-color-text-subtle); }
 .ov-trow[data-online="true"] .ov-dot, .ov-dot[data-status="ok"] { background: var(--ov-ok); }
 .ov-dot[data-status="error"] { background: var(--ov-err); }
-.ov-trow-more { padding: 2px 10px; color: var(--foxwarm-color-text-muted); }
+.ov-idle { padding: 2px 10px; color: var(--foxwarm-color-text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+button.ov-idle:hover { color: var(--foxwarm-color-accent); }
 .ov-card[data-lit="model"], .ov-card[data-lit="tool"], .ov-card[data-lit="input"] { border-color: var(--ov-tone); box-shadow: 0 0 0 1px var(--ov-tone); }
 .ov-card[data-lit="model"] { --ov-tone: var(--ov-model); } .ov-card[data-lit="tool"] { --ov-tone: var(--ov-tool); } .ov-card[data-lit="input"] { --ov-tone: var(--ov-input); }
 
@@ -137,7 +139,6 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 
 /* Wires, packets and marks. A dashed flow moves through one variable set by a timer. */
 .ov-wire { fill: none; stroke: var(--foxwarm-color-border); stroke-width: 1.25; }
-.ov-wire[data-state="static"] { stroke: var(--foxwarm-color-border-strong); stroke-dasharray: 2 4; opacity: .85; }
 .ov-wire[data-state="lit"], .ov-wire[data-state="flow"], .ov-wire[data-state="linger"] { stroke: var(--ov-tone); stroke-width: 1.6; opacity: .85; }
 .ov-wire[data-state="flow"] { stroke-dasharray: 3 5; stroke-dashoffset: var(--ov-dash, 0); }
 .ov-wire[data-state="linger"] { opacity: .35; }

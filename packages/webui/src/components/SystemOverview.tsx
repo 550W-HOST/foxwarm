@@ -7,7 +7,7 @@ import type { ActivityFilters } from '../activity'
 import {
   OverviewStore, inputViews, mcpViews, nodeViews, overviewChoreography, overviewHalos, overviewStandingMarks, overviewWires,
   providerViews, recentAt, routeViews, rowActivity, sessionGroups, shortSessionId, toolTargetName,
-  type NodeKind, type OverviewEvent, type OverviewRecent, type RowActivity, type RowView,
+  type IdleLine, type NodeKind, type OverviewEvent, type OverviewRecent, type RowActivity, type RowView,
 } from '../overview'
 import { OverviewFlowEngine, layoutWires, measureAnchors, resolveAnchor, type AnchorBox, type OverviewGeometry } from '../overviewFlow'
 
@@ -220,10 +220,10 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     const groups = sessionGroups(store, now, expanded)
     const routes = routeViews(store, now)
     const providers = providerViews(store, now)
-    const nodes = nodeViews(store)
-    const mcp = mcpViews(store)
+    const nodes = nodeViews(store, now)
+    const mcp = mcpViews(store, now)
     const inputs = inputViews(store)
-    const wires = overviewWires(store, now, { routes: routes.routes, nodes: nodes.nodes, servers: mcp.servers })
+    const wires = overviewWires(store, now)
     return { groups, routes, providers, nodes, mcp, inputs, wires, halos: overviewHalos(store), standing: overviewStandingMarks(store) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, version, now, expanded])
@@ -235,9 +235,8 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     view.groups.agents.map(group => [group.agent, group.more, group.expanded, ...group.rows.map(item => item.row.id)].join(',')).join(';'),
     view.groups.quiet.length,
     view.routes.routes.map(route => route.route.key + ':' + route.cooling.length).join(','), view.routes.more,
-    view.providers.providers.map(provider => provider.key).join(','), view.providers.more,
-    view.nodes.nodes.map(node => node.id).join(','), view.nodes.more, view.nodes.offline,
-    view.mcp.servers.map(server => server.name).join(','), view.mcp.more,
+    ...[view.providers.providers, view.nodes.nodes, view.mcp.servers].map(cards => cards.map(card => card.key).join(',')),
+    ...[view.providers.idle, view.nodes.idle, view.mcp.idle].map(idle => idle.names.length + ':' + idle.more + ':' + idle.busy), view.nodes.offline,
     view.inputs.map(input => input.key).join(','),
   ].join('|'), [mode, size, store, view, selected])
 
@@ -270,7 +269,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const counters = store.counters
   const windowMinutes = counters.windowMinutes || 15
   const topology = store.topology
-  const litInputs = new Set(view.wires.filter(wire => wire.tone === 'input' && wire.state !== 'static').map(wire => wire.from.keys[0]))
+  const litInputs = new Set(view.wires.filter(wire => wire.tone === 'input').map(wire => wire.from.keys[0]))
   const builtinRunning = [...store.tools.values()].some(flight => flight.tool.source === 'builtin')
   const providerCount = topology.models?.providers?.length || 0
   const routeCount = topology.models?.routes?.length || 0
@@ -402,34 +401,33 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
           <div className="ov-kicker" data-ov-anchor="apis">{t('systemOverview.apis')}</div>
           {view.providers.providers.map(provider => {
             const error = provider.error
-            return <div key={provider.key} className="ov-card ov-api" data-ov-anchor={'api:' + provider.key} data-lit={provider.inFlight ? 'model' : undefined} data-overview-provider={provider.key}>
-              <b className="ov-strong truncate">{provider.key}</b>
+            return <div key={provider.key} className="ov-card ov-api" data-ov-anchor={provider.key} data-lit={provider.inFlight ? 'model' : undefined} data-overview-provider={provider.name}>
+              <b className="ov-strong truncate">{provider.name}</b>
               {error ? <span className={`ov-pill ${error.status === '429' ? 'ov-tone-ask' : 'ov-tone-err'}`} data-overview-provider-error>{error.status ? t('systemOverview.api.error', { status: error.status, age: formatAge(error.at, now) }) : t('systemOverview.api.errorNoStatus', { age: formatAge(error.at, now) })}</span>
-                : <span className={`ov-pill${provider.inFlight ? ' ov-tone-model' : ''}`}>{t('systemOverview.inFlight', { count: provider.inFlight })}</span>}
+                : provider.inFlight ? <span className="ov-pill ov-tone-model">{t('systemOverview.inFlight', { count: provider.inFlight })}</span> : null}
               {provider.type ? <span className="ov-host">{provider.type}</span> : null}
             </div>
           })}
-          {view.providers.more ? <div className="ov-trow-more" data-ov-anchor="api:more">{t('systemOverview.more', { count: view.providers.more })}</div> : null}
+          <IdleTargets t={t} anchor="api:more" idle={view.providers.idle} />
         </div>
         <div className="ov-outside-group">
           <div className="ov-kicker" data-ov-anchor="nodes">{t('systemOverview.nodes')}</div>
-          {view.nodes.nodes.map(node => <button key={node.id} type="button" className="ov-card ov-trow" data-ov-anchor={'node:' + node.id} data-online={node.online} data-lit={node.running ? 'tool' : undefined} title={t('systemOverview.node.open')} onClick={onShowNodes}>
+          {view.nodes.nodes.map(node => <button key={node.key} type="button" className="ov-card ov-trow" data-ov-anchor={node.key} data-online={node.online} data-lit={node.running ? 'tool' : undefined} title={t('systemOverview.node.open')} onClick={onShowNodes}>
             <span className="ov-dot" />
             <span className="truncate"><b className="ov-strong">{node.name}</b>{node.kind ? <span className="ov-type">{t(NODE_KINDS[node.kind])}</span> : null}</span>
-            <span className="ov-right">{node.running ? <span>{t('systemOverview.node.running', { count: node.running })}</span> : null}<span>{formatCount(node.sessions)}</span></span>
+            <span className="ov-right">{[node.running ? t('systemOverview.target.running', { count: node.running }) : null, node.active ? t('systemOverview.node.active', { count: node.active }) : null].filter(Boolean).join(' · ')}</span>
           </button>)}
-          {view.nodes.more ? <div className="ov-trow-more" data-ov-anchor="node:more">{t('systemOverview.more', { count: view.nodes.more })}</div> : null}
-          {view.nodes.offline ? <button type="button" className="ov-trow-more text-left" data-ov-anchor="node:offline" onClick={onShowNodes}>{t('systemOverview.node.offline', { count: view.nodes.offline })}</button> : null}
+          <IdleTargets t={t} anchor="node:more" idle={view.nodes.idle} offline={view.nodes.offline} onClick={onShowNodes} title={t('systemOverview.node.open')} />
         </div>
-        {view.mcp.servers.length ? <div className="ov-outside-group">
+        {view.mcp.idle.total ? <div className="ov-outside-group">
           <div className="ov-kicker" data-ov-anchor="mcps">{t('systemOverview.mcpServers')}</div>
-          {view.mcp.servers.map(server => <div key={server.name} className="ov-card ov-trow" data-ov-anchor={'mcp:' + server.name} data-lit={server.running ? 'tool' : undefined}>
-            <span className="ov-dot" data-status={!server.enabled ? undefined : server.status} />
+          {view.mcp.servers.map(server => <div key={server.key} className="ov-card ov-trow" data-ov-anchor={server.key} data-lit={server.running ? 'tool' : undefined}>
+            <span className="ov-dot" data-status="ok" />
             <span className="truncate"><b className="ov-strong">{server.name}</b>{server.transport ? <span className="ov-type">{server.transport}</span> : null}</span>
-            <span className="ov-right">{!server.enabled ? t('systemOverview.mcp.off') : server.status === 'error' ? <span className="ov-pill ov-tone-err">{t('systemOverview.mcp.error')}</span>
-              : server.toolCount !== undefined ? t('systemOverview.mcp.tools', { count: server.toolCount }) : t('systemOverview.mcp.unchecked')}</span>
+            <span className="ov-right">{server.running ? t('systemOverview.target.running', { count: server.running }) : ''}</span>
           </div>)}
-          {view.mcp.more ? <div className="ov-trow-more" data-ov-anchor="mcp:more">{t('systemOverview.more', { count: view.mcp.more })}</div> : null}
+          {view.mcp.servers.length ? <IdleTargets t={t} anchor="mcp:more" idle={view.mcp.idle} />
+            : <div className="ov-idle" data-ov-anchor="mcp:more">{t('systemOverview.mcp.noneInUse', { count: view.mcp.idle.total })}</div>}
         </div> : null}
       </section>
 
@@ -479,6 +477,18 @@ const OVERLAY_STATES = {
   compacting: { tone: 'model', label: 'systemOverview.state.running' },
   execs: { tone: 'tool', label: 'systemOverview.state.running' },
 } as const
+
+/** A target group's idle line: the first idle targets by name, then counts. */
+function IdleTargets({ t, anchor, idle, offline = 0, onClick, title }: { t: Translate; anchor: string; idle: IdleLine; offline?: number; onClick?: () => void; title?: string }) {
+  const parts = [
+    idle.busy ? t('systemOverview.idle.busy', { count: idle.busy }) : null,
+    idle.names.length ? t('systemOverview.idle.names', { names: [...idle.names, ...(idle.more ? [t('systemOverview.idle.more', { count: idle.more })] : [])].join(' · ') }) : null,
+    offline ? t('systemOverview.node.offline', { count: offline }) : null,
+  ].filter(Boolean).join(' · ')
+  if (!parts) return null
+  return onClick ? <button type="button" className="ov-idle text-left" data-ov-anchor={anchor} title={title} onClick={onClick}>{parts}</button>
+    : <div className="ov-idle" data-ov-anchor={anchor}>{parts}</div>
+}
 
 function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }: { t: Translate; store: OverviewStore; sessionId: string | null; now: number; onOpen: (id: string) => void; onInspect: (id: string) => void; onClose: () => void }) {
   if (!sessionId) return <div className="ov-card ov-hint">{t('systemOverview.trace.hint')}</div>

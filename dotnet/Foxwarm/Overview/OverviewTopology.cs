@@ -102,16 +102,10 @@ internal static class OverviewTopology
         return rules;
     }
 
+    // Overview counts the Sessions active on a Node from its rows; the catalog's placement
+    // totals say nothing about now.
     private static JsonArray Nodes(SessionManager manager)
     {
-        var sessions = manager
-            .Catalog.NodeCounts()
-            .OfType<JsonObject>()
-            .ToDictionary(
-                row => SessionWait.Text(row["node"]) ?? "",
-                row => SessionWait.Number(row["count"]) ?? 0,
-                StringComparer.Ordinal
-            );
         var nodes = new JsonArray();
         foreach (var node in manager.NodeSummaries().OfType<JsonObject>())
         {
@@ -126,7 +120,6 @@ internal static class OverviewTopology
                     ["online"] =
                         SessionCatalog.Flag(node["online"])
                         || SessionWait.Text(node["availability"]) == "ready",
-                    ["sessions"] = sessions.GetValueOrDefault(id),
                 }
             );
         }

@@ -118,7 +118,10 @@ try {
   assert.deepEqual(agents, [], 'idle Agents share the quiet line')
   assert.match(await page.$eval('.ov-quiet', node => node.textContent), /main.*ops/)
   assert.equal(await page.$eval('[data-overview-policy]', node => node.textContent), 'Installation rules2 rules · else allow')
-  assert.equal(await page.$eval('[data-ov-anchor="node:master"] .ov-type', node => node.textContent), 'Main server')
+  // Idle targets share their group's line and have no wires, standby or otherwise.
+  assert.equal(await page.$eval('[data-ov-anchor="node:more"]', node => node.textContent), 'Idle: master')
+  assert.match(await page.$eval('[data-ov-anchor="api:more"]', node => node.textContent), /^Idle: (local · backup|backup · local)$/)
+  assert.equal(await page.$$eval('[data-wire]', nodes => nodes.length), 0)
 
   // One turn: input, a 503 and its retry, a streamed answer, an asked write, a denied edit.
   const frames = []
@@ -165,6 +168,10 @@ try {
   await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
   await page.waitForSelector(`[data-overview-session="${watch}"][data-overview-activity="model"]`, { timeout: 10000 })
   await page.waitForSelector(`[data-overview-session="${helper}"][data-overview-activity="tool"]`, { timeout: 10000 })
+  // The exec gives master a card with its kind and what runs there.
+  await page.waitForSelector('[data-ov-anchor="node:master"]')
+  assert.equal(await page.$eval('[data-ov-anchor="node:master"] .ov-type', node => node.textContent), 'Main server')
+  assert.match(await page.$eval('[data-ov-anchor="node:master"] .ov-right', node => node.textContent), /^1 running · \d active$/)
   await page.waitForSelector('[data-overview-provider="backup"] .ov-pill.ov-tone-model')
   await page.click(row)
   await page.waitForSelector(`[data-overview-trace="${main}"]`)
@@ -233,7 +240,7 @@ try {
   await page.click(row)
   await page.waitForSelector(`[data-overview-trace="${main}"]`)
   assert.match(await page.$eval('.ov-rules header', node => node.textContent), /1 个等待审批|等待审批/)
-  assert.equal(await page.$eval('[data-ov-anchor="node:master"] .ov-type', node => node.textContent), '主服务器')
+  assert.equal(await page.$eval('[data-ov-anchor="node:more"]', node => node.textContent), '空闲：master')
   if (shots) {
     await page.setViewport({ width: 1440, height: 940, deviceScaleFactor: 2 })
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }])
