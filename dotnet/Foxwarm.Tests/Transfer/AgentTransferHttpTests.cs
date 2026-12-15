@@ -300,6 +300,43 @@ public sealed class AgentTransferHttpTests
     }
 
     [Fact]
+    public async Task Four_parallel_ranges_share_the_download_and_a_fifth_replaces_only_the_oldest()
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        const int size = 8 << 20;
+        File.WriteAllBytes(Path.Combine(root, "agents", "previous", "large"), new byte[4 * size]);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        var job = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request()))
+        );
+        var url = Endpoint + "/" + job["id"] + "/content";
+        async Task<HttpResponseMessage> Range(int start, int length)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Range = new(start, start + length - 1);
+            var response = await client.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead
+            );
+            Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+            return response;
+        }
+        using var first = await Range(0, size);
+        using var second = await Range(size, size);
+        using var third = await Range(2 * size, size);
+        using var fourth = await Range(3 * size, size);
+        using var fifth = await Range(4 * size, 4);
+        Assert.Equal(4, (await fifth.Content.ReadAsByteArrayAsync()).Length);
+        using var stalled = await first.Content.ReadAsStreamAsync();
+        await Assert.ThrowsAnyAsync<IOException>(() => stalled.CopyToAsync(Stream.Null));
+        foreach (var reader in new[] { second, third, fourth })
+            Assert.Equal(size, (await reader.Content.ReadAsByteArrayAsync()).Length);
+    }
+
+    [Fact]
     public async Task A_resumed_download_replaces_a_stalled_reader_and_refusals_have_no_attachment()
     {
         using var temp = new TempDirectory();

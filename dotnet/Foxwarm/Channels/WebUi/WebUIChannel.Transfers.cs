@@ -279,7 +279,9 @@ internal sealed partial class WebUIChannel
             partial = true;
         }
         CancellationToken token = default;
-        using var slot = head ? null : service.Open(job, ctx.RequestAborted, out token);
+        using var slot = head
+            ? null
+            : service.Open(job, partial ? start : null, ctx.RequestAborted, out token);
         headers.ETag = etag;
         headers.AcceptRanges = "bytes";
         headers.XContentTypeOptions = "nosniff";

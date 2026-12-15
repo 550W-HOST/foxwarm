@@ -14,7 +14,7 @@ internal sealed partial class TransferService : IAsyncDisposable
     private readonly TimeSpan settle;
     private readonly Task housekeeper;
     private CancellationTokenSource? stop;
-    private CancellationTokenSource? serving;
+    private readonly List<Reader> serving = [];
     private Task worker = Task.CompletedTask;
     private bool disposed;
     private Guid? current;
@@ -84,7 +84,7 @@ internal sealed partial class TransferService : IAsyncDisposable
             && occupied.ExpiresAt <= TransferJob.Now
         )
         {
-            serving?.Cancel();
+            CancelReaders();
             store.Save(occupied.End("expired"));
             occupied = store.Occupied();
         }
@@ -434,15 +434,22 @@ internal sealed partial class TransferService : IAsyncDisposable
             }
             if (!job.Occupied)
                 return job;
-            serving?.Cancel();
+            CancelReaders();
             var retired = job.End("cancelled");
             store.Save(retired);
             return retired;
         }
     }
 
+    private void CancelReaders()
+    {
+        foreach (var reader in serving.ToArray())
+            reader.Cancel();
+    }
+
     internal IDisposable Open(
         TransferJob job,
+        long? rangeStart,
         CancellationToken request,
         out CancellationToken token
     )
@@ -453,24 +460,38 @@ internal sealed partial class TransferService : IAsyncDisposable
             currentJob.RequireReady();
             if (currentJob.Attempt != job.Attempt)
                 throw TransferError.State();
-            serving?.Cancel();
-            serving = CancellationTokenSource.CreateLinkedTokenSource(request, shutdown.Token);
-            serving.CancelAfter(
+            // A resume supersedes a stalled full transfer or a retry of the same
+            // range. Other offsets may be in flight on a parallel download client.
+            serving.FirstOrDefault(r => r.Start == null || r.Start == rangeStart)?.Cancel();
+            if (serving.Count == 4)
+                serving[0].Cancel();
+            var lease = CancellationTokenSource.CreateLinkedTokenSource(request, shutdown.Token);
+            lease.CancelAfter(
                 TimeSpan.FromMilliseconds(Math.Max(1, job.ExpiresAt!.Value - TransferJob.Now))
             );
-            token = serving.Token;
-            return new Reader(this, serving);
+            token = lease.Token;
+            var reader = new Reader(this, rangeStart, lease);
+            serving.Add(reader);
+            return reader;
         }
     }
 
-    private sealed class Reader(TransferService owner, CancellationTokenSource lease) : IDisposable
+    private sealed class Reader(TransferService owner, long? start, CancellationTokenSource lease)
+        : IDisposable
     {
+        internal long? Start => start;
+
+        internal void Cancel()
+        {
+            owner.serving.Remove(this);
+            lease.Cancel();
+        }
+
         public void Dispose()
         {
             lock (owner.gate)
             {
-                if (ReferenceEquals(owner.serving, lease))
-                    owner.serving = null;
+                owner.serving.Remove(this);
                 lease.Dispose();
             }
         }
