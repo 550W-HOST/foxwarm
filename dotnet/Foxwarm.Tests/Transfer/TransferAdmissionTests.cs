@@ -112,7 +112,8 @@ public sealed class TransferAdmissionTests
             TransferSelection.ReadAuthorityAsync(
                 new MemoryStream(Encoding.UTF8.GetBytes(raw.ToJsonText())),
                 "writer/main",
-                "writer"
+                "writer",
+                new TransferReport()
             );
         var good = JsonNode
             .Parse(
@@ -175,10 +176,19 @@ public sealed class TransferAdmissionTests
     [Fact]
     public void Alias_selection_is_closed_and_repeated_targets_are_resolved_once()
     {
-        Assert.Null(TransferSelection.Reservation("writer", "other/old", "other/new"));
-        Assert.Throws<InvalidDataException>(() =>
-            TransferSelection.Reservation("writer", "old", "writer/new")
+        var report = new TransferReport();
+        Assert.Empty(
+            TransferSelection.Reservations(
+                "writer",
+                new Dictionary<string, string>
+                {
+                    ["other/old"] = "other/new",
+                    ["writer/live"] = "writer/live",
+                },
+                report
+            )
         );
+        Assert.Empty(report.DroppedIdentities);
         var identity = new TransferIdentity("writer", Target, new());
         identity.Add(
             new PortableMember(
@@ -192,17 +202,14 @@ public sealed class TransferAdmissionTests
                 null
             )
         );
-        foreach (
-            var (id, next) in new[]
-            {
-                ("first", "middle"),
-                ("middle", "live"),
-                ("second", "middle"),
-            }
-        )
-            identity.Add(
-                TransferSelection.Reservation("writer", "writer/" + id, "writer/" + next)!
-            );
+        var ledger = new Dictionary<string, string>
+        {
+            ["writer/first"] = "writer/middle",
+            ["writer/middle"] = "writer/live",
+            ["writer/second"] = "writer/middle",
+        };
+        foreach (var row in TransferSelection.Reservations("writer", ledger, report))
+            identity.Add(row);
         identity.Seal();
         Assert.Equal("previous/live", identity.Local("writer/first"));
         Assert.Equal("previous/live", identity.Local("writer/second"));

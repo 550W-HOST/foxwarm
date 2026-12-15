@@ -21,8 +21,25 @@ internal sealed class TransferHistory(TransferReport report)
     {
         SessionAuthorityDocument.ValidateMessage(message, null, "portable history");
         ArchiveMessageRecord.ValidateArchiveShape(message, 0);
+        ProjectMessage(message);
+        Visit(message);
+        _ = ImageTransport.Project(message);
+        return message;
+    }
+
+    // Planner debug history contains real provider messages too. Restrict the walk to
+    // this typed message path; user arguments and arbitrary tool results stay literal.
+    private void ProjectMessage(JsonObject message)
+    {
         ProjectProvider(message);
-        foreach (var part in message["parts"]!.AsArray().OfType<JsonObject>())
+        if (
+            message["compaction"] is JsonObject compaction
+            && compaction["planner"] is JsonObject planner
+            && planner["messages"] is JsonArray messages
+        )
+            foreach (var nested in messages.OfType<JsonObject>())
+                ProjectMessage(nested);
+        foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
         {
             ProjectProvider(part);
             if (part["functionResponse"] is JsonObject response)
@@ -33,9 +50,6 @@ internal sealed class TransferHistory(TransferReport report)
             )
                 report.Add("artifact", "inline");
         }
-        Visit(message);
-        _ = ImageTransport.Project(message);
-        return message;
     }
 
     private static void ProjectProvider(JsonObject row)
@@ -228,11 +242,12 @@ internal sealed class TransferHistory(TransferReport report)
         {
             var dimensions = TiffMetadata.Inspect(bytes);
             (width, height) = (dimensions.Width, dimensions.Height);
-            RasterCodec.ValidatePixels(width, height);
         }
         else
         {
-            var probe = await decoder.InspectAsync(bytes, media.MimeType, limit: true, token);
+            // Match ImageBlobStore.PutAsync: the provider's pixel budget limits model
+            // input, while the store can retain larger originals for file access.
+            var probe = await decoder.InspectAsync(bytes, media.MimeType, limit: false, token);
             (width, height) = (probe.Width, probe.Height);
         }
         if (

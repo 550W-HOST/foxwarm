@@ -143,7 +143,10 @@ internal sealed class TransferInspection(TransferTarget? target)
                 // Refuse a duplicate or alien declaration before reading the binary body.
                 History.RequireOriginal(media);
                 break;
-            case PortableNotice notice:
+            case PortableNotice { Kind: "droppedIdentity", TargetSessionId: { } targetId } notice:
+                report.DropIdentity(notice.Name, targetId);
+                break;
+            case PortableNotice { TargetSessionId: null } notice:
                 if (
                     notice.Kind
                     is not (

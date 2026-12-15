@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
@@ -165,7 +166,12 @@ internal sealed record PortableFile(string Path, int Length) : IPortableRecord;
 
 internal sealed record PortableMedia(string BlobId, string MimeType, int Length) : IPortableRecord;
 
-internal sealed record PortableNotice(string Kind, string Name) : IPortableRecord;
+internal sealed record PortableNotice(
+    string Kind,
+    string Name,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? TargetSessionId = null
+) : IPortableRecord;
 
 internal sealed record PortableCount(PortableTag Tag, int Count, long JsonBytes, long PayloadBytes);
 
@@ -258,14 +264,34 @@ internal sealed class TransferReport
     private const int PreviewLimit = 100;
     private readonly List<PortableNotice> preview = [];
     private readonly Dictionary<string, int> totals = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> dropped = new(StringComparer.Ordinal);
 
     internal IReadOnlyList<PortableNotice> Preview => preview;
     internal IReadOnlyDictionary<string, int> Totals => totals;
+    internal IReadOnlyDictionary<string, string> DroppedIdentities => dropped;
+
+    // The catalog, committed ledger and authority can all name the same old identity.
+    // Keep a single full mapping for paged details, independently of the preview bound.
+    internal void DropIdentity(string name, string target)
+    {
+        if (!SessionIdentity.IsValid(name) || !SessionIdentity.IsValid(target))
+            throw new InvalidDataException("Invalid omitted Session identity.");
+        if (!dropped.TryAdd(name, target))
+            return;
+        if (dropped.Count > PortableBounds.Records)
+            throw new InvalidDataException("Too many omitted Session identities.");
+        const string kind = "droppedIdentity";
+        totals[kind] = dropped.Count;
+        if (preview.Count < PreviewLimit)
+            preview.Add(new(kind, PreviewName(name), PreviewName(target)));
+    }
 
     internal void Add(string kind, string name)
     {
         totals[kind] = totals.GetValueOrDefault(kind) + 1;
         if (preview.Count < PreviewLimit)
-            preview.Add(new(kind, name.Length > 256 ? name[..256] : name));
+            preview.Add(new(kind, PreviewName(name)));
     }
+
+    private static string PreviewName(string name) => name.Length > 256 ? name[..256] : name;
 }

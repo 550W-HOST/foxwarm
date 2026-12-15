@@ -65,15 +65,39 @@ internal static class TransferSelection
         return metadata;
     }
 
-    internal static PortableMember? Member(string agent, JsonObject row)
+    internal static string[] LocalAliases(
+        string agent,
+        string id,
+        IEnumerable<string> aliases,
+        TransferReport report
+    )
+    {
+        var local = new List<string>();
+        foreach (var alias in aliases)
+        {
+            if (SessionIdentity.Agent(alias) != agent)
+                report.DropIdentity(alias, id);
+            else if (!report.DroppedIdentities.ContainsKey(alias))
+                local.Add(alias);
+        }
+        return local.ToArray();
+    }
+
+    internal static PortableMember? Member(string agent, JsonObject row, TransferReport report)
     {
         if ((string?)row["agent"] != agent)
             return null;
         var member = SessionCatalog.Project(row);
+        var id = (string)member["id"]!;
         return new(
-            (string)member["id"]!,
+            id,
             agent,
-            member["aliases"]!.AsArray().Select(node => (string)node!).ToArray(),
+            LocalAliases(
+                agent,
+                id,
+                member["aliases"]!.AsArray().Select(node => (string)node!),
+                report
+            ),
             (string?)member["parentSessionId"],
             (string?)member["displayName"],
             (bool?)member["archived"] ?? false,
@@ -82,12 +106,19 @@ internal static class TransferSelection
         );
     }
 
-    internal static PortableReservation? Reservation(string agent, string id, string successor)
+    internal static IReadOnlyList<PortableReservation> Reservations(
+        string agent,
+        IEnumerable<KeyValuePair<string, string>> ledger,
+        TransferReport report
+    )
     {
-        var own = SessionIdentity.Agent(id) == agent;
-        if (own != (SessionIdentity.Agent(successor) == agent))
-            throw new InvalidDataException("A Session reservation crosses Agent namespaces.");
-        return own ? new(id, successor) : null;
+        var selected = new TransferReservations(agent, report);
+        foreach (var (id, successor) in ledger)
+            if (id != successor)
+                selected.Add(id, successor);
+        var rows = new List<PortableReservation>();
+        selected.Select((id, successor) => rows.Add(new(id, successor)));
+        return rows;
     }
 
     internal static bool IncludeFile(
@@ -116,12 +147,45 @@ internal static class TransferSelection
         return false;
     }
 
+    // Both Archive stores move the physical Session key while retaining the historical
+    // agent column. Bind portable ownership to that key; leave message provenance alone.
+    internal static PortableMessage Message(ArchiveMessageRecord row, TransferHistory history) =>
+        new(
+            row.SessionId,
+            SessionIdentity.Agent(row.SessionId),
+            row.Seq,
+            row.Timestamp,
+            row.Role,
+            history.Project(row.Message)
+        );
+
+    internal static PortableBlock Block(ArchiveBlockRecord row) =>
+        new(
+            row.SessionId,
+            SessionIdentity.Agent(row.SessionId),
+            row.Id,
+            row.Level,
+            row.SourceKind,
+            row.SourceStart,
+            row.SourceEnd,
+            row.SourceBlockIds,
+            row.RawStartSeq,
+            row.RawEndSeq,
+            row.RawStartTimestamp,
+            row.RawEndTimestamp,
+            row.Summary,
+            row.MemoryFacts,
+            row.CreatedAt,
+            row.FrictionScore
+        );
+
     // A raw streaming source is required even for preflight. Avoid the installation reader's
     // unbounded read and DOM expansion before checking the per-Session byte and token limits.
     internal static async Task<JsonObject> ReadAuthorityAsync(
         Stream input,
         string id,
         string agent,
+        TransferReport report,
         CancellationToken token = default
     )
     {
@@ -160,9 +224,12 @@ internal static class TransferSelection
             throw new InvalidDataException($"Settle the Session before export: {id}.");
         var normalized = SessionAuthorityReader.Normalize(raw, id, agent);
         if (normalized["aliases"] is JsonArray aliases)
-            foreach (var alias in aliases)
-                if (SessionIdentity.Agent((string)alias!) != agent)
-                    throw new InvalidDataException("Foreign Session alias in source authority.");
+        {
+            var local = LocalAliases(agent, id, aliases.Select(node => (string)node!), report);
+            normalized["aliases"] = new JsonArray(
+                local.Select(alias => (JsonNode?)alias).ToArray()
+            );
+        }
         return normalized;
     }
 

@@ -8,7 +8,7 @@ using static Foxwarm.Tests.PortablePackageTests;
 
 namespace Foxwarm.Tests;
 
-public sealed class TransferInspectionTests
+public sealed partial class TransferInspectionTests
 {
     private static PortableMember Member(
         string id,
@@ -92,10 +92,10 @@ public sealed class TransferInspectionTests
              "displayName":"Research","lastReplyExcerpt":"Reply","parentSessionId":"other/root"}
             """
         );
-        var member = TransferSelection.Member("main", catalog)!;
+        var member = TransferSelection.Member("main", catalog, report)!;
         Assert.True(member.Archived && member.Pinned);
         Assert.Equal("Reply", member.LastReplyExcerpt);
-        Assert.Null(TransferSelection.Member("other", catalog));
+        Assert.Null(TransferSelection.Member("other", catalog, report));
         var raw = Parse(
             """
             {"sessionStateVersion":1,"agent":"main","id":"research","busy":false,"queue":[],
@@ -106,7 +106,12 @@ public sealed class TransferInspectionTests
              {"role":"model","parts":[{"text":"Reply"}],"__meta":{"seq":2,"timestamp":1000}}]}
             """
         );
-        var source = await TransferSelection.ReadAuthorityAsync(StreamOf(raw), "research", "main");
+        var source = await TransferSelection.ReadAuthorityAsync(
+            StreamOf(raw),
+            "research",
+            "main",
+            report
+        );
         var history = new TransferHistory(report);
         var authority = TransferSelection.Authority("research", source, history, report).ToArray();
         var preserved = new ArchiveBlockRecord(
@@ -217,9 +222,13 @@ public sealed class TransferInspectionTests
     [Fact]
     public async Task A_main_export_must_be_rebasable_before_it_can_be_offered_for_download()
     {
-        var bytes = await Encode(
-            [Agent, Member("x"), Member("main/x"), Authority("x"), Authority("main/x")]
-        );
+        var bytes = await Encode([
+            Agent,
+            Member("x"),
+            Member("main/x"),
+            Authority("x"),
+            Authority("main/x"),
+        ]);
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             PortablePackage.VerifyExportAsync(new MemoryStream(bytes), TenantImageDecoder.Local)
         );
@@ -300,8 +309,7 @@ public sealed class TransferInspectionTests
             [a, Member("main/a"), aa, Authority("main/a")],
             [a, Member("A"), aa, Authority("A")],
             [Member("a", null, "old"), aa],
-            [Member("a", null, "other/old"), aa],
-            [a, new PortableReservation("other/old", "a"), aa],
+            [a, new PortableReservation("a", "a"), aa],
             [a, new PortableReservation("x", "y"), new PortableReservation("y", "x"), aa],
             [a, new PortableReservation("x", "a"), new PortableReservation("x", "a"), aa],
             [Member("a", "b"), Member("b", "a"), aa, ab],

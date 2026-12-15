@@ -29,15 +29,61 @@ internal sealed record TransferPlan(
     TransferReport Report
 );
 
+// A rename followed by a move can leave several local predecessors of the outgoing
+// edge. Select the entire local chain or none of it, independent of ledger order.
+internal sealed class TransferReservations(string agent, TransferReport report)
+{
+    private readonly Dictionary<string, string> edges = new(StringComparer.Ordinal);
+
+    internal void Add(string id, string successor)
+    {
+        if (SessionIdentity.Agent(id) != agent)
+        {
+            if (SessionIdentity.Agent(successor) == agent)
+                report.DropIdentity(id, successor);
+            return;
+        }
+        if (
+            id == successor
+            || edges.Count >= PortableBounds.Records
+            || !edges.TryAdd(id, successor)
+        )
+            throw new InvalidDataException("Duplicate or conflicting Session reservation.");
+    }
+
+    internal IReadOnlyDictionary<string, string> Select(Action<string, string> keep)
+    {
+        var owners = new Dictionary<string, string>(edges, StringComparer.Ordinal);
+        TransferIdentity.ValidateParents(
+            owners.Keys,
+            id => owners.GetValueOrDefault(id),
+            (id, owner) => owners[id] = owner
+        );
+        foreach (var (id, successor) in edges)
+        {
+            var owner = owners[id];
+            if (SessionIdentity.Agent(owner) != agent)
+            {
+                report.DropIdentity(id, owner);
+                owners.Remove(id);
+            }
+            else
+                keep(id, successor);
+        }
+        edges.Clear();
+        return owners;
+    }
+}
+
 internal sealed class TransferIdentity
 {
     private sealed record Member(string? Parent, string[] Aliases);
 
     private readonly Dictionary<string, Member> catalog = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> reservations = new(StringComparer.Ordinal);
+    private readonly TransferReservations reservations;
     private readonly Dictionary<string, string> canonical = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> map = new(StringComparer.Ordinal);
-    private readonly HashSet<string> targets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> targets = new(StringComparer.OrdinalIgnoreCase);
     private readonly TransferTarget? target;
     private readonly TransferReport report;
     private int aliasCount;
@@ -52,6 +98,7 @@ internal sealed class TransferIdentity
     {
         this.target = target;
         this.report = report;
+        reservations = new(source, report);
         Source = source;
         Destination = target?.ImportAs ?? source;
         AgentCatalog.ValidateName(source);
@@ -104,8 +151,10 @@ internal sealed class TransferIdentity
         var mapped = Renamed ? SessionIdentity.Build(Destination, leaf) : id;
         // A source main always needs a rebase, even when verifying the sealed export
         // before a destination name exists. Both legacy spellings occupy the same leaf.
-        if (!targets.Add(leaf))
-            throw new InvalidDataException("Agent package identities collide after mapping.");
+        if (!targets.TryAdd(leaf, id))
+            throw new InvalidDataException(
+                $"Session IDs '{targets[leaf]}' and '{id}' collide on case-insensitive filesystems."
+            );
         RequireFree(TransferKey.Session, mapped);
         map.Add(id, mapped);
     }
@@ -123,18 +172,20 @@ internal sealed class TransferIdentity
         }
         if (parent is not null)
             PortableBounds.Component(parent[(parent.IndexOf('/') + 1)..]);
-        if (row.Agent != Source || !catalog.TryAdd(row.Id, new(parent, row.Aliases)))
+        if (
+            row.Aliases.Length > PortableBounds.Records - aliasCount
+            || row.Aliases.Any(alias => alias is null)
+        )
+            throw new InvalidDataException("Invalid or excessive catalog aliases.");
+        aliasCount += row.Aliases.Length;
+        var aliases = TransferSelection.LocalAliases(Source, row.Id, row.Aliases, report);
+        if (row.Agent != Source || !catalog.TryAdd(row.Id, new(parent, aliases)))
             throw new InvalidDataException("Foreign or duplicate catalog member.");
         Register(row.Id);
-        foreach (var alias in row.Aliases)
+        foreach (var alias in aliases)
         {
-            if (
-                alias is null
-                || ++aliasCount > PortableBounds.Records
-                || !canonical.TryAdd(alias, row.Id)
-            )
+            if (!canonical.TryAdd(alias, row.Id))
                 throw new InvalidDataException("Ambiguous or invalid catalog alias.");
-            Register(alias);
         }
         // Validate presentation independently; no need to retain titles or excerpts in the graph.
         _ = SessionCatalog.Project(
@@ -150,54 +201,46 @@ internal sealed class TransferIdentity
         );
     }
 
-    internal PortableReservation Add(PortableReservation row)
+    internal void Add(PortableReservation row)
     {
-        CommittedArchiveIdentity.ValidateIdentity(row.Id);
-        CommittedArchiveIdentity.ValidateIdentity(row.CanonicalSessionId);
-        Register(row.Id);
-        Register(row.CanonicalSessionId);
-        if (
-            row.Id == row.CanonicalSessionId
-            || catalog.ContainsKey(row.Id)
-            || !reservations.TryAdd(row.Id, row.CanonicalSessionId)
-        )
+        if (catalog.ContainsKey(row.Id))
             throw new InvalidDataException("Duplicate or conflicting Session reservation.");
-        return new(map[row.Id], map[row.CanonicalSessionId]);
+        reservations.Add(row.Id, row.CanonicalSessionId);
     }
 
     internal void Seal()
     {
-        // Collapse each path once, before asking the ordinary resolver to check alias proof.
-        // The package still carries the original edges, including intermediate reservations.
-        ValidateParents(
-            reservations.Keys,
-            id => reservations.GetValueOrDefault(id),
-            (id, owner) => reservations[id] = owner
+        var local = reservations.Select(
+            (id, successor) =>
+            {
+                Register(id);
+                Register(successor);
+            }
         );
+        foreach (var id in report.DroppedIdentities.Keys)
+            canonical.Remove(id);
         foreach (var (alias, owner) in canonical)
             if (
                 catalog.ContainsKey(alias)
-                || CommittedArchiveIdentity.Resolve(reservations, alias) != owner
+                || CommittedArchiveIdentity.Resolve(local, alias) != owner
             )
                 throw new InvalidDataException(
                     "Catalog alias lacks matching committed identity evidence."
                 );
-        foreach (var (id, owner) in reservations)
+        foreach (var (id, owner) in local)
         {
             // A committed reservation ending at a deleted identity still reserves its names.
             if (catalog.ContainsKey(owner))
                 canonical[id] = owner;
         }
-        reservations.Clear();
         targets.Clear();
         foreach (var id in catalog.Keys)
         {
-            if (catalog[id].Parent is not { } parent)
-                continue;
-            var resolved = Resolve(parent);
-            if (resolved is null)
+            var member = catalog[id];
+            var resolved = Resolve(member.Parent);
+            if (member.Parent is not null && resolved is null)
                 report.Add("detachedParent", id);
-            catalog[id] = catalog[id] with { Parent = resolved };
+            catalog[id] = new(resolved, member.Aliases.Where(canonical.ContainsKey).ToArray());
         }
         ValidateParents(catalog.Keys, id => catalog[id].Parent);
     }
