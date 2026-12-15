@@ -53,7 +53,7 @@ Placement and the multi-tenant runtimes host are in [hosted runtimes host](./hos
 
 ## Health and public endpoints
 
-A [confirmed Agent import](./agent-transfer-import.md) requests retirement on its exact generation after HTTP completion and online preparation. The next grant checks the durable receipt in `HostedEntry` before any application owner starts. A later epoch invalidates the confirmation.
+A [confirmed Agent import](./agent-transfer-import.md) requests retirement on its exact generation after HTTP completion, online preparation and foreground settlement. The next grant checks the durable receipt in `HostedEntry` before any application owner starts. A later epoch invalidates the confirmation.
 
 The independent health port reports `/livez`, `/readyz` and `/status` (boot ID, role, state and published tenant count). A healthy boot can receive public requests before any tenant is resident. A healthy administratively drained boot remains ready; a stopping one is unready. All public requests use [hostname routing and exact dispatch](./hosted-forwarding.md#d-hosted-request-routing). There is no raw TCP handover between roles.
 

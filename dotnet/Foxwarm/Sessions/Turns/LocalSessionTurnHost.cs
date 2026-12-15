@@ -185,7 +185,7 @@ public sealed partial class LocalSessionTurnHost
                             result.ConfirmedSteeringParent
                             && !registered.Token.IsCancellationRequested
                             && entry.WithState(state =>
-                                !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
+                                !entry.TurnsPaused && !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
                             )
                         )
                         {
@@ -257,7 +257,7 @@ public sealed partial class LocalSessionTurnHost
                         if (
                             Closing
                             || !entry.WithState(state =>
-                                !state.Stopping
+                                !entry.TurnsPaused && !state.Stopping
                                 && !state.Meta.ContainsKey("runQueuedAfterStop")
                                 && state.Queue.Any(SessionTurnRunner.Deliverable)
                             )

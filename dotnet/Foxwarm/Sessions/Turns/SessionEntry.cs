@@ -72,6 +72,8 @@ public sealed class SessionEntry
     internal Func<Foxwarm.Models.ModelRetryEvent, bool, bool, Task>? RetryPresented { get; set; }
     internal Func<IDisposable>? MutationAdmission { get; set; }
     internal Func<IDisposable>? InputAdmission { get; set; }
+    internal Func<bool>? PauseTurns { get; set; }
+    internal bool TurnsPaused => PauseTurns?.Invoke() == true;
 
     internal IDisposable? AdmitMutation()
     {
@@ -251,6 +253,14 @@ public sealed class SessionEntry
         {
             if (historyMutation != 0 || Interlocked.CompareExchange(ref processorClaim, 1, 0) != 0)
                 return false;
+            // Publish the claim before checking the pause. A concurrent drain then
+            // sees this processor or we leave the input for recovery. Stop still
+            // needs a processor to finalize its previously accepted cancellation.
+            if (TurnsPaused && !State.Stopping)
+            {
+                ReleaseProcessor();
+                return false;
+            }
             Interlocked.Increment(ref processorClaimCount);
             return true;
         }

@@ -135,25 +135,20 @@ internal sealed partial class PgTransferStore
         );
     }
 
-    internal void PreparationProgress(TransferJob job, int records) =>
+    internal TransferJob PreparationProgress(TransferJob job, TransferProgress progress) =>
         db.Write(tx =>
         {
             var current = Locked(tx, job.Id);
             if (
-                current is not { State: "confirmed", Progress.Phase: "preparing" }
+                current is not { State: "confirmed" }
+                || current.Progress.Phase != job.Progress.Phase
                 || current.Import?.Approval?.RequestId != job.Import!.Approval!.RequestId
                 || Lapsed(current)
             )
-                throw Stale();
-            Replace(
-                tx,
-                current with
-                {
-                    UpdatedAt = TransferJob.Now,
-                    Progress = new("preparing", Records: records),
-                }
-            );
-            return true;
+                throw Interrupted();
+            var updated = current with { UpdatedAt = TransferJob.Now, Progress = progress };
+            Replace(tx, updated);
+            return updated;
         });
 
     internal static string Digest(string value) =>
@@ -204,7 +199,7 @@ internal sealed partial class PgTransferStore
         var upload = job.Import!;
         var length = job.Bytes!.Value;
         var scope = db.Read(Scope);
-        var models = manager.Models.Capture();
+        var models = new ModelChoices(manager.Models.Capture());
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         ClearPreview(job, token);
         var total = 0L;
@@ -241,7 +236,9 @@ internal sealed partial class PgTransferStore
         var target = new TransferTarget(
             name,
             (_, _) => false,
-            models.Contains,
+            // Keep validated source keys and efforts in the private stage. A
+            // destination policy change can then be reviewed without parsing the package.
+            _ => true,
             BlockedName: code =>
             {
                 if (conflicts.Count == 0)
@@ -263,6 +260,8 @@ internal sealed partial class PgTransferStore
         }
         void Detail(PortableNotice row)
         {
+            if (row.Kind == "model")
+                models.Include(row.Name);
             if (row.Kind == "secret")
             {
                 Foxwarm.Secrets.SecretStore.ValidateName(row.Name);
@@ -330,38 +329,15 @@ internal sealed partial class PgTransferStore
         var report = TransferReports.Summary(plan);
         if (plan.Metadata["displayName"] is { } displayName)
             report["sourceDisplayName"] = displayName.DeepClone();
-        report["requiresName"] = conflicts.Any(x =>
-            x.Code == "requires_name" || x.Kind == "agent" && x.Code != "policy"
-        );
-        report["conflicts"] = new JsonArray(
-            conflicts.Take(100).Select(x => (JsonNode?)x.Json()).ToArray()
-        );
-        report["conflictCount"] = conflicts.Count;
-        if (report["requiresName"]!.GetValue<bool>())
-            report["importAs"] = upload.ImportAs;
         report["review"] = Review(stage, plan);
-        report["defaultModel"] = models.DefaultKey;
-        report["vector"] = manager.Vector.Configuration.Enabled
-            ? manager.Vector.Configuration.Source == "platform"
-                ? "platform"
-                : "configured"
-            : "off";
+        SetDestination(report, upload, manager, conflicts, models);
         foreach (var item in conflicts.Skip(100))
         {
-            detailPage.Add(
-                new JsonObject { ["kind"] = item.Json()["code"]!.ToString(), ["name"] = item.Name }
-            );
+            detailPage.Add(ConflictDetail(item));
             if (detailPage.Count == 100)
                 Flush();
         }
-        report["detailCount"] = (int)report["detailCount"]! + Math.Max(0, conflicts.Count - 100);
         Flush();
-        var revision =
-            conflicts.Count != 0
-                ? null
-                : Digest(
-                    $"v1:{job.Id}:{sha}:{stagedDigest}:{destination}:{scope}:{Guid.NewGuid()}"
-                );
         return job with
         {
             State = "preview",
@@ -373,7 +349,8 @@ internal sealed partial class PgTransferStore
             Import = upload with
             {
                 Destination = destination,
-                Revision = revision,
+                Revision = Revision(job.Id, sha, stagedDigest, destination, scope, conflicts),
+                AvailableModels = models.Available.ToArray(),
                 Scope = scope,
                 LogicalBytes = logical,
                 StagedBytes = stage.ReservedBytes,

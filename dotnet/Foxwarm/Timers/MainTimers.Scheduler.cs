@@ -170,6 +170,27 @@ internal sealed partial class MainTimers
         MainLog.Detached(() => _ = Task.Run(() => RunClockAsync(record, completion, first)));
     }
 
+    // Message timers already have a durable queue. A script clock waits before
+    // advancing its instant, just as it does when its predecessor is still live.
+    private TaskCompletionSource? scriptHold;
+
+    internal bool HasScriptDelivery { get { lock (gate) return scriptInvocations.Count != 0; } }
+
+    internal void HoldScriptClocks()
+    {
+        lock (gate)
+            scriptHold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    internal void ResumeScriptClocks()
+    {
+        lock (gate)
+        {
+            scriptHold?.TrySetResult();
+            scriptHold = null;
+        }
+    }
+
     private async Task RunClockAsync(
         TimerRecord record,
         TaskCompletionSource completion,
@@ -237,10 +258,13 @@ internal sealed partial class MainTimers
                 var producer = producerAdmission?.TryEnterProducer();
                 if (producerAdmission is not null && producer is null)
                     break;
+                Task? resume;
                 lock (gate)
                 {
+                    resume = TimerArguments.Script(row) ? scriptHold?.Task : null;
                     var eligible =
-                        running
+                        resume is null
+                        && running
                         && !closed
                         && records.TryGetValue(record.Id, out var current)
                         && ReferenceEquals(current, record)
@@ -258,6 +282,13 @@ internal sealed partial class MainTimers
                         captured = record.Row;
                         record.Next = cron is null || exhausted ? null : next;
                     }
+                }
+                if (resume is not null)
+                {
+                    producer?.Dispose();
+                    next = scheduledAt;
+                    await resume.WaitAsync(record.StopSource.Token);
+                    continue;
                 }
                 if (accepted is not null)
                     _ = FireAsync(record, captured!, accepted, producer, record.NominatedAt == scheduledAt ? scheduledAt : null);

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -305,6 +306,7 @@ internal sealed partial class TransferService
             {
                 State = "confirmed",
                 Progress = new("preparing"),
+                Error = null,
                 UpdatedAt = now,
                 Import = upload with { Approval = proof },
             };
@@ -345,7 +347,7 @@ internal sealed partial class TransferService
             stop.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(1, deadline - TransferJob.Now)));
             using (ExecutionContext.SuppressFlow())
                 worker = Task.Run(() =>
-                    PrepareAndHandOffAsync(job, hold, complete.Task, prepare, restart, stop.Token)
+                    PrepareAndHandOffAsync(job, hold, complete.Task, restart, stop.Token)
                 );
         }
         catch
@@ -360,7 +362,6 @@ internal sealed partial class TransferService
         TransferJob job,
         IDisposable? hold,
         Task response,
-        bool prepare,
         Func<Task> restart,
         CancellationToken token
     )
@@ -369,34 +370,41 @@ internal sealed partial class TransferService
         try
         {
             await response.WaitAsync(token);
-            TransferContents? contents = null;
-            if (prepare)
+            var records = 0;
+            long last = job.UpdatedAt;
+            void Progress(int count)
             {
-                var records = 0;
-                long last = job.UpdatedAt;
-                void Progress(int count)
-                {
-                    records += count;
-                    var now = TransferJob.Now;
-                    if (now - last < 1000)
-                        return;
-                    last = now;
-                    Uploads.PreparationProgress(job, records);
-                }
-                contents = await Uploads.PrepareAsync(job, manager, Progress, token);
+                records += count;
+                var now = TransferJob.Now;
+                if (now - last < 1000)
+                    return;
+                last = now;
+                Uploads.PreparationProgress(job, new("preparing", Records: records));
+            }
+            var contents = await Uploads.PrepareAsync(job, manager, Progress, token);
+            token.ThrowIfCancellationRequested();
+            if (!manager.Accepting)
+                throw Interrupted();
+            manager.PauseForImport();
+            var started = Stopwatch.GetTimestamp();
+            if (manager.SettlingForImport)
+            {
+                job = Uploads.PreparationProgress(job, new("settling"));
+                while (manager.SettlingForImport && Stopwatch.GetElapsedTime(started) < settle)
+                    await Task.Delay(50, token);
             }
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
-                if (manager.HasDrainWork)
-                    throw new TransferError(
-                        409,
-                        "busy",
-                        "Wait for ongoing work to finish before importing.",
-                        manager.TransferBusySessions()
-                    );
-                var armed = contents == null ? job : Uploads.Arm(job, contents);
-                handoff = new(armed, contents);
+                // A placement drain can latch while the serving worker holds
+                // its original producer admission, before shutdown is signalled.
+                var producers = manager.ScheduledProducers;
+                using var admission = producers?.TryEnterProducer();
+                if (!manager.Accepting || (producers != null && admission == null))
+                    throw Interrupted();
+                var result = Uploads.Arm(job, contents, manager, token);
+                if (result.State == "confirmed")
+                    handoff = new(result, contents, manager.ResumeAfterImport);
             }
         }
         catch (Exception error)
@@ -405,7 +413,12 @@ internal sealed partial class TransferService
             {
                 try
                 {
-                    Uploads.FailAttempt(job, PgTransferStore.Failure(error));
+                    Uploads.FailAttempt(
+                        job,
+                        shutdown.IsCancellationRequested || !manager.Accepting
+                            ? Interrupted()
+                            : PgTransferStore.Failure(error)
+                    );
                 }
                 catch (Exception failure)
                 {
@@ -425,7 +438,16 @@ internal sealed partial class TransferService
             }
             hold?.Dispose();
             if (handoff == null)
-                Worker.Release();
+            {
+                try
+                {
+                    manager.ResumeAfterImport();
+                }
+                finally
+                {
+                    Worker.Release();
+                }
+            }
             else
                 handoff.Start(restart);
         }

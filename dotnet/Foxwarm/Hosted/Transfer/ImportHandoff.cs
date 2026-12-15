@@ -5,7 +5,7 @@ namespace Foxwarm.Hosted.Transfer;
 // A replica has one heavy slot. Transfer ownership to the exact next activation
 // without a gap in which another tenant's export could acquire it. The database
 // alone decides whether the grant may publish; this cache only saves local reads.
-internal sealed class ImportHandoff(TransferJob job, TransferContents? contents)
+internal sealed class ImportHandoff(TransferJob job, TransferContents contents, Action resume)
 {
     private static ImportHandoff? offered;
     private Guid Id => job.Id;
@@ -33,7 +33,16 @@ internal sealed class ImportHandoff(TransferJob job, TransferContents? contents)
     private void Reclaim()
     {
         if (Interlocked.CompareExchange(ref offered, null, this) == this)
-            TransferService.Worker.Release();
+        {
+            try
+            {
+                resume();
+            }
+            finally
+            {
+                TransferService.Worker.Release();
+            }
+        }
     }
 
     internal void Start(Func<Task> restart)

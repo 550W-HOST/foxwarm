@@ -15,6 +15,26 @@ public sealed class TimerWakeupTests
     }
 
     [Fact]
+    public async Task A_held_script_keeps_its_due_instant_until_resume()
+    {
+        using var temp = new TempDirectory();
+        var fired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var owner = await Open(temp.Path, null, _ => { fired.TrySetResult(); return Task.CompletedTask; });
+        owner.HoldScriptClocks();
+        var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 150;
+        await owner.CreateAsync(new JsonObject
+        {
+            ["sessionId"] = "main", ["at"] = at, ["action"] = "toolscript", ["script"] = new JsonObject { ["code"] = "return 5" },
+        }, default);
+        await Task.Delay(300);
+        Assert.False(fired.Task.IsCompleted);
+        Assert.False(owner.HasScriptDelivery);
+        Assert.Equal(at, owner.NextWakeup()!.Value.DueAt + (long)MainTimers.WakeLead.TotalMilliseconds);
+        owner.ResumeScriptClocks();
+        await fired.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
     public async Task ACarriedDailyCronFiresLateOnceAndTheNextOwnerDoesNotRepeatIt()
     {
         using var temp = new TempDirectory();

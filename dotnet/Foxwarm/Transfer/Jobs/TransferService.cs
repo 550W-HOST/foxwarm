@@ -482,8 +482,7 @@ internal sealed partial class TransferService : IAsyncDisposable
         }
     }
 
-    private sealed class Reader(TransferService owner, CancellationTokenSource lease)
-        : IDisposable
+    private sealed class Reader(TransferService owner, CancellationTokenSource lease) : IDisposable
     {
         internal void Cancel()
         {

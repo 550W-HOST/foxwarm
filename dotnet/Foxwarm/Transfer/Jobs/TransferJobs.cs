@@ -61,7 +61,9 @@ internal sealed record TransferImport(
     string? Destination = null,
     long? LogicalBytes = null,
     int? RequiredReader = null,
-    string[]? OmittedSecrets = null
+    string[]? OmittedSecrets = null,
+    long? PreparedEpoch = null,
+    string[]? AvailableModels = null
 );
 
 internal sealed record ImportApproval(
@@ -174,6 +176,8 @@ internal sealed record TransferJob(
                     PartSha256 = state == "failed" ? Import.PartSha256 : [],
                     Revision = null,
                     OmittedSecrets = null,
+                    PreparedEpoch = null,
+                    AvailableModels = null,
                     Approval = Import.Approval is { } proof ? proof with { Digest = null } : null,
                 },
         };

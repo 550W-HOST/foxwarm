@@ -119,7 +119,8 @@ BEGIN
         UNION ALL SELECT row_to_json(d)::text FROM archive_direct_effects d
         UNION ALL SELECT record FROM session_identity_pending_move
         UNION ALL SELECT identity_key FROM agent_transfer_stage WHERE kind='media' AND job_id IN
-            (SELECT j.id FROM agent_transfer_jobs j WHERE j.occupied AND j.receipt::jsonb->>'state' IN ('confirmed','applying'))
+            (SELECT j.id FROM agent_transfer_jobs j WHERE j.occupied AND (j.receipt::jsonb->>'state' IN ('confirmed','applying')
+                OR j.receipt::jsonb#>>'{import,preparedEpoch}' IS NOT NULL))
     ) roots UNION SELECT unnest(tokens) FROM blob_manifest_intents;
 END $$;
 DO $$ BEGIN
@@ -189,8 +190,9 @@ BEGIN
     END IF;
     importing := body ? 'import';
     running := body->>'state' IN ('queued','exporting','validating','applying');
-    IF importing AND TG_OP='UPDATE' AND body->>'state' IN ('failed','expired','cancelled')
-        AND OLD.receipt::jsonb->>'state' IN ('confirmed','applying') THEN
+    IF importing AND TG_OP='UPDATE' AND body->>'state' IN ('failed','expired','cancelled','validating')
+        AND (OLD.receipt::jsonb->>'state' IN ('confirmed','applying')
+            OR OLD.receipt::jsonb#>>'{import,preparedEpoch}' IS NOT NULL) THEN
         PERFORM 1 FROM agent_file_usage WHERE tenant_id=NEW.tenant_id FOR UPDATE;
         UPDATE agent_blob_reservations SET claim=NULL,claim_epoch=NULL
             WHERE tenant_id=NEW.tenant_id AND claim=NEW.id;
@@ -269,7 +271,8 @@ BEGIN
     IF receipt_attempt=a AND body->>'state'='confirmed' AND (body->>'expiresAt')::bigint>now_ms THEN
         -- A prior binary may have started normally without claiming this job. Keep
         -- the sealed upload available for an explicit retry or cancellation.
-        body := (body #- '{import,approval}' #- '{import,revision}' #- '{import,omittedSecrets}')
+        body := (body #- '{import,approval}' #- '{import,revision}' #- '{import,omittedSecrets}'
+            #- '{import,preparedEpoch}' #- '{import,availableModels}')
             || jsonb_build_object('state','failed','updatedAt',now_ms,'report',NULL,
                 'progress',(body->'progress') || '{"phase":"failed"}'::jsonb,
                 'error',jsonb_build_object('code','interrupted','error','The import was interrupted. Review a fresh preview to retry.'));
@@ -280,7 +283,8 @@ BEGIN
     ELSIF receipt_attempt=a THEN
         IF NOT work.retired THEN
             IF body ? 'import' THEN
-                body:=jsonb_set(body,'{import,partSha256}','[]') #- '{import,approval,digest}' #- '{import,omittedSecrets}';
+                body:=jsonb_set(body,'{import,partSha256}','[]') #- '{import,approval,digest}' #- '{import,omittedSecrets}'
+                    #- '{import,preparedEpoch}' #- '{import,availableModels}';
                 work.owner_epoch:=NULL;
             END IF;
             body:=body || jsonb_build_object('cleanupPending',true,'report',NULL,'updatedAt',now_ms,

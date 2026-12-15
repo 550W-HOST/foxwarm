@@ -119,10 +119,11 @@ internal sealed partial class PgTransferStore
         PgTx tx,
         StagedRow row,
         JsonObject presentation,
+        HashSet<string> models,
         CancellationToken token
     )
     {
-        var root = row.Object();
+        var root = ModelChoices.Resolve(row.Object(), models);
         var id = row.Key;
         var history = root["history"]!.AsArray();
         root["history"] = null;
@@ -289,6 +290,7 @@ internal sealed partial class PgTransferStore
     {
         var plan = job.Import!;
         var agent = plan.Destination!;
+        var models = plan.AvailableModels!.ToHashSet(StringComparer.Ordinal);
         var timers = new JsonArray();
         var tasks = 0;
         var notes = 0;
@@ -372,7 +374,13 @@ internal sealed partial class PgTransferStore
                                 job.Id,
                                 row.Key
                             )!;
-                        await SessionAsync(tx, row, JsonNode.Parse(title)!.AsObject(), token);
+                        await SessionAsync(
+                            tx,
+                            row,
+                            JsonNode.Parse(title)!.AsObject(),
+                            models,
+                            token
+                        );
                         sessions++;
                         break;
                     case "Task":
@@ -382,7 +390,7 @@ internal sealed partial class PgTransferStore
                         notes++;
                         break;
                     case "timer":
-                        timers.Add(row.Object());
+                        timers.Add(ModelChoices.Resolve(row.Object(), models));
                         break;
                 }
             }

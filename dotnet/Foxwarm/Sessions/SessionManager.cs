@@ -964,6 +964,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     {
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
         owner.Entry.InputAdmission = () => BeginTransferInput(owner);
+        owner.Entry.PauseTurns = () => turnsPaused;
         owner.Entry.ExternalTurn = (host, token) =>
         {
             RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);

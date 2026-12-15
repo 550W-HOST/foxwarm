@@ -24,24 +24,36 @@ internal sealed partial class PgTransferStore
             CheckQuota(tx, job, contents, limits);
             return limits;
         });
-        using var input = OpenParts(job);
-        // Ordinary writes and imports share the running generation's admission state.
-        var images = manager.Images.Blobs;
-        foreach (var original in contents.Originals)
-        {
-            using var rental = MemoryPool<byte>.Shared.Rent(original.Length);
-            var bytes = rental.Memory[..original.Length];
-            await original.ReadAsync(input, bytes, token);
-            if (!await images.ExistsAsync(original.Key, token))
-                await images.CreateAsync(original.Key, bytes, true, token);
-            var stored = await images.ReadAllAsync(original.Key, token);
-            if (!bytes.Span.SequenceEqual(stored))
-                throw Stale();
-            progress(1);
-        }
         var files = (PgAgentFileStore)tenant.AgentFiles;
         await files.ReadInlineAsync(contents, () => OpenParts(job), token);
-        await files.PrepareImportAsync(job.Id, plan.Destination!, contents, input, progress, token);
+        // A parked preview owns the verified immutable objects. On this same
+        // generation we can adopt the claims directly, without another S3 pass.
+        if (plan.PreparedEpoch != db.Epoch)
+        {
+            using var input = OpenParts(job);
+            // Ordinary writes and imports share the running generation's admission state.
+            var images = manager.Images.Blobs;
+            foreach (var original in contents.Originals)
+            {
+                using var rental = MemoryPool<byte>.Shared.Rent(original.Length);
+                var bytes = rental.Memory[..original.Length];
+                await original.ReadAsync(input, bytes, token);
+                if (!await images.ExistsAsync(original.Key, token))
+                    await images.CreateAsync(original.Key, bytes, true, token);
+                var stored = await images.ReadAllAsync(original.Key, token);
+                if (!bytes.Span.SequenceEqual(stored))
+                    throw Stale();
+                progress(1);
+            }
+            await files.PrepareImportAsync(
+                job.Id,
+                plan.Destination!,
+                contents,
+                input,
+                progress,
+                token
+            );
+        }
         if (
             contents.Originals.Count > 0
             && await tenant.StoredBlobBytesAsync(token) > limits.BlobBytes
@@ -53,32 +65,66 @@ internal sealed partial class PgTransferStore
     private TransferReadStream OpenParts(TransferJob job) =>
         new(job.Bytes!.Value, (index, buffer, ct) => ReadPartAsync(job, index, buffer, ct));
 
-    internal TransferJob Arm(TransferJob job, TransferContents contents)
+    internal TransferJob Arm(
+        TransferJob job,
+        TransferContents contents,
+        SessionManager manager,
+        CancellationToken token
+    )
     {
-        var now = TransferJob.Now;
-        var ready = job with
+        var plan = job.Import! with { PreparedEpoch = db.Epoch };
+        var prepared = job with { Import = plan };
+        var previewScope = plan.Scope;
+        ModelChoices? choices = null;
+        TransferJob? result = null;
+        while (true)
         {
-            Progress = new("confirmed"),
-            UpdatedAt = now,
-            Import = job.Import! with
+            token.ThrowIfCancellationRequested();
+            if (db.Write(Decide, new(Verify: Matches)))
+                return result!;
+            // Capture can open configuration and secrets transactions. Read it
+            // outside the write, then bind it to the same scope in the next check.
+            choices = new ModelChoices(manager.Models.Capture());
+        }
+
+        bool Decide(PgTx tx)
+        {
+            Check(tx, job, arming: true);
+            CheckQuota(tx, job, contents, ImportKeys.Limits(tx));
+            var scope = Scope(tx);
+            if (scope != previewScope)
             {
-                Approval = job.Import.Approval! with { StartBy = now + 60000 },
-            },
-        };
-        db.Write(
-            tx =>
-            {
-                Check(tx, job);
-                CheckQuota(tx, job, contents, ImportKeys.Limits(tx));
-                Replace(tx, ready);
-                return true;
-            },
-            new(Verify: tx =>
-                Receipt(tx, job.Id) is { Progress.Phase: "confirmed" } saved
-                && saved.Import?.Approval?.RequestId == ready.Import.Approval.RequestId
-            )
-        );
-        return ready;
+                previewScope = scope;
+                return false;
+            }
+            var conflicts = ImportKeys.Read(tx, job.Id, plan.Destination!).Conflicts(tx);
+            var now = TransferJob.Now;
+            result =
+                choices != null || conflicts.Count != 0 || manager.SettlingForImport
+                    ? ReturnToPreview(tx, prepared, manager, scope, conflicts, choices)
+                    : prepared with
+                    {
+                        Progress = new("confirmed"),
+                        UpdatedAt = now,
+                        Import = plan with
+                        {
+                            Approval = plan.Approval! with
+                            {
+                                StartBy = Math.Min(plan.Approval.StartBy, now + 60000),
+                            },
+                        },
+                    };
+            Replace(tx, result);
+            return true;
+        }
+
+        bool Matches(PgTx tx) =>
+            result == null
+            || Receipt(tx, job.Id) is { } saved
+                && saved.State == result.State
+                && saved.Progress.Phase == result.Progress.Phase
+                && saved.Import?.Revision == result.Import!.Revision
+                && saved.Import?.Approval?.RequestId == result.Import.Approval?.RequestId;
     }
 
     // The first transaction under the new grant owns recovery. A complete receipt
@@ -216,12 +262,11 @@ internal sealed partial class PgTransferStore
             ? TransferJob.Parse(row)
             : null;
 
-    private void Check(PgTx tx, TransferJob job)
+    private void Check(PgTx tx, TransferJob job, bool arming = false)
     {
         var plan = job.Import!;
         var proof = plan.Approval!;
         var applying = job.State == "applying";
-        var preparing = job.Progress.Phase == "preparing";
         var locked = Locked(tx, job.Id);
         if (
             locked?.State != job.State
@@ -236,7 +281,7 @@ internal sealed partial class PgTransferStore
             || locked.Import.Destination != plan.Destination
             || locked.ExpiresAt <= TransferJob.Now
             || (!applying && proof.StartBy <= TransferJob.Now)
-            || db.Epoch != proof.OriginEpoch + (preparing ? 0 : 1)
+            || db.Epoch != proof.OriginEpoch + (arming ? 0 : 1)
             || applying && locked.Import.ClaimEpoch != db.Epoch
         )
             throw Stale();
@@ -244,7 +289,7 @@ internal sealed partial class PgTransferStore
         // Check all reverse references before retirement and once in the publication
         // transaction. The intervening claim need only fence authorization and epoch.
         if (
-            (preparing || applying)
+            applying
             && (
                 Scope(tx) != plan.Scope
                 || ImportKeys.Read(tx, job.Id, plan.Destination!).Conflicts(tx).Count != 0

@@ -278,6 +278,8 @@ public sealed class SessionTurnRunner
                     break;
                 }
                 AssertCanContinue();
+                if (entry.TurnsPaused && !retryPending)
+                    break;
                 await host.SafePointAsync().ConfigureAwait(false);
                 IReadOnlyList<QueueItem>? batch = null;
                 if (retryPending)
@@ -573,6 +575,10 @@ public sealed class SessionTurnRunner
     {
         return entry.WithState(state =>
         {
+            // Applies to steering, retries and tool continuations as well as
+            // the next ordinary turn of an already-admitted processor.
+            if (entry.TurnsPaused)
+                return Array.Empty<QueueItem>();
             return (IReadOnlyList<QueueItem>)
                 (
                     ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)

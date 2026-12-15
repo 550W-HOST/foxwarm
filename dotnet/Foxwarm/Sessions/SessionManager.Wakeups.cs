@@ -35,6 +35,32 @@ internal sealed partial class SessionManager
     internal bool HasDrainWork => !deferredRecovery.IsCompleted || ToolScript.HasActiveRuns || executor.TrackedCount != 0
         || sessions.Values.Any(owner => owner.Processing || owner.Entry.HasProcessor || owner.Compactor.Active || owner.Entry.WithState(state => state.Busy));
 
+    // Preserve ordinary durable ingress, including channel receipts and message
+    // timers. Only their consumers pause. Successful retirement leaves the queues
+    // for normal owner recovery, while a withdrawn hand-off wakes them in place.
+    private volatile bool turnsPaused;
+
+    internal void PauseForImport()
+    {
+        turnsPaused = true;
+        timers.HoldScriptClocks();
+    }
+
+    internal bool SettlingForImport => HasDrainWork || timers.HasScriptDelivery;
+
+    internal void ResumeAfterImport()
+    {
+        if (!turnsPaused || !Accepting) return;
+        turnsPaused = false;
+        timers.ResumeScriptClocks();
+        foreach (var owner in sessions.Values)
+        {
+            using var use = TryUseOwner(owner);
+            if (use is not null && owner.Registry.HasRunnableWork(owner.Entry))
+                owner.Registry.Trigger(owner.Id);
+        }
+    }
+
     internal async Task StopWakeupProducersAsync()
     {
         Proposals.CancelRuns();

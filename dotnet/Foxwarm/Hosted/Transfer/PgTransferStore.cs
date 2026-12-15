@@ -276,8 +276,9 @@ internal sealed partial class PgTransferStore(PostgresStorageContext tenant) : T
             )
         );
 
-    internal override JsonArray DetailPage(TransferJob job, int page) =>
-        db.Read(tx =>
+    internal override JsonArray DetailPage(TransferJob job, int page)
+    {
+        var rows = db.Read(tx =>
             tx.Scalar(
                 "SELECT items FROM agent_transfer_details WHERE job_id=$1 AND attempt=$2 AND page=$3",
                 job.Id,
@@ -288,6 +289,10 @@ internal sealed partial class PgTransferStore(PostgresStorageContext tenant) : T
                 ? JsonNode.Parse(items)!.AsArray()
                 : throw TransferError.Missing()
         );
+        if (job.Import?.AvailableModels is { } available)
+            ModelChoices.ApplyDetails(rows, available.ToHashSet(StringComparer.Ordinal));
+        return rows;
+    }
 
     internal override void Maintain() { } // The operator owns maintenance even while the tenant sleeps.
 }

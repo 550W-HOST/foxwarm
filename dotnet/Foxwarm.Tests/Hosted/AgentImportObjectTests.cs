@@ -113,22 +113,40 @@ public sealed partial class AgentImportObjectTests
             path = await HostedStartupTests.UploadReference(owner.Client, package);
             var preview = await Plan(owner.Client, path, "previous");
             Assert.Equal(0, (int)preview["report"]!["conflictCount"]!);
-            firstConfirmation = Confirm(preview);
+            await DuringPreparation(
+                db,
+                owner.Client,
+                path,
+                Confirm(preview),
+                () => harness.InstallModelsAsync(owner)
+            );
+            var parked = await WaitForPhase(owner.Client, path, "preview");
+            Assert.Equal("stale_plan", (string?)parked["error"]!["code"]);
+            Task<object?> Claims() =>
+                db.ScalarAsync(
+                    "SELECT string_agg(xmin::text,',' ORDER BY object_key) FROM agent_blob_reservations WHERE claim IS NOT NULL"
+                );
+            var before = await Claims();
+            Assert.NotNull(before);
+            firstConfirmation = Confirm(parked);
+            Task<long> MediaRoots() =>
+                admin.ClusterAsync(
+                    (tx, ct) =>
+                        Task.FromResult(
+                            (long)
+                                tx.Scalar(
+                                    "SELECT count(*) FROM foxwarm_blob_roots($1) r WHERE r=ANY($2)",
+                                    id,
+                                    new[] { Hash(png), Hash(audioBytes) }
+                                )!
+                        ),
+                    default
+                );
+            Assert.Equal(2L, await MediaRoots());
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", firstConfirmation));
             await AwaitHandoff(owner.Client, path);
-            var roots = await admin.ClusterAsync(
-                (tx, ct) =>
-                    Task.FromResult(
-                        (long)
-                            tx.Scalar(
-                                "SELECT count(*) FROM foxwarm_blob_roots($1) r WHERE r=ANY($2)",
-                                id,
-                                new[] { Hash(png), Hash(audioBytes) }
-                            )!
-                    ),
-                default
-            );
-            Assert.Equal(2L, roots);
+            Assert.Equal(before, await Claims());
+            Assert.Equal(2L, await MediaRoots());
         }
         await db.ExecuteOwnerAsync(
             """
