@@ -589,6 +589,7 @@ export type RowActivity =
   | { kind: 'failed' }
   | { kind: 'model'; route: string; phase: 'requesting' | 'answering'; attempt?: number; provider?: string; purpose?: string }
   | { kind: 'tool'; tool: OverviewTool; count: number }
+  | { kind: 'tool'; tool?: undefined }
   | { kind: 'compacting' }
   | { kind: 'execs'; count: number }
   | { kind: 'input'; source: string; ref?: string }
@@ -633,7 +634,8 @@ export function rowActivity(store: OverviewStore, row: OverviewRow, now: number)
   }
   // Before its attempt is prepared (or while it waits to retry) only the overlay knows the request; its key may be unknown.
   if (row.state === 'requesting-model') return { activity: { kind: 'model', route: row.requestModel || row.model || '', phase: 'requesting' }, since: row.since }
-  if (row.state === 'running-tool' && row.tool) return { activity: { kind: 'tool', tool: row.tool, count: 1 }, since: row.since }
+  // The batch can still be settling after the last invocation has finished.
+  if (row.state === 'running-tool') return { activity: row.tool ? { kind: 'tool', tool: row.tool, count: 1 } : { kind: 'tool' }, since: row.since }
   if (row.compacting) return { activity: { kind: 'compacting' }, since: row.since }
   if (flash?.kind === 'input') return { activity: { kind: 'input', source: flash.source || '', ref: flash.ref } }
   if (flash?.kind === 'message') return { activity: { kind: 'message', from: flash.from, taskEvent: flash.taskEvent } }

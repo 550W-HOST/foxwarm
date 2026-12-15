@@ -74,6 +74,22 @@ test('a snapshot sets the view and deltas follow flights by ID', async () => {
   assert.equal(store.nextExpiry(100_000), null, 'nothing left to schedule while idle')
 })
 
+test('a tool batch stays active after the last flight ends, without a call identity or count', async () => {
+  const { OverviewStore, sessionGroups } = await load()
+  const store = new OverviewStore()
+  const session = { id: 'main/busy', agent: 'main', active: true, state: 'running-tool', since: 900 }
+  const tool = { source: 'builtin', name: 'run_script' }
+  store.apply(snapshot({ sessions: [session], inFlight: { tools: [{ id: 7, sessionId: session.id, tool, startedAt: 900 }] } }), 1_000)
+  const row = now => sessionGroups(store, now).agents[0].rows[0]
+  assert.equal(row(1_000).activity.tool.name, 'run_script', 'a known flight takes precedence')
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_250, events: [{ kind: 'tool', phase: 'end', id: 7, ok: true, at: 1_200 }], sessions: [{ ...session, since: 1_200 }] }, 1_250)
+  const settling = row(1_250)
+  assert.deepEqual(settling.activity, { kind: 'tool' })
+  assert.equal(settling.tone, 'tool')
+  assert.equal(settling.since, 1_200)
+  assert.equal(store.tools.size, 0)
+})
+
 test('a gap keeps the view until the next snapshot replaces it', async () => {
   const { OverviewStore } = await load()
   const store = new OverviewStore()

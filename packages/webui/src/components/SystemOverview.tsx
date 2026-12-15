@@ -110,6 +110,7 @@ function activityText(t: Translate, activity: RowActivity): string {
       if (activity.phase === 'requesting' && (activity.attempt || 1) > 1) return t('systemOverview.row.attempt', { model: activity.route, attempt: activity.attempt! })
       return t(activity.phase === 'answering' ? 'systemOverview.row.answering' : 'systemOverview.row.requesting', { model: activity.route })
     case 'tool': {
+      if (!activity.tool) return t('runtimeStatus.tool.executing')
       const target = toolTargetName(activity.tool)
       if (!target) return activity.count > 1 ? `${activity.tool.name} +${activity.count - 1}` : activity.tool.name
       return activity.count > 1 ? t('systemOverview.row.toolMore', { tool: activity.tool.name, target, more: activity.count - 1 }) : t('systemOverview.row.tool', { tool: activity.tool.name, target })
