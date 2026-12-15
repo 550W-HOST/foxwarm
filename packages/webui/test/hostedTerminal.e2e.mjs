@@ -15,6 +15,7 @@ import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mj
 import { until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { INPUT, openPalette } from './globalSearchHelpers.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
@@ -88,6 +89,18 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     const welcome = (await readFile(join(repo, 'templates/main/welcome/hosted-en.md'), 'utf8')).trim()
     const history = await until(async () => (await api('GET', '/api/sessions/main/history')).body.messages, 'the default Session', 10_000)
     assert.equal(history.filter(row => row.role === 'model').at(-1)?.parts?.[0]?.text, welcome)
+
+    // Even a Session with no Node is searchable. The live topology, like the
+    // directory, must have no master target for that Session.
+    await openPalette(page)
+    await page.type(INPUT, 'main')
+    await page.waitForSelector('[data-global-search-row="session"][data-session-id="main"]')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(INPUT, { hidden: true })
+    await page.click('[data-status-running]')
+    await page.waitForSelector('[data-system-overview][data-overview-ready]')
+    assert.equal(await page.$('[data-ov-anchor="node:master"]'), null)
+    assert.doesNotMatch(await page.$eval('[data-ov-anchor="nodes"]', el => el.parentElement.textContent), /master/i)
 
     // The reported state: terminal tabs for master kept from an earlier layout, one still creating
     // its terminal and one attached to a master terminal by ID, from a layout that named no Node.

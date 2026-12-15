@@ -63,7 +63,7 @@ public sealed class TaskTurnActionTests
             );
             await fixture.manager.LoadAsync();
             fixture.Owner = await fixture.manager.CreateNamedAsync("main", "worker", null, null);
-            fixture.mcp = new Foxwarm.McpClient(data);
+            fixture.mcp = new Foxwarm.McpClient(Foxwarm.Net.EgressPolicy.Unguarded, data);
             var created = await fixture.manager.Tasks.ExecuteForToolAsync(
                 fixture.Owner,
                 new JsonObject
