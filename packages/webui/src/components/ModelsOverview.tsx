@@ -29,7 +29,8 @@ import {
   type PricingNote,
   type RedundantSetting,
 } from '../setupModels'
-import { ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import { modelFieldClass, modelInlineFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import Select, { type SelectOption } from './Select'
 
 type ConnectionState =
   | { kind: 'idle' }
@@ -58,6 +59,11 @@ interface ModelsOverviewProps {
   onRemoveAlias: (aliasKey: string) => void
   onApplyCleanup: (items: readonly RedundantSetting[]) => Promise<boolean>
   onRemovePricingNote: (note: PricingNote) => void
+}
+
+// Bare one-model provider keys and values outside the current preview remain selectable.
+function withCurrent(options: SelectOption[], value: string) {
+  return value && !options.some((option) => option.value === value) ? [{ value, label: value }, ...options] : options
 }
 
 const VALID_ALIAS_NAME = /^[A-Za-z0-9._-]+$/
@@ -108,66 +114,39 @@ export default function ModelsOverview({
     return map
   }, [effective])
 
-  // Concrete model groups (allowed as targets for aliases, advisor and default).
-  const concretePickerGroups = useMemo(() => {
-    const groups: Array<{ label: string; options: Array<{ value: string; label: string }> }> = []
-    if (!outline.ok) return groups
-
-    for (const pKey of outline.providerOrder) {
-      const leaves = leavesByProvider.get(pKey) ?? []
-      if (leaves.length > 0) {
-        groups.push({
-          label: pKey,
-          options: leaves.map((leaf) => ({
-            value: leaf.key,
-            label: leaf.displayName && leaf.displayName !== leaf.modelId
-              ? `${leaf.displayName} (${leaf.modelId})`
-              : leaf.modelId,
-          })),
-        })
-      } else {
-        const raw = outline.providers[pKey]
-        if (raw && raw.modelIds.length > 0) {
-          groups.push({
-            label: pKey,
-            options: raw.modelIds.map((id) => ({ value: `${pKey}/${id}`, label: id })),
-          })
-        }
+  // Keep equal model IDs from different providers distinguishable in the flat Select list.
+  const concreteOptions = useMemo(() => {
+    if (!outline.ok) return []
+    return outline.providerOrder.flatMap((key) => {
+      const leaves = leavesByProvider.get(key)
+      if (leaves?.length) {
+        return leaves.map((leaf) => ({
+          value: leaf.key,
+          label: leaf.displayName && leaf.displayName !== leaf.modelId
+            ? `${leaf.key} · ${leaf.displayName}` : leaf.key,
+        }))
       }
-    }
-    return groups
+      return outline.providers[key].modelIds.map((id) => ({ value: `${key}/${id}`, label: `${key}/${id}` }))
+    })
   }, [leavesByProvider, outline])
 
-  // Default model picker includes concrete models, existing aliases and virtual routes.
-  const defaultPickerGroups = useMemo(() => {
-    const groups = [...concretePickerGroups]
-    if (!outline.ok) return groups
-
-    const aliasOptions: Array<{ value: string; label: string }> = []
-    if (outline.advisorTarget) {
-      aliasOptions.push({ value: 'advisor', label: `advisor → ${outline.advisorTarget}` })
-    }
+  // Only the default picker accepts aliases and virtual routes.
+  const defaultOptions = useMemo(() => {
+    const options = [...concreteOptions]
+    if (!outline.ok) return options
+    if (outline.advisorTarget) options.push({ value: 'advisor', label: `advisor → ${outline.advisorTarget}` })
     for (const alias of outline.aliases) {
-      aliasOptions.push({ value: alias.key, label: `${alias.key} → ${alias.target}` })
+      options.push({ value: alias.key, label: `${alias.key} → ${alias.target}` })
     }
-    if (aliasOptions.length > 0) {
-      groups.push({ label: t('setup.models.aliases'), options: aliasOptions })
+    for (const route of outline.otherEntries) {
+      if (route.kind !== 'virtual') continue
+      const kind = route.virtualType === 'session-hash' ? t('setup.models.sessionHashRoute') : t('setup.models.failoverRoute')
+      options.push({ value: route.key, label: `${route.key} (${kind})` })
     }
+    return withCurrent(options, outline.defaultModel)
+  }, [concreteOptions, outline, t])
 
-    const virtualRoutes = outline.otherEntries.filter((e) => e.kind === 'virtual')
-    if (virtualRoutes.length > 0) {
-      groups.push({
-        label: t('setup.models.failoverRoute'),
-        options: virtualRoutes.map((v) => ({
-          value: v.key,
-          label: `${v.key} (${v.virtualType === 'session-hash' ? t('setup.models.sessionHashRoute') : t('setup.models.failoverRoute')})`,
-        })),
-      })
-    }
-    return groups
-  }, [concretePickerGroups, outline, t])
-
-  const firstOptionValue = concretePickerGroups[0]?.options[0]?.value ?? ''
+  const firstOptionValue = concreteOptions[0]?.value ?? ''
 
   if (!outline.ok) {
     return (
@@ -290,7 +269,7 @@ export default function ModelsOverview({
     }
     if (!modelId) return false
     const leafKey = `${providerKey}/${modelId}`
-    if (outline.modelEditability[leafKey]?.editable === false) return false
+    if (!outline.modelEditability[leafKey]?.editable) return false
     return outline.modelFieldEditability[leafKey]?.[baseField]?.editable !== false
   }
 
@@ -684,7 +663,7 @@ export default function ModelsOverview({
                                       {renderCellValue(formatPricingCompact(priceVal), price?.source)}
                                     </td>
                                     <td className="px-2 py-2.5 text-right">
-                                      {leaves.length > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] !== false && (
+                                      {leaves.length > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
                                         <button
                                           type="button"
                                           aria-label={t('setup.models.removeModel')}
@@ -783,54 +762,30 @@ export default function ModelsOverview({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.defaultModel')}</span>
-                <select
+                <Select
                   data-overview-default-model
                   disabled={!outline.defaultEditability.editable}
                   value={outline.defaultModel}
-                  onChange={(e) => onChangeDefaultModel(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border disabled:opacity-60"
-                >
-                  {outline.defaultModel &&
-                    !defaultPickerGroups.some((g) => g.options.some((o) => o.value === outline.defaultModel)) && (
-                      <option value={outline.defaultModel}>{outline.defaultModel}</option>
-                    )}
-                  {defaultPickerGroups.map((group) => (
-                    <optgroup key={group.label} label={group.label}>
-                      {group.options.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  onChange={onChangeDefaultModel}
+                  className={`${modelFieldClass} mt-1 w-full`}
+                  options={defaultOptions}
+                />
                 <span className="mt-1 block text-xs text-fw-text-muted">{t('setup.models.defaultHint')}</span>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.advisor')}</span>
-                <select
+                <Select
                   data-overview-advisor-model
                   disabled={outline.advisorConflict || !outline.advisorEditability.editable}
                   value={outline.advisorTarget}
-                  onChange={(e) => onChangeAdvisorModel(e.target.value || null)}
-                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border disabled:opacity-60"
-                >
-                  <option value="">{t('setup.models.advisorUnset')}</option>
-                  {outline.advisorTarget &&
-                    !concretePickerGroups.some((g) => g.options.some((o) => o.value === outline.advisorTarget)) && (
-                      <option value={outline.advisorTarget}>{outline.advisorTarget}</option>
-                    )}
-                  {concretePickerGroups.map((group) => (
-                    <optgroup key={group.label} label={group.label}>
-                      {group.options.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  onChange={(value) => onChangeAdvisorModel(value || null)}
+                  className={`${modelFieldClass} mt-1 w-full`}
+                  options={[
+                    { value: '', label: t('setup.models.advisorUnset') },
+                    ...withCurrent(concreteOptions, outline.advisorTarget),
+                  ]}
+                />
                 <span className={`mt-1 block text-xs ${outline.advisorConflict ? 'text-fw-warning' : 'text-fw-text-muted'}`}>
                   {outline.advisorConflict ? t('setup.models.advisorConflict') : t('setup.models.advisorHint')}
                 </span>
@@ -871,35 +826,24 @@ export default function ModelsOverview({
                       data-alias-row={alias.key}
                       className="flex flex-wrap items-center gap-2 rounded-lg border border-fw-border bg-fw-surface-sunken/40 px-3 py-2"
                     >
-                      <span className="min-w-24 font-mono text-xs font-medium text-fw-text-strong">
+                      <span className="w-24 max-w-[30%] break-all font-mono text-xs font-medium text-fw-text-strong">
                         {alias.key}
                       </span>
                       <span className="text-xs text-fw-text-muted">→</span>
-                      <select
+                      <Select
+                        aria-label={alias.key}
                         disabled={!aliasCanEdit}
                         value={alias.target}
-                        onChange={(e) => onSetAlias(alias.key, e.target.value)}
-                        className="min-w-44 flex-1 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1 text-xs text-fw-text-strong disabled:opacity-60"
-                      >
-                        {!concretePickerGroups.some((g) => g.options.some((o) => o.value === alias.target)) && (
-                          <option value={alias.target}>{alias.target}</option>
-                        )}
-                        {concretePickerGroups.map((group) => (
-                          <optgroup key={group.label} label={group.label}>
-                            {group.options.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ))}
-                      </select>
+                        onChange={(value) => onSetAlias(alias.key, value)}
+                        className={`${modelInlineFieldClass} flex-1`}
+                        options={withCurrent(concreteOptions, alias.target)}
+                      />
                       {aliasCanEdit && (
                         <button
                           type="button"
                           aria-label={t('setup.models.removeAlias')}
                           onClick={() => onRemoveAlias(alias.key)}
-                          className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
+                          className="inline-flex size-[30px] items-center justify-center rounded text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -911,7 +855,7 @@ export default function ModelsOverview({
 
               {addingAlias && (
                 <div className="mt-2.5 space-y-2 rounded-lg border border-fw-accent-border bg-fw-surface-sunken/50 p-3">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <input
                       type="text"
                       data-new-alias-name
@@ -921,43 +865,36 @@ export default function ModelsOverview({
                         setAliasError(null)
                       }}
                       placeholder={t('setup.models.aliasNamePlaceholder')}
-                      className="min-w-36 flex-1 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1.5 font-mono text-xs text-fw-text-strong"
+                      className={`${modelInlineFieldClass} grow basis-36 font-mono`}
                     />
-                    <span className="text-xs text-fw-text-muted">→</span>
-                    <select
+                    <Select
                       data-new-alias-target
+                      aria-label={t('setup.models.addAlias')}
                       value={newAliasTarget || firstOptionValue}
-                      onChange={(e) => setNewAliasTarget(e.target.value)}
-                      className="min-w-44 flex-1 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1.5 text-xs text-fw-text-strong"
-                    >
-                      {concretePickerGroups.map((group) => (
-                        <optgroup key={group.label} label={group.label}>
-                          {group.options.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      data-save-alias-btn
-                      onClick={handleAddAliasSubmit}
-                      className="rounded-md bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text"
-                    >
-                      {t('setup.models.add.addButton')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddingAlias(false)
-                        setAliasError(null)
-                      }}
-                      className="rounded-md border border-fw-border px-2.5 py-1.5 text-xs text-fw-text hover:bg-fw-hover"
-                    >
-                      {t('setup.models.sheet.cancel')}
-                    </button>
+                      onChange={setNewAliasTarget}
+                      className={`${modelInlineFieldClass} grow basis-52`}
+                      options={concreteOptions}
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-save-alias-btn
+                        onClick={handleAddAliasSubmit}
+                        className="h-[30px] rounded-md bg-fw-accent px-3 text-xs font-medium text-fw-accent-text"
+                      >
+                        {t('setup.models.add.addButton')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingAlias(false)
+                          setAliasError(null)
+                        }}
+                        className="rounded-md border border-fw-border px-2.5 py-1.5 text-xs text-fw-text hover:bg-fw-hover"
+                      >
+                        {t('setup.models.sheet.cancel')}
+                      </button>
+                    </div>
                   </div>
                   {aliasError && <div className="text-xs text-fw-danger">{aliasError}</div>}
                 </div>
@@ -1006,16 +943,7 @@ export default function ModelsOverview({
 
       {/* Cleanup Review modal */}
       {cleanupOpen && effective && effectiveCurrent && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="cleanup-dialog-title"
-          data-cleanup-dialog
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCleanupOpen(false)
-          }}
-        >
+        <ModelDialog aria-labelledby="cleanup-dialog-title" data-cleanup-dialog onClose={() => setCleanupOpen(false)}>
           <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
             <div className="flex items-center justify-between border-b border-fw-border px-5 py-4">
               <h3 id="cleanup-dialog-title" className="text-base font-semibold text-fw-text-strong">
@@ -1146,7 +1074,7 @@ export default function ModelsOverview({
                     const applied = await onApplyCleanup(selectedCleanupItems)
                     if (applied) setCleanupOpen(false)
                   }}
-                  className="rounded-lg bg-fw-accent px-4 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-50"
+                  className="h-[30px] rounded-lg bg-fw-accent px-4 text-xs font-medium text-fw-accent-text disabled:opacity-50"
                 >
                   {cleanupBusy
                     ? t('setup.models.cleanupVerifying')
@@ -1155,7 +1083,7 @@ export default function ModelsOverview({
               )}
             </div>
           </div>
-        </div>
+        </ModelDialog>
       )}
     </div>
   )

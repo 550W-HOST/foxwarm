@@ -1,5 +1,43 @@
+import { useEffect, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n/react'
 import type { FieldSource } from '../setupModels'
+
+const fieldBase = 'min-w-0 rounded-lg border border-fw-border-strong bg-fw-input text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-60'
+export const modelFieldClass = `${fieldBase} h-[38px] px-3 text-sm`
+export const modelInlineFieldClass = `${fieldBase} h-[30px] px-2.5 text-xs`
+
+// Full-page dialogs must escape the workbench pane's clipping and stacking context.
+export function ModelDialog({ children, onClose, ...attributes }: {
+  children: ReactNode
+  onClose?: () => void
+  'aria-labelledby': string
+  [key: `data-${string}`]: string | boolean
+}) {
+  useEffect(() => {
+    if (!onClose) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  return createPortal(
+    <div
+      {...attributes}
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose?.()
+      }}
+    >
+      {children}
+    </div>,
+    document.body
+  )
+}
 
 const SERVICE_COLORS: Record<string, string> = {
   openai: '#10a37f',

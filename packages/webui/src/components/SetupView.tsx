@@ -839,7 +839,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           }
           asOf={effectivePreview?.asOf || servicesCatalog?.asOf || ''}
           knownModels={catalogKnownModels}
-          editable={modelsOutline.ok ? modelsOutline.modelEditability[selectedLeaf.key]?.editable !== false : true}
+          editability={modelsOutline.ok ? modelsOutline.modelEditability[selectedLeaf.key] : undefined}
           fieldEditability={modelsOutline.ok ? modelsOutline.modelFieldEditability[selectedLeaf.key] : undefined}
           effectiveCurrent={isEffectiveCurrent}
           onSetField={(field, value) =>

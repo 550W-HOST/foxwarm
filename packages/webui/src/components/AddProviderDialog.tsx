@@ -41,7 +41,8 @@ import {
   type ListedProviderModel,
   type RawProviderInfo,
 } from '../setupModels'
-import { ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import { modelFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import Select from './Select'
 
 type CandidateModel = {
   id: string
@@ -157,15 +158,6 @@ export default function AddProviderDialog({
       listAbortRef.current?.abort()
     }
   }, [])
-
-  useEffect(() => {
-    if (mode !== 'modal' || !onClose) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mode, onClose])
 
   const detected = useMemo(() => parsePastedInput(searchOrPaste, services), [searchOrPaste, services])
   const maskedSearchDisplay = useMemo(() => {
@@ -698,6 +690,13 @@ export default function AddProviderDialog({
     (detected?.kind === 'url' && Boolean(detected.apiKey)) ||
     (detected?.kind === 'env-ambiguous' && detected.choices.some((c) => Boolean(c.apiKey)))
 
+  const changeProtocol = (value: string) => {
+    invalidateListing()
+    setSelectedModelIds([])
+    setDefaultModelId('')
+    setProviderType(value)
+  }
+
   const body = (
     <div className={mode === 'modal' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'space-y-4'}>
       {step === 'pick' ? (
@@ -944,7 +943,7 @@ export default function AddProviderDialog({
 
           {/* Custom endpoint URL (when Other service) */}
           {!isAddModelsMode && isCustomService && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
               <label className="block text-sm font-medium text-fw-text-strong">
                 <span>{t('setup.models.providerDialog.baseUrl')}</span>
                 <input
@@ -960,28 +959,18 @@ export default function AddProviderDialog({
                     setBaseUrl(e.target.value)
                   }}
                   placeholder="https://api.example.com/v1"
-                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
+                  className={`${modelFieldClass} mt-1 w-full`}
                 />
               </label>
               <label className="block text-sm font-medium text-fw-text-strong">
                 <span>{t('setup.models.providerDialog.protocol')}</span>
-                <select
+                <Select
                   data-add-protocol
                   value={providerType}
-                  onChange={(e) => {
-                    invalidateListing()
-                    setSelectedModelIds([])
-                    setDefaultModelId('')
-                    setProviderType(e.target.value)
-                  }}
-                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
-                >
-                  {MODEL_PROVIDER_TYPES.map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {protocolLabel(p.value)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={changeProtocol}
+                  className={`${modelFieldClass} mt-1 w-full`}
+                  options={MODEL_PROVIDER_TYPES.map(({ value }) => ({ value, label: protocolLabel(value) }))}
+                />
               </label>
             </div>
           )}
@@ -1023,12 +1012,12 @@ export default function AddProviderDialog({
                     setApiKey(e.target.value)
                   }}
                   placeholder={t('setup.models.add.apiKeyPlaceholder')}
-                  className="min-w-48 flex-1 rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 font-mono text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
+                  className={`${modelFieldClass} flex-auto basis-48 font-mono`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-3 py-2 text-xs font-medium text-fw-text hover:bg-fw-hover"
+                  className="inline-flex h-[38px] items-center gap-1 rounded-lg border border-fw-border px-3 text-xs font-medium text-fw-text hover:bg-fw-hover"
                 >
                   {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   {showKey ? t('setup.models.add.hide') : t('setup.models.add.show')}
@@ -1039,7 +1028,7 @@ export default function AddProviderDialog({
                     data-add-list-models
                     disabled={listing || (keyRequired && !apiKey.trim()) || (!selectedService && !baseUrl.trim())}
                     onClick={() => void runListModels()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 py-2 text-xs font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"
+                    className="inline-flex h-[38px] items-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 text-xs font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"
                   >
                     {listing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
                     {listing ? t('setup.models.add.listingModels') : t('setup.models.add.listModels')}
@@ -1223,21 +1212,16 @@ export default function AddProviderDialog({
               {selectedModelIds.length > 1 && (
                 <label className="block text-sm font-medium text-fw-text-strong">
                   <span>{t('setup.models.add.defaultModel')}</span>
-                  <select
+                  <Select
                     data-add-default-model
                     value={defaultModelId}
-                    onChange={(e) => setDefaultModelId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
-                  >
-                    {selectedModelIds.map((id) => {
+                    onChange={setDefaultModelId}
+                    className={`${modelFieldClass} mt-1 w-full`}
+                    options={selectedModelIds.map((id) => {
                       const cand = candidates.find((c) => c.id === id)
-                      return (
-                        <option key={id} value={id}>
-                          {cand && cand.name !== cand.id ? `${cand.name} (${cand.id})` : id}
-                        </option>
-                      )
+                      return { value: id, label: cand && cand.name !== id ? `${cand.name} (${id})` : id }
                     })}
-                  </select>
+                  />
                 </label>
               )}
 
@@ -1254,37 +1238,27 @@ export default function AddProviderDialog({
                   </span>
                 </button>
                 {showAdvanced && (
-                  <div className="grid grid-cols-1 gap-3 border-t border-fw-border px-3.5 py-3 sm:grid-cols-2">
-                    <label className="block text-xs font-medium text-fw-text-strong">
+                  <div className="grid grid-cols-1 items-end gap-3 border-t border-fw-border px-3.5 py-3 sm:grid-cols-2">
+                    <label className="block text-sm font-medium text-fw-text-strong">
                       <span>{t('setup.models.add.providerName')}</span>
                       <input
                         type="text"
                         data-add-provider-name
                         value={providerKey}
                         onChange={(e) => setProviderKey(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1.5 font-mono text-xs text-fw-text-strong"
+                        className={`${modelFieldClass} mt-1 w-full font-mono`}
                       />
                     </label>
                     {selectedService && serviceAllProtocols(selectedService).length > 1 && (
-                      <label className="block text-xs font-medium text-fw-text-strong">
+                      <label className="block text-sm font-medium text-fw-text-strong">
                         <span>{t('setup.models.providerDialog.protocol')}</span>
-                        <select
+                        <Select
                           data-add-service-protocol
                           value={providerType}
-                          onChange={(e) => {
-                            invalidateListing()
-                            setSelectedModelIds([])
-                            setDefaultModelId('')
-                            setProviderType(e.target.value)
-                          }}
-                          className="mt-1 w-full rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1.5 text-xs text-fw-text-strong"
-                        >
-                          {serviceAllProtocols(selectedService).map((proto) => (
-                            <option key={proto} value={proto}>
-                              {protocolLabel(proto)}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={changeProtocol}
+                          className={`${modelFieldClass} mt-1 w-full`}
+                          options={serviceAllProtocols(selectedService).map((value) => ({ value, label: protocolLabel(value) }))}
+                        />
                       </label>
                     )}
                   </div>
@@ -1331,7 +1305,7 @@ export default function AddProviderDialog({
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg border border-fw-border px-3 py-1.5 text-xs font-medium text-fw-text hover:bg-fw-hover"
+          className="h-9 rounded-lg border border-fw-border px-3 text-sm font-medium text-fw-text hover:bg-fw-hover"
         >
           {t('setup.models.sheet.cancel')}
         </button>
@@ -1341,7 +1315,7 @@ export default function AddProviderDialog({
         data-add-confirm
         disabled={submitting || busy || selectedModelIds.length === 0}
         onClick={() => void handleConfirm()}
-        className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-60"
+        className="h-9 rounded-lg bg-fw-accent px-4 text-sm font-medium text-fw-accent-text disabled:opacity-60"
       >
         {submitting || busy
           ? t('setup.models.saving')
@@ -1362,16 +1336,7 @@ export default function AddProviderDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="add-provider-title"
-      data-add-provider-dialog
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose?.()
-      }}
-    >
+    <ModelDialog aria-labelledby="add-provider-title" data-add-provider-dialog onClose={onClose}>
       <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-fw-border px-5 py-4">
           <h3 id="add-provider-title" className="text-base font-semibold text-fw-text-strong">
@@ -1393,6 +1358,6 @@ export default function AddProviderDialog({
         {body}
         {footer}
       </div>
-    </div>
+    </ModelDialog>
   )
 }

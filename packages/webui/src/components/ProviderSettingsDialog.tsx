@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { AlertTriangle, Code2, Eye, EyeOff, KeyRound, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
@@ -12,7 +12,8 @@ import {
   type ProviderSettingsPatch,
   type RawProviderInfo,
 } from '../setupModels'
-import { ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import { modelFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import Select from './Select'
 
 interface ProviderSettingsDialogProps {
   providerKey: string
@@ -45,8 +46,8 @@ export default function ProviderSettingsDialog({
     isEditable && rawProvider.fieldEditability[name]?.editable !== false
   const hasLockedFields =
     isEditable && Object.values(rawProvider.fieldEditability).some((info) => !info.editable)
-  const serviceSwitchable =
-    isFieldEditable('service') && isFieldEditable('baseUrl') && isFieldEditable('providerType')
+  const protocolEditable = isFieldEditable('providerType') && isFieldEditable('provider')
+  const serviceSwitchable = isFieldEditable('service') && isFieldEditable('baseUrl') && protocolEditable
   const initialServiceId = rawProvider.service ?? ''
   const initialSelectedService = services.find((s) => s.id === initialServiceId) ?? null
   // Keep undeclared providerType distinct from an explicit one so untouched Apply writes nothing.
@@ -98,14 +99,6 @@ export default function ProviderSettingsDialog({
   const [disallowEmptyResponse, setDisallowEmptyResponse] = useState<'unset' | 'retry' | 'accept'>(initialDisallowEmpty)
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
 
   const protocolOptions = selectedService
     ? serviceAllProtocols(selectedService)
@@ -222,20 +215,10 @@ export default function ProviderSettingsDialog({
     onApply(patch, secretFallback)
   }
 
-  const inputClass =
-    'mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-60'
+  const inputClass = `${modelFieldClass} mt-1 w-full`
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="provider-dialog-title"
-      data-provider-settings-dialog={providerKey}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
+    <ModelDialog aria-labelledby="provider-dialog-title" data-provider-settings-dialog={providerKey} onClose={onClose}>
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl"
@@ -298,47 +281,37 @@ export default function ProviderSettingsDialog({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.service')}</span>
-              <select
+              <Select
                 value={serviceId}
                 disabled={!serviceSwitchable || !catalogLoaded}
-                onChange={(e) => handleServiceChange(e.target.value)}
+                onChange={handleServiceChange}
                 className={inputClass}
-              >
-                <option value="">{t('setup.models.otherService')}</option>
-                {serviceId && !services.some((s) => s.id === serviceId) && (
-                  <option value={serviceId}>{serviceId}</option>
-                )}
-                {services.map((svc) => (
-                  <option key={svc.id} value={svc.id}>
-                    {svc.name}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: t('setup.models.otherService') },
+                  ...(serviceId && !selectedService ? [{ value: serviceId, label: serviceId }] : []),
+                  ...services.map((svc) => ({ value: svc.id, label: svc.name })),
+                ]}
+              />
             </label>
 
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.protocol')}</span>
-              <select
+              <Select
                 value={providerType}
-                disabled={!isFieldEditable('providerType') || (!catalogLoaded && Boolean(serviceId))}
-                onChange={(e) => {
-                  setProviderType(e.target.value)
+                disabled={!protocolEditable || (!catalogLoaded && Boolean(serviceId))}
+                onChange={(value) => {
+                  setProviderType(value)
                   setProtocolTouched(true)
                 }}
                 className={inputClass}
-              >
-                {providerType && !protocolOptions.includes(providerType) && (
-                  <option value={providerType}>{protocolLabel(providerType)}</option>
-                )}
-                {protocolOptions.map((proto) => (
-                  <option key={proto} value={proto}>
-                    {protocolLabel(proto)}
-                  </option>
-                ))}
-              </select>
+                options={(providerType && !protocolOptions.includes(providerType)
+                  ? [providerType, ...protocolOptions]
+                  : protocolOptions
+                ).map((value) => ({ value, label: protocolLabel(value) }))}
+              />
             </label>
           </div>
 
@@ -382,7 +355,7 @@ export default function ProviderSettingsDialog({
                   }
                 }}
                 placeholder={t('setup.models.add.apiKeyPlaceholder')}
-                className="min-w-0 flex-1 rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 font-mono text-sm text-fw-text-strong outline-none focus:border-fw-accent-border disabled:opacity-60"
+                className={`${modelFieldClass} flex-1 font-mono`}
               />
               <button
                 type="button"
@@ -406,7 +379,7 @@ export default function ProviderSettingsDialog({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.contextLimit')}</span>
               <input
@@ -435,35 +408,37 @@ export default function ProviderSettingsDialog({
             </label>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             {!perMessageUnsupported && (
               <label className="block text-sm font-medium text-fw-text-strong">
                 <span>{t('setup.models.providerDialog.perMessageEffort')}</span>
-                <select
+                <Select
                   disabled={!isFieldEditable('perMessageEffort')}
                   value={perMessageEffort}
-                  onChange={(e) => setPerMessageEffort(e.target.value as 'unset' | 'on' | 'off')}
+                  onChange={(value) => setPerMessageEffort(value as 'unset' | 'on' | 'off')}
                   className={inputClass}
-                >
-                  <option value="unset">{t('setup.models.sheet.src.builtin')}</option>
-                  <option value="on">{t('setup.models.sheet.on')}</option>
-                  <option value="off">{t('setup.models.sheet.off')}</option>
-                </select>
+                  options={[
+                    { value: 'unset', label: t('setup.models.sheet.src.builtin') },
+                    { value: 'on', label: t('setup.models.sheet.on') },
+                    { value: 'off', label: t('setup.models.sheet.off') },
+                  ]}
+                />
               </label>
             )}
 
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.listPrices')}</span>
-              <select
+              <Select
                 disabled={!isFieldEditable('listPrices')}
                 value={listPrices}
-                onChange={(e) => setListPrices(e.target.value as 'default' | 'noLong' | 'off')}
+                onChange={(value) => setListPrices(value as 'default' | 'noLong' | 'off')}
                 className={inputClass}
-              >
-                <option value="default">{t('setup.models.providerDialog.listPricesDefault')}</option>
-                <option value="noLong">{t('setup.models.providerDialog.listPricesNoLong')}</option>
-                <option value="off">{t('setup.models.providerDialog.listPricesOff')}</option>
-              </select>
+                options={[
+                  { value: 'default', label: t('setup.models.providerDialog.listPricesDefault') },
+                  { value: 'noLong', label: t('setup.models.providerDialog.listPricesNoLong') },
+                  { value: 'off', label: t('setup.models.providerDialog.listPricesOff') },
+                ]}
+              />
             </label>
 
             {listPrices !== 'off' && (
@@ -484,16 +459,17 @@ export default function ProviderSettingsDialog({
 
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.sheet.emptyResponse')}</span>
-              <select
+              <Select
                 disabled={!isFieldEditable('disallowEmptyResponse')}
                 value={disallowEmptyResponse}
-                onChange={(e) => setDisallowEmptyResponse(e.target.value as 'unset' | 'retry' | 'accept')}
+                onChange={(value) => setDisallowEmptyResponse(value as 'unset' | 'retry' | 'accept')}
                 className={inputClass}
-              >
-                <option value="unset">{t('setup.models.sheet.src.standard')}</option>
-                <option value="accept">{t('setup.models.sheet.emptyAccept')}</option>
-                <option value="retry">{t('setup.models.sheet.emptyRetry')}</option>
-              </select>
+                options={[
+                  { value: 'unset', label: t('setup.models.sheet.src.standard') },
+                  { value: 'accept', label: t('setup.models.sheet.emptyAccept') },
+                  { value: 'retry', label: t('setup.models.sheet.emptyRetry') },
+                ]}
+              />
             </label>
           </div>
 
@@ -504,17 +480,16 @@ export default function ProviderSettingsDialog({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-3 py-3 sm:px-5">
           <button
             type="button"
             disabled={!isEditable}
             onClick={onRemove}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-3 py-1.5 text-xs font-medium text-fw-danger hover:border-fw-danger-border hover:bg-fw-danger-surface disabled:opacity-50"
+            className="mr-auto inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs font-medium text-fw-danger hover:border-fw-danger-border hover:bg-fw-danger-surface disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t('setup.models.providerDialog.removeProvider')}
           </button>
-          <div className="flex-1" />
           <button
             type="button"
             onClick={onClose}
@@ -525,12 +500,12 @@ export default function ProviderSettingsDialog({
           <button
             type="submit"
             disabled={busy || !isEditable}
-            className="rounded-lg bg-fw-accent px-4 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-60"
+            className="h-[30px] rounded-lg bg-fw-accent px-2.5 text-xs font-medium text-fw-accent-text disabled:opacity-60"
           >
             {t('setup.models.providerDialog.saveChanges')}
           </button>
         </div>
       </form>
-    </div>
+    </ModelDialog>
   )
 }

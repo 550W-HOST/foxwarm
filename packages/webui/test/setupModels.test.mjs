@@ -153,6 +153,71 @@ providers:
   assert.doesNotMatch(collapsed, /contextLimit:/)
 })
 
+test('singular member sequences preserve their paths, quoting, and unrelated providers across edits and cleanup', () => {
+  const yaml = `default: use
+models:
+  use: a/demo
+  a:
+    provider: 'openai-ws' # protocol
+    model:
+      - "quoted" # keep
+      - id: demo
+        contextLimit: 330000
+        effort: {allowed: [low, high], default: high}
+        extra: [a,b]
+  b:
+    models: [demo]
+`
+  const info = mod.inspectModelsYaml(yaml)
+  assert.deepEqual(info.providers.a.modelIds, ['quoted', 'demo'])
+  assert.equal(info.modelEditability['a/demo'].editable, true)
+  const updated = mod.updateProviderSettingsInYaml(yaml, 'a', { providerType: 'openai-responses' })
+  assert.equal(updated, yaml.replace('openai-ws', 'openai-responses'))
+  const service = mod.updateProviderSettingsInYaml(updated, 'a', { service: 'openai', providerType: null })
+  assert.doesNotMatch(service, /provider(Type)?:/)
+  const promoted = mod.setModelFieldInYaml(yaml, 'a', 'quoted', 'maxOutput', 5000)
+  assert.match(promoted, /- id: "quoted" # keep\n        maxOutput: 5000/)
+  assert.equal(mod.removeModelFieldInYaml(promoted, 'a', 'quoted', 'maxOutput'), yaml)
+  const edited = mod.setModelFieldInYaml(yaml, 'a', 'demo', 'contextLimit', 350000)
+  assert.equal(edited, yaml.replace('330000', '350000'))
+  const appended = mod.addModelsToProviderInYaml(edited, 'a', ['demo', 'new'])
+  assert.equal(appended, edited.replace('  b:', '      - new\n  b:'))
+  assert.equal(mod.removeModelFromProviderInYaml(appended, 'a', 'new'), edited)
+  const cleaned = mod.applyRedundantCleanupInYaml(edited, [
+    { scope: 'model', providerKey: 'a', modelId: 'demo', field: 'effort' },
+  ])
+  assert.equal(cleaned, edited.replace(/^ +effort: .*\n/m, ''))
+})
+
+test('singular lists honor shared nodes, plural precedence and scalar compatibility', () => {
+  const yaml = `providers:
+  a:
+    provider: &proto openai-ws
+    model: &rows [{id: shared, contextLimit: 1234}]
+  b:
+    provider: *proto
+    model: *rows
+  c:
+    models: [active]
+    model: [ignored]
+  d:
+    model: legacy
+`
+  const info = mod.inspectModelsYaml(yaml)
+  for (const key of ['a', 'b']) {
+    assert.equal(info.modelEditability[`${key}/shared`].editable, false)
+    assert.equal(mod.updateProviderSettingsInYaml(yaml, key, { providerType: 'anthropic' }), yaml)
+    assert.equal(mod.setModelFieldInYaml(yaml, key, 'shared', 'contextLimit', 5000), yaml)
+    assert.equal(mod.removeModelFieldInYaml(yaml, key, 'shared', 'contextLimit'), yaml)
+    assert.equal(mod.removeModelFromProviderInYaml(yaml, key, 'shared'), yaml)
+    assert.equal(mod.addModelsToProviderInYaml(yaml, key, ['new']), yaml)
+  }
+  assert.deepEqual(info.providers.c.modelIds, ['active'])
+  assert.equal(mod.setModelFieldInYaml(yaml, 'c', 'ignored', 'contextLimit', 5000), yaml)
+  assert.equal(info.modelEditability['d/legacy'].editable, false)
+  assert.equal(mod.setModelFieldInYaml(yaml, 'd', 'legacy', 'contextLimit', 5000), yaml)
+})
+
 test('anchored rows, aliases, models:*rows, scalar models and model: compat are never corrupted', () => {
   const yaml = `defaults:
   contextLimit: 200000

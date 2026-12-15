@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangle, Code2, Sparkles, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import {
@@ -13,14 +13,15 @@ import {
   type EffectiveProvider,
   type KnownModelRow,
 } from '../setupModels'
-import { sameJsonValue, ServiceAvatar, SourcePill, useModelFormatters } from './modelUiHelpers'
+import { modelInlineFieldClass, sameJsonValue, ModelDialog, ServiceAvatar, SourcePill, useModelFormatters } from './modelUiHelpers'
+import Select from './Select'
 
 interface ModelSheetProps {
   leaf: EffectiveModelLeaf
   provider: Extract<EffectiveProvider, { kind: 'concrete' }> | null
   asOf: string
   knownModels: readonly KnownModelRow[]
-  editable?: boolean
+  editability?: EditabilityInfo
   fieldEditability?: Record<string, EditabilityInfo>
   effectiveCurrent?: boolean
   onSetField: (field: string, value: unknown) => void
@@ -48,7 +49,7 @@ export default function ModelSheet({
   provider,
   asOf,
   knownModels,
-  editable = true,
+  editability,
   fieldEditability,
   effectiveCurrent = true,
   onSetField,
@@ -58,6 +59,7 @@ export default function ModelSheet({
 }: ModelSheetProps) {
   const { t } = useI18n()
   const { effortLabel, formatList } = useModelFormatters()
+  const editable = editability?.editable === true
   const canMutate = editable && effectiveCurrent
   const [editing, setEditing] = useState<EditableField | null>(null)
   const [numberDraft, setNumberDraft] = useState('')
@@ -70,24 +72,22 @@ export default function ModelSheet({
   const [priceOutputDraft, setPriceOutputDraft] = useState('')
   const [knownAsDraft, setKnownAsDraft] = useState('')
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
   const likelyKnown = useMemo(
     () => findLikelyKnownModels(leaf.upstreamModelId || leaf.modelId, knownModels, 6),
     [knownModels, leaf.modelId, leaf.upstreamModelId]
   )
 
-  const sortedKnownModels = useMemo(() => {
+  const knownOptions = useMemo(() => {
     const likelyIds = new Set(likelyKnown.map((m) => m.id))
     const rest = knownModels.filter((m) => !likelyIds.has(m.id)).sort((a, b) => a.name.localeCompare(b.name))
-    return { likely: likelyKnown, rest }
-  }, [knownModels, likelyKnown])
+    const option = (item: KnownModelRow) => ({ value: item.id, label: `${item.name} (${item.id})` })
+    return [
+      { value: '', label: t('setup.models.sheet.selectKnown') },
+      ...likelyKnown.map(option),
+      ...(likelyKnown.length && rest.length ? [{ value: '──────────', label: '──────────', disabled: true }] : []),
+      ...rest.map(option),
+    ]
+  }, [knownModels, likelyKnown, t])
 
   const field = (name: string) => leaf.fields[name]
   const effortAllowedField = field('effort.allowed')
@@ -256,30 +256,16 @@ export default function ModelSheet({
           <div className="rounded-lg border border-fw-border bg-fw-surface-sunken/70 p-3 text-xs text-fw-text">
             <p>{t('setup.models.sheet.unknownCallout')}</p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <label htmlFor="model-sheet-known-as" className="font-medium text-fw-text-strong">
+              <label htmlFor="model-sheet-known-as" className="font-medium text-fw-text-strong max-sm:w-full">
                 {t('setup.models.sheet.useKnown')}
               </label>
-              <select
+              <Select
                 id="model-sheet-known-as"
                 value={knownAsDraft}
-                onChange={(e) => setKnownAsDraft(e.target.value)}
-                className="min-w-48 flex-1 rounded-md border border-fw-border-strong bg-fw-surface px-2.5 py-1.5 text-xs text-fw-text-strong outline-none focus:border-fw-accent-border"
-              >
-                <option value="">{t('setup.models.sheet.selectKnown')}</option>
-                {sortedKnownModels.likely.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} ({item.id})
-                  </option>
-                ))}
-                {sortedKnownModels.likely.length > 0 && sortedKnownModels.rest.length > 0 && (
-                  <option disabled>──────────</option>
-                )}
-                {sortedKnownModels.rest.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} ({item.id})
-                  </option>
-                ))}
-              </select>
+                onChange={setKnownAsDraft}
+                className={`${modelInlineFieldClass} flex-1`}
+                options={knownOptions}
+              />
               <button
                 type="button"
                 disabled={!knownAsDraft || !canMutate}
@@ -288,7 +274,7 @@ export default function ModelSheet({
                   onSetField('knownAs', knownAsDraft)
                   setKnownAsDraft('')
                 }}
-                className="rounded-md bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-50"
+                className="h-[30px] rounded-md bg-fw-accent px-3 text-xs font-medium text-fw-accent-text disabled:opacity-50"
               >
                 {t('setup.models.sheet.use')}
               </button>
@@ -464,22 +450,13 @@ export default function ModelSheet({
       : t('setup.models.sheet.ctxBuiltinHint', { value: formatTokenCount(builtin) })
   }
 
-  const sheetGridCols = 'grid-cols-[164px_minmax(0,1fr)_148px_156px]'
-  const rowClass = `grid ${sheetGridCols} items-start gap-3 border-b border-fw-border px-5 py-3 text-sm last:border-b-0`
-  const fromCellClass = 'flex justify-start'
-  const actionCellClass = 'flex justify-end'
+  const sheetGridCols = 'md:grid-cols-[146px_minmax(0,1fr)_116px_150px]'
+  const rowClass = `grid grid-cols-[minmax(0,1fr)_auto] ${sheetGridCols} items-center gap-2 border-b border-fw-border px-5 py-3 text-sm last:border-b-0 md:gap-3`
+  const fromCellClass = 'flex justify-end max-md:col-start-2 max-md:row-start-1 md:justify-start'
+  const actionCellClass = 'flex justify-end max-md:col-start-2 [&_button]:min-h-[30px]'
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="model-sheet-title"
-      data-model-sheet={leaf.key}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
+    <ModelDialog aria-labelledby="model-sheet-title" data-model-sheet={leaf.key} onClose={onClose}>
       <div className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
@@ -505,7 +482,7 @@ export default function ModelSheet({
           {!editable && (
             <div data-sheet-shared-readonly className="flex flex-wrap items-center gap-2 border-b border-fw-warning-border bg-fw-warning-surface/60 px-5 py-2.5 text-xs text-fw-warning">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 flex-1">{t('setup.models.sheet.sharedReadonly')}</span>
+              <span className="min-w-0 flex-1">{!editability || editability.reason === 'non-seq' ? t('setup.models.modelsNonSeqHint') : t('setup.models.sheet.sharedReadonly')}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -532,7 +509,7 @@ export default function ModelSheet({
           )}
 
           {/* Column header */}
-          <div className={`grid ${sheetGridCols} gap-3 border-b border-fw-border bg-fw-surface-sunken px-5 py-2 text-xs font-medium text-fw-text-muted`}>
+          <div className={`hidden md:grid ${sheetGridCols} gap-3 border-b border-fw-border bg-fw-surface-sunken px-5 py-2 text-xs font-medium text-fw-text-muted`}>
             <div>{t('setup.models.sheet.colSetting')}</div>
             <div>{t('setup.models.sheet.colValue')}</div>
             <div>{t('setup.models.sheet.colFrom')}</div>
@@ -552,7 +529,7 @@ export default function ModelSheet({
                   onChange={(e) => setNumberDraft(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && applyEdit()}
                   autoFocus
-                  className="w-36 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1 font-mono text-xs text-fw-text-strong outline-none focus:border-fw-accent-border"
+                  className={`${modelInlineFieldClass} w-36 max-w-full font-mono`}
                 />
               ) : (
                 <>
@@ -578,7 +555,7 @@ export default function ModelSheet({
                   onChange={(e) => setNumberDraft(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && applyEdit()}
                   autoFocus
-                  className="w-36 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1 font-mono text-xs text-fw-text-strong outline-none focus:border-fw-accent-border"
+                  className={`${modelInlineFieldClass} w-36 max-w-full font-mono`}
                 />
               ) : (
                 <div className="font-medium text-fw-text-strong">{formatTokenCount(outField?.value as number)}</div>
@@ -591,7 +568,7 @@ export default function ModelSheet({
           {/* Reasoning effort */}
           <div className={rowClass} data-sheet-row="effort">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.effort')}</div>
-            <div className="min-w-0">
+            <div className={editing === 'effort' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'effort' ? (
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-1.5">
@@ -620,17 +597,15 @@ export default function ModelSheet({
                   </div>
                   <div className="flex items-center gap-2 text-xs">
                     <span className="text-fw-text-muted">{t('setup.models.badge.default')}:</span>
-                    <select
+                    <Select
+                      aria-label={t('setup.models.badge.default')}
                       value={effortDefaultDraft}
-                      onChange={(e) => setEffortDefaultDraft(e.target.value)}
-                      className="rounded-md border border-fw-border-strong bg-fw-input px-2 py-0.5 text-xs text-fw-text-strong"
-                    >
-                      {EFFORT_LEVELS.filter((lvl) => effortAllowedDraft.includes(lvl)).map((lvl) => (
-                        <option key={lvl} value={lvl}>
-                          {effortLabel(lvl)}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setEffortDefaultDraft}
+                      className={modelInlineFieldClass}
+                      options={EFFORT_LEVELS.filter((lvl) => effortAllowedDraft.includes(lvl)).map((value) => ({
+                        value, label: effortLabel(value),
+                      }))}
+                    />
                   </div>
                 </div>
               ) : (
@@ -728,7 +703,7 @@ export default function ModelSheet({
           {/* Pricing */}
           <div className={rowClass} data-sheet-row="pricing">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.price')}</div>
-            <div className="min-w-0">
+            <div className={editing === 'pricing' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'pricing' ? (
                 <div className="grid grid-cols-3 gap-2">
                   <label className="block text-xs text-fw-text-muted">
@@ -739,7 +714,7 @@ export default function ModelSheet({
                       step="0.01"
                       value={priceInputDraft}
                       onChange={(e) => setPriceInputDraft(e.target.value)}
-                      className="mt-0.5 w-full rounded-md border border-fw-border-strong bg-fw-input px-2 py-1 font-mono text-xs text-fw-text-strong"
+                      className={`${modelInlineFieldClass} mt-0.5 w-full font-mono`}
                     />
                   </label>
                   <label className="block text-xs text-fw-text-muted">
@@ -750,7 +725,7 @@ export default function ModelSheet({
                       step="0.01"
                       value={priceCachedDraft}
                       onChange={(e) => setPriceCachedDraft(e.target.value)}
-                      className="mt-0.5 w-full rounded-md border border-fw-border-strong bg-fw-input px-2 py-1 font-mono text-xs text-fw-text-strong"
+                      className={`${modelInlineFieldClass} mt-0.5 w-full font-mono`}
                     />
                   </label>
                   <label className="block text-xs text-fw-text-muted">
@@ -761,7 +736,7 @@ export default function ModelSheet({
                       step="0.01"
                       value={priceOutputDraft}
                       onChange={(e) => setPriceOutputDraft(e.target.value)}
-                      className="mt-0.5 w-full rounded-md border border-fw-border-strong bg-fw-input px-2 py-1 font-mono text-xs text-fw-text-strong"
+                      className={`${modelInlineFieldClass} mt-0.5 w-full font-mono`}
                     />
                   </label>
                 </div>
@@ -802,7 +777,7 @@ export default function ModelSheet({
           {/* Upstream model ID */}
           <div className={rowClass} data-sheet-row="upstreamModelId">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.upstream')}</div>
-            <div className="min-w-0">
+            <div className={editing === 'upstreamModelId' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'upstreamModelId' ? (
                 <input
                   type="text"
@@ -810,7 +785,7 @@ export default function ModelSheet({
                   onChange={(e) => setTextDraft(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && applyEdit()}
                   autoFocus
-                  className="w-full rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1 font-mono text-xs text-fw-text-strong outline-none focus:border-fw-accent-border"
+                  className={`${modelInlineFieldClass} w-full font-mono`}
                 />
               ) : (
                 <div className="break-all font-mono text-xs text-fw-text-strong">{leaf.upstreamModelId}</div>
@@ -833,19 +808,21 @@ export default function ModelSheet({
           {showHistoryReasoning && (
             <div className={rowClass} data-sheet-row="historyReasoningField">
               <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.historyReasoningField')}</div>
-              <div className="min-w-0">
+              <div className={editing === 'historyReasoningField' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
                 {editing === 'historyReasoningField' ? (
-                  <select
+                  <Select
+                    aria-label={t('setup.models.sheet.historyReasoningField')}
                     value={textDraft}
-                    onChange={(e) => setTextDraft(e.target.value)}
-                    className="rounded-md border border-fw-border-strong bg-fw-input px-2 py-1 text-xs text-fw-text-strong"
-                  >
-                    <option value="">{t('setup.models.sheet.off')}</option>
-                    <option value="reasoning_content">reasoning_content</option>
-                    <option value="reasoning">reasoning</option>
-                  </select>
+                    onChange={setTextDraft}
+                    className={`${modelInlineFieldClass} w-full`}
+                    options={[
+                      { value: '', label: t('setup.models.sheet.off') },
+                      { value: 'reasoning_content', label: 'reasoning_content' },
+                      { value: 'reasoning', label: 'reasoning' },
+                    ]}
+                  />
                 ) : (
-                  <div className="font-mono text-xs text-fw-text-strong">
+                  <div className="break-all font-mono text-xs text-fw-text-strong">
                     {typeof historyReasoningField?.value === 'string' && historyReasoningField.value
                       ? historyReasoningField.value
                       : t('setup.models.sheet.off')}
@@ -881,14 +858,16 @@ export default function ModelSheet({
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.emptyResponse')}</div>
             <div className="min-w-0">
               {editing === 'disallowEmptyResponse' ? (
-                <select
+                <Select
+                  aria-label={t('setup.models.sheet.emptyResponse')}
                   value={boolDraft ? 'retry' : 'accept'}
-                  onChange={(e) => setBoolDraft(e.target.value === 'retry')}
-                  className="rounded-md border border-fw-border-strong bg-fw-input px-2 py-1 text-xs text-fw-text-strong"
-                >
-                  <option value="accept">{t('setup.models.sheet.emptyAccept')}</option>
-                  <option value="retry">{t('setup.models.sheet.emptyRetry')}</option>
-                </select>
+                  onChange={(value) => setBoolDraft(value === 'retry')}
+                  className={`${modelInlineFieldClass} max-w-full`}
+                  options={[
+                    { value: 'accept', label: t('setup.models.sheet.emptyAccept') },
+                    { value: 'retry', label: t('setup.models.sheet.emptyRetry') },
+                  ]}
+                />
               ) : (
                 <div className="text-fw-text-strong">
                   {emptyField?.value ? t('setup.models.sheet.emptyRetry') : t('setup.models.sheet.emptyAccept')}
@@ -902,7 +881,7 @@ export default function ModelSheet({
           {/* Idle compaction */}
           <div className={rowClass} data-sheet-row="idleCompactMinutes">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.idleCompact')}</div>
-            <div className="min-w-0">
+            <div className={editing === 'idleCompactMinutes' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'idleCompactMinutes' ? (
                 <div className="flex items-center gap-2">
                   <input
@@ -913,7 +892,7 @@ export default function ModelSheet({
                     onChange={(e) => setNumberDraft(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && applyEdit()}
                     autoFocus
-                    className="w-24 rounded-md border border-fw-border-strong bg-fw-input px-2 py-1 font-mono text-xs text-fw-text-strong"
+                    className={`${modelInlineFieldClass} w-24 font-mono`}
                   />
                   <span className="text-xs text-fw-text-muted">{t('setup.models.sheet.minutes')}</span>
                 </div>
@@ -931,13 +910,12 @@ export default function ModelSheet({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3">
           {asOf && (
-            <span className="text-xs text-fw-text-muted">
+            <span className="mr-auto text-xs text-fw-text-muted">
               {t('setup.models.sheet.asOf', { date: asOf })}
             </span>
           )}
-          <div className="flex-1" />
           <button
             type="button"
             onClick={() => {
@@ -952,12 +930,12 @@ export default function ModelSheet({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-fw-accent px-3.5 py-1.5 text-xs font-medium text-fw-accent-text"
+            className="h-[30px] rounded-lg bg-fw-accent px-3.5 text-xs font-medium text-fw-accent-text"
           >
             {t('setup.models.sheet.done')}
           </button>
         </div>
       </div>
-    </div>
+    </ModelDialog>
   )
 }

@@ -8,6 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
 async function startLoopbackListServer(handlerOrPayload) {
   const requests = []
@@ -186,6 +187,111 @@ providers:
     await fixture.retainDiagnostics()
     throw error
   } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('Overview edits mixed model lists through cleanup, provider settings, YAML save and reopen', async () => {
+  const fixture = await createHostFixture('setup-models-member-lists')
+  const peer = await startLoopbackListServer([{ id: 'added' }])
+  try {
+    const yaml = `default: primary
+defaults:
+  imageInput: true
+models:
+  primary: relay/shared-id
+  relay:
+    provider: openai-ws # keep protocol key
+    baseUrl: ${peer.baseUrl}
+    contextLimit: 300000
+    model:
+      - id: shared-id
+        contextLimit: 330000 # window
+        imageInput: true
+      - remove-me
+  other:
+    providerType: openai-completions
+    models:
+      - id: shared-id
+        imageInput: true
+`
+    await writeFile(fixture.modelPath, yaml)
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1100, height: 860 })
+    const openModels = async () => {
+      await waitForWebUiReady(page)
+      await page.evaluate(() => { location.hash = 'setup' })
+      await page.waitForSelector('#setup-tab-models', { visible: true })
+      await page.click('#setup-tab-models')
+      await page.waitForSelector('[data-provider-add-models="relay"]:enabled')
+    }
+    const row = '[data-model-row="relay/shared-id"]'
+    const ctx = '[data-sheet-row="contextLimit"]'
+    const waitWindow = (value) => page.waitForFunction((sel, v) => document.querySelector(sel)?.innerText.includes(v), {}, ctx, value)
+    await openModels()
+    await page.click('[data-cleanup-review]')
+    await page.waitForSelector('[data-cleanup-dialog]')
+    assert.equal((await page.$$('[data-cleanup-dialog] input:checked')).length, 2)
+    await page.click('[data-cleanup-apply]')
+    await page.waitForSelector('[data-cleanup-dialog]', { hidden: true })
+    await page.waitForSelector('[data-provider-add-models="relay"]:enabled')
+    assert.equal(await page.$('[data-cleanup-banner]'), null)
+
+    await page.click(row)
+    await waitWindow('330K')
+    await page.click('[data-sheet-reset="contextLimit"]')
+    await waitWindow('300K')
+    await page.click('[data-sheet-edit="contextLimit"]')
+    await page.click(`${ctx} input`, { clickCount: 3 })
+    await page.keyboard.type('350000')
+    await page.click(`${ctx} button`)
+    await waitWindow('350K')
+    await page.keyboard.press('Escape')
+
+    await page.click('[data-provider-settings="relay"]')
+    const protocol = '[data-provider-settings-dialog] [role="combobox"][value="openai-ws"]'
+    await page.waitForSelector(protocol)
+    const fields = await page.$$eval('[data-provider-settings-dialog] :is(input[type="number"], [role="combobox"])', (els) =>
+      els.map((el) => ({ value: el.value, height: el.getBoundingClientRect().height })))
+    const windowHeight = fields.find((f) => f.value === '300000').height
+    assert(fields.every((f) => f.height === windowHeight), 'provider choices and number fields share a height')
+    await chooseSelectOption(page, protocol, 'openai-responses')
+    await page.click('[data-provider-settings-dialog] button[type="submit"]')
+    const add = '[data-provider-add-models="relay"]:enabled'
+    await page.waitForSelector(add)
+    await page.click(add)
+    await page.waitForSelector('[data-add-model-row="added"]')
+    await page.click('[data-add-model-row="added"] input')
+    await page.click('[data-add-confirm]')
+    await page.waitForSelector('[data-model-row="relay/added"]')
+    await page.click('[data-model-row="relay/remove-me"] button[aria-label="Remove model"]')
+    await page.waitForSelector('[data-model-row="relay/remove-me"]', { hidden: true })
+    const options = await readSelectOptions(page, '[data-overview-advisor-model]')
+    const matches = options.filter((o) => o.value.endsWith('/shared-id'))
+    assert.equal(matches.length, 2)
+    assert.notEqual(matches[0].label, matches[1].label)
+    await chooseSelectOption(page, '[data-overview-advisor-model]', 'relay/added')
+    await page.click('[data-models-view="yaml"]')
+    await page.waitForFunction(() => document.querySelector('[aria-label="Models YAML editor"]')?.textContent.includes('contextLimit: 350000'))
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save models').click())
+    await page.waitForFunction(() => document.querySelector('[data-save-feedback="models"]')?.innerText.includes('Models saved'))
+    const saved = await readFile(fixture.modelPath, 'utf8')
+    assert.match(saved, /^default: primary\ndefaults:\n  imageInput: true\nmodels:\n  primary: relay\/shared-id/)
+    assert.match(saved, /provider: openai-responses # keep protocol key/)
+    assert.match(saved, /model:\n      - id: shared-id\n        contextLimit: 350000\n      - added/)
+    assert.match(saved, /other:\n    providerType: openai-completions\n    models:\n      - shared-id/)
+    assert.doesNotMatch(saved, /providers:|remove-me|^        imageInput:|providerType: openai-responses/m)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await openModels()
+    assert.equal(await page.$eval('[data-overview-advisor-model]', (el) => el.value), 'relay/added')
+    await page.click(row)
+    await waitWindow('350K')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await peer.close()
     await fixture.cleanup()
   }
 })
