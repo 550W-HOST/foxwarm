@@ -70,25 +70,24 @@ function buildEfforts(model) {
   return { allowed, default: defaultLevel }
 }
 
-function buildPricing(model) {
+function rates(cost) {
+  return {
+    input: typeof cost.cache_write === 'number' && cost.cache_write > 0 ? cost.cache_write : cost.input,
+    cached: typeof cost.cache_read === 'number' ? cost.cache_read : cost.input,
+    output: cost.output,
+  }
+}
+
+export function buildPricing(model) {
   const cost = model.cost
   if (!cost || typeof cost.input !== 'number' || typeof cost.output !== 'number') {
     return { pricing: null, longContext: null }
   }
-  const pricing = {
-    input: cost.input,
-    cached: typeof cost.cache_read === 'number' ? cost.cache_read : cost.input,
-    output: cost.output,
-  }
+  const pricing = rates(cost)
   let longContext = null
   for (const tier of cost.tiers || []) {
     if (tier?.tier?.type === 'context' && typeof tier.tier.size === 'number' && tier.tier.size > 0) {
-      longContext = {
-        above: tier.tier.size,
-        input: tier.input,
-        cached: typeof tier.cache_read === 'number' ? tier.cache_read : tier.input,
-        output: tier.output,
-      }
+      longContext = { above: tier.tier.size, ...rates(tier) }
       break
     }
   }
@@ -239,7 +238,9 @@ async function main() {
   console.log(`Wrote ${models.length} models (asOf ${options.asOf}) to ${path.relative(REPO_ROOT, options.out)}.`)
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error))
-  process.exit(1)
-})
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  })
+}
