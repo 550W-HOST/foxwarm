@@ -10,6 +10,8 @@ Files: `dotnet/Foxwarm/Sessions/SessionManager.AgentExport.cs`, `dotnet/Foxwarm/
 
 ## Admission and authority
 
+The [portable Agent transfer](./agent-transfer.md) has a separate package and import identity contract.
+
 Agent membership changes (including new Sessions and forks), input to the ordered queue, and processor starts all check the same Agent freeze. Already running turns can settle. History and catalog readers continue to use their existing paths. The Agent list and System panel indicate the freeze. The source records the export time and destination after publication.
 
 The model commands retain their builtin identities under [tool authorization](./tool-authorization.md). Export carries `agent.manage`, Main-local source reads, destination writes and [secret facts](../threads/secret-references-and-redaction.md#secret-destination-facts) for the names that will be resealed. Unfreeze carries `agent.manage`. The report and standalone root go to the Main server filesystem, not the calling Session's Node.

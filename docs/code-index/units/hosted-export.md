@@ -14,6 +14,8 @@ Export writes to a private sibling directory and publishes it by exclusive renam
 
 ### File representations
 
+The serving-owner [portable Agent transfer](./agent-transfer.md) selects one Agent and has its own inventory.
+
 | Hosted authority | File reader |
 |---|---|
 | Session heads, parts and immutable segments | Raw assembled JSON at `state/sessions/<id>.json`; includes authority without a catalog row |

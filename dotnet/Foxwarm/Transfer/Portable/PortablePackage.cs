@@ -1,0 +1,221 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Foxwarm.Images;
+using Foxwarm.Sessions;
+
+namespace Foxwarm.Transfer;
+
+internal sealed record PortableInventory(long Bytes, PortableCount[] Counts, string PrefixSha256);
+
+internal static class PortablePackage
+{
+    internal const int MagicLength = 12;
+    internal const int FrameLength = 9;
+    private static ReadOnlySpan<byte> Magic => "FWAGENT\n\u0001\0\0\0"u8;
+
+    // A stream may be forward-only. The writer owns framing and counts, the producer owns
+    // source consistency. Reopen the sealed bytes through VerifyExportAsync before release.
+    internal static async Task<PortableInventory> WriteAsync(
+        Stream output,
+        PortableHeader header,
+        IAsyncEnumerable<PortableEntry> entries,
+        CancellationToken token = default
+    )
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var bounds = new PortableBounds();
+        var prefix = new byte[FrameLength];
+        var buffer = new byte[64 * 1024];
+
+        async ValueTask Write(ReadOnlyMemory<byte> bytes, bool hashed = true)
+        {
+            if (hashed)
+                hash.AppendData(bytes.Span);
+            await output.WriteAsync(bytes, token);
+        }
+
+        async ValueTask Frame(IPortableRecord record, Stream? stream = null)
+        {
+            var tag = PortableJson.Tag(record);
+            var json = JsonSerializer.SerializeToUtf8Bytes(record, PortableJson.TypeFor(tag));
+            var length = PayloadLength(record);
+            bounds.Admit(tag, json.Length, length, PortableBounds.FileBytes);
+            bounds.ChargeAuthority(tag, json.Length, PortableBounds.CheckJson(json));
+            prefix[0] = (byte)tag;
+            BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(1), json.Length);
+            BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(5), length);
+            await Write(prefix, tag != PortableTag.Trailer);
+            await Write(json, tag != PortableTag.Trailer);
+            if ((stream is not null) != (record is PortableFile or PortableMedia))
+                throw new InvalidDataException("Invalid Agent package payload source.");
+            if (stream is null)
+                return;
+            while (length > 0)
+            {
+                var chunk = buffer.AsMemory(0, Math.Min(length, buffer.Length));
+                await stream.ReadExactlyAsync(chunk, token);
+                await Write(chunk);
+                length -= chunk.Length;
+            }
+            if (await stream.ReadAsync(buffer.AsMemory(0, 1), token) != 0)
+                throw new InvalidDataException("Agent package payload exceeds its declared size.");
+        }
+
+        await Write(Magic.ToArray());
+        await Frame(header);
+        await foreach (var entry in entries.WithCancellation(token))
+        {
+            if (entry.Record is PortableHeader or PortableTrailer)
+                throw new InvalidDataException("Unexpected Agent package control frame.");
+            await Frame(entry.Record, entry.Payload);
+        }
+        var trailer = new PortableTrailer(bounds.Length, bounds.Inventory, Finish(hash));
+        await Frame(trailer);
+        return new(bounds.Length, trailer.Inventory, trailer.Sha256);
+    }
+
+    internal static Task<TransferPlan> VerifyExportAsync(
+        Stream input,
+        TenantImageDecoder decoder,
+        CancellationToken token = default
+    ) => ReadAsync(input, null, decoder, token);
+
+    internal static Task<TransferPlan> InspectAsync(
+        Stream input,
+        TransferTarget target,
+        TenantImageDecoder decoder,
+        CancellationToken token = default
+    ) => ReadAsync(input, target, decoder, token);
+
+    private static async Task<TransferPlan> ReadAsync(
+        Stream input,
+        TransferTarget? target,
+        TenantImageDecoder decoder,
+        CancellationToken token
+    )
+    {
+        try
+        {
+            return await ReadFramesAsync(input, target, decoder, token);
+        }
+        catch (Exception error)
+            when (error
+                    is EndOfStreamException
+                        or JsonException
+                        or InvalidOperationException
+                        or ArgumentException
+                        or OverflowException
+                        or FormatException
+                        or TaskError
+                        or SessionAuthorityUnavailableException
+                        or UnsupportedSessionAuthorityException
+                        or ImageInputException
+            )
+        {
+            throw new InvalidDataException("Malformed or truncated Agent package.", error);
+        }
+    }
+
+    private static async Task<TransferPlan> ReadFramesAsync(
+        Stream input,
+        TransferTarget? target,
+        TenantImageDecoder decoder,
+        CancellationToken token
+    )
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var bounds = new PortableBounds();
+        var magic = new byte[MagicLength];
+        await input.ReadExactlyAsync(magic, token);
+        if (!magic.AsSpan(0, 8).SequenceEqual(Magic[..8]))
+            throw new InvalidDataException("Expected a .fwagent package.");
+        if (!magic.AsSpan(8).SequenceEqual(Magic[8..]))
+        {
+            var major = BinaryPrimitives.ReadUInt16LittleEndian(magic.AsSpan(8));
+            var minor = BinaryPrimitives.ReadUInt16LittleEndian(magic.AsSpan(10));
+            throw new InvalidDataException(
+                $"Unsupported .fwagent {major}.{minor}. Upgrade or re-export as 1.0."
+            );
+        }
+        hash.AppendData(magic);
+        var inspection = new TransferInspection(target);
+        var prefix = new byte[FrameLength];
+        var buffer = new byte[64 * 1024];
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var offset = bounds.Length;
+            await input.ReadExactlyAsync(prefix, token);
+            var tag = (PortableTag)prefix[0];
+            var type = PortableJson.TypeFor(tag);
+            var jsonLength = BinaryPrimitives.ReadInt32LittleEndian(prefix.AsSpan(1));
+            var length = BinaryPrimitives.ReadInt32LittleEndian(prefix.AsSpan(5));
+            bounds.Admit(tag, jsonLength, length, target?.FileLimit ?? PortableBounds.FileBytes);
+            var json = new byte[jsonLength];
+            await input.ReadExactlyAsync(json, token);
+            bounds.ChargeAuthority(tag, jsonLength, PortableBounds.CheckJson(json));
+            var record =
+                JsonSerializer.Deserialize(json, type) as IPortableRecord
+                ?? throw new InvalidDataException("Empty Agent package record.");
+            if (length != PayloadLength(record))
+                throw new InvalidDataException("Agent package payload length mismatch.");
+            if (record is PortableTrailer trailer)
+            {
+                var counts = bounds.Inventory;
+                var digest = Finish(hash);
+                if (
+                    trailer.PrefixBytes != offset
+                    || trailer.Sha256 != digest
+                    || !counts.SequenceEqual(trailer.Inventory)
+                    || await input.ReadAsync(buffer.AsMemory(0, 1), token) != 0
+                )
+                    throw new InvalidDataException(
+                        "Agent package trailer or end of stream is invalid."
+                    );
+                return await inspection.CompleteAsync(new(bounds.Length, counts, digest));
+            }
+            hash.AppendData(prefix);
+            hash.AppendData(json);
+            await inspection.AcceptAsync(tag, record);
+            if (record is PortableMedia media)
+            {
+                // Ordinary media admission requires one bounded original. No other payload
+                // or Session is retained here, and the caller must choose the decoder.
+                var original = new byte[length];
+                await input.ReadExactlyAsync(original, token);
+                hash.AppendData(original);
+                await inspection.History.VerifyAsync(media, original, decoder, token);
+            }
+            else
+            {
+                while (length > 0)
+                {
+                    var chunk = buffer.AsMemory(0, Math.Min(length, buffer.Length));
+                    await input.ReadExactlyAsync(chunk, token);
+                    hash.AppendData(chunk.Span);
+                    length -= chunk.Length;
+                }
+            }
+        }
+    }
+
+    private static int PayloadLength(IPortableRecord record) =>
+        record switch
+        {
+            PortableFile file => file.Length,
+            PortableMedia media
+                when media.Length > 0
+                    && media.Length
+                        <= (
+                            ImageBlobStore.IsAudioMime(media.MimeType)
+                                ? PortableBounds.AudioBytes
+                                : PortableBounds.ImageBytes
+                        ) => media.Length,
+            PortableMedia => throw new InvalidDataException("Invalid Agent package media size."),
+            _ => 0,
+        };
+
+    private static string Finish(IncrementalHash hash) =>
+        Convert.ToHexStringLower(hash.GetHashAndReset());
+}

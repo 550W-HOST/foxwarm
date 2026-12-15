@@ -5,6 +5,8 @@ Secondary files: `dotnet/Foxwarm/Hosted/HostedCli.cs`, `dotnet/Foxwarm/Hosted/Le
 
 ## Purpose
 
+For an addition to a populated destination, see [portable Agent transfer](./agent-transfer.md).
+
 `foxwarm hosted import --data-root <dir> [--profile hosted|operator] [--tenant <name>] [--journal] [--dry-run] [--report <file>] [--deployment-config <file>]` copies a stopped file-mode installation into one hosted tenant, verifies the copy against the source, and only then makes the tenant available to replicas. It is the P1 path from a file installation to [hosted mode](./hosted-runtime.md); exporting a tenant back to files and incremental imports aren't part of P1.
 
 ## D-hosted-import

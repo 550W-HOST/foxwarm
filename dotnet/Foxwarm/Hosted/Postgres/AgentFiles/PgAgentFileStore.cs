@@ -903,7 +903,7 @@ internal sealed partial class PgAgentFileStore : IAgentStore
     /// The longest key the store indexes: the Agent name and the path in UTF-8, sized below
     /// PostgreSQL's 2,704-byte btree row limit with room for the tenant key and row overhead.
     /// </summary>
-    internal const int KeyBytes = 2_560;
+    internal const int KeyBytes = AgentFilePaths.CompositeKeyBytes;
 
     private static void RequireKeyBytes(string key, string path)
     {
@@ -911,12 +911,8 @@ internal sealed partial class PgAgentFileStore : IAgentStore
             throw error;
     }
 
-    internal static AgentFilePathTooLongException? KeySizeProblem(string key, string path)
-    {
-        var limit = KeyBytes - Encoding.UTF8.GetByteCount(key);
-        var bytes = Encoding.UTF8.GetByteCount(path);
-        return bytes > limit ? AgentFileErrors.PathTooLong(bytes, limit) : null;
-    }
+    internal static AgentFilePathTooLongException? KeySizeProblem(string key, string path) =>
+        AgentFilePaths.CompositeKeyProblem(key, path);
 
     // A tree moved or copied from `from` to `to`: its longest resulting path must fit as well.
     private static async Task RequireMovedKeyBytesAsync(

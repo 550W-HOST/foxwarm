@@ -15,6 +15,16 @@ internal static class AgentFilePaths
     internal const int MaxPathBytes = 4096;
     internal const int MaxSegmentBytes = 255;
 
+    // The indexed Agent + path key must survive a round trip through a hosted store.
+    internal const int CompositeKeyBytes = 2_560;
+
+    internal static AgentFilePathTooLongException? CompositeKeyProblem(string key, string path)
+    {
+        var limit = CompositeKeyBytes - Encoding.UTF8.GetByteCount(key);
+        var bytes = Encoding.UTF8.GetByteCount(path);
+        return bytes > limit ? AgentFileErrors.PathTooLong(bytes, limit) : null;
+    }
+
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
     /// <summary>Returns <paramref name="path"/> when it is valid, else throws <see cref="AgentFilePathException"/>.</summary>

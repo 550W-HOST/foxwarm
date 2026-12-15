@@ -93,7 +93,7 @@ public sealed record ArchiveMessageRecord(
         );
     }
 
-    private static void ValidateArchiveShape(JsonObject message, long seq)
+    internal static void ValidateArchiveShape(JsonObject message, long seq)
     {
         if (
             message.ContainsKey("modelVisible")

@@ -280,6 +280,11 @@ internal sealed partial class AgentCatalog
     {
         if (store is null)
             return;
+        ValidateStoreRoots(agent, policy);
+    }
+
+    internal static void ValidateStoreRoots(string agent, ToolAuthorizationPolicy policy)
+    {
         // The roots as the evaluator sees them: those of the parsed rules.
         foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
         {

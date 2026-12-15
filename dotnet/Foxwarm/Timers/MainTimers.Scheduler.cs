@@ -7,7 +7,17 @@ namespace Foxwarm.Timers;
 
 internal sealed partial class MainTimers
 {
-    private TimerRecord Classify(JsonObject row)
+    private TimerRecord Classify(JsonObject row) => Classify(row, schedulesWakeups);
+
+    internal static void ValidatePausedMessage(JsonObject row)
+    {
+        var record = Classify(row, schedulesWakeups: false);
+        record.StopSource.Dispose();
+        if (record.Reason is not null || !record.Ordinary || !record.Paused || record.Internal || TimerArguments.Script(row))
+            throw new InvalidDataException("Invalid paused message timer.");
+    }
+
+    private static TimerRecord Classify(JsonObject row, bool schedulesWakeups)
     {
         string? reason = null;
         var at = Number(row["at"]);

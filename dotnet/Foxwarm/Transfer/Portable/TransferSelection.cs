@@ -1,0 +1,421 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
+using Foxwarm.Timers;
+using Foxwarm.Tools;
+
+namespace Foxwarm.Transfer;
+
+// Source adapters supply the selected catalog rows, committed ledger and a settled read
+// of each store. These projections also define which fields can become destination state.
+internal static class TransferSelection
+{
+    internal static PortableAgent Agent(
+        string name,
+        JsonObject row,
+        IEnumerable<JsonObject> ancestors,
+        bool pendingMove,
+        TransferReport report
+    )
+    {
+        if (pendingMove)
+            throw new InvalidDataException(
+                "Finish the pending Session identity move before export."
+            );
+        if (ancestors.Any(parent => AgentRulePolicy.HasLocalLayer(parent["rules"])))
+            throw new InvalidDataException("A creator ancestor restricts this Agent.");
+        if (
+            row["rules"] is not (null or JsonArray)
+            || row.ContainsKey("legacyIsolation")
+            || row.ContainsKey("isolated")
+            || row.ContainsKey("isolatedNode")
+            || row.ContainsKey("toolRules")
+        )
+            throw new InvalidDataException("Unsupported Agent isolation or policy layer.");
+        foreach (var key in new[] { "createdBy", "inherit", "defaultNode" })
+            if (row[key] is { } value)
+                report.Add(key, (string)value!);
+        var agent = new PortableAgent(
+            name,
+            (string?)row["displayName"],
+            (string?)row["description"],
+            (bool?)row["inheritable"] ?? true,
+            (JsonArray?)row["rules"]
+        );
+        _ = Metadata(agent, name);
+        return agent;
+    }
+
+    internal static JsonObject Metadata(PortableAgent agent, string destination)
+    {
+        var metadata = new JsonObject();
+        if (AgentCatalog.NormalizeDisplayName(agent.DisplayName) is { } display)
+            metadata["displayName"] = display;
+        if (AgentCatalog.NormalizeDescription(agent.Description) is { } description)
+            metadata["description"] = description;
+        if (!agent.Inheritable)
+            metadata["inheritable"] = false;
+        if (agent.Rules is { Count: > 0 } rules)
+        {
+            if (agent.Name != destination)
+                throw new InvalidDataException("An Agent with local rules must keep its name.");
+            AgentCatalog.ValidateStoreRoots(destination, AgentRulePolicy.Parse(rules));
+            metadata["rules"] = rules.DeepClone();
+        }
+        return metadata;
+    }
+
+    internal static PortableMember? Member(string agent, JsonObject row)
+    {
+        if ((string?)row["agent"] != agent)
+            return null;
+        var member = SessionCatalog.Project(row);
+        return new(
+            (string)member["id"]!,
+            agent,
+            member["aliases"]!.AsArray().Select(node => (string)node!).ToArray(),
+            (string?)member["parentSessionId"],
+            (string?)member["displayName"],
+            (bool?)member["archived"] ?? false,
+            (bool?)member["pinned"] ?? false,
+            (string?)member["lastReplyExcerpt"]
+        );
+    }
+
+    internal static PortableReservation? Reservation(string agent, string id, string successor)
+    {
+        var own = SessionIdentity.Agent(id) == agent;
+        if (own != (SessionIdentity.Agent(successor) == agent))
+            throw new InvalidDataException("A Session reservation crosses Agent namespaces.");
+        return own ? new(id, successor) : null;
+    }
+
+    internal static bool IncludeFile(
+        string agent,
+        string path,
+        bool regularOrDirectory,
+        bool executableOrLink,
+        long length,
+        TransferReport report
+    )
+    {
+        if (
+            regularOrDirectory
+            && !executableOrLink
+            && length is >= 0 and <= PortableBounds.FileBytes
+        )
+        {
+            try
+            {
+                PortableBounds.FilePath(agent, path);
+                return true;
+            }
+            catch (InvalidDataException) { }
+        }
+        report.Add("excludedFile", path);
+        return false;
+    }
+
+    // A raw streaming source is required even for preflight. Avoid the installation reader's
+    // unbounded read and DOM expansion before checking the per-Session byte and token limits.
+    internal static async Task<JsonObject> ReadAuthorityAsync(
+        Stream input,
+        string id,
+        string agent,
+        CancellationToken token = default
+    )
+    {
+        using var data = new MemoryStream();
+        var buffer = new byte[64 * 1024];
+        int read;
+        while ((read = await input.ReadAsync(buffer, token)) != 0)
+        {
+            if (data.Length + read > PortableBounds.Authority)
+                throw new InvalidDataException("Source Session authority is too large.");
+            data.Write(buffer, 0, read);
+        }
+        var bytes = data.GetBuffer().AsMemory(0, (int)data.Length);
+        PortableBounds.CheckJson(bytes.Span, PortableBounds.AuthorityTokens);
+        var raw =
+            JsonNode.Parse(bytes.Span) as JsonObject
+            ?? throw new InvalidDataException("Invalid source Session authority.");
+        if (
+            raw.ContainsKey("id") && (string?)raw["id"] != id
+            || (raw.ContainsKey("agent") ? (string?)raw["agent"] : "main") != agent
+            || SessionIdentity.Agent(id) != agent
+        )
+            throw new InvalidDataException("Source authority and catalog identity disagree.");
+        if (
+            (int?)raw["sessionStateVersion"] != 1
+            || raw["externalRuntime"] is not null
+            || (string?)raw["runtime"] is not (null or "foxwarm")
+        )
+            throw new InvalidDataException($"Unsupported Session authority for {id}.");
+        if (
+            raw["history"] is not JsonArray
+            || raw["queue"] is not JsonArray { Count: 0 }
+            || (bool?)raw["busy"] != false
+            || (bool?)raw["stopping"] == true
+        )
+            throw new InvalidDataException($"Settle the Session before export: {id}.");
+        var normalized = SessionAuthorityReader.Normalize(raw, id, agent);
+        if (normalized["aliases"] is JsonArray aliases)
+            foreach (var alias in aliases)
+                if (SessionIdentity.Agent((string)alias!) != agent)
+                    throw new InvalidDataException("Foreign Session alias in source authority.");
+        return normalized;
+    }
+
+    internal static IEnumerable<IPortableRecord> Authority(
+        string id,
+        JsonObject source,
+        TransferHistory history,
+        TransferReport report
+    )
+    {
+        var messages = source["history"]!.AsArray();
+        var meta = source["meta"]!.AsObject();
+        if (meta["wait"] is not null)
+            report.Add("closedWait", id);
+        if (meta["questions"] is not null)
+            report.Add("closedQuestions", id);
+        if (source["currentNode"] is { } node)
+            report.Add("node", (string)node!);
+        yield return new PortableAuthority(
+            id,
+            (string)source["agent"]!,
+            1,
+            messages.Count,
+            SessionAuthorityDocument.ReadFiniteNumber(meta["lastMessageTime"]!, "lastMessageTime"),
+            (long)
+                SessionAuthorityDocument.ReadFiniteNumber(
+                    source["nextMessageSeq"]!,
+                    "nextMessageSeq"
+                ),
+            (long?)source["nextBlockId"] ?? 1,
+            (string?)source["model"],
+            (string?)source["effort"],
+            (string?)source["childModelDefault"],
+            (string?)source["childEffortDefault"]
+        );
+        for (var i = 0; i < messages.Count; ++i)
+            yield return new PortableHistory(id, i, history.Project(messages[i]!.AsObject()));
+    }
+
+    internal static JsonObject Restore(
+        PortableAuthority row,
+        JsonArray history,
+        TransferIdentity identity
+    )
+    {
+        var id = identity.MemberId(row.Id);
+        if (
+            row.Agent != identity.Source
+            || row.SessionStateVersion != 1
+            || row.MessageCount != history.Count
+        )
+            throw new InvalidDataException(
+                "Invalid Session authority membership, version or history count."
+            );
+        var raw = identity.Context(row.Id);
+        raw["sessionStateVersion"] = 1;
+        raw["history"] = history;
+        raw["meta"] = new JsonObject
+        {
+            ["lastMessageTime"] = row.LastMessageTime,
+            ["messageCount"] = history.Count,
+        };
+        raw["nextMessageSeq"] = row.NextMessageSeq;
+        raw["nextBlockId"] = row.NextBlockId;
+        if (identity.Model(row.Model) is { } model)
+            raw["model"] = model;
+        if (row.Effort is not null && (row.Model is null || raw.ContainsKey("model")))
+            raw["effort"] = row.Effort;
+        if (identity.Model(row.ChildModelDefault) is { } child)
+            raw["childModelDefault"] = child;
+        if (
+            row.ChildEffortDefault is not null
+            && (row.ChildModelDefault is null || raw.ContainsKey("childModelDefault"))
+        )
+            raw["childEffortDefault"] = row.ChildEffortDefault;
+        var root = SessionAuthorityReader.Normalize(raw, id, identity.Destination);
+        PortableBounds.CheckProjectedAuthority(root);
+        _ = SessionCatalog.Project(root);
+        return root;
+    }
+
+    // First pass: record only selected IDs. Second pass: detach excluded parents, then
+    // emit their notes in source order. No Task descriptions or note bodies need caching.
+    internal static bool IncludeTask(
+        PortableTask row,
+        IEnumerable<string?> noteAuthors,
+        TransferIdentity identity,
+        TransferReport report
+    )
+    {
+        bool Local(string? id) => identity.Resolve(id) is not null;
+        if (!Local(row.CreatedBySessionId) && !Local(row.OwnerSessionId))
+            return false;
+        bool External(string? id) => id is not null && !Local(id);
+        if (
+            External(row.CreatedBySessionId)
+            || External(row.OwnerSessionId)
+            || External(row.AttachedSessionId)
+            || noteAuthors.Any(External)
+        )
+        {
+            report.Add("mixedTask", row.Id);
+            return false;
+        }
+        return true;
+    }
+
+    internal static PortableTask DetachParent(
+        PortableTask row,
+        IReadOnlySet<string> selected,
+        TransferReport report
+    )
+    {
+        if (row.ParentTaskId is null || selected.Contains(row.ParentTaskId))
+            return row;
+        report.Add("detachedTaskParent", row.Id);
+        return row with { ParentTaskId = null };
+    }
+
+    private static string? Actor(string kind, string? id, TransferIdentity identity) =>
+        (kind, id) switch
+        {
+            ("user", null) => null,
+            ("session", not null) => identity.Local(id),
+            _ => throw new InvalidDataException("Invalid Task actor."),
+        };
+
+    internal static PortableTask Restore(PortableTask row, TransferIdentity identity)
+    {
+        var restored = row with
+        {
+            CreatedBySessionId = Actor(row.CreatedByKind, row.CreatedBySessionId, identity),
+            OwnerSessionId = row.OwnerSessionId is null ? null : identity.Local(row.OwnerSessionId),
+            AttachedSessionId = row.AttachedSessionId is null
+                ? null
+                : identity.Local(row.AttachedSessionId),
+        };
+        if (restored.CreatedBySessionId is null && restored.OwnerSessionId is null)
+            throw new InvalidDataException("Task has no selected creator or owner.");
+        var args = new JsonObject
+        {
+            ["action"] = "create",
+            ["title"] = row.Title,
+            ["ownerSessionId"] = restored.OwnerSessionId,
+        };
+        if (row.Description is not null)
+            args["description"] = row.Description;
+        if (row.ParentTaskId is not null)
+            args["parentTaskId"] = row.ParentTaskId;
+        TaskStore.Validate(args, null);
+        TaskStore.Validate(new() { ["action"] = "list", ["status"] = row.Status }, null);
+        var completion = new JsonObject { ["action"] = "complete", ["taskId"] = row.Id };
+        if (row.Result is not null)
+            completion["result"] = row.Result;
+        TaskStore.Validate(completion, null);
+        return restored;
+    }
+
+    internal static PortableNote Restore(PortableNote row, TransferIdentity identity)
+    {
+        TaskStore.Validate(
+            new()
+            {
+                ["action"] = "update",
+                ["taskId"] = row.TaskId,
+                ["note"] = row.Text,
+            },
+            null
+        );
+        return row with { SessionId = Actor(row.AuthorKind, row.SessionId, identity) };
+    }
+
+    internal static PortableTimer? Timer(
+        JsonObject row,
+        TransferIdentity identity,
+        TransferReport report
+    )
+    {
+        if (identity.Resolve((string?)row["sessionId"]) is not { } owner)
+            return null;
+        var id = (string)row["id"]!;
+        var fresh = (bool?)row["newSession"] == true;
+        var target = (string?)row["agentName"] ?? identity.Source;
+        if (
+            row.ContainsKey("waitTimeoutId")
+            || row.ContainsKey("waitTimeoutSeconds")
+            || row.ContainsKey("script")
+            || (string?)row["action"] is not (null or "message")
+            || fresh && target != identity.Source
+        )
+        {
+            report.Add("excludedTimer", id);
+            return null;
+        }
+        return new(
+            id,
+            owner,
+            (string)row["message"]!,
+            (long)row["createdAt"]!,
+            (double?)row["at"],
+            (string?)row["cron"],
+            fresh,
+            fresh ? target : null,
+            fresh ? (string?)row["sessionPrefix"] : null,
+            fresh ? (string?)row["model"] : null,
+            fresh ? (string?)row["effort"] : null
+        );
+    }
+
+    internal static JsonObject Restore(PortableTimer timer, TransferIdentity identity)
+    {
+        if (
+            string.IsNullOrWhiteSpace(timer.Id)
+            || (timer.At is null) == (timer.Cron is null)
+            || (
+                timer.NewSession
+                    ? timer.AgentName != identity.Source
+                    : timer.AgentName is not null
+                        || timer.SessionPrefix is not null
+                        || timer.Model is not null
+                        || timer.Effort is not null
+            )
+        )
+            throw new InvalidDataException("Invalid timer schedule or destination.");
+        var row = new JsonObject
+        {
+            ["id"] = timer.Id,
+            ["sessionId"] = identity.Local(timer.SessionId),
+            ["createdAt"] = timer.CreatedAt,
+            ["action"] = "message",
+            ["message"] = TimerArguments.Message(timer.Message),
+            ["paused"] = true,
+            ["newSession"] = timer.NewSession,
+        };
+        if (timer.At is { } at)
+            row["at"] = at;
+        else
+            row["cron"] = timer.Cron;
+        if (timer.NewSession)
+        {
+            row["agentName"] = identity.Destination;
+            row["sessionPrefix"] = TimerArguments.Prefix(timer.SessionPrefix);
+            if (identity.Model(timer.Model) is { } model)
+                row["model"] = model;
+            if (timer.Effort is not null && (timer.Model is null || row.ContainsKey("model")))
+            {
+                _ = SessionCatalog.Project(
+                    new() { ["id"] = identity.Local(timer.SessionId), ["effort"] = timer.Effort }
+                );
+                row["effort"] = timer.Effort;
+            }
+        }
+        MainTimers.ValidatePausedMessage(row);
+        return row;
+    }
+}
