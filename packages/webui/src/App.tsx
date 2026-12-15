@@ -25,6 +25,7 @@ import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
+import { AGENTS_CHANGED_EVENT } from './agentTransfers'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
@@ -917,6 +918,13 @@ function App() {
       setNodeTargetsLoaded(true)
     }
   }
+
+  // A transfer or Unfreeze changes an Agent's frozen state, or adds an Agent.
+  useEffect(() => {
+    const onChanged = () => { void fetchAgents() }
+    window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(AGENTS_CHANGED_EVENT, onChanged)
+  }, [])
 
   useEffect(() => {
     void fetchAgents()

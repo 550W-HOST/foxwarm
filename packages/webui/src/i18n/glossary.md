@@ -138,6 +138,11 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Application (for a space) / pending | 申请 / 待审核 | Proposed |
 | Approve / reject (an application) | 批准 / 驳回 | Proposed, as for Nodes and approval requests |
 | Sign out | 退出登录 | Existing operator console copy |
+| Agent transfer (Setup tab) / Export / Import | Agent 迁移 / 导出 / 导入 | Proposed; "迁移" as in the existing "已冻结以便迁移" |
+| Migrate / Backup (export types) | 迁移 / 备份 | Proposed |
+| Freeze / frozen / Unfreeze (an Agent, for a transfer) | 冻结 / 已冻结 / 解冻 | Proposed; matches the existing System › Agents row |
+| Import as (the imported Agent's name) | 导入为 | Proposed |
+| Paused / Resume (Simple mode conversations during a transfer) | 已暂停 / 恢复 | Proposed |
 | Continue with GitHub (provider sign-in) | 使用 GitHub 登录 | Proposed |
 
 ## Style

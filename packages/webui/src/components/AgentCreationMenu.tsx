@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Plus, X } from 'lucide-react'
+import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
+import { useUnfreezeAgent } from '../agentTransfers'
 import { makeApiUrl } from '../config'
 import { agentDisplayName, agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
@@ -240,6 +241,7 @@ export default function AgentCreationMenu({
   }
 
   const selectedAgentDescription = mode === 'session' ? agents.find(agent => agent.id === sessionAgent)?.description?.trim() || '' : ''
+  const selectedAgentFrozen = mode === 'session' && !!agents.find(agent => agent.id === sessionAgent)?.frozenForTransfer
   const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode) : null
 
   return (
@@ -323,6 +325,7 @@ export default function AgentCreationMenu({
                             : 'border-fw-border-strong bg-fw-surface-sunken text-fw-text hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-text-strong dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-text-strong'}`}
                         >
                           <span className="min-w-0 max-w-full truncate">{agentDisplayName(agent.id, agent)}</span>
+                          {agent.frozenForTransfer && <Snowflake data-creation-agent-frozen className="ml-1.5 h-3.5 w-3.5 shrink-0 text-fw-info" aria-label={t('systemAgents.row.frozenForTransfer')} />}
                         </button>
                       )
                     })}
@@ -338,6 +341,7 @@ export default function AgentCreationMenu({
                     </button>
                   </div>
                   {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
+                  {selectedAgentFrozen && <FrozenAgentLine agent={sessionAgent} label={agentDisplayName(sessionAgent, agents.find(agent => agent.id === sessionAgent))} />}
                   {selectedAgentDescription && (
                     <p data-creation-agent-description className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-5 text-fw-text">{selectedAgentDescription}</p>
                   )}
@@ -378,6 +382,21 @@ export default function AgentCreationMenu({
           </form>
         </div>, document.body,
       )}
+    </div>
+  )
+}
+
+/** The selected Agent is frozen for a transfer: say so, with Unfreeze. */
+function FrozenAgentLine({ agent, label }: { agent: string; label: string }) {
+  const { t } = useI18n()
+  const unfreeze = useUnfreezeAgent()
+  return (
+    <div data-creation-agent-frozen-notice className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-fw-info">
+      <span className="min-w-0">{t('agentCreation.frozen')}</span>
+      <button type="button" disabled={unfreeze.busy === agent} onClick={() => void unfreeze.unfreeze(agent, label)} className="font-medium text-fw-accent hover:underline disabled:opacity-50">
+        {unfreeze.busy === agent ? t('agentTransfers.unfreezing') : t('agentTransfers.unfreeze')}
+      </button>
+      {unfreeze.error && <span role="alert" className="basis-full text-fw-danger">{unfreeze.error.message}</span>}
     </div>
   )
 }

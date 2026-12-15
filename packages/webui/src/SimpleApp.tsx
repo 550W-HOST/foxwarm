@@ -19,8 +19,62 @@ import { saveWebUiMode } from './webUiMode'
 import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
+import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, transfersApi } from './agentTransfers'
 
 const SetupView = lazy(() => import('./components/SetupView'))
+
+/** The Agent whose top-level Sessions are the topics. */
+const TOPIC_AGENT = 'main'
+
+/**
+ * Whether the topics' Agent is frozen for a transfer (an export from Setup). Read again after
+ * transfer actions, and every 30 seconds while frozen, since a Backup export unfreezes by itself.
+ */
+function useTopicsPaused() {
+  const [paused, setPaused] = useState(false)
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE_PATH}/agents`, { cache: 'no-store' })
+      if (!response.ok) return
+      const payload = await response.json().catch(() => ({}))
+      const agents: Array<{ id?: unknown; frozenForTransfer?: unknown }> = Array.isArray(payload.agents) ? payload.agents : []
+      setPaused(agents.some(agent => agent.id === TOPIC_AGENT && agent.frozenForTransfer === true))
+    } catch { /* Keep the last state. */ }
+  }, [])
+  useEffect(() => {
+    void load()
+    const onChanged = () => { void load() }
+    window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(AGENTS_CHANGED_EVENT, onChanged)
+  }, [load])
+  useEffect(() => {
+    if (!paused) return
+    const timer = window.setInterval(() => { void load() }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [load, paused])
+  return paused
+}
+
+function PausedNotice() {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const resume = async () => {
+    if (!window.confirm(t('simple.paused.resumeConfirm'))) return
+    setBusy(true)
+    setError(null)
+    try { await transfersApi.unfreeze(TOPIC_AGENT); notifyAgentsChanged() }
+    catch (failure) { setError(describeError(failure).message) }
+    finally { setBusy(false) }
+  }
+  return (
+    <div role="status" data-simple-paused className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-fw-info-border bg-fw-info-surface px-4 py-2 text-sm text-fw-info">
+      <span className="min-w-0 flex-1 basis-60">{t('simple.paused.notice')}</span>
+      <button type="button" data-simple-resume disabled={busy} onClick={() => void resume()} className="shrink-0 rounded-full border border-fw-info-border bg-fw-surface px-3 py-1 text-sm font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">{t('simple.paused.resume')}</button>
+      {error && <span role="alert" className="basis-full text-fw-danger">{error}</span>}
+    </div>
+  )
+}
 
 const STATE_KEYS = {
   running: 'simple.background.state.running',
@@ -50,6 +104,7 @@ export default function SimpleApp() {
   // Setup edits the browser name and icon only once the saved values are known.
   const [brandingLoaded, setBrandingLoaded] = useState(false)
   const { subtree, reload } = useSessionSubtree(topicId)
+  const paused = useTopicsPaused()
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
   useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
   const updateCardMemory = useCallback((change: (memory: CardMemory) => CardMemory) => {
@@ -191,6 +246,7 @@ export default function SimpleApp() {
         </button>
         <SimpleMenu currentTopicId={topicId} onOpenTopic={sessionId => { openTopic(sessionId); setTopicName(null) }} onOpenModels={() => setSetupNonce(value => value + 1)} onSwitchToFull={switchToFull} />
       </header>
+      {paused && <PausedNotice />}
       {startError && <div role="alert" className="shrink-0 bg-fw-danger-surface px-4 py-2 text-sm text-fw-danger">{startError}</div>}
       <main className="min-h-0 flex-1">
         {topicId ? (

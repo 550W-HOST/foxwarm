@@ -15,6 +15,7 @@ export default {
   'systemAgents.pill.noRules': 'No rules',
   'systemAgents.pill.invalid': 'Invalid',
   'systemAgents.pill.script': 'Script',
+  'systemAgents.pill.frozen': 'Frozen',
 
   'systemAgents.row.memoryFrom': 'memory from {agent}',
   'systemAgents.row.ownMemory': 'own memory',
@@ -35,6 +36,7 @@ export default {
   'systemAgents.inspector.startsOn': 'Starts on {node}',
   'systemAgents.inspector.blocked': 'Every tool call of this agent is blocked: {reason} Replace its rules to restore access.',
   'systemAgents.inspector.migrated': 'Rules generated from legacy isolation.',
+  'systemAgents.inspector.frozen': 'Frozen for transfer. Its sessions don’t start new work until you unfreeze it.',
   'systemAgents.inspector.migratedAtStartup': 'Rules generated from legacy isolation at startup.',
   'systemAgents.inspector.sessions': 'Sessions',
   'systemAgents.inspector.access': 'Access',

@@ -28,11 +28,12 @@ export const joinNames = (names: string[]) => names.length > 1 ? translate('syst
 export const systemHeading = 'text-[11px] font-semibold uppercase tracking-[0.12em] text-fw-text-muted'
 const linkButton = 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium text-fw-accent hover:bg-fw-accent-surface disabled:opacity-50'
 
-type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success' | 'muted'
+type Tone = 'neutral' | 'accent' | 'info' | 'warning' | 'danger' | 'success' | 'muted'
 export const pill = (label: ReactNode, tone: Tone = 'neutral', title?: string) => {
   const tones: Record<Tone, string> = {
     neutral: 'bg-fw-neutral-surface text-fw-text dark:bg-fw-surface-raised',
     accent: 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40',
+    info: 'bg-fw-info-surface text-fw-info dark:bg-fw-info-surface-strong/40',
     warning: 'bg-fw-warning-surface text-fw-warning dark:bg-fw-warning-surface-strong/40',
     danger: 'bg-fw-danger-surface text-fw-danger dark:bg-fw-danger-surface-strong/40',
     success: 'bg-fw-success-surface text-fw-success dark:bg-fw-success-surface-strong/40',

@@ -1,0 +1,49 @@
+# Unit: WebUI Agent transfers
+
+Files: packages/webui/src/agentTransfers.ts, packages/webui/src/agentTransferUpload.ts, packages/webui/src/components/AgentTransfersPanel.tsx, packages/webui/src/components/AgentTransferJob.tsx, packages/webui/src/components/AgentTransferPreview.tsx, packages/webui/src/components/AgentTransferReport.tsx, packages/webui/src/i18n/en/agentTransfers.ts, packages/webui/src/i18n/zh-CN/agentTransfers.ts, packages/webui/test/agentTransferFixture.mjs, packages/webui/test/setupAgentTransfers.e2e.mjs, packages/webui/test/mainHostAgentTransfers.e2e.mjs
+
+Secondary files: packages/webui/src/components/SetupView.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemAgentLayers.tsx, packages/webui/src/components/SystemView.tsx, packages/webui/src/components/SessionListCore.tsx, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/SimpleApp.tsx, packages/webui/src/App.tsx, packages/webui/src/agentCreation.ts, packages/webui/src/index.css
+
+## Purpose
+
+The browser side of [self-service Agent transfer](./agent-transfer.md#d-portable-agent-transfer): **Setup › Agent transfers**, where an administrator exports one Agent as a `.fwagent` file and imports one, and the frozen state of an Agent wherever Agents are listed. Everything here consumes the [administrator HTTP contract](./agent-transfer.md#administrator-http-contract); this unit adds no route or job semantics.
+
+## Discovery and placement
+
+- Setup shows the **Agent transfers** tab, last after Members, only when `GET ./api/setup/status` carries `capabilities.agentTransfers`, and never in forced first run. Setup is administrator-only, so a scoped identity's WebUI never reaches it; a route answering 403 (a principal that isn't an administrator any more) replaces the panel with the forbidden line. The panel mounts on first open and stays mounted, like MCP, so a job it shows keeps updating while another tab is active.
+- `export:false` or `import:false` shows that section as unavailable (file mode shows import that way). `admissions:false` shows a notice and disables Export, Choose file and Retry; download, discard, cancel and Unfreeze stay.
+- The Simple mode Setup overlay is the same `SetupView`, so it shows the tab too.
+
+## Behavior
+
+- **Layout.** The latest transfer (the occupied job, else one this page started or picked, else the newest one changed in the last 24 hours unless discarded here), then Export, Import, the frozen Agents with Unfreeze, and the other recent transfers (newest first, paged with Show more; a row opens that job in the top card).
+- **Export.** Agent (frozen ones marked), **Migrate** or **Backup** (Backup refused in the form for a frozen Agent), the credentials warning (history is exported as is; saved secrets aren't included and are listed by name) and the freeze note are always visible before Export. Create sends a fresh `requestId`, reused only by transient-failure retries. A 409 `busy` lists the busy Session IDs under the form; an asynchronous `busy` failure lists them in the job card.
+- **Job card.** State pill, Migrate or Backup, start time and attempt; server progress (phase label, bytes of total or records, indeterminate without `totalBytes`). Actions come from state and flags: Download (ready export) is an ordinary `<a href="…/content" download>`, so the browser streams to disk and resumes on its own; Retry when `retryable` (with `attempt`), else Export again (prefills the form); Cancel when `cancellable`; Discard for ready (asks first), failed and expired; Unfreeze when the export's Agent is frozen and its snapshot isn't running. Expiry and size come from the job; the card rereads the job when `expiresAt` passes.
+- **Import upload** (`agentTransferUpload.ts`, module state so it survives tab switches and Setup closing). A worker created from an inline Blob hashes consecutive 1,048,576-byte slices with `crypto.subtle`; create sends `bytes` and the ordered `partSha256`; parts go one PUT at a time with the slice as body. Network errors, 502, 503 (except `admissions_closed`), 504 and 429 retry with `Retry-After` or 1, 2, 4… seconds (at most 30); the card shows the countdown. After the last part the page rereads `missingParts`, sends any still missing, then `POST plan {}` seals. A reload loses the `File`: the card offers Choose file; a file is accepted only if its size and every slice digest match the job's list, and then only `missingParts` are sent. A mismatch sends nothing. The chosen file's name is kept in `localStorage` (`foxwarm_agent_transfer_upload_v1`) to name the interrupted upload.
+- **Preview.** Report sections: conflicts (codes as copy, with the name), contents (Sessions, Archive messages, Tasks, timers, files, images and audio, total size; timers arrive paused), not included (`excludedStores` as labels, unknown names as text; secrets, dropped identities and other omissions by kind) and things to check (dependencies, remaps and unknown kinds as text). Details beyond the 100 previewed page in through `GET J/report` on Show all. **Import as** is checked by `POST plan {importAs}`, never against the local Agent list; `main` says it needs a new name. The `review` block lists memory files, skills and the number of the Agent's own rules; Import needs the reviewed checkbox, an unchanged checked name, no conflicts and a `planRevision`. Commit sends `reviewed:true` with a `requestId` stored per job and plan revision (`foxwarm_agent_transfer_commit_v1`), so a lost reply is never repeated under a new key.
+- **After confirmation** the card says the space restarts briefly, polls with backoff through the outage (Reconnecting…) and shows the outcome; `complete` names the new Agent and the secrets to add again. `unknown` says the outcome is being confirmed and offers no action.
+- **Polling.** Only the card's job, every 1.5 seconds while the server works on it (queued, exporting, receiving, validating, confirmed, applying, unknown or cleanup pending), backing off on failures; a 404 reloads the list.
+- **Agent registry.** Every action and every observed job state change dispatches `foxwarm:agents-changed` (`notifyAgentsChanged`); App, System › Agents, the panel and Simple mode reload `GET ./api/agents` on it.
+
+### Frozen Agents where Agents are listed
+
+`frozenForTransfer` from `GET ./api/agents` is authoritative. Unfreeze (`useUnfreezeAgent`) asks first, posts `./api/agents/{name}/unfreeze` and dispatches the refresh.
+
+- System › Agents: a Frozen pill in the list row and, in the inspector header, the frozen notice with Unfreeze.
+- Session list grouped by Agent: a snowflake beside the group name, and Unfreeze in the group's context menu (failures in an alert).
+- New session: a snowflake on the Agent's tag and, when it is selected, a line with Unfreeze.
+- Simple mode: when the topics' Agent (`main`) is frozen, a notice under the header says conversations are paused for a transfer, with Resume (the same route); it rereads every 30 seconds while frozen, since a Backup export unfreezes by itself.
+
+## Copy
+
+All visible text, tooltips and labels are in the `agentTransfers` area (also used by the other Agent surfaces for Unfreeze), plus `systemAgents.pill.frozen`, `systemAgents.inspector.frozen`, `agentCreation.frozen` and `simple.paused.*`. Backend codes map to copy in `agentTransfers.ts`; codes without copy show the server's `error` text, and `unsupported_agent`, `unsupported_version` and `invalid_package` show it as a second line.
+
+## Verification
+
+`setupAgentTransfers.e2e.mjs` mounts Setup and System › Agents against `agentTransferFixture.mjs`, which implements the contract in memory and advances a job one step per `GET`: no tab or request without the capability; a 403 principal; Migrate export with the credentials warning, progress, the ready card, the download saved to disk (no `Response.blob()`), the freeze kept and Unfreeze, then Discard; Backup refused for a frozen Agent, an asynchronous busy failure with the Session list, Retry of attempt 1, and the freeze released; a synchronous busy refusal; an expired Migrate export with Retry, Discard and Unfreeze; paused admissions; file mode; an import whose parts get 503 and 429 with `Retry-After`, the blocked `main` preview, a collision, a free name with review and all 130 details, and confirmation through three 503s to `complete`; an upload interrupted by a reload that resumes with only the missing parts after a different file is refused; and the frozen state in System › Agents. The main flows run in English on a desktop and in Chinese on a phone; `AGENT_TRANSFERS_SCREENSHOT_DIR` runs every combination and collects screenshots of every state.
+
+`mainHostAgentTransfers.e2e.mjs` runs the original App on an owned Main with the transfer routes stubbed in the browser: the Setup tab follows the capability, and a frozen Agent shows its state and unfreezes from its session-list group menu, in New session, and as paused conversations with Resume in Simple mode on a desktop and a phone.
+
+## Open Questions
+
+- Run the export flow against the real server once its export lands, and the import flow once Cloud import does.

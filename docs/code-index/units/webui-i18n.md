@@ -80,6 +80,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `operator` | The hosted operator console (`src/operator`, a standalone page on the operator origin). It bundles only this area and `language`, resolves the language with `locale.ts` and has its own language selector; see [the console](./hosted-operator.md#console). |
 | `accounts` | The Foxwarm Cloud account pages (`src/accounts`, a standalone page on the account origin). Like the console, it bundles only this area and `language` and has its own language selector; see [account pages](./hosted-accounts.md#account-pages). |
 | `members` | Hosted Setup › Members: the tab, members and invitations, the invite form, confirmations and the backend's refusals |
+| `agentTransfers` | [Setup › Agent transfers](./webui-agent-transfers.md): export and import, progress, the import preview and report, frozen Agents and Unfreeze (also used by System › Agents, the session list and New session), and the backend's refusals |
 | `platformModels` | Hosted Setup › Models: the platform models section, budget and reset, the own-models heading and reserved-name diagnostics |
 | `login` | Standalone sign-in, setup-token errors and the one-time access token. The generated page embeds only this area in both languages; with JavaScript disabled it shows both no-script messages. |
 | `previews` | System › Nodes › Ports, preview grants, and the preview-enter page |

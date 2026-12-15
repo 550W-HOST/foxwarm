@@ -11,6 +11,7 @@ const zh: Translation<typeof en> = {
   'agentCreation.agent': 'Agent',
   'agentCreation.chooseAgent': '选择 Agent',
   'agentCreation.noAgents': '还没有 Agent。先创建一个，再开始会话。',
+  'agentCreation.frozen': '此 Agent 已冻结以便迁移，它的会话不会开始新的工作。',
   'agentCreation.startsOn': '在 {node} 启动',
   'agentCreation.moreOptions': '更多选项',
   'agentCreation.sessionId': '会话 ID',
