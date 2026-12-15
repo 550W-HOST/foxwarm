@@ -197,8 +197,11 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
             counts["Session documents"] = counts.GetValueOrDefault("Session documents") + 1;
         }
         var scripts = new Foxwarm.ToolScript.ToolScriptRunStore(root);
-        foreach (var id in Strings("SELECT run_id FROM toolscript_runs ORDER BY run_id"))
+        foreach (var key in Strings("SELECT run_id FROM toolscript_runs ORDER BY run_id"))
         {
+            var id = key.StartsWith("grants/", StringComparison.Ordinal) ? key[7..] : key;
+            if (Foxwarm.ToolScript.ToolScriptRunStore.RecordKey(id) != key)
+                throw new InvalidDataException("Invalid stored ToolScript run key.");
             var record = await source.ToolScriptRuns.ReadAsync(id, ct) ?? throw new InvalidDataException("Missing ToolScript run.");
             if ((string?)record["runId"] != id) throw new InvalidDataException("ToolScript run identity mismatch.");
             await scripts.WriteAsync(record, ct);

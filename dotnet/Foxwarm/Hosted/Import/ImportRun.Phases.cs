@@ -435,6 +435,7 @@ internal sealed partial class ImportRun
     private List<string> ToolScriptRunIds()
     {
         return source.Files("state/toolscript-runs", recurse: false)
+            .Concat(source.Files("state/toolscript-runs/grants", recurse: false))
             .Where(entry => entry.EndsWith(".json", StringComparison.Ordinal))
             .Select(entry => Path.GetFileNameWithoutExtension(entry)!).Order(StringComparer.Ordinal).ToList();
     }
@@ -452,7 +453,7 @@ internal sealed partial class ImportRun
             }
             catch (Exception error) when (error is System.Text.Json.JsonException or InvalidDataException or ArgumentException)
             {
-                report.NotImported("state/toolscript-runs/" + id + ".json", 1, "Unreadable in file mode too: " + error.Message);
+                report.NotImported("state/toolscript-runs/" + ToolScript.ToolScriptRunStore.RecordName(id), 1, "Unreadable in file mode too: " + error.Message);
                 continue;
             }
             if (record is null)

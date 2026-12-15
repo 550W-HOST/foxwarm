@@ -79,7 +79,7 @@ public sealed class ToolScriptHostTests
         Assert.NotNull(fatal["error"]);
         Assert.True(f.Tools.PolicyUnavailable);
         Assert.False(File.Exists(Path.Combine(f.Work, "fatal-after")));
-        var row = (await f.Manager.ToolScript.Store.ListAsync(f.Owner.Id, 50, "failed", default))
+        var row = (await f.Manager.ToolScript.Store.ListAsync(f.Owner.Id, 50, "failed", 0, default))
             .Single(record =>
                 record["error"]
                     ?.ToString()

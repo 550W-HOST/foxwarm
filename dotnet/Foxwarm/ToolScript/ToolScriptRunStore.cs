@@ -29,7 +29,9 @@ internal interface IToolScriptRunStore
         string owner,
         int limit,
         string? status,
-        CancellationToken token
+        long asOf,
+        CancellationToken token,
+        SkillRunRequester? requester = null
     );
 
     /// <summary>Replaces the record named by its <c>runId</c> atomically.</summary>
@@ -57,8 +59,10 @@ internal sealed class ToolScriptRunStore(string root) : IToolScriptRunStore
     internal const string GrantRunPrefix = "tsr_grant_";
 
     // Older readers cannot safely distinguish a granted snapshot from a runner-owned run.
-    private static string RecordName(string id) =>
-        (id.StartsWith(GrantRunPrefix, StringComparison.Ordinal) ? "grants/" : "") + id + ".json";
+    internal static string RecordKey(string id) =>
+        id.StartsWith(GrantRunPrefix, StringComparison.Ordinal) ? "grants/" + id : id;
+
+    internal static string RecordName(string id) => RecordKey(id) + ".json";
 
     internal string PathFor(string id)
     {

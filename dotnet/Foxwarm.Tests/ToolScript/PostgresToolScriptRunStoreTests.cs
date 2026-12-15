@@ -45,6 +45,39 @@ public sealed class PostgresToolScriptRunStoreTests
     }
 
     [Fact]
+    public async Task Grants_list_for_the_requester_and_runner_and_expire_before_paging()
+    {
+        var server = await PostgresServer.SharedAsync();
+        await using var database = await server.CreateDatabaseAsync();
+        using var scratch = new TempDirectory();
+        var id = await database.TenantIdAsync();
+        var tenant = new TenantDb(database.OpenApp(), id, await database.TakeLeaseAsync(id));
+        var store = new PostgresStorageContext(tenant, scratch.Path).ToolScriptRuns;
+        var caller = new Foxwarm.Tools.SkillRunRequester("main", "requester");
+        await store.WriteAsync(Record("regular", 5, "waiting", "requester"), default);
+        var run = Record("tsr_grant_test", 10, "waiting", "runner");
+        run["skillRunGrant"] = new JsonObject { ["requester"] = caller.ToJson(), ["deadlineAt"] = 100 };
+        await store.WriteAsync(run, default);
+        Assert.True(store.Exists("tsr_grant_test"));
+        Assert.True(JsonNode.DeepEquals(run, await store.ReadAsync("tsr_grant_test", default)));
+        // Pre-grant readers look up raw IDs and list by execution owner. Neither query
+        // may hand an older dispatcher a snapshot it could resume as an ordinary run.
+        Assert.Null(tenant.Read(tx => tx.Scalar("SELECT 1 FROM toolscript_runs WHERE run_id='tsr_grant_test' OR owner='runner'")));
+        Assert.Throws<InvalidDataException>(() => ToolScriptRunLanes.ValidateId("grants/tsr_grant_test"));
+        async Task<string?> First(string owner, string status, long at) => (string?)
+            (await store.ListAsync(owner, 1, status, at, default, caller with { Session = owner })).SingleOrDefault()?["runId"];
+        Assert.Equal("tsr_grant_test", await First("requester", "waiting", 99));
+        Assert.Equal("regular", await First("requester", "waiting", 100));
+        Assert.Equal("tsr_grant_test", await First("requester", "cancelled", 100));
+        Assert.Equal("tsr_grant_test", await First("runner", "cancelled", 100));
+        Assert.Null(await First("other", "cancelled", 100));
+        await store.WriteAsync(Record("tsr_ordinary", 10, "waiting", "requester"), default);
+        Assert.Equal("tsr_grant_test", await First("requester", "waiting", 99));
+        await store.WriteAsync(Record("tsr_100", 10, "waiting", "requester"), default);
+        Assert.Equal("tsr_100", await First("requester", "waiting", 99));
+    }
+
+    [Fact]
     public async Task Fenced_inserts_and_replacements_preserve_the_committed_run()
     {
         var server = await PostgresServer.SharedAsync();
@@ -65,7 +98,7 @@ public sealed class PostgresToolScriptRunStoreTests
     }
 
     private static async Task<string[]> List(IToolScriptRunStore store, string? status, int limit) =>
-        (await store.ListAsync("owner", limit, status, default)).Select(row => (string)row["runId"]!).ToArray();
+        (await store.ListAsync("owner", limit, status, 0, default)).Select(row => (string)row["runId"]!).ToArray();
 
     private static JsonObject Record(string runId, long updatedAt, string status = "completed", string owner = "owner") =>
         new() { ["runId"] = runId, ["updatedAt"] = updatedAt, ["status"] = status, ["ownerSessionId"] = owner };

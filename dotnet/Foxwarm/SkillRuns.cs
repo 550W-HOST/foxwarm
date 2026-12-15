@@ -101,15 +101,18 @@ internal sealed partial class Skills
     )
     {
         ValidateName(name);
-        var agentRoot = agents.SourceDirectory(agent);
+        var store = agents.Store;
+        ISkillFiles files = store is null ? PhysicalSkillFiles.Instance : new StoreSkillFiles(store, agent);
+        var agentRoot = store?.Locator(agent, "") ?? agents.SourceDirectory(agent);
         var segments = name.Split('/');
         var manifest = Contained(
+            files,
             agentRoot,
             ["skills", .. segments, "SKILL.md"],
             directoryLast: false,
             skipNames: false
         );
-        if (manifest is null || !Tools.WorkspaceTools.RegularFile(manifest))
+        if (manifest is null || store is null && !Tools.WorkspaceTools.RegularFile(manifest))
             throw new InvalidDataException(
                 "The local skill manifest must be a regular, unlinked file."
             );
@@ -117,20 +120,22 @@ internal sealed partial class Skills
         var directory = root;
         foreach (var segment in segments)
         {
-            if (directory != root && File.Exists(Path.Combine(directory, "SKILL.md")))
+            if (directory != root && files.FileExists(Path.Combine(directory, "SKILL.md")))
                 throw new InvalidDataException(
                     "A nested skill is a resource of its enclosing skill."
                 );
             directory = Path.Combine(directory, segment);
         }
-        var content = await File.ReadAllTextAsync(manifest, new UTF8Encoding(false, true), token);
-        var (run, error) = Run(content, directory);
+        var content = store is null
+            ? await File.ReadAllTextAsync(manifest, new UTF8Encoding(false, true), token)
+            : new UTF8Encoding(false, true).GetString(await files.ReadAllBytesAsync(manifest, token)).TrimStart('\uFEFF');
+        var (run, error) = Run(content, directory, files);
         if (run is null)
             throw new InvalidDataException(error ?? "The local skill has no runnable entry.");
-        var path = EntryPath(directory, run.Entry);
-        if (!Tools.WorkspaceTools.RegularFile(path))
+        var path = EntryPath(directory, run.Entry, files);
+        if (store is null && !Tools.WorkspaceTools.RegularFile(path))
             throw new InvalidDataException("The local skill entry must be a regular file.");
-        var (code, hash) = await ReadSourceAsync(path, "Skill entry", token);
+        var (code, hash) = await ReadSourceAsync(files, path, "Skill entry", token);
         return new(
             new SkillInfo(
                 name,
@@ -141,7 +146,8 @@ internal sealed partial class Skills
                 agent,
                 [],
                 false,
-                run
+                run,
+                Files: files
             ),
             run,
             null,

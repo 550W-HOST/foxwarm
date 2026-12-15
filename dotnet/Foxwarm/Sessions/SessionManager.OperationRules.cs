@@ -48,7 +48,7 @@ internal sealed partial class SessionManager
             // The active policy as its read is authorized: by its locator.
             PolicyPath = authorization.PolicyLocator,
             SkillGrantAgent = id =>
-                GrantAgent(policy ?? assessment?.Layers.FirstOrDefault()?.Policy, id),
+                GrantAgent(policy ?? assessment?.Layers.FirstOrDefault(layer => layer.Layer is null)?.Policy, id),
             Subtree = id =>
             {
                 try

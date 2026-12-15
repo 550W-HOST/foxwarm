@@ -180,7 +180,7 @@ internal sealed partial class McpInboundCatalog
                     ),
                 ],
             };
-            if (ToolAuthorizationEvaluation.Visible(policy, request))
+            if (manager.Authorization.GlobalLayers(policy).All(layer => ToolAuthorizationEvaluation.Visible(layer, request)))
                 return true;
         }
         return false;

@@ -1,6 +1,6 @@
 # Unit: Hosted Task rows and ToolScript run records
 
-Files: `dotnet/Foxwarm/Hosted/Postgres/Tasks/PgTaskRowStore.cs`, `dotnet/Foxwarm/Hosted/Postgres/ToolScriptRuns/PgToolScriptRunStore.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Tasks.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.ToolScriptRuns.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0400_tasks.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0401_toolscript_runs.sql`, `dotnet/Foxwarm.Tests/Storage/PostgresTaskRowStoreTests.cs`, `dotnet/Foxwarm.Tests/ToolScript/PostgresToolScriptRunStoreTests.cs`
+Files: `dotnet/Foxwarm/Hosted/Postgres/Tasks/PgTaskRowStore.cs`, `dotnet/Foxwarm/Hosted/Postgres/ToolScriptRuns/PgToolScriptRunStore.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Tasks.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.ToolScriptRuns.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0400_tasks.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0401_toolscript_runs.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0403_granted_runs.sql`, `dotnet/Foxwarm.Tests/Storage/PostgresTaskRowStoreTests.cs`, `dotnet/Foxwarm.Tests/ToolScript/PostgresToolScriptRunStoreTests.cs`
 
 ## Task rows
 
@@ -16,7 +16,11 @@ Files: `dotnet/Foxwarm/Hosted/Postgres/Tasks/PgTaskRowStore.cs`, `dotnet/Foxwarm
 
 ## ToolScript run records
 
-`PgToolScriptRunStore` implements `IToolScriptRunStore`. Each run keeps one opaque UTF-8 JSON `bytea`; owner, status and update time are extracted for listing. Lists filter by owner and optional status and sort by update time descending, then by run ID in byte order. The run lane stays in process. Reads use the same budget accounting and number materialization as the file backend. Bounded serialization stages the bytes through an ephemeral file so sending a large record does not require another full in-process buffer.
+`PgToolScriptRunStore` implements `IToolScriptRunStore`. Each run keeps one opaque UTF-8 JSON `bytea`; owner, status and update time are extracted for listing. Lists filter by execution owner or grant requester and optional effective status and sort by update time descending, then by run ID in byte order. The run lane stays in process. Reads use the same budget accounting and number materialization as the file backend. Bounded serialization stages the bytes through an ephemeral file so sending a large record does not require another full in-process buffer.
+
+Migration 0403 adds the grant runner, requester, deadline and tenant-led indexes to the same RLS-protected table. The requester is the full identity from the grant, including the context for inbound MCP. Filtering applies the deadline to running and waiting rows before ordering and limiting; the projection uses the same instant. The record holds the grant, invocation and continuation. Policy declarations stay in the tenant authorization document. [Granted skill entries](./skills.md#runnable-skills) come from the runner Agent’s own files.
+
+An earlier owner could continue a granted snapshot as an ordinary runner-owned script. The database uses the file backend’s `grants/` key prefix, outside the public run ID grammar, and leaves `owner` null. Earlier lookups and owner lists therefore cannot return grants; an earlier exporter refuses the slash in the key. Current import, verification and export map these keys to `state/toolscript-runs/grants`. The additive migration has schema floor 1 and leaves tenant reader levels unchanged.
 
 Both stores are built by [the hosted storage context](./hosted-runtime.md#d-hosted-storage-context) and write behind the [tenant epoch fence](./hosted-database.md#d-hosted-write-fence). A ToolScript replacement can verify a lost commit by comparing the saved bytes. Task callbacks verify the PostgreSQL transaction ID, so a lost reply never causes the callback to replay.
 

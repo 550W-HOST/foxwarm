@@ -134,7 +134,7 @@ internal sealed class ImportSource : IDisposable
     internal Task<JsonObject> ReadRunAsync(string id, CancellationToken token)
     {
         ToolScript.ToolScriptRunLanes.ValidateId(id);
-        return new ToolScript.ToolScriptDataBudget().ReadRecordAsync(PathOf(Path.Combine("state/toolscript-runs", id + ".json")), token);
+        return new ToolScript.ToolScriptDataBudget().ReadRecordAsync(PathOf(Path.Combine("state/toolscript-runs", ToolScript.ToolScriptRunStore.RecordName(id))), token);
     }
 
     internal bool Exists(string relative) => File.Exists(PathOf(relative));

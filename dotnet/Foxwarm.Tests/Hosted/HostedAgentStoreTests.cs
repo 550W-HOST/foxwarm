@@ -360,6 +360,9 @@ public sealed partial class HostedAgentStoreTests
             await WriteAgentFileAsync(fixture, "child", "skills/child-demo/docs/other.py", "return 'other'\n");
             await WriteAgentFileAsync(fixture, "child", "skills/child-demo/node_modules/m.js", "skipped\n");
             await WriteAgentFileAsync(fixture, "child", "skills/nested/inner/SKILL.md", "Inner skill.\n");
+            var catalog = fixture.Manager.SkillCatalog;
+            Assert.Contains("return 1", (await catalog.ReadGrantedEntryAsync("child-demo", "child", default)).Code);
+            await Assert.ThrowsAsync<InvalidDataException>(() => catalog.ReadGrantedEntryAsync("helper-demo", "child", default));
             var owner = await fixture.Manager.RequiredAsync("child/prompt");
             owner.Registry.TriggerOverride = _ => Task.CompletedTask;
             var tools = fixture.Inner.Executor(owner);

@@ -73,6 +73,8 @@ Npgsql is pinned to 10.0.4. Npgsql 11 requires `Microsoft.Extensions.*` 11, whic
 
 Migrations create these by calling `foxwarm_tenant_table(table, privileges)` right after `CREATE TABLE`.
 
+Migration 0403 adds [granted ToolScript runs](./hosted-tasks-and-toolscript.md#toolscript-run-records) outside the namespace of older readers.
+
 Migration 0402 adds the [proposal, review and fact ledgers](./proposals.md#store) under the ordinary tenant-table contract without raising the binary reader floor.
 
 **Collation.** Every collatable column of every table uses `"C"`. Ordering and keyset paging then match the SQLite stores' byte order.

@@ -21,6 +21,17 @@ public sealed partial class HostedExportTests
     {
         using var temp = new TempDirectory();
         var fixture = await ImportFixture.BuildAsync(Path.Combine(temp.Path, "source"));
+        var grant = new JsonObject
+        {
+            ["runId"] = "tsr_grant_roundtrip", ["ownerSessionId"] = fixture.SessionId,
+            ["skillRunGrant"] = new JsonObject
+            {
+                ["requester"] = new Foxwarm.Tools.SkillRunRequester("main", "caller").ToJson(),
+                ["deadlineAt"] = 1000,
+            },
+            ["status"] = "waiting", ["updatedAt"] = 10,
+        };
+        await new Foxwarm.ToolScript.ToolScriptRunStore(fixture.DataRoot).WriteAsync(grant, default);
         var sessionPath = Path.Combine(fixture.DataRoot, $"state/sessions/{fixture.SessionId}.json");
         var session = JsonNode.Parse(await File.ReadAllTextAsync(sessionPath))!.AsObject();
         const string context = "## Review\n\n    keep indentation";
@@ -100,6 +111,8 @@ public sealed partial class HostedExportTests
             Assert.Equal("Imported reply.", (string?)exportedCatalog.Get(fixture.SessionId)?["lastReplyExcerpt"]);
         var exportedAgents = new AgentCatalog(root, Path.Combine(root, "agents"), canonicalLayout: true);
         Assert.Equal(3, exportedAgents.MinimumReaderVersion());
+        Assert.True(JsonNode.DeepEquals(grant, await new Foxwarm.ToolScript.ToolScriptRunStore(root).ReadAsync("tsr_grant_roundtrip", default)));
+        Assert.False(File.Exists(Path.Combine(root, "state/toolscript-runs/tsr_grant_roundtrip.json")));
         Assert.Equal("Writer", exportedAgents.DisplayName("scripted"));
         Assert.Equal("Draft release notes", exportedAgents.Description("scripted"));
         Assert.Equal("restricted", (string?)exportedAgents.RuleLayers("scripted").Single().PreviewRules[0]?["id"]);

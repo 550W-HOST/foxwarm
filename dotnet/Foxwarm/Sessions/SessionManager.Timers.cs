@@ -379,12 +379,7 @@ internal sealed partial class SessionManager
         CancellationToken shutdown = default
     ) =>
         new(
-            new WorkspaceTools(
-                agents.AgentDirectory(owner.Agent),
-                pendingWrites,
-                owner.Id,
-                owner.Agent
-            ),
+            AgentWorkspace(owner.Agent, pendingWrites, owner.Id),
             owner,
             this,
             tools,
