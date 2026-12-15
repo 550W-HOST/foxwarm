@@ -49,11 +49,69 @@ Timers use increasing ordinal public IDs. History and note indexes start at zero
 
 `TransferSelection` projects a settled source and reconstructs allowlisted metadata, idle Sessions, Tasks, notes and paused timers. `TransferHistory` closes the set of media references, neutralizes receipts and exercises model-input projection on a copy. `TransferIdentity` separates mapping a physical key from resolving an actor. `TransferArchive` validates the effective graph while retaining only keys and frontiers. `PortablePackage.WriteAsync` frames a forward-only source; `VerifyExportAsync` checks sealed bytes under the source names. `InspectAsync` additionally requires a destination conflict and model probe. Both readers use `TransferInspection` and a caller-supplied image decoder. `PortablePackageTests` reads the independent `v1.fwagent` fixture and checks writer output; `TransferInspectionTests` and `TransferAdmissionTests` cover source and hostile-input paths.
 
-## Planned job and HTTP boundary
+## Administrator HTTP contract
 
-Publication must consume only the transformed records from a successful full validation pass over the sealed bytes. That pass includes identity resolution, the entire Archive graph and fork caps, media closure and trailer verification. A preview plan or a separate decode without those checks cannot authorize rows for publication. If publication re-streams the package, it must repeat full validation before making any of those records visible.
+All paths are relative to the tenant WebUI mount. Require a current [browser administrator](./hosted-accounts.md#d-browser-roles) on the serving owner for every request, including `HEAD` and reports. Use the ordinary same-origin login and cookie Origin checks. No public signature, S3 redirect or model tool. Responses are private, `no-store`. Strings from packages and reports are plain text. JSON uses camel case, integer byte counts, Unix milliseconds and lowercase hexadecimal SHA-256. Opaque IDs and revisions are strings. Optional fields can be absent or null. JSON requests are objects, at most 64 KiB. No body is needed on an action with no arguments.
 
-Administrator-only WebUI routes under `./api/agent-transfers` on the serving tenant owner: POST create, GET list/status, indexed PUT parts, POST plan/commit, HEAD/GET content with Range, DELETE cancel/purge and POST retry. Independent `./api/agents/{name}/unfreeze` remains available beyond job expiry. Check current browser admin, origin, revocation and tenant on every request. No public grants or new model tools. Seal immutable parts before preview; bind a plan revision to the bytes, choices, importer and target settings. Recheck under the tenant fence. A confirmed addition drains only that tenant and publishes create-only state in a single pre-start transaction with a durable receipt before normal activation. Cleanup owns job data only.
+**Discovery.** `GET ./api/setup/status` → `capabilities.agentTransfers: {export:boolean, import:boolean, admissions:boolean}`. Hide the section when absent (including operator profile). File mode offers export only. Cloud advertises import only when the import lifecycle is available. `admissions:false` stops new jobs and retries; existing jobs, cleanup and unfreeze remain accessible. Source choices and the authoritative frozen list come from `GET ./api/agents` → `agents:[{id,displayName?,frozenForTransfer:boolean,…}]`; refresh after actions and state changes. A freeze can outlive every job. The UI must warn about credentials in conversation history before either export mode.
+
+Below, `T` stands for `./api/agent-transfers`, `J` for `T/{id}`. Create and confirm each take a fresh client `requestId` (UUID string); reuse it only to recover the same logical request. During receipt retention the same key and inputs return the current job, and conflicting reuse is rejected. `Job` responses are the object itself.
+
+| Request | Success and effect |
+|---|---|
+| `GET T?offset=0&limit=20` | 200 `{jobs:Job[],nextOffset:number|null,occupiedJobId:string|null}`. Newest first, maximum 100 per page. List rows omit `report`, `partSha256` and `missingParts`. The occupied ID includes pending cleanup. |
+| `GET J` | 200 `Job`. Poll at 1–2 seconds while active, back off on transient failures. Disconnecting does not cancel work. |
+| `POST T` | 202 `Job`. Export: `{requestId,operation:"export",agent,mode:"migrate"|"backup"}`. Import: `{requestId,operation:"import",bytes,partSha256:string[]}`. Reserve capacity before freeze or upload. |
+| `GET J/report?offset=0&limit=100` | 200 `{items:Detail[],nextOffset:number|null,total:number}` in report order, maximum 100 per page. Available while the detailed report is retained. |
+| `HEAD J/content`, `GET J/content` | Ready export only; see download contract below. |
+| `DELETE J` | 202 `Job`. Idempotent cancel before confirmation or purge of a ready/failed package. Stops access immediately; asynchronous cleanup may continue. Never deletes an Agent or undoes a publication. |
+| `POST J/retry` | 202 `Job` for a retryable failure. Body `{attempt:number}` names the failed attempt. A repeated request for the preceding attempt returns the current job. Export starts a fresh snapshot of the same Agent in the original mode, incrementing `attempt`; import revalidates retained sealed bytes and requires new confirmation. |
+| `POST ./api/agents/{name}/unfreeze` | 200 `{agent:string,frozenForTransfer:false}`. Idempotent for an existing Agent; independent of job retention. During its snapshot, wait for completion or cancel it first. |
+| `PUT J/parts/{index}` | 204, including an identical retry. Import only; see upload contract below. |
+| `POST J/plan` | 202 `Job`. `{importAs?:string}` seals a complete upload or replans a preview, invalidating the previous revision. Omitting the name requests the original if eligible; an invalid or occupied choice yields a blocked preview. |
+| `POST J/commit` | 202 `Job`. `{requestId,planRevision,reviewed:true}` confirms only a conflict-free current preview after reviewing memory, skills and rules. Response precedes a short tenant-only restart. Resume polling the same ID after reconnect. |
+
+### Job and report
+
+```ts
+type Job = {
+  id: string; operation: 'export' | 'import'; attempt: number // starts at 1
+  agent?: string; mode?: 'migrate' | 'backup'; importAs?: string
+  state: 'queued' | 'exporting' | 'ready' | 'receiving' | 'validating' | 'preview'
+       | 'confirmed' | 'applying' | 'complete' | 'failed' | 'cancelled' | 'expired' | 'unknown'
+  createdAt: number; updatedAt: number; expiresAt?: number
+  progress: { phase: string; bytes: number; totalBytes?: number; records: number }
+  retryable: boolean; cancellable: boolean; cleanupPending: boolean
+  error?: { code: string; error: string; sessionIds?: string[] }
+  bytes?: number; sha256?: string; partSha256?: string[]; missingParts?: number[]
+  planRevision?: string; report?: Report
+}
+type Report = {
+  inventory: {kind:string; count:number; jsonBytes:number; payloadBytes:number}[]
+  excludedStores: string[]; totals: Record<string, number>; details: Detail[]; detailCount: number
+  conflicts: {code:string; name?:string; error:string}[]; conflictCount: number
+  sourceAgent: string; importAs?: string; requiresName: boolean; renamed: boolean
+}
+type Detail = {kind:string; name:string; targetSessionId?:string}
+```
+
+`agent` is the source name once known, `importAs` the selected destination. `progress.phase` is the state or one of `preflight`, `settling`, `writing`, `checking`, `verifying`, `uploading`, `planning`, `publishing`, `cleanup`. Progress counts processed records and bytes for the current attempt, may reset on a phase change, and is indeterminate without `totalBytes`. `bytes` is the declared import or sealed export length; `sha256` covers all sealed bytes. Render actions from state and flags; unfreeze uses the Agent registry. Keep at most seven days of compact terminal results; expiry and cancellation invalidate content and detailed reports. `cleanupPending` can temporarily prevent a new job after failure or discard.
+
+Inventory kinds are the camel-case record names `header`, `agent`, `member` (Sessions), `reservation`, `branch`, `message` (Archive), `block`, `authority`, `history` (active), `task`, `note`, `timer`, `directory`, `file`, `media`, `notice`. `excludedStores` names omitted families. `totals` counts details by kind; `details` and `conflicts` preview up to 100 each. Page the full detail list when `detailCount` is larger. `secret` names each omitted secret without any value. `droppedIdentity` names an omitted Session ID and `targetSessionId` its successor; `remap` uses the same fields for an ID change. Other kinds include `inherit`, `createdBy`, `node`, `defaultNode`, `model`, `modelFallback`, `channel`, `globalRules`, `excludedFile`, `mixedTask`, `detachedParent`, `detachedTaskParent`, `excludedTimer`, `closedWait`, `closedQuestions`, `artifact`, `fileDelivery`. Show unfamiliar kinds as text. A conflict-free import preview has `conflictCount:0`, `requiresName:false` and a `planRevision`. Conflict codes include `name_required`, `invalid_agent`, `agent_conflict`, `session_conflict`, `task_conflict`, `timer_conflict`, `reference_conflict`, `policy_conflict`, `quota_exceeded`. Never infer that the target is free from the local Agent list.
+
+### Operations and transport
+
+- Export: `queued → exporting → ready`. Preflight, persist the per-Agent freeze, wait up to 30 seconds for accepted work to settle, write and recheck the selection, seal and verify. Busy work is reported, never killed. **Migrate** reuses or creates a freeze and leaves it until explicit unfreeze, including on failure, discard or expiry. **Backup** requires an unfrozen Agent and releases its freeze after verification or ordinary failure/cancellation. An interrupted owner leaves a visible freeze for explicit recovery. Ready content expires 24 hours after publication. `failed`, `cancelled` and `expired` are terminal for the attempt.
+- Download with an ordinary authenticated link to `J/content`, never an in-memory browser blob. `HEAD` returns 200 with the full headers and no body. `GET` returns 200 or 206 for one satisfiable `Range: bytes=start-end`, `bytes=start-` or `bytes=-suffix`. A range can cross parts. Ignore malformed or multiple ranges and mismatched `If-Range` (send full 200). A valid unsatisfiable range returns 416 with `Content-Range: bytes */length`; 206 has `Content-Range: bytes start-end/length`. Send exact `Content-Length`, `Accept-Ranges: bytes`, strong `ETag: "<sha256>"`, `Content-Disposition: attachment` with a safe `.fwagent` filename, `application/octet-stream`, `nosniff`, `private, no-store, no-transform`, no content encoding. Recheck login and job on every request; abort ongoing streams on revocation, generation loss, discard or expiry.
+- Import: `receiving → validating → preview → confirmed → applying → complete`. Slice a nonempty file into consecutive 1,048,576-byte parts except the possibly shorter last part. Hash each slice, send the ordered list on creation and compare it and `bytes` before resuming a reselected file. `GET J` returns the list and zero-based `missingParts` while receiving. PUT raw `application/octet-stream` with exact length, no content encoding or multipart; the zero-based index fixes the offset. One request per direction at a time. Acknowledge only a durable matching part. Upload and preview share 24 hours from creation. Confirmed work cannot be abandoned until definite failure. `unknown` is an uncertain outcome; wait for recovery, never submit another import.
+
+### Failures
+
+Transfer errors use `{code,error,sessionIds?}` with a stable code, a safe display string and optional busy Session IDs. Authentication, Origin, gateway and listener errors can have other bodies; handle status first. 400 `invalid_request`, `invalid_agent`, `invalid_part`; 401 sign in again; 403 administrator or Origin denied; 404 `not_found` or unsupported route; 409 `job_occupied`, `request_conflict`, `invalid_state`, `agent_frozen`, `busy`, `part_conflict`, `missing_parts`, `stale_plan`, `plan_blocked`; 410 `expired`; 413 `too_large`; 415 `unsupported_encoding`; 422 `invalid_package`, `unsupported_version`, `unsupported_agent`, `digest_mismatch`; 429 `capacity` or ordinary rate limiting (respect `Retry-After`); 503 `admissions_closed`, `unavailable`. Retry network errors and 502/503 with backoff. Asynchronous failures use the same codes or `source_changed`, `interrupted`, `timeout`, `verification_failed`, `quota_exceeded`, `publication_failed`, `internal_error`; rely on `retryable` and never retry a confirmation with a new key after a lost reply.
+
+### Publication boundary
+
+Publication must consume only the transformed records from a successful full validation pass over the sealed bytes. That pass includes identity resolution, the entire Archive graph and fork caps, media closure and trailer verification. A preview plan or a separate decode without those checks cannot authorize rows for publication. If publication re-streams the package, it must repeat full validation before making any of those records visible. Bind the revision to bytes, choices, importer and target settings. Recheck under the tenant fence. A confirmed addition drains only that tenant and publishes create-only state in a single pre-start transaction with a durable receipt before normal activation. Cleanup owns job data only.
 
 ## Open Questions
 

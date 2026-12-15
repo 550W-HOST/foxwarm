@@ -14,6 +14,8 @@ WebUI: `packages/webui/src/accounts/index.html`, `packages/webui/src/accounts/ac
 
 **User decision (2026-12-13).** A browser principal resolves to a role. The direction is Administrator (full management), Member (work within assigned Agents; separate design pending) and Guest (today's [scoped WebUI identity](./dotnet-access-identities.md)). Roles gate direct WebUI and API operations. Actions performed by Agents remain subject to [tool authorization](./tool-authorization.md). This first implementation accepts only `admin` on memberships and invites. Configured scoped identities retain their existing browser routes and wire role. Account Guest support comes next.
 
+The [Agent transfer API](./agent-transfer.md#administrator-http-contract) requires a current administrator login, including for reports and content ranges. Revocation also interrupts downloads in progress.
+
 ## Process and configuration
 
 `foxwarm accounts serve` is the account origin's own Kestrel process in a hosted build. It checks schema compatibility, the actual database role and that the apex is unassigned before serving. Supply its own `FOXWARM_DATABASE_URL` or `_FILE` and `FOXWARM_DEPLOYMENT_CONFIG`. The listener uses `bot.httpHost` and `accounts.port` behind HTTPS ingress preserving Host. No tenant KEK, platform keys, Provider configuration or operator credential is required. Example deployment fields:

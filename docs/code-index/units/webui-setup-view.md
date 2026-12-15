@@ -15,7 +15,7 @@ Governing decisions: a user must be able to connect providers, inspect effective
 
 ## API contract
 
-All requests append to `API_BASE_PATH` and use normal authenticated WebUI routes:
+All requests append to `API_BASE_PATH` and use normal authenticated WebUI routes. The administrator-only Agent transfers section follows the [Agent transfer API](./agent-transfer.md#administrator-http-contract), including discovery, progress and recovery.
 
 | Method/path | Use |
 |---|---|
