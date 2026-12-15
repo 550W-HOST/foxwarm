@@ -486,12 +486,20 @@ internal sealed partial class SessionManager
             };
         var layers = EffectiveLayers(owner.Agent, policy);
         var policies = layers.Select(layer => layer.Policy).ToArray();
-        if (concreteTarget is not null || policies.Any(policy => ToolAuthorizationEvaluation.NeedsTarget(policy, request)))
+        var hasOperationRules = policies.Any(policy => policy.HasOperationRules);
+        // Even an operation layer whose selectors miss this caller needs the target to
+        // apply its default. Keep calls without Session facts off the catalog path.
+        if (
+            concreteTarget is not null
+            || policies.Any(policy => ToolAuthorizationEvaluation.NeedsTarget(policy, request))
+            || hasOperationRules && request.Source == "builtin"
+                && ToolAuthorizationPolicy.TargetResolvers.ContainsKey(request.Name)
+        )
             request = await Catalog.QueryAsync(() => PopulateSessionTargets(request, owner, policies, concreteTarget));
         request = await PopulateTaskTargetAsync(request, policies);
         if (operations is not null)
             request = request with { Operations = operations };
-        else if (layers.Any(layer => layer.Policy.HasOperationRules))
+        else if (hasOperationRules)
             request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy) };
         return new(
             request,
