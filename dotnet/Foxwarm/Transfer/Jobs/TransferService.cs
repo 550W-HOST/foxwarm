@@ -458,7 +458,6 @@ internal sealed partial class TransferService : IAsyncDisposable
 
     internal IDisposable Open(
         TransferJob job,
-        long? rangeStart,
         CancellationToken request,
         out CancellationToken token
     )
@@ -469,9 +468,7 @@ internal sealed partial class TransferService : IAsyncDisposable
             currentJob.RequireReady();
             if (currentJob.Attempt != job.Attempt)
                 throw TransferError.State();
-            // A resume supersedes a stalled full transfer or a retry of the same
-            // range. Other offsets may be in flight on a parallel download client.
-            serving.FirstOrDefault(r => r.Start == null || r.Start == rangeStart)?.Cancel();
+            // Download managers may keep the initial full stream alongside ranges.
             if (serving.Count == 4)
                 serving[0].Cancel();
             var lease = CancellationTokenSource.CreateLinkedTokenSource(request, shutdown.Token);
@@ -479,17 +476,15 @@ internal sealed partial class TransferService : IAsyncDisposable
                 TimeSpan.FromMilliseconds(Math.Max(1, job.ExpiresAt!.Value - TransferJob.Now))
             );
             token = lease.Token;
-            var reader = new Reader(this, rangeStart, lease);
+            var reader = new Reader(this, lease);
             serving.Add(reader);
             return reader;
         }
     }
 
-    private sealed class Reader(TransferService owner, long? start, CancellationTokenSource lease)
+    private sealed class Reader(TransferService owner, CancellationTokenSource lease)
         : IDisposable
     {
-        internal long? Start => start;
-
         internal void Cancel()
         {
             owner.serving.Remove(this);

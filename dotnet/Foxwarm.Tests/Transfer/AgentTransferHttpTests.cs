@@ -337,7 +337,7 @@ public sealed class AgentTransferHttpTests
     }
 
     [Fact]
-    public async Task A_resumed_download_replaces_a_stalled_reader_and_refusals_have_no_attachment()
+    public async Task A_range_can_finish_alongside_a_full_download_and_refusals_have_no_attachment()
     {
         using var temp = new TempDirectory();
         var root = await Install(temp);
@@ -349,15 +349,16 @@ public sealed class AgentTransferHttpTests
             await Job(await client.PostAsJsonAsync(Endpoint, Request()))
         );
         var url = Endpoint + "/" + job["id"] + "/content";
-        using var stalled = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-        stalled.EnsureSuccessStatusCode();
+        using var full = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, full.StatusCode);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Range = new(0, 9);
+        request.Headers.Range = new(1 << 20, (2 << 20) - 1);
         using var resumed = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.PartialContent, resumed.StatusCode);
-        Assert.Equal(10, (await resumed.Content.ReadAsByteArrayAsync()).Length);
-        using var stream = await stalled.Content.ReadAsStreamAsync();
-        await Assert.ThrowsAnyAsync<IOException>(() => stream.CopyToAsync(Stream.Null));
+        var segment = await resumed.Content.ReadAsByteArrayAsync();
+        var package = await full.Content.ReadAsByteArrayAsync();
+        Assert.Equal((long)job["bytes"]!, package.LongLength);
+        Assert.Equal(package.AsSpan(1 << 20, 1 << 20), segment.AsSpan());
         using var denied = new HttpRequestMessage(HttpMethod.Get, url);
         denied.Headers.Range = new(0, 9);
         using var guest = Client(host, "synthetic-alice");
