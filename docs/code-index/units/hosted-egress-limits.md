@@ -74,6 +74,7 @@ Preview limits: `previews` (32), `previewStreams` (32) and `previewIdleSeconds` 
 | Telegram, Matrix, WeWork, Weixin (`ChannelHttpClients`, one client per type per runtime instead of a process-wide static) | Channel | `HttpClientHandler` defaults, no client timeout |
 | QQ Bot API (`QQBotChannel.CreateHttp`), QQ Bot gateway and WeWork WebSockets | Channel | `SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }`; WebSockets connect without an invoker |
 | ASR proxy and its stream | Deployment | `HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }` |
+| OTLP trace receiver (`FoxwarmTraces.Open`, [file configuration only](./hosted-config.md)) | Telemetry | `SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }`, 3 s |
 | Tenant or file Vector embeddings | Model | `HttpClientHandler` defaults, 60 s |
 | Platform Vector embeddings (`PlatformVectorSettings.OpenClient`) | Deployment, no redirects or cookies, 60 s | Hosted only |
 | `hosted health` probe | Deployment, unguarded | `SocketsHttpHandler { UseProxy = false }`, 3 s |

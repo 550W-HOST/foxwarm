@@ -209,7 +209,7 @@ internal sealed class MainHost : IAsyncDisposable
                 _ = configuration.Secrets.Redactor;
                 capabilities = capabilities with { Providers = await openProviders(log is not null ? log.WriteErrorLine : Console.Error.WriteLine) };
             }
-            traces = FoxwarmTraces.Open(configuration);
+            traces = FoxwarmTraces.Open(configuration, capabilities.Egress);
             sessions = new SessionManager(
                 dataRoot,
                 workspaceRoot,

@@ -281,6 +281,19 @@ public sealed class DeploymentConfigurationTests
         );
     }
 
+    [Fact]
+    public void An_OTLP_receiver_is_file_mode_only()
+    {
+        var app = ConfigurationYaml.Parse("otlp: {endpoint: 'https://example.org/v1/traces'}", "app config");
+        Assert.Throws<InvalidDataException>(() => AppConfigurationSplit.RequireDeploymentDocument(app));
+        foreach (var profile in new[] { TenantProfile.Hosted, TenantProfile.Operator })
+        {
+            Assert.Throws<InvalidDataException>(() => AppConfigurationSplit.RequireTenantDocument(app, profile));
+            var loaded = AppConfigurationSplit.LoadTenantDocument(app, profile, out _);
+            Assert.Null(Foxwarm.Telemetry.OtlpConfiguration.Capture(loaded));
+        }
+    }
+
     private static string TenantRefusal(string text, TenantProfile profile) =>
         Assert.Throws<InvalidDataException>(() =>
             AppConfigurationSplit.RequireTenantDocument(ConfigurationYaml.Parse(text, "app config"), profile)

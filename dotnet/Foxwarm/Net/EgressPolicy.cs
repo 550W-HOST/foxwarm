@@ -16,6 +16,9 @@ internal enum EgressPurpose
     /// <summary>Managed channels (Telegram, Matrix, QQ Bot, WeWork, Weixin).</summary>
     Channel,
 
+    /// <summary>The OTLP receiver named in the application configuration.</summary>
+    Telemetry,
+
     /// <summary>
     /// A destination the deployment configuration names, not the tenant (the ASR service). It is
     /// checked with the operator profile's rules.

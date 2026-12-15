@@ -117,7 +117,8 @@ public sealed class PersistentSessionTurnTests
             "otlp: {endpoint: 'http://127.0.0.1:1/v1/traces'}"
         );
         using var traces = Foxwarm.Telemetry.FoxwarmTraces.Open(
-            new Foxwarm.Models.ModelConfiguration(temp.Path)
+            new Foxwarm.Models.ModelConfiguration(temp.Path),
+            Foxwarm.Net.EgressPolicy.Unguarded
         );
         var registry = new SessionRegistry(store, chat) { Traces = traces };
         var entry = registry.Add(sessionId);
