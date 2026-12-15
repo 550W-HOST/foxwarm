@@ -5,6 +5,8 @@ Secondary files: `dotnet/Foxwarm/Storage/BlobStore.cs`, `dotnet/Foxwarm/Hosted/C
 
 ## Purpose
 
+The [private Agent transfer store](./agent-transfer-export.md#retention-and-cleanup) has an independent prefix, quota and expiry. The runtime only creates immutable parts on S3 gateways supporting conditional writes; the operator handles all version deletions.
+
 A hosted tenant's image originals and artifact revisions and resources are [`IBlobStore`](./storage-context.md#blobs) contents held outside the replica: in an S3-compatible bucket or in PostgreSQL. The owning classes (`ImageBlobStore`, `ArtifactStore`) and their keys are the same as in file mode; this unit owns the two backends, their selection and the callers that needed a local file.
 
 ## D-hosted-blob-backend

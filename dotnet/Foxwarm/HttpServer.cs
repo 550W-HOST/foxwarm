@@ -348,11 +348,14 @@ internal sealed class HttpServer
                     // The front can start a bodyless response after the tenant HttpContext
                     // has been disposed. Keep only features owned by the transport here.
                     var upgrade = context.WebSockets.IsWebSocketRequest;
+                    var transfer = context.Request.Path.StartsWithSegments("/api/agent-transfers");
                     var response = context.Features.GetRequiredFeature<IHttpResponseFeature>();
                     var lifetime = context.Features.GetRequiredFeature<IHttpRequestLifetimeFeature>();
                     context.Response.OnStarting(() =>
                     {
-                        if (upgrade || response.Headers.ContentType.ToString().StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase))
+                        var type = response.Headers.ContentType.ToString();
+                        if (upgrade || type.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase)
+                            || transfer && type.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
                         {
                             var registration = adminCredential.Revoked.Register(lifetime.Abort);
                             response.OnCompleted(static state => ((CancellationTokenRegistration)state).DisposeAsync().AsTask(), registration);

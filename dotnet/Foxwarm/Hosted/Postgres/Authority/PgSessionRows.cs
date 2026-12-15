@@ -116,7 +116,8 @@ internal static class PgSessionRows
         PgTx tx,
         PgSessionHead head,
         bool async,
-        CancellationToken token
+        CancellationToken token,
+        Action<byte[]>? beforeParse = null
     )
     {
         var stored = new Dictionary<long, (int Count, int Bytes, byte[] Records)>();
@@ -151,6 +152,7 @@ internal static class PgSessionRows
             var expected = head.Layout[index];
             if (!stored.Remove(expected.Id, out var segment) || segment.Count != expected.Count)
                 throw new InvalidDataException("Session authority segment is missing or differs from its head.");
+            beforeParse?.Invoke(segment.Records);
             var records =
                 JsonNode.Parse(segment.Records) as JsonArray
                 ?? throw new InvalidDataException("Session authority segment must be a JSON array.");

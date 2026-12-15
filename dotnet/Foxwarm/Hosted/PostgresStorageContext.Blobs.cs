@@ -30,6 +30,8 @@ internal sealed partial class PostgresStorageContext : Foxwarm.Limits.IBlobUsage
     partial void CreateImageBlobs(ref IBlobStore? store) =>
         store = new PgBlobStore(Database, ImageBlobsName);
 
+    internal S3BlobStore? TransferObjects { get; private set; }
+
     partial void CreateArtifactBlobs(ref IBlobStore? store) =>
         store = new PgBlobStore(Database, ArtifactBlobsName);
 
@@ -56,6 +58,7 @@ internal sealed partial class PostgresStorageContext : Foxwarm.Limits.IBlobUsage
             .ConfigureAwait(false);
         s3Client = client;
         imageBlobs = new S3BlobStore(client, settings.Bucket, tenant, ImageBlobsName, conditional);
+        TransferObjects = new S3BlobStore(client, settings.Bucket, tenant, "agent-transfers", conditional);
         var (user, secret) = settings.ReadCredentials();
         singleAttemptBlobClient = S3Blobs.Client(settings, user, secret, singleAttempt: true);
         artifactBlobs = new S3BlobStore(client, settings.Bucket, tenant, ArtifactBlobsName, conditional)

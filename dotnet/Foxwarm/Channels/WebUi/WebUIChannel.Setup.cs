@@ -39,6 +39,7 @@ internal sealed partial class WebUIChannel
                             ["channels"] = channels,
                             ["capabilities"] = new JsonObject
                             {
+                                ["agentTransfers"] = transfers?.Capabilities(),
                                 ["historySearch"] = new JsonObject
                                 {
                                     ["platformProvided"] = sessions.Vector.Configuration.Source == "platform",

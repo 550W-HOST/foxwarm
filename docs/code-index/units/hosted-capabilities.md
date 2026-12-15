@@ -22,7 +22,7 @@ The hosted entry and lease are in [hosted runtime](./hosted-runtime.md); the dep
 
 ## D-capability-without-master
 
-The planned Cloud browser routes for [portable Agent transfer](./agent-transfer.md) are separate from file command discovery.
+Administrator [portable transfers](./agent-transfer-export.md) run on the serving tenant owner. Setup discovers them independently of file command discovery. Operator-profile physical Agent folders are excluded.
 
 The local external-runtime capability covers Claude Code via ACP and configured ACP runtimes. A hosted-profile tenant cannot offer or select these runtimes; its Setup editor omits their configuration keys. The operator profile can run them on a master-host replica. Single-Agent file export and unfreeze are absent from both hosted profiles, including `ctl` discovery: these commands require the file storage context itself.
 

@@ -22,9 +22,13 @@ internal interface ITransferStage
     void Original(string id, byte[] content);
 }
 
-internal sealed class TransferInspection(TransferTarget? target, ITransferStage? stage = null)
+internal sealed class TransferInspection(
+    TransferTarget? target,
+    ITransferStage? stage = null,
+    Action<PortableNotice>? observe = null
+)
 {
-    private readonly TransferReport report = new();
+    private readonly TransferReport report = new(observe);
     private readonly Dictionary<string, string?> tasks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> notes = new(StringComparer.Ordinal);
     private string? lastTimer;

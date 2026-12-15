@@ -36,6 +36,7 @@ internal static class SchemaLint
         "operator_credentials",
         "tenant_auth",
         "operator_blob_gc",
+        "operator_transfers",
         "operator_deletions",
         "operator_object_receipts",
         "operator_provider_namespaces",
@@ -50,7 +51,7 @@ internal static class SchemaLint
     };
 
     // Cluster tables the runtime role mustn't read.
-    private static readonly string[] RuntimeUnreadable = [.. AccountTables, "operator_credentials", "tenant_auth", "tenant_platform_spend", "operator_blob_gc", "operator_deletions", "operator_object_receipts", "operator_provider_namespaces", "operator_domain_challenges"];
+    private static readonly string[] RuntimeUnreadable = [.. AccountTables, "operator_credentials", "tenant_auth", "tenant_platform_spend", "operator_blob_gc", "operator_transfers", "operator_deletions", "operator_object_receipts", "operator_provider_namespaces", "operator_domain_challenges"];
 
     private const string ClusterPrivileges = """
         SELECT c.relname, c.relrowsecurity, p.privilege, has_table_privilege(i.app_role, c.oid, p.privilege)

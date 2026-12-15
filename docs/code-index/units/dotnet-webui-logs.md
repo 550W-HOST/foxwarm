@@ -5,6 +5,8 @@ Secondary files: `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm/Program.cs`, `dot
 
 ## Contract and original ownership
 
+The [portable Agent file reader](./agent-transfer-export.md#snapshot) also uses `OpenFileMetadata.Read` to check the open file's link count before including it.
+
 The managed host implements the existing [Main Logs contract](./webui-logs.md), not another viewer. The original React App, LogsView and page realtime transport remain the consumers. `WebUIChannel` captures one destination from startup `ModelConfiguration`: selected data root, `state/logs`, and startup `bot.name || 'foxwarm'` plus `.log`. HTTP accepts no path. Global administrator authorization precedes the fixed `/api/webui/logs` history/time endpoint; scoped browser identities cannot read it or subscribe to its realtime topic.
 
 `WebUiLogFile.Read` serializes opened-file reads. Each content window is at most 100 KiB with one preceding byte allowance, byte-addressed UTF-8 boundaries and withheld incomplete EOF codepoints. Missing and empty differ; observed identity change, disappearance or shrink invalidates old cursors with HTTP 409/reset frames. `OpenFileMetadata.Read` uses the open handle's Linux statx device/inode/birth facts, macOS fstat device/inode/birth facts, or Windows volume/file-index/creation facts and size, not a separate path stat or file hash. Darwin uses the stat64 layout with the Intel `fstat$INODE64` entry or the Apple Silicon `fstat` entry. The CLI transfer reader also uses this opened-handle regular-file check and supplies source-specific error context.

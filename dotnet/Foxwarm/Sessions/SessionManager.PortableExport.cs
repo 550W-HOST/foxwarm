@@ -1,0 +1,207 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Foxwarm.Storage;
+using Foxwarm.Transfer;
+#if FOXWARM_HOSTED
+using Foxwarm.Hosted;
+using Foxwarm.Hosted.Transfer;
+#endif
+
+namespace Foxwarm.Sessions;
+
+internal sealed partial class SessionManager
+{
+    internal TransferStore? TransferStorage() =>
+        Storage switch
+        {
+            FileStorageContext files => new FileTransferStore(files.DataRoot),
+#if FOXWARM_HOSTED
+            PostgresStorageContext pg when !Capabilities.MasterNode => new PgTransferStore(pg),
+#endif
+            _ => null,
+        };
+
+    private TransferSource SourceView(string agent, CancellationToken token) =>
+        Storage switch
+        {
+            FileStorageContext files => new FileTransferSource(files, agents, agent, token),
+#if FOXWARM_HOSTED
+            PostgresStorageContext pg when !Capabilities.MasterNode => new PgTransferSource(
+                pg,
+                agent,
+                token
+            ),
+#endif
+            _ => throw TransferError.Missing(),
+        };
+
+    internal void PreflightTransfer(string agent, string mode, CancellationToken token)
+    {
+        AgentCatalog.ValidateName(agent);
+        if (!agents.Exists(agent))
+            throw new TransferError(404, "not_found", "Agent not found.");
+        if (mode == "backup" && agents.FrozenForTransfer(agent))
+            throw new TransferError(
+                409,
+                "agent_frozen",
+                "Unfreeze the Agent before starting a backup."
+            );
+        using var source = SourceView(agent, token);
+        source.Preflight();
+    }
+
+    private async Task SettleTransferAsync(string name, TimeSpan timeout, CancellationToken token)
+    {
+        var now = Stopwatch.StartNew();
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            bool admitting;
+            string[] inputs;
+            lock (lifecycle)
+            {
+                admitting = agentAdmissions.ContainsKey(name) || removingAgents.Contains(name);
+                inputs = transferInputs
+                    .Keys.Where(owner => owner.Agent == name)
+                    .Select(owner => owner.Id)
+                    .ToArray();
+            }
+            var busy = sessions
+                .Values.Where(owner =>
+                    owner.Agent == name
+                    && (
+                        owner.Processing
+                        || owner.Entry.HasProcessor
+                        || owner.Compactor.Standalone
+                        || !owner.Entry.SaveLane.AcceptedSaves.IsCompleted
+                    )
+                )
+                .Select(owner => owner.Id)
+                .Union(inputs)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+            if (!admitting && busy.Length == 0)
+            {
+                using var source = SourceView(name, token);
+                busy = source.Unsettled();
+                if (busy.Length == 0)
+                    return;
+                // Queued turns cannot enter while frozen. Return the IDs immediately.
+                throw new TransferError(
+                    409,
+                    "busy",
+                    "Unfreeze the Agent and let queued work finish before retrying.",
+                    busy
+                );
+            }
+            if (now.Elapsed >= timeout)
+                throw new TransferError(
+                    409,
+                    "busy",
+                    "The Agent has unfinished work. Retry after it settles.",
+                    busy
+                );
+            await Task.Delay(50, token);
+        }
+    }
+
+    private async Task<byte[]> RepeatSelectionAsync(
+        string agent,
+        int globalRuleCount,
+        CancellationToken token
+    )
+    {
+#if FOXWARM_HOSTED
+        if (Storage is PostgresStorageContext pg)
+            return await pg.Database.ReadAsync(
+                async (tx, ct) =>
+                {
+                    using var check = new PgTransferSource(pg, agent, ct, tx);
+                    return await check.CaptureAsync(null, globalRuleCount);
+                },
+                snapshot: true,
+                token: token
+            );
+#endif
+        using var source = SourceView(agent, token);
+        return await source.CaptureAsync(null, globalRuleCount);
+    }
+
+    internal async Task<TransferJob> ExportPortableAsync(
+        TransferJob job,
+        TransferStore store,
+        Action<TransferProgress> progress,
+        TimeSpan wait,
+        CancellationToken token
+    )
+    {
+        var name = job.Agent;
+        var lane = transferLanes.GetOrAdd(name, _ => new(1, 1));
+        await lane.WaitAsync(token);
+        var release = false;
+        try
+        {
+            progress(new("preflight"));
+            PreflightTransfer(name, job.Mode, token);
+            token.ThrowIfCancellationRequested();
+            if (!agents.FrozenForTransfer(name))
+            {
+                release = job.Mode == "backup";
+                await agents.SetTransferFreezeAsync(
+                    name,
+                    new() { ["frozenAt"] = TransferJob.Now, ["jobId"] = job.Id.ToString() }
+                );
+            }
+            var frozen = agents.MetadataSnapshot()[name]!.DeepClone();
+            var initialPolicy = await Authorization.LoadAsync();
+            progress(new("settling"));
+            await SettleTransferAsync(name, wait, token);
+            progress(new("writing"));
+            using var source = SourceView(name, token);
+            using var output = new TransferWriteStream(
+                job,
+                store,
+                bytes => progress(new("writing", bytes, source.Records))
+            );
+            var count = initialPolicy.Value["rules"]!.AsArray().Count;
+            var selected = await source.CaptureAsync(output, count);
+            progress(new("checking", output.Length, source.Records, output.Length));
+            var repeated = await RepeatSelectionAsync(name, count, token);
+            if (!selected.AsSpan().SequenceEqual(repeated))
+                throw Changed();
+            progress(new("verifying", output.Length, source.Records, output.Length));
+            var ready = await output.SealAsync(Images.Decoder, token);
+            token.ThrowIfCancellationRequested();
+            if (!JsonNode.DeepEquals(frozen, agents.MetadataSnapshot()[name]))
+                throw Changed();
+            using (var check = SourceView(name, token))
+                check.Preflight();
+            var policy = await Authorization.LoadAsync();
+            if (!JsonNode.DeepEquals(initialPolicy.Value, policy.Value))
+                throw Changed();
+            if (!release)
+            {
+                var freeze = frozen["transferFreeze"]!.DeepClone().AsObject();
+                freeze.Remove("output");
+                freeze["jobId"] = job.Id.ToString();
+                freeze["exportedAt"] = ready.UpdatedAt;
+                await agents.SetTransferFreezeAsync(name, freeze);
+            }
+            return ready;
+        }
+        finally
+        {
+            try
+            {
+                if (release && !store.Lost.IsCancellationRequested)
+                    await ReleaseTransferFreezeAsync(name);
+            }
+            finally
+            {
+                lane.Release();
+            }
+        }
+        static TransferError Changed() =>
+            new(409, "source_changed", "The Agent changed during export. Retry the export.");
+    }
+}

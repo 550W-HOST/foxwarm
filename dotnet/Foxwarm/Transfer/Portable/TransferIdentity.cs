@@ -77,6 +77,15 @@ internal sealed class TransferReservations(string agent, TransferReport report)
 
 internal sealed class TransferIdentity
 {
+    // The administrator can act on the pair. Other failures may carry private source data.
+    internal sealed class NameCollision(string first, string second)
+        : Exception(
+            $"Session IDs '{first}' and '{second}' collide on case-insensitive filesystems."
+        )
+    {
+        internal string[] Ids => [first, second];
+    }
+
     private sealed record Member(string? Parent, string[] Aliases);
 
     private readonly Dictionary<string, Member> catalog = new(StringComparer.Ordinal);
@@ -152,9 +161,10 @@ internal sealed class TransferIdentity
         // A source main always needs a rebase, even when verifying the sealed export
         // before a destination name exists. Both legacy spellings occupy the same leaf.
         if (!targets.TryAdd(leaf, id))
-            throw new InvalidDataException(
-                $"Session IDs '{targets[leaf]}' and '{id}' collide on case-insensitive filesystems."
-            );
+        {
+            var conflict = new NameCollision(targets[leaf], id);
+            throw new InvalidDataException(conflict.Message, conflict);
+        }
         RequireFree(TransferKey.Session, mapped);
         map.Add(id, mapped);
     }

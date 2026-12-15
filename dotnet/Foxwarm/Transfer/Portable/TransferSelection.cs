@@ -203,6 +203,16 @@ internal static class TransferSelection
         var raw =
             JsonNode.Parse(bytes.Span) as JsonObject
             ?? throw new InvalidDataException("Invalid source Session authority.");
+        return SourceAuthority(raw, id, agent, report);
+    }
+
+    internal static JsonObject SourceAuthority(
+        JsonObject raw,
+        string id,
+        string agent,
+        TransferReport report
+    )
+    {
         if (
             raw.ContainsKey("id") && (string?)raw["id"] != id
             || (raw.ContainsKey("agent") ? (string?)raw["agent"] : "main") != agent

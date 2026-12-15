@@ -5,6 +5,8 @@ Secondary files: `dotnet/Foxwarm/Sessions/Storage/SessionAuthorityDocument.cs`, 
 
 ## Purpose
 
+The [Agent transfer snapshot](./agent-transfer-export.md#snapshot) uses the transaction-bound row reader and charges each segment's JSON token budget before parsing, without creating a Session owner.
+
 PostgreSQL implementation of the [Session authority backend](./storage-context.md#stable-symbols-and-callers) for a hosted tenant, in the head-plus-segments representation of [D-session-authority-representations](./storage-context.md#d-session-authority-representations). The authority value, its normalization, the commit classes and the Archive semantics are those of the [file store](./session-authority-store.md); this unit records what the database representation changes. Every write goes through `TenantDb` and its [write fence](./hosted-database.md#d-hosted-write-fence).
 
 ## Contracts

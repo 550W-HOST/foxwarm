@@ -24,6 +24,8 @@ internal sealed class TenantFront : IAsyncDisposable
 
     internal Uri BaseUri => new(app.Urls.Single());
 
+    internal Uri? AccountsOrigin { get; set; }
+
     /// <summary>The front's scoped service: resolved for every request before dispatch.</summary>
     internal sealed class FrontMarker
     {
@@ -66,7 +68,11 @@ internal sealed class TenantFront : IAsyncDisposable
 
     internal TenantServer Server(string host, TenantServer? server = null)
     {
-        server ??= new TenantServer(BaseUri.ToString().TrimEnd('/'));
+        server ??= new TenantServer(BaseUri.ToString().TrimEnd('/'))
+        {
+            AccountsOrigin = AccountsOrigin,
+            Slug = host.Split('.')[0],
+        };
         lock (tenants)
             tenants[host] = server;
         return server;

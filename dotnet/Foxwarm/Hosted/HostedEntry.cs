@@ -118,7 +118,7 @@ internal static class HostedEntry
             ScratchRoot = Path.Combine(bootstrap.RequireScratchRoot(), "t", directory),
         };
         var configuration = deployment.ForTenant(slug);
-        var storage = new PostgresStorageContext(context.Database, tenant.RequireScratchRoot());
+        var storage = new PostgresStorageContext(context.Database, tenant.RequireScratchRoot()) { GenerationLost = context.Activation.Fence.Lost };
         await OpenTenantStorageAsync(storage, configuration, slug, token).ConfigureAwait(false);
         return await BuildRuntimeAsync(storage, storage, tenant, configuration, token, context.Server, grant.Profile,
             new(Foxwarm.Timers.TimerOccurrence.FromJson(context.Activation.Wakeup?.Occurrence), context.Activation.Gate))

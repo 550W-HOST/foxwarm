@@ -32,7 +32,11 @@ internal enum PortableTag : byte
 internal interface IPortableRecord;
 
 // Payload ownership stays with the producer until the writer advances its enumerator.
-internal sealed record PortableEntry(IPortableRecord Record, Stream? Payload = null);
+internal sealed record PortableEntry(
+    IPortableRecord Record,
+    Stream? Payload = null,
+    byte[]? ExpectedDigest = null
+);
 
 internal sealed record PortableHeader(
     string Writer,
@@ -239,7 +243,7 @@ internal sealed partial class PortableJson : JsonSerializerContext
     internal static PortableTag Tag(IPortableRecord record) => Tags[record.GetType()];
 }
 
-internal sealed class TransferReport
+internal sealed class TransferReport(Action<PortableNotice>? observe = null)
 {
     // Installation-owned omissions are fixed by v1. Individual dependencies and omissions
     // are notices; counts cover every notice even when the inline preview is full.
@@ -282,6 +286,7 @@ internal sealed class TransferReport
             throw new InvalidDataException("Too many omitted Session identities.");
         const string kind = "droppedIdentity";
         totals[kind] = dropped.Count;
+        observe?.Invoke(new(kind, name, target));
         if (preview.Count < PreviewLimit)
             preview.Add(new(kind, PreviewName(name), PreviewName(target)));
     }
@@ -289,6 +294,7 @@ internal sealed class TransferReport
     internal void Add(string kind, string name)
     {
         totals[kind] = totals.GetValueOrDefault(kind) + 1;
+        observe?.Invoke(new(kind, name));
         if (preview.Count < PreviewLimit)
             preview.Add(new(kind, PreviewName(name)));
     }

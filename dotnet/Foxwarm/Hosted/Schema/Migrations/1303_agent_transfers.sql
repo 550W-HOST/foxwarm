@@ -1,0 +1,184 @@
+-- reader-floor: 1
+-- Private transfer receipts and immutable 1 MiB slots. All three relations participate
+-- in foxwarm_deletion_tables(); the operator has no direct access to them.
+-- An idle, active tenant also needs the operator's ownerless maintenance lease.
+-- Keep the serving gate for every runtime and every transition to an actual owner.
+-- Only the schema owner's SECURITY DEFINER work may open the in-transaction lease.
+DROP TRIGGER foxwarm_require_serving_version ON tenant_leases;
+DO $$ BEGIN
+    EXECUTE format($ddl$
+        CREATE TRIGGER foxwarm_require_serving_version BEFORE UPDATE OF epoch,owner_replica,state ON tenant_leases
+        FOR EACH ROW WHEN (NEW.state='active' AND (OLD.epoch<>NEW.epoch OR OLD.state<>NEW.state OR OLD.owner_replica IS DISTINCT FROM NEW.owner_replica)
+            AND (NEW.owner_replica IS NOT NULL OR CURRENT_USER<>%L))
+        EXECUTE FUNCTION foxwarm_require_serving_version()
+    $ddl$,current_user);
+END $$;
+
+CREATE TABLE agent_transfer_jobs (
+    tenant_id integer NOT NULL,
+    id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    attempt integer NOT NULL CHECK (attempt>0),
+    created_ms bigint NOT NULL,
+    occupied boolean NOT NULL,
+    destination text COLLATE "C" NOT NULL,
+    receipt text COLLATE "C" NOT NULL,
+    PRIMARY KEY(tenant_id,id), UNIQUE(tenant_id,request_id)
+);
+SELECT foxwarm_tenant_table('agent_transfer_jobs','SELECT, INSERT, UPDATE');
+CREATE UNIQUE INDEX agent_transfer_slot ON agent_transfer_jobs(tenant_id) WHERE occupied;
+CREATE INDEX agent_transfer_recent ON agent_transfer_jobs(tenant_id,created_ms DESC,id);
+CREATE TABLE agent_transfer_parts (
+    tenant_id integer NOT NULL,
+    job_id uuid NOT NULL,
+    attempt integer NOT NULL,
+    part integer NOT NULL CHECK (part BETWEEN 0 AND 511),
+    bytes integer NOT NULL CHECK (bytes BETWEEN 1 AND 1048576),
+    digest bytea NOT NULL CHECK (octet_length(digest)=32),
+    data bytea CHECK (octet_length(data)=bytes),
+    received boolean NOT NULL DEFAULT false,
+    PRIMARY KEY(tenant_id,job_id,attempt,part)
+);
+SELECT foxwarm_tenant_table('agent_transfer_parts','SELECT, INSERT, UPDATE(received)');
+CREATE TABLE agent_transfer_details (
+    tenant_id integer NOT NULL,
+    job_id uuid NOT NULL,
+    attempt integer NOT NULL,
+    page integer NOT NULL,
+    items text COLLATE "C" NOT NULL,
+    PRIMARY KEY(tenant_id,job_id,attempt,page)
+);
+SELECT foxwarm_tenant_table('agent_transfer_details','SELECT, INSERT');
+
+-- Sparse work queue for the operator and the deployment-wide reservation. No package,
+-- user identity or report crosses the RLS boundary. Old attempts are never reused.
+CREATE TABLE operator_transfers (
+    tenant_id integer NOT NULL,
+    job_id uuid NOT NULL,
+    attempt integer NOT NULL,
+    destination text COLLATE "C" NOT NULL,
+    reserved bigint NOT NULL CHECK (reserved BETWEEN 0 AND 536870912),
+    owner_epoch bigint,
+    due timestamptz NOT NULL,
+    retired boolean NOT NULL DEFAULT false,
+    late boolean NOT NULL DEFAULT false,
+    PRIMARY KEY(tenant_id,job_id,attempt)
+);
+CREATE INDEX operator_transfer_due ON operator_transfers(due);
+
+CREATE FUNCTION foxwarm_transfer_charge() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE body jsonb; amount bigint; running boolean; deadline timestamptz;
+BEGIN
+    IF TG_OP='DELETE' THEN
+        -- During tenant deletion the whole-namespace sweep also covers late writes.
+        DELETE FROM operator_transfers WHERE tenant_id=OLD.tenant_id AND job_id=OLD.id
+            AND (NOT late OR EXISTS (SELECT FROM tenants WHERE tenant_id=OLD.tenant_id AND state='deleting'));
+        RETURN NULL;
+    END IF;
+    body := NEW.receipt::jsonb;
+    IF NOT NEW.occupied THEN
+        UPDATE operator_transfers SET reserved=0,owner_epoch=NULL,retired=false,
+            due=clock_timestamp()+interval '7 days'
+        WHERE tenant_id=NEW.tenant_id AND job_id=NEW.id AND attempt=NEW.attempt;
+        RETURN NULL;
+    END IF;
+    running := body->>'state' IN ('queued','exporting');
+    amount := CASE WHEN body->>'state'='ready' THEN (body->>'bytes')::bigint ELSE 536870912 END;
+    deadline := CASE WHEN (body->>'cleanupPending')::boolean THEN clock_timestamp()
+        WHEN running THEN clock_timestamp()+interval '10 minutes'
+        ELSE to_timestamp((body->>'expiresAt')::bigint/1000.0) END;
+    IF TG_OP='INSERT' OR OLD.attempt<>NEW.attempt THEN
+        -- READ COMMITTED: the query after this lock sees all earlier reservations.
+        PERFORM pg_advisory_xact_lock(136421,1303);
+        IF (SELECT coalesce(sum(reserved),0) FROM operator_transfers)+amount>2147483648 THEN
+            RAISE EXCEPTION 'transfer staging capacity reached' USING ERRCODE='FW013';
+        END IF;
+        INSERT INTO operator_transfers(tenant_id,job_id,attempt,destination,reserved,owner_epoch,due)
+            VALUES(NEW.tenant_id,NEW.id,NEW.attempt,NEW.destination,amount,current_setting('foxwarm.epoch')::bigint,deadline);
+    ELSE
+        UPDATE operator_transfers SET reserved=least(reserved,amount),
+            owner_epoch=CASE WHEN running THEN owner_epoch ELSE NULL END,
+            due=CASE WHEN running THEN least(due,deadline) ELSE deadline END,
+            retired=(body->>'cleanupPending')::boolean
+        WHERE tenant_id=NEW.tenant_id AND job_id=NEW.id AND attempt=NEW.attempt AND NOT late;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER agent_transfer_charge AFTER INSERT OR UPDATE OR DELETE ON agent_transfer_jobs
+    FOR EACH ROW EXECUTE FUNCTION foxwarm_transfer_charge();
+
+-- One SQL page or a single retired object prefix per call. Network cleanup is always
+-- outside the transaction. A confirmed empty prefix becomes an independent late check.
+CREATE FUNCTION foxwarm_transfer_maintenance(t integer,j uuid,a integer,empty_prefix boolean)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE e bigint; live boolean; maintenance boolean; work operator_transfers%ROWTYPE;
+    body jsonb; now_ms bigint; receipt_attempt integer; removed integer;
+BEGIN
+    IF NOT EXISTS (SELECT FROM tenants WHERE tenant_id=t AND state<>'deleting' FOR KEY SHARE) THEN RETURN NULL; END IF;
+    SELECT epoch,state='active' AND expires_at>clock_timestamp() INTO e,live
+        FROM tenant_leases WHERE tenant_id=t FOR UPDATE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    PERFORM set_config('foxwarm.tenant',t::text,true),set_config('foxwarm.epoch',e::text,true);
+    SELECT receipt::jsonb,attempt INTO body,receipt_attempt FROM agent_transfer_jobs WHERE id=j FOR UPDATE;
+    SELECT * INTO work FROM operator_transfers WHERE tenant_id=t AND job_id=j AND attempt=a FOR UPDATE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    IF work.late THEN
+        IF work.due>clock_timestamp() THEN RETURN NULL; END IF;
+        IF NOT empty_prefix THEN RETURN work.destination; END IF;
+        IF receipt_attempt=a THEN
+            UPDATE operator_transfers SET late=false,due=to_timestamp((body->>'updatedAt')::bigint/1000.0)+interval '7 days'
+                WHERE tenant_id=t AND job_id=j AND attempt=a;
+        ELSE
+            DELETE FROM operator_transfers WHERE tenant_id=t AND job_id=j AND attempt=a;
+        END IF;
+        RETURN NULL;
+    END IF;
+    IF work.owner_epoch=e AND live OR work.owner_epoch IS NULL AND work.due>clock_timestamp() THEN RETURN NULL; END IF;
+    IF work.owner_epoch IS NOT NULL AND work.owner_epoch<>e AND work.due>clock_timestamp() AND NOT live THEN RETURN NULL; END IF;
+    maintenance:=NOT live;
+    IF maintenance THEN
+        UPDATE tenant_leases SET owner_replica=NULL WHERE tenant_id=t;
+        PERFORM foxwarm_maintenance_lease(t,e,true);
+    END IF;
+    now_ms:=floor(extract(epoch FROM clock_timestamp())*1000);
+    IF work.reserved=0 THEN
+        IF receipt_attempt=a THEN DELETE FROM agent_transfer_jobs WHERE id=j AND NOT occupied; END IF;
+        DELETE FROM operator_transfers WHERE tenant_id=t AND job_id=j AND attempt=a;
+    ELSIF receipt_attempt=a THEN
+        IF NOT work.retired THEN
+            body:=body || jsonb_build_object('cleanupPending',true,'report',NULL,'updatedAt',now_ms,
+                'progress',(body->'progress') || jsonb_build_object('phase',CASE WHEN work.owner_epoch IS NULL THEN 'expired' ELSE 'failed' END),
+                'state',CASE WHEN work.owner_epoch IS NULL THEN 'expired' ELSE 'failed' END,
+                'error',CASE WHEN work.owner_epoch IS NOT NULL THEN jsonb_build_object('code','interrupted','error','The export was interrupted.') END);
+            UPDATE agent_transfer_jobs SET receipt=body::text WHERE id=j;
+        END IF;
+        DELETE FROM agent_transfer_parts WHERE ctid IN (SELECT ctid FROM agent_transfer_parts
+            WHERE job_id=j AND attempt=a LIMIT 16);
+        GET DIAGNOSTICS removed = ROW_COUNT;
+        DELETE FROM agent_transfer_details WHERE ctid IN (SELECT ctid FROM agent_transfer_details
+            WHERE job_id=j AND attempt=a LIMIT 64);
+        IF removed=0 AND NOT FOUND THEN
+            IF work.destination='postgres' OR empty_prefix THEN
+                UPDATE agent_transfer_jobs SET occupied=false,receipt=(body || '{"cleanupPending":false}'::jsonb)::text WHERE id=j;
+                IF work.destination<>'postgres' THEN
+                    UPDATE operator_transfers SET late=true,due=clock_timestamp()+interval '24 hours' WHERE tenant_id=t AND job_id=j AND attempt=a;
+                END IF;
+            ELSE
+                IF maintenance THEN PERFORM foxwarm_maintenance_lease(t,e,false); END IF;
+                RETURN work.destination;
+            END IF;
+        END IF;
+    END IF;
+    IF maintenance THEN PERFORM foxwarm_maintenance_lease(t,e,false); END IF;
+    RETURN NULL;
+END $$;
+DO $$
+DECLARE fn text;
+BEGIN
+    FOREACH fn IN ARRAY ARRAY['foxwarm_transfer_charge','foxwarm_transfer_maintenance'] LOOP
+        EXECUTE format('ALTER FUNCTION %I SET search_path TO pg_catalog,%I,pg_temp',fn,current_schema());
+        EXECUTE format('REVOKE ALL ON FUNCTION %I FROM PUBLIC',fn);
+    END LOOP;
+    EXECUTE format('GRANT SELECT ON operator_transfers TO %I',current_setting('foxwarm.operator_role'));
+    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_transfer_maintenance TO %I',current_setting('foxwarm.operator_role'));
+END $$;

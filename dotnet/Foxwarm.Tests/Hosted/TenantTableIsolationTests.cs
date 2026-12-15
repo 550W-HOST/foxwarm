@@ -17,6 +17,9 @@ public sealed class TenantTableIsolationTests
     [
         new("tenant_login_tokens", "digest, account_id", "decode('01','hex'), gen_random_uuid()"),
         new("tenant_logs", "sequence, end_offset, recorded_ms, line", "1, 1, 0, decode('0a','hex')"),
+        new("agent_transfer_jobs", "id,request_id,attempt,created_ms,occupied,destination,receipt", "gen_random_uuid(),gen_random_uuid(),1,0,false,'postgres','{}'"),
+        new("agent_transfer_parts", "job_id,attempt,part,bytes,digest,data", "gen_random_uuid(),1,0,1,sha256('x'::bytea),'x'"),
+        new("agent_transfer_details", "job_id,attempt,page,items", "gen_random_uuid(),1,0,'[]'"),
         new("state_documents", "name, text", "'agents', '{}'"),
         new("session_heads", "session_id, lifetime_id, doc_version, commit_id, envelope, parts, segment_ids, segment_counts",
             "'s', gen_random_uuid(), 1, gen_random_uuid(), '{}', '{}', '{}', '{}'"),

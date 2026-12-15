@@ -35,7 +35,11 @@ internal static class PortablePackage
             await output.WriteAsync(bytes, token);
         }
 
-        async ValueTask Frame(IPortableRecord record, Stream? stream = null)
+        async ValueTask Frame(
+            IPortableRecord record,
+            Stream? stream = null,
+            byte[]? expectedDigest = null
+        )
         {
             var tag = PortableJson.Tag(record);
             var json = JsonSerializer.SerializeToUtf8Bytes(record, PortableJson.TypeFor(tag));
@@ -51,15 +55,24 @@ internal static class PortablePackage
                 throw new InvalidDataException("Invalid Agent package payload source.");
             if (stream is null)
                 return;
+            using var content = expectedDigest is not null
+                ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256)
+                : null;
             while (length > 0)
             {
                 var chunk = buffer.AsMemory(0, Math.Min(length, buffer.Length));
                 await stream.ReadExactlyAsync(chunk, token);
+                content?.AppendData(chunk.Span);
                 await Write(chunk);
                 length -= chunk.Length;
             }
             if (await stream.ReadAsync(buffer.AsMemory(0, 1), token) != 0)
                 throw new InvalidDataException("Agent package payload exceeds its declared size.");
+            if (
+                content != null
+                && !content.GetHashAndReset().AsSpan().SequenceEqual(expectedDigest)
+            )
+                throw new InvalidDataException("Source file changed during transfer.");
         }
 
         await Write(Magic.ToArray());
@@ -68,7 +81,7 @@ internal static class PortablePackage
         {
             if (entry.Record is PortableHeader or PortableTrailer)
                 throw new InvalidDataException("Unexpected Agent package control frame.");
-            await Frame(entry.Record, entry.Payload);
+            await Frame(entry.Record, entry.Payload, entry.ExpectedDigest);
         }
         var trailer = new PortableTrailer(bounds.Length, bounds.Inventory, Finish(hash));
         await Frame(trailer);
@@ -78,28 +91,31 @@ internal static class PortablePackage
     internal static Task<TransferPlan> VerifyExportAsync(
         Stream input,
         TenantImageDecoder decoder,
-        CancellationToken token = default
-    ) => ReadAsync(input, null, decoder, token);
+        CancellationToken token = default,
+        Action<PortableNotice>? observe = null
+    ) => ReadAsync(input, null, decoder, token, observe: observe);
 
     internal static Task<TransferPlan> InspectAsync(
         Stream input,
         TransferTarget target,
         TenantImageDecoder decoder,
         CancellationToken token = default,
-        ITransferStage? stage = null
-    ) => ReadAsync(input, target, decoder, token, stage);
+        ITransferStage? stage = null,
+        Action<PortableNotice>? observe = null
+    ) => ReadAsync(input, target, decoder, token, stage, observe);
 
     private static async Task<TransferPlan> ReadAsync(
         Stream input,
         TransferTarget? target,
         TenantImageDecoder decoder,
         CancellationToken token,
-        ITransferStage? stage = null
+        ITransferStage? stage = null,
+        Action<PortableNotice>? observe = null
     )
     {
         try
         {
-            return await ReadFramesAsync(input, target, decoder, token, stage);
+            return await ReadFramesAsync(input, target, decoder, token, stage, observe);
         }
         catch (Exception error)
             when (error
@@ -124,7 +140,8 @@ internal static class PortablePackage
         TransferTarget? target,
         TenantImageDecoder decoder,
         CancellationToken token,
-        ITransferStage? stage
+        ITransferStage? stage,
+        Action<PortableNotice>? observe
     )
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -142,7 +159,7 @@ internal static class PortablePackage
             );
         }
         hash.AppendData(magic);
-        var inspection = new TransferInspection(target, stage);
+        var inspection = new TransferInspection(target, stage, observe);
         var prefix = new byte[FrameLength];
         var buffer = new byte[64 * 1024];
         while (true)

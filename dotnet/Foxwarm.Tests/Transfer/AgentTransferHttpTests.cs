@@ -1,0 +1,343 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
+using Foxwarm.Transfer;
+using static Foxwarm.Tests.StandaloneTransferTests;
+
+namespace Foxwarm.Tests;
+
+[CollectionDefinition("Transfer process environment", DisableParallelization = true)]
+public sealed class TransferEnvironmentCollection;
+
+[Collection("Transfer process environment")]
+public sealed class AgentTransferHttpTests
+{
+    internal const string Endpoint = "api/agent-transfers";
+
+    internal static HttpClient Client(MainHost host, string? token = null)
+    {
+        var http = new HttpClient { BaseAddress = new Uri(host.App.Urls.Single()) };
+        http.DefaultRequestHeaders.Authorization = new(
+            "Bearer",
+            token ?? File.ReadAllText(Path.Combine(host.Sessions.DataRoot, "state", "token")).Trim()
+        );
+        return http;
+    }
+
+    internal static async Task<JsonObject> Job(
+        HttpResponseMessage response,
+        HttpStatusCode status = HttpStatusCode.Accepted
+    )
+    {
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == status, $"{(int)response.StatusCode} {text}");
+            return JsonNode.Parse(text)!.AsObject();
+        }
+    }
+
+    internal static async Task<JsonObject> Finish(
+        HttpClient client,
+        JsonObject start,
+        string state = "ready"
+    )
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var result = start;
+        while (result["state"]!.ToString() is "queued" or "exporting")
+        {
+            await Task.Delay(50, timeout.Token);
+            result = await Job(
+                await client.GetAsync(Endpoint + "/" + start["id"], timeout.Token),
+                HttpStatusCode.OK
+            );
+        }
+        Assert.True((string?)result["state"] == state, result.ToJsonString());
+        return result;
+    }
+
+    internal static JsonObject Request(string agent = "previous", string mode = "backup") =>
+        new()
+        {
+            ["requestId"] = Guid.NewGuid().ToString(),
+            ["agent"] = agent,
+            ["operation"] = "export",
+            ["mode"] = mode,
+        };
+
+    internal static async Task<string> Install(TempDirectory temp)
+    {
+        var root = Path.Combine(temp.Path, "source");
+        await StandaloneTransfer.ConvertAsync(Golden, root, "previous");
+        await File.WriteAllTextAsync(
+            Path.Combine(root, "state", "config.yaml"),
+            "access:\n  identities: {alice: {token: synthetic-alice, surfaces: {webui: {sessions: [previous/work]}}}}\n"
+        );
+        return root;
+    }
+
+    internal static async Task<bool> Frozen(HttpClient client, string agent)
+    {
+        var listing = await client.GetFromJsonAsync<JsonObject>("api/agents");
+        return (bool)
+            listing!["agents"]!.AsArray().Single(row => (string?)row!["id"] == agent)![
+                "frozenForTransfer"
+            ]!;
+    }
+
+    [Theory]
+    [InlineData("backup", false)]
+    [InlineData("migrate", true)]
+    public async Task Export_download_range_and_conversion(string mode, bool frozen)
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        var large = new byte[TransferReadStream.PartBytes + 4096];
+        new Random(14).NextBytes(large);
+        File.WriteAllBytes(Path.Combine(root, "agents", "previous", "content"), large);
+        var package = Path.Combine(temp.Path, "received.fwagent");
+        await using (var host = await Boot(root))
+        {
+            host.Sessions.Secrets!.Store.Create(
+                "document-key",
+                "synthetic-source-only-value",
+                null,
+                "previous"
+            );
+            host.Sessions.Secrets.Store.Create(
+                "unrelated-key",
+                "synthetic-unrelated-value",
+                null,
+                "main"
+            );
+            using var client = Client(host);
+            using var guest = Client(host, "synthetic-alice");
+            var status = await client.GetFromJsonAsync<JsonObject>("api/setup/status");
+            Assert.True((bool)status!["capabilities"]!["agentTransfers"]!["export"]!);
+            var request = Request(mode: mode);
+            Assert.Equal(
+                HttpStatusCode.Forbidden,
+                (await guest.PostAsJsonAsync(Endpoint, request)).StatusCode
+            );
+            var start = await Job(await client.PostAsJsonAsync(Endpoint, request));
+            var job = await Finish(client, start);
+            Assert.Equal(frozen, await Frozen(client, "previous"));
+            var id = Endpoint + "/" + job["id"];
+            var details = await Job(await client.GetAsync(id + "/report"), HttpStatusCode.OK);
+            Assert.Contains(
+                details["items"]!.AsArray(),
+                item =>
+                    (string?)item!["kind"] == "secret" && (string?)item["name"] == "document-key"
+            );
+            Assert.DoesNotContain("unrelated-key", details.ToJsonString());
+            var same = await Job(await client.PostAsJsonAsync(Endpoint, request));
+            Assert.Equal((string?)job["id"], (string?)same["id"]);
+            await Job(await client.PostAsJsonAsync(Endpoint, Request()), HttpStatusCode.Conflict);
+            var content = id + "/content";
+            Assert.Equal(HttpStatusCode.Forbidden, (await guest.GetAsync(content)).StatusCode);
+            Assert.Equal(
+                HttpStatusCode.Forbidden,
+                (await guest.PostAsync("api/agents/previous/unfreeze", null)).StatusCode
+            );
+            using var head = await client.SendAsync(new(HttpMethod.Head, content));
+            Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+            Assert.Equal((long?)job["bytes"], head.Content.Headers.ContentLength);
+            Assert.Equal("\"" + job["sha256"] + "\"", head.Headers.ETag!.Tag);
+            var bytes = await client.GetByteArrayAsync(content);
+            Assert.Equal(-1, bytes.AsSpan().IndexOf("synthetic-source-only-value"u8));
+            Assert.Equal((string?)job["sha256"], Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            File.WriteAllBytes(package, bytes);
+            async Task<byte[]> Range(string value, HttpStatusCode expected, string? ifRange = null)
+            {
+                using var get = new HttpRequestMessage(HttpMethod.Get, content);
+                get.Headers.TryAddWithoutValidation("Range", value);
+                if (ifRange != null)
+                    get.Headers.TryAddWithoutValidation("If-Range", ifRange);
+                using var res = await client.SendAsync(get);
+                Assert.Equal(expected, res.StatusCode);
+                if (expected == HttpStatusCode.RequestedRangeNotSatisfiable)
+                    Assert.Equal(
+                        "bytes */" + bytes.Length,
+                        res.Content.Headers.ContentRange!.ToString()
+                    );
+                return await res.Content.ReadAsByteArrayAsync();
+            }
+            Assert.Equal(
+                bytes[1048570..1048590],
+                await Range(
+                    "bytes=1048570-1048589",
+                    HttpStatusCode.PartialContent,
+                    head.Headers.ETag.Tag
+                )
+            );
+            Assert.Equal(bytes[^17..], await Range("bytes=-17", HttpStatusCode.PartialContent));
+            Assert.Equal(bytes, await Range("bytes=10-", HttpStatusCode.OK, "\"stale\""));
+            Assert.Equal(bytes, await Range("bytes=1-2,3-4", HttpStatusCode.OK));
+            Assert.Empty(
+                await Range($"bytes={bytes.Length}-", HttpStatusCode.RequestedRangeNotSatisfiable)
+            );
+            await Job(await client.DeleteAsync(id));
+            await Job(await client.DeleteAsync(id));
+            Assert.False((await client.GetAsync(content)).IsSuccessStatusCode);
+            Assert.Equal(frozen, await Frozen(client, "previous"));
+            await Job(
+                await client.PostAsync("api/agents/previous/unfreeze", null),
+                HttpStatusCode.OK
+            );
+            Assert.False(await Frozen(client, "previous"));
+        }
+        var output = Path.Combine(temp.Path, "second");
+        await StandaloneTransfer.ConvertAsync(package, output, null);
+        await using var next = await Boot(output);
+        var owner = await next.Sessions.RequiredAsync("previous/work");
+        Assert.Contains(
+            "Saved.",
+            owner.Entry.Snapshot().History.Materialize().Single().ToJsonString()
+        );
+        Assert.Equal(
+            large,
+            File.ReadAllBytes(Path.Combine(output, "agents", "previous", "content"))
+        );
+    }
+
+    [Fact]
+    public async Task Admissions_switch_does_not_disable_existing_exports_cleanup_or_unfreeze()
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        var ready = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate")))
+        );
+        var id = Endpoint + "/" + ready["id"];
+        const string key = "FOXWARM_AGENT_TRANSFERS";
+        var saved = Environment.GetEnvironmentVariable(key);
+        try
+        {
+            Environment.SetEnvironmentVariable(key, "off");
+            var status = await client.GetFromJsonAsync<JsonObject>("api/setup/status");
+            Assert.False((bool)status!["capabilities"]!["agentTransfers"]!["admissions"]!);
+            await Job(await client.GetAsync(id), HttpStatusCode.OK);
+            Assert.NotEmpty(await client.GetByteArrayAsync(id + "/content"));
+            await Job(await client.DeleteAsync(id));
+            await Job(
+                await client.PostAsync("api/agents/previous/unfreeze", null),
+                HttpStatusCode.OK
+            );
+            Assert.False(await Frozen(client, "previous"));
+            var refusal = await Job(
+                await client.PostAsJsonAsync(Endpoint, Request()),
+                HttpStatusCode.ServiceUnavailable
+            );
+            Assert.Equal("admissions_closed", (string?)refusal["code"]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(key, saved);
+        }
+    }
+
+    [Fact]
+    public async Task A_queued_turn_is_refused_with_the_busy_Session_and_remains_in_place()
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        var owner = await host.Sessions.RequiredAsync("previous/work");
+        await owner.Registry.Ingress.EnqueueAsync(
+            owner.Id,
+            QueueItem.UserText("Pending"),
+            QueueDelivery.NoWake
+        );
+        var job = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate"))),
+            "failed"
+        );
+        Assert.Equal("busy", (string?)job["error"]!["code"]);
+        Assert.Equal(owner.Id, (string?)Assert.Single(job["error"]!["sessionIds"]!.AsArray()));
+        Assert.Single(owner.Entry.Snapshot().Queue);
+        Assert.True(await Frozen(client, "previous"));
+    }
+
+    [Fact]
+    public async Task Restart_recovers_a_frozen_interrupted_job_and_expiry_keeps_the_freeze()
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        var store = new FileTransferStore(root);
+        TransferJob ready;
+        await using (var host = await Boot(root))
+        {
+            using var client = Client(host);
+            await Finish(
+                client,
+                await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate")))
+            );
+            ready = store.Occupied()!;
+        }
+        store.Save(ready with { State = "exporting", ExpiresAt = null, Report = null });
+        await using (var host = await Boot(root))
+        {
+            using var client = Client(host);
+            var id = Endpoint + "/" + ready.Id;
+            var failed = await Job(await client.GetAsync(id), HttpStatusCode.OK);
+            Assert.True((bool?)failed["retryable"]);
+            Assert.Equal("interrupted", (string?)failed["error"]!["code"]);
+            Assert.True(await Frozen(client, "previous"));
+            await Finish(
+                client,
+                await Job(await client.PostAsJsonAsync(id + "/retry", new { attempt = 1 }))
+            );
+            ready = store.Occupied()!;
+            store.Save(ready with { ExpiresAt = TransferJob.Now - 1 });
+            Assert.Equal(HttpStatusCode.Gone, (await client.GetAsync(id + "/content")).StatusCode);
+            Assert.True(await Frozen(client, "previous"));
+            Assert.True(store.Get(ready.Id)!.Retryable);
+            Assert.False(
+                Directory.Exists(
+                    Path.Combine(root, "state", "agent-transfers", ready.Id.ToString())
+                )
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData("backup", false)]
+    [InlineData("migrate", true)]
+    public async Task Failed_exports_retry_with_a_new_attempt_and_mode_specific_freeze(
+        string mode,
+        bool frozen
+    )
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        var authority = Path.Combine(root, "state", "sessions", "previous", "work.json");
+        var before = File.ReadAllText(authority);
+        File.WriteAllText(authority, "{}");
+        var failed = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: mode))),
+            "failed"
+        );
+        Assert.Equal(frozen, await Frozen(client, "previous"));
+        File.WriteAllText(authority, before);
+        var retry = await Job(
+            await client.PostAsJsonAsync(
+                Endpoint + "/" + failed["id"] + "/retry",
+                new { attempt = 1 }
+            )
+        );
+        var success = await Finish(client, retry);
+        Assert.Equal(2, (int)success["attempt"]!);
+        Assert.Equal(frozen, await Frozen(client, "previous"));
+    }
+}

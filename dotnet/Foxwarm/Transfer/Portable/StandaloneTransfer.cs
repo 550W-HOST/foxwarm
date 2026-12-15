@@ -28,7 +28,7 @@ internal static class StandaloneTransfer
         {
             var plan = await ConvertAsync(args[3], args[5], args.Length == 8 ? args[7] : null);
             await output.WriteLineAsync(
-                $"Converted Agent {plan.Identity.Destination} with {plan.Identity.Members.Count()} Sessions. Review the sibling report, memory, skills and rules before starting it."
+                $"Converted Agent {plan.Identity.Destination}. Sessions: {plan.Identity.Members.Count()}. Review the sibling report, memory, skills and rules before starting it."
             );
             return 0;
         }
@@ -82,17 +82,56 @@ internal static class StandaloneTransfer
             using var catalog = new SessionCatalog(stage);
             catalog.Initialize();
             TransferPlan plan;
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+            };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var reportFile = new FileStream(Path.Combine(stage, ".report"), options))
+            using (var json = new Utf8JsonWriter(reportFile))
             using (var writer = new StandaloneStage(stage, catalog))
             {
                 writer.Initialize();
+                // The HTTP preview is bounded. This sibling file is the administrator's
+                // only copy after conversion, so stream every omitted name and remap.
+                json.WriteStartObject();
+                json.WriteStartArray("details");
+                void Detail(PortableNotice notice)
+                {
+                    TransferReports.Detail(notice).WriteTo(json);
+                    if (json.BytesPending >= 65536)
+                        json.Flush();
+                }
                 plan = await PortablePackage.InspectAsync(
                     source,
                     new(importAs, (_, _) => false, _ => false),
                     TenantImageDecoder.Local,
                     token,
-                    writer
+                    writer,
+                    Detail
                 );
                 writer.Finish(plan);
+                if (plan.Identity.Renamed)
+                    foreach (var (name, target) in plan.Identity.Map)
+                        Detail(new("remap", name, target));
+                json.WriteEndArray();
+                var summary = TransferReports.Summary(plan);
+                summary.Remove("details");
+                foreach (var (key, value) in summary)
+                {
+                    json.WritePropertyName(key);
+                    if (value is null)
+                        json.WriteNullValue();
+                    else
+                        value.WriteTo(json);
+                }
+                json.WriteString("agent", plan.Identity.Destination);
+                json.WriteNumber("exportedAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                json.WriteEndObject();
+                json.Flush();
+                reportFile.Flush(true);
             }
             await new CommittedArchiveIdentity(stage).InitializeAsync(catalog);
             CommittedArchiveIdentity.ValidateStartupEvidence(stage);
@@ -126,10 +165,6 @@ internal static class StandaloneTransfer
             new AtomicJsonFile(stage, "state/installation.json", privateFile: true).WritePayload(
                 new JsonObject { ["minimumReaderVersion"] = Math.Max(1, plan.RequiredReader) }
             );
-            var summary = TransferReports.Summary(plan);
-            summary["agent"] = agent;
-            summary["exportedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            new AtomicJsonFile(stage, ".report", privateFile: true).WritePayload(summary);
             token.ThrowIfCancellationRequested();
             File.Move(Path.Combine(stage, ".report"), report, false);
             published = true;

@@ -70,6 +70,24 @@ public sealed class StandaloneTransferTests
     }
 
     [Fact]
+    public async Task Offline_report_includes_omitted_names_beyond_the_web_preview()
+    {
+        using var temp = new TempDirectory();
+        var package = Path.Combine(temp.Path, "names.fwagent");
+        var root = Path.Combine(temp.Path, "out");
+        var notices = Enumerable
+            .Range(0, 120)
+            .Select(i => new PortableNotice("secret", "key-" + i));
+        var bytes = await PortablePackageTests.Encode([PortablePackageTests.Agent, .. notices]);
+        await File.WriteAllBytesAsync(package, bytes);
+        var plan = await StandaloneTransfer.ConvertAsync(package, root, "previous");
+        Assert.Equal(100, plan.Report.Preview.Count);
+        var report = JsonNode.Parse(File.ReadAllText(root + ".report.json"))!;
+        Assert.Equal(120, (int)report["detailCount"]!);
+        Assert.Equal("key-119", (string?)report["details"]![119]!["name"]);
+    }
+
+    [Fact]
     public async Task A_late_verification_failure_publishes_neither_report_nor_installation()
     {
         using var temp = new TempDirectory();

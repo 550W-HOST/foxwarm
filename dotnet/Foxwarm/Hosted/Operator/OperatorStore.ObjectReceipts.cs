@@ -116,10 +116,10 @@ internal sealed partial class OperatorStore
     {
         private sealed record Marker(bool Versioned, string Key, string? Version);
 
-        private readonly Dictionary<(int Id, bool Late), Marker> markers = [];
+        private readonly Dictionary<(int Id, bool Late, string Suffix), Marker> markers = [];
 
         // Another worker can finish a namespace while this worker holds its page marker.
-        private HashSet<(int Id, bool Late)> unvisited = [];
+        private HashSet<(int Id, bool Late, string Suffix)> unvisited = [];
 
         internal void BeginRound() => unvisited = [.. markers.Keys];
 
@@ -135,7 +135,8 @@ internal sealed partial class OperatorStore
             bool late,
             string identity,
             CancellationToken ct,
-            Func<Task>? observedObjects = null
+            Func<Task>? observedObjects = null,
+            string suffix = ""
         )
         {
             var (user, secret) = settings.ReadCredentials();
@@ -151,12 +152,12 @@ internal sealed partial class OperatorStore
             var versioned = mode == VersionStatus.Enabled || mode == VersionStatus.Suspended;
             if (!versioned && mode is not null && mode != VersionStatus.Off)
                 throw new InvalidDataException($"Unknown bucket versioning status: {mode}.");
-            var key = (tenant, late);
+            var key = (tenant, late, suffix);
             unvisited.Remove(key);
             markers.TryGetValue(key, out var marker);
             if (marker?.Versioned != versioned)
                 marker = null;
-            var prefix = S3Blobs.TenantRoot(identity);
+            var prefix = S3Blobs.TenantRoot(identity) + suffix;
             List<KeyVersion> objects;
             Marker? next = null;
             if (versioned)
@@ -216,6 +217,8 @@ internal sealed partial class OperatorStore
                 markers[key] = next;
             if (objects.Count == 0)
                 return next is null && marker is null;
+            if (objects.Any(item => !item.Key.StartsWith(prefix, StringComparison.Ordinal)))
+                throw new InvalidDataException("Object listing escaped the requested prefix.");
             if (observedObjects is not null)
                 await observedObjects();
             DeleteObjectsResponse deletion;

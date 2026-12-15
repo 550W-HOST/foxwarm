@@ -1,0 +1,441 @@
+using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
+
+namespace Foxwarm.Transfer;
+
+internal sealed class TransferService : IAsyncDisposable
+{
+    // The process hosts many tenants but only one heavy export or validation at a time.
+    private static readonly SemaphoreSlim Worker = new(1, 1);
+    private readonly Lock gate = new();
+    private readonly TransferStore store;
+    private readonly SessionManager manager;
+    private readonly CancellationTokenSource shutdown;
+    private readonly TimeSpan settle;
+    private readonly Task housekeeper;
+    private CancellationTokenSource? stop;
+    private CancellationTokenSource? serving;
+    private Task worker = Task.CompletedTask;
+    private bool disposed;
+    private Guid? current;
+    private bool discarded;
+    private bool recovered;
+    internal bool Admissions =>
+        store.Enabled && Environment.GetEnvironmentVariable("FOXWARM_AGENT_TRANSFERS") != "off";
+
+    internal JsonObject Capabilities() =>
+        new()
+        {
+            ["export"] = true,
+            ["import"] = false,
+            ["admissions"] = Admissions,
+        };
+
+    internal TransferService(
+        SessionManager manager,
+        TransferStore store,
+        CancellationToken lifetime,
+        TimeSpan? settling = null
+    )
+    {
+        this.manager = manager;
+        this.store = store;
+        settle = settling ?? TimeSpan.FromSeconds(30);
+        shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime, store.Lost);
+        housekeeper = MaintainAsync(shutdown.Token);
+    }
+
+    private async Task MaintainAsync(CancellationToken token)
+    {
+        if (store is not FileTransferStore)
+            return;
+        using var clock = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try
+        {
+            do
+            {
+                try
+                {
+                    lock (gate)
+                        Refresh();
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine(
+                        $"[transfer] File transfer cleanup pending: {ex.GetType().Name}"
+                    );
+                }
+            } while (await clock.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private TransferJob? Refresh()
+    {
+        var occupied = store.Occupied();
+        if (!recovered && occupied?.Running == true)
+        {
+            store.Save(occupied.End("failed", Interrupted()));
+            occupied = store.Occupied();
+        }
+        recovered = true;
+        if (occupied is { State: "ready" } && occupied.ExpiresAt <= TransferJob.Now)
+        {
+            serving?.Cancel();
+            store.Save(occupied.End("expired"));
+            occupied = store.Occupied();
+        }
+        if (current == null && (occupied?.CleanupPending == true || store is FileTransferStore))
+        {
+            store.Maintain();
+            if (occupied?.CleanupPending == true)
+                occupied = store.Occupied();
+        }
+        return occupied;
+    }
+
+    private static TransferError Interrupted() =>
+        new(
+            503,
+            "interrupted",
+            "The export was interrupted. Check the Agent's freeze before retrying."
+        );
+
+    private TransferJob Require(Guid id) => store.Get(id) ?? throw TransferError.Missing();
+
+    internal TransferJob Get(Guid id)
+    {
+        lock (gate)
+        {
+            Refresh();
+            return Require(id);
+        }
+    }
+
+    internal JsonObject List(int offset, int limit)
+    {
+        lock (gate)
+        {
+            var occupied = Refresh();
+            var jobs = store.List(offset, limit + 1);
+            return new()
+            {
+                ["jobs"] = new JsonArray(
+                    jobs.Take(limit).Select(job => job.Public(list: true)).ToArray()
+                ),
+                ["nextOffset"] = jobs.Length > limit ? offset + limit : null,
+                ["occupiedJobId"] = occupied?.Id.ToString(),
+            };
+        }
+    }
+
+    internal JsonObject Report(Guid id, int offset, int limit)
+    {
+        lock (gate)
+        {
+            var job = Get(id);
+            job.RequireReady();
+            var total = (int)job.Report!["detailCount"]!;
+            var items = new JsonArray();
+            while (items.Count < limit && offset < total)
+            {
+                var page = store.DetailPage(job, offset / 100);
+                var start = offset % 100;
+                if (start >= page.Count)
+                    throw TransferError.State();
+                for (var i = start; i < page.Count && items.Count < limit; ++i, ++offset)
+                    items.Add(page[i]!.DeepClone());
+            }
+            return new()
+            {
+                ["items"] = items,
+                ["total"] = total,
+                ["nextOffset"] = offset < total ? offset : null,
+            };
+        }
+    }
+
+    internal TransferJob Create(
+        Guid request,
+        string initiator,
+        string agent,
+        string mode,
+        CancellationToken token
+    )
+    {
+        lock (gate)
+        {
+            var occupied = Refresh();
+            if (store.Request(request) is { } existing)
+                return
+                    existing.Agent == agent
+                    && existing.Mode == mode
+                    && existing.Initiator == initiator
+                    ? existing
+                    : throw new TransferError(409, "request_conflict", "Request ID already used.");
+            var now = TransferJob.Now;
+            return Start(
+                new(
+                    Guid.NewGuid(),
+                    request,
+                    initiator,
+                    agent,
+                    mode,
+                    1,
+                    now,
+                    now,
+                    null,
+                    "queued",
+                    new("queued")
+                ),
+                occupied,
+                token
+            );
+        }
+    }
+
+    internal TransferJob Retry(Guid id, int attempt, CancellationToken token)
+    {
+        lock (gate)
+        {
+            var occupied = Refresh();
+            var existing = Require(id);
+            if (attempt == existing.Attempt - 1 && attempt > 0)
+                return existing;
+            if (attempt != existing.Attempt || !existing.Retryable)
+                throw TransferError.State();
+            return Start(
+                new(
+                    id,
+                    existing.RequestId,
+                    existing.Initiator,
+                    existing.Agent,
+                    existing.Mode,
+                    attempt + 1,
+                    existing.CreatedAt,
+                    TransferJob.Now,
+                    null,
+                    "queued",
+                    new("queued")
+                ),
+                occupied,
+                token
+            );
+        }
+    }
+
+    private TransferJob Start(TransferJob job, TransferJob? occupied, CancellationToken token)
+    {
+        if (!Admissions)
+            throw new TransferError(503, "admissions_closed", "New transfers are paused.");
+        if (occupied != null || current != null)
+            throw new TransferError(
+                409,
+                "job_occupied",
+                "Discard the existing transfer or wait for cleanup."
+            );
+        if (disposed || shutdown.IsCancellationRequested)
+            throw Interrupted();
+        try
+        {
+            manager.PreflightTransfer(job.Agent, job.Mode, token);
+        }
+        catch (InvalidDataException)
+        {
+            throw new TransferError(
+                422,
+                "unsupported_agent",
+                "This Agent cannot be exported with its current policy or identity state."
+            );
+        }
+        var producers = manager.ScheduledProducers;
+        var hold = producers?.TryEnterProducer();
+        if (hold == null && producers != null)
+            throw Interrupted();
+        try
+        {
+            store.Save(job);
+            current = job.Id;
+            discarded = false;
+            stop = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+            stop.CancelAfter(TransferJob.Deadline);
+            // Do not retain the caller's HttpContext, credentials or request cancellation.
+            using (ExecutionContext.SuppressFlow())
+                worker = Task.Run(() => RunAsync(job, hold, stop.Token));
+            return job;
+        }
+        catch
+        {
+            recovered = false;
+            hold?.Dispose();
+            throw;
+        }
+    }
+
+    private async Task RunAsync(TransferJob job, IDisposable? hold, CancellationToken token)
+    {
+        var running = job;
+        var entered = false;
+        var blocked = false;
+        try
+        {
+            await Worker.WaitAsync(token);
+            entered = true;
+            void Save(TransferProgress progress)
+            {
+                lock (gate)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var now = TransferJob.Now;
+                    if (progress.Phase == running.Progress.Phase && now - running.UpdatedAt < 1000)
+                        return;
+                    running = running with
+                    {
+                        State = "exporting",
+                        UpdatedAt = now,
+                        Progress = progress,
+                    };
+                    store.Save(running);
+                }
+            }
+            var result = await manager.ExportPortableAsync(job, store, Save, settle, token);
+            lock (gate)
+            {
+                token.ThrowIfCancellationRequested();
+                store.Save(result);
+            }
+        }
+        catch (Exception error)
+        {
+            var failure = error switch
+            {
+                TransferError known => known,
+                OperationCanceledException when shutdown.IsCancellationRequested => Interrupted(),
+                OperationCanceledException => new TransferError(
+                    503,
+                    "timeout",
+                    "The export timed out."
+                ),
+                InvalidDataException { InnerException: TransferIdentity.NameCollision conflict } =>
+                    new TransferError(422, "invalid_package", conflict.Message, conflict.Ids),
+                InvalidDataException => new TransferError(
+                    422,
+                    "invalid_package",
+                    "The selected Agent exceeds a transfer limit or contains unsupported data."
+                ),
+                _ => new TransferError(503, "internal_error", "The export could not be completed."),
+            };
+            try
+            {
+                lock (gate)
+                {
+                    if (
+                        !store.Lost.IsCancellationRequested
+                        && store.Get(job.Id) is { Running: true } persisted
+                    )
+                        store.Save(
+                            discarded
+                                ? persisted.End("cancelled")
+                                : persisted.End("failed", failure)
+                        );
+                }
+            }
+            catch (Exception)
+            {
+                blocked = true;
+            }
+            if (!discarded)
+                Console.Error.WriteLine(
+                    $"[transfer] Export stopped: {failure.Code} ({error.GetType().Name})."
+                );
+        }
+        finally
+        {
+            if (entered)
+                Worker.Release();
+            lock (gate)
+            {
+                current = null;
+                stop?.Dispose();
+                stop = null;
+                if (blocked)
+                    recovered = false;
+            }
+            hold?.Dispose();
+        }
+    }
+
+    internal TransferJob Cancel(Guid id)
+    {
+        lock (gate)
+        {
+            var job = Get(id);
+            if (job.State == "cancelled")
+                return job;
+            if (job.Running && current == id)
+            {
+                discarded = true;
+                stop?.Cancel();
+                // Retire only after the worker has released every in-flight write.
+                return job with { Progress = job.Progress with { Phase = "cleanup" } };
+            }
+            if (!job.Occupied)
+                return job;
+            serving?.Cancel();
+            var retired = job.End("cancelled");
+            store.Save(retired);
+            return retired;
+        }
+    }
+
+    internal IDisposable Open(
+        TransferJob job,
+        CancellationToken request,
+        out CancellationToken token
+    )
+    {
+        lock (gate)
+        {
+            var currentJob = Get(job.Id);
+            currentJob.RequireReady();
+            if (currentJob.Attempt != job.Attempt)
+                throw TransferError.State();
+            if (serving != null)
+                throw TransferError.Capacity();
+            serving = CancellationTokenSource.CreateLinkedTokenSource(request, shutdown.Token);
+            serving.CancelAfter(
+                TimeSpan.FromMilliseconds(Math.Max(1, job.ExpiresAt!.Value - TransferJob.Now))
+            );
+            token = serving.Token;
+            return new Reader(this);
+        }
+    }
+
+    private sealed class Reader(TransferService owner) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (owner.gate)
+            {
+                owner.serving!.Dispose();
+                owner.serving = null;
+            }
+        }
+    }
+
+    internal Task<byte[]> ReadAsync(TransferJob job, int index, CancellationToken token) =>
+        store.ReadPartAsync(job, index, token);
+
+    public async ValueTask DisposeAsync()
+    {
+        lock (gate)
+        {
+            if (disposed)
+                return;
+            disposed = true;
+        }
+        await shutdown.CancelAsync();
+        await Task.WhenAll(worker, housekeeper);
+        shutdown.Dispose();
+    }
+}

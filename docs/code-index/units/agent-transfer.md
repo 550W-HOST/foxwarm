@@ -47,11 +47,11 @@ Timers use increasing ordinal public IDs. History and note indexes start at zero
 
 ## Entry points and evidence
 
-`TransferSelection` projects a settled source and reconstructs allowlisted metadata, idle Sessions, Tasks, notes and paused timers. `TransferHistory` closes the set of media references, neutralizes receipts and exercises model-input projection on a copy. `TransferIdentity` separates mapping a physical key from resolving an actor. `TransferArchive` validates the effective graph while retaining only keys and frontiers. `PortablePackage.WriteAsync` frames a forward-only source; `VerifyExportAsync` checks sealed bytes under the source names. `InspectAsync` additionally requires a destination conflict and model probe. Both readers use `TransferInspection` and a caller-supplied image decoder. `PortablePackageTests` reads the independent `v1.fwagent` fixture and checks writer output; `TransferInspectionTests` and `TransferAdmissionTests` cover source and hostile-input paths.
+The [export service](./agent-transfer-export.md) owns snapshots, storage and cleanup. `PortablePackage.WriteAsync` frames selected records; `VerifyExportAsync` checks source identities and `InspectAsync` applies a destination probe. `PortablePackageTests` checks both directions against `v1.fwagent`.
 
 ## Offline conversion
 
-`foxwarm agent convert --input FILE.fwagent --out NEW_DIRECTORY [--import-as NAME]` is available in both builds. Use `--import-as` for a `main` source. The output parent must exist. The converter writes only to a private sibling staging directory during full transformed validation. It creates a new key, a minimal configuration, native SQLite stores with their migration evidence, the Session authorities and Agent tree. The new installation has no configured models; its first administrator configures them. It reopens the catalog and authorities and reconciles the identity ledger before publishing by exclusive rename. Review the sibling `.report.json`, memory, skills and rules before starting it. Exit codes: 0 converted, 1 failure, 2 usage.
+`foxwarm agent convert --input FILE.fwagent --out NEW_DIRECTORY [--import-as NAME]` requires an existing parent and a name for `main`. Both builds validate and stage a new key, minimal config, native stores, authorities and Agent tree, verify and publish by exclusive rename. The sibling `.report.json` lists every omission and remap. Review it, memory, skills and rules, then configure models. Exit: 0 converted, 1 failure, 2 usage.
 
 ## Administrator HTTP contract
 

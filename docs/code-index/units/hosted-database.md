@@ -62,7 +62,9 @@ Npgsql is pinned to 10.0.4. Npgsql 11 requires `Microsoft.Extensions.*` 11, whic
 
 ### D-hosted-tenant-tables
 
-**User decision U5(a) (shared schema, `tenant_id`, RLS), with derived rules.** Every table in the schema is either one of the cluster tables or a tenant table. The cluster tables are `tenants`, `replicas`, `tenant_leases`, `schema_migrations`, `schema_info`, `tenant_hostnames`, `tenant_wakeups`, `provider_grants`, `operator_documents`, `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges`, `operator_blob_gc`, `tenant_platform_spend`, and the [account tables](./hosted-accounts.md#database-boundaries) ([platform spend](./hosted-platform-models.md), [cluster tables](#d-hosted-cluster-tables)).
+**User decision U5(a) (shared schema, `tenant_id`, RLS), with derived rules.** Every table in the schema is either one of the cluster tables or a tenant table. The cluster tables are `tenants`, `replicas`, `tenant_leases`, `schema_migrations`, `schema_info`, `tenant_hostnames`, `tenant_wakeups`, `provider_grants`, `operator_documents`, `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges`, `operator_blob_gc`, `operator_transfers`, `tenant_platform_spend`, and the [account tables](./hosted-accounts.md#database-boundaries) ([platform spend](./hosted-platform-models.md), [cluster tables](#d-hosted-cluster-tables)).
+
+`operator_transfers` is the private cluster queue for [portable transfers](./agent-transfer-export.md#retention-and-cleanup). Migration 1303 adds the three fenced tenant relations and a transaction-local exception to the binary-level check only for the schema owner's ownerless maintenance lease. Real serving grants and runtime callers still pass that check.
 
 **A tenant table has:**
 - a non-null `tenant_id integer` defaulting to `current_setting('foxwarm.tenant')`;
@@ -90,7 +92,7 @@ Migration 0402 adds the [proposal, review and fact ledgers](./proposals.md#store
 
 ### D-hosted-cluster-tables
 
-**Plan §3.1 and §6.3 (P2), coordinator-confirmed.** Cluster tables have no row-level security. The runtime role only reads them, except the P1 writes the replicas need (registering in `replicas`, acquiring and renewing in `tenant_leases`), and it can't read `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges` or `operator_blob_gc` directly. A compromised tenant runtime therefore can't change tenants, hostnames, grants or operator documents. The operator role owns those writes.
+**Plan §3.1 and §6.3 (P2), coordinator-confirmed.** Cluster tables have no row-level security. The runtime role only reads them, except the P1 writes the replicas need (registering in `replicas`, acquiring and renewing in `tenant_leases`), and it can't read `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges`, `operator_blob_gc` or `operator_transfers` directly. A compromised tenant runtime therefore can't change tenants, hostnames, grants or operator documents. The operator role owns those writes.
 
 - **`tenants`.** `name` is the slug: the public identity, immutable (`foxwarm_tenant_slug_immutable`, SQLSTATE `FW002`), and a DNS label for tenants created from now on (the check is `NOT VALID`, so existing P1 names stay). `state` adds `deleting`. New columns: `profile` (`hosted`, `operator`), `pinned_role` (null or `master-host`), and the operator's `settings` and `limits` objects.
 - **`replicas`.** `replica_id` stays the per-boot lease owner. `name` is the stable logical name it was made from (`ReplicaRegistry.LogicalName`), written at registration. New columns: `mesh_address`, `draining`, `capacity`; `role` is `general`, `master-host` or `operator`.

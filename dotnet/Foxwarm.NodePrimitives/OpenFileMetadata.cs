@@ -5,7 +5,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Foxwarm.Tools;
 
 // Read the opened object, not a path which could already name its replacement.
-internal readonly record struct OpenFileMetadata(string Identity, long Size)
+internal readonly record struct OpenFileMetadata(string Identity, long Size, uint Links)
 {
     internal static OpenFileMetadata Read(SafeFileHandle handle, string? notRegularMessage = null)
     {
@@ -18,23 +18,26 @@ internal readonly record struct OpenFileMetadata(string Identity, long Size)
                 throw new IOException(notRegularMessage);
             return new(
                 $"{info.DeviceMajor}:{info.DeviceMinor}:{info.Inode}:{info.BirthSeconds}:{info.BirthNanoseconds}",
-                checked((long)info.Size)
+                checked((long)info.Size),
+                info.Links
             );
         }
         if (OperatingSystem.IsMacOS())
         {
             // Intel Darwin exports the 64-bit-inode ABI with a suffix; Apple Silicon
             // uses it for the unsuffixed symbol. Both use the same stat64 layout.
-            var result = RuntimeInformation.ProcessArchitecture == Architecture.X64
-                ? FStatDarwinIntel(handle, out var info)
-                : FStatDarwin(handle, out info);
+            var result =
+                RuntimeInformation.ProcessArchitecture == Architecture.X64
+                    ? FStatDarwinIntel(handle, out var info)
+                    : FStatDarwin(handle, out info);
             if (result != 0)
                 throw new IOException(new Win32Exception(Marshal.GetLastPInvokeError()).Message);
             if ((info.Mode & 0xf000) != 0x8000)
                 throw new IOException(notRegularMessage);
             return new(
                 $"{info.Device}:{info.Inode}:{info.BirthSeconds}:{info.BirthNanoseconds}",
-                info.Size
+                info.Size,
+                info.Links
             );
         }
         if (OperatingSystem.IsWindows())
@@ -45,7 +48,8 @@ internal readonly record struct OpenFileMetadata(string Identity, long Size)
                 throw new IOException(notRegularMessage);
             return new(
                 $"{info.Volume}:{info.IndexHigh}:{info.IndexLow}:{info.CreationHigh}:{info.CreationLow}",
-                ((long)info.SizeHigh << 32) | info.SizeLow
+                ((long)info.SizeHigh << 32) | info.SizeLow,
+                info.Links
             );
         }
         throw new PlatformNotSupportedException(
@@ -57,12 +61,26 @@ internal readonly record struct OpenFileMetadata(string Identity, long Size)
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private struct DarwinInfo
     {
-        [FieldOffset(0)] internal int Device;
-        [FieldOffset(4)] internal ushort Mode;
-        [FieldOffset(8)] internal ulong Inode;
-        [FieldOffset(80)] internal long BirthSeconds;
-        [FieldOffset(88)] internal long BirthNanoseconds;
-        [FieldOffset(96)] internal long Size;
+        [FieldOffset(0)]
+        internal int Device;
+
+        [FieldOffset(4)]
+        internal ushort Mode;
+
+        [FieldOffset(6)]
+        internal ushort Links;
+
+        [FieldOffset(8)]
+        internal ulong Inode;
+
+        [FieldOffset(80)]
+        internal long BirthSeconds;
+
+        [FieldOffset(88)]
+        internal long BirthNanoseconds;
+
+        [FieldOffset(96)]
+        internal long Size;
     }
 
     [DllImport("libc", EntryPoint = "fstat", SetLastError = true)]
@@ -74,6 +92,9 @@ internal readonly record struct OpenFileMetadata(string Identity, long Size)
     [StructLayout(LayoutKind.Explicit, Size = 256)]
     private struct LinuxInfo
     {
+        [FieldOffset(16)]
+        internal uint Links;
+
         [FieldOffset(28)]
         internal ushort Mode;
 
