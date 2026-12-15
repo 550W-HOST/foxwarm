@@ -2,7 +2,7 @@
 
 See [artifact rendering](./webui-artifacts.md) for revision-pinned content projected outside Activity.
 
-Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx, packages/webui/src/components/AudioParts.tsx, packages/webui/test/mainHostAudio.e2e.mjs, packages/webui/test/chatTimelineFullWidth.e2e.mjs, packages/webui/test/chatTimelineUsageFirstHeader.e2e.mjs
+Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx, packages/webui/src/components/AudioParts.tsx, packages/webui/src/components/userMessageSource.ts, packages/webui/test/mainHostAudio.e2e.mjs, packages/webui/test/chatTimelineFullWidth.e2e.mjs, packages/webui/test/chatTimelineUsageFirstHeader.e2e.mjs, packages/webui/test/userMessageSource.test.mjs
 Secondary files: packages/webui/src/components/AssistantMarkdown.tsx, packages/webui/src/components/TimelineUsagePopover.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ImageParts.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/index.css
 
 ## Purpose
@@ -18,6 +18,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 - `getMessageViewportAnchorKey(message)` — returns a stable viewport identity for non-temporary committed rows
 - `ImageParts` — renders safe raster inline data or authenticated blob URLs and exposes unsafe formats as download-only attachments
 - `getToolCallSearchText` / `getToolResponseSearchText` — the text shown by expanded Tool argument/result renderers, including full results beyond the collapsed preview limit; pane-local Search consumes these helpers.
+- `getUserMessageSource` / `formatUserMessageSource` — reads a direct user message's channel envelope and sender evidence and formats the informative source line above its bubble ([D-webui-user-message-source](#d-webui-user-message-source)).
 
 ## Function Index
 
@@ -42,6 +43,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 | `ConversationUsage` | `ChatTimeline.tsx` | Full-width statistics row whose right-aligned token total toggles the aggregate usage panel (`TimelineUsagePopover`, opening below it). |
 | `TimelineActivity` | `ChatTimeline.tsx` | Result-first process disclosure, direct expanded commentary, one original Detailed rendering of all process fragments, readable live/no-reply preview and an overlaid aggregate usage panel. |
 | `getConversationUserPartText` | `ChatTimeline.tsx` | Shares literal authored-body extraction for complete channel sources between rendering and Search, retaining outer metadata separately. |
+| `getUserMessageSource` / `formatUserMessageSource` | `userMessageSource.ts` | Extracts channel type, instance, conversation/target and sender from the user message envelope, and formats the localized source line. |
 | `TimelineGroup` | `ChatTimeline.tsx` | Stable keyed counted tool-run wrapper inside a neutral in-flow measurement slot, first committed-row viewport anchor, ordinary model surfaces outside the historical Tool-style card, and local height transition. |
 | `ModelMessageContent` | ~230 | Renders model message parts (text, reasoning, images, tool calls) |
 | `UserMessageContent` | ~290 | Renders user message parts with collapsible/system handling |
@@ -52,6 +54,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 ## Dependencies
 
 - `./chatShared` — shared utilities (`renderMarkdown`, `formatToolLabel`, `isSystemLikeText`, `copyTextToClipboard`, `IconToggleButton`, types `Message`, `ToolTagItem`, `ViewMode`, etc.)
+- `./userMessageSource` — direct user message source extraction and localized label from the channel envelope and sender meta
 - `./timelineRows` — the timeline row model (`buildTimelineRows`, `TimelineRowView`, `TimelineGroupView`, usage normalization/attribution helpers)
 - `./timelineTime` — next request-start/timestamp comparisons against the preceding persisted timestamp, strict structured CTX range-start metadata, and English local clock/date formatting; never parses message content.
 - `./ImageParts` — renders image content parts
@@ -98,6 +101,10 @@ Conversation activities retain their mounted identity through overlapping techni
 When the Session's model redacts text, message actions include `Sent version` (`SentVersionDialog`), which shows the replaced ranges from the detection cache ([observability](./model-text-redaction-observability.md)).
 
 ## Design Decisions
+
+### D-webui-user-message-source
+
+[2026-12-15, user decision] A direct user bubble shows a faint right-aligned source line above it only when it adds information; messages without a channel envelope show nothing. External channel envelopes show the localized channel type, a distinct `channelInstanceId` and the envelope sender, omitting empty or repeated fields, with `conversationId` and `channelTargetId` on hover. WebUI input shows `WebUI · <identityId>` for a scoped identity and `WebUI` when sender evidence is absent (a scoped projection strips `__meta.sender`); administrator input shows nothing. The header is presentation-only and never rewrites history or changes the envelope metadata toggle.
 
 ### D-webui-timeline-audio-cards
 

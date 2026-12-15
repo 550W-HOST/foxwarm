@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import * as esbuild from 'esbuild'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const webuiRoot = path.resolve(__dirname, '..')
+const tempDir = await mkdtemp(path.join(tmpdir(), 'foxwarm-webui-user-message-source-test-'))
+const bundledPath = path.join(tempDir, 'userMessageSource.mjs')
+
+await esbuild.build({
+  entryPoints: [path.join(webuiRoot, 'src/components/userMessageSource.ts')],
+  outfile: bundledPath,
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  logLevel: 'silent',
+})
+
+const { formatUserMessageSource, getUserMessageSource } = await import(pathToFileURL(bundledPath).href)
+test.after(() => rm(tempDir, { recursive: true, force: true }))
+
+const displayOf = (message) => {
+  const source = getUserMessageSource(message)
+  return source ? formatUserMessageSource(source) : null
+}
+
+const webuiEnvelope = (body = 'hello', attrs = 'channelType="webui" time="2026-01-01 00:00:00 +0000" hint="direct user message via channel"') => ({
+  role: 'user',
+  parts: [{ system: `<foxwarm-message type="channel" ${attrs}>\n${body}\n</foxwarm-message>` }],
+})
+
+const channelEnvelope = (attrs, body = 'hello') => ({
+  role: 'user',
+  parts: [{ system: `<foxwarm-message type="channel" ${attrs}>\n${body}\n</foxwarm-message>` }],
+})
+
+test('administrator WebUI input hides its source line', () => {
+  const message = { ...webuiEnvelope(), __meta: { sender: { kind: 'administrator' } } }
+  assert.equal(getUserMessageSource(message), null)
+  assert.equal(displayOf(message), null)
+})
+
+test('WebUI identity input shows the identity after WebUI', () => {
+  const message = { ...webuiEnvelope(), __meta: { sender: { kind: 'identity', id: 'guest-1' } } }
+  assert.deepEqual(displayOf(message), { text: 'WebUI · guest-1' })
+})
+
+test('WebUI input without sender evidence shows only WebUI', () => {
+  assert.deepEqual(displayOf(webuiEnvelope()), { text: 'WebUI' })
+  const split = {
+    role: 'user',
+    parts: [{ system: '<foxwarm-message type="channel" channelType="webui">' }, { text: 'hello' }, { system: '</foxwarm-message>' }],
+  }
+  assert.deepEqual(displayOf(split), { text: 'WebUI' })
+})
+
+test('old messages without a channel envelope show nothing', () => {
+  assert.equal(displayOf({ role: 'user', parts: [{ text: 'hello' }] }), null)
+})
+
+test('legacy text-backed channel envelope still shows its source', () => {
+  const message = { role: 'user', parts: [{ text: '<foxwarm-message type="channel" channelType="telegram" sender="Alice">\nhello\n</foxwarm-message>' }] }
+  assert.deepEqual(displayOf(message), { text: 'Telegram · Alice' })
+})
+
+test('external channel input shows localized type, instance and sender', () => {
+  const message = channelEnvelope('channelInstanceId="wecom-main" channelType="wework" conversationId="chat-1" channelTargetId="wecom-main:chat-1" sender="Alice"')
+  assert.deepEqual(displayOf(message), {
+    text: 'WeCom · wecom-main · Alice',
+    title: 'conversationId: chat-1\nchannelTargetId: wecom-main:chat-1',
+  })
+})
+
+test('external channel omits a sender or instance that adds nothing', () => {
+  assert.deepEqual(displayOf(channelEnvelope('channelType="telegram" channelInstanceId="telegram"')), { text: 'Telegram' })
+  assert.deepEqual(displayOf(channelEnvelope('channelType="telegram" channelInstanceId="tg-ops" sender="Bob"')), { text: 'Telegram · tg-ops · Bob' })
+  assert.deepEqual(displayOf(channelEnvelope('channelType="foxwarm-bridge" channelInstanceId="bridge-a"')), { text: 'foxwarm-bridge · bridge-a' })
+})
