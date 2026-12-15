@@ -79,6 +79,12 @@ before(async () => {
   server = createServer((request, response) => {
     const path = new URL(request.url, 'http://fixture').pathname
     if (path === '/api/setup/status') return json(response, 200, status())
+    // Models Overview loads these independently of platform usage. A missing preview
+    // route would raise a second, unrelated alert after the editor's debounce.
+    if (path === '/api/setup/models/services') return json(response, 200, { services: [], models: [] })
+    if (path === '/api/setup/models/effective') return json(response, 200, {
+      defaultKey: status().models.defaultModel, providers: {}, models: [], redundant: [], defaultsShadowing: [],
+    })
     if (path === '/api/platform-usage') {
       if (scenario.platform === 'failed') return json(response, 500, { error: 'unavailable' })
       return scenario.platform ? json(response, 200, scenario.platform) : json(response, 404, { error: 'Not found' })
