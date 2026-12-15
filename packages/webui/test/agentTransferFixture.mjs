@@ -73,7 +73,7 @@ function importReport(importAs, agents) {
       excludedStores: ['secrets', 'credentials', 'configuration', 'access', 'bindings', 'devices', 'workspaces', 'artifacts', 'execution', 'reviews', 'accounting', 'journal', 'diagnostics', 'indexes', 'futureStore'],
       totals: { secret: 1, droppedIdentity: 1, inherit: 1, channel: 1, modelFallback: 1, futureKind: 1, remap: 124 },
       details: details.slice(0, 100), detailCount: all.length, conflicts, conflictCount: conflicts.length,
-      sourceAgent: 'main', importAs: importAs || null, requiresName: !importAs, renamed: !!importAs,
+      sourceAgent: 'main', sourceDisplayName: 'Research desk', importAs: importAs || null, requiresName: !importAs, renamed: !!importAs,
       review: { memory: ['memory/MEMORY.md', 'memory/SOUL.md'], skills: ['deploy-site', 'weekly-report'], memoryCount: 2, skillCount: 2, localRules: 3 },
     },
     all,
@@ -233,6 +233,9 @@ export function createTransferBackend() {
       if (job.commitRequestId === input.requestId) return json(response, 202, view(job))
       if (job.state !== 'preview') return refuse(response, 409, 'invalid_state')
       if (input.planRevision !== job.planRevision || input.reviewed !== true) return refuse(response, 409, 'stale_plan')
+      if ('displayName' in input && (typeof input.displayName !== 'string' || /[\r\n]/.test(input.displayName))) return refuse(response, 400, 'invalid_display_name')
+      // Absent keeps the package's display name; blank clears it.
+      const displayName = 'displayName' in input ? input.displayName.trim() || null : job.report.sourceDisplayName || null
       if (job.report.conflictCount) return refuse(response, 409, 'plan_blocked')
       job.commitRequestId = input.requestId
       const name = job.importAs
@@ -240,7 +243,7 @@ export function createTransferBackend() {
       job.steps = [
         () => ({ state: 'applying', progress: { phase: 'publishing', bytes: 0, records: 21_000 } }),
         () => {
-          state.agents.push(registryAgent(name))
+          state.agents.push(registryAgent(name, { displayName }))
           // The completed receipt keeps the inventory, totals and the secret names only.
           const secrets = job.report.details.filter(detail => detail.kind === 'secret')
           const report = { inventory: job.report.inventory, totals: job.report.totals, details: secrets, detailCount: secrets.length }

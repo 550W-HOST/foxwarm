@@ -98,13 +98,20 @@ function watchAvailability() {
     return { samples: samples.length, unavailableMs: down.length ? down.at(-1)[0] - down[0][0] : 0, statuses: [...new Set(down.map(([, status]) => status))], slowestMs: Math.max(0, ...samples.map(([, , took]) => took)) }
   }
 }
-/** Names the import, waits for the server's plan, reviews and confirms, and follows it to complete. */
-async function confirmImport(name, label) {
+/** Names the import (and its display name when given), waits for the server's plan, reviews and confirms, and follows it to complete. */
+async function confirmImport(name, label, { displayName, expectDisplayName, taken = false } = {}) {
   await page.$eval('[data-transfer-import-as]', input => input.select())
   await page.type('[data-transfer-import-as]', name)
   await page.click('[data-transfer-check-name]')
   await page.waitForSelector('[data-transfer-renamed]', { timeout: 60_000 })
   assert.equal(await page.$('[data-transfer-conflicts]'), null)
+  if (expectDisplayName !== undefined) assert.equal(await page.$eval('[data-transfer-display-name]', input => input.value), expectDisplayName)
+  assert.equal(!!(await page.$('[data-transfer-display-taken]')), taken)
+  if (displayName !== undefined) {
+    await page.$eval('[data-transfer-display-name]', input => input.select())
+    await page.keyboard.press('Backspace')
+    if (displayName) await page.type('[data-transfer-display-name]', displayName)
+  }
   assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true, 'Import waits for the review')
   await page.click('[data-transfer-reviewed]')
   assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), false)
@@ -234,14 +241,17 @@ test('the exported Agent imports into the populated tenant: its own name is refu
     await layout('en')
     await waitState('preview')
   }
-  await confirmImport('evals-copy', 'copy')
+  // `Evaluations` is taken here too, so the suggested display name adds the new ID.
+  await confirmImport('evals-copy', 'copy', { expectDisplayName: 'Evaluations (evals-copy)', taken: true })
   await shoot('hosted-import-copy-complete-desktop-en')
 
   // The imported Agent and its Session, with the history it had.
-  await until(async () => (await api('GET', '/api/agents')).body.agents.some(agent => agent.id === 'evals-copy'), 'the imported Agent', 30_000)
+  const copy = await until(async () => (await api('GET', '/api/agents')).body.agents.find(agent => agent.id === 'evals-copy'), 'the imported Agent', 30_000)
+  assert.equal(copy.displayName, 'Evaluations (evals-copy)')
   assert.ok((await history('evals-copy/runner')).includes('FINAL:seed'), 'the Session keeps its history')
   await page.reload({ waitUntil: 'networkidle0' })
   await page.waitForSelector('[data-session-group="evals-copy"]', { timeout: 30_000 })
+  assert.match(await text('[data-session-group="evals-copy"]'), /Evaluations \(evals-copy\)/)
   await openSession('evals-copy/runner')
   await page.waitForFunction(() => document.querySelector('[data-chat-session-id="evals-copy/runner"]')?.textContent.includes('FINAL:seed'), { timeout: 30_000 })
   // The original is untouched.
@@ -316,7 +326,10 @@ test('main from another installation: an upload cut off by a reload resumes with
     await layout('en')
     await waitState('preview')
   }
-  const final = await confirmImport('field', 'main')
+  // This `main` has no display name; the administrator gives it one.
+  assert.equal(await page.$eval('[data-transfer-display-name]', input => input.value), '')
+  const final = await confirmImport('field', 'main', { expectDisplayName: '', displayName: 'Field notes' })
+  assert.equal((await api('GET', '/api/agents')).body.agents.find(agent => agent.id === 'field')?.displayName, 'Field notes')
   await page.waitForFunction(() => document.querySelector('[data-transfer-imported]')?.textContent.includes('field-api-token'))
   assert.equal(await page.$$eval('[data-transfer-imported] p', items => items.length), 2, 'the secrets to add again')
   await shoot('hosted-import-main-complete-desktop-en')

@@ -174,6 +174,8 @@ const zh: Translation<typeof en> = {
   'agentTransfers.preview.checking': '正在检查…',
   'agentTransfers.preview.checkFirst': '导入前请先检查新名称。',
   'agentTransfers.preview.renamed': '它的会话会从 {source}/… 改名为 {agent}/…。',
+  'agentTransfers.preview.displayName': '显示名称',
+  'agentTransfers.preview.displayNameTaken': '这里已有 Agent 使用这个名称。',
   'agentTransfers.preview.reviewTitle': '决定此 Agent 行为的内容',
   'agentTransfers.preview.reviewBody': '它的记忆、技能和规则会影响它的会话在这里做什么。请只导入你信任的文件。',
   'agentTransfers.preview.memory': '{count} 个记忆文件',

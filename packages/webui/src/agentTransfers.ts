@@ -27,6 +27,8 @@ export type TransferReport = {
   conflicts: TransferConflict[]
   conflictCount: number
   sourceAgent: string
+  /** The package Agent's display name; absent when it has none. */
+  sourceDisplayName?: string | null
   importAs?: string | null
   requiresName: boolean
   renamed: boolean
@@ -177,7 +179,7 @@ export const transfersApi = {
   remove: (id: string) => call<TransferJob>(jobPath(id), { method: 'DELETE' }),
   retry: (id: string, attempt: number) => call<TransferJob>(`${jobPath(id)}/retry`, json('POST', { attempt })),
   plan: (id: string, importAs?: string) => call<TransferJob>(`${jobPath(id)}/plan`, json('POST', importAs ? { importAs } : {})),
-  commit: (id: string, body: { requestId: string; planRevision: string }) =>
+  commit: (id: string, body: { requestId: string; planRevision: string; displayName: string }) =>
     call<TransferJob>(`${jobPath(id)}/commit`, json('POST', { ...body, reviewed: true })),
   putPart: (id: string, index: number, part: Blob, signal?: AbortSignal) =>
     call<null>(`${jobPath(id)}/parts/${index}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: part, signal }),

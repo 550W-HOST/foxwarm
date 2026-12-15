@@ -173,6 +173,8 @@ export default {
   'agentTransfers.preview.checking': 'Checking…',
   'agentTransfers.preview.checkFirst': 'Check the new name before importing.',
   'agentTransfers.preview.renamed': 'Its sessions are renamed from {source}/… to {agent}/….',
+  'agentTransfers.preview.displayName': 'Display name',
+  'agentTransfers.preview.displayNameTaken': 'Another Agent here already uses this name.',
   'agentTransfers.preview.reviewTitle': 'What guides this Agent',
   'agentTransfers.preview.reviewBody': 'Its memory, skills and rules shape what its sessions do here. Import only files you trust.',
   'agentTransfers.preview.memory': { one: '{count} memory file', other: '{count} memory files' },

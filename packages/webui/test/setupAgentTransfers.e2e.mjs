@@ -370,6 +370,9 @@ test('import: parts retried after 503 and 429 with Retry-After, the preview with
         await page.waitForSelector('[data-transfer-renamed]', { timeout: 15000 })
         assert.equal(await page.$('[data-transfer-conflicts]'), null)
         assert.equal(await text(page, '[data-transfer-renamed]'), messages.text('agentTransfers.preview.renamed', { source: 'main', agent: 'previous' }))
+        // The package's display name is used here already, so the suggestion adds the new ID.
+        assert.equal(await page.$eval('[data-transfer-display-name]', input => input.value), 'Research desk (previous)')
+        assert.equal(await text(page, '[data-transfer-display-taken]'), messages.text('agentTransfers.preview.displayNameTaken'))
         assert.match(await text(page, '[data-transfer-review-memory]'), /memory\/MEMORY\.md/)
         assert.match(await text(page, '[data-transfer-review-rules]'), /^\D*3\D*$/)
         assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true, 'Import waits for the review')
@@ -400,7 +403,9 @@ test('import: parts retried after 503 and 429 with Retry-After, the preview with
         assert.ok(backend.state.agents.some(agent => agent.id === 'previous'))
         const commits = backend.state.requests.filter(request => request.path.endsWith('/commit'))
         assert.equal(commits.length, 1)
-        assert.deepEqual(Object.keys(JSON.parse(commits[0].body)).sort(), ['planRevision', 'requestId', 'reviewed'])
+        assert.deepEqual(Object.keys(JSON.parse(commits[0].body)).sort(), ['displayName', 'planRevision', 'requestId', 'reviewed'])
+        assert.equal(JSON.parse(commits[0].body).displayName, 'Research desk (previous)')
+        assert.equal(backend.state.agents.find(agent => agent.id === 'previous').displayName, 'Research desk (previous)')
         await shot(page, `transfers-import-complete-${suffix}`)
       } finally { await page.close() }
     }

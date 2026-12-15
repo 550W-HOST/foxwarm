@@ -254,7 +254,7 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     {/* The preview's decision comes after the report it is about; elsewhere the actions come first. */}
     {!preview && actionRow}
     {job.report && (job.state === 'ready' || job.state === 'preview') && <AgentTransferReport job={job} />}
-    {preview && <AgentTransferPreview job={job} onJob={onJob} actions={actions} />}
+    {preview && <AgentTransferPreview job={job} agents={agents} onJob={onJob} actions={actions} />}
     {preview && actionRow}
   </article>
 }
