@@ -13,6 +13,7 @@ Usage: foxwarm <subcommand> [options]
 Subcommands:
   model    Send one prompt through Foxwarm's configured production model stack
   archive  Export SQLite-authoritative archives as compatibility JSONL
+  agent    Convert a .fwagent package into a new installation (agent convert)
   db       Hosted mode: apply or show the database schema (db migrate, db status)
   accounts Hosted mode: serve Cloud sign-in and applications
   operator Hosted mode: serve the operator API or administer tenants
@@ -24,7 +25,7 @@ Options:
 `);
 }
 
-// Hosted-mode operator verbs take their arguments and environment as they are and write their
+// Administrative verbs take their arguments and environment as they are and write their
 // own output, so the managed binary receives the command line unchanged.
 function runPassthrough(argv, streams = {}) {
   const spawnImpl = streams.spawn || spawn;
@@ -57,7 +58,7 @@ async function run(argv, streams = {}) {
     stdout.write(`${pkg.version || 'unknown'}\n`);
     return 0;
   }
-  if (subcommand === 'db' || subcommand === 'hosted' || subcommand === 'operator' || subcommand === 'accounts') {
+  if (subcommand === 'agent' || subcommand === 'db' || subcommand === 'hosted' || subcommand === 'operator' || subcommand === 'accounts') {
     try {
       return await runPassthrough(argv, streams);
     } catch (error) {

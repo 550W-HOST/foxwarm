@@ -208,13 +208,14 @@ internal sealed class TransferIdentity
         reservations.Add(row.Id, row.CanonicalSessionId);
     }
 
-    internal void Seal()
+    internal void Seal(ITransferStage? stage = null)
     {
         var local = reservations.Select(
             (id, successor) =>
             {
                 Register(id);
                 Register(successor);
+                stage?.Reservation(map[id], map[successor]);
             }
         );
         foreach (var id in report.DroppedIdentities.Keys)

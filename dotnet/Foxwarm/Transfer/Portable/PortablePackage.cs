@@ -85,19 +85,21 @@ internal static class PortablePackage
         Stream input,
         TransferTarget target,
         TenantImageDecoder decoder,
-        CancellationToken token = default
-    ) => ReadAsync(input, target, decoder, token);
+        CancellationToken token = default,
+        ITransferStage? stage = null
+    ) => ReadAsync(input, target, decoder, token, stage);
 
     private static async Task<TransferPlan> ReadAsync(
         Stream input,
         TransferTarget? target,
         TenantImageDecoder decoder,
-        CancellationToken token
+        CancellationToken token,
+        ITransferStage? stage = null
     )
     {
         try
         {
-            return await ReadFramesAsync(input, target, decoder, token);
+            return await ReadFramesAsync(input, target, decoder, token, stage);
         }
         catch (Exception error)
             when (error
@@ -121,7 +123,8 @@ internal static class PortablePackage
         Stream input,
         TransferTarget? target,
         TenantImageDecoder decoder,
-        CancellationToken token
+        CancellationToken token,
+        ITransferStage? stage
     )
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -139,7 +142,7 @@ internal static class PortablePackage
             );
         }
         hash.AppendData(magic);
-        var inspection = new TransferInspection(target);
+        var inspection = new TransferInspection(target, stage);
         var prefix = new byte[FrameLength];
         var buffer = new byte[64 * 1024];
         while (true)
@@ -186,14 +189,20 @@ internal static class PortablePackage
                 await input.ReadExactlyAsync(original, token);
                 hash.AppendData(original);
                 await inspection.History.VerifyAsync(media, original, decoder, token);
+                stage?.Original(media.BlobId, original);
             }
             else
             {
+                await using var destination = record is PortableFile file
+                    ? stage?.FileBody(file.Path)
+                    : null;
                 while (length > 0)
                 {
                     var chunk = buffer.AsMemory(0, Math.Min(length, buffer.Length));
                     await input.ReadExactlyAsync(chunk, token);
                     hash.AppendData(chunk.Span);
+                    if (destination != null)
+                        await destination.WriteAsync(chunk, token);
                     length -= chunk.Length;
                 }
             }

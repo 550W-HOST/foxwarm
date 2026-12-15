@@ -3,9 +3,26 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
-// Forward-only validation. Only identity/graph indexes, file keys, media descriptors and
-// the current bounded Session survive across frames. No application writer is available here.
-internal sealed class TransferInspection(TransferTarget? target)
+// Receives destination projections only into private staging. The caller may publish them
+// only after the complete validation pass, including graph closure and trailer, succeeds.
+internal interface ITransferStage
+{
+    void Begin(string agent);
+    void Presentation(string id, PortableMember row);
+    void Reservation(string id, string target);
+    void Branch(ArchiveBranch row);
+    void Message(ArchiveMessageRecord row);
+    void Block(ArchiveBlockRecord row);
+    void Session(JsonObject root);
+    void Work(PortableTask row);
+    void Note(PortableNote row);
+    void Timer(JsonObject timer);
+    void Folder(string path);
+    Stream FileBody(string path);
+    void Original(string id, byte[] content);
+}
+
+internal sealed class TransferInspection(TransferTarget? target, ITransferStage? stage = null)
 {
     private readonly TransferReport report = new();
     private readonly Dictionary<string, string?> tasks = new(StringComparer.Ordinal);
@@ -37,6 +54,7 @@ internal sealed class TransferInspection(TransferTarget? target)
             );
         reader = Math.Max(header.RequiredReader, target?.ReaderFloor ?? 0);
         identity = new(header.Agent, target, report);
+        stage?.Begin(identity.Destination);
     }
 
     private void Agent(PortableAgent agent)
@@ -86,18 +104,22 @@ internal sealed class TransferInspection(TransferTarget? target)
                 break;
             case PortableMember member:
                 identity.Add(member);
+                stage?.Presentation(identity.MemberId(member.Id), member);
                 break;
             case PortableReservation reservation:
                 identity.Add(reservation);
                 break;
             case PortableBranch branch:
-                archive!.Branch(branch);
+                var mappedBranch = archive!.Branch(branch);
+                stage?.Branch(mappedBranch);
                 break;
             case PortableMessage message:
-                archive!.Message(message, History);
+                var mappedMessage = archive!.Message(message, History);
+                stage?.Message(mappedMessage);
                 break;
             case PortableBlock block:
-                archive!.AddBlock(block);
+                var mappedBlock = archive!.AddBlock(block);
+                stage?.Block(mappedBlock);
                 break;
             case PortableAuthority envelope:
                 if (envelope.MessageCount is < 0 or > PortableBounds.Records)
@@ -115,7 +137,8 @@ internal sealed class TransferInspection(TransferTarget? target)
                 identity.RequireFree(TransferKey.Task, task.Id);
                 if (!tasks.TryAdd(task.Id, task.ParentTaskId))
                     throw new InvalidDataException("Duplicate Task ID.");
-                TransferSelection.Restore(task, identity);
+                var mappedTask = TransferSelection.Restore(task, identity);
+                stage?.Work(mappedTask);
                 break;
             case PortableNote note:
                 if (
@@ -124,17 +147,20 @@ internal sealed class TransferInspection(TransferTarget? target)
                 )
                     throw new InvalidDataException("Missing Task or out-of-order Task note.");
                 notes[note.TaskId] = note.Index + 1;
-                TransferSelection.Restore(note, identity);
+                var mappedNote = TransferSelection.Restore(note, identity);
+                stage?.Note(mappedNote);
                 break;
             case PortableTimer timer:
                 identity.RequireFree(TransferKey.Timer, timer.Id);
                 if (string.CompareOrdinal(lastTimer, timer.Id) >= 0)
                     throw new InvalidDataException("Duplicate or out-of-order timer ID.");
                 lastTimer = timer.Id;
-                TransferSelection.Restore(timer, identity);
+                var mappedTimer = TransferSelection.Restore(timer, identity);
+                stage?.Timer(mappedTimer);
                 break;
             case PortableDirectory directory:
                 AddPath(directory.Path, true);
+                stage?.Folder(directory.Path);
                 break;
             case PortableFile file:
                 AddPath(file.Path, false);
@@ -178,7 +204,7 @@ internal sealed class TransferInspection(TransferTarget? target)
 
     private void OpenArchive()
     {
-        identity.Seal();
+        identity.Seal(stage);
         archive = new(identity);
     }
 
@@ -190,6 +216,7 @@ internal sealed class TransferInspection(TransferTarget? target)
         active = [];
         await TransferHistory.CheckActiveAsync(root);
         archive!.Authority(identity.MemberId(current.Id), root);
+        stage?.Session(root);
         current = null;
     }
 

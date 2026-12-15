@@ -26,6 +26,12 @@ if (await Foxwarm.Vector.VectorChild.TryRunAsync(args))
 if (await Foxwarm.Terminal.NativeHelperEntry.TryRunAsync(args))
     return;
 
+if (args is ["agent", ..])
+{
+    Environment.ExitCode = await Foxwarm.Transfer.StandaloneTransfer.RunAsync(args, Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["accounts", ..] or ["operator", ..] or ["db", ..] or ["hosted", "import" or "export" or "token" or "health" or "agents", ..])
 {
 #if FOXWARM_HOSTED
