@@ -16,12 +16,14 @@ import { functionCall } from './ctlModelCalls.mjs';
 const LONG = 'deliberately-long-segment-for-popup-layout-'.repeat(4);
 // Friendly sample sites for screenshots. Browsers reach them through the owned peer server
 // configured as their HTTP proxy, so the URLs carry real hostnames without DNS or ports.
+// They use the reserved .test domain: Chrome for Testing refuses example.com/.org/.net
+// navigations with ERR_BLOCKED_BY_CLIENT.
 export const SITES = {
-  docs: ['docs.example.com', '/q3-planning', 'Q3 planning notes · Docs'],
-  calendar: ['calendar.example.com', '/week', 'Team calendar · This week'],
-  mail: ['mail.example.com', '/inbox', 'Inbox (3) · Mail'],
-  news: ['news.example.org', '/today', 'Morning briefing: "What to watch" · News'],
-  compose: ['mail.example.com', '/compose', 'New message · Mail'],
+  docs: ['docs.example.test', '/q3-planning', 'Q3 planning notes · Docs'],
+  calendar: ['calendar.example.test', '/week', 'Team calendar · This week'],
+  mail: ['mail.example.test', '/inbox', 'Inbox (3) · Mail'],
+  news: ['news.example.test', '/today', 'Morning briefing: "What to watch" · News'],
+  compose: ['mail.example.test', '/compose', 'New message · Mail'],
 };
 const siteUrl = (key) => `http://${SITES[key][0]}${SITES[key][1]}`;
 
@@ -423,7 +425,7 @@ export async function runPopupScenario(harness, ui, { engine, setup, nodeName, e
   await ui.extension((id, url) => chrome.tabs.update(id, { url }), docs.id, siteUrl('news'));
   view = await until(async () => ((view = await ui.view(current)).title === SITES.news[2] ? view : null), 'card follows navigation', 5000);
   assert.deepEqual([view.tab, view.source, view.reset], ['auto', 'From this window', `Clear Ask rule for ${SITES.docs[0]}`]);
-  await ui.view((document) => (document.querySelector('#current-tab-control [data-kind]').dataset.origin = 'http://docs.example.com'));
+  await ui.view((document) => (document.querySelector('#current-tab-control [data-kind]').dataset.origin = 'http://docs.example.test'));
   await ui.press('#current-tab-control [data-level="auto"]');
   await until(async () => ui.view(visible, '#action-error'), 'stale grant refused');
   assert.equal(await resolve(docs.id), 'auto');
@@ -466,7 +468,7 @@ export async function runPopupScenario(harness, ui, { engine, setup, nodeName, e
     functionCall('compose', 'call_tool', { toolId: `node:${nodeName}/browser_navigate`, args: { tabId: mail.id, url: siteUrl('compose') } }),
   ]);
   await until(async () => (await msg({ type: 'get_pending_confirmations' })).confirmations.length === 1, 'Ask request');
-  await msg({ type: 'set_domain_permission', domain: 'bank.example.com', level: 'off' });
+  await msg({ type: 'set_domain_permission', domain: 'bank.example.test', level: 'off' });
   await msg({ type: 'set_domain_permission', domain: SITES.calendar[0], level: 'auto' });
   await ui.open(home);
   await until(async () => ui.view(visible, '.confirmation-item [data-approved="true"]'), 'approval card');
@@ -509,7 +511,7 @@ export async function runPopupScenario(harness, ui, { engine, setup, nodeName, e
   }));
   assert(lists.windows.length >= 2 && lists.windows.includes('This window'), JSON.stringify(lists.windows));
   assert.equal(Number(lists.here), docs.id);
-  assert.deepEqual(lists.sites.sort(), ['bank.example.com', SITES.calendar[0]].sort());
+  assert.deepEqual(lists.sites.sort(), ['bank.example.test', SITES.calendar[0]].sort());
   evidence.layout.secondary = await measure('secondary sections');
   evidence.layout.secondaryAutoScrollbar = await measure('secondary sections, full-width scrollbar', true);
   await ui.view((document) => document.querySelector('#all-tabs').scrollIntoView());
