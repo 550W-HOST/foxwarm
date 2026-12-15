@@ -29,7 +29,8 @@ import {
   type PricingNote,
   type RedundantSetting,
 } from '../setupModels'
-import { modelFieldClass, modelInlineFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import { ModelFamilyMark, ServiceMark } from './BrandMarks'
+import { modelFieldClass, modelInlineFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select, { type SelectOption } from './Select'
 
 type ConnectionState =
@@ -472,8 +473,9 @@ export default function ModelsOverview({
                     onClick={() => toggleExpanded(pKey, expanded)}
                     className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition hover:bg-fw-hover/60"
                   >
-                    <ServiceAvatar serviceId={svcId} label={displayTitle} size="md" />
-                    <div className="min-w-0 flex-1">
+                    <ServiceMark serviceId={svcId} />
+                    {/* The title keeps a minimum width so the key and status wrap before it is truncated. */}
+                    <div className="min-w-0 grow basis-40">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-semibold text-fw-text-strong">{displayTitle}</span>
                         {svc && displayTitle !== svc.name && (
@@ -514,7 +516,7 @@ export default function ModelsOverview({
                     )}
 
                     {/* Connection status */}
-                    <span className="inline-flex min-w-24 items-center justify-end gap-1.5 text-xs text-fw-text-muted">
+                    <span className="ml-auto inline-flex min-w-24 items-center justify-end gap-1.5 text-xs text-fw-text-muted">
                       {status.kind === 'checking' && (
                         <>
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -616,23 +618,28 @@ export default function ModelsOverview({
                                     onClick={() => onSelectModel(leaf.key)}
                                     className="cursor-pointer transition hover:bg-fw-hover/70"
                                   >
-                                    <td className="px-3 py-2.5">
+                                    <td className="min-w-[13rem] py-2.5 pl-9 pr-3">
                                       <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="font-medium text-fw-text-strong">
+                                        <span className="relative font-medium text-fw-text-strong">
+                                          {/* Beside the first line of the name, however the name and badges wrap. */}
+                                          <ModelFamilyMark
+                                            modelId={leaf.upstreamModelId || leaf.modelId}
+                                            className="absolute -left-6 top-0"
+                                          />
                                           {primaryLabel}
                                         </span>
                                         {isDefault && (
-                                          <span className="rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
+                                          <span className="whitespace-nowrap rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
                                             {t('setup.models.badge.default')}
                                           </span>
                                         )}
                                         {leaf.match.step === 'none' && (
-                                          <span className="rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
+                                          <span className="whitespace-nowrap rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
                                             {t('setup.models.badge.noInfo')}
                                           </span>
                                         )}
                                         {leaf.match.step === 'family' && leaf.match.name && (
-                                          <span className="rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
+                                          <span className="whitespace-nowrap rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
                                             {t('setup.models.badge.family', { family: leaf.match.name })}
                                           </span>
                                         )}

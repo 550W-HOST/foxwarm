@@ -41,7 +41,8 @@ import {
   type ListedProviderModel,
   type RawProviderInfo,
 } from '../setupModels'
-import { modelFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import { ServiceMark } from './BrandMarks'
+import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
 type CandidateModel = {
@@ -665,7 +666,7 @@ export default function AddProviderDialog({
         onClick={() => enterService(service)}
         className="flex items-center gap-3 rounded-lg border border-fw-border bg-fw-surface p-3 text-left transition hover:border-fw-accent-border hover:bg-fw-hover"
       >
-        <ServiceAvatar serviceId={service.id} label={service.name} size="md" />
+        <ServiceMark serviceId={service.id} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-medium text-fw-text-strong">{service.name}</span>
@@ -762,11 +763,7 @@ export default function AddProviderDialog({
                         }
                         className="inline-flex items-center gap-2 rounded-lg border border-fw-border bg-fw-surface-sunken px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:border-fw-accent-border hover:bg-fw-hover"
                       >
-                        <ServiceAvatar
-                          serviceId={choice.service?.id}
-                          label={choice.service?.name || (choice.kind === 'url' ? suggestProviderKeyFromUrl(choice.baseUrl) : 'service')}
-                          size="sm"
-                        />
+                        <ServiceMark serviceId={choice.service?.id} size="sm" />
                         <span>
                           {choice.kind === 'service-key'
                             ? `${choice.service.name} (${maskApiKey(choice.apiKey).text})`
@@ -780,7 +777,7 @@ export default function AddProviderDialog({
                 </div>
               ) : detected.kind === 'service-key' ? (
                 <div className="flex flex-wrap items-center gap-3">
-                  <ServiceAvatar serviceId={detected.service.id} label={detected.service.name} size="md" />
+                  <ServiceMark serviceId={detected.service.id} />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-fw-text-strong">
                       {t('setup.models.add.detectedKey', { service: detected.service.name })}
@@ -816,11 +813,7 @@ export default function AddProviderDialog({
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
-                  <ServiceAvatar
-                    serviceId={detected.service?.id}
-                    label={detected.service?.name || suggestProviderKeyFromUrl(detected.baseUrl)}
-                    size="md"
-                  />
+                  <ServiceMark serviceId={detected.service?.id} />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-fw-text-strong">
                       {detected.service
@@ -925,11 +918,7 @@ export default function AddProviderDialog({
                 <ArrowLeft className="h-3.5 w-3.5" />
                 {t('setup.models.add.back')}
               </button>
-              <ServiceAvatar
-                serviceId={selectedService?.id}
-                label={selectedService?.name || providerKey || t('setup.models.otherService')}
-                size="sm"
-              />
+              <ServiceMark serviceId={selectedService?.id} size="sm" />
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold text-fw-text-strong">
                   {selectedService?.name || t('setup.models.otherService')}

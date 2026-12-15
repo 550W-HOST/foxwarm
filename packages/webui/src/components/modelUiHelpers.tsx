@@ -39,63 +39,6 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   )
 }
 
-const SERVICE_COLORS: Record<string, string> = {
-  openai: '#10a37f',
-  anthropic: '#c96442',
-  google: '#4285f4',
-  gemini: '#4285f4',
-  deepseek: '#4d6bfe',
-  openrouter: '#6b7280',
-  xai: '#1f2937',
-  moonshot: '#0f172a',
-  kimi: '#0f172a',
-  zhipu: '#3859ff',
-  glm: '#3859ff',
-  qwen: '#615ced',
-  dashscope: '#615ced',
-  minimax: '#e2364f',
-  mistral: '#f97316',
-  groq: '#f55036',
-  ollama: '#475569',
-  lmstudio: '#334155',
-}
-
-export function serviceColor(serviceId: string | null | undefined, fallbackKey?: string): string {
-  const key = (serviceId || fallbackKey || '').toLowerCase()
-  if (SERVICE_COLORS[key]) return SERVICE_COLORS[key]
-  for (const [k, color] of Object.entries(SERVICE_COLORS)) {
-    if (key.includes(k)) return color
-  }
-  return '#6366f1'
-}
-
-export function serviceLetter(label: string): string {
-  const clean = label.trim()
-  if (!clean) return '?'
-  return clean[0].toUpperCase()
-}
-
-export function ServiceAvatar({
-  serviceId,
-  label,
-  size = 'md',
-}: {
-  serviceId?: string | null
-  label: string
-  size?: 'sm' | 'md' | 'lg'
-}) {
-  const dim = size === 'sm' ? 'h-6 w-6 text-xs rounded-md' : size === 'lg' ? 'h-9 w-9 text-sm rounded-lg' : 'h-8 w-8 text-xs rounded-lg'
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center font-semibold text-white shadow-sm ${dim}`}
-      style={{ backgroundColor: serviceColor(serviceId, label) }}
-    >
-      {serviceLetter(label)}
-    </span>
-  )
-}
-
 export function useModelFormatters() {
   const { t, locale } = useI18n()
 
