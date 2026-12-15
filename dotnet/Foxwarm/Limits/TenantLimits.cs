@@ -37,6 +37,8 @@ internal sealed record TenantLimits
     /// <summary>Stored images and artifacts; a warning at 80%, refused above.</summary>
     internal long BlobBytes { get; init; } = 10 * GiB;
 
+    internal long AgentImportBytes { get; init; } = 512 * MiB;
+
     /// <summary>Resident (paired) Nodes.</summary>
     internal int ResidentNodes { get; init; } = 10;
 
@@ -108,6 +110,7 @@ internal sealed record TenantLimits
         ["webSockets"] = (int.MaxValue, (l, v) => l with { WebSockets = (int)v }),
         ["uploadBytes"] = (long.MaxValue, (l, v) => l with { UploadBytes = v }),
         ["blobBytes"] = (long.MaxValue, (l, v) => l with { BlobBytes = v }),
+        ["agentImportBytes"] = (long.MaxValue, (l, v) => l with { AgentImportBytes = v }),
         ["residentNodes"] = (int.MaxValue, (l, v) => l with { ResidentNodes = (int)v }),
         ["nodeExecs"] = (int.MaxValue, (l, v) => l with { NodeExecs = (int)v }),
         ["mcpServers"] = (int.MaxValue, (l, v) => l with { McpServers = (int)v }),

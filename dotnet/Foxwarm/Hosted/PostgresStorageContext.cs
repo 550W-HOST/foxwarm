@@ -55,6 +55,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
 
     internal TenantDb Database { get; }
     internal CancellationToken GenerationLost { get; init; }
+    internal Func<Task>? RestartForTransfer { get; init; }
     internal Foxwarm.Models.PlatformBudget? PlatformBudget { get; set; }
 
     /// <summary>

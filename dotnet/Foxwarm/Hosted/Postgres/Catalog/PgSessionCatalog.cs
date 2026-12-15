@@ -66,8 +66,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         "wait_present",
     ];
 
-    private static readonly string UpsertSql =
-        $"INSERT INTO session_catalog({string.Join(',', Fields)}) VALUES({string.Join(',', Fields.Select((_, index) => "$" + (index + 1)))})"
+    private static readonly string InsertSql =
+        $"INSERT INTO session_catalog({string.Join(',', Fields)}) VALUES({string.Join(',', Fields.Select((_, index) => "$" + (index + 1)))})";
+    private static readonly string UpsertSql = InsertSql
         + " ON CONFLICT (tenant_id, session_id) DO UPDATE SET "
         + string.Join(',', Fields.Skip(1).Select(field => field + "=excluded." + field));
 
@@ -461,7 +462,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
 
     private static object? Value(double? value) => value is { } number ? number : null;
 
-    private void Insert(PgTx tx, JsonObject row)
+    internal static void Insert(PgTx tx, JsonObject row, bool createOnly=false)
     {
         var id = Text(row["id"])!;
         var meta = row["meta"] as JsonObject;
@@ -501,8 +502,8 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             Value(SessionCatalog.Number(questions?["approvals"])),
             waitId is JsonValue wait && wait.GetValueKind() == JsonValueKind.String,
         };
-        tx.Execute(UpsertSql, values);
-        tx.Execute("DELETE FROM session_alias WHERE session_id=$1", id);
+        tx.Execute(createOnly ? InsertSql : UpsertSql, values);
+        if (!createOnly) tx.Execute("DELETE FROM session_alias WHERE session_id=$1", id);
         var aliases = row["aliases"]!.AsArray().Select(alias => Text(alias)!).ToArray();
         if (aliases.Length > 0)
             tx.Execute(
@@ -511,6 +512,15 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 TextArray(aliases),
                 id
             );
+        if (createOnly)
+        {
+            // A new Agent's parents have already been resolved to local canonical IDs.
+            using var command = tx.Command($"SELECT {string.Join(',',Fields)},ARRAY(SELECT alias FROM session_alias WHERE session_id=$1 ORDER BY ordinal) FROM session_catalog WHERE session_id=$1",id);
+            using var reader = command.ExecuteReader();
+            if (!reader.Read() || !aliases.SequenceEqual(reader.GetFieldValue<string[]>(Fields.Length))
+                || values.Where((value,i)=>!Equals(value,reader.IsDBNull(i)?null:reader.GetValue(i))).Any())
+                throw new InvalidDataException("The imported Session catalog did not match its projection.");
+        }
     }
 
     private void WriteRows(PgTx tx, JsonObject[] records)

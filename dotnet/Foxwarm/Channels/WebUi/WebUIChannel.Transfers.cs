@@ -95,7 +95,7 @@ internal sealed partial class WebUIChannel
             ["GET"],
             ctx => Json(service.List(Page(ctx, "offset", 0), Page(ctx, "limit", 20)))
         );
-        Route(job, ["GET"], ctx => Json(service.Get(Id(ctx)).Public()));
+        Route(job, ["GET"], ctx => Json(service.Present(service.Get(Id(ctx)))));
         Route(
             job + "/report",
             ["GET"],
@@ -108,6 +108,18 @@ internal sealed partial class WebUIChannel
             async ctx =>
             {
                 var body = await TransferBody(ctx.Request);
+                var login = ctx.Features.Get<BrowserPrincipal>()!;
+                if (body["operation"]?.ToString() == "import")
+                {
+#if FOXWARM_HOSTED
+                    if (store.CanImport)
+                        return Results.Json(
+                            service.Present(service.Receive(body, login.Kind + ":" + login.Id)),
+                            statusCode: 202
+                        );
+#endif
+                    throw TransferError.Missing();
+                }
                 if (
                     body.Count != 4
                     || body["requestId"] is not JsonValue request
@@ -119,7 +131,6 @@ internal sealed partial class WebUIChannel
                     || !value.TryGetValue<string>(out var agent)
                 )
                     throw TransferError.Invalid();
-                var login = ctx.Features.Get<BrowserPrincipal>()!;
                 var job = service.Create(
                     uuid,
                     login.Kind + ":" + login.Id,
@@ -166,6 +177,42 @@ internal sealed partial class WebUIChannel
             ["GET", "HEAD"],
             ctx => DownloadTransfer(ctx, service, service.Get(Id(ctx)))
         );
+#if FOXWARM_HOSTED
+        if (store.CanImport)
+        {
+            Route(
+                job + "/parts/{index:int}",
+                ["PUT"],
+                async ctx =>
+                {
+                    await service.UploadAsync(
+                        Id(ctx),
+                        int.Parse((string)ctx.Request.RouteValues["index"]!),
+                        ctx.Request
+                    );
+                    return Results.NoContent();
+                }
+            );
+            Route(
+                job + "/plan",
+                ["POST"],
+                async ctx =>
+                    Results.Json(
+                        service.Plan(Id(ctx), await TransferBody(ctx.Request)).Public(),
+                        statusCode: 202
+                    )
+            );
+            Route(
+                job + "/commit",
+                ["POST"],
+                async ctx =>
+                    Results.Json(
+                        service.Confirm(Id(ctx), await TransferBody(ctx.Request), ctx).Public(),
+                        statusCode: 202
+                    )
+            );
+        }
+#endif
     }
 
     private static async Task<JsonObject> TransferBody(HttpRequest request)

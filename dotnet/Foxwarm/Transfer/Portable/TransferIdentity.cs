@@ -18,7 +18,8 @@ internal sealed record TransferTarget(
     Func<TransferKey, string, bool> Conflict,
     Func<string, bool> HasModel,
     long FileLimit = PortableBounds.FileBytes,
-    int ReaderFloor = 0
+    int ReaderFloor = 0,
+    Action<string>? BlockedName = null
 );
 
 internal sealed record TransferPlan(
@@ -116,9 +117,14 @@ internal sealed class TransferIdentity
         PortableBounds.Component(Destination);
         if (target is not null)
         {
-            AgentCatalog.ValidateNewName(Destination);
             if (Destination.Equals("main", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Import as a new named Agent.");
+            {
+                if (target.BlockedName is null)
+                    throw new InvalidDataException("Import as a new named Agent.");
+                target.BlockedName("requires_name");
+            }
+            else
+                AgentCatalog.ValidateNewName(Destination);
             RequireFree(TransferKey.Agent, Destination);
         }
     }

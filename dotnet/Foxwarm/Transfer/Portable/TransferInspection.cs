@@ -65,7 +65,13 @@ internal sealed class TransferInspection(
     {
         if (agent.Name != identity.Source)
             throw new InvalidDataException("Agent package header and membership disagree.");
-        metadata = TransferSelection.Metadata(agent, identity.Destination);
+        var name = identity.Destination;
+        if (target?.BlockedName is { } block && identity.Renamed && agent.Rules is { Count: > 0 })
+        {
+            block("policy");
+            name = identity.Source;
+        }
+        metadata = TransferSelection.Metadata(agent, name);
         var level = AgentCatalog.RequiredReaderLevel(
             new() { [identity.Destination] = metadata.DeepClone() }
         );

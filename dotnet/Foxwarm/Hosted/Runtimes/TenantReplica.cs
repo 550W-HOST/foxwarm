@@ -65,7 +65,10 @@ internal sealed record TenantReplicaOptions(
 
 /// <summary>What the replica gives a tenant runtime it builds.</summary>
 /// <param name="Server">The runtime's <c>IServer</c>: the front dispatches the tenant's requests to it.</param>
-internal sealed record TenantRuntimeContext(ActivationContext Activation, TenantDb Database, TenantServer Server);
+internal sealed record TenantRuntimeContext(ActivationContext Activation, TenantDb Database, TenantServer Server)
+{
+    internal Func<Task>? RestartForTransfer { get; init; }
+}
 
 /// <summary>Builds a tenant's runtime over its database; the replica starts it.</summary>
 internal delegate Task<IHostedRuntime> TenantRuntimeFactory(TenantRuntimeContext context, CancellationToken token);
@@ -292,12 +295,32 @@ internal sealed class TenantReplica
         var slug = context.Generation.Tenant;
         var server = new TenantServer(options.PublicUrl(slug), hostnames, context.Grant.TenantId) { Slug = slug, AccountsOrigin = options.AccountsOrigin };
         var built = Interlocked.Read(ref operatorVersion);
-        var runtime = await factory(new(context, database, server), token).ConfigureAwait(false);
+        var runtime = await factory(new(context, database, server)
+        {
+            RestartForTransfer = () => RestartForTransferAsync(context.Generation),
+        }, token).ConfigureAwait(false);
         var wakeups = runtime is MainHostRuntime main ? new Autonomous.RuntimeWakeups(main.Host.Sessions, database) : null;
         var tenant = new TenantRuntime(this, runtime, server, built, wakeups, context.Wakeup is not null, context.Generation);
         lock (gate)
             live.Add(tenant);
         return tenant;
+    }
+
+    // Called after dispatch and response completion. The exact generation owns this
+    // request, while another replica can legitimately win the following activation.
+    private async Task RestartForTransferAsync(GenerationId generation)
+    {
+        if (activations is not { } coordinator) return;
+        try
+        {
+            if (await coordinator.RetireForPlacementAsync(generation,"Confirmed Agent transfer").ConfigureAwait(false))
+                await coordinator.ActivateAsync(generation.Tenant,ActivationCause.Request,CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (TenantHeldElsewhereException) { }
+        catch (Exception error)
+        {
+            log($"[hosted] Tenant {generation.TenantId} transfer handoff deferred: {error.GetType().Name}.");
+        }
     }
 
     private async Task<WebApplication> StartListenerAsync(IPEndPoint endpoint, bool mesh, TenantRouter router)

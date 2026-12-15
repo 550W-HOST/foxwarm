@@ -6,8 +6,10 @@ using Npgsql;
 
 namespace Foxwarm.Hosted.Transfer;
 
-internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferStore
+internal sealed partial class PgTransferStore(PostgresStorageContext tenant) : TransferStore
 {
+    internal override bool CanImport => tenant.RestartForTransfer != null;
+    internal PostgresStorageContext Storage => tenant;
     private readonly TenantDb db = tenant.Database;
     internal override bool Enabled => tenant.TransferObjects?.ConditionalWrites != false;
     internal override CancellationToken Lost => tenant.GenerationLost;
@@ -46,25 +48,7 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
     {
         try
         {
-            var saved = db.Write(tx =>
-                tx.Execute(
-                    """
-                    INSERT INTO agent_transfer_jobs(id,request_id,attempt,created_ms,occupied,destination,receipt)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7)
-                    ON CONFLICT(tenant_id,id) DO UPDATE SET attempt=$3,occupied=$5,
-                        destination=CASE WHEN agent_transfer_jobs.attempt=$3 THEN agent_transfer_jobs.destination ELSE $6 END,receipt=$7
-                    WHERE agent_transfer_jobs.attempt=$3 AND agent_transfer_jobs.occupied
-                        OR agent_transfer_jobs.attempt=$3-1 AND NOT agent_transfer_jobs.occupied
-                    """,
-                    job.Id,
-                    job.RequestId,
-                    job.Attempt,
-                    job.CreatedAt,
-                    job.Occupied,
-                    Destination,
-                    job.Serialize()
-                )
-            );
+            var saved = db.Write(tx => Save(tx, job));
             if (saved != 1)
                 throw TransferError.State();
         }
@@ -77,6 +61,25 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
             throw new TransferError(409, "job_occupied", "Another transfer occupies this tenant.");
         }
     }
+
+    internal int Save(PgTx tx, TransferJob job) =>
+        tx.Execute(
+            """
+            INSERT INTO agent_transfer_jobs(id,request_id,attempt,created_ms,occupied,destination,receipt)
+            VALUES ($1,$2,$3,$4,$5,$6,$7)
+            ON CONFLICT(tenant_id,id) DO UPDATE SET attempt=$3,occupied=$5,
+                destination=CASE WHEN agent_transfer_jobs.attempt=$3 THEN agent_transfer_jobs.destination ELSE $6 END,receipt=$7
+            WHERE agent_transfer_jobs.attempt=$3 AND agent_transfer_jobs.occupied
+                OR agent_transfer_jobs.attempt=$3-1 AND NOT agent_transfer_jobs.occupied
+            """,
+            job.Id,
+            job.RequestId,
+            job.Attempt,
+            job.CreatedAt,
+            job.Occupied,
+            Destination,
+            job.Serialize()
+        );
 
     internal override async Task WritePartAsync(
         TransferJob job,
@@ -93,7 +96,10 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
                     """
                     INSERT INTO agent_transfer_parts(job_id,attempt,part,bytes,digest,data,received)
                     SELECT $1,$2,$3,$4,$5,$6::bytea,$7 FROM agent_transfer_jobs
-                    WHERE id=$1 AND attempt=$2 AND occupied AND receipt::jsonb->>'state'='exporting'
+                    WHERE id=$1 AND attempt=$2 AND occupied AND destination=$8 AND
+                        (receipt::jsonb->>'state'='exporting' OR receipt::jsonb->>'state'='receiving'
+                        AND (receipt::jsonb->>'expiresAt')::bigint>extract(epoch FROM clock_timestamp())*1000)
+                    ON CONFLICT DO NOTHING
                     """,
                     ct,
                     job.Id,
@@ -104,12 +110,38 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
                     objects == null
                         ? new NpgsqlParameter<ReadOnlyMemory<byte>> { TypedValue = bytes }
                         : null,
-                    objects == null
+                    objects == null,
+                    Destination
                 ),
             token: token
         );
         if (written != 1)
-            throw TransferError.State();
+        {
+            var received = await db.ReadAsync(
+                async (tx, ct) =>
+                {
+                    await using var cmd = tx.Command(
+                        """
+                        SELECT p.received FROM agent_transfer_parts p JOIN agent_transfer_jobs j ON p.job_id=j.id AND p.attempt=j.attempt
+                        WHERE p.job_id=$1 AND p.attempt=$2 AND p.part=$3 AND p.bytes=$4 AND p.digest=$5 AND j.destination=$6
+                          AND j.receipt::jsonb->>'state'='receiving' AND (j.receipt::jsonb->>'expiresAt')::bigint>extract(epoch FROM clock_timestamp())*1000
+                        """,
+                        job.Id,
+                        job.Attempt,
+                        index,
+                        bytes.Length,
+                        digest,
+                        Destination
+                    );
+                    return await cmd.ExecuteScalarAsync(ct);
+                },
+                token: token
+            );
+            if (received is true)
+                return;
+            if (received is not false || objects == null)
+                throw TransferError.State();
+        }
         if (objects == null)
             return;
         if (!objects.ConditionalWrites)
@@ -130,7 +162,12 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
             await db.WriteAsync(
                 (tx, ct) =>
                     tx.ExecuteAsync(
-                        "UPDATE agent_transfer_parts SET received=true WHERE job_id=$1 AND attempt=$2 AND part=$3 AND digest=$4",
+                        """
+                        UPDATE agent_transfer_parts SET received=true WHERE job_id=$1 AND attempt=$2 AND part=$3 AND digest=$4
+                        AND EXISTS(SELECT FROM agent_transfer_jobs WHERE id=$1 AND attempt=$2 AND occupied AND
+                            (receipt::jsonb->>'state'='exporting' OR receipt::jsonb->>'state'='receiving'
+                              AND (receipt::jsonb->>'expiresAt')::bigint>extract(epoch FROM clock_timestamp())*1000))
+                        """,
                         ct,
                         job.Id,
                         job.Attempt,
@@ -143,45 +180,55 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
             throw TransferError.State();
     }
 
-    internal override async Task<int> ReadPartAsync(
+    internal override Task<int> ReadPartAsync(
+        TransferJob job,
+        int index,
+        Memory<byte> buffer,
+        CancellationToken token
+    ) => ReadPartAsync(null, job, index, buffer, token);
+
+    private async Task<int> ReadPartAsync(
+        PgTx? publication,
         TransferJob job,
         int index,
         Memory<byte> buffer,
         CancellationToken token
     )
     {
-        var row = await db.ReadAsync(
-            async (tx, ct) =>
+        async Task<(int Length, byte[] Digest, bool Inline)> Load(PgTx tx, CancellationToken ct)
+        {
+            using var cmd = tx.Command(
+                """
+                SELECT p.bytes,p.digest,j.destination,p.data FROM agent_transfer_parts p JOIN agent_transfer_jobs j ON j.id=p.job_id AND j.attempt=p.attempt
+                WHERE p.job_id=$1 AND p.attempt=$2 AND p.part=$3 AND p.received AND j.occupied
+                """,
+                job.Id,
+                job.Attempt,
+                index
+            );
+            await using var reader = await cmd.ExecuteReaderAsync(
+                System.Data.CommandBehavior.SequentialAccess,
+                ct
+            );
+            if (!await reader.ReadAsync(ct))
+                throw TransferError.Missing();
+            var length = reader.GetInt32(0);
+            var digest = reader.GetFieldValue<byte[]>(1);
+            if (length > buffer.Length || reader.GetString(2) != Destination)
+                throw TransferError.State();
+            var inline = !await reader.IsDBNullAsync(3, ct);
+            if (inline)
             {
-                using var cmd = tx.Command(
-                    """
-                    SELECT p.bytes,p.digest,j.destination,p.data FROM agent_transfer_parts p JOIN agent_transfer_jobs j ON j.id=p.job_id AND j.attempt=p.attempt
-                    WHERE p.job_id=$1 AND p.attempt=$2 AND p.part=$3 AND p.received AND j.occupied
-                    """,
-                    job.Id,
-                    job.Attempt,
-                    index
-                );
-                await using var reader = await cmd.ExecuteReaderAsync(
-                    System.Data.CommandBehavior.SequentialAccess,
-                    ct
-                );
-                if (!await reader.ReadAsync(ct))
-                    throw TransferError.Missing();
-                var length = reader.GetInt32(0);
-                var digest = reader.GetFieldValue<byte[]>(1);
-                if (length > buffer.Length || reader.GetString(2) != Destination)
-                    throw TransferError.State();
-                var inline = !await reader.IsDBNullAsync(3, ct);
-                if (inline)
-                {
-                    await using var stream = reader.GetStream(3);
-                    await stream.ReadExactlyAsync(buffer[..length], ct);
-                }
-                return (Length: length, Digest: digest, Inline: inline);
-            },
-            token: token
-        );
+                await using var stream = reader.GetStream(3);
+                await stream.ReadExactlyAsync(buffer[..length], ct);
+            }
+            return (Length: length, Digest: digest, Inline: inline);
+        }
+        var row = publication is null
+            ? await db.ReadAsync(Load, token: token)
+            : await Load(publication, token);
+        if (publication != null && !row.Inline)
+            throw TransferError.State();
         var bytes = buffer[..row.Length];
         if (
             !row.Inline

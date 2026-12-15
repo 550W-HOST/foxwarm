@@ -44,6 +44,35 @@ internal sealed record TransferProgress(
     long? TotalBytes = null
 );
 
+// A retry of validation uses the same immutable upload. The attempt visible to the
+// administrator advances, while the storage attempt in the part key stays fixed.
+internal sealed record TransferImport(
+    string[] PartSha256,
+    string Declaration,
+    int Round = 1,
+    string? ImportAs = null,
+    string? Revision = null,
+    string? Scope = null,
+    string? StagedDigest = null,
+    long StagedBytes = 0,
+    int StagedRows = 0,
+    ImportApproval? Approval = null,
+    long? ClaimEpoch = null,
+    string? Destination = null,
+    long? LogicalBytes = null,
+    int? RequiredReader = null
+);
+
+internal sealed record ImportApproval(
+    Guid RequestId,
+    string Revision,
+    long CredentialVersion,
+    Guid? Account,
+    byte[]? Digest,
+    long StartBy,
+    long OriginEpoch
+);
+
 // Durable receipt. Package bytes, detail pages and credentials never enter this object.
 internal sealed record TransferJob(
     Guid Id,
@@ -61,16 +90,26 @@ internal sealed record TransferJob(
     long? Bytes = null,
     string? Sha256 = null,
     JsonObject? Report = null,
-    JsonObject? Error = null
+    JsonObject? Error = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        TransferImport? Import = null
 )
 {
     internal static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     internal static readonly TimeSpan Deadline = TimeSpan.FromMinutes(10);
     internal static readonly TimeSpan Availability = TimeSpan.FromHours(24);
     internal static readonly TimeSpan Retention = TimeSpan.FromDays(7);
-    internal bool Running => State is "queued" or "exporting";
-    internal bool Occupied => Running || State == "ready" || CleanupPending;
-    internal bool Retryable => !CleanupPending && State is "failed" or "expired";
+    internal bool Running => State is "queued" or "exporting" or "validating";
+    internal bool Committing => State is "confirmed" or "applying" or "unknown";
+    internal bool Occupied =>
+        Running
+        || Committing
+        || State is "ready" or "receiving" or "preview"
+        || CleanupPending
+        || Import != null && State == "failed";
+    internal bool Retryable =>
+        !CleanupPending
+        && (Import == null ? State is "failed" or "expired" : State == "failed" && ExpiresAt > Now);
     internal string Prefix => $"{Id:D}/{Attempt}/";
 
     internal string Serialize() =>
@@ -79,14 +118,36 @@ internal sealed record TransferJob(
     internal static TransferJob Parse(string text) =>
         JsonSerializer.Deserialize(text, TransferJobsJson.Default.TransferJob)!;
 
-    internal JsonObject Public(bool list = false)
+    internal JsonObject Public(bool list = false, int[]? missing = null)
     {
         var node = JsonNode.Parse(Serialize())!.AsObject();
         node.Remove("requestId");
         node.Remove("initiator");
-        node["operation"] = "export";
+        node.Remove("import");
+        node["operation"] = Import == null ? "export" : "import";
+        if (Import is { } upload)
+        {
+            node["attempt"] = upload.Round;
+            node.Remove("mode");
+            if (Agent == "")
+                node.Remove("agent");
+            node["importAs"] = upload.ImportAs;
+            node["planRevision"] = upload.Revision;
+            if (!list && State == "receiving")
+            {
+                node["partSha256"] = new JsonArray(
+                    upload.PartSha256.Select(x => (JsonNode?)x).ToArray()
+                );
+                node["missingParts"] = new JsonArray(
+                    (missing ?? Enumerable.Range(0, upload.PartSha256.Length))
+                        .Select(x => (JsonNode?)x)
+                        .ToArray()
+                );
+            }
+        }
         node["retryable"] = Retryable;
-        node["cancellable"] = Running;
+        node["cancellable"] =
+            Running || Import != null && State is ("receiving" or "preview" or "failed");
         if (list)
             node.Remove("report");
         return node;
@@ -100,7 +161,15 @@ internal sealed record TransferJob(
             Error = error?.Body(),
             UpdatedAt = Now,
             Report = null,
-            CleanupPending = Occupied,
+            CleanupPending = Occupied && (Import == null || state != "failed"),
+            Import = Import is null
+                ? null
+                : Import with
+                {
+                    PartSha256 = state == "failed" ? Import.PartSha256 : [],
+                    Revision = null,
+                    Approval = Import.Approval is { } proof ? proof with { Digest = null } : null,
+                },
         };
 
     internal void RequireReady()
@@ -143,5 +212,6 @@ internal abstract class TransferStore
     internal abstract JsonArray DetailPage(TransferJob job, int page);
     internal abstract void Maintain();
     internal virtual bool Enabled => true;
+    internal virtual bool CanImport => false;
     internal virtual CancellationToken Lost => CancellationToken.None;
 }

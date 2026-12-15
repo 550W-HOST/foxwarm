@@ -53,6 +53,8 @@ Placement and the multi-tenant runtimes host are in [hosted runtimes host](./hos
 
 ## Health and public endpoints
 
+A [confirmed Agent import](./agent-transfer-import.md) requests retirement on its exact generation after HTTP completion. The next grant checks the durable receipt in `HostedEntry` before any application owner starts.
+
 The independent health port reports `/livez`, `/readyz` and `/status` (boot ID, role, state and published tenant count). A healthy boot can receive public requests before any tenant is resident. A healthy administratively drained boot remains ready; a stopping one is unready. All public requests use [hostname routing and exact dispatch](./hosted-forwarding.md#d-hosted-request-routing). There is no raw TCP handover between roles.
 
 The same internal listener serves Prometheus text (`GET`/`HEAD /metrics`). Counters are process totals. Replica gauges: `foxwarm_resident_tenants` counts tracked grants, `foxwarm_active_tenants` counts published generations and `foxwarm_runtimes` counts built runtimes through completion of disposal, including a retiring runtime whose callbacks or host are still draining. Scraping requires no database query and never enumerates tenant names in the response.

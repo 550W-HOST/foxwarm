@@ -3,14 +3,15 @@ namespace Foxwarm.Transfer;
 // Only the current part is held, regardless of caller read size or package length.
 internal sealed class TransferReadStream(
     long length,
-    Func<int, Memory<byte>, CancellationToken, Task<int>> load
+    Func<int, Memory<byte>, CancellationToken, Task<int>> load,
+    long start = 0
 ) : Stream
 {
     internal const int PartBytes = 1 << 20;
     private System.Buffers.IMemoryOwner<byte>? storage;
     private Memory<byte> part;
     private int current = -1;
-    private long offset;
+    private long offset = start;
     public override bool CanRead => true;
     public override bool CanWrite => false;
     public override bool CanSeek => false;
@@ -22,6 +23,12 @@ internal sealed class TransferReadStream(
     }
 
     public override void Flush() { }
+
+    internal void MoveTo(long position) =>
+        offset =
+            position >= 0 && position <= length
+                ? position
+                : throw new InvalidDataException("Invalid transfer payload location.");
 
     protected override void Dispose(bool disposing)
     {

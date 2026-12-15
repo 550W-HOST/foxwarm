@@ -3,10 +3,10 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
-internal sealed class TransferService : IAsyncDisposable
+internal sealed partial class TransferService : IAsyncDisposable
 {
     // The process hosts many tenants but only one heavy export or validation at a time.
-    private static readonly SemaphoreSlim Worker = new(1, 1);
+    internal static readonly SemaphoreSlim Worker = new(1, 1);
     private readonly Lock gate = new();
     private readonly TransferStore store;
     private readonly SessionManager manager;
@@ -27,7 +27,7 @@ internal sealed class TransferService : IAsyncDisposable
         new()
         {
             ["export"] = true,
-            ["import"] = false,
+            ["import"] = store.CanImport,
             ["admissions"] = Admissions,
         };
 
@@ -79,7 +79,10 @@ internal sealed class TransferService : IAsyncDisposable
             occupied = store.Occupied();
         }
         recovered = true;
-        if (occupied is { State: "ready" } && occupied.ExpiresAt <= TransferJob.Now)
+        if (
+            occupied is { CleanupPending: false, Committing: false, Running: false }
+            && occupied.ExpiresAt <= TransferJob.Now
+        )
         {
             serving?.Cancel();
             store.Save(occupied.End("expired"));
@@ -95,13 +98,18 @@ internal sealed class TransferService : IAsyncDisposable
     }
 
     private static TransferError Interrupted() =>
-        new(
-            503,
-            "interrupted",
-            "The export was interrupted. Check the Agent's freeze before retrying."
-        );
+        new(503, "interrupted", "The transfer was interrupted. Check the job before retrying.");
 
     private TransferJob Require(Guid id) => store.Get(id) ?? throw TransferError.Missing();
+
+    internal JsonObject Present(TransferJob job)
+    {
+#if FOXWARM_HOSTED
+        if (job.State == "receiving")
+            return job.Public(missing: Uploads.Missing(job));
+#endif
+        return job.Public();
+    }
 
     internal TransferJob Get(Guid id)
     {
@@ -134,7 +142,8 @@ internal sealed class TransferService : IAsyncDisposable
         lock (gate)
         {
             var job = Get(id);
-            job.RequireReady();
+            if (job.State != "preview")
+                job.RequireReady();
             var total = (int)job.Report!["detailCount"]!;
             var items = new JsonArray();
             while (items.Count < limit && offset < total)
@@ -168,7 +177,8 @@ internal sealed class TransferService : IAsyncDisposable
             var occupied = Refresh();
             if (store.Request(request) is { } existing)
                 return
-                    existing.Agent == agent
+                    existing.Import == null
+                    && existing.Agent == agent
                     && existing.Mode == mode
                     && existing.Initiator == initiator
                     ? existing
@@ -200,6 +210,18 @@ internal sealed class TransferService : IAsyncDisposable
         {
             var occupied = Refresh();
             var existing = Require(id);
+#if FOXWARM_HOSTED
+            if (existing.Import is { } upload)
+            {
+                if (attempt == upload.Round - 1 && attempt > 0)
+                    return existing;
+                if (attempt != upload.Round || !existing.Retryable)
+                    throw TransferError.State();
+                if (!Admissions)
+                    throw new TransferError(503, "admissions_closed", "New transfers are paused.");
+                return StartValidation(existing, upload.ImportAs, retry: true);
+            }
+#endif
             if (attempt == existing.Attempt - 1 && attempt > 0)
                 return existing;
             if (attempt != existing.Attempt || !existing.Retryable)
@@ -248,6 +270,11 @@ internal sealed class TransferService : IAsyncDisposable
                 "This Agent cannot be exported with its current policy or identity state."
             );
         }
+        return Queue(job);
+    }
+
+    private TransferJob Queue(TransferJob job)
+    {
         var producers = manager.ScheduledProducers;
         var hold = producers?.TryEnterProducer();
         if (hold == null && producers != null)
@@ -259,6 +286,16 @@ internal sealed class TransferService : IAsyncDisposable
             discarded = false;
             stop = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
             stop.CancelAfter(TransferJob.Deadline);
+            if (job.Import != null)
+                stop.CancelAfter(
+                    TimeSpan.FromMilliseconds(
+                        Math.Clamp(
+                            job.ExpiresAt!.Value - TransferJob.Now,
+                            1,
+                            (long)TransferJob.Deadline.TotalMilliseconds
+                        )
+                    )
+                );
             // Do not retain the caller's HttpContext, credentials or request cancellation.
             using (ExecutionContext.SuppressFlow())
                 worker = Task.Run(() => RunAsync(job, hold, stop.Token));
@@ -291,14 +328,20 @@ internal sealed class TransferService : IAsyncDisposable
                         return;
                     running = running with
                     {
-                        State = "exporting",
+                        State = job.Import == null ? "exporting" : "validating",
                         UpdatedAt = now,
                         Progress = progress,
                     };
                     store.Save(running);
                 }
             }
-            var result = await manager.ExportPortableAsync(job, store, Save, settle, token);
+            var result =
+#if FOXWARM_HOSTED
+            job.Import is not null
+                ? await Uploads.ValidateAsync(job, manager, Save, token)
+                :
+#endif
+                await manager.ExportPortableAsync(job, store, Save, settle, token);
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
@@ -314,16 +357,20 @@ internal sealed class TransferService : IAsyncDisposable
                 OperationCanceledException => new TransferError(
                     503,
                     "timeout",
-                    "The export timed out."
+                    "The transfer timed out."
                 ),
                 InvalidDataException { InnerException: TransferIdentity.NameCollision conflict } =>
                     new TransferError(422, "invalid_package", conflict.Message, conflict.Ids),
                 InvalidDataException => new TransferError(
                     422,
                     "invalid_package",
-                    "The selected Agent exceeds a transfer limit or contains unsupported data."
+                    "The Agent or package exceeds a transfer limit or contains unsupported data."
                 ),
-                _ => new TransferError(503, "internal_error", "The export could not be completed."),
+                _ => new TransferError(
+                    503,
+                    "internal_error",
+                    "The transfer could not be completed."
+                ),
             };
             try
             {
@@ -346,7 +393,7 @@ internal sealed class TransferService : IAsyncDisposable
             }
             if (!discarded)
                 Console.Error.WriteLine(
-                    $"[transfer] Export stopped: {failure.Code} ({error.GetType().Name})."
+                    $"[transfer] Transfer stopped: {failure.Code} ({error.GetType().Name})."
                 );
         }
         finally
@@ -372,6 +419,12 @@ internal sealed class TransferService : IAsyncDisposable
             var job = Get(id);
             if (job.State == "cancelled")
                 return job;
+#if FOXWARM_HOSTED
+            if (job.Import != null)
+                receiving?.Cancel();
+#endif
+            if (job.Committing || job.State == "complete")
+                throw TransferError.State();
             if (job.Running && current == id)
             {
                 discarded = true;

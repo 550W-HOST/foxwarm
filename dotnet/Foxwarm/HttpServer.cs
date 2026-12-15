@@ -369,6 +369,7 @@ internal sealed class HttpServer
                 using var login = !admin && accounts is not null ? await accounts.AuthenticateAsync(context) : null;
                 if (login is not null)
                 {
+                    context.Features.Set(login);
                     principal = BrowserPrincipal.Account(login.Account);
                     adminCookie = login.FromCookie;
                 }

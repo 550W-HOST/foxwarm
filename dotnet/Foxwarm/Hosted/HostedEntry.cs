@@ -118,7 +118,11 @@ internal static class HostedEntry
             ScratchRoot = Path.Combine(bootstrap.RequireScratchRoot(), "t", directory),
         };
         var configuration = deployment.ForTenant(slug);
-        var storage = new PostgresStorageContext(context.Database, tenant.RequireScratchRoot()) { GenerationLost = context.Activation.Fence.Lost };
+        var storage = new PostgresStorageContext(context.Database, tenant.RequireScratchRoot())
+        {
+            GenerationLost = context.Activation.Fence.Lost,
+            RestartForTransfer = context.RestartForTransfer,
+        };
         await OpenTenantStorageAsync(storage, configuration, slug, token).ConfigureAwait(false);
         return await BuildRuntimeAsync(storage, storage, tenant, configuration, token, context.Server, grant.Profile,
             new(Foxwarm.Timers.TimerOccurrence.FromJson(context.Activation.Wakeup?.Occurrence), context.Activation.Gate))
@@ -246,6 +250,8 @@ internal static class HostedEntry
             var keys = new HostedKeyRing(tenant.Database, current, previous);
             keys.OpenOrCreate();
             tenant.KeyRing = keys;
+            if (profile == TenantProfile.Hosted)
+                await new Transfer.PgTransferStore(tenant).ActivateAsync(token).ConfigureAwait(false);
             // A general runtime reads the Agent store. The operator opens its physical Agent
             // directories on the persistent volume, under its immutable database identity.
             var scratch = bootstrap.RequireScratchRoot();

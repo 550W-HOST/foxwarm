@@ -11,6 +11,18 @@ namespace Foxwarm.Sessions;
 
 internal sealed partial class SessionManager
 {
+    internal string[] TransferBusySessions() =>
+        sessions
+            .Values.Where(owner =>
+                owner.Processing
+                || owner.Entry.HasProcessor
+                || owner.Compactor.Active
+                || owner.Entry.WithState(state => state.Busy)
+            )
+            .Select(owner => owner.Id)
+            .Take(100)
+            .ToArray();
+
     internal TransferStore? TransferStorage() =>
         Storage switch
         {

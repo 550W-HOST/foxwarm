@@ -118,6 +118,8 @@ Transfer errors use `{code,error,sessionIds?}` with a stable code, a safe displa
 
 ### Publication boundary
 
+See [Cloud import](./agent-transfer-import.md) for receiving, staging, the generation hand-off, usage accounting and recovery.
+
 Publication must consume only the transformed records from a successful full validation pass over the sealed bytes. That pass includes identity resolution, the entire Archive graph and fork caps, media closure and trailer verification. A preview plan or a separate decode without those checks cannot authorize rows for publication. If publication re-streams the package, it must repeat full validation before making any of those records visible. Bind the revision to bytes, choices, importer and target settings. Recheck under the tenant fence. A confirmed addition drains only that tenant and publishes create-only state in a single pre-start transaction with a durable receipt before normal activation. Cleanup owns job data only.
 
 ## Open Questions

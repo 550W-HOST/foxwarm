@@ -1,0 +1,177 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Foxwarm.Hosted;
+using Foxwarm.Hosted.Lease;
+using Foxwarm.Hosted.Runtimes;
+using Foxwarm.Sessions;
+using Foxwarm.Storage;
+using static Foxwarm.Tests.AgentTransferHttpTests;
+using static Foxwarm.Tests.Hosted.AgentTransferImportTests;
+
+namespace Foxwarm.Tests.Hosted;
+
+public sealed partial class HostedStartupTests
+{
+    private static async Task<Replica> StartTransferReplica(
+        HostedTestDatabase db,
+        HostedFiles files
+    )
+    {
+        const string slug = PostgresServer.Tenant;
+        await db.ExecuteOwnerAsync(
+            $"INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'{slug}.test','primary' FROM tenants WHERE name='{slug}' ON CONFLICT DO NOTHING"
+        );
+        var local = new IPEndPoint(IPAddress.Loopback, 0);
+        var deployment = DeploymentConfiguration.Parse(
+            "url: 'http://{slug}.test'\nblobs: {backend: postgres}\nhealth: {port: 3081}\negress: {allow: {hosted: [127.0.0.1]}}\n"
+        );
+        var runtimes = new List<IHostedRuntime>();
+        var replica = new TenantReplica(
+            new TenantReplicaOptions(
+                "transfer",
+                null,
+                local,
+                local,
+                s => $"http://{s}.test",
+                LeaseTimings.Default,
+                TimeSpan.FromSeconds(8),
+                AgentCatalog.ReaderVersion
+            )
+            {
+                Mesh = new(
+                    local,
+                    "127.0.0.1",
+                    System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)
+                ),
+            },
+            db.OpenApp(),
+            db.AppConnectionString,
+            async (context, ct) =>
+            {
+                var host = await HostedEntry.CreateTenantRuntimeAsync(
+                    context,
+                    files.Bootstrap,
+                    deployment,
+                    ct
+                );
+                runtimes.Add(host);
+                return host;
+            },
+            Console.Error.WriteLine,
+            code => throw new InvalidOperationException("Unexpected shutdown " + code)
+        );
+        var stop = new CancellationTokenSource();
+        var run = replica.RunAsync(stop.Token);
+        await replica.Serving.WaitAsync(TimeSpan.FromSeconds(30));
+        return new(replica, run, stop, replica.Activations!.ActivateAsync(slug), runtimes);
+    }
+
+    private static async Task AwaitPublication(
+        HttpClient client,
+        string path,
+        CancellationToken token
+    )
+    {
+        while (true)
+        {
+            await Task.Delay(50, token);
+            using var response = await client.GetAsync(path, token);
+            if (
+                response.StatusCode
+                is HttpStatusCode.ServiceUnavailable
+                    or HttpStatusCode.BadGateway
+                    or HttpStatusCode.TooManyRequests
+            )
+                continue;
+            var job = await Job(response, HttpStatusCode.OK);
+            if ((string?)job["state"] is "applying" or "confirmed")
+                continue;
+            Assert.True((string?)job["state"] == "complete", job.ToJsonString());
+            return;
+        }
+    }
+
+    [Fact]
+    public async Task Confirmed_import_hands_off_the_generation_then_indexes_and_continues_the_imported_Session()
+    {
+        await using var harness = await HostedRuntimeHarness.CreateAsync();
+        var db = harness.Database;
+        using var temp = new TempDirectory();
+        var files = HostedFiles.Create(temp.Path);
+        await using var peer = await VectorEmbeddingPeer.StartAsync();
+        await SeedSearchArchiveAsync(
+            db,
+            files,
+            $"vector: {{enabled: true, baseUrl: '{peer.BaseUrl}', lexicalIndex: true, hybridSearch: true}}\nvectorMaintenance: false\n",
+            harness.Models
+        );
+        var replica = await StartTransferReplica(db, files);
+        try
+        {
+            var initial = await replica.Activation.WaitAsync(TimeSpan.FromSeconds(30));
+            MainHostRuntime Owner() => (MainHostRuntime)replica.Runtimes.Last();
+            using var client = SearchClient(replica, Owner().Host.Sessions.Storage);
+            await HostedRuntimeHarness.TurnsAsync(client, "retained-chat", 1);
+            var path = await Upload(
+                client,
+                await File.ReadAllBytesAsync(StandaloneTransferTests.Golden)
+            );
+            var preview = await Plan(client, path, "previous");
+            var watch = Stopwatch.StartNew();
+            await Job(await client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
+            using var until = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            await AwaitPublication(client, path, until.Token);
+            Console.Error.WriteLine(
+                $"[transfer] Commit through available: {watch.ElapsedMilliseconds} ms."
+            );
+            Assert.Equal(2, replica.Runtimes.Count);
+            Assert.True(
+                ((PostgresStorageContext)Owner().Host.Sessions.Storage).Database.Epoch
+                    > initial.Id.Epoch
+            );
+            var search = "api/history/search?query=Saved&agentName=previous&limit=1";
+            while (true)
+            {
+                var result = await client.GetFromJsonAsync<JsonObject>(search, until.Token);
+                if (
+                    result!["results"]!
+                        .AsArray()
+                        .Any(hit => (string?)hit!["sessionId"] == "previous/work")
+                )
+                    break;
+                await Task.Delay(75, until.Token);
+            }
+            var prior = harness.ModelRequests;
+            var sent = await client.PostAsJsonAsync(
+                "api/sessions/previous%2Fwork/message",
+                new { text = "Continue with the next turn." }
+            );
+            Assert.True(
+                sent.StatusCode == HttpStatusCode.Accepted,
+                await sent.Content.ReadAsStringAsync()
+            );
+            await WaitUntilAsync(
+                () => harness.ModelRequests > prior,
+                TimeSpan.FromSeconds(20),
+                "a post-import model request"
+            );
+            var owner = await Owner().Host.Sessions.RequiredAsync("previous/work");
+            await WaitUntilAsync(
+                () => !owner.Processing && owner.Entry.Snapshot().History.Count >= 3,
+                TimeSpan.FromSeconds(20),
+                "the post-import reply"
+            );
+            Assert.Contains(
+                "Turn 0",
+                await client.GetStringAsync("api/sessions/retained-chat/history")
+            );
+        }
+        finally
+        {
+            replica.Stop.Cancel();
+            Assert.Equal(HostedExit.Stopped, await replica.Run.WaitAsync(TimeSpan.FromSeconds(30)));
+        }
+    }
+}

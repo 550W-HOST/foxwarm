@@ -56,9 +56,9 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
     }
 
     /// <summary>Creates the tenant when it doesn't exist yet, takes its lease at a new epoch and starts its runtime.</summary>
-    internal async Task<Runtime> StartAsync(string tenant, TenantFront? front = null, int maxInFlight = TenantDb.DefaultMaxInFlight)
+    internal async Task<Runtime> StartAsync(string tenant, TenantFront? front = null, int maxInFlight = TenantDb.DefaultMaxInFlight, Func<Task>? restartForTransfer = null)
     {
-        var (_, build, client, scratch) = await BuildAsync(tenant, withKey: true, front, maxInFlight);
+        var (_, build, client, scratch) = await BuildAsync(tenant, withKey: true, front, maxInFlight, restartForTransfer);
         var runtime = await build;
         await runtime.StartAsync();
         return new Runtime(tenant, runtime, client, scratch);
@@ -76,7 +76,8 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
         string tenant,
         bool withKey,
         TenantFront? front = null,
-        int maxInFlight = TenantDb.DefaultMaxInFlight
+        int maxInFlight = TenantDb.DefaultMaxInFlight,
+        Func<Task>? restartForTransfer = null
     )
     {
         if (await database.ScalarAsync("SELECT count(*) FROM tenants WHERE name = $1", tenant) is 0L)
@@ -101,7 +102,7 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
                 // The scripted model listens on loopback: an egress exception.
                 + "egress: {allow: {hosted: [127.0.0.1]}}\n"
         );
-        var context = new PostgresStorageContext(new TenantDb(app, tenantId, epoch, maxInFlight: maxInFlight), scratch);
+        var context = new PostgresStorageContext(new TenantDb(app, tenantId, epoch, maxInFlight: maxInFlight), scratch) { RestartForTransfer=restartForTransfer };
         var storage = HostedTestBackend.Compose(context, scratch);
         // Behind a front, the runtime has no listener and its requests carry the tenant's host.
         var server = front?.Server(Host(tenant));
