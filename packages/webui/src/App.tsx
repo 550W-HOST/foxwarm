@@ -1149,9 +1149,14 @@ function App() {
   const openChatTab = async (sessionId: string, origin: SessionNavigationOrigin = 'user') => {
     if (pendingChatRef.current?.sessionId === sessionId) return
     cancelPendingChatNavigation()
-    const preferred = findPreferredChatTab(sessionId)
-    const existingPane = preferred ? findPaneContainingTab(useWorkbenchStore.getState().root, preferred.id) : null
-    if (isMobile || preferred && existingPane?.activeTabId === preferred.id && !existingPane.collapsed) { commitChatTab(sessionId, origin); return }
+    // A visible preview can already reveal a search hit, just like a kept Chat.
+    // Preparing it again could finish after the user has navigated elsewhere.
+    const existing = findPreferredChatTab(sessionId) ?? allTabs.find(tab => isPreviewChatTab(tab) && tab.sessionId === sessionId)
+    const existingPane = existing ? findPaneContainingTab(useWorkbenchStore.getState().root, existing.id) : null
+    if (isMobile || existing && existingPane?.activeTabId === existing.id && !existingPane.collapsed) {
+      commitChatTab(sessionId, origin)
+      return
+    }
     const paneId = focusedPaneId || paneIds[0]
     const controller = new AbortController()
     const request = {sessionId,paneId,fromTabId:route.tabId,controller}
