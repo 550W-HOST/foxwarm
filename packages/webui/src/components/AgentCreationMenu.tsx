@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
-import { useUnfreezeAgent } from '../agentTransfers'
+import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
 import { agentDisplayName, agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
@@ -343,7 +343,7 @@ export default function AgentCreationMenu({
                     </button>
                   </div>
                   {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
-                  {selectedAgentFrozen && <FrozenAgentLine agent={sessionAgent} label={agentDisplayName(sessionAgent, agents.find(agent => agent.id === sessionAgent))} />}
+                  {selectedAgentFrozen && <FrozenAgentLine data-creation-agent-frozen-notice className="mt-2" agent={sessionAgent} label={agentDisplayName(sessionAgent, agents.find(agent => agent.id === sessionAgent))} />}
                   {selectedAgentDescription && (
                     <p data-creation-agent-description className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-5 text-fw-text">{selectedAgentDescription}</p>
                   )}
@@ -373,7 +373,8 @@ export default function AgentCreationMenu({
               </div>
             )}
 
-            {error && <div role="alert" className="mt-4 rounded-lg bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger">{error}</div>}
+            {/* A refusal because the Agent is frozen is the line under the Agents, with Unfreeze. */}
+            {error && !selectedAgentFrozen && <div role="alert" className="mt-4 rounded-lg bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger">{error}</div>}
 
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={closeDialog} disabled={loading} className="rounded-lg px-3 py-2 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text dark:hover:bg-fw-hover">{t('common.cancel')}</button>
@@ -388,17 +389,3 @@ export default function AgentCreationMenu({
   )
 }
 
-/** The selected Agent is frozen for a transfer: say so, with Unfreeze. */
-function FrozenAgentLine({ agent, label }: { agent: string; label: string }) {
-  const { t } = useI18n()
-  const unfreeze = useUnfreezeAgent()
-  return (
-    <div data-creation-agent-frozen-notice className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-fw-info">
-      <span className="min-w-0">{t('agentCreation.frozen')}</span>
-      <button type="button" disabled={unfreeze.busy === agent} onClick={() => void unfreeze.unfreeze(agent, label)} className="font-medium text-fw-accent hover:underline disabled:opacity-50">
-        {unfreeze.busy === agent ? t('agentTransfers.unfreezing') : t('agentTransfers.unfreeze')}
-      </button>
-      {unfreeze.error && <span role="alert" className="basis-full text-fw-danger">{unfreeze.error.message}</span>}
-    </div>
-  )
-}

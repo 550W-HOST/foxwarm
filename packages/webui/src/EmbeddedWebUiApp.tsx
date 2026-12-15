@@ -18,6 +18,7 @@ import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { requireNodeTarget, useMasterNodeRoot } from './masterNode'
 import { useDragAccessibility } from './components/dragAccessibility'
+import { publishFrozenAgents } from './agentTransfers'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const SetupView = lazy(() => import('./components/SetupView'))
@@ -52,7 +53,9 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     const response = await fetch(`${API_BASE_PATH}/agents`)
     if (!response.ok) return
     const data = await response.json()
-    setAgents(Array.isArray(data.agents) ? data.agents : [])
+    const agents = Array.isArray(data.agents) ? data.agents : []
+    setAgents(agents)
+    publishFrozenAgents(agents)
   }, [])
 
   const notificationOpenSessionRef = useRef<((sessionId: string) => void) | null>(null)

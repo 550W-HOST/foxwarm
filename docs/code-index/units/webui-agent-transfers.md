@@ -1,6 +1,6 @@
 # Unit: WebUI Agent transfers
 
-Files: packages/webui/src/agentTransfers.ts, packages/webui/src/agentTransferUpload.ts, packages/webui/src/components/AgentTransfersPanel.tsx, packages/webui/src/components/AgentTransferJob.tsx, packages/webui/src/components/AgentTransferPreview.tsx, packages/webui/src/components/AgentTransferReport.tsx, packages/webui/src/i18n/en/agentTransfers.ts, packages/webui/src/i18n/zh-CN/agentTransfers.ts, packages/webui/test/agentTransferFixture.mjs, packages/webui/test/setupAgentTransfers.e2e.mjs, packages/webui/test/mainHostAgentTransfers.e2e.mjs
+Files: packages/webui/src/agentTransfers.ts, packages/webui/src/agentTransferUpload.ts, packages/webui/src/components/AgentTransfersPanel.tsx, packages/webui/src/components/AgentTransferJob.tsx, packages/webui/src/components/AgentTransferPreview.tsx, packages/webui/src/components/AgentTransferReport.tsx, packages/webui/src/i18n/en/agentTransfers.ts, packages/webui/src/i18n/zh-CN/agentTransfers.ts, packages/webui/test/agentTransferFixture.mjs, packages/webui/test/setupAgentTransfers.e2e.mjs, packages/webui/test/mainHostAgentTransfers.e2e.mjs, packages/webui/test/hostedAgentTransfers.e2e.mjs, packages/webui/src/components/FrozenAgentLine.tsx
 
 Secondary files: packages/webui/src/components/SetupView.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemAgentLayers.tsx, packages/webui/src/components/SystemView.tsx, packages/webui/src/components/SessionListCore.tsx, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/SimpleApp.tsx, packages/webui/src/App.tsx, packages/webui/src/agentCreation.ts, packages/webui/src/index.css
 
@@ -27,14 +27,17 @@ The browser side of [self-service Agent transfer](./agent-transfer.md#d-portable
 
 ### Frozen Agents where Agents are listed
 
-`frozenForTransfer` from `GET ./api/agents` is authoritative. Unfreeze (`useUnfreezeAgent`) asks first, posts `./api/agents/{name}/unfreeze` and dispatches the refresh.
+`frozenForTransfer` from `GET ./api/agents` is authoritative. Unfreeze (`useUnfreezeAgent`) asks first, posts `./api/agents/{name}/unfreeze` and dispatches the refresh. The pages that read the Agent list (App, Simple mode, the embedded WebUI) also publish its frozen Agents to a small page-level store (`publishFrozenAgents`, `useAgentFrozen`), for surfaces that only know a Session ID.
 
 The server refuses new Sessions, forks and input in a frozen Agent ([D-agent-export](./agent-transfer.md)), so the WebUI doesn't offer them:
 
 - System › Agents: a Frozen pill in the list row and, in the inspector header, the frozen notice with Unfreeze.
 - Session list grouped by Agent: a snowflake beside the group name; the group's + is disabled with the explanation as its tooltip; its context menu disables New session and adds the explanation and Unfreeze (failures in an alert). Fork is disabled for a frozen Agent's Sessions.
 - New session: a snowflake on the Agent's tag and, when it is selected, the explanation with Unfreeze, and Create disabled.
-- Simple mode: when the topics' Agent (`main`) is frozen, a notice under the header says conversations are paused for a transfer, with Resume (the same route), and New topic is disabled; it rereads every 30 seconds while frozen, since a Backup export unfreezes by itself.
+- Chat composer: in a Session whose Agent (the ID's prefix, else `main`) is frozen, the editor, attachments and Send are disabled, and the explanation with Unfreeze sits above the input (Unfreeze only outside scoped identities). While it shows, Agent lists read again every 30 seconds.
+- Simple mode: when the topics' Agent (`main`) is frozen, a notice under the header says conversations are paused for a transfer, with Resume (the same route); New topic and the composer are disabled, and a failed first topic shows no separate error. It rereads every 30 seconds while frozen, since a Backup export unfreezes by itself.
+
+When an action races a freeze made elsewhere, the server answers `409 {code: "agent_frozen"}`. A message send then leaves a "Message not sent" notice with the explanation and keeps the draft; New session and Fork show the explanation. Each also asks Agent lists to read again, so the surface switches to its frozen state.
 
 ## Copy
 
@@ -44,8 +47,18 @@ All visible text, tooltips and labels are in the `agentTransfers` area (also use
 
 `setupAgentTransfers.e2e.mjs` mounts Setup and System › Agents against `agentTransferFixture.mjs`, which implements the contract in memory and advances a job one step per `GET`: no tab or request without the capability; a 403 principal; Migrate export with the credentials warning, progress, the ready card, the download saved to disk (no `Response.blob()`), the freeze kept and Unfreeze, then Discard; Backup refused for a frozen Agent, an asynchronous busy failure with the Session list, Retry of attempt 1, and the freeze released; a synchronous busy refusal; an expired Migrate export with Retry, Discard and Unfreeze; paused admissions; file mode; an import whose parts get 503 and 429 with `Retry-After`, the blocked `main` preview, a collision, a free name with review and all 130 details, and confirmation through three 503s to `complete`; an upload interrupted by a reload that resumes with only the missing parts after a different file is refused; and the frozen state in System › Agents. The main flows run in English on a desktop and in Chinese on a phone; `AGENT_TRANSFERS_SCREENSHOT_DIR` runs every combination and collects screenshots of every state.
 
-`mainHostAgentTransfers.e2e.mjs` runs the original App on an owned Main with the transfer routes stubbed in the browser: the Setup tab follows the capability, and a frozen Agent shows its state and unfreezes from its session-list group menu, in New session, and as paused conversations with Resume in Simple mode on a desktop and a phone.
+`mainHostAgentTransfers.e2e.mjs` runs the original App on an owned file-mode Main with its real transfer routes and a scripted model:
+
+- the capability offers export only;
+- Migrate: the downloaded file equals the stored package parts byte for byte and the job's SHA-256, a ranged read with `If-Range` resumes it, and a stale validator returns the whole file. The freeze shows in Setup, System › Agents, the session group, New session, the group menu and the composer, Unfreeze from the composer releases it, and Discard frees the slot;
+- Backup releases the freeze by itself, and a message sent from the composer gets its reply;
+- a running Session makes the export fail as busy, naming it, and Retry succeeds once it settles;
+- a job whose expiry was moved into the past no longer downloads, and Retry, Discard and Unfreeze work;
+- a message sent after another administrator froze the Agent is refused, explained and kept as a draft;
+- Simple mode is paused by a real Migrate export of `main` and resumed, on a desktop and a phone.
+
+`hostedAgentTransfers.e2e.mjs` runs the same Migrate path once against a hosted tenant on PostgreSQL and S3. It needs the hosted fixtures.
 
 ## Open Questions
 
-- Run the export flow against the real server once its export lands, and the import flow once Cloud import does.
+- Run the import flow against the real server once Cloud import lands; until then import is covered by the fixture backend only.

@@ -55,7 +55,17 @@ export async function postReferencedMessage(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!response.ok) throw new Error(`Failed to send message (${response.status})`)
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined)
+  }
+}
+
+/** A refused message; `code` is the server's stable error code, when it sends one (for example `agent_frozen`). */
+export class MessageSendError extends Error {
+  constructor(readonly status: number, readonly code?: string) {
+    super(`Failed to send message (${status})`)
+  }
 }
 
 export function toLegacyUploadedFiles(files: readonly UploadedReferencedFile[]): Array<{ path: string; filename: string; mimeType: string }> {

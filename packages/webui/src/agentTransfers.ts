@@ -1,7 +1,7 @@
 // Agent transfers: the client side of the administrator transfer API (`./api/agent-transfers`),
 // its capability, and the Agent registry refresh and Unfreeze shared by the surfaces that list
 // Agents. Contract: docs/code-index/units/agent-transfer.md#administrator-http-contract.
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 import { formatCount } from './i18n/format'
@@ -75,6 +75,39 @@ export function parseTransferCapability(capabilities: unknown): TransferCapabili
 /** Fired after an action or job change that can freeze or unfreeze an Agent or add one. */
 export const AGENTS_CHANGED_EVENT = 'foxwarm:agents-changed'
 export const notifyAgentsChanged = () => window.dispatchEvent(new Event(AGENTS_CHANGED_EVENT))
+
+// The Agents frozen for transfer, as last read by the page's Agent list (App, Simple mode, the
+// embedded WebUI), for surfaces that only know a Session ID, such as the chat composer.
+let frozenAgents: ReadonlySet<string> = new Set()
+const frozenListeners = new Set<() => void>()
+
+/** Records the frozen Agents from a `GET ./api/agents` list. */
+export function publishFrozenAgents(agents: ReadonlyArray<{ id?: unknown; frozenForTransfer?: unknown }>) {
+  const next = new Set(agents.filter(agent => agent.frozenForTransfer === true && typeof agent.id === 'string').map(agent => agent.id as string))
+  if (next.size === frozenAgents.size && [...next].every(agent => frozenAgents.has(agent))) return
+  frozenAgents = next
+  for (const listener of [...frozenListeners]) listener()
+}
+
+/** Whether `agent` is frozen for transfer; false for no Agent. */
+export function useAgentFrozen(agent: string | null | undefined): boolean {
+  return useSyncExternalStore(listener => { frozenListeners.add(listener); return () => { frozenListeners.delete(listener) } }, () => !!agent && frozenAgents.has(agent))
+}
+
+/**
+ * While `active`, asks the page's Agent lists to read again every 30 seconds: a Backup export
+ * unfreezes by itself, and another administrator can unfreeze from elsewhere.
+ */
+export function useFrozenRecheck(active: boolean) {
+  useEffect(() => {
+    if (!active) return
+    const timer = window.setInterval(notifyAgentsChanged, 30_000)
+    return () => window.clearInterval(timer)
+  }, [active])
+}
+
+/** The Agent of a Session ID: its prefix, or `main` for an ID without one. */
+export const sessionAgent = (sessionId: string) => sessionId.includes('/') ? sessionId.slice(0, sessionId.indexOf('/')) : 'main'
 
 export class TransferError extends Error {
   constructor(

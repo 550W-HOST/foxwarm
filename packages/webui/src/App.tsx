@@ -25,7 +25,7 @@ import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
-import { AGENTS_CHANGED_EVENT } from './agentTransfers'
+import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents } from './agentTransfers'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
@@ -780,7 +780,9 @@ function App() {
       const res = await fetch(`${API_BASE_PATH}/agents`)
       if (res.ok) {
         const data = await res.json()
-        setAgents(Array.isArray(data.agents) ? data.agents : [])
+        const agents = Array.isArray(data.agents) ? data.agents : []
+        setAgents(agents)
+        publishFrozenAgents(agents)
       }
     } catch (error) {
       console.error('Failed to fetch agents:', error)
@@ -1808,6 +1810,8 @@ function App() {
       body: JSON.stringify(buildSessionCreationBody(agentId, sessionId || '', runtime, parentSessionId)),
     })
     const data = await res.json().catch(() => ({}))
+    // The Agent was frozen for a transfer after this page read it: New session then shows the freeze.
+    if (res.status === 409 && data.code === 'agent_frozen') { notifyAgentsChanged(); throw new Error(t('agentCreation.frozen')) }
     if (!res.ok) throw new Error(data.error || 'Failed to create session')
     if (!data.sessionId) throw new Error('Missing sessionId in create response')
     await fetchSessions()

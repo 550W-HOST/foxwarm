@@ -70,6 +70,7 @@ export default {
   'composer.dropFiles': 'Drop files here to upload',
   'composer.sessionMissing': 'Session not found. Select an existing session from the list, or create a new session instead of opening a missing hash directly.',
   'composer.placeholder.missing': 'Session not found',
+  'composer.placeholder.frozen': 'Unfreeze this Agent to send messages',
   'composer.placeholder.answer': 'Reply to answer the question',
   'composer.placeholder.identity': 'Send a message · {key} to send',
   'composer.placeholder.sessionMessage': 'Message this session · {key} to send',

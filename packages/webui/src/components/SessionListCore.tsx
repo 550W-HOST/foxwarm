@@ -4,7 +4,7 @@ import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
 import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
-import { useUnfreezeAgent } from '../agentTransfers'
+import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
 import MobilePageHeader from './MobilePageHeader'
@@ -1085,7 +1085,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       if (!response.ok) {
         const error = await response.json()
         console.error('[FORK] Error response:', error)
-        alert(t('sessionList.error.fork', { error: error.error }))
+        // A fork races a freeze for transfer: explain it, and read the Agents again.
+        if (error.code === 'agent_frozen') notifyAgentsChanged()
+        alert(t('sessionList.error.fork', { error: error.code === 'agent_frozen' ? t('agentCreation.frozen') : error.error }))
       } else {
         const result = await response.json()
         console.log('[FORK] Success, new session:', result.newSessionId)

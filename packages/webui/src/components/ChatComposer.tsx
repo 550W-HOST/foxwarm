@@ -30,6 +30,8 @@ import { shouldShowAudioInputHint } from '../audioInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import FrozenAgentLine from './FrozenAgentLine'
+import { sessionAgent, useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
   clearComposerDraft,
   getPlainComposerDraftText,
@@ -802,6 +804,12 @@ const ChatComposer = memo(function ChatComposer({
   onCreateStreamingTranscriber,
 }: ChatComposerProps) {
   const { t } = useI18n()
+  // The server refuses messages to a Session whose Agent is frozen for a transfer.
+  const agent = sessionAgent(sessionId)
+  const agentFrozen = useAgentFrozen(sessionMissing ? null : agent)
+  // Simple mode's paused notice reads again on its own.
+  useFrozenRecheck(agentFrozen && !simple)
+  const unavailable = sessionMissing || agentFrozen
   const loadedDraft = useMemo(() => loadComposerDraft(sessionId), [sessionId])
   const [draftState, setDraftState] = useState<{ sessionId: string; draft: ComposerDraft }>(() => ({ sessionId, draft: loadedDraft }))
   const draft = draftState.sessionId === sessionId ? draftState.draft : loadedDraft
@@ -1108,7 +1116,7 @@ const ChatComposer = memo(function ChatComposer({
 
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
-    if (sessionMissing || loading || recordingLockRef.current || submitInFlightRef.current) return
+    if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
     if (!submittedInput.trim() && attachmentSegments.length === 0) return
@@ -1149,7 +1157,7 @@ const ChatComposer = memo(function ChatComposer({
         setDraftPersistenceError(t('composer.draft.clearFailed'))
       }
     }
-  }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, sessionMissing])
+  }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
@@ -1388,7 +1396,7 @@ const ChatComposer = memo(function ChatComposer({
       return
     }
 
-    if (loading || sessionMissing || !editorRef.current?.beginTranscription()) return
+    if (loading || unavailable || !editorRef.current?.beginTranscription()) return
     const generation = ++recordingGenerationRef.current
     const controller = new AbortController()
     recordingAbortRef.current = controller
@@ -1521,7 +1529,7 @@ const ChatComposer = memo(function ChatComposer({
       setTranscribingAudio(false)
       if (activeSessionIdRef.current === sessionId) unlockRecording()
     }
-  }, [analyzeAudioChunk, cleanupRecording, floatChunkToPcm16Buffer, flushPendingStreamingChunks, isRecordingAudio, loading, onCreateStreamingTranscriber, pushAsrDebug, sessionId, sessionMissing, transcribingAudio, unlockRecording])
+  }, [analyzeAudioChunk, cleanupRecording, floatChunkToPcm16Buffer, flushPendingStreamingChunks, isRecordingAudio, loading, onCreateStreamingTranscriber, pushAsrDebug, sessionId, transcribingAudio, unavailable, unlockRecording])
 
   return (
     <div
@@ -1552,6 +1560,10 @@ const ChatComposer = memo(function ChatComposer({
           <div className="mb-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning dark:border-fw-warning-border/80 dark:bg-fw-warning-surface-strong/20 dark:text-fw-warning">
             {t('composer.sessionMissing')}
           </div>
+        )}
+        {agentFrozen && !simple && (
+          <FrozenAgentLine data-composer-frozen agent={agent} label={agent} canUnfreeze={!webUiIdentityMode}
+            className="mb-3 rounded-lg border border-fw-info-border bg-fw-info-surface px-3 py-2" />
         )}
 
         {aboveInput}
@@ -1638,7 +1650,7 @@ const ChatComposer = memo(function ChatComposer({
         <ComposerAttachmentGrid key={sessionId}
           attachments={attachmentSegments}
           resolveFile={ref => getMessageAttachmentFile(sessionId, ref)}
-          disabled={loading || sessionMissing || recordingLocked}
+          disabled={loading || unavailable || recordingLocked}
           onOpen={ref => editorRef.current?.openAttachment(ref)}
           onRemove={ref => editorRef.current?.removeAttachment(ref)}
         />
@@ -1646,9 +1658,11 @@ const ChatComposer = memo(function ChatComposer({
           ref={editorRef}
           draftId={sessionId}
           value={draft}
-          disabled={loading || sessionMissing || recordingLocked}
+          disabled={loading || unavailable || recordingLocked}
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
+            // Simple mode's paused notice already says why, without naming Agents.
+            : agentFrozen ? simple ? '' : t('composer.placeholder.frozen')
             : answersQuestion ? t('composer.placeholder.answer')
             : mobileUi ? '' : t(webUiIdentityMode || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
@@ -1735,7 +1749,7 @@ const ChatComposer = memo(function ChatComposer({
           </div>
           {sendDeliveryChoices && !showStop && <button
             type="button"
-            disabled={sessionMissing || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            disabled={unavailable || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
             className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
@@ -1760,7 +1774,7 @@ const ChatComposer = memo(function ChatComposer({
               if (serializeComposerDraft(current).trim() || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
-            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
+            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
             className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()

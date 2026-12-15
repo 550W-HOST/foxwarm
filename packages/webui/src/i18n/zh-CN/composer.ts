@@ -72,6 +72,7 @@ const zh: Translation<typeof en> = {
   'composer.dropFiles': '将文件拖放到此处上传',
   'composer.sessionMissing': '找不到会话。请从列表中选择现有会话，或新建会话，不要直接打开不存在的地址。',
   'composer.placeholder.missing': '找不到会话',
+  'composer.placeholder.frozen': '解冻此 Agent 后才能发送消息',
   'composer.placeholder.answer': '回复以回答问题',
   'composer.placeholder.identity': '发送消息 · {key} 发送',
   'composer.placeholder.sessionMessage': '向此会话发送消息 · {key} 发送',

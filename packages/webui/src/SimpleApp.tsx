@@ -19,7 +19,7 @@ import { saveWebUiMode } from './webUiMode'
 import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
-import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, transfersApi } from './agentTransfers'
+import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
 
 const SetupView = lazy(() => import('./components/SetupView'))
 
@@ -38,6 +38,7 @@ function useTopicsPaused() {
       if (!response.ok) return
       const payload = await response.json().catch(() => ({}))
       const agents: Array<{ id?: unknown; frozenForTransfer?: unknown }> = Array.isArray(payload.agents) ? payload.agents : []
+      publishFrozenAgents(agents)
       setPaused(agents.some(agent => agent.id === TOPIC_AGENT && agent.frozenForTransfer === true))
     } catch { /* Keep the last state. */ }
   }, [])
@@ -247,7 +248,8 @@ export default function SimpleApp() {
         <SimpleMenu currentTopicId={topicId} onOpenTopic={sessionId => { openTopic(sessionId); setTopicName(null) }} onOpenModels={() => setSetupNonce(value => value + 1)} onSwitchToFull={switchToFull} />
       </header>
       {paused && <PausedNotice />}
-      {startError && <div role="alert" className="shrink-0 bg-fw-danger-surface px-4 py-2 text-sm text-fw-danger">{startError}</div>}
+      {/* While paused, the notice above explains why no topic could start. */}
+      {startError && !paused && <div role="alert" className="shrink-0 bg-fw-danger-surface px-4 py-2 text-sm text-fw-danger">{startError}</div>}
       <main className="min-h-0 flex-1">
         {topicId ? (
           <WebUiImageSessionContext.Provider value={topicId}>
