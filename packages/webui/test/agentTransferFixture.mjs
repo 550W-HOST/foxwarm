@@ -239,7 +239,13 @@ export function createTransferBackend() {
       touch(job, { state: 'confirmed', cancellable: false, progress: { phase: 'confirmed', bytes: 0, records: 0 } })
       job.steps = [
         () => ({ state: 'applying', progress: { phase: 'publishing', bytes: 0, records: 21_000 } }),
-        () => { state.agents.push(registryAgent(name)); return { state: 'complete', progress: { phase: 'complete', bytes: 0, records: 39_674 } } },
+        () => {
+          state.agents.push(registryAgent(name))
+          // The completed receipt keeps the inventory, totals and the secret names only.
+          const secrets = job.report.details.filter(detail => detail.kind === 'secret')
+          const report = { inventory: job.report.inventory, totals: job.report.totals, details: secrets, detailCount: secrets.length }
+          return { state: 'complete', report, progress: { phase: 'complete', bytes: 0, records: 39_674 } }
+        },
       ]
       return json(response, 202, view(job))
     }

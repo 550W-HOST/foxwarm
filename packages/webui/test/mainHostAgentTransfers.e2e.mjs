@@ -157,10 +157,17 @@ after(async () => {
 })
 
 test('the server offers export only in file mode', async () => {
-  await openTransfers()
-  await page.waitForSelector('[data-transfer-import-unavailable]')
-  assert.equal(await page.$('[data-transfer-import-choose]'), null)
-  assert.ok(await page.$('#agent-transfer-export-agent option[value="evals"]'))
+  for (const locale of screenshots ? ['en', 'zh-CN'] : ['en']) {
+    if (locale !== 'en') await setLocale(locale)
+    await openTransfers()
+    await page.waitForSelector('[data-transfer-import-unavailable]')
+    assert.equal(await text('[data-transfer-import-unavailable]'), (locale === 'en' ? en : zh).text('agentTransfers.import.unavailable'))
+    assert.equal(await page.$('[data-transfer-import-choose]'), null)
+    assert.equal(await page.$('[data-transfer-import-file]'), null)
+    assert.ok(await page.$('#agent-transfer-export-agent option[value="evals"]'))
+    await shoot(`app-real-file-mode-import-unavailable-desktop-${locale}`)
+  }
+  if (screenshots) await setLocale(null)
   assert.deepEqual(errors, [])
 })
 

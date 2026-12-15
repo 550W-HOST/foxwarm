@@ -5,7 +5,7 @@ import { Download } from 'lucide-react'
 import { contentUrl, describeError, describeFailure, formatBytes, isWorking, transfersApi, type TransferCapability, type TransferJob, type TransferState, type useUnfreezeAgent } from '../agentTransfers'
 import { canContinue, continueUpload, resumeUpload, stopUpload, uploadHint, useUploadState } from '../agentTransferUpload'
 import { useI18n } from '../i18n/react'
-import { formatDateTime } from '../i18n/format'
+import { formatCount, formatDateTime } from '../i18n/format'
 import type { PlainMessageKey } from '../i18n/core'
 import AgentTransferReport, { omittedSecrets } from './AgentTransferReport'
 import AgentTransferPreview, { primaryButtonClass, secondaryButtonClass } from './AgentTransferPreview'
@@ -156,7 +156,8 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
   useEffect(() => setError(null), [job.id, job.state, job.attempt])
   const exporting = job.operation === 'export'
   const agent = job.agent || job.report?.sourceAgent || ''
-  const name = agent ? agentLabel(agents, agent) : ''
+  // An import names the package's Agent, which a local Agent of the same ID says nothing about.
+  const name = !agent ? '' : exporting ? agentLabel(agents, agent) : agent
   const frozen = !!agent && exporting && agents.some(entry => entry.id === agent && entry.frozenForTransfer)
   const title = exporting ? t('agentTransfers.job.export', { agent: name }) : name ? t('agentTransfers.job.import', { agent: name }) : t('agentTransfers.job.importUnnamed')
 
@@ -179,7 +180,10 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
   const terminal = job.state === 'failed' || job.state === 'cancelled' || job.state === 'expired'
   const failure = job.state === 'failed' && job.error ? describeFailure({ code: job.error.code, serverText: job.error.error }) : null
   const busySessions = job.error?.sessionIds?.filter(Boolean) ?? []
-  const secrets = omittedSecrets(job)
+  // A completed import keeps up to 100 secret names; `totals.secret` is the full count.
+  const secretNames = omittedSecrets(job)
+  const secretTotal = Math.max(job.report?.totals?.secret ?? 0, secretNames.length)
+  const secrets = secretTotal > secretNames.length ? [...secretNames, t('agentTransfers.report.more', { count: formatCount(secretTotal - secretNames.length) })] : secretNames
 
   const actions: ReactNode[] = []
   if (job.state === 'receiving' && !uploadingHere(upload, job)) {
@@ -249,7 +253,7 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
 
     {/* The preview's decision comes after the report it is about; elsewhere the actions come first. */}
     {!preview && actionRow}
-    {job.report && (job.state === 'ready' || job.state === 'preview' || job.state === 'complete') && <AgentTransferReport job={job} />}
+    {job.report && (job.state === 'ready' || job.state === 'preview') && <AgentTransferReport job={job} />}
     {preview && <AgentTransferPreview job={job} onJob={onJob} actions={actions} />}
     {preview && actionRow}
   </article>

@@ -394,6 +394,9 @@ test('import: parts retried after 503 and 429 with Retry-After, the preview with
         await shot(page, `transfers-import-applying-${suffix}`)
         await waitState(page, 'complete')
         assert.equal(await text(page, '[data-transfer-imported] p'), messages.text('agentTransfers.job.imported', { agent: 'previous' }))
+        // The secrets to add again, from the completed receipt; no report body after the import.
+        assert.match(await text(page, '[data-transfer-imported]'), /OPENAI_API_KEY/)
+        assert.equal(await page.$('[data-transfer-report]'), null)
         assert.ok(backend.state.agents.some(agent => agent.id === 'previous'))
         const commits = backend.state.requests.filter(request => request.path.endsWith('/commit'))
         assert.equal(commits.length, 1)

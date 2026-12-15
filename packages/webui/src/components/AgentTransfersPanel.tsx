@@ -312,7 +312,8 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
       <h2 className={headingClass}>{t('agentTransfers.history.title')}</h2>
       <ul className="mt-3 overflow-hidden rounded-lg border border-fw-border bg-fw-surface" aria-label={t('agentTransfers.history.title')}>
         {history.map(job => {
-          const agent = job.agent ? agentLabel(agents, job.agent) : job.importAs || ''
+          // Exports name the local Agent; imports the name they arrive under, else the package's.
+          const agent = job.operation === 'import' ? job.importAs || job.agent || '' : job.agent ? agentLabel(agents, job.agent) : ''
           return <li key={job.id} className="border-t border-fw-border first:border-t-0">
             <button type="button" data-transfer-history-job={job.id} title={t('agentTransfers.history.show')} onClick={() => void pick(job.id)}
               className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-fw-hover">
