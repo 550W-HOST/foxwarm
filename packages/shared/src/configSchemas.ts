@@ -260,7 +260,7 @@ const pricing = {
   type: 'object',
   required: ['cached', 'input', 'output'],
   additionalProperties: false,
-  description: 'Estimated USD prices per million tokens. Known models default to built-in list prices unless disabled by provider listPrices. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.',
+  description: 'Estimated USD rates. Token rates, including cache writes and image generation, are per million tokens. Web search is per billable call. Set cached, input and output on each model or on a concrete provider with no models. Known models default to built-in list prices unless disabled by provider listPrices. Price changes apply to new requests.',
   properties: {
     ...tokenRates,
     webSearchPerCall: { type: 'number', minimum: 0, description: 'USD per billable web search request.' },
