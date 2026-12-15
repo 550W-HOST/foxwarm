@@ -40,7 +40,7 @@ function operatorFixture() {
     state: 'active',
     recording: false,
     retention: null,
-    limits: '{"agentFileBytes":9223372036854775807}',
+    limits: '{"agentFileBytes":9223372036854775807,"agentImportBytes":536870912}',
     // Platform models, tenant defaults, grants and the tenants this run created.
     platform: { budgetUsd: 20, spentUsd: 3.42, periodStart: '2026-12-07T04:00:00Z', periodEnd: '2026-12-14T04:00:00Z' },
     defaults: {
@@ -271,10 +271,16 @@ test('operator console signs in, edits limits and journal, follows placement and
     ])
     assert.equal(await page.$eval('#retentionMode', (e) => e.value), 'unlimited')
     await page.select('#recording', 'true')
+    // Agent imports is a known limit with its hint, so a stored value doesn't block other edits.
+    const importBytes = '#moreLimits input[data-limit="agentImportBytes"]'
+    assert.equal(await page.$eval(importBytes, (e) => e.value), '536870912')
+    assert.equal(await page.$eval('#limitHint-agentImportBytes', (e) => e.textContent), en.text('operator.limit.agentImportBytesHint'))
+    assert.equal(await page.$eval(importBytes, (e) => e.getAttribute('aria-describedby')), 'limitHint-agentImportBytes')
     await page.type('#limits label:first-child input', '4')
     await page.click('#save')
     await noticeIs(page, en.text('operator.settings.saved'))
     assert.match(requests.find((r) => r.method === 'PATCH').body, /"agentFileBytes":9223372036854775807/)
+    assert.match(requests.find((r) => r.method === 'PATCH').body, /"agentImportBytes":536870912/)
     assert.equal(op.recording, true)
     assert.equal(op.retention, null)
     await page.select('#retentionMode', 'days')
@@ -286,6 +292,28 @@ test('operator console signs in, edits limits and journal, follows placement and
       en.text('operator.settings.saved'),
     )
     assert.equal(op.retention, 14)
+    // The Agent imports allowance is edited like the other limits.
+    await page.$eval('#moreLimitsSummary', (e) => (e.parentElement.open = true))
+    await page.$eval(importBytes, (e) => (e.value = ''))
+    await page.type(importBytes, '1073741824')
+    await page.click('#save')
+    await page.waitForFunction((s) => document.querySelector(s).value === '1073741824' && document.querySelector('#notice').textContent !== '', {}, importBytes)
+    for (let wait = 0; !/"agentImportBytes":1073741824/.test(op.limits) && wait < 50; wait++) await new Promise((r) => setTimeout(r, 100))
+    assert.match(lastRequest(op, 'PATCH', '/tenants/alpha').body, /"agentImportBytes":1073741824/)
+    await screenshot(page, 'operator-more-limits-en')
+    // A stored limit the console doesn't know still sends the operator to the CLI.
+    const before = op.limits
+    op.limits = '{"agentImportBytes":268435456,"futureLimit":3}'
+    await page.click('#refresh')
+    await page.waitForFunction((s) => document.querySelector(s).value === '268435456', {}, importBytes)
+    const patches = requests.filter((r) => r.method === 'PATCH').length
+    await page.type('#limits label:first-child input', '5')
+    await page.click('#save')
+    await noticeIs(page, en.text('operator.error.unknownLimits'))
+    assert.equal(requests.filter((r) => r.method === 'PATCH').length, patches)
+    op.limits = before
+    await page.click('#refresh')
+    await page.waitForFunction((s) => document.querySelector(s).value === '1073741824', {}, importBytes)
     await page.click('#stateAction')
     await textIs(page, '#stateAction', en.text('operator.state.resume'))
     await page.click('#stateAction')

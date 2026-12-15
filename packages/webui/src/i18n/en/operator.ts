@@ -122,6 +122,8 @@ export default {
   'operator.limit.agentStoreBytes': 'Agent storage (bytes)',
   'operator.limit.agentStoreFiles': 'Agent files',
   'operator.limit.agentFileBytes': 'Agent file size (bytes)',
+  'operator.limit.agentImportBytes': 'Agent imports (bytes)',
+  'operator.limit.agentImportBytesHint': 'Total size of Agent packages this tenant may import.',
   'operator.limit.residentNodes': 'Resident Nodes',
   'operator.limit.nodeExecs': 'Concurrent Node executions',
   'operator.limit.mcpServers': 'MCP servers',

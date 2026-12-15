@@ -49,7 +49,8 @@ const DECIMAL = /^(0|[1-9][0-9]*)(\.[0-9]+)?$/
 const COUNT = /^(0|[1-9][0-9]*)$/
 const BUDGET = 'platformWeeklyUsd'
 
-const limits: Array<[string, PlainKey]> = [
+// Each limit's caption, and an optional hint under the field.
+const limits: Array<[string, PlainKey, PlainKey?]> = [
   ['busyTurns', 'operator.limit.busyTurns'],
   ['requestsPerSecond', 'operator.limit.requestsPerSecond'],
   ['uploadBytes', 'operator.limit.uploadBytes'],
@@ -62,6 +63,7 @@ const limits: Array<[string, PlainKey]> = [
   ['agentStoreBytes', 'operator.limit.agentStoreBytes'],
   ['agentStoreFiles', 'operator.limit.agentStoreFiles'],
   ['agentFileBytes', 'operator.limit.agentFileBytes'],
+  ['agentImportBytes', 'operator.limit.agentImportBytes', 'operator.limit.agentImportBytesHint'],
   ['residentNodes', 'operator.limit.residentNodes'],
   ['nodeExecs', 'operator.limit.nodeExecs'],
   ['mcpServers', 'operator.limit.mcpServers'],
@@ -203,13 +205,22 @@ let bearer = '',
 
 const limitInputs = new Map<string, HTMLInputElement>()
 const limitLabels: Array<[HTMLElement, PlainKey]> = []
-for (const [index, [key, name]] of limits.entries()) {
+for (const [index, [key, name, hint]] of limits.entries()) {
   const label = document.createElement('label'),
     caption = document.createElement('span'),
     field = document.createElement('input')
   label.append(caption, field)
   field.inputMode = 'numeric'
   field.pattern = '[0-9]+'
+  field.dataset.limit = key
+  if (hint) {
+    const note = document.createElement('span')
+    note.className = 'muted'
+    note.id = `limitHint-${key}`
+    field.setAttribute('aria-describedby', note.id)
+    label.append(note)
+    limitLabels.push([note, hint])
+  }
   limitInputs.set(key, field)
   limitLabels.push([caption, name])
   $(index < 3 ? 'limits' : 'moreLimits').append(label)

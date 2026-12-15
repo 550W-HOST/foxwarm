@@ -123,6 +123,8 @@ const zh: Translation<typeof en> = {
   'operator.limit.agentStoreBytes': 'Agent 存储（字节）',
   'operator.limit.agentStoreFiles': 'Agent 文件数',
   'operator.limit.agentFileBytes': 'Agent 单个文件大小（字节）',
+  'operator.limit.agentImportBytes': 'Agent 导入（字节）',
+  'operator.limit.agentImportBytesHint': '此租户可导入的 Agent 包总大小。',
   'operator.limit.residentNodes': '常驻节点数',
   'operator.limit.nodeExecs': '节点并发执行数',
   'operator.limit.mcpServers': 'MCP 服务器数',
