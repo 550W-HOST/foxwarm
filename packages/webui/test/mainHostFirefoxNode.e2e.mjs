@@ -134,6 +134,7 @@ try {
   assert((await tab(blue.id)).active, 'DOM operations must not activate red');
   stage = 'optional JS denied, granted, CSP and revoked';
   assert((await invoke('browser_evaluate', { tabId: red.id, code: 'window.pageOwned=0' })).error);
+  await browser.evaluate(() => { document.querySelector('#page-javascript').open = true; });
   await browser.click('#allow-javascript'); await browser.grantUserScripts(false);
   assert.equal(await browser.evaluate(() => chrome.permissions.contains({ permissions: ['userScripts'] })), false);
   assert((await invoke('browser_evaluate', { tabId: red.id, code: 'window.pageOwned=0' })).error);

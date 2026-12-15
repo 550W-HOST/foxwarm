@@ -1,5 +1,6 @@
-// The actual Chrome/Chromium toolbar popup of the served package: unsubmitted connection
-// fields across close/reopen, pairing, clearing, Forget, target changes and layout. Ordinary
+// The actual Chrome/Chromium toolbar popup of the served package: pairing drafts across
+// close/reopen, the current tab and window across several windows, Ask, secondary sections,
+// Forget, target changes and layout. Ordinary
 // entry is headless; --owned-xvfb runs headed (classic scrollbars) on an owned Xvfb display.
 // FOXWARM_POPUP_EVIDENCE_DIR optionally receives screenshots and metrics.
 import assert from 'node:assert/strict';
@@ -28,7 +29,14 @@ try {
     pipe: true,
     enableExtensions: true,
     userDataDir: join(harness.fixture.root, 'profile'),
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,900'],
+    args: [
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--window-size=1280,900',
+      // Sample sites come from the owned peer; loopback (Main) bypasses the proxy.
+      `--proxy-server=http://127.0.0.1:${harness.proxyPort}`,
+      '--disable-features=HttpsUpgrades',
+    ],
   });
   await browser.installExtension(pkg.dir);
   const workerTarget = await browser.waitForTarget(
@@ -42,17 +50,17 @@ try {
   let popup;
   const view = (fn, ...args) => popup.evaluate(`(${fn})(document, window, ...${JSON.stringify(args)})`);
   const ui = {
-    async open() {
+    async open(windowId) {
       assert(!popup, 'popup already open');
+      windowId ??= await extensionPage.evaluate(async () => (await chrome.windows.getCurrent()).id);
+      await extensionPage.evaluate((id) => chrome.windows.update(id, { focused: true }), windowId);
       const opened = browser.waitForTarget(
         (target) => target.type() === 'page' && target.url() === popupUrl && target !== extensionPage.target(),
         { timeout: 10000 },
       );
-      await worker.evaluate('chrome.action.openPopup()');
+      await worker.evaluate(`chrome.action.openPopup({ windowId: ${Number(windowId)} })`);
       popup = await (await opened).asPage();
-      await until(async () => view((document) =>
-        document.readyState === 'complete' && document.querySelector('#status-badge').textContent !== 'Disconnected' && !!document.querySelector('.window-group'),
-      ).catch(() => false), 'popup loaded');
+      await until(async () => view((document) => document.body.dataset.ready === 'true').catch(() => false), 'popup loaded');
     },
     async close() {
       await popup.close();
@@ -78,7 +86,7 @@ try {
     },
   };
   stage = 'popup scenario';
-  const evidence = await runPopupScenario(harness, ui, { engine: 'chrome', setup, nodeName: 'popup-chrome', evidenceDir });
+  const evidence = await runPopupScenario(harness, ui, { engine: 'chrome', setup, nodeName: 'laptop-chrome', evidenceDir });
   evidence.browser = await browser.version();
   evidence.mode = ownedXvfb ? 'owned-xvfb' : 'headless';
   console.log(JSON.stringify({ browser: evidence.browser, mode: evidence.mode, steps: evidence.steps, layout: evidence.layout }, null, 2));

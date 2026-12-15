@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=400">
@@ -7,89 +7,121 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="container">
-    <!-- Header -->
-    <div class="header">
-      <div class="header-title">
-        <img src="../icons/foxwarm.svg" alt="" class="logo" width="24" height="24">
-        <h1>Foxwarm Browser Node</h1>
-      </div>
-      <div id="status-badge" class="badge badge-disconnected">Disconnected</div>
+  <header class="top">
+    <img src="../icons/foxwarm.svg" alt="" class="logo" width="26" height="26">
+    <div class="brand">
+      <h1>Browser Node</h1>
+      <span class="brand-sub">Foxwarm</span>
     </div>
-    <div id="action-error" class="action-error" role="alert" hidden></div>
+    <div id="status-badge" class="status status-off" role="status"><span class="dot"></span><span id="status-text">Stopped</span></div>
+  </header>
 
-    <!-- Connection Panel -->
-    <section id="connection-panel" class="panel">
-      <h2>Connection</h2>
-      <div id="connection-form">
-        <div class="form-group">
-          <label for="host-input">Main server address</label>
-          <input type="text" id="host-input" placeholder="http://localhost:3001" spellcheck="false" autocomplete="off" disabled>
-        </div>
-        <div class="form-group">
-          <label for="token-input">Pairing Token</label>
-          <input type="password" id="token-input" placeholder="Enter pairing token" spellcheck="false" autocomplete="off" disabled>
-        </div>
-        <div class="form-group">
-          <label for="name-input">Node Name</label>
-          <input type="text" id="name-input" placeholder="browser-ext" spellcheck="false" autocomplete="off" disabled>
-        </div>
-        <div class="button-row">
-          <button id="connect-btn" class="btn btn-primary">Connect</button>
-          <button id="disconnect-btn" class="btn btn-secondary" style="display:none">Stop</button>
-          <button id="reset-btn" class="btn btn-danger" style="display:none" title="Clear stored credentials and disconnect">Forget pairing</button>
-        </div>
-      </div>
-      <div id="pairing-info" class="info-box" style="display:none">
-        <div class="info-label">Pending approval</div>
-        <div id="approval-command" class="approval-command"></div>
-        <div class="info-hint">Approve this request in Foxwarm Nodes</div>
-      </div>
-      <div id="registered-info" class="info-box info-success" style="display:none">
-        <div class="info-label">Connected as</div>
-        <div id="node-id-display" class="node-id"></div>
-      </div>
+  <main class="content">
+    <div id="action-error" class="notice notice-error" role="alert" hidden></div>
+
+    <!-- Ask requests come first so they can be answered without scrolling. -->
+    <section id="confirmations-panel" class="approvals" aria-labelledby="approvals-title" hidden>
+      <h2 id="approvals-title" class="section-title">Waiting for you</h2>
+      <div id="confirmations-list"></div>
     </section>
 
-    <!-- Permissions Panel -->
-    <section id="permissions-panel" class="panel">
-      <h2>Sharing</h2>
-
-      <p>New tabs are Off. Share a tab or a whole window with Ask or Auto. Tab rules override sites, then windows. Clear a tab rule to inherit.</p>
-      <p id="page-operation-notice">Chrome shows a debugging banner during page operations. Cancel stops Browser Node. Human and Agent edits in the same tab may compete.</p>
-      <div id="page-javascript" hidden>
-        <p>Optional page JavaScript follows the tab’s Ask or Auto mode.</p>
-        <button id="allow-javascript" class="btn btn-secondary">Allow page JavaScript</button>
-        <button id="remove-javascript" class="btn btn-secondary" hidden>Remove JavaScript permission</button>
+    <section id="connection-panel" class="card connection" aria-label="Connection">
+      <div id="connection-summary" class="summary" hidden>
+        <div class="summary-text">
+          <div id="node-name-display" class="summary-name"></div>
+          <div id="host-display" class="summary-host"></div>
+        </div>
+        <button id="disconnect-btn" class="btn btn-quiet" type="button">Stop</button>
       </div>
-      <!-- Domain rules -->
-      <div class="subsection">
-        <h3>Domain Rules</h3>
+      <div id="pairing-info" class="pairing-info" hidden>
+        <div class="pairing-title">Approve this browser in Foxwarm</div>
+        <div class="pairing-detail">Nodes → Pending approvals</div>
+        <code id="approval-command" class="pairing-id"></code>
+      </div>
+      <div id="connection-notice" class="notice" hidden></div>
+
+      <form id="connection-form" class="connection-form" novalidate>
+        <div id="form-intro" class="form-intro">
+          <h2>Connect to Foxwarm</h2>
+          <p>Copy the address and pairing token from the Browser extension setup in Foxwarm.</p>
+        </div>
+        <label class="field">
+          <span>Main server address</span>
+          <input type="text" id="host-input" placeholder="https://foxwarm.example.com" spellcheck="false" autocomplete="off" disabled>
+        </label>
+        <label class="field">
+          <span>Pairing token</span>
+          <input type="password" id="token-input" placeholder="Paste pairing token" spellcheck="false" autocomplete="off" disabled>
+        </label>
+        <label class="field">
+          <span>Node name</span>
+          <input type="text" id="name-input" placeholder="browser" spellcheck="false" autocomplete="off" disabled>
+        </label>
+        <div class="button-row">
+          <button id="connect-btn" class="btn btn-primary" type="submit">Connect</button>
+          <button id="reset-btn" class="btn btn-quiet btn-danger-text" type="button" title="Clear stored credentials and disconnect" hidden>Forget pairing</button>
+        </div>
+      </form>
+    </section>
+
+    <details id="sharing-unpaired" class="more" hidden>
+      <summary>Sharing</summary>
+    </details>
+
+    <div id="sharing" class="sharing" hidden>
+      <section id="current-tab" class="card scope" aria-labelledby="current-tab-title">
+        <div class="scope-head">
+          <h2 id="current-tab-title" class="scope-label">This tab</h2>
+          <span id="current-tab-source" class="source"></span>
+        </div>
+        <div id="current-tab-page" class="page"></div>
+        <div id="current-tab-control"></div>
+      </section>
+
+      <section id="current-window" class="card scope" aria-labelledby="current-window-title">
+        <div class="scope-head">
+          <h2 id="current-window-title" class="scope-label">This window</h2>
+          <span id="current-window-summary" class="source"></span>
+        </div>
+        <div id="current-window-control"></div>
+      </section>
+
+      <details id="all-tabs" class="more">
+        <summary>All windows and tabs <span id="all-tabs-count" class="count"></span></summary>
+        <div id="tabs-list" class="tabs-list"></div>
+      </details>
+
+      <details id="site-rules" class="more">
+        <summary>Site rules <span id="site-rules-count" class="count"></span></summary>
         <div id="domain-rules-list" class="rules-list"></div>
         <div class="add-rule-row">
-          <input type="text" id="new-domain-input" placeholder="example.com" spellcheck="false">
-          <select id="new-domain-level">
+          <input type="text" id="new-domain-input" placeholder="example.com" spellcheck="false" aria-label="Site hostname">
+          <select id="new-domain-level" aria-label="Site rule">
             <option value="auto">Auto</option>
             <option value="ask">Ask</option>
             <option value="off">Off</option>
           </select>
-          <button id="add-domain-btn" class="btn btn-small">Add</button>
+          <button id="add-domain-btn" class="btn btn-small" type="button">Add</button>
         </div>
-      </div>
+      </details>
 
-      <!-- Open tabs -->
-      <div class="subsection">
-        <h3>Windows and tabs</h3>
-        <div id="tabs-list" class="tabs-list"></div>
-      </div>
-    </section>
+      <details id="page-javascript" class="more" hidden>
+        <summary>Page JavaScript</summary>
+        <p class="help">Lets the Agent run its own JavaScript in shared pages, following each tab’s Ask or Auto setting.</p>
+        <button id="allow-javascript" class="btn btn-quiet" type="button">Allow page JavaScript</button>
+        <button id="remove-javascript" class="btn btn-quiet" type="button" hidden>Remove JavaScript permission</button>
+      </details>
 
-    <!-- Pending Confirmations -->
-    <section id="confirmations-panel" class="panel" style="display:none">
-      <h2>Pending Confirmations</h2>
-      <div id="confirmations-list"></div>
-    </section>
-  </div>
+      <details id="sharing-help" class="more">
+        <summary>How sharing works</summary>
+        <ul class="help">
+          <li><b>Off</b> hides the tab from the Agent. <b>Ask</b> needs your approval for each action. <b>Auto</b> lets the Agent act without asking.</li>
+          <li>New tabs follow the window unless a site rule applies. A tab setting overrides both.</li>
+          <li id="browser-note"></li>
+        </ul>
+      </details>
+    </div>
+  </main>
 
   <script src="popup.js" type="module"></script>
 </body>

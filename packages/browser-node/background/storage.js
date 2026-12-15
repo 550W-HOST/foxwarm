@@ -96,9 +96,12 @@ export function removeDomainPermission(domain) {
     return sites;
   });
 }
-export async function setTabPermission(tabId, value) {
+// expectedOrigin: the site the popup showed when the user chose; a moved tab is refused.
+export async function setTabPermission(tabId, value, expectedOrigin) {
   const tab = await chrome.tabs.get(tabId);
   const origin = new URL(tab.url).origin;
+  if (expectedOrigin !== undefined && origin !== expectedOrigin)
+    throw new Error('This tab moved to another site. Check it and choose again.');
   return mutate('session', 'sharing', (sharing) => ({
     ...sharing,
     tabs: { ...sharing.tabs, [tabId]: { level: level(value), origin } },
