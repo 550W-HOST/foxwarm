@@ -1,4 +1,5 @@
 import type { Message, ModelStreamPart, ModelStreamToolCall, SessionStreamEvent } from './components/chatShared'
+import { readStreamingArguments } from './partialJson'
 
 export type StreamingAssistantDraft = {
   streamId: string
@@ -21,13 +22,18 @@ export function buildStreamingAssistantMessage(draft: StreamingAssistantDraft | 
   if (draft.incompletePrefix) {
     parts.push({ system: 'Live stream joined after generation began; earlier content is unavailable.' })
   }
-  const toolPart = (toolCall: StreamingAssistantDraft['toolCalls'][number]) => ({
-    functionCall: {
-      id: toolCall.id || `stream-${draft.streamId}-${toolCall.index}`,
-      name: toolCall.name || 'tool call',
-      args: toolCall.displayArgs ?? parseStreamingToolArguments(toolCall.arguments),
-    },
-  })
+  const toolPart = (toolCall: StreamingAssistantDraft['toolCalls'][number]) => {
+    const args = toolCall.displayArgs ?? parseStreamingToolArguments(toolCall.arguments)
+    return {
+      functionCall: {
+        id: toolCall.id || `stream-${draft.streamId}-${toolCall.index}`,
+        name: toolCall.name || 'tool call',
+        args,
+        // The text received so far stays inspectable beside the arguments read from it.
+        ...(typeof args === 'object' && toolCall.arguments ? { rawArgsText: toolCall.arguments } : {}),
+      },
+    }
+  }
   if (draft.parts) {
     const ordered: Array<ModelStreamPart | { kind: 'reasoning-group'; summaries: ModelStreamPart[] }> = []
     const reasoningGroups = new Map<number, { kind: 'reasoning-group'; summaries: ModelStreamPart[] }>()
@@ -261,14 +267,14 @@ export function reconcileCommittedModelDraft(draft: StreamingAssistantDraft | nu
   }
 }
 
+/**
+ * Display arguments of a call still being generated: the object its JSON text reads as so far,
+ * with an unfinished string value as received and unfinished keys, numbers and literals left out.
+ * Text that doesn't read as an object, or that stops reading as JSON before its tail, stays raw.
+ */
 export function parseStreamingToolArguments(raw: string | undefined): unknown {
   if (!raw) return {}
-  try {
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : raw
-  } catch {
-    return raw
-  }
+  return readStreamingArguments(raw) ?? raw
 }
 
 export function shouldClearDraftForCommittedModel(draft: StreamingAssistantDraft | null, messageTimestamp: unknown): boolean {

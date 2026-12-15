@@ -30,7 +30,7 @@ import { ToolCallActivityContext } from './ToolCallActivityContext'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
 import FileViewerDialog from './FileViewerDialog'
 import { toolActivitySummary, toolActivityTarget } from '../../../shared/src/toolActivity'
-import { shouldUseStreamingToolPlaceholder } from '../../../shared/src/webuiToolRendering'
+import { isStreamingAssistantDraftMeta, shouldUseStreamingToolPlaceholder } from '../../../shared/src/webuiToolRendering'
 import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
 import { formatToolArguments, formatToolArgumentValue, formatToolResponsePayload, formatToolScriptExecutionResponse } from '../../../shared/src/toolResponseFormatting'
 import ImageParts from './ImageParts'
@@ -71,11 +71,31 @@ const argumentValue = (value: unknown): string => typeof value !== 'string'
   : value.trim().length > 0 ? value : dumpToolYaml(value, 0)
 
 // The ToolScript input is the one large nested argument, so it is block YAML under its label.
-const toolScriptInputText = (key: string, value: unknown): string => {
+// `yaml` is false for unparsable `argsJson`, which stays its raw text.
+const toolScriptInputText = (key: string, value: unknown): { text: string; yaml: boolean } => {
   if (key === 'argsJson' && typeof value === 'string') {
-    try { return dumpToolYaml({ [key]: JSON.parse(value) }, -1) } catch { return `${key}: ${argumentValue(value)}` }
+    try { return { text: dumpToolYaml({ [key]: JSON.parse(value) }, -1), yaml: true } } catch { return { text: `${key}: ${argumentValue(value)}`, yaml: false } }
   }
-  return dumpToolYaml({ [key]: value === undefined ? null : value }, -1)
+  return { text: dumpToolYaml({ [key]: value === undefined ? null : value }, -1), yaml: true }
+}
+
+/** Whether `formatToolArguments(args)` writes YAML: several arguments, or a sole value that isn't a string. */
+const isYamlArgumentsText = (args: unknown): boolean => {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args !== undefined && typeof args !== 'string'
+  const values = Object.values(args)
+  return values.length > 1 || (values.length === 1 && values[0] !== undefined && typeof values[0] !== 'string')
+}
+
+/** Expanded argument text, highlighted where it is YAML; the text itself is `formatToolArguments`'. */
+const ToolArgumentsText = memo(function ToolArgumentsText({ args }: { args: unknown }) {
+  const text = formatToolArguments(args)
+  return <div className="foxwarm-tool-args-text whitespace-pre-wrap break-all">{isYamlArgumentsText(args) ? <SyntaxHighlightedText text={text} language="yaml" /> : text}</div>
+})
+
+/** One argument value: a string as it is, anything else highlighted as the YAML flow it is written in. */
+const ArgumentValueText = ({ value }: { value: unknown }) => {
+  const text = argumentValue(value)
+  return typeof value === 'string' && value.trim().length > 0 ? <>{text}</> : <SyntaxHighlightedText text={text} language="yaml" />
 }
 
 /** One argument partition shared by expanded rendering and its search projection. */
@@ -87,7 +107,9 @@ const executionArguments = (call: FunctionCall) => {
   const source = typeof args[sourceKey] === 'string' ? { key: sourceKey, text: args[sourceKey] as string } : undefined
   const fields = Object.entries(args)
     .filter(([key]) => !(purpose !== undefined && key === 'summary') && key !== source?.key)
-    .map(([key, value]) => ({ key, text: key === 'args' || key === 'argsJson' ? toolScriptInputText(key, value) : `${key}: ${argumentValue(value)}` }))
+    .map(([key, value]) => key === 'args' || key === 'argsJson'
+      ? { key, value, ...toolScriptInputText(key, value) }
+      : { key, value, text: `${key}: ${argumentValue(value)}`, yaml: false })
   return {
     purpose,
     source,
@@ -124,33 +146,35 @@ const CollapsedExecutionCode = ({ text, script }: { text: string; script: boolea
   </span>
 )
 
-const ExecutionCode = ({ text, script }: { text: string; script: boolean }) => {
+/** The command or script, highlighted; a call still being generated has no copy action yet. */
+const ExecutionCode = ({ text, script, partial = false }: { text: string; script: boolean; partial?: boolean }) => {
   useI18n()
   const [copied, setCopied] = useState(false)
   return <div className="foxwarm-tool-execution-code relative min-w-0">
-    <div data-search-exclude className="absolute right-0 top-0">
+    {!partial && <div data-search-exclude className="absolute right-0 top-0">
       <IconToggleButton active={copied} title={copied ? t('common.copied') : script ? t('tools.copyScript') : t('tools.copyCommand')} onClick={async event => {
         event.stopPropagation()
         try { await copyTextToClipboard(text); setCopied(true) } catch (error) { console.error('Failed to copy tool source', error) }
       }}>{copied ? <Check size={13} /> : <Copy size={13} />}</IconToggleButton>
-    </div>
-    <pre className="m-0 whitespace-pre-wrap break-all pr-8 font-mono text-xs cursor-text">{script
+    </div>}
+    <pre className={`m-0 whitespace-pre-wrap break-all font-mono text-xs cursor-text ${partial ? '' : 'pr-8'}`}>{script
       ? <SyntaxHighlightedText text={text} filePath="script.py" />
       : <ExecCommandText command={text} heredocBodyBlock={false} />}</pre>
   </div>
 }
 
-const ExecutionArguments = ({ call }: { call: FunctionCall }) => {
-  const sections = executionArguments(call)
+const ExecutionArguments = ({ call, partial = false }: { call: FunctionCall; partial?: boolean }) => {
+  // The input's YAML is written again only when the arguments change, not on every card render.
+  const sections = useMemo(() => executionArguments(call), [call])
   if (sections.fallback !== undefined) return <pre className="whitespace-pre-wrap break-all cursor-text">{sections.fallback}</pre>
   const { inputs = [], options = [] } = sections
   return <div className="foxwarm-tool-execution-args space-y-2 min-w-0">
     {sections.purpose !== undefined && <div className="whitespace-pre-wrap break-all">{sections.purpose}</div>}
     {sections.source && (sections.source.key === 'filePath'
       ? <div className="whitespace-pre-wrap break-all">filePath: {argumentValue(sections.source.text)}</div>
-      : <ExecutionCode text={sections.source.text} script={call.name === 'run_script'} />)}
-    {inputs.map(field => <pre key={field.key} className="foxwarm-tool-execution-input m-0 whitespace-pre-wrap break-all cursor-text">{field.text}</pre>)}
-    {options.length > 0 && <div className="foxwarm-tool-execution-options flex flex-wrap gap-x-4 gap-y-1 text-fw-text-muted">{options.map(field => <div key={field.key} className="whitespace-pre-wrap break-all">{field.text}</div>)}</div>}
+      : <ExecutionCode text={sections.source.text} script={call.name === 'run_script'} partial={partial} />)}
+    {inputs.map(field => <pre key={field.key} className="foxwarm-tool-execution-input m-0 whitespace-pre-wrap break-all cursor-text">{field.yaml ? <SyntaxHighlightedText text={field.text} language="yaml" /> : field.text}</pre>)}
+    {options.length > 0 && <div className="foxwarm-tool-execution-options flex flex-wrap gap-x-4 gap-y-1 text-fw-text-muted">{options.map(field => <div key={field.key} className="whitespace-pre-wrap break-all"><span className="text-fw-syntax-property">{field.key}</span>: <ArgumentValueText value={field.value} /></div>)}</div>}
   </div>
 }
 
@@ -423,7 +447,13 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
     const preview = call.rawArgsText.length > 200 ? `${call.rawArgsText.slice(0, 200)}...` : call.rawArgsText
     return <span className="truncate break-all whitespace-pre-wrap font-mono text-fw-text-muted">{preview}</span>
   }
-  if (options.partial) {
+  // A call still being generated: its raw text until it reads as arguments, then exec and run_script
+  // show their purpose or source as they will, and other tools their one-line arguments.
+  if (options.partial && (typeof call.args === 'string' || (call.name !== 'exec' && call.name !== 'run_script'))) {
+    // A file tool shows its path as text; it becomes a link once the call is final.
+    if ((call.name === 'read' || call.name === 'write' || call.name === 'edit') && typeof call.args?.filePath === 'string') {
+      return <span className="truncate" title={call.args.filePath}>{call.args.filePath}</span>
+    }
     const argsFormatted = typeof call.args === 'string' ? call.args : formatToolArguments(mcpToolArgs(call) ?? call.args, { singleLine: true })
     const preview = argsFormatted.length > 200 ? `${argsFormatted.slice(0, 200)}...` : argsFormatted
     return <span className="truncate break-all text-fw-text-muted">{preview || t('tools.streaming')}</span>
@@ -556,7 +586,23 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     return <pre className="whitespace-pre-wrap break-all text-xs font-mono text-fw-text-muted">{call.rawArgsText}</pre>
   }
   if (options.partial) {
-    return <pre className="whitespace-pre-wrap break-all text-xs text-fw-text-muted">{typeof call.args === 'string' ? call.args : formatToolArguments(mcpToolArgs(call) ?? call.args)}</pre>
+    // Text that doesn't read as arguments yet stays raw. Recovered arguments render without
+    // links, copy actions, diffs or patch parsing until the call is final.
+    if (!call.args || typeof call.args !== 'object') return <pre className="whitespace-pre-wrap break-all text-xs text-fw-text-muted">{typeof call.args === 'string' ? call.args : ''}</pre>
+    if (call.name === 'exec' || call.name === 'run_script') return <ExecutionArguments call={call} partial />
+    if (call.name === 'write' && typeof call.args.content === 'string') {
+      const filePath = typeof call.args.filePath === 'string' ? call.args.filePath : undefined
+      const keys = Object.keys(call.args)
+      // Only the last argument received can still be growing; its extension can't pick a language yet.
+      const language = filePath !== undefined && keys[keys.length - 1] !== 'filePath' ? filePath : undefined
+      return (
+        <div className="space-y-2">
+          {filePath !== undefined && <div className="whitespace-pre-wrap break-all">{filePath}</div>}
+          <pre className="whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text"><SyntaxHighlightedText text={call.args.content} filePath={language} /></pre>
+        </div>
+      )
+    }
+    return <ToolArgumentsText args={mcpToolArgs(call) ?? call.args} />
   }
 
   if (call.name === 'read') {
@@ -662,7 +708,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
   }
 
   if (call.name === 'session') {
-    return <div className="whitespace-pre-wrap break-all">{formatToolArguments(call.args || { action: 'status' })}</div>
+    return <ToolArgumentsText args={call.args || { action: 'status' }} />
   }
 
   if (call.name === 'create_child_session') {
@@ -682,13 +728,13 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     return (
       <div className="space-y-1">
         <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.child.suffix')}</span><span className="font-mono">{suffix}</span><span className="ml-1 text-fw-text-muted">{t('tools.child.modes', { modes: mode })}</span></div>
-        {optionalFields.map(([label, value]) => <div key={label} className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.fieldLabel', { label })}</span>{formatToolArgumentValue(value)}</div>)}
+        {optionalFields.map(([label, value]) => <div key={label} className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.fieldLabel', { label })}</span>{typeof value === 'string' ? value : <SyntaxHighlightedText text={formatToolArgumentValue(value)} language="yaml" />}</div>)}
         {initialMessage && <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.child.initialMessage')}</span>{initialMessage}</div>}
       </div>
     )
   }
 
-  return <div className="whitespace-pre-wrap break-all">{formatToolArguments(mcpToolArgs(call) ?? call.args)}</div>
+  return <ToolArgumentsText args={mcpToolArgs(call) ?? call.args} />
 }
 
 const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, call?: FunctionCall): ReactNode | null => {
@@ -948,7 +994,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // A purpose in place of the command: Conversation shows a ctl caption (its exec and script purposes
   // come from renderToolCallPreview), Detailed and Grouped any stated summary, the command as tooltip.
   const purposeTitle = hideCollapsedContent ? ctlPurpose
-    : toolCardTitles === 'summary' && !partialToolCall
+    : toolCardTitles === 'summary' && !(partialToolCall && typeof storedCall?.args !== 'object')
       && !(typeof storedCall?.argsParseError === 'string' && typeof storedCall.rawArgsText === 'string') ? statedSummary : undefined
   const invocationDurationMs = getToolInvocationDuration(primaryResponse?.executionTiming)
   const primaryName = call?.name || primaryResponse?.name || (imageParts.length > 0 ? 'image' : 'tool')
@@ -1206,8 +1252,8 @@ export const getGroupedToolEntries = (msg: Message, nextMsg: Message, messageKey
 }
 
 interface ToolDisclosureProps {
-  /** The request's usage badge: it ends the header line of the last call card, an ask_user card included. */
-  trailingBadge?: ReactNode
+  /** The request's usage badge: it ends the header line of the first call card, an ask_user card included. */
+  usageBadge?: ReactNode
   reasoningBadges?: readonly (readonly ReasoningBadgeInfo[] | undefined)[]
   hideCollapsedContent?: boolean
   neutralSuccess?: boolean
@@ -1219,18 +1265,19 @@ const toolCallDisclosureKey = (call: FunctionCall, index: number): string => (
   call.id ? `call-id-${call.id}` : `call-index-${index}`
 )
 
-export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, nextMsg, messageKeyPrefix, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, trailingBadge }: { msg: Message; runningTool?: boolean; nextMsg: Message; messageKeyPrefix: string; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, nextMsg, messageKeyPrefix, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; nextMsg: Message; messageKeyPrefix: string; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const entries = useMemo(() => getGroupedToolEntries(msg, nextMsg, messageKeyPrefix), [messageKeyPrefix, msg, nextMsg])
+  const badgeIndex = entries.findIndex(entry => entry.call)
 
   return (
     <div>
-      {entries.map((entry, index) => entry.call && isAskUserCall(entry.call) ? (
-        <AskUserToolCard key={entry.key} call={entry.call} response={entry.responses[0]} headerEnd={index === entries.length - 1 ? trailingBadge : undefined} />
+      {entries.map((entry, index) => entry.call && isAskUserCall(entry.call) && !isStreamingAssistantDraftMeta(msg.__meta) ? (
+        <AskUserToolCard key={entry.key} call={entry.call} response={entry.responses[0]} headerEnd={index === badgeIndex ? usageBadge : undefined} />
       ) : (
         <ToolCallResponseItem
           key={entry.key}
-          headerEnd={index === entries.length - 1 ? trailingBadge : undefined}
+          headerEnd={index === badgeIndex ? usageBadge : undefined}
           reasoningBadges={entry.call ? reasoningBadges?.[index] : undefined}
           manualExpanded={expandedToolKeys?.has(entry.call ? toolCallDisclosureKey(entry.call, index) : entry.key)}
           onExpandedChange={onToolToggle ? expanded => onToolToggle(entry.call ? toolCallDisclosureKey(entry.call, index) : entry.key, expanded) : undefined}
@@ -1251,19 +1298,20 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
   )
 })
 
-export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, trailingBadge }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const functionCalls = useMemo(() => msg.parts.filter(p => p.functionCall).map(p => p.functionCall!), [msg.parts])
   if (functionCalls.length === 0) return null
 
   return (
     <div>
-      {functionCalls.map((call, callIdx) => isAskUserCall(call) ? (
-        <AskUserToolCard key={`call-${call.id || callIdx}`} call={call} headerEnd={callIdx === functionCalls.length - 1 ? trailingBadge : undefined} />
+      {/* A question still being generated is an ordinary draft card: no answer, link or closed state yet. */}
+      {functionCalls.map((call, callIdx) => isAskUserCall(call) && !isStreamingAssistantDraftMeta(msg.__meta) ? (
+        <AskUserToolCard key={`call-${call.id || callIdx}`} call={call} headerEnd={callIdx === 0 ? usageBadge : undefined} />
       ) : (
         <ToolCallResponseItem
           key={`call-${call.id || callIdx}`}
-          headerEnd={callIdx === functionCalls.length - 1 ? trailingBadge : undefined}
+          headerEnd={callIdx === 0 ? usageBadge : undefined}
           reasoningBadges={reasoningBadges?.[callIdx]}
           manualExpanded={expandedToolKeys?.has(toolCallDisclosureKey(call, callIdx))}
           onExpandedChange={onToolToggle ? expanded => onToolToggle(toolCallDisclosureKey(call, callIdx), expanded) : undefined}

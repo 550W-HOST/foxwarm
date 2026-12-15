@@ -1,4 +1,5 @@
 import registry from '../../../dotnet/Foxwarm/Tools/Ctl/CtlCommands.json'
+import { readStreamingArguments } from './partialJson'
 
 /**
  * Display-only reading of a `ctl` call: the canonical tool it names, in the shape of the
@@ -70,53 +71,11 @@ const typed = (parameter: Parameter, value: unknown, element = false): unknown =
   return value
 }
 
-/**
- * The value of JSON text that may still be arriving: complete text as it is, otherwise the
- * longest readable prefix with its open strings, arrays and objects closed. A string value
- * keeps the characters received so far; an unfinished key, number or literal is dropped.
- */
-export function partialJson(text: string): unknown {
-  try { return JSON.parse(text) } catch { /* Read the received prefix. */ }
-  const stack: Array<{ close: '}' | ']'; key: boolean }> = []
-  const closers = () => stack.map(frame => frame.close).reverse().join('')
-  let safe = '', inString = false, isKey = false, escaped = false
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]
-    const top = stack[stack.length - 1]
-    if (inString) {
-      if (escaped) escaped = false
-      else if (char === '\\') escaped = true
-      else if (char === '"') {
-        inString = false
-        if (!isKey) safe = text.slice(0, index + 1) + closers()
-      }
-    } else if (char === '"') {
-      inString = true
-      isKey = top?.close === '}' && top.key
-    } else if (char === '{' || char === '[') {
-      stack.push({ close: char === '{' ? '}' : ']', key: char === '{' })
-      safe = text.slice(0, index + 1) + closers()
-    } else if (char === '}' || char === ']') {
-      stack.pop()
-      safe = text.slice(0, index + 1) + closers()
-    } else if (char === ',') {
-      safe = text.slice(0, index) + closers()
-      if (top?.close === '}') top.key = true
-    } else if (char === ':' && top) top.key = false
-  }
-  const candidates = inString && !isKey
-    ? [text.slice(0, escaped ? -1 : undefined).replace(/\\u[0-9a-fA-F]{0,3}$/, '') + '"' + closers()]
-    : [text + closers()]
-  for (const candidate of [...candidates, safe]) {
-    try { return JSON.parse(candidate) } catch { /* Try the last complete prefix. */ }
-  }
-  return undefined
-}
-
 /** The arguments object of a ctl call, also while its JSON text is still streaming. */
 const ctlArguments = (args: unknown): Record<string, unknown> | undefined => {
-  const value = typeof args === 'string' ? partialJson(args) : args
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+  // Streaming text that stays raw on its card stays raw here, so it isn't shown as a concrete call.
+  if (typeof args === 'string') return readStreamingArguments(args)
+  return args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : undefined
 }
 
 /** The unified descriptor (toolId plus args) a ctl call names, or undefined for help and malformed commands. */

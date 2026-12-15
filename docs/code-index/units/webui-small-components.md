@@ -63,7 +63,7 @@ A collection of small, reusable React UI components and utility functions for th
 | `Sidebar({ ... })` | Sidebar.tsx | Brand row with settings and collapse, the navigation row with the Nodes menu, and the session list ([D-sidebar-navigation](./webui-sidebar-navigation.md#d-sidebar-navigation)) |
 | `buildCodeRegex(language)` | ~50–75 | Constructs a tokenizing regex for a given language |
 | `classifyToken(language, value)` | ~77–90 | Determines token kind (keyword, string, comment, etc.) from matched text |
-| `SyntaxHighlightedText({ text, filePath })` | ~92–115 | Tokenizes and wraps code text in colored spans |
+| `SyntaxHighlightedText({ text, filePath, language? })` | memo | Tokenizes and wraps code text in colored spans; YAML goes through `tokenizeYaml` (`yamlTokens.ts`, [tool argument text](./webui-tool-timeline.md#d-webui-tool-call-argument-text)) |
 | `ThreadLineButton({ ... })` | ~10–30 | Accessible full-height thread gutter toggle with a fixed aligned 2px line and responsive 14px/18px hit width |
 | `SpecialBlock({ kind, label, raw, children })` | `SpecialBlock.tsx` | Reusable special-rendering surface with exact raw view/copy feedback |
 | `MermaidDiagram({ source })` | `SpecialBlock.tsx` | Lazy static Mermaid rendering with pre-render network/interaction rejection, dedicated SVG sanitization, theme refresh, and bounded error recovery |
@@ -119,7 +119,7 @@ Sidebar and collapsed-rail settings delegate Setup (gear) and Logs actions to Ap
 - `ReasoningCard` and `ThreadLineButton` are used within chat message rendering to display collapsible AI thinking blocks.
 - `ProcessingStatus` and `ImageParts` plug into the chat view to show session activity and inline images.
 - `ContentHeader` is a generic layout primitive used across detail/settings pages.
-- `SyntaxHighlightedText` uses `inferSimpleLanguage` for file-path language detection.
+- `SyntaxHighlightedText` uses `inferSimpleLanguage` for file-path language detection unless a `language` is given. Python and Ruby comments start with `#` (Python's `//` is floor division); other C-like languages keep `//` and `/* */`.
 
 ## Design Decisions
 
