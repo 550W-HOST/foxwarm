@@ -68,6 +68,8 @@ providers:
           input: 5
           cached: 1
           output: 25
+          cacheWrite: 7
+          webSearchPerCall: 0.01
           longContext:
             above: 200000
             input: 10
@@ -178,6 +180,7 @@ providers:
     assert(savedYaml.includes('xCustomField: keep-unknown-field'), 'unknown model field preserved')
     assert(savedYaml.includes('longContext:'), 'pricing.longContext preserved on disk')
     assert(savedYaml.includes('above: 200000'), 'pricing.longContext.above preserved on disk')
+    assert(savedYaml.includes('cacheWrite: 7') && savedYaml.includes('webSearchPerCall: 0.01'))
     assert(!savedYaml.includes(`contextLimit: ${sampleModel.settings.contextLimit}`), 'redundant contextLimit removed')
     assert(savedYaml.includes('quick:'), 'new alias saved')
     const undeclaredSection = savedYaml.slice(savedYaml.indexOf('undeclared:'), savedYaml.indexOf('advisor:'))

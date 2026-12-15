@@ -29,7 +29,7 @@ function readModel(value: unknown): PlatformModel | null {
   if (typeof model.key !== 'string' || input === null || output === null) return null
   // Other pricing fields (cache writes, further long-context rates) aren't shown.
   const long = (pricing.longContext && typeof pricing.longContext === 'object' ? pricing.longContext : {}) as Record<string, unknown>
-  const above = finite(long.aboveInputTokens), longInput = finite(long.input), longOutput = finite(long.output)
+  const above = finite(long.aboveInputTokens ?? long.above), longInput = finite(long.input), longOutput = finite(long.output)
   return {
     key: model.key,
     label: typeof model.label === 'string' && model.label.trim() ? model.label : model.key,

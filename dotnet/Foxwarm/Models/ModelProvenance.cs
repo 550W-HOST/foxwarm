@@ -668,7 +668,7 @@ internal static class ModelEffectivePreview
     private static Dictionary<string, ConcreteHostModel> ConcreteLeafMap(HostModels catalog) =>
         catalog
             .Entries.Select(pair => pair.Value)
-            .Where(model => !model.IsVirtual)
+            .Where(model => !model.IsVirtual && !model.IsPlatform)
             .DistinctBy(model => model.Key)
             .ToDictionary(model => model.Key, StringComparer.Ordinal);
 

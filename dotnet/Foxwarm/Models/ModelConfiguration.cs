@@ -325,17 +325,18 @@ internal sealed partial class ModelConfiguration
     internal JsonObject PreviewEffective(string raw, bool includeRedundant = true)
     {
         var rawRoot = ConfigurationYaml.Parse(raw, "models config");
+        Platform?.RemoveCollisions(rawRoot, install: true);
         JsonObject resolvedRoot;
         JsonObject resolvedApp;
         HostModels catalog;
-        lock (gate)
+        using (gate.Enter())
         {
             var savedLocked = resolvedWhileLocked;
             try
             {
                 IReadOnlyDictionary<string, IReadOnlyList<string>> missing;
                 (resolvedRoot, resolvedApp, missing) = ResolveModelSecrets(rawRoot);
-                catalog = HostModels.Parse(resolvedRoot, resolvedApp);
+                catalog = HostModels.Parse(resolvedRoot, resolvedApp, platform: Platform?.Catalog);
                 catalog.MissingSecrets = missing;
             }
             finally

@@ -25,6 +25,20 @@ public sealed class PlatformModelTests
         """;
 
     [Fact]
+    public void Known_platform_model_uses_only_the_deployment_tariff()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "fixture");
+        var yaml = Definition(key).Replace("https://upstream.example/v1", "https://api.openai.com/v1")
+            .Replace("chat", "gpt-6.2-sol");
+        var leaf = Assert.Single(DeploymentConfiguration.Parse(yaml).Platform!.Catalog.Options);
+        Assert.Equal(2, (double)leaf.Configuration["pricing"]!["input"]!);
+        var missing = yaml[..yaml.IndexOf(", pricing:", StringComparison.Ordinal)] + " }";
+        Assert.Contains("requires pricing", Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(missing)).Message);
+    }
+
+    [Fact]
     public async Task InstallsUseTheOperatorLeafWithoutInheritingTenantSettingsOrPublishingItsConnection()
     {
         using var temp = new TempDirectory();
@@ -47,6 +61,11 @@ public sealed class PlatformModelTests
               shortcut: shared/chat
               mixed: {providerType: failover, targets: [shortcut,mine]}
             """;
+        var preview = config.PreviewEffective(candidate);
+        Assert.Equal("mixed", (string?)preview["defaultKey"]);
+        Assert.DoesNotContain("upstream.example", preview.ToJsonString());
+        Assert.DoesNotContain("deployment-test-token", preview.ToJsonString());
+        Assert.Equal("mine/own", (string?)Assert.Single(preview["models"]!.AsArray())!["key"]);
         await config.SaveAsync(new() { ["yaml"] = candidate });
         var catalog = config.Capture();
         Assert.Equal("mixed", catalog.DefaultKey);
@@ -139,7 +158,7 @@ public sealed class PlatformModelTests
               personal: {providerType: openai-responses, model: private}
               alias: shared/chat
               pool: {providerType: failover, targets: [alias,shared/other,personal]}
-            """, "models"), new(), platform.Catalog);
+            """, "models"), new(), platform: platform.Catalog);
         var now = DateTimeOffset.UtcNow;
         catalog.PlatformBudget = new(now, .01m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
         var sent = new List<string>();

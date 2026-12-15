@@ -63,11 +63,10 @@ export type KnownServiceRow = {
 }
 
 export type EffectivePricingTier = {
-  above: number
   input: number
   cached: number
   output: number
-}
+} & ({ above: number } | { aboveInputTokens: number })
 
 export type EffectivePricing = {
   input: number

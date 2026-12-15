@@ -230,12 +230,11 @@ export default function ModelSheet({
         return
       }
       const nextPricing: EffectivePricing = {
+        // Editing the three base rates preserves explicit cache-write, tool and long-context tariffs.
+        ...(field('pricing')?.source === 'model' ? existingPrice : {}),
         input: inputNum,
         cached: cachedNum,
         output: outputNum,
-        ...(existingPrice?.longContext && field('pricing')?.source === 'model'
-          ? { longContext: existingPrice.longContext }
-          : {}),
       }
       onSetField('pricing', nextPricing)
       setEditing(null)
@@ -752,7 +751,7 @@ export default function ModelSheet({
                   {priceVal.longContext && (
                     <div className="mt-0.5 text-xs text-fw-text-muted">
                       {t('setup.models.sheet.priceLong', {
-                        above: formatTokenCount(priceVal.longContext.above),
+                        above: formatTokenCount('above' in priceVal.longContext ? priceVal.longContext.above : priceVal.longContext.aboveInputTokens),
                         input: formatMoney(priceVal.longContext.input),
                         cached:
                           typeof priceVal.longContext.cached === 'number'

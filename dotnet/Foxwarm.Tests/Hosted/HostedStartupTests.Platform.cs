@@ -92,6 +92,14 @@ public sealed partial class HostedStartupTests
             Assert.False((bool)setup["oobe"]!);
             Assert.Empty((string)setup["models"]!["rawYaml"]!);
             Assert.Empty(setup["models"]!["providers"]!.AsArray());
+            using var preview = await client.PostAsJsonAsync("api/setup/models/effective", new { yaml = "providers: {}" });
+            preview.EnsureSuccessStatusCode();
+            var effective = (await preview.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("shared/chat", (string?)effective["defaultKey"]);
+            Assert.Empty(effective["providers"]!.AsObject());
+            Assert.Empty(effective["models"]!.AsArray());
+            Assert.DoesNotContain(upstream.BaseUri.ToString(), effective.ToJsonString());
+            Assert.DoesNotContain("platform-fixture-key", effective.ToJsonString());
             Assert.Null(await database.ScalarAsync("SELECT text FROM config_documents WHERE name='models'"));
             Assert.NotNull(await database.ScalarAsync("SELECT text FROM config_documents WHERE name='config'"));
             (await client.PostAsJsonAsync("api/setup/config", new { yaml = "sessionAutoTitle: false" })).EnsureSuccessStatusCode();

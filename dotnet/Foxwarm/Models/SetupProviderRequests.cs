@@ -161,7 +161,7 @@ internal static class SetupProviderRequests
         if (string.IsNullOrWhiteSpace(providerKey) || savedCatalog is null)
             return false;
         var savedLeaf = savedCatalog.All.FirstOrDefault(leaf =>
-            string.Equals(leaf.ProviderKey, providerKey, StringComparison.Ordinal)
+            !leaf.IsPlatform && string.Equals(leaf.ProviderKey, providerKey, StringComparison.Ordinal)
         );
         if (savedLeaf is null)
             return false;

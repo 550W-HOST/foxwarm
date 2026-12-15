@@ -46,7 +46,6 @@ import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings, { type WebUiBrandingSettingsValue } from './WebUiBrandingSettings'
 import PlatformModelsSection from './PlatformModelsSection'
 import { loadPlatformUsage, type PlatformUsage } from '../platformUsage'
-import { useI18n } from '../i18n/react'
 import SetupLoadState from './SetupLoadState'
 import MembersPanel from './MembersPanel'
 import { preloadYamlEditor } from '../codeEditor/loader'
@@ -189,7 +188,6 @@ function normalizeWeixinQrPayload(value: string): { imageSrc: string | null; raw
 export default function SetupView({ mobileHome = false, forced = false, onClose, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, tabRequest, onFocusModelsRequestHandled, webUiSettings, onInstanceNameChange, onTabIconChange }: SetupViewProps) {
   const { t } = useI18n()
   const tabHeader = useWorkbenchTabHeader()
-  const { t } = useI18n()
   // First-run Setup exists to add a model, so it starts on Models; ordinary Setup starts on Appearance.
   const [activeTab, setActiveTab] = useState<SetupTab>(forced ? 'models' : 'appearance')
   // MCP loads on first open and then stays mounted, keeping an open form across tab switches.
@@ -362,6 +360,9 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         setSavedModelsYaml(data.models.rawYaml)
         if (!inspectModelsYaml(data.models.rawYaml).ok) setModelsView('yaml')
       } else if (hydrateModels && modelsRevisionRef.current === expectedModelsRevision && !data?.models?.exists) {
+        // A tenant with platform models has already completed setup. Start its own
+        // catalog empty; the first added provider must not install a sample key.
+        if (!data.oobe && !forced) updateModelsYaml('providers: {}\n')
         setSavedModelsYaml(rawModelsYamlRef.current)
       }
       if (hydrateConfig && configRevisionRef.current === expectedConfigRevision) {
@@ -656,7 +657,9 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
 
   const catalogServices = servicesCatalog?.services ?? []
   const catalogKnownModels = servicesCatalog?.models ?? []
-  const allEntryKeys = modelsOutline.ok ? modelsOutline.allEntryKeys : []
+  const platformKeys = useMemo(() => platform?.models.map(model => model.key) ?? [], [platform])
+  const reservedProviders = platformKeys.map(key => key.split('/')[0])
+  const allEntryKeys = [...(modelsOutline.ok ? modelsOutline.allEntryKeys : []), ...reservedProviders]
   const existingServiceIds = useMemo(() => {
     if (!modelsOutline.ok) return []
     const ids = new Set<string>()
@@ -808,6 +811,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         modelsView === 'overview' && (
           <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
             <ModelsOverview
+              platformKeys={platformKeys}
               outline={modelsOutline}
               effective={effectivePreview}
               effectiveCurrent={isEffectiveCurrent}

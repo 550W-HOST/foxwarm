@@ -137,6 +137,8 @@ test('a tenant with only platform models sees them read-only with this week’s 
   assert.equal(await page.$('[data-setup-first-run]'), null)
   assert.equal(await text(page, '[data-setup-section="models"] h2:not(#setup-platform-models-title)'), en.text('platformModels.ownTitle'))
   assert.equal(await page.$('[data-platform-collisions]'), null)
+  assert.equal(await page.$('[data-provider-row]'), null, 'the starter example is not a tenant provider')
+  assert.ok(await page.$('[data-add-provider-btn]'))
   if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/setup-platform-models-en.png` })
   await page.close()
 })
@@ -163,7 +165,7 @@ test('an exhausted budget, reserved names and the Chinese catalog', async () => 
 
 test('without platform models (404, as in file mode) Setup › Models is unchanged', async () => {
   const page = await open({ platform: null, ownModels: false })
-  await page.waitForSelector('[data-models-view="form"]')
+  await page.waitForSelector('[data-models-view="overview"]')
   assert.equal(await page.$('[data-platform-models]'), null)
   assert.equal(await page.$('[data-setup-section="models"] [role="alert"]'), null)
   assert.notEqual(await text(page, '[data-setup-section="models"] h2'), en.text('platformModels.ownTitle'))

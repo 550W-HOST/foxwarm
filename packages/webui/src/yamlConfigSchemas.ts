@@ -8,12 +8,12 @@ import {
 
 export { AGENT_RULES_SCHEMA, APP_CONFIG_SCHEMA, KNOWN_PROVIDER_TYPES, MODELS_CONFIG_SCHEMA, TOOL_AUTHORIZATION_POLICY_SCHEMA }
 
-const { claudeCode, acpRuntimes, ...hostedProperties } = APP_CONFIG_SCHEMA.properties
+const { claudeCode, acpRuntimes, otlp, ...hostedProperties } = APP_CONFIG_SCHEMA.properties
 const hostedAppSchema = {
   ...APP_CONFIG_SCHEMA,
   $id: 'https://foxwarm.dev/schemas/hosted-app-config.json',
   properties: hostedProperties,
-  not: { anyOf: [{ required: ['claudeCode'] }, { required: ['acpRuntimes'] }] },
+  not: { anyOf: [{ required: ['claudeCode'] }, { required: ['acpRuntimes'] }, { required: ['otlp'] }] },
 }
 
 // The schemas the YAML language server applies, by document file name (see yamlDocumentUris.ts).

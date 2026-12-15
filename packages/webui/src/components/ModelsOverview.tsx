@@ -40,6 +40,7 @@ type ConnectionState =
 
 interface ModelsOverviewProps {
   outline: ModelsYamlOutline
+  platformKeys: string[]
   effective: EffectivePreview | null
   effectiveCurrent: boolean
   effectiveLoading: boolean
@@ -70,6 +71,7 @@ const VALID_ALIAS_NAME = /^[A-Za-z0-9._-]+$/
 
 export default function ModelsOverview({
   outline,
+  platformKeys,
   effective,
   effectiveCurrent,
   effectiveLoading,
@@ -114,10 +116,10 @@ export default function ModelsOverview({
     return map
   }, [effective])
 
-  // Keep equal model IDs from different providers distinguishable in the flat Select list.
+  // Read-only platform models are valid destinations, never editable provider rows.
   const concreteOptions = useMemo(() => {
     if (!outline.ok) return []
-    return outline.providerOrder.flatMap((key) => {
+    const own = outline.providerOrder.flatMap((key) => {
       const leaves = leavesByProvider.get(key)
       if (leaves?.length) {
         return leaves.map((leaf) => ({
@@ -128,7 +130,8 @@ export default function ModelsOverview({
       }
       return outline.providers[key].modelIds.map((id) => ({ value: `${key}/${id}`, label: `${key}/${id}` }))
     })
-  }, [leavesByProvider, outline])
+    return own.concat(platformKeys.map(key => ({ value: key, label: key })))
+  }, [leavesByProvider, outline, platformKeys])
 
   // Only the default picker accepts aliases and virtual routes.
   const defaultOptions = useMemo(() => {
@@ -296,7 +299,7 @@ export default function ModelsOverview({
       setAliasError(t('setup.models.aliasInvalid'))
       return
     }
-    const usedNames = new Set([...outline.allEntryKeys, 'advisor'])
+    const usedNames = new Set([...outline.allEntryKeys, ...platformKeys.map(key => key.split('/')[0]), 'advisor'])
     if (usedNames.has(name)) {
       setAliasError(t('setup.models.aliasDuplicate'))
       return

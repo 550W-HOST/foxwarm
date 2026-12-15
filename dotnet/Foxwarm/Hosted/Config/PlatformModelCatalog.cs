@@ -28,6 +28,9 @@ internal static class PlatformModelCatalog
             {
                 throw new InvalidDataException($"Cannot read platform key file: {file}.");
             }
+            // Deployment prices are mandatory even for known models. Never fill a missing
+            // tariff from the built-in table or apply a tenant's list-price policy.
+            provider["listPrices"] = false;
             foreach (var model in HostModels.Members(provider).OfType<JsonObject>())
                 if (model.ContainsKey("apiKey") || model.ContainsKey("apiKeyFile"))
                     throw new InvalidDataException($"Platform keys belong in {name}.apiKeyFile.");
