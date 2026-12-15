@@ -68,7 +68,15 @@ internal sealed partial class DesktopWindow : Window
         content.Children.Add(view);
         content.Children.Add(placeholder);
         Content = content;
-        frame = new DesktopFrame(this, view, IsAppUri, DesktopWindowFrame.WebUi, anchor => OpenInstanceMenu(this, anchor));
+        frame = new DesktopFrame(
+            this,
+            view,
+            IsAppUri,
+            DesktopWindowFrame.WebUi,
+            anchor => OpenInstanceMenu(this, anchor),
+            // Ctrl+Shift+W in the page; never inside the web view's own event.
+            () => DispatcherQueue.TryEnqueue(CloseAsButton)
+        );
         Activated += (_, e) => shell.WindowActivated(this, e.WindowActivationState != WindowActivationState.Deactivated);
         AppWindow.Changed += (_, e) =>
         {
@@ -381,6 +389,17 @@ internal sealed partial class DesktopWindow : Window
     }
 
     private bool IsAppUri(string text) => webViews is not null && webViews.IsAppUri(text);
+
+    // As the title bar's close button: the main window hides to the notification area, others close.
+    private void CloseAsButton()
+    {
+        if (Ending)
+            return;
+        if (IsMain)
+            AppWindow.Hide();
+        else
+            Close();
+    }
 
     /// <summary>
     /// Replaces the page with a message and optional actions; an action without a callback

@@ -1353,7 +1353,22 @@
           "name": "sessionId",
           "type": "string",
           "kind": "flag",
-          "help": "Session for exact lookup or literal search. Defaults to this Session."
+          "help": "Session for exact lookup, literal search or semantic search in one Session. Defaults to this Session."
+        },
+        {
+          "name": "agent",
+          "arg": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Search another Agent's Sessions by meaning instead of this Agent's. Only with --vector-query."
+        },
+        {
+          "name": "allAgents",
+          "arg": "agentName",
+          "type": "boolean",
+          "const": "*",
+          "kind": "flag",
+          "help": "Search the Sessions of every Agent by meaning. Only with --vector-query."
         },
         {
           "name": "vector_query",
@@ -1393,7 +1408,7 @@
             "current-agent"
           ],
           "kind": "flag",
-          "help": "Scope for semantic search: current-session, or current-agent for every Session of this Agent (default)."
+          "help": "Scope for semantic search in this Agent: current-session, or current-agent for every Session of this Agent (default)."
         },
         {
           "name": "previewLength",

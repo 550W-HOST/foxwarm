@@ -700,9 +700,24 @@ internal static partial class CtlParser
         if (bound.Literal)
             return new CtlUser(command, assigned);
         var mapped = command.Fixed is { } fixedArgs ? (JsonObject)fixedArgs.DeepClone() : [];
+        // Options that fill the same argument (`--agent` and `--all-agents`) exclude each other.
+        var filled = new Dictionary<string, CtlParameter>(StringComparer.Ordinal);
         foreach (var parameter in command.Parameters)
             if (assigned.TryGetPropertyValue(parameter.Name, out var value))
+            {
+                if (parameter.Const is { } constant)
+                {
+                    if (value?.GetValueKind() != System.Text.Json.JsonValueKind.True)
+                        continue;
+                    value = constant;
+                }
+                if (filled.TryGetValue(parameter.Arg, out var other))
+                    throw new InvalidDataException(
+                        $"`{Label(other)}` and `{Label(parameter)}` cannot be combined."
+                    );
+                filled[parameter.Arg] = parameter;
                 SetPath(mapped, parameter.Arg, value?.DeepClone());
+            }
         return command.Local switch
         {
             "tool-search" => new CtlSearch(command, mapped),

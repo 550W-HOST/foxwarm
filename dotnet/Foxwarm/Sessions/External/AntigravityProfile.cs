@@ -7,16 +7,17 @@ namespace Foxwarm.Sessions;
 // agent that excludes the default components and declares only `read_file`, a PreToolUse hook
 // that denies every tool other than Foxwarm's, the permission policy (only Foxwarm tools are
 // allowed), and the driver's observation of native tool calls. The one exception in every layer
-// is `read_file` on an image file that agy offloaded from a Foxwarm tool result of the same
-// context: agy shows the model only images of at most 10 KiB in a tool result and replaces larger
-// ones with a file reference. The home holds the agent, the hook and an empty MCP configuration;
-// the operator signs in to it once.
+// is `read_file` on a file that agy offloaded from a tool result of the same context: agy shows
+// the model only images of at most 10 KiB and text of at most 10,240 bytes in a tool result, and
+// replaces a larger image with a file reference and a larger text with a preview and the file
+// that holds it. The home holds the agent, the hook and an empty MCP configuration; the operator
+// signs in to it once.
 internal sealed class AntigravityProfile : AcpProfile
 {
     internal const string AgentName = "foxwarm";
     internal const string AppDataDirectory = "agy";
     internal const string ToolPrefix = "mcp_foxwarm_";
-    internal const string MediaReader = "read_file";
+    internal const string OffloadReader = "read_file";
 
     // The agent body is part of the agent's system prompt and is frozen, together with its tool
     // list, when a context is created. Session instructions use the replaceable systemPrompt
@@ -31,7 +32,7 @@ internal sealed class AntigravityProfile : AcpProfile
         tools: [read_file]
         inheritMcp: true
         ---
-        You are the model of a Foxwarm Session. Use only the tools of the foxwarm MCP server, with one exception: when a tool result shows `[Resource offloaded to file:///…]` in place of an image that isn't attached, call `read_file` with that path, without `file://`, to see the image. `read_file` opens nothing else. The instructions for this Session follow.
+        You are the model of a Foxwarm Session. Use only the tools of the foxwarm MCP server, with one exception: a tool result offloaded to a `file:///…` path, either an image shown as `[Resource offloaded to file:///…]` or a truncated output whose full text is in a file, can be opened with `read_file` on that path, without `file://`, when you need it. `read_file` opens nothing else. The instructions for this Session follow.
 
         """;
 
@@ -46,7 +47,7 @@ internal sealed class AntigravityProfile : AcpProfile
     internal static string GuardScript(string home) =>
         "#!/bin/sh\n"
         + "# Foxwarm guard: allow only Foxwarm MCP tools, and read_file on this context's\n"
-        + "# offloaded tool media. Any doubt denies.\n"
+        + "# offloaded tool results. Any doubt denies.\n"
         + "home='"
         + home.Replace("'", "'\\''", StringComparison.Ordinal)
         + "'\n"
@@ -108,8 +109,8 @@ internal sealed class AntigravityProfile : AcpProfile
         name=$(printf '%s\n' "$fields" | sed -n 1p)
         conv=$(printf '%s\n' "$fields" | sed -n 2p)
         path=$(printf '%s\n' "$fields" | sed -n 3p)
-        # <home>/agy/brain/<conversation>/.system_generated/steps/<n>/media_<name>, a regular
-        # file reached without symbolic links or dot segments.
+        # <home>/agy/brain/<conversation>/.system_generated/steps/<n>/media_<name> or output.txt,
+        # a regular file reached without symbolic links or dot segments.
         media() {
           case "$1$2" in *\\*) return 1 ;; esac
           case "$2" in '' | . | .. | */*) return 1 ;; esac
@@ -119,7 +120,7 @@ internal sealed class AntigravityProfile : AcpProfile
           step=${rest%%/*}
           file=${rest#*/}
           case "$step" in '' | *[!0-9]*) return 1 ;; esac
-          case "$file" in media_* ) ;; *) return 1 ;; esac
+          case "$file" in media_* | output.txt) ;; *) return 1 ;; esac
           case "$file" in */*) return 1 ;; esac
           for dir in "$home/agy" "$brain" "$brain/$2" "$brain/$2/.system_generated" \
             "$brain/$2/.system_generated/steps" "$brain/$2/.system_generated/steps/$step"; do
@@ -141,7 +142,7 @@ internal sealed class AntigravityProfile : AcpProfile
             fi
             ;;
         esac
-        printf '{"decision":"deny","reason":"Only Foxwarm tools, and read_file on an offloaded tool image, are available in this Session."}\n'
+        printf '{"decision":"deny","reason":"Only Foxwarm tools, and read_file on an offloaded tool result, are available in this Session."}\n'
 
         """;
 
@@ -166,6 +167,10 @@ internal sealed class AntigravityProfile : AcpProfile
 
     // agy abandons an MCP tools/call after three minutes and closes its connection.
     internal override TimeSpan? ToolCallTimeout => TimeSpan.FromMinutes(3);
+
+    // agy writes a tool result whose text exceeds 10,240 bytes to a file and gives the model a
+    // head and tail preview (measured with 1.5.30); the margin absorbs redaction and drift.
+    internal override int? ToolResultTextBytes => 10_240 - 512;
 
     internal override IReadOnlyList<string> Arguments(string? home) =>
         [
@@ -200,21 +205,21 @@ internal sealed class AntigravityProfile : AcpProfile
             },
         };
 
-    // `read_file` on an image file that agy offloaded from a tool result of this context, at
-    // the path agy reports: the same rule as the guard hook.
+    // `read_file` on a file that agy offloaded from a tool result of this context, at the path
+    // agy reports: the same rule as the guard hook.
     internal override bool PermitsNativeTool(JsonObject toolCall, string? home, string? context)
     {
-        if (home is null || ToolName(toolCall) != MediaReader)
+        if (home is null || ToolName(toolCall) != OffloadReader)
             return false;
         var path = SessionWait.Text(toolCall["args"]?["Path"]);
         if (toolCall["rawInput"]?["Path"] is { } raw && SessionWait.Text(raw) != path)
             return false;
-        return OffloadedMedia(home, context, path);
+        return OffloadedFile(home, context, path);
     }
 
-    // <home>/agy/brain/<context>/.system_generated/steps/<n>/media_<name>, a regular file reached
-    // without symbolic links or dot segments.
-    internal static bool OffloadedMedia(string home, string? context, string? path)
+    // <home>/agy/brain/<context>/.system_generated/steps/<n>/media_<name> (an offloaded image) or
+    // output.txt (offloaded text), a regular file reached without symbolic links or dot segments.
+    internal static bool OffloadedFile(string home, string? context, string? path)
     {
         if (
             path is null
@@ -232,7 +237,7 @@ internal sealed class AntigravityProfile : AcpProfile
             rest.Length != 2
             || rest[0].Length == 0
             || !rest[0].All(char.IsAsciiDigit)
-            || !rest[1].StartsWith("media_", StringComparison.Ordinal)
+            || (!rest[1].StartsWith("media_", StringComparison.Ordinal) && rest[1] != "output.txt")
         )
             return false;
         string[] directories =

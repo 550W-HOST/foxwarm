@@ -45,6 +45,8 @@ internal static class SetupProviderRequests
             throw Invalid("Provider connection must be an object.");
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
+            "providerKey",
+            "service",
             "providerType",
             "baseUrl",
             "apiKey",
@@ -52,14 +54,44 @@ internal static class SetupProviderRequests
         };
         if (input.Any(pair => !allowed.Contains(pair.Key)))
             throw Invalid("Provider connection contains an unknown field.");
-        var providerType = RequiredString(
-            input["providerType"],
-            "providerType",
-            MaxProviderTypeLength
-        );
-        var result = new JsonObject { ["providerType"] = providerType };
+        var result = new JsonObject();
+        AddOptionalString(result, input, "providerKey", MaxProviderTypeLength);
+        AddOptionalString(result, input, "service", MaxProviderTypeLength);
         AddOptionalString(result, input, "baseUrl", MaxBaseUrlLength);
         AddOptionalString(result, input, "apiKey", MaxApiKeyLength);
+        KnownServiceRow? serviceRow = null;
+        if (HostModels.Text(result, "service") is { } serviceId)
+        {
+            serviceRow =
+                KnownModels.Default.FindService(serviceId)
+                ?? throw Invalid("Unknown service: " + serviceId + ".");
+            if (HostModels.Text(result, "baseUrl") is not null)
+                throw Invalid("service cannot be combined with baseUrl.");
+        }
+        string providerType;
+        if (input["providerType"] is not null)
+        {
+            providerType = RequiredString(
+                input["providerType"],
+                "providerType",
+                MaxProviderTypeLength
+            );
+            if (serviceRow is not null && !serviceRow.SupportsProtocol(providerType))
+                throw Invalid($"Service {serviceRow.Id} does not support providerType {providerType}.");
+        }
+        else if (serviceRow is not null)
+        {
+            providerType = serviceRow.ProviderType;
+        }
+        else
+        {
+            providerType = RequiredString(
+                input["providerType"],
+                "providerType",
+                MaxProviderTypeLength
+            );
+        }
+        result["providerType"] = providerType;
         if (input.ContainsKey("extraHeaders"))
             result["extraHeaders"] = ParseHeaders(input["extraHeaders"]);
         return result;
@@ -70,12 +102,30 @@ internal static class SetupProviderRequests
         JsonObject app,
         string providerKey,
         string modelId,
-        Foxwarm.Secrets.InstanceSecrets? secrets = null
+        Foxwarm.Secrets.InstanceSecrets? secrets = null,
+        HostModels? savedCatalog = null
     )
     {
+        var cleanProvider = (JsonObject)provider.DeepClone();
+        cleanProvider.Remove("providerKey");
+        // Transient Setup probes (/list, /test) stay isolated from app-level llm.*ApiKey and
+        // llm.*BaseUrl for new or changed connections. When the probe targets a saved provider
+        // whose name and endpoint match the active saved catalog, resolve it like runtime Main
+        // so legacy configurations using app-level llm defaults keep working.
+        var allowAppFallback = MatchesSavedProviderEndpoint(
+            cleanProvider,
+            app,
+            providerKey,
+            savedCatalog
+        );
+        var effectiveApp = allowAppFallback ? (JsonObject)app.DeepClone() : StripAppLlmConnectionDefaults(app);
         if (secrets is not null)
-            (provider, app) = ResolveTransientSecrets(provider, app, secrets);
-        var providerType = HostModels.Text(provider, "providerType") ?? "openai-completions";
+        {
+            cleanProvider = ResolveTransientSecrets(cleanProvider, secrets);
+            if (allowAppFallback)
+                effectiveApp = ResolveTransientAppLlmSecrets(cleanProvider, effectiveApp, secrets);
+        }
+        var providerType = HostModels.Text(cleanProvider, "providerType") ?? "openai-completions";
         if (!IsSupportedProviderType(providerType))
             throw new SetupProviderRequestException(
                 "unsupported-provider",
@@ -85,20 +135,152 @@ internal static class SetupProviderRequests
         var root = new JsonObject
         {
             ["default"] = providerKey.Length == 0 ? "setup" : providerKey,
-            ["providers"] = new JsonObject { [providerKey] = provider },
+            ["providers"] = new JsonObject { [providerKey] = cleanProvider },
         };
-        var catalog = HostModels.Parse(root, app);
+        var catalog = HostModels.Parse(root, effectiveApp);
         var key =
-            provider["models"] is JsonArray models && models.Count > 1
+            cleanProvider["models"] is JsonArray models && models.Count > 1
                 ? providerKey + "/" + modelId
                 : providerKey;
         return catalog.Resolve(key);
     }
 
-    // Setup drafts may use ${secret:NAME} in the same fields as the saved configuration.
-    private static (JsonObject Provider, JsonObject App) ResolveTransientSecrets(
+    private static string? ProtocolFamily(string? providerType) =>
+        providerType == "anthropic" ? "anthropic"
+        : providerType is "openai" or "openai-responses" or "openai-ws" or "openai-completions"
+            ? "openai"
+        : null;
+
+    private static bool MatchesSavedProviderEndpoint(
         JsonObject provider,
         JsonObject app,
+        string providerKey,
+        HostModels? savedCatalog
+    )
+    {
+        if (string.IsNullOrWhiteSpace(providerKey) || savedCatalog is null)
+            return false;
+        var savedLeaf = savedCatalog.All.FirstOrDefault(leaf =>
+            string.Equals(leaf.ProviderKey, providerKey, StringComparison.Ordinal)
+        );
+        if (savedLeaf is null)
+            return false;
+        var serviceId = HostModels.Text(provider, "service");
+        var serviceRow = serviceId is not null ? KnownModels.Default.FindService(serviceId) : null;
+        var reqType =
+            HostModels.Text(provider, "providerType")
+            ?? serviceRow?.ProviderType
+            ?? "openai-completions";
+        var reqFamily = ProtocolFamily(reqType);
+        var savedFamily = ProtocolFamily(savedLeaf.ProviderType);
+        if (reqFamily is null || reqFamily != savedFamily)
+            return false;
+        var llm = app["llm"] as JsonObject;
+        var candidateUrl =
+            serviceRow?.ResolveBaseUrl(reqType)
+            ?? HostModels.Text(provider, "baseUrl")
+            ?? (llm is not null ? HostModels.Text(llm, reqFamily + "BaseUrl") : null)
+            ?? (
+                reqFamily == "anthropic"
+                    ? "https://api.anthropic.com"
+                    : "https://api.openai.com/v1"
+            );
+        return EndpointsMatch(candidateUrl, savedLeaf.BaseUrl);
+    }
+
+    private static bool EndpointsMatch(string? left, string? right)
+    {
+        if (
+            !Uri.TryCreate(left, UriKind.Absolute, out var a)
+            || !Uri.TryCreate(right, UriKind.Absolute, out var b)
+        )
+            return false;
+        if (a.Scheme is not ("http" or "https") || b.Scheme is not ("http" or "https"))
+            return false;
+        var pathA = a.AbsolutePath.TrimEnd('/');
+        var pathB = b.AbsolutePath.TrimEnd('/');
+        return string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase)
+            && a.Port == b.Port
+            && string.Equals(pathA, pathB, StringComparison.Ordinal)
+            && string.Equals(a.UserInfo, b.UserInfo, StringComparison.Ordinal)
+            && string.Equals(a.Query, b.Query, StringComparison.Ordinal)
+            && string.Equals(a.Fragment, b.Fragment, StringComparison.Ordinal);
+    }
+
+    private static JsonObject ResolveTransientAppLlmSecrets(
+        JsonObject provider,
+        JsonObject app,
+        Foxwarm.Secrets.InstanceSecrets secrets
+    )
+    {
+        if (HostModels.Text(provider, "apiKey") is not null || app["llm"] is not JsonObject llm)
+            return app;
+        var reqType = HostModels.Text(provider, "providerType") ?? "openai-completions";
+        var family = ProtocolFamily(reqType);
+        if (family is null)
+            return app;
+        var keyField = family + "ApiKey";
+        if (HostModels.Text(llm, keyField) is not { } rawValue)
+            return app;
+        var missing = new List<string>();
+        try
+        {
+            var resolved = secrets.Resolve(
+                new JsonObject
+                {
+                    ["llm"] = new JsonObject { [keyField] = rawValue },
+                },
+                Foxwarm.Secrets.SecretSinks.App,
+                "Configuration",
+                missing
+            );
+            if (missing.Count == 0)
+            {
+                var clone = (JsonObject)app.DeepClone();
+                ((JsonObject)clone["llm"]!)[keyField] = resolved["llm"]![keyField]?.DeepClone();
+                return clone;
+            }
+        }
+        catch (Foxwarm.Secrets.SecretStoreLockedException)
+        {
+            missing.AddRange(
+                Foxwarm.Secrets.SecretReferences.ReferencedNames(
+                    new JsonObject { [keyField] = rawValue }
+                )
+            );
+        }
+        catch (InvalidDataException error)
+        {
+            throw Invalid(error.Message);
+        }
+        throw new SetupProviderRequestException(
+            "secret-unavailable",
+            Foxwarm
+                .Secrets.SecretUnavailableException.For("This provider", missing.Distinct())
+                .Message,
+            400
+        );
+    }
+
+    private static JsonObject StripAppLlmConnectionDefaults(JsonObject app)
+    {
+        if (app["llm"] is not JsonObject llm)
+            return app;
+        var clone = (JsonObject)app.DeepClone();
+        if (clone["llm"] is JsonObject clonedLlm)
+        {
+            clonedLlm.Remove("openaiApiKey");
+            clonedLlm.Remove("anthropicApiKey");
+            clonedLlm.Remove("openaiBaseUrl");
+            clonedLlm.Remove("anthropicBaseUrl");
+        }
+        return clone;
+    }
+
+    // Setup drafts may use ${secret:NAME} in the same fields as the saved configuration.
+    private static JsonObject ResolveTransientSecrets(
+        JsonObject provider,
         Foxwarm.Secrets.InstanceSecrets secrets
     )
     {
@@ -114,19 +296,8 @@ internal static class SetupProviderRequests
                 "Model settings",
                 missing
             );
-            var resolvedApp = app;
-            if (HostModels.Text(provider, "apiKey") is null && app["llm"] is JsonObject llm)
-            {
-                resolvedApp = (JsonObject)app.DeepClone();
-                resolvedApp["llm"] = secrets.Resolve(
-                    new JsonObject { ["llm"] = llm.DeepClone() },
-                    Foxwarm.Secrets.SecretSinks.App,
-                    "App configuration",
-                    missing
-                )["llm"]!.DeepClone();
-            }
             if (missing.Count == 0)
-                return ((JsonObject)wrapped["providers"]!["setup"]!.DeepClone(), resolvedApp);
+                return (JsonObject)wrapped["providers"]!["setup"]!.DeepClone();
         }
         catch (Foxwarm.Secrets.SecretStoreLockedException)
         {
@@ -456,7 +627,7 @@ internal sealed record SetupListedModel(
             ) ?? InputModalities((item["architecture"] as JsonObject)?["input_modalities"])
         );
 
-    internal JsonObject ToJson()
+    internal JsonObject ToJson(KnownModels? knownModels = null)
     {
         var result = new JsonObject { ["id"] = Id };
         if (ContextLimit is long context)
@@ -465,6 +636,23 @@ internal sealed record SetupListedModel(
             result["maxOutput"] = output;
         if (ImageInput is bool image)
             result["imageInput"] = image;
+        var match = (knownModels ?? KnownModels.Default).Match(Id);
+        if (match.Model is { } knownModel)
+        {
+            var known = knownModel.ToJson();
+            known["step"] = match.Step;
+            result["known"] = known;
+        }
+        else if (match.Family is { } knownFamily)
+        {
+            result["known"] = new JsonObject
+            {
+                ["step"] = match.Step,
+                ["family"] = knownFamily.Id,
+                ["name"] = knownFamily.Name,
+                ["settings"] = knownFamily.Settings.ToJson(),
+            };
+        }
         return result;
     }
 

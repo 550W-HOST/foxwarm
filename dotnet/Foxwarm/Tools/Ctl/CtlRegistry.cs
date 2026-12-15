@@ -21,7 +21,9 @@ internal sealed record CtlParameter(
     // The ingresses offering this parameter; null for every ingress of its command.
     IReadOnlyList<string>? Ingress = null,
     // The ingresses that must supply it, when that differs by ingress; null to use Required.
-    IReadOnlyList<string>? RequiredIngress = null
+    IReadOnlyList<string>? RequiredIngress = null,
+    // For a boolean flag: the value it writes to Arg when given; omitted when negated.
+    JsonNode? Const = null
 )
 {
     internal bool AvailableTo(string ingress) =>
@@ -305,6 +307,11 @@ internal static class CtlRegistry
                     throw new InvalidDataException("ctl array parameter needs items: " + path);
                 if (parameters.Any(parameter => parameter.Name == parameterName))
                     throw new InvalidDataException("Duplicate ctl parameter: " + path);
+                var constant = item?["const"]?.DeepClone();
+                if (constant is not null && (type != "boolean" || kind != "flag"))
+                    throw new InvalidDataException(
+                        "ctl const parameter must be a boolean flag: " + path
+                    );
                 parameters.Add(
                     new(
                         parameterName,
@@ -317,7 +324,8 @@ internal static class CtlRegistry
                         item?["variadic"]?.GetValue<bool>() == true,
                         SessionWait.Text(item?["help"]),
                         IngressList(item?["ingress"], path),
-                        item?["required"] is JsonArray ? IngressList(item["required"], path) : null
+                        item?["required"] is JsonArray ? IngressList(item["required"], path) : null,
+                        constant
                     )
                 );
             }

@@ -1,7 +1,7 @@
 # Unit: WebUI Workbench content hosts
 
 Files: packages/webui/src/components/WorkbenchContentHost.tsx, packages/webui/src/contentResize.ts
-Secondary files: packages/webui/src/App.tsx, packages/webui/src/index.css, packages/webui/src/components/WorkbenchPane.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/VscodeWebFrameHost.tsx, packages/webui/src/components/HistorySearchView.tsx
+Secondary files: packages/webui/src/App.tsx, packages/webui/src/index.css, packages/webui/src/components/WorkbenchPane.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/VscodeWebFrameHost.tsx, packages/webui/src/components/SearchView.tsx
 
 ## Purpose
 

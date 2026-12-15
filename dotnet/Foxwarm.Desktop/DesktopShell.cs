@@ -1,3 +1,5 @@
+using Foxwarm.DesktopControl;
+using Foxwarm.WindowsShell;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Web.WebView2.Core;
@@ -20,6 +22,9 @@ internal sealed partial class DesktopShell
     private readonly DesktopNative native;
     private readonly string data;
     private readonly DesktopInstances instances;
+    // The desktop tools that local Main's master offers ([D-desktop-local-desktop-tools]); the
+    // tray's Allow desktop control turns them off.
+    private readonly DesktopTools desktop;
     private readonly DispatcherQueueTimer saveTimer;
     // The saved windows after the main one; they open with the main window's first showing.
     private IReadOnlyList<DesktopWindowState> pending;
@@ -30,6 +35,9 @@ internal sealed partial class DesktopShell
     // The instance window that is active now, and the one that was active last.
     private DesktopWindow? active;
     private DesktopWindow? lastActive;
+    // The open instance windows that have been active, most recently first, counting the
+    // activation of their app windows.
+    private readonly List<DesktopWindow> recent = [];
 
     internal DesktopShell()
     {
@@ -43,10 +51,11 @@ internal sealed partial class DesktopShell
                 )
         );
         instances = DesktopInstances.Load(data);
+        desktop = instances.CreateDesktopTools(new WindowsDesktop())!;
         var saved = instances.Windows;
         main = new DesktopWindow(this, saved[0].Instance, isMain: true);
         windows.Add(main);
-        native = new DesktopNative(main, OpenMain, ExitApplication, Shutdown, TrayInstanceMenu, ShortcutInstanceMenu);
+        native = new DesktopNative(main, OpenMain, ExitApplication, Shutdown, TrayInstanceMenu, ShortcutInstanceMenu, () => desktop.Enabled, ToggleDesktopControl);
         main.Place(saved[0]);
         pending = saved.Skip(1).ToArray();
         saveTimer = main.DispatcherQueue.CreateTimer();
@@ -62,6 +71,14 @@ internal sealed partial class DesktopShell
     internal DesktopInstances Instances => instances;
 
     internal DesktopDownloads Downloads => downloads;
+
+    // Allow desktop control in the tray menu: turning it off stops a running desktop action.
+    private void ToggleDesktopControl()
+    {
+        var allowed = !desktop.Enabled;
+        desktop.Enabled = allowed;
+        instances.SetDesktopControl(allowed);
+    }
 
     /// <summary>Whether an instance window shows this remote; its remove button is then absent.</summary>
     internal bool Shows(Uri remote) => windows.Any(window => window.Instance == remote);
@@ -169,9 +186,40 @@ internal sealed partial class DesktopShell
             SaveWindows();
     }
 
+    /// <summary>
+    /// The instance menu's ordinary choice in <paramref name="from"/>: when another visible or
+    /// minimized instance window shows that instance, the most recently active one comes to the
+    /// front instead and <paramref name="from"/> keeps its instance; otherwise
+    /// <paramref name="from"/> switches, also when it already shows the instance.
+    /// </summary>
+    internal void SwitchTo(DesktopWindow from, Uri? instance)
+    {
+        if (Exiting)
+            return;
+        var shown =
+            from.Instance == instance
+                ? null
+                : recent
+                    .Concat(windows)
+                    .FirstOrDefault(window =>
+                        window != from && !window.IsClosed && window.AppWindow.IsVisible && window.Instance == instance
+                    );
+        if (shown is null)
+        {
+            _ = from.SwitchAsync(instance);
+            return;
+        }
+        shown.Show();
+        // Choosing the local instance starts it, also when that window shows it stopped, failed or
+        // stopping; a start during a stop waits for the stop.
+        if (instance is null && (shown.WaitingForLocal || stoppingLocal))
+            _ = shown.SwitchAsync(null);
+    }
+
     internal void WindowClosed(DesktopWindow window)
     {
         windows.Remove(window);
+        recent.Remove(window);
         if (active == window)
             active = null;
         if (lastActive == window)
@@ -194,6 +242,7 @@ internal sealed partial class DesktopShell
                 return;
             active = window;
             lastActive = window;
+            Activated(window);
         }
         else if (active == window)
             active = null;
@@ -206,8 +255,16 @@ internal sealed partial class DesktopShell
     /// </summary>
     internal void AppWindowActivated(DesktopWindow owner)
     {
-        if (!owner.IsClosed)
-            lastActive = owner;
+        if (owner.IsClosed)
+            return;
+        lastActive = owner;
+        Activated(owner);
+    }
+
+    private void Activated(DesktopWindow window)
+    {
+        recent.Remove(window);
+        recent.Insert(0, window);
     }
 
     // Switch instance… in the tray menu: the window the user was in before the menu opened, or
@@ -215,10 +272,14 @@ internal sealed partial class DesktopShell
     private Action TrayInstanceMenu()
     {
         var target = lastActive ?? main;
+        // The menu activates the main window; a choice in the instance menu doesn't count that.
+        var order = recent.ToArray();
         return () =>
         {
             if (Exiting)
                 return;
+            recent.Clear();
+            recent.AddRange(order.Where(window => !window.IsClosed));
             if (target.IsClosed)
                 target = main;
             if (target == main)

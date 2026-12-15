@@ -48,6 +48,9 @@ internal sealed class MontyWorker : IAsyncDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
+            // A Main without a console (the Desktop app on Windows) would otherwise give each
+            // worker a visible console window, which takes the foreground.
+            CreateNoWindow = true,
         };
         info.ArgumentList.Add("subprocess");
         info.Environment.Clear();

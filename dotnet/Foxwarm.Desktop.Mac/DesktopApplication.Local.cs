@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using AppKit;
 using Foundation;
+using Foxwarm.DesktopControl;
 using Foxwarm.Models;
 using WebKit;
 
@@ -12,6 +13,10 @@ namespace Foxwarm.Desktop;
 internal sealed partial class DesktopApplication
 {
     private MainHost? host;
+    // The desktop tools local Main's master offers ([D-desktop-local-desktop-tools]). They need a
+    // desktop driver and macOS has none yet, so this is null: master offers no desktop tools and
+    // the menu has no Allow desktop control.
+    private DesktopTools? desktop;
     // Held while local Main runs in this process; released after it is disposed, so a later start can take it.
     private InstallationLock? localLock;
     // The current start of local Main: its endpoint, or null after a failed start. Null while stopped.
@@ -80,7 +85,8 @@ internal sealed partial class DesktopApplication
                     http,
                     dist,
                     captureDiagnostics: true,
-                    startup: startup
+                    startup: startup,
+                    hostTools: desktop
                 );
                 try
                 {

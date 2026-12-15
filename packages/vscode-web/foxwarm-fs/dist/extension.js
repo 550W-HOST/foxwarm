@@ -589,6 +589,7 @@ var sessionCondition = {
   properties: {
     self: { const: true, description: "The calling Session." },
     sameAgent: { const: true, description: "A Session of the caller's Agent." },
+    agent: { type: "string", pattern: "^[a-zA-Z0-9_-]+$", description: "A Session of the named Agent." },
     relation: {
       anyOf: [sessionRelation, { type: "array", minItems: 1, maxItems: 2, uniqueItems: true, items: sessionRelation }]
     }
@@ -907,8 +908,45 @@ var knownProviderType = {
   ],
   description: "Provider protocol or virtual routing strategy. Omit or leave empty to use the OpenAI protocol."
 };
-var effectiveProviderTypeIs = (providerType) => ({
-  anyOf: [
+var KNOWN_SERVICE_IDS = [
+  "openai",
+  "anthropic",
+  "google",
+  "deepseek",
+  "openrouter",
+  "xai",
+  "kimi",
+  "zhipu",
+  "qwen",
+  "minimax",
+  "mistral",
+  "groq",
+  "ollama",
+  "lmstudio"
+];
+var SERVICES_BY_DEFAULT_PROVIDER_TYPE = {
+  "openai-responses": ["openai", "xai"],
+  anthropic: ["anthropic", "minimax"],
+  "openai-completions": ["google", "deepseek", "openrouter", "kimi", "zhipu", "qwen", "mistral", "groq", "ollama", "lmstudio"]
+};
+var noExplicitProviderType = {
+  allOf: [
+    {
+      anyOf: [
+        { not: { required: ["providerType"] } },
+        { properties: { providerType: { enum: ["", null, false] } } }
+      ]
+    },
+    {
+      anyOf: [
+        { not: { required: ["provider"] } },
+        { properties: { provider: { enum: ["", null, false] } } }
+      ]
+    }
+  ]
+};
+var effectiveProviderTypeIs = (providerType) => {
+  const branches = [
     {
       required: ["providerType"],
       properties: { providerType: { const: providerType } }
@@ -921,8 +959,17 @@ var effectiveProviderTypeIs = (providerType) => ({
         { properties: { providerType: { enum: ["", null, false] } } }
       ]
     }
-  ]
-});
+  ];
+  const defaultServices = SERVICES_BY_DEFAULT_PROVIDER_TYPE[providerType];
+  if (defaultServices?.length) {
+    branches.push({
+      required: ["service"],
+      properties: { service: { enum: defaultServices } },
+      ...noExplicitProviderType
+    });
+  }
+  return { anyOf: branches };
+};
 var positiveInteger = {
   type: "integer",
   minimum: 1
@@ -1056,24 +1103,51 @@ var modelDefaultProperties = {
   ...wsConnectionProperties,
   retryIntervalsMs: { type: "array", minItems: 1, items: { type: "integer", minimum: 0, maximum: 2147483647 }, default: [2e3, 5e3, 1e4, 2e4, 4e4, 6e4], description: "Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults; an alias uses those of its model. Saves apply to the next retry wait; an active wait keeps its deadline." },
   textRedaction,
-  contextLimit: { ...positiveInteger, description: "Context limit in tokens." },
+  contextLimit: { ...positiveInteger, description: "Context limit in tokens. Known models default to built-in values." },
   idleCompactMinutes: { type: "number", minimum: 0, description: "Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults." },
   idleCompactMinContextPercent: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults." },
-  maxOutput: { ...positiveInteger, description: "Maximum output tokens requested from the provider. Provider-specific extraFields may override this value." },
+  maxOutput: { ...positiveInteger, description: "Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value." },
   providerImageOutputFormat: { enum: ["webp", "jpeg"], description: "Format used for optimized input images: webp, or jpeg with PNG for transparent images." },
-  imageInput: { type: "boolean", default: true, description: "Whether the model accepts image input. When false, images stay in the Session but each request to this model sends a short text placeholder instead." },
-  audioInput: { type: "boolean", default: false, description: "Whether the model accepts audio input. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio." }
+  imageInput: { type: "boolean", default: true, description: "Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead." },
+  audioInput: { type: "boolean", default: false, description: "Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio." }
+};
+var longContextPricing = {
+  type: "object",
+  required: ["above", "cached", "input", "output"],
+  additionalProperties: false,
+  description: "Optional long-context rates applied to the whole request when total input tokens (including cached) exceed above.",
+  properties: {
+    above: { ...positiveInteger, description: "Input token threshold above which long-context rates apply." },
+    cached: { type: "number", minimum: 0, description: "USD per million cached input tokens above the threshold." },
+    input: { type: "number", minimum: 0, description: "USD per million uncached input tokens above the threshold." },
+    output: { type: "number", minimum: 0, description: "USD per million output tokens above the threshold." }
+  }
 };
 var pricing = {
   type: "object",
   required: ["cached", "input", "output"],
   additionalProperties: false,
-  description: "Estimated USD prices per million tokens. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.",
+  description: "Estimated USD prices per million tokens. Known models default to built-in list prices unless disabled by provider listPrices. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.",
   properties: {
     cached: { type: "number", minimum: 0, description: "USD per million cached input tokens." },
     input: { type: "number", minimum: 0, description: "USD per million uncached input tokens." },
-    output: { type: "number", minimum: 0, description: "USD per million output tokens, including reasoning." }
+    output: { type: "number", minimum: 0, description: "USD per million output tokens, including reasoning." },
+    longContext: longContextPricing
   }
+};
+var listPrices = {
+  oneOf: [
+    { type: "boolean" },
+    {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        scale: { type: "number", minimum: 0, description: "Multiplier applied to built-in list prices for this provider." },
+        longContext: { type: "boolean", description: "Whether built-in long-context rates apply on this provider. Default true." }
+      }
+    }
+  ],
+  description: "Control built-in list prices on this provider: false disables them, or an object with scale and/or longContext. Per-model pricing overrides this."
 };
 var modelOverrideProperties = {
   ...modelDefaultProperties,
@@ -1084,10 +1158,10 @@ var modelOverrideProperties = {
   effort: modelEffortConfig,
   historyReasoningField: {
     enum: ["reasoning_content", "reasoning"],
-    description: "Assistant-history reasoning field used by this Chat Completions provider/model. Defaults to reasoning_content."
+    description: "Assistant-history reasoning field used by this Chat Completions provider/model. Known models default to built-in values; otherwise defaults to reasoning_content."
   },
   messageThreads: { type: "boolean", description: "Anthropic Messages: continue Session turns through a server-side message thread, sending only new messages. Needs a provider or relay that passes the message threads beta through. Not eligible for zero data retention. Model entries override the provider default. Default false." },
-  perMessageEffort: { type: "boolean", description: "Anthropic Messages and OpenAI Responses: send effort changes within the conversation so they keep the prompt cache. Enable only for models that support it. Model entries override the provider default. Default false." },
+  perMessageEffort: { type: "boolean", description: "Anthropic Messages and OpenAI Responses: send effort changes within the conversation so they keep the prompt cache. Known models on supporting official services default to built-in values; otherwise default false. Model entries override the provider default." },
   keepReasoningOnError: { type: "boolean", description: "Override the provider default for retaining completed encrypted reasoning after a failed normal Responses stream. False disables retention; this does not resume provider execution." },
   extraFields: { type: "object", additionalProperties: true, description: "Provider-specific request fields." },
   extraHeaders: { type: "object", additionalProperties: true, description: "Provider-specific HTTP headers. Values are passed through to the canonical backend loader." },
@@ -1100,11 +1174,12 @@ var modelItem = {
     {
       type: "object",
       required: ["id"],
-      not: { required: ["sameProviderAs"] },
+      not: { anyOf: ["sameProviderAs", "service", "listPrices"].map((field) => ({ required: [field] })) },
       additionalProperties: true,
       properties: {
         id: { type: "string", minLength: 1, description: "Internal model identifier used for selection and history attribution." },
         upstreamModelId: { type: "string", pattern: "\\S", description: "Optional model identifier sent to the upstream provider. Omitted uses id; internal selection and history keep id." },
+        knownAs: { type: "string", pattern: "\\S", description: "Optional built-in model ID to borrow default limits, capabilities and list prices from." },
         sameModelAs: { type: "string", pattern: "\\S", description: "Compatible native history model: a whole local model ID or provider/model key. Takes precedence over sameProviderAs; keeps model settings and attribution separate." },
         ...modelOverrideProperties
       }
@@ -1123,15 +1198,39 @@ function restrictProviderFields(providerType, fields) {
     ] } }
   };
 }
+var SERVICE_PROTOCOL_GROUPS = [
+  { services: ["openai"], protocols: ["openai", "openai-responses", "openai-ws", "openai-completions"] },
+  { services: ["anthropic", "minimax"], protocols: ["anthropic"] },
+  { services: ["deepseek"], protocols: ["openai-completions", "anthropic"] },
+  { services: ["xai"], protocols: ["openai", "openai-responses", "openai-completions"] },
+  { services: ["google", "openrouter", "kimi", "zhipu", "qwen", "mistral", "groq", "ollama", "lmstudio"], protocols: ["openai-completions"] }
+];
+var serviceProtocolRules = SERVICE_PROTOCOL_GROUPS.map(({ services, protocols }) => {
+  const allowedWithEmpty = [...protocols, ""];
+  return {
+    if: {
+      required: ["service"],
+      properties: { service: { enum: services } }
+    },
+    then: {
+      properties: {
+        providerType: { anyOf: [{ enum: allowedWithEmpty }, { type: "null" }, { const: false }] },
+        provider: { anyOf: [{ enum: allowedWithEmpty }, { type: "null" }, { const: false }] }
+      }
+    }
+  };
+});
 var providerObjectEntry = {
   type: "object",
   additionalProperties: true,
-  not: { anyOf: ["upstreamModelId", "sameModelAs"].map((field) => ({ required: [field] })) },
+  not: { anyOf: ["upstreamModelId", "sameModelAs", "knownAs"].map((field) => ({ required: [field] })) },
   properties: {
+    service: { enum: KNOWN_SERVICE_IDS, description: "Built-in service shorthand (for example openai, anthropic, google, deepseek). Supplies baseUrl and default providerType; cannot be combined with baseUrl." },
     providerType: knownProviderType,
     provider: { ...knownProviderType, deprecated: true, description: "Legacy spelling for providerType. Prefer providerType." },
     baseUrl: { type: "string", description: "Provider API base URL." },
     apiKey: { type: "string", description: "Provider credential. Keep this file private." },
+    listPrices,
     sameProviderAs: { type: "string", pattern: "\\S", description: "Concrete provider whose same internal model IDs have compatible native history. Does not inherit connection settings, tools or prices." },
     models: { type: "array", items: modelItem, description: "Preferred provider model list." },
     model: {
@@ -1165,11 +1264,16 @@ var providerObjectEntry = {
   },
   allOf: [
     {
+      if: { required: ["service"] },
+      then: { not: { required: ["baseUrl"] } }
+    },
+    ...serviceProtocolRules,
+    {
       if: effectiveProviderTypeIs("session-hash"),
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ["models", "model", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1177,7 +1281,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ["models", "model", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
       }
     },
     {

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tools;
@@ -92,6 +93,45 @@ internal sealed class ToolRegistry(
                 available
             )
         );
+    }
+
+    // Tools the host embedding this Main adds to master: the Desktop app's desktop_* tools
+    // (D-desktop-local-desktop-tools). Like browser tools they are discoverable, default-hidden
+    // master Node capabilities. A failure arrives as `code: message`, as from a remote Node.
+    internal void RegisterHostTools(INodeHostTools host)
+    {
+        foreach (var definition in host.Definitions().OfType<JsonObject>())
+        {
+            var name =
+                SessionWait.Text(definition["name"])
+                ?? throw new InvalidDataException("Tool definition requires a name.");
+            entries.Add(
+                name,
+                new(
+                    new JsonObject
+                    {
+                        ["type"] = "function",
+                        ["strict"] = false,
+                        ["name"] = name,
+                        ["description"] = definition["description"]?.DeepClone(),
+                        ["parameters"] = definition["parameters"]?.DeepClone(),
+                    },
+                    "node",
+                    false,
+                    async (_, args, token) =>
+                    {
+                        try
+                        {
+                            return await host.Execute(name, args, token);
+                        }
+                        catch (HostToolException error)
+                        {
+                            throw new InvalidOperationException(HostToolException.Text(error.Code, error.Message));
+                        }
+                    }
+                )
+            );
+        }
     }
 
     internal JsonArray ModelDefinitions() =>

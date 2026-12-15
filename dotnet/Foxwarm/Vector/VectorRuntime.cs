@@ -141,7 +141,11 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         }
     }
 
-    internal async Task<float[]> EmbeddingAsync(string text, bool query = false)
+    internal async Task<float[]> EmbeddingAsync(
+        string text,
+        bool query = false,
+        CancellationToken cancellationToken = default
+    )
     {
         var uri = new UriBuilder(config.BaseUrl!);
         uri.Path = uri.Path.TrimEnd('/') + "/embeddings";
@@ -151,9 +155,10 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         using var response = await embeddings.PostAsJsonAsync(
             uri.Uri,
             new JsonObject { ["model"] = "qwen3-embedding:0.6b", ["input"] = input },
-            MainJsonContext.Text.JsonObject
+            MainJsonContext.Text.JsonObject,
+            cancellationToken
         );
-        var bodyText = await response.Content.ReadAsStringAsync();
+        var bodyText = await response.Content.ReadAsStringAsync(cancellationToken);
         JsonObject? body;
         try
         {

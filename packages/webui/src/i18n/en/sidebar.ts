@@ -1,8 +1,10 @@
 // The Sidebar frame: brand row, navigation row, collapsed rail and the global settings split button.
 export default {
   'sidebar.collapse': 'Collapse sidebar',
+  'sidebar.collapseShortcut': 'Collapse sidebar ({shortcut})',
   'sidebar.pinOpen': 'Pin sidebar open',
   'sidebar.expand': 'Expand sidebar',
+  'sidebar.expandShortcut': 'Expand sidebar ({shortcut})',
   'sidebar.switchInstance': 'Switch instance',
   'sidebar.nav.label': 'Workspace',
   'sidebar.nav.system': 'System',
@@ -11,7 +13,6 @@ export default {
   'sidebar.nav.proposals': 'Proposals',
   'sidebar.nav.proposalsOpen': { one: 'Proposals: {count} open', other: 'Proposals: {count} open' },
   'sidebar.nav.search': 'Search',
-  'sidebar.nav.searchTitle': 'Search history',
   'sidebar.nav.nodes': 'Nodes',
   'sidebar.newSession': 'New session',
   'sidebar.newSessionOptions': 'New session options',

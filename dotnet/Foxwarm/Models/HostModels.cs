@@ -34,6 +34,8 @@ internal sealed record ConcreteHostModel(
     internal IReadOnlyList<int> RetryIntervalsMs { get; init; } =
         HostModels.DefaultRetryIntervalsMs;
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
+    internal string? DisplayName { get; init; }
+    internal ModelResolutionInfo? Resolution { get; init; }
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
     internal Uri BaseUri =>
         new(
@@ -54,6 +56,9 @@ internal sealed partial class HostModels
     {
         "models",
         "model",
+        "service",
+        "listPrices",
+        "knownAs",
         "baseUrl",
         "apiKey",
         "requestCompression",
@@ -258,8 +263,66 @@ internal sealed partial class HostModels
         );
     }
 
-    internal static HostModels Parse(JsonObject root, JsonObject app)
+    private sealed record RawLeafSpec(
+        string ProviderKey,
+        string Id,
+        string Key,
+        string Type,
+        KnownServiceRow? DeclaredService,
+        ListPricesOptions ListPrices,
+        JsonObject Provider,
+        JsonObject? Model,
+        ResponsesWsSettings WsSettings,
+        string? UpstreamModelId,
+        string? KnownAs,
+        string? SameModelAs,
+        bool SingleModelAlias
+    );
+
+    internal static ConcreteHostModel RebuildLeafForPreview(
+        ConcreteHostModel existingLeaf,
+        JsonObject provider,
+        JsonObject? model,
+        JsonObject defaults,
+        JsonObject llm,
+        KnownModels known
+    )
     {
+        var declaredService = known.FindService(existingLeaf.Resolution?.DeclaredServiceId);
+        var listPrices = provider.ContainsKey("listPrices")
+            ? ModelUsageCost.ValidateListPrices(provider["listPrices"])
+            : ListPricesOptions.Default;
+        var spec = new RawLeafSpec(
+            existingLeaf.ProviderKey,
+            existingLeaf.ModelId,
+            existingLeaf.Key,
+            existingLeaf.ProviderType,
+            declaredService,
+            listPrices,
+            provider,
+            model,
+            existingLeaf.WsSettings,
+            Text(existingLeaf.Configuration, "upstreamModelId"),
+            Text(existingLeaf.Configuration, "knownAs"),
+            Text(existingLeaf.Configuration, "sameModelAs"),
+            SingleModelAlias: false
+        );
+        return Build(
+            spec,
+            existingLeaf.Resolution?.Match ?? KnownModelMatch.None,
+            known,
+            defaults,
+            llm
+        );
+    }
+
+    internal static HostModels Parse(
+        JsonObject root,
+        JsonObject app,
+        KnownModels? knownModels = null
+    )
+    {
+        var known = knownModels ?? KnownModels.Default;
         Foxwarm.Secrets.SecretReferences.Validate(
             root,
             Foxwarm.Secrets.SecretSinks.Models,
@@ -274,6 +337,8 @@ internal sealed partial class HostModels
         var display = new List<string>();
         var virtuals = new List<(string Key, JsonObject Config)>();
         var aliases = new List<(string Key, string Target)>();
+        var rawLeaves = new List<RawLeafSpec>();
+        var rawLeavesByKey = new Dictionary<string, RawLeafSpec>(StringComparer.Ordinal);
         var llm = app["llm"] as JsonObject ?? new JsonObject();
         var defaults = root.ContainsKey("defaults")
             ? root["defaults"] as JsonObject
@@ -294,17 +359,37 @@ internal sealed partial class HostModels
             var provider =
                 raw as JsonObject
                 ?? throw new InvalidDataException("Provider must be an object or alias string.");
-            foreach (var field in new[] { "upstreamModelId", "sameModelAs" })
+            foreach (var field in new[] { "upstreamModelId", "sameModelAs", "knownAs" })
                 if (provider.ContainsKey(field))
                     throw new InvalidDataException(field + " belongs on model objects.");
-            var type = ProviderType(provider);
-            if (type is "session-hash" or "failover")
+            var explicitType = ExplicitProviderType(provider);
+            if (explicitType is "session-hash" or "failover")
             {
                 virtuals.Add((providerKey, provider));
                 continue;
             }
+            KnownServiceRow? declaredService = null;
+            if (provider.ContainsKey("service"))
+            {
+                var serviceId = Text(provider, "service")?.Trim();
+                if (string.IsNullOrEmpty(serviceId))
+                    throw new InvalidDataException("service must be a nonempty string.");
+                declaredService =
+                    known.FindService(serviceId)
+                    ?? throw new InvalidDataException("Unknown service: " + serviceId + ".");
+                if (provider.ContainsKey("baseUrl"))
+                    throw new InvalidDataException("service cannot be combined with baseUrl.");
+            }
+            var type = explicitType ?? declaredService?.ProviderType ?? "openai";
             if (!SetupProviderRequests.IsSupportedProviderType(type))
                 throw new InvalidDataException("Unsupported providerType: " + type + ".");
+            if (declaredService is not null && !declaredService.SupportsProtocol(type))
+                throw new InvalidDataException(
+                    $"Service {declaredService.Id} does not support providerType {type}."
+                );
+            var listPrices = provider.ContainsKey("listPrices")
+                ? ModelUsageCost.ValidateListPrices(provider["listPrices"])
+                : ListPricesOptions.Default;
             ValidateDefaults(provider, "Provider " + providerKey);
             foreach (var key in new[] { "targets", "failureThreshold", "cooldownMs" })
                 if (provider.ContainsKey(key))
@@ -321,16 +406,23 @@ internal sealed partial class HostModels
                 );
             if (members.Length == 0)
             {
-                models[providerKey] = Build(
+                var spec = new RawLeafSpec(
                     providerKey,
                     "",
+                    providerKey,
                     type,
+                    declaredService,
+                    listPrices,
                     provider,
                     null,
-                    defaults,
-                    llm,
-                    wsSettings
+                    wsSettings,
+                    null,
+                    null,
+                    null,
+                    SingleModelAlias: false
                 );
+                rawLeaves.Add(spec);
+                rawLeavesByKey[spec.Key] = spec;
                 display.Add(providerKey);
             }
             foreach (var member in members)
@@ -344,15 +436,101 @@ internal sealed partial class HostModels
                     : Text(item, "id")?.Trim() ?? "";
                 if (item is not null && id.Length == 0)
                     throw new InvalidDataException("Model object requires a nonempty id.");
-                var leaf = Build(providerKey, id, type, provider, item, defaults, llm, wsSettings);
+                string? upstream = null;
+                string? knownAs = null;
+                string? sameModelAs = null;
+                if (item is not null)
+                {
+                    if (item.ContainsKey("upstreamModelId"))
+                    {
+                        upstream = Text(item, "upstreamModelId")?.Trim();
+                        if (string.IsNullOrEmpty(upstream))
+                            throw new InvalidDataException(
+                                "upstreamModelId must be a nonempty string."
+                            );
+                    }
+                    if (item.ContainsKey("knownAs"))
+                    {
+                        knownAs = Text(item, "knownAs")?.Trim();
+                        if (string.IsNullOrEmpty(knownAs))
+                            throw new InvalidDataException("knownAs must be a nonempty string.");
+                    }
+                    foreach (var forbidden in new[] { "sameProviderAs", "service", "listPrices" })
+                        if (item.ContainsKey(forbidden))
+                            throw new InvalidDataException(
+                                forbidden + " belongs on provider objects."
+                            );
+                    sameModelAs = ModelHistoryCompatibility.Reference(item, "sameModelAs");
+                }
                 var key = providerKey + "/" + id;
-                models[key] = leaf;
-                // The bare provider key of a single-model provider stays a lookup alias; the
-                // provider-qualified key is the one listed and reported.
-                if (members.Length == 1)
-                    models[providerKey] = leaf;
+                var spec = new RawLeafSpec(
+                    providerKey,
+                    id,
+                    key,
+                    type,
+                    declaredService,
+                    listPrices,
+                    provider,
+                    item,
+                    wsSettings,
+                    upstream,
+                    knownAs,
+                    sameModelAs,
+                    SingleModelAlias: members.Length == 1
+                );
+                rawLeaves.Add(spec);
+                rawLeavesByKey[key] = spec;
                 display.Add(key);
             }
+        }
+
+        // Resolve built-in matches across concrete leaves (including sameModelAs chains).
+        var matchCache = new Dictionary<string, KnownModelMatch>(StringComparer.Ordinal);
+        KnownModelMatch ResolveKnownMatch(RawLeafSpec spec, HashSet<string> visiting)
+        {
+            if (matchCache.TryGetValue(spec.Key, out var cached))
+                return cached;
+            var match = known.Match(
+                spec.Id,
+                spec.UpstreamModelId,
+                spec.KnownAs,
+                sameModelMatch: () =>
+                {
+                    if (spec.SameModelAs is null)
+                        return null;
+                    if (
+                        !rawLeavesByKey.TryGetValue(
+                            spec.ProviderKey + "/" + spec.SameModelAs,
+                            out var target
+                        ) && !rawLeavesByKey.TryGetValue(spec.SameModelAs, out target)
+                    )
+                        return null;
+                    if (!visiting.Add(target.Key))
+                        return null;
+                    try
+                    {
+                        return ResolveKnownMatch(target, visiting);
+                    }
+                    finally
+                    {
+                        visiting.Remove(target.Key);
+                    }
+                }
+            );
+            matchCache[spec.Key] = match;
+            return match;
+        }
+
+        foreach (var spec in rawLeaves)
+        {
+            var visiting = new HashSet<string>(StringComparer.Ordinal) { spec.Key };
+            var match = ResolveKnownMatch(spec, visiting);
+            var leaf = Build(spec, match, known, defaults, llm);
+            models[spec.Key] = leaf;
+            // The bare provider key of a single-model provider stays a lookup alias; the
+            // provider-qualified key is the one listed and reported.
+            if (spec.SingleModelAlias)
+                models[spec.ProviderKey] = leaf;
         }
         // A string alias selects its target leaf: the same entry, without routing or settings of
         // its own. Virtual targets below may name it and resolve to that leaf.
@@ -496,7 +674,7 @@ internal sealed partial class HostModels
     internal IEnumerable<KeyValuePair<string, ConcreteHostModel>> Entries =>
         owner is null ? entries : Capture().Entries;
 
-    private static string ProviderType(JsonObject provider)
+    internal static string? ExplicitProviderType(JsonObject provider)
     {
         foreach (var field in new[] { "providerType", "provider" })
         {
@@ -511,6 +689,18 @@ internal sealed partial class HostModels
             return SessionWait.Text(raw)
                 ?? throw new InvalidDataException("Unsupported providerType.");
         }
+        return null;
+    }
+
+    internal static string ProviderType(JsonObject provider, KnownModels? knownModels = null)
+    {
+        if (ExplicitProviderType(provider) is { } explicitType)
+            return explicitType;
+        if (
+            Text(provider, "service") is { } serviceId
+            && (knownModels ?? KnownModels.Default).FindService(serviceId) is { } service
+        )
+            return service.ProviderType;
         return "openai";
     }
 

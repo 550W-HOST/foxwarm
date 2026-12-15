@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using Foxwarm.CliNode;
+using Foxwarm.DesktopControl;
 using Foxwarm.NodeApp;
+using Foxwarm.Nodes;
 
 namespace Foxwarm.Tests;
 
@@ -76,8 +78,8 @@ public sealed class DesktopToolsTests
     private static async Task<JsonObject> Call(DesktopTools tools, string tool, JsonObject? args = null, CancellationToken token = default) =>
         (JsonObject)await tools.Execute(tool, args ?? new JsonObject(), token);
 
-    private static async Task<NodeFileException> Fails(DesktopTools tools, string tool, JsonObject args) =>
-        await Assert.ThrowsAsync<NodeFileException>(() => tools.Execute(tool, args, default));
+    private static async Task<HostToolException> Fails(DesktopTools tools, string tool, JsonObject args) =>
+        await Assert.ThrowsAsync<HostToolException>(() => tools.Execute(tool, args, default));
 
     private static JsonObject Action(string frame, params JsonObject[] actions) =>
         new() { ["frame"] = frame, ["actions"] = new JsonArray(actions) };
@@ -374,7 +376,7 @@ public sealed class DesktopToolsTests
         );
         await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
         tools.Enabled = false;
-        var error = await Assert.ThrowsAsync<NodeFileException>(() => running);
+        var error = await Assert.ThrowsAsync<HostToolException>(() => running);
         Assert.Equal("desktop_off", error.Code);
         Assert.Contains("actions[0] was performed.", error.Message);
         Assert.DoesNotContain(driver.Events, input => input.Kind == DesktopInputKind.Text);
@@ -506,7 +508,7 @@ public sealed class DesktopToolsTests
             Assert.False(reopened.DesktopControl);
             Assert.Equal(
                 "desktop_off",
-                (await Assert.ThrowsAsync<NodeFileException>(() => reopened.Desktop!.Execute(DesktopToolCopy.Screenshot, null, default))).Code
+                (await Assert.ThrowsAsync<HostToolException>(() => reopened.Desktop!.Execute(DesktopToolCopy.Screenshot, null, default))).Code
             );
             reopened.SetDesktopControl(true);
         }

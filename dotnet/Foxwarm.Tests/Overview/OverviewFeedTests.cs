@@ -64,6 +64,25 @@ public sealed class OverviewFeedTests
         );
 
     [Fact]
+    public void Rows_place_background_commands_on_the_Nodes_they_run_on()
+    {
+        // The Session moved to master after starting a command on another Node.
+        var row = ActiveRow("main/moved");
+        row["_runningExecs"] = 3;
+        row["_runningExecNodes"] = new JsonObject { ["build/box"] = 2, ["master"] = 1 };
+        var projected = OverviewState.Project(row)!;
+        Assert.Equal("master", projected["node"]!.GetValue<string>());
+        Assert.Equal(3, projected["execs"]!.GetValue<double>());
+        Assert.True(
+            JsonNode.DeepEquals(
+                new JsonObject { ["build/box"] = 2, ["master"] = 1 },
+                projected["execNodes"]
+            )
+        );
+        Assert.Null(OverviewState.Project(ActiveRow("main/plain"))!["execNodes"]);
+    }
+
+    [Fact]
     public async Task Snapshot_then_deltas_carry_every_flow_kind_in_order()
     {
         await using var feed = new OverviewFeed(

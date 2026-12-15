@@ -23,6 +23,9 @@ internal sealed record SecretMetadata(
 internal sealed class SecretStoreLockedException(string message, Exception? inner = null)
     : InvalidOperationException(message, inner);
 
+internal sealed class SecretAlreadyExistsException(string name)
+    : InvalidOperationException($"Secret `{name}` already exists.");
+
 // Main-only encrypted, write-only store. Values are readable only through Resolve, which
 // serves configuration sinks and the redactor; no route or tool returns them.
 internal sealed partial class SecretStore
@@ -191,7 +194,7 @@ internal sealed partial class SecretStore
             var now = Now();
             var entry = entries[name] as JsonObject;
             if (create && entry is not null && Current(entry) is not null)
-                throw new InvalidOperationException($"Secret `{name}` already exists.");
+                throw new SecretAlreadyExistsException(name);
             if (entry is null)
                 entries[name] = entry = new JsonObject
                 {

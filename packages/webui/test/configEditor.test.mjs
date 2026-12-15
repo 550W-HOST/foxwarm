@@ -78,3 +78,44 @@ test('Agent rule layer schema accepts policy rules without caller selectors', ()
   for (const document of invalid) assert.equal(validate(document), false, JSON.stringify(document))
   assert.equal(documentUris.agentRulesYamlModelUri('docs writer'), 'inmemory://foxwarm/system/agents/docs%20writer/foxwarm-agent-rules.yaml')
 })
+
+test('models config schema validates service shorthand, knownAs, listPrices and longContext pricing', () => {
+  assert.deepEqual(schemas.MODELS_CONFIG_SCHEMA, sharedSchemas.MODELS_CONFIG_SCHEMA)
+  const validate = new Ajv({ allErrors: true, strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)
+  const valid = [
+    {
+      providers: {
+        main: { service: 'openai', apiKey: 'k', models: ['m-a'] },
+        mainWs: { service: 'openai', providerType: 'openai-ws', apiKey: 'k', models: ['m-a'] },
+        claude: { service: 'anthropic', apiKey: 'k', messageThreads: true, models: ['m-b'] },
+        ds: { service: 'deepseek', apiKey: 'k', historyReasoningField: 'reasoning', models: ['m-c'] },
+        dsAnt: { service: 'deepseek', providerType: 'anthropic', apiKey: 'k', models: ['m-c'] },
+        xaiComp: { service: 'xai', providerType: 'openai-completions', apiKey: 'k', models: ['m-x'] },
+        relay: {
+          providerType: 'openai-ws',
+          baseUrl: 'https://relay.example/v1',
+          listPrices: { scale: 0.5, longContext: false },
+          models: [
+            { id: 'custom', knownAs: 'ref-model', pricing: { input: 2, cached: 0.1, output: 10, longContext: { above: 272000, input: 4, cached: 0.2, output: 15 } } },
+          ],
+        },
+        unpriced: { providerType: 'openai-completions', baseUrl: 'https://x.example/v1', listPrices: false, models: ['m-d'] },
+      },
+    },
+  ]
+  for (const doc of valid) assert.equal(validate(doc), true, `${JSON.stringify(doc)}: ${JSON.stringify(validate.errors)}`)
+  const invalid = [
+    { providers: { a: { service: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['m'] } } },
+    { providers: { a: { service: 'unknown-svc', models: ['m'] } } },
+    { providers: { a: { service: 'anthropic', providerType: 'openai-ws', models: ['m'] } } },
+    { providers: { a: { service: 'google', providerType: 'anthropic', models: ['m'] } } },
+    { providers: { a: { service: 'deepseek', providerType: 'openai-ws', models: ['m'] } } },
+    { providers: { a: { knownAs: 'ref', models: ['m'] } } },
+    { providers: { a: { providerType: 'failover', service: 'openai', targets: ['x/a', 'x/b'] } } },
+    { providers: { a: { listPrices: { unknown: true }, models: ['m'] } } },
+    { providers: { a: { models: [{ id: 'm', service: 'openai' }] } } },
+    { providers: { a: { models: [{ id: 'm', listPrices: false }] } } },
+    { providers: { a: { models: [{ id: 'm', pricing: { input: 1, cached: 0.1, output: 2, longContext: { above: 0, input: 2, cached: 0.2, output: 4 } } }] } } },
+  ]
+  for (const doc of invalid) assert.equal(validate(doc), false, JSON.stringify(doc))
+})

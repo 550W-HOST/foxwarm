@@ -9,14 +9,560 @@ import * as esbuild from 'esbuild'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const temp = await mkdtemp(path.join(tmpdir(), 'foxwarm-setup-models-'))
 const bundle = path.join(temp, 'setupModels.cjs')
-await esbuild.build({ entryPoints: [path.join(root, 'src/setupModels.ts')], outfile: bundle, bundle: true, format: 'cjs', platform: 'node', target: 'node20', logLevel: 'silent' })
-const { formFromPreset, defaultModelsYaml, readModelSetupForm } = await import(pathToFileURL(bundle).href)
+await esbuild.build({
+  entryPoints: [path.join(root, 'src/setupModels.ts')],
+  outfile: bundle,
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  target: 'node20',
+  logLevel: 'silent',
+})
+const mod = await import(pathToFileURL(bundle).href)
 test.after(() => rm(temp, { recursive: true, force: true }))
 
-test('first-run YAML reads back with the preset’s first model as default', () => {
-  const preset = formFromPreset('openai')
-  assert.ok(preset.models.length > 0)
-  const reading = readModelSetupForm(defaultModelsYaml())
-  assert.equal(reading.ok, true)
-  assert.equal(reading.form.defaultModel, preset.models[0].id)
+// Mirrors real KnownServiceRow.ToJson() shape (`protocols`, `protocolBaseUrls`, `extraHosts`).
+const SYNTH_SERVICES = [
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    group: 'popular',
+    providerType: 'openai-responses',
+    baseUrl: 'https://api.openai.com/v1',
+    protocols: ['openai-responses', 'openai-ws', 'openai-completions'],
+    requiresKey: true,
+    keyPrefix: ['sk-proj-', 'sk-'],
+    listModels: true,
+    supports: ['perMessageEffort'],
+    recommendedModels: ['synth-pro'],
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic',
+    group: 'popular',
+    providerType: 'anthropic',
+    baseUrl: 'https://api.anthropic.com',
+    protocols: ['anthropic'],
+    requiresKey: true,
+    keyPrefix: ['sk-ant-'],
+    listModels: true,
+    supports: ['perMessageEffort'],
+    recommendedModels: ['claude-sonnet-5'],
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    group: 'popular',
+    providerType: 'openai-completions',
+    baseUrl: 'https://api.deepseek.com',
+    protocols: ['openai-completions', 'anthropic'],
+    protocolBaseUrls: {
+      'openai-completions': 'https://api.deepseek.com',
+      anthropic: 'https://api.deepseek.com/anthropic',
+    },
+    requiresKey: true,
+    keyPrefix: ['sk-'],
+    listModels: true,
+    supports: [],
+    recommendedModels: ['deepseek-chat'],
+  },
+  {
+    id: 'moonshot',
+    name: 'Kimi',
+    group: 'more',
+    providerType: 'openai-completions',
+    baseUrl: 'https://api.moonshot.ai/v1',
+    protocols: ['openai-completions'],
+    extraHosts: ['api.moonshot.cn'],
+    requiresKey: true,
+    keyPrefix: ['sk-'],
+    listModels: true,
+    supports: [],
+    recommendedModels: ['kimi-k2'],
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    group: 'local',
+    providerType: 'openai-completions',
+    baseUrl: 'http://localhost:11434/v1',
+    protocols: ['openai-completions'],
+    requiresKey: false,
+    keyPrefix: [],
+    listModels: true,
+    supports: [],
+    recommendedModels: [],
+  },
+]
+
+function diffLineCount(before, after) {
+  const a = before.split('\n')
+  const b = after.split('\n')
+  let changed = Math.abs(a.length - b.length)
+  const len = Math.min(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) changed++
+  }
+  return changed
+}
+
+test('minimal one-line diff preserves comments, quotes, anchors and flow sequences verbatim', () => {
+  const original = `# Top file comment
+default: "relay/alpha-pro" # default comment
+defaults:
+  idleCompactMinutes: 55
+providers:
+  # Primary relay comment
+  relay:
+    baseUrl: https://relay.example/v1
+    apiKey: \${secret:relay-key}
+    extraFlags: [yes,no]
+    models:
+      - &shared
+        id: shared-model
+        contextLimit: 200000
+      - id: "quoted-model" # inline model comment
+        contextLimit: 200000 # keep trailing comment
+        xCustomFlag: keep-me
+  other:
+    providerType: openai-responses
+    baseUrl: https://other.example/v1
+    apiKey: \${secret:other-key}
+    models:
+      - *shared
+`
+  // 1. Editing one scalar produces a 1-line diff, keeps trailing comment, keeps [yes,no] byte-identical.
+  const edited = mod.setModelFieldInYaml(original, 'relay', 'quoted-model', 'contextLimit', 340000)
+  assert.equal(diffLineCount(original, edited), 1, 'single scalar edit must produce a one-line diff')
+  assert.match(edited, /contextLimit: 340000 # keep trailing comment/)
+  assert.match(edited, /extraFlags: \[yes,no\]/)
+  assert.match(edited, /default: "relay\/alpha-pro" # default comment/)
+  assert.match(edited, /&shared/)
+  assert.match(edited, /\*shared/)
+
+  // 2. Updating default keeps double quotes and inline comment in a 1-line diff.
+  const defEdited = mod.setDefaultModelInYaml(edited, 'other/shared-model')
+  assert.equal(diffLineCount(edited, defEdited), 1)
+  assert.match(defEdited, /default: "other\/shared-model" # default comment/)
+  assert.match(defEdited, /extraFlags: \[yes,no\]/)
+
+  // 3. Removing a field from a 1-extra-key model collapses back while preserving quotes & inline comment.
+  const twoKey = `providers:\n  p:\n    service: openai\n    models:\n      - id: "quoted-id" # keep me\n        contextLimit: 200000\n`
+  const collapsed = mod.removeModelFieldInYaml(twoKey, 'p', 'quoted-id', 'contextLimit')
+  assert.match(collapsed, /- "quoted-id" # keep me/)
+  assert.doesNotMatch(collapsed, /contextLimit:/)
+})
+
+test('anchored rows, aliases, models:*rows, scalar models and model: compat are never corrupted', () => {
+  const yaml = `defaults:
+  contextLimit: 200000
+providers:
+  a:
+    providerType: openai-responses
+    baseUrl: https://a.example/v1
+    apiKey: k1
+    models:
+      - &shared
+        id: demo
+        contextLimit: 200000
+        xKeep: 1
+  b:
+    providerType: openai-responses
+    baseUrl: https://b.example/v1
+    apiKey: k2
+    contextLimit: 300000
+    models:
+      - *shared
+      - other
+  c:
+    providerType: openai-completions
+    baseUrl: https://c.example/v1
+    apiKey: k3
+    models: legacy-single
+  d:
+    providerType: openai-completions
+    baseUrl: https://d.example/v1
+    apiKey: k4
+    model: compat-single
+`
+  const outline = mod.inspectModelsYaml(yaml)
+  assert.equal(outline.ok, true)
+  assert.equal(outline.modelEditability['a/demo'].editable, false)
+  assert.equal(outline.modelEditability['a/demo'].reason, 'shared-anchor')
+  assert.equal(outline.modelEditability['b/demo'].editable, false)
+  assert.equal(outline.modelEditability['b/demo'].reason, 'alias')
+  assert.equal(outline.modelEditability['b/other'].editable, true)
+  assert.equal(outline.providers.c.modelsForm, 'scalar')
+  assert.equal(outline.providers.d.modelsForm, 'compat-model')
+
+  // Cleanup refuses to mutate the shared anchored row &shared.
+  const cleaned = mod.applyRedundantCleanupInYaml(yaml, [
+    { scope: 'model', providerKey: 'a', modelId: 'demo', field: 'contextLimit', value: 200000, fallbackSource: 'defaults' },
+  ])
+  assert.equal(cleaned, yaml)
+
+  // Adding models refuses to rebuild scalar `models: legacy-single` or compat `model: compat-single`.
+  assert.equal(mod.addModelsToProviderInYaml(yaml, 'c', ['extra']), yaml)
+  assert.equal(mod.addModelsToProviderInYaml(yaml, 'd', ['extra']), yaml)
+})
+
+test('pasted :8080 curl and Kimi .cn preserve exact endpoint; protocols and .env lines parse cleanly', () => {
+  // 1. Pasted localhost:8080 curl must NOT turn into Ollama :11434.
+  const localCurl = mod.parsePastedInput(
+    `curl http://localhost:8080/v1/chat/completions -H "Authorization: Bearer sk-local-8080-token"`,
+    SYNTH_SERVICES
+  )
+  assert.equal(localCurl?.kind, 'url')
+  assert.equal(localCurl?.service, null)
+  assert.equal(localCurl?.baseUrl, 'http://localhost:8080/v1')
+  assert.equal(localCurl?.providerType, 'openai-completions')
+  assert.equal(localCurl?.apiKey, 'sk-local-8080-token')
+
+  // 2. Kimi api.moonshot.cn must NOT turn into api.moonshot.ai.
+  const kimiCn = mod.parsePastedInput('https://api.moonshot.cn/v1', SYNTH_SERVICES)
+  assert.equal(kimiCn?.kind, 'url')
+  assert.equal(kimiCn?.service, null)
+  assert.equal(kimiCn?.baseUrl, 'https://api.moonshot.cn/v1')
+
+  // 3. Exact OpenAI Chat Completions curl matches OpenAI AND keeps Chat Completions protocol.
+  const openaiChat = mod.parsePastedInput(
+    `curl https://api.openai.com/v1/chat/completions -H "Authorization: Bearer sk-proj-abc123456"`,
+    SYNTH_SERVICES
+  )
+  assert.equal(openaiChat?.kind, 'url')
+  assert.equal(openaiChat?.service?.id, 'openai')
+  assert.equal(openaiChat?.providerType, 'openai-completions')
+
+  // 4. Exact DeepSeek Anthropic URL matches DeepSeek AND keeps anthropic protocol.
+  const dsAnthropic = mod.parsePastedInput('https://api.deepseek.com/anthropic/v1/messages', SYNTH_SERVICES)
+  assert.equal(dsAnthropic?.kind, 'url')
+  assert.equal(dsAnthropic?.service?.id, 'deepseek')
+  assert.equal(dsAnthropic?.providerType, 'anthropic')
+
+  // 5. serviceAllProtocols reads server `protocols` field (3 for OpenAI, 2 for DeepSeek).
+  assert.deepEqual(mod.serviceAllProtocols(SYNTH_SERVICES.find((s) => s.id === 'openai')), [
+    'openai-responses',
+    'openai-ws',
+    'openai-completions',
+  ])
+  assert.deepEqual(mod.serviceAllProtocols(SYNTH_SERVICES.find((s) => s.id === 'deepseek')), [
+    'openai-completions',
+    'anthropic',
+  ])
+
+  // 6. Multi-line .env and single `export VAR=...` are parsed line-by-line without concatenation.
+  const multiEnv = mod.parsePastedInput(
+    `OPENAI_API_KEY="sk-env-secret-123456"\nOPENAI_BASE_URL=https://gateway.example/v1\n`,
+    SYNTH_SERVICES
+  )
+  assert.equal(multiEnv?.kind, 'url')
+  assert.equal(multiEnv?.baseUrl, 'https://gateway.example/v1')
+  assert.equal(multiEnv?.apiKey, 'sk-env-secret-123456')
+
+  const singleExport = mod.parsePastedInput(`export OPENAI_API_KEY=sk-proj-export-99887766`, SYNTH_SERVICES)
+  assert.equal(singleExport?.kind, 'service-key')
+  assert.equal(singleExport?.service.id, 'openai')
+  assert.equal(singleExport?.apiKey, 'sk-proj-export-99887766')
+})
+
+test('provider, alias and advisor collisions are refused; undeclared providerType stays undeclared', () => {
+  const yaml = `default: main/m1
+providers:
+  main:
+    baseUrl: https://main.example/v1
+    apiKey: k1
+    models:
+      - m1
+  advisor:
+    providerType: failover
+    targets:
+      - main/m1
+  fast: main/m1
+`
+  const outline = mod.inspectModelsYaml(yaml)
+  assert.equal(outline.ok, true)
+  assert.equal(outline.advisorConflict, true)
+  assert.deepEqual(outline.allEntryKeys, ['main', 'advisor', 'fast'])
+
+  // Adding a provider colliding with an existing alias or virtual route is a no-op.
+  assert.equal(
+    mod.addProviderToYaml(yaml, {
+      providerKey: 'fast',
+      providerType: 'openai-responses',
+      baseUrl: 'https://fast.example/v1',
+      apiKey: 'k2',
+      models: ['m2'],
+    }),
+    yaml
+  )
+  // Setting advisor alias refuses to overwrite the existing `advisor` failover route.
+  assert.equal(mod.setAliasInYaml(yaml, 'advisor', 'main/m1'), yaml)
+
+  // Delta-only provider update keeps undeclared providerType undeclared.
+  const updated = mod.updateProviderSettingsInYaml(yaml, 'main', { contextLimit: 300000 })
+  assert.match(updated, /contextLimit: 300000/)
+  assert.doesNotMatch(updated.split('advisor:')[0], /providerType:/)
+  // Empty patch produces byte-identical output.
+  assert.equal(mod.updateProviderSettingsInYaml(yaml, 'main', {}), yaml)
+})
+
+test('export DEEPSEEK_API_KEY beats generic sk- prefix; multi-group .env never mixes URL and key; extraHeaders keep numbers/booleans', () => {
+  // Variable name decides service before generic `sk-` prefix.
+  const ds = mod.parsePastedInput('export DEEPSEEK_API_KEY=sk-test-deepseek-synth', SYNTH_SERVICES)
+  assert.equal(ds?.kind, 'service-key')
+  assert.equal(ds?.service.id, 'deepseek')
+  assert.equal(ds?.apiKey, 'sk-test-deepseek-synth')
+
+  // Multi-group `.env` must never combine OpenAI's URL with Anthropic's key.
+  const multi = mod.parsePastedInput(
+    'OPENAI_BASE_URL=https://proxy.example/v1\nANTHROPIC_API_KEY=sk-ant-synth-123456\n',
+    SYNTH_SERVICES
+  )
+  assert.equal(multi?.kind, 'env-ambiguous')
+  assert.equal(multi?.choices.length, 2)
+  assert.equal(multi?.choices[0].kind, 'url')
+  assert.equal(multi?.choices[0].baseUrl, 'https://proxy.example/v1')
+  assert.equal(multi?.choices[0].apiKey, undefined)
+  assert.equal(multi?.choices[1].kind, 'service-key')
+  assert.equal(multi?.choices[1].service.id, 'anthropic')
+  assert.equal(multi?.choices[1].apiKey, 'sk-ant-synth-123456')
+
+  // Numeric and boolean extraHeaders + aliased baseUrl: *endpoint are preserved on inspect.
+  const headerYaml = `x-endpoint: &endpoint https://gw.example/v1
+default: gw/m1
+providers:
+  gw:
+    providerType: openai-completions
+    baseUrl: *endpoint
+    apiKey: k1
+    extraHeaders:
+      X-Int: 42
+      X-Bool: true
+      X-Str: test
+    models:
+      - m1
+`
+  const outline = mod.inspectModelsYaml(headerYaml)
+  assert.equal(outline.ok, true)
+  assert.equal(outline.providers.gw.baseUrl, 'https://gw.example/v1')
+  assert.equal(outline.providers.gw.fieldEditability.baseUrl.editable, false)
+  assert.deepEqual(outline.providers.gw.extraHeaders, { 'X-Int': 42, 'X-Bool': true, 'X-Str': 'test' })
+})
+
+test('field-level anchors, anchored id, models:&rows definition side, providers:*t, and block-scalar splice are safe', () => {
+  // 1. Field-level anchors: contextLimit: &window, apiKey: &key, pricing: &rates, id: &identifier
+  const fieldAnchorsYaml = `default: a/m
+providers:
+  a:
+    providerType: openai-completions
+    baseUrl: https://a.example/v1
+    apiKey: &key sk-shared-key
+    models:
+      - id: &identifier m
+        contextLimit: &window 200000
+        maxOutput: 8192
+        pricing: &rates
+          input: 1
+          cached: 0.5
+          output: 2
+      - id: n
+        contextLimit: *window
+        pricing: *rates
+  b:
+    providerType: openai-completions
+    baseUrl: https://b.example/v1
+    apiKey: *key
+    models:
+      - *identifier
+`
+  const outline = mod.inspectModelsYaml(fieldAnchorsYaml)
+  assert.equal(outline.ok, true)
+  assert.equal(outline.providers.a.fieldEditability.apiKey.editable, false)
+  assert.equal(outline.providers.b.fieldEditability.apiKey.editable, false)
+  assert.equal(outline.modelFieldEditability['a/m'].contextLimit.editable, false)
+  assert.equal(outline.modelFieldEditability['a/n'].contextLimit.editable, false)
+  assert.equal(outline.modelFieldEditability['a/m'].pricing.editable, false)
+  assert.equal(outline.modelFieldEditability['a/m'].id.editable, false)
+  assert.equal(outline.modelFieldEditability['a/m'].maxOutput.editable, true)
+  assert.equal(outline.modelRemovable['a/m'], false)
+
+  // Editing any anchored/aliased field is refused (returns raw unchanged).
+  assert.equal(mod.setModelFieldInYaml(fieldAnchorsYaml, 'a', 'm', 'contextLimit', 345678), fieldAnchorsYaml)
+  assert.equal(mod.setModelFieldInYaml(fieldAnchorsYaml, 'a', 'm', 'pricing', { input: 9, cached: 4, output: 18 }), fieldAnchorsYaml)
+  assert.equal(mod.updateProviderSettingsInYaml(fieldAnchorsYaml, 'a', { apiKey: 'new-key' }), fieldAnchorsYaml)
+
+  // Resetting the ONLY override on a model with `id: &identifier m` removes the override
+  // WITHOUT collapsing to scalar so `&identifier` stays intact and valid.
+  const idAnchorOnlyYaml = `default: a/m
+providers:
+  a:
+    providerType: openai-completions
+    baseUrl: https://a.example/v1
+    apiKey: k1
+    models:
+      - id: &identifier m
+        maxOutput: 8192
+  b:
+    providerType: openai-completions
+    baseUrl: https://b.example/v1
+    apiKey: k2
+    models:
+      - *identifier
+`
+  const afterReset = mod.removeModelFieldInYaml(idAnchorOnlyYaml, 'a', 'm', 'maxOutput')
+  assert.match(afterReset, /id:\s*&identifier\s+m/)
+  assert.doesNotMatch(afterReset, /maxOutput/)
+  assert.equal(mod.inspectModelsYaml(afterReset).ok, true)
+
+  // 2. `providers: *t` at root: displayed read-only, Add provider refused (must not replace map).
+  const rootAliasYaml = `template: &t
+  a:
+    providerType: openai-completions
+    baseUrl: https://a.example/v1
+    apiKey: k1
+    models:
+      - m1
+default: a/m1
+providers: *t
+`
+  const rootAliasOutline = mod.inspectModelsYaml(rootAliasYaml)
+  assert.equal(rootAliasOutline.ok, true)
+  assert.equal(rootAliasOutline.providersEditability.editable, false)
+  assert.deepEqual(rootAliasOutline.providerOrder, ['a'])
+  assert.equal(
+    mod.addProviderToYaml(rootAliasYaml, {
+      providerKey: 'b',
+      providerType: 'openai-completions',
+      baseUrl: 'https://b.example/v1',
+      apiKey: 'k2',
+      models: ['m2'],
+    }),
+    rootAliasYaml
+  )
+
+  // 3. Anchored definition side of `models: &rows`: modelsEditability is false, addModels refused.
+  const anchoredSeqYaml = `default: a/m
+providers:
+  a:
+    providerType: openai-completions
+    baseUrl: https://a.example/v1
+    apiKey: k1
+    models: &rows
+      - m
+      - n
+  b:
+    providerType: openai-completions
+    baseUrl: https://b.example/v1
+    apiKey: k2
+    models: *rows
+`
+  const anchoredSeqOutline = mod.inspectModelsYaml(anchoredSeqYaml)
+  assert.equal(anchoredSeqOutline.ok, true)
+  assert.equal(anchoredSeqOutline.providers.a.modelsEditability.editable, false)
+  assert.equal(mod.addModelsToProviderInYaml(anchoredSeqYaml, 'a', ['extra']), anchoredSeqYaml)
+
+  // 4. Block-scalar splice (`apiKey: >- # comment`): must not swallow newline or corrupt next key.
+  const blockScalarYaml = `default: a/m
+providers:
+  a:
+    providerType: openai-completions
+    baseUrl: https://a.example/v1
+    apiKey: >- # comment
+      old-secret-value
+    models: [m]
+`
+  const afterBlockReplace = mod.updateProviderSettingsInYaml(blockScalarYaml, 'a', { apiKey: 'replacement' })
+  const blockCheck = mod.inspectModelsYaml(afterBlockReplace)
+  assert.equal(blockCheck.ok, true, `block-scalar replacement must produce valid YAML, got:\n${afterBlockReplace}`)
+  assert.equal(blockCheck.providers.a.apiKey, 'replacement')
+  assert.deepEqual(blockCheck.providers.a.modelIds, ['m'])
+})
+
+test('YAML editor model-ID completion forwards service:, providerKey, protocol, baseUrl alias and extraHeaders', async () => {
+  const compBundle = path.join(temp, 'modelsYamlCompletions.cjs')
+  await esbuild.build({
+    entryPoints: [path.join(root, 'src/modelsYamlCompletions.ts')],
+    outfile: compBundle,
+    bundle: true,
+    format: 'cjs',
+    platform: 'node',
+    target: 'node20',
+    logLevel: 'silent',
+    external: ['@codemirror/*'],
+  })
+  const compMod = await import(pathToFileURL(compBundle).href)
+
+  // Service shorthand with secret reference and numeric/boolean extraHeaders
+  const serviceYaml = `default: ds/deepseek-chat
+providers:
+  ds:
+    service: deepseek
+    apiKey: '\${secret:ds-key}'
+    extraHeaders:
+      X-Int: 42
+      X-Bool: true
+    models:
+      - deepseek-chat
+`
+  const offset = serviceYaml.indexOf('deepseek-chat', serviceYaml.indexOf('models:')) + 5
+  const ctx = compMod.getProviderModelCompletionContext(serviceYaml, offset)
+  assert.ok(ctx, 'completion context found for service: provider')
+  assert.equal(ctx.providerKey, 'ds')
+  assert.deepEqual(ctx.connection, {
+    service: 'deepseek',
+    apiKey: '${secret:ds-key}',
+    extraHeaders: { 'X-Int': 42, 'X-Bool': true },
+  })
+  assert.equal('providerType' in ctx.connection, false, 'must not invent providerType: openai for service: deepseek')
+
+  // Service + explicit alternate protocol (e.g. DeepSeek Anthropic)
+  const altProtoYaml = `providers:
+  ds:
+    service: deepseek
+    providerType: anthropic
+    apiKey: '\${secret:ds-key}'
+    models:
+      - deepseek-chat
+`
+  const altOffset = altProtoYaml.indexOf('deepseek-chat') + 4
+  const altCtx = compMod.getProviderModelCompletionContext(altProtoYaml, altOffset)
+  assert.deepEqual(altCtx?.connection, {
+    service: 'deepseek',
+    providerType: 'anthropic',
+    apiKey: '${secret:ds-key}',
+  })
+
+  // Aliased baseUrl: *endpoint resolves in completion
+  const aliasUrlYaml = `x-ep: &ep https://relay.example/v1
+providers:
+  relay:
+    providerType: openai-completions
+    baseUrl: *ep
+    apiKey: k1
+    models:
+      - custom-m
+`
+  const aliasOffset = aliasUrlYaml.indexOf('custom-m') + 4
+  const aliasCtx = compMod.getProviderModelCompletionContext(aliasUrlYaml, aliasOffset)
+  assert.deepEqual(aliasCtx?.connection, {
+    providerType: 'openai-completions',
+    baseUrl: 'https://relay.example/v1',
+    apiKey: 'k1',
+  })
+
+  // Legacy provider omitting apiKey includes providerKey so backend can match saved fallback
+  const legacyYaml = `providers:
+  legacy:
+    providerType: openai-completions
+    baseUrl: https://gw.example/v1
+    models:
+      - legacy-m
+`
+  const legacyOffset = legacyYaml.indexOf('legacy-m') + 4
+  const legacyCtx = compMod.getProviderModelCompletionContext(legacyYaml, legacyOffset)
+  assert.deepEqual(legacyCtx?.connection, {
+    providerKey: 'legacy',
+    providerType: 'openai-completions',
+    baseUrl: 'https://gw.example/v1',
+  })
 })

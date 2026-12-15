@@ -57,7 +57,9 @@ internal sealed partial class WebUIChannel
                                 mode,
                                 childLimit,
                                 previews: true,
-                                recentWindow: recent ? rootIds.ToHashSet(StringComparer.Ordinal) : null
+                                recentWindow: recent
+                                    ? rootIds.ToHashSet(StringComparer.Ordinal)
+                                    : null
                             );
                     foreach (var group in groups)
                     {
@@ -422,16 +424,38 @@ internal sealed partial class WebUIChannel
             (HttpRequest request) =>
                 ListResult(() =>
                 {
-                    SessionListQueries.Keys(request.Query.Keys, "q", "limit");
+                    SessionListQueries.Keys(
+                        request.Query.Keys,
+                        "q",
+                        "limit",
+                        "offset",
+                        "agent",
+                        "scope"
+                    );
                     var query = SessionCatalog.Trim(Query(request.Query, "q") ?? "");
                     if (query.Length is < 1 or > 256)
                         throw new SessionListQueryException(
                             "SESSION_LIST_SEARCH_INVALID",
                             "q must contain 1 to 256 characters."
                         );
+                    var agent = Query(request.Query, "agent");
+                    if (agent is not null && agent.Length is < 1 or > 200)
+                        throw new SessionListQueryException(
+                            "SESSION_LIST_SEARCH_INVALID",
+                            "agent must contain 1 to 200 characters."
+                        );
+                    var scope = Query(request.Query, "scope");
+                    if (scope is not null and not "topics")
+                        throw new SessionListQueryException(
+                            "SESSION_LIST_SEARCH_INVALID",
+                            "scope must be topics."
+                        );
                     return new SessionListQueries(runtime).Search(
                         query,
-                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100)
+                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
+                        SessionListQueries.Offset(Query(request.Query, "offset")),
+                        agent,
+                        scope == "topics"
                     );
                 })
         );

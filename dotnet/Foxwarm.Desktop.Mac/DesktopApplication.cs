@@ -23,6 +23,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
     private DesktopInstances? instances;
     // The instance window that was key last, directly or through one of its app windows.
     private DesktopWindow? lastActive;
+    // The open instance windows that have been key, most recently first, counting their app windows.
+    private readonly List<DesktopWindow> recent = [];
     private NSTimer? saveTimer;
 
     internal bool Exiting { get; private set; }
@@ -35,34 +37,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
 
     public override void DidFinishLaunching(NSNotification notification)
     {
-        var appMenu = new NSMenu();
-        appMenu.AddItem(new NSMenuItem("Open Foxwarm", (_, _) => main?.Show()));
-        appMenu.AddItem(NSMenuItem.SeparatorItem);
-        appMenu.AddItem(
-            new NSMenuItem(
-                "Quit Foxwarm",
-                "q",
-                (_, _) => NSApplication.SharedApplication.Terminate(null)
-            )
-        );
-        var menu = new NSMenu();
-        menu.AddItem(new NSMenuItem { Submenu = appMenu });
-        // No key equivalent: the focused page sees key equivalents before the menu does, and Code
-        // uses Command-N, Option-Command-N, Shift-Command-N and Option-Shift-Command-N.
-        var file = new NSMenu("File");
-        file.AddItem(new NSMenuItem("New Window", (_, _) => NewWindow()));
-        menu.AddItem(new NSMenuItem("File") { Submenu = file });
-        var edit = new NSMenu("Edit");
-        edit.AddItem(new NSMenuItem("Undo", new ObjCRuntime.Selector("undo:"), "z"));
-        edit.AddItem(new NSMenuItem("Cut", new ObjCRuntime.Selector("cut:"), "x"));
-        edit.AddItem(new NSMenuItem("Copy", new ObjCRuntime.Selector("copy:"), "c"));
-        edit.AddItem(new NSMenuItem("Paste", new ObjCRuntime.Selector("paste:"), "v"));
-        edit.AddItem(new NSMenuItem("Select All", new ObjCRuntime.Selector("selectAll:"), "a"));
-        menu.AddItem(new NSMenuItem("Edit") { Submenu = edit });
-        // The fallback entry, also for a page without the brand row (an older WebUI, an error page).
-        var instancesMenu = new NSMenu("Instances") { Delegate = new InstancesMenuUpdater(this) };
-        menu.AddItem(new NSMenuItem("Instances") { Submenu = instancesMenu });
-        NSApplication.SharedApplication.MainMenu = menu;
+        BuildMenuBar();
+        WatchSideButtons();
         // A second start shows the main window, like Open Foxwarm.
         NSDistributedNotificationCenter.DefaultCenter.AddObserver(
             new NSString(Program.OpenMainNotification),
@@ -82,6 +58,7 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
                 )
         );
         instances = DesktopInstances.Load(data);
+        desktop = instances.CreateDesktopTools(driver: null);
         var saved = instances.Windows;
         for (var index = 0; index < saved.Count; index++)
         {
@@ -164,6 +141,7 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
     internal void WindowClosed(DesktopWindow window)
     {
         windows.Remove(window);
+        recent.Remove(window);
         ruleNumbers.Remove(window.RuleNumber);
         if (lastActive == window)
             lastActive = null;
@@ -171,7 +149,45 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
             SaveWindows();
     }
 
-    internal void WindowActivated(DesktopWindow window) => lastActive = window;
+    internal void WindowActivated(DesktopWindow window)
+    {
+        lastActive = window;
+        recent.Remove(window);
+        recent.Insert(0, window);
+    }
+
+    /// <summary>
+    /// The instance menu's ordinary choice for <paramref name="from"/>: when another visible or
+    /// minimized instance window shows that instance, the most recently key one comes to the front
+    /// instead and <paramref name="from"/> keeps its instance; otherwise <paramref name="from"/>
+    /// switches, also when it already shows the instance.
+    /// </summary>
+    internal void SwitchTo(DesktopWindow from, Uri? instance)
+    {
+        if (Exiting)
+            return;
+        var shown =
+            from.Instance == instance
+                ? null
+                : recent
+                    .Concat(windows)
+                    .FirstOrDefault(window =>
+                        window != from
+                        && !window.IsClosed
+                        && (window.Window.IsVisible || window.Window.IsMiniaturized)
+                        && window.Instance == instance
+                    );
+        if (shown is null)
+        {
+            _ = from.SwitchAsync(instance);
+            return;
+        }
+        shown.Show();
+        // Choosing the local instance starts it, also when that window shows it stopped, failed or
+        // stopping; a start during a stop waits for the stop.
+        if (instance is null && (shown.WaitingForLocal || stoppingLocal))
+            _ = shown.SwitchAsync(null);
+    }
 
     /// <summary>
     /// The window the menu bar acts on (the Instances menu switches it, New Window opens its
@@ -224,6 +240,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
             // Before any window closes, so that every open window reopens at the next launch.
             SaveWindows();
             Exiting = true;
+            if (sideButtons is not null)
+                NSEvent.RemoveMonitor(sideButtons);
             downloads?.Close();
             foreach (var window in windows.ToArray())
                 window.BeginExit();

@@ -97,7 +97,22 @@ test('real public model caller uses only Core, captured settings, one-shot reque
   const listed = await invoke(['model', '--list-models'], env);
   assert.equal(listed.code, 0, listed.stderr);
   assert.match(listed.stdout, /sticky \(default\) -> test\/model/);
+  assert.match(listed.stdout, /context:\s+200K \(maxOutput: 17\)/);
+  assert.match(listed.stdout, /effort:\s+none\.\.max \(default: high\)/);
   assert.equal(requests.length, 0);
+
+  // Known model resolves display name and built-in effective context/effort in --list.
+  const knownTable = JSON.parse(fs.readFileSync(path.join(__dirname, '../dotnet/Foxwarm/Models/KnownModels/known-models.json'), 'utf8'));
+  const sampleKnown = knownTable.models.find(row => row.settings?.effort?.allowed?.length > 0 && row.settings?.contextLimit);
+  assert.ok(sampleKnown);
+  const knownData = path.join(root, 'known-list-data');
+  fs.mkdirSync(path.join(knownData, 'state'), { recursive: true });
+  fs.writeFileSync(path.join(knownData, 'state/models.yaml'), `providers:\n  svc:\n    service: ${sampleKnown.service}\n    apiKey: synthetic-key\n    models: [${sampleKnown.id}]\n`);
+  const knownListed = await invoke(['model', '--list'], { ...env, FOXWARM_DATA_DIR: knownData });
+  assert.equal(knownListed.code, 0, knownListed.stderr);
+  assert.ok(knownListed.stdout.includes(`name:     ${sampleKnown.name}`), knownListed.stdout);
+  assert.match(knownListed.stdout, /context:\s+\d+[KM]? \(maxOutput: \d+[KM]?\)/);
+  assert.match(knownListed.stdout, /effort:\s+.+\(default: [a-z]+\)/);
   const json = await invoke(['model', '-p', 'hello', '-s', 'only supplied system', '-j'], env);
   assert.equal(json.code, 0, json.stderr);
   assert.equal(json.stderr, '');

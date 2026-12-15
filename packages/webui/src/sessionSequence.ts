@@ -1,5 +1,6 @@
 import type { SessionRuntimeState } from './sessionRuntimeState'
 import { t } from './i18n/core'
+import { getRuntimeStatusView } from './runtimeStatus'
 
 /** Response shape of POST /api/session-sequence. */
 export interface SequenceSession {
@@ -198,6 +199,8 @@ export interface SequenceColumn {
   agent?: string
   depth: number
   state: SequenceColumnState
+  /** A waiting Session's stated reason and the generic wait text it replaces. */
+  wait?: { kind: string; reason: string }
 }
 
 export function sequenceColumnState(session: SequenceSession): SequenceColumnState {
@@ -224,7 +227,8 @@ export function orderSequenceColumns(data: SequenceData): SequenceColumn[] {
   const visit = (session: SequenceSession, depth: number) => {
     if (visited.has(session.id)) return
     visited.add(session.id)
-    columns.push({ id: session.id, label: sessionLabel(session), agent: session.agent, depth, state: sequenceColumnState(session) })
+    const view = session.runtimeState?.state === 'waiting' ? getRuntimeStatusView(session.runtimeState) : null
+    columns.push({ id: session.id, label: sessionLabel(session), agent: session.agent, depth, state: sequenceColumnState(session), ...(view?.reason ? { wait: { kind: view.label, reason: view.reason } } : {}) })
     for (const child of (children.get(session.id) || []).sort(byStart)) visit(child, depth + 1)
   }
   for (const root of roots.sort(byStart)) visit(root, 0)

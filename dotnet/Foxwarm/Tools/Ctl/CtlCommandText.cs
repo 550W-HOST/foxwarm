@@ -18,7 +18,8 @@ internal static partial class CtlCommandText
     // One option of the command running a builtin, such as `--preview-length 20000`.
     internal static string Option(string builtin, string arg, JsonNode value)
     {
-        var parameter = Command(builtin, []).Parameters.Single(parameter => parameter.Arg == arg);
+        var parameter = Command(builtin, [])
+            .Parameters.Single(parameter => parameter.Arg == arg && parameter.Const is null);
         return string.Join(' ', Option(parameter, value));
     }
 
@@ -32,8 +33,25 @@ internal static partial class CtlCommandText
         var flags = new List<string>();
         string? rest = null;
         var positionalOpen = true;
+        // An argument holding a flag's constant (`agentName: "*"`) is written as that flag.
+        var constants = new HashSet<CtlParameter>();
+        foreach (var parameter in command.Parameters)
+            if (
+                parameter.Const is { } constant
+                && JsonNode.DeepEquals(Peek(remaining, parameter.Arg), constant)
+            )
+            {
+                Take(remaining, parameter.Arg);
+                constants.Add(parameter);
+            }
         foreach (var parameter in command.Parameters)
         {
+            if (parameter.Const is not null)
+            {
+                if (constants.Contains(parameter))
+                    flags.Add("--" + parameter.FlagName);
+                continue;
+            }
             if (Take(remaining, parameter.Arg) is not { } value)
             {
                 if (parameter.Positional)
@@ -76,6 +94,14 @@ internal static partial class CtlCommandText
                 (command.Fixed ?? []).All(pair => JsonNode.DeepEquals(pair.Value, args[pair.Key]))
             )
         ?? throw new InvalidOperationException("No ctl command runs builtin " + builtin + ".");
+
+    private static JsonNode? Peek(JsonObject args, string path)
+    {
+        JsonNode? current = args;
+        foreach (var part in path.Split('.'))
+            current = (current as JsonObject)?[part];
+        return current;
+    }
 
     // Removes and returns a (possibly dotted) argument; an emptied parent object is removed too.
     private static JsonNode? Take(JsonObject args, string path)

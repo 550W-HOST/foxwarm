@@ -394,6 +394,16 @@ internal static class SessionBoundary
         return escaped.ToString();
     }
 
+    // Shared by the Task assignment hint and a Task-linked child's boundary. External runtimes
+    // accept only currentSessionTurnAction=continue, so they don't get the end_turn sentence.
+    internal static string TaskCompletionGuidance(bool externalRuntime) =>
+        "Complete this task with the task tool when the assigned work is finished; completion automatically notifies the task creator, so don't send a separate completion message or restate the result in a reply."
+        + (
+            externalRuntime
+                ? ""
+                : " If no other assigned work remains, pass currentSessionTurnAction=\"end_turn\" with the completion."
+        );
+
     internal static string Completion(
         string parent,
         string? taskId = null,
@@ -401,7 +411,8 @@ internal static class SessionBoundary
     )
     {
         if (taskId is not null)
-            return $"This Session is linked to task {Escape(taskId)}. When the work is complete, complete the task with the task tool; completion automatically notifies the task creator. Do not send a separate routine completion message.";
+            return $"This Session is linked to task {Escape(taskId)}. "
+                + TaskCompletionGuidance(externalRuntime);
         var args =
             $"sessionId: `{parent}`, message: \"...\", currentSessionTurnAction: \"{(externalRuntime ? "continue" : "end_turn")}\"";
         if (externalRuntime)

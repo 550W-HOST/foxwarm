@@ -189,7 +189,8 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
                                 .ConfigureAwait(false);
                         inserted = await receipt.Completion.ConfigureAwait(false);
                     },
-                    default
+                    // Cancellation reaches the commit point: before the rename, nothing is committed.
+                    cancellationToken
                 )
                 .ConfigureAwait(false);
             published = true;

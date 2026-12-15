@@ -33,14 +33,25 @@ internal sealed partial class WebUIChannel
                 }
                 return await SecretRouteAsync(async () =>
                 {
-                    ToolRegistry.Keys(input, ["value", "description"]);
+                    ToolRegistry.Keys(input, ["value", "description", "createOnly"]);
                     var value = input["value"] is null ? null : TextField(input, "value");
                     var description = input["description"] is null
                         ? null
                         : TextField(input, "description");
+                    var createOnly = false;
+                    if (input["createOnly"] is not null)
+                    {
+                        if (
+                            input["createOnly"] is not JsonValue createFlag
+                            || !createFlag.TryGetValue<bool>(out createOnly)
+                        )
+                            throw new InvalidDataException("Secret createOnly must be a boolean.");
+                    }
                     SecretMetadata metadata;
                     if (value is not null)
-                        metadata = secrets.Store.Set(name, value, description);
+                        metadata = createOnly
+                            ? secrets.Store.Create(name, value, description, ownerAgent: null)
+                            : secrets.Store.Set(name, value, description);
                     else if (description is not null)
                         metadata = secrets.Store.Describe(name, description);
                     else
@@ -243,8 +254,12 @@ internal sealed partial class WebUIChannel
         error switch
         {
             KeyNotFoundException => Results.NotFound(new JsonObject { ["error"] = error.Message }),
+            SecretAlreadyExistsException => Results.Json(
+                new JsonObject { ["error"] = error.Message, ["code"] = "secret_exists" },
+                statusCode: 409
+            ),
             SecretStoreLockedException => Results.Json(
-                new JsonObject { ["error"] = error.Message },
+                new JsonObject { ["error"] = error.Message, ["code"] = "secret_store_locked" },
                 statusCode: 409
             ),
             InvalidDataException or InvalidOperationException => Results.BadRequest(

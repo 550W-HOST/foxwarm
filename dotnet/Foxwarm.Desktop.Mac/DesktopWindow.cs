@@ -124,6 +124,19 @@ internal sealed class DesktopWindow
     internal bool Owns(NSWindow? window) =>
         window is not null && (window == Window || popups.Any(popup => popup.Window == window));
 
+    /// <summary>The web view in <paramref name="window"/> when that is this window or one of its app windows.</summary>
+    internal WKWebView? WebViewIn(NSWindow? window) =>
+        window is null ? null
+        : window == Window ? view
+        : popups.FirstOrDefault(popup => popup.Window == window)?.View;
+
+    /// <summary>File › Close Tab: the page closes its active workbench tab, if it shows one.</summary>
+    internal void CloseTab()
+    {
+        if (view is { Hidden: false } && !Ending)
+            view.EvaluateJavaScript("window.dispatchEvent(new Event('foxwarm-close-tab'));", (_, _) => { });
+    }
+
     private bool Ending => app.Exiting || IsClosed;
 
     private void Observe(NSString name, Action action) =>

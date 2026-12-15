@@ -1,7 +1,8 @@
 using System.Runtime.InteropServices;
-using static Foxwarm.NodeApp.DesktopNative;
+using Foxwarm.DesktopControl;
+using static Foxwarm.WindowsShell.WindowsDesktopNative;
 
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.WindowsShell;
 
 // The Windows desktop driver: WTS session and input-desktop state, monitors, GDI capture with
 // WIC scaling and encoding, and SendInput. The app is PerMonitorV2-aware (app.manifest), so

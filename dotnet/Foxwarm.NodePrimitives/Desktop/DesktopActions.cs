@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.DesktopControl;
 
 internal enum DesktopActionType
 {

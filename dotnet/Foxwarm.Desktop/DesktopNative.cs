@@ -23,6 +23,8 @@ internal sealed class DesktopNative : IDisposable
     // Called before the tray menu takes the foreground; returns what Switch instance… does.
     private readonly Func<Action> instances;
     private readonly Action shortcutPressed;
+    private readonly Func<bool> desktopControl;
+    private readonly Action toggleDesktopControl;
     private readonly nint icon;
     private readonly WindowsTrayIcon tray;
     private bool disposed;
@@ -34,10 +36,14 @@ internal sealed class DesktopNative : IDisposable
         Action exit,
         Action shutdown,
         Func<Action> instances,
-        Action shortcutPressed
+        Action shortcutPressed,
+        Func<bool> desktopControl,
+        Action toggleDesktopControl
     )
     {
         this.instances = instances;
+        this.desktopControl = desktopControl;
+        this.toggleDesktopControl = toggleDesktopControl;
         this.shortcutPressed = shortcutPressed;
         this.open = open;
         this.exit = exit;
@@ -182,6 +188,7 @@ internal sealed class DesktopNative : IDisposable
             [
                 new(1, "Open"),
                 new(3, "Switch instance…"),
+                new(4, "Allow desktop control") { Checked = desktopControl() },
                 WindowsMenuItem.Line,
                 new(2, "Exit"),
             ]
@@ -192,6 +199,8 @@ internal sealed class DesktopNative : IDisposable
             exit();
         else if (selected == 3)
             switchInstance();
+        else if (selected == 4)
+            toggleDesktopControl();
     }
 
     public void Dispose()

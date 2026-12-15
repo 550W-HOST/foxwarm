@@ -5,16 +5,18 @@ import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './Node
 import type { Session } from './SessionListCore'
 import { getSessionRuntimeStateName, isSessionRuntimeActive, getSessionRuntimeSummary } from '../sessionRuntimeState'
 import { useI18n } from '../i18n/react'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 
 interface CollapsedSidebarProps {
   sessions: Session[]
   currentSession: string
   onSelectSession: (sessionId: string) => void
   onCreateSession: () => void
-  onSelectSearch: () => void
+  /** Opens global search. */
+  onOpenSearch: () => void
   onSelectArchitecture?: () => void
   /** Highlights the matching navigation icon. */
-  activeView?: 'system' | 'tasks' | 'proposals' | 'search'
+  activeView?: 'system' | 'tasks' | 'proposals'
   onSelectSetup: () => void
   onSelectLogs: () => void
   /** Highlights the Setup gear while Setup or Logs is the current view. */
@@ -41,7 +43,7 @@ export default function CollapsedSidebar({
   currentSession,
   onSelectSession,
   onCreateSession,
-  onSelectSearch,
+  onOpenSearch,
   onSelectArchitecture,
   activeView,
   onSelectSetup,
@@ -67,7 +69,8 @@ export default function CollapsedSidebar({
           onClick={onToggleCollapsed}
           data-frame-no-drag
           className="foxwarm-sidebar-rail-toggle flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition"
-          title={t('sidebar.expand')}
+          title={t('sidebar.expandShortcut', { shortcut: workbenchShortcutLabel('toggle-sidebar') })}
+          aria-label={t('sidebar.expand')}
         >
           <PanelLeftOpen className="h-4 w-4" />
         </button>
@@ -81,7 +84,7 @@ export default function CollapsedSidebar({
           {onSelectProposals && <RailButton label={openProposalCount > 0 ? t('sidebar.nav.proposalsOpen', { count: openProposalCount }) : t('sidebar.nav.proposals')} active={activeView === 'proposals'} onClick={onSelectProposals}>
             <span className="relative inline-flex"><Lightbulb className="h-4 w-4" aria-hidden="true" />{openProposalCount > 0 && <span data-proposal-count-dot className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />}</span>
           </RailButton>}
-          <RailButton label={t('sidebar.nav.searchTitle')} active={activeView === 'search'} onClick={onSelectSearch}><Search className="h-4 w-4" /></RailButton>
+          <RailButton label={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })} active={false} onClick={onOpenSearch} data-global-search-rail={true}><Search className="h-4 w-4" /></RailButton>
           {nodesMenu && <NodesRailButton options={nodesMenu} />}
         </div>
 
@@ -157,9 +160,9 @@ function NodesRailButton({ options }: { options: NodesMenuOptions }) {
   )
 }
 
-function RailButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
+function RailButton({ label, active, onClick, children, ...data }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode; [data: `data-${string}`]: boolean | undefined }) {
   return (
-    <button type="button" onClick={onClick} title={label} aria-label={label} aria-current={active ? 'page' : undefined}
+    <button type="button" onClick={onClick} title={label} aria-label={label} aria-current={active ? 'page' : undefined} {...data}
       className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${active ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong'}`}>
       {children}
     </button>

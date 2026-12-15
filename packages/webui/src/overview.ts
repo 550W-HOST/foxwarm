@@ -17,8 +17,12 @@ export type OverviewRow = {
   queue?: number
   compacting?: boolean
   execs?: number
+  /** Running background commands by the Node they run on (not necessarily `node`). */
+  execNodes?: Record<string, number>
   tool?: OverviewTool & { approval?: string }
   requestModel?: string
+  /** An explicit wait's stated reason, one bounded line of model text. */
+  waitReason?: string
 }
 export type OverviewModelFlight = {
   id: number
@@ -45,7 +49,7 @@ export type OverviewTopology = {
   agents?: Array<{ agent: string; sessions: number }>
   models?: { default?: string; routes?: OverviewRoute[]; providers?: Array<{ key: string; type?: string }> }
   rules?: { available?: boolean; defaultAction?: string; rules?: number; agentLayers?: number }
-  nodes?: Array<{ id: string; name?: string; kind?: string; online?: boolean; sessions?: number }>
+  nodes?: Array<{ id: string; name?: string; kind?: string; online?: boolean }>
   mcp?: Array<{ name: string; enabled?: boolean; transport?: string; status?: string; toolCount?: number }>
   inputs?: {
     channels?: Array<{ id: string; type?: string; running?: boolean; enabled?: boolean; error?: boolean }>
@@ -83,13 +87,13 @@ export type AnchorSide = 'l' | 'r' | 't' | 'b'
 /** The first of `keys` present on the stage anchors the end; later keys are fallbacks for folded rows. */
 export type AnchorRef = { keys: string[]; side: AnchorSide; frac?: number }
 export type WireTone = 'model' | 'tool' | 'ask' | 'err' | 'input' | 'msg'
-export type WireState = 'static' | 'lit' | 'flow' | 'linger'
+export type WireState = 'lit' | 'flow' | 'linger'
 export type WireSpec = { id: string; from: AnchorRef; to: AnchorRef; tone?: WireTone; state: WireState; arc?: number }
 
 const RECENT_LIMIT = 20
 /** A wire whose flow just finished stays faintly lit this long. */
 export const LINGER_MS = 2400
-/** A Session that just went idle keeps its row this long. */
+/** A Session that just went idle keeps its row this long, and a target whose work ended its card. */
 export const ROW_LINGER_MS = 12000
 /** A denial, input or message marks the Session row this long. */
 const FLASH_MS = 6000
@@ -97,9 +101,12 @@ const INPUT_FLASH_MS = 2500
 export const AGENT_ROW_LIMIT = 5
 export const TOTAL_ROW_LIMIT = 30
 export const ROUTE_LIMIT = 8
+/** At most this many cards per target group; more targets with work are counted on the idle line. */
 export const PROVIDER_LIMIT = 6
 export const NODE_LIMIT = 8
 export const MCP_LIMIT = 6
+/** The idle line names this many targets, then counts the rest. */
+export const IDLE_NAMES = 4
 
 type Flash = { kind: 'denied' | 'input' | 'message'; until: number; tool?: OverviewTool; source?: string; ref?: string; from?: string; taskEvent?: string }
 type Linger = WireSpec & { until: number }
@@ -172,9 +179,17 @@ function readRow(value: any): OverviewRow | null {
     queue: number(value.queue),
     compacting: value.compacting === true || undefined,
     execs: number(value.execs),
+    execNodes: readCounts(value.execNodes),
     tool,
     requestModel: text(value.requestModel),
+    waitReason: text(value.waitReason),
   }
+}
+
+function readCounts(value: any): Record<string, number> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const counts = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => !!entry[0] && typeof entry[1] === 'number' && entry[1] > 0))
+  return Object.keys(counts).length ? counts : undefined
 }
 
 function readRecent(value: any): OverviewRecent | null {
@@ -252,15 +267,15 @@ export const wireIds = {
 function sessionModelWire(flight: Pick<OverviewModelFlight, 'sessionId' | 'route'>, state: WireState, tone: WireTone = 'model'): WireSpec {
   return { id: wireIds.sessionModel(flight.sessionId, flight.route), from: { keys: sessionAnchor(flight.sessionId), side: 'r' }, to: { keys: routeAnchor(flight.route), side: 'l', frac: 0.4 }, tone, state }
 }
-function routeProviderWire(route: string, provider: string, state: WireState, tone: WireTone = 'model', exact = false): WireSpec {
-  return { id: wireIds.routeProvider(route, provider), from: { keys: exact ? ['mk:' + route] : routeAnchor(route), side: 'r', frac: 0.4 }, to: { keys: exact ? ['api:' + provider] : providerAnchor(provider), side: 'l' }, tone, state }
+function routeProviderWire(route: string, provider: string, state: WireState, tone: WireTone = 'model'): WireSpec {
+  return { id: wireIds.routeProvider(route, provider), from: { keys: routeAnchor(route), side: 'r', frac: 0.4 }, to: { keys: providerAnchor(provider), side: 'l' }, tone, state }
 }
 function sessionRulesWire(sessionId: string, state: WireState, tone: WireTone): WireSpec {
   return { id: wireIds.sessionRules(sessionId), from: { keys: sessionAnchor(sessionId), side: 'r' }, to: { keys: ['rules-in'], side: 'l' }, tone, state }
 }
-function rulesTargetWire(target: string, state: WireState, tone: WireTone = 'tool', exact = false): WireSpec {
+function rulesTargetWire(target: string, state: WireState, tone: WireTone = 'tool'): WireSpec {
   const builtin = target === 'builtin'
-  return { id: wireIds.rulesTarget(target), from: { keys: [builtin ? 'rules' : 'rules-out'], side: builtin ? 'b' : 'r' }, to: { keys: exact ? [target] : targetAnchor(target), side: builtin ? 't' : 'l' }, tone, state }
+  return { id: wireIds.rulesTarget(target), from: { keys: [builtin ? 'rules' : 'rules-out'], side: builtin ? 'b' : 'r' }, to: { keys: targetAnchor(target), side: builtin ? 't' : 'l' }, tone, state }
 }
 function inputWire(source: string, ref: string | undefined, sessionId: string, state: WireState): WireSpec {
   const from = inputAnchor(source, ref)
@@ -292,14 +307,23 @@ export class OverviewStore {
   private seenRoutes = new Map<string, number>()
   // Each provider's latest error (status when the provider gave one) at client time.
   private providerErrors = new Map<string, { status?: string; at: number }>()
+  // Targets (`api:`, `node:`, `mcp:` keys) whose work just ended, until their card leaves.
+  private targetLingers = new Map<string, number>()
+  // Targets that have a card, in the order they got it.
+  private promoted = new Map<string, number>()
+  private promotions = 0
 
   reset(): void {
     this.topology = {}; this.rows.clear(); this.models.clear(); this.tools.clear(); this.asks.clear()
     this.recent = []; this.cooldowns = []; this.counters = {}; this.ready = false
     this.lingerRows.clear(); this.flashes.clear(); this.lingers.clear(); this.seenRoutes.clear(); this.providerErrors.clear()
+    this.targetLingers.clear(); this.promoted.clear()
   }
 
   apply(frame: any, now: number): OverviewEvent[] {
+    // Expired entries go with every frame too: under steady traffic the view's own timer, which
+    // also prunes, keeps being rescheduled before it fires.
+    this.prune(now)
     if (typeof frame?.at === 'number') this.skew = now - frame.at
     if (frame?.type === 'overview-snapshot') { this.snapshot(frame, now); return [] }
     if (frame?.type === 'overview-delta') return this.delta(frame, now)
@@ -311,9 +335,14 @@ export class OverviewStore {
   feedNow(now: number): number { return now - this.skew }
 
   private snapshot(frame: any, now: number): void {
-    const keepSeen = this.seenRoutes
+    // A resynchronizing snapshot keeps the order of the cards and their lingers, and work that
+    // ended across the gap lingers like work that ended in a delta.
+    // (reset clears these maps in place, so they are set aside first.)
+    const before = this.ready ? this.workTargets() : new Set<string>()
+    const keepSeen = this.seenRoutes, keepPromoted = this.promoted, keepLingers = this.targetLingers
+    this.seenRoutes = new Map(); this.promoted = new Map(); this.targetLingers = new Map()
     this.reset()
-    this.seenRoutes = keepSeen
+    this.seenRoutes = keepSeen; this.promoted = keepPromoted; this.targetLingers = keepLingers
     this.topology = frame.topology && typeof frame.topology === 'object' ? frame.topology : {}
     for (const value of array(frame.sessions)) { const row = readRow(value); if (row?.active) this.rows.set(row.id, row) }
     for (const value of array(frame.inFlight?.models)) { const flight = readModel(value); if (flight) { this.models.set(flight.id, flight); this.seenRoutes.set(flight.route, now) } }
@@ -327,6 +356,32 @@ export class OverviewStore {
     this.cooldowns = this.readCooldowns(frame.cooldowns)
     this.counters = frame.counters && typeof frame.counters === 'object' ? frame.counters : {}
     this.ready = true
+    const models = [...this.models.values()].sort((a, b) => a.startedAt - b.startedAt)
+    const tools = [...this.tools.values()].sort((a, b) => a.startedAt - b.startedAt)
+    for (const flight of models) this.promote('api:' + flight.provider)
+    for (const flight of tools) this.promote(toolTargetKey(flight.tool))
+    for (const row of this.rows.values()) for (const node of Object.keys(row.execNodes || {})) this.promote('node:' + node)
+    this.lingerLost(before, now)
+  }
+
+  /** Targets with work in flight now: calls, and background commands by their Node. */
+  private workTargets(): Set<string> {
+    const keys = new Set<string>()
+    for (const flight of this.models.values()) keys.add('api:' + flight.provider)
+    for (const flight of this.tools.values()) { const key = toolTargetKey(flight.tool); if (key !== 'builtin') keys.add(key) }
+    for (const row of this.rows.values()) for (const node of Object.keys(row.execNodes || {})) keys.add('node:' + node)
+    return keys
+  }
+
+  // A target whose in-flight work just ended keeps its card for the Session rows' linger.
+  private lingerLost(before: Set<string>, now: number): void {
+    const after = this.workTargets()
+    for (const key of before) if (!after.has(key)) this.targetLingers.set(key, now + ROW_LINGER_MS)
+  }
+
+  // Gives a target its card place when its work starts, so cards follow the order of events.
+  private promote(key: string): void {
+    if (key !== 'builtin' && !this.promoted.has(key)) this.promoted.set(key, ++this.promotions)
   }
 
   private readCooldowns(value: unknown): OverviewCooldown[] {
@@ -343,11 +398,15 @@ export class OverviewStore {
     for (const value of raw) if (value?.phase === 'end' && (value.kind === 'model' || value.kind === 'tool')) ended.add(value.kind + ':' + value.id)
     const started = new Set<string>()
     const events: OverviewEvent[] = []
+    // Targets with work at any point in this delta, including calls that start and end in it.
+    const touched = this.workTargets()
+    const begin = (key: string) => { if (key !== 'builtin') { touched.add(key); this.promote(key) } }
     for (const value of raw) {
       const kind = value?.kind, phase = value?.phase
       if (kind === 'model' && phase === 'start') {
         const flight = readModel(value); if (!flight) continue
         this.models.set(flight.id, flight); this.seenRoutes.set(flight.route, now); started.add('model:' + flight.id)
+        begin('api:' + flight.provider)
         events.push({ kind: 'model-start', flight, short: ended.has('model:' + flight.id) })
       } else if (kind === 'model' && phase === 'first') {
         const flight = this.models.get(value.id); if (!flight) continue
@@ -367,6 +426,7 @@ export class OverviewStore {
       } else if (kind === 'tool' && phase === 'start') {
         const flight = readToolFlight(value); if (!flight) continue
         this.tools.set(flight.id, flight); started.add('tool:' + flight.id)
+        begin(toolTargetKey(flight.tool))
         events.push({ kind: 'tool-start', flight, short: ended.has('tool:' + flight.id) })
       } else if (kind === 'tool' && phase === 'end') {
         const flight = this.tools.get(value.id); if (!flight) continue
@@ -414,12 +474,17 @@ export class OverviewStore {
     }
     for (const value of array(frame.sessions)) {
       const row = readRow(value); if (!row) continue
-      if (row.active) { this.rows.set(row.id, row); this.lingerRows.delete(row.id); continue }
+      if (row.active) {
+        this.rows.set(row.id, row); this.lingerRows.delete(row.id)
+        for (const node of Object.keys(row.execNodes || {})) begin('node:' + node)
+        continue
+      }
       const prior = this.rows.get(row.id)
       this.rows.delete(row.id)
       // The Session just went idle (or an event named an idle one): keep its row for a moment.
       this.lingerRows.set(row.id, { row: { ...(prior || {}), ...row, state: 'idle', tool: undefined }, until: now + ROW_LINGER_MS })
     }
+    this.lingerLost(touched, now)
     return events
   }
 
@@ -444,6 +509,10 @@ export class OverviewStore {
     for (const value of this.lingers.values()) consider(value.until)
     for (const value of this.flashes.values()) consider(value.until)
     for (const value of this.lingerRows.values()) consider(value.until)
+    for (const until of this.targetLingers.values()) consider(until)
+    for (const cooldown of this.cooldowns) consider(cooldown.until + this.skew)
+    const window = (this.counters.windowMinutes || 15) * 60_000
+    for (const error of this.providerErrors.values()) consider(error.at + window)
     return next
   }
 
@@ -452,6 +521,36 @@ export class OverviewStore {
     for (const [key, value] of this.lingers) if (value.until <= now) this.lingers.delete(key)
     for (const [key, value] of this.flashes) if (value.until <= now) this.flashes.delete(key)
     for (const [key, value] of this.lingerRows) if (value.until <= now) this.lingerRows.delete(key)
+    for (const [key, until] of this.targetLingers) if (until <= now) this.targetLingers.delete(key)
+    const window = (this.counters.windowMinutes || 15) * 60_000
+    for (const [key, error] of this.providerErrors) if (now - error.at >= window) this.providerErrors.delete(key)
+    this.liveTargets(now)
+  }
+
+  /**
+   * Targets with work now (a call in flight, a running background command, a recent provider
+   * error, a cooling model, or the linger after in-flight work ended), keyed like their anchors,
+   * in the order their work started (`promote`; an error or cooldown alone comes last). A target
+   * that has none any more leaves; one that starts again is added at the end, so cards keep
+   * their order while they are shown.
+   */
+  liveTargets(now: number): ReadonlyMap<string, number> {
+    const live = new Set<string>()
+    for (const flight of this.models.values()) live.add('api:' + flight.provider)
+    for (const flight of this.tools.values()) { const key = toolTargetKey(flight.tool); if (key !== 'builtin') live.add(key) }
+    for (const row of this.rows.values()) for (const node of Object.keys(row.execNodes || {})) live.add('node:' + node)
+    for (const provider of this.providerErrors.keys()) if (this.providerError(provider, now)) live.add('api:' + provider)
+    const feedNow = this.feedNow(now)
+    for (const cooldown of this.cooldowns) if (cooldown.until > feedNow) live.add('api:' + this.providerOf(cooldown.target))
+    for (const [key, until] of this.targetLingers) if (until > now) live.add(key)
+    for (const key of [...this.promoted.keys()]) if (!live.has(key)) this.promoted.delete(key)
+    for (const key of live) if (!this.promoted.has(key)) this.promoted.set(key, ++this.promotions)
+    return this.promoted
+  }
+
+  /** The provider behind a concrete model such as a failover target. */
+  providerOf(model: string): string {
+    return array<OverviewRoute>(this.topology.models?.routes).find(route => route.key === model)?.provider || model.split('/')[0]
   }
 
   flashOf(sessionId: string, now: number): Flash | undefined {
@@ -494,7 +593,7 @@ export type RowActivity =
   | { kind: 'execs'; count: number }
   | { kind: 'input'; source: string; ref?: string }
   | { kind: 'message'; from?: string; taskEvent?: string }
-  | { kind: 'waiting' }
+  | { kind: 'waiting'; reason?: string }
   | { kind: 'queued'; count: number }
   | { kind: 'done' }
 
@@ -539,7 +638,7 @@ export function rowActivity(store: OverviewStore, row: OverviewRow, now: number)
   if (flash?.kind === 'input') return { activity: { kind: 'input', source: flash.source || '', ref: flash.ref } }
   if (flash?.kind === 'message') return { activity: { kind: 'message', from: flash.from, taskEvent: flash.taskEvent } }
   if (row.execs) return { activity: { kind: 'execs', count: row.execs }, since: row.since }
-  if (row.state === 'waiting') return { activity: { kind: 'waiting' }, since: row.since }
+  if (row.state === 'waiting') return { activity: { kind: 'waiting', reason: row.waitReason }, since: row.since }
   if (row.queue) return { activity: { kind: 'queued', count: row.queue }, since: row.since }
   return { activity: { kind: 'done' } }
 }
@@ -574,12 +673,11 @@ export function sessionGroups(store: OverviewStore, now: number, expanded: Reado
   return { agents, quiet, total: number(store.topology.sessions?.total) ?? [...counts.values()].reduce((sum, value) => sum + value, 0) }
 }
 
-export type RouteView = { route: OverviewRoute; inFlight: number; cooling: Array<{ target: string; until: number }>; providers: string[] }
+export type RouteView = { route: OverviewRoute; inFlight: number; cooling: Array<{ target: string; until: number }> }
 
 /** The model keys the Models hub lists; past the limit, keys nobody used since this view opened fold away. */
 export function routeViews(store: OverviewStore, now: number): { routes: RouteView[]; more: number } {
   const routes = array<OverviewRoute>(store.topology.models?.routes)
-  const providerOf = new Map(routes.map(route => [route.key, route.provider]))
   const inFlight = new Map<string, number>()
   for (const flight of store.models.values()) inFlight.set(flight.route, (inFlight.get(flight.route) || 0) + 1)
   const feedNow = store.feedNow(now)
@@ -587,7 +685,6 @@ export function routeViews(store: OverviewStore, now: number): { routes: RouteVi
     route,
     inFlight: inFlight.get(route.key) || 0,
     cooling: store.cooldowns.filter(value => value.route === route.key && value.until > feedNow).map(value => ({ target: value.target, until: value.until + store.skew })),
-    providers: route.targets?.length ? [...new Set(route.targets.map(target => providerOf.get(target) || target.split('/')[0]))] : [route.provider],
   }))
   if (views.length <= ROUTE_LIMIT) return { routes: views, more: 0 }
   const used = new Set<string>([store.topology.models?.default || ''])
@@ -596,45 +693,61 @@ export function routeViews(store: OverviewStore, now: number): { routes: RouteVi
   return { routes: keep, more: views.length - keep.length }
 }
 
-export type ProviderView = { key: string; type?: string; inFlight: number; error?: { status?: string; at: number } }
+/**
+ * One target group's idle line: the first idle targets by name, how many more are idle, and how
+ * many with work did not fit in the group's cards.
+ */
+export type IdleLine = { names: string[]; more: number; busy: number; total: number }
 
-export function providerViews(store: OverviewStore, now: number): { providers: ProviderView[]; more: number } {
+// Splits a group into cards (targets with work, in promotion order, up to `limit`) and the line.
+function splitTargets<T extends { key: string; name: string }>(views: T[], live: ReadonlyMap<string, number>, limit: number): { cards: T[]; idle: IdleLine } {
+  const working = views.filter(view => live.has(view.key)).sort((a, b) => live.get(a.key)! - live.get(b.key)!)
+  const cards = working.slice(0, limit)
+  const idle = views.filter(view => !live.has(view.key))
+  return { cards, idle: { names: idle.slice(0, IDLE_NAMES).map(view => view.name), more: Math.max(0, idle.length - IDLE_NAMES), busy: working.length - cards.length, total: views.length } }
+}
+
+export type ProviderView = { key: string; name: string; type?: string; inFlight: number; error?: { status?: string; at: number } }
+
+/** Model APIs: a card for each provider with work, the others on one line. */
+export function providerViews(store: OverviewStore, now: number): { providers: ProviderView[]; idle: IdleLine } {
   const inFlight = new Map<string, number>()
   for (const flight of store.models.values()) inFlight.set(flight.provider, (inFlight.get(flight.provider) || 0) + 1)
-  const views = array<{ key: string; type?: string }>(store.topology.models?.providers).map(provider => ({ key: provider.key, type: provider.type, inFlight: inFlight.get(provider.key) || 0, error: store.providerError(provider.key, now) }))
-  if (views.length <= PROVIDER_LIMIT) return { providers: views, more: 0 }
-  const busy = views.filter(view => view.inFlight || view.error)
-  const rest = views.filter(view => !view.inFlight && !view.error)
-  const keep = [...busy, ...rest].slice(0, PROVIDER_LIMIT)
-  const kept = new Set(keep.map(view => view.key))
-  return { providers: views.filter(view => kept.has(view.key)), more: views.length - keep.length }
+  const views = array<{ key: string; type?: string }>(store.topology.models?.providers).map(provider => ({ key: 'api:' + provider.key, name: provider.key, type: provider.type, inFlight: inFlight.get(provider.key) || 0, error: store.providerError(provider.key, now) }))
+  const { cards, idle } = splitTargets(views, store.liveTargets(now), PROVIDER_LIMIT)
+  return { providers: cards, idle }
 }
 
 export type NodeKind = 'main' | 'provider' | 'app' | 'cli' | 'shell' | 'browser' | 'android'
-export type NodeView = { id: string; name: string; kind?: NodeKind; online: boolean; sessions: number; running: number }
+/** `running`: tool calls and background commands on the Node; `active`: active Sessions placed there. */
+export type NodeView = { key: string; id: string; name: string; kind?: NodeKind; online: boolean; running: number; active: number }
 const NODE_KINDS = new Set<string>(['main', 'provider', 'app', 'cli', 'shell', 'browser', 'android'])
 
-export function nodeViews(store: OverviewStore): { nodes: NodeView[]; offline: number; more: number } {
-  const running = new Map<string, number>()
-  for (const flight of store.tools.values()) if (flight.tool.source === 'node') { const node = flight.tool.node || 'master'; running.set(node, (running.get(node) || 0) + 1) }
-  const all = array<any>(store.topology.nodes).map(node => ({ id: node.id, name: text(node.name) || node.id, kind: NODE_KINDS.has(node.kind) ? node.kind as NodeKind : undefined, online: node.online === true, sessions: number(node.sessions) || 0, running: running.get(node.id) || 0 }))
-  const online = all.filter(node => node.online || node.running)
-  const offline = all.length - online.length
-  const ordered = [...online.filter(node => node.running), ...online.filter(node => !node.running)]
-  const keep = ordered.slice(0, NODE_LIMIT)
-  return { nodes: keep, offline, more: ordered.length - keep.length }
+/** Nodes: a card for each Node with work; the other online Nodes on one line with the offline count. */
+export function nodeViews(store: OverviewStore, now: number): { nodes: NodeView[]; idle: IdleLine; offline: number } {
+  const running = new Map<string, number>(), active = new Map<string, number>()
+  const add = (map: Map<string, number>, node: string, count = 1) => map.set(node, (map.get(node) || 0) + count)
+  for (const flight of store.tools.values()) if (flight.tool.source === 'node') add(running, flight.tool.node || 'master')
+  for (const row of store.rows.values()) {
+    add(active, row.node || 'master')
+    for (const [node, count] of Object.entries(row.execNodes || {})) add(running, node, count)
+  }
+  const live = store.liveTargets(now)
+  const all = array<any>(store.topology.nodes).filter(node => text(node?.id)).map(node => ({ key: 'node:' + node.id, id: node.id as string, name: text(node.name) || node.id, kind: NODE_KINDS.has(node.kind) ? node.kind as NodeKind : undefined, online: node.online === true, running: running.get(node.id) || 0, active: active.get(node.id) || 0 }))
+  const shown = all.filter(node => node.online || live.has(node.key))
+  const { cards, idle } = splitTargets(shown, live, NODE_LIMIT)
+  return { nodes: cards, idle, offline: all.length - shown.length }
 }
 
-export type McpView = { name: string; transport?: string; enabled: boolean; status?: string; toolCount?: number; running: number }
+export type McpView = { key: string; name: string; transport?: string; running: number; status?: string }
 
-export function mcpViews(store: OverviewStore): { servers: McpView[]; more: number } {
+/** MCP servers: a card for each server with a call running or just finished, the others on one line. */
+export function mcpViews(store: OverviewStore, now: number): { servers: McpView[]; idle: IdleLine } {
   const running = new Map<string, number>()
   for (const flight of store.tools.values()) if (flight.tool.source === 'mcp' && flight.tool.server) running.set(flight.tool.server, (running.get(flight.tool.server) || 0) + 1)
-  const all = array<any>(store.topology.mcp).map(server => ({ name: server.name, transport: text(server.transport), enabled: server.enabled !== false, status: text(server.status), toolCount: number(server.toolCount), running: running.get(server.name) || 0 }))
-  const ordered = [...all.filter(server => server.running), ...all.filter(server => !server.running)]
-  const keep = ordered.slice(0, MCP_LIMIT)
-  const kept = new Set(keep.map(server => server.name))
-  return { servers: all.filter(server => kept.has(server.name)), more: all.length - keep.length }
+  const views = array<any>(store.topology.mcp).filter(server => text(server?.name)).map(server => ({ key: 'mcp:' + server.name, name: server.name as string, transport: text(server.transport), running: running.get(server.name) || 0, status: text(server.status) }))
+  const { cards, idle } = splitTargets(views, store.liveTargets(now), MCP_LIMIT)
+  return { servers: cards, idle }
 }
 
 export type InputView = { key: string; kind: 'webui' | 'channel' | 'webhooks' | 'timers' | 'mcp'; name?: string; type?: string; count?: number; status?: 'running' | 'stopped' | 'error' | 'off' }
@@ -654,18 +767,17 @@ export function inputViews(store: OverviewStore): InputView[] {
   return views
 }
 
-/** Every wire the stage draws now: configured routes faintly, live flows lit, finished ones lingering. */
-export function overviewWires(store: OverviewStore, now: number, visible: { routes: RouteView[]; nodes: NodeView[]; servers: McpView[] }): WireSpec[] {
+/**
+ * Every wire the stage draws now: live flows lit and finished ones fading. Configured routes and
+ * idle targets have none ([D-live-overview], 2026-12-14).
+ */
+export function overviewWires(store: OverviewStore, now: number): WireSpec[] {
   const wires = new Map<string, WireSpec>()
   const put = (wire: WireSpec) => {
     const prior = wires.get(wire.id)
-    const rank = (state: WireState) => state === 'flow' ? 3 : state === 'lit' ? 2 : state === 'linger' ? 1 : 0
+    const rank = (state: WireState) => state === 'flow' ? 3 : state === 'lit' ? 2 : 1
     if (!prior || rank(wire.state) >= rank(prior.state)) wires.set(wire.id, wire)
   }
-  for (const view of visible.routes) for (const provider of view.providers) put(routeProviderWire(view.route.key, provider, 'static', undefined, true))
-  for (const node of visible.nodes) put(rulesTargetWire('node:' + node.id, 'static', undefined, true))
-  for (const server of visible.servers) put(rulesTargetWire('mcp:' + server.name, 'static', undefined, true))
-  put(rulesTargetWire('builtin', 'static', undefined, true))
   for (const wire of store.lingerWires(now)) put(wire)
   for (const flight of store.models.values()) {
     const state: WireState = flight.firstAt ? 'flow' : 'lit'

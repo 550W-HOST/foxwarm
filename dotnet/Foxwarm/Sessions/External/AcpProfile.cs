@@ -120,6 +120,16 @@ internal abstract class AcpProfile
     // How long the agent waits for one Foxwarm tool call before abandoning it, or null when it
     // waits indefinitely. A pending approval of an ACP Session expires before this.
     internal virtual TimeSpan? ToolCallTimeout => null;
+
+    // Largest tool-result text, in UTF-8 bytes of its text blocks joined by newlines, that the
+    // agent hands its model in full, or null when it has no known limit. Input that arrives
+    // during a turn joins a tool result only while the whole text stays within it.
+    internal virtual int? ToolResultTextBytes => null;
+
+    // Whether the agent hands its model a tool result's structuredContent in place of its text
+    // blocks. The bridge then omits structuredContent, so the model reads the shared tool-result
+    // text that native Sessions read.
+    internal virtual bool PrefersStructuredContent => false;
 }
 
 internal static class AcpProfiles

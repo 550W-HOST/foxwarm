@@ -25,6 +25,7 @@ import {
 } from '../sessionListFields'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 
@@ -96,8 +97,11 @@ interface SessionListCoreProps {
   mobileHeaderActions?: ReactNode
   /** Desktop toolbar controls between the search field and the display options. */
   toolbarActions?: ReactNode
-  /** Opens message search for the session filter text, offered after the filtered list. */
-  onSearchMessages?: (query: string) => void
+  /**
+   * Global search: the toolbar shows a search field that opens it (with a first typed character)
+   * instead of the filter, and the list doesn't filter in place.
+   */
+  onOpenSearch?: (initialQuery?: string) => void
   toolbarContainerClassName?: string
   listContainerClassName?: string
   dragEnabled?: boolean
@@ -483,7 +487,7 @@ function DraggableSessionRow({
   )
 }
 
-export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onSearchMessages, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
+export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const agentName = (agent: string) => agentNames.get(agent) || agent
   const { t, rich } = useI18n()
@@ -501,9 +505,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const primaryPointerCoarse = usePrimaryPointerCoarse()
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
   const [filterText, setFilterText] = useState('')
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [mobileViewAnchor, setMobileViewAnchor] = useState<HTMLElement | null>(null)
-  const mobileSearchRef = useRef<HTMLInputElement>(null)
   const mobileViewRef = useRef<HTMLButtonElement>(null)
 
   const [viewPreference, setViewPreference] = useState(() => {
@@ -1648,15 +1650,32 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     <>
       <div className={`relative flex h-full min-h-0 flex-col ${customMobileHeader ? 'mobile-page-root' : ''}`} data-session-list-density={compact ? 'normal' : 'detailed'} data-session-list-mode={viewMode} data-session-list-mobile={mobileList || undefined}>
         {customMobileHeader ? <MobilePageHeader title={t('sessionList.mobileTitle')} actions={<>
-          <button type="button" aria-label={t('sessionList.search')} data-filtered={!!filterText || undefined} aria-expanded={mobileSearchOpen} onClick={() => { setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true})) }} className="mobile-header-circle"><Search size={20} /></button>
+          {/* The Search page is the search: the list itself doesn't filter on mobile. */}
+          {onOpenSearch && <button type="button" aria-label={t('globalSearch.field')} data-mobile-open-search onClick={() => onOpenSearch()} className="mobile-header-circle"><Search size={20} /></button>}
           <button ref={mobileViewRef} type="button" aria-label={t('sessionList.display.label')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)} className="mobile-header-circle"><SlidersHorizontal size={20} /></button>
           {mobileHeaderActions}
-        </>}>
-          {mobileSearchOpen && <div className="relative"><input ref={mobileSearchRef} type="search" aria-label={t('sessionList.filter')} placeholder={t('sessionList.search')} value={filterText} onChange={event => setFilterText(event.target.value)} onKeyDown={event => {if(event.key === 'Escape') {setMobileSearchOpen(false); setFilterText('')}}} className="mobile-header-search w-full pr-10" />{filterText && <button type="button" aria-label={t('sessionList.clearSearch')} onClick={() => setFilterText('')} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center"><X size={16} /></button>}</div>}
-        </MobilePageHeader> : (
+        </>} /> : (
         <div data-session-list-toolbar className={`shrink-0 bg-fw-surface/95 dark:bg-fw-surface/95 ${toolbarContainerClassName}`}>
           <div className="flex items-center gap-1.5">
-            <div className="relative min-w-0 flex-1">
+            {onOpenSearch ? (
+              <button
+                type="button"
+                onClick={() => onOpenSearch()}
+                onKeyDown={event => {
+                  // Typing on the field opens search with that character.
+                  if (event.key.length !== 1 || event.key === ' ' || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return
+                  event.preventDefault()
+                  onOpenSearch(event.key)
+                }}
+                title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
+                data-global-search-field
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-fw-border bg-fw-surface py-1 pl-2.5 pr-1.5 text-left text-sm text-fw-text-muted outline-none transition hover:border-fw-accent-border focus-visible:border-fw-accent-border focus-visible:ring-2 focus-visible:ring-fw-focus-ring/20 dark:bg-fw-canvas"
+              >
+                <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{t('globalSearch.field')}</span>
+                <kbd className="shrink-0 rounded border border-fw-border bg-fw-surface-sunken px-1 font-sans text-[11px] leading-4 text-fw-text-muted">{workbenchShortcutLabel('open-search')}</kbd>
+              </button>
+            ) : <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fw-text-muted" />
               <input
                 type="search"
@@ -1677,7 +1696,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
-            </div>
+            </div>}
             {toolbarActions}
             <button
               ref={displayButtonRef}
@@ -1737,18 +1756,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     </button>
                   )}
                 </div>
-              )}
-              {/* Names filter live here; message contents need the submitted history search. */}
-              {isFiltering && onSearchMessages && (
-                <button
-                  type="button"
-                  onClick={() => onSearchMessages(filterText.trim())}
-                  className="mt-1 flex w-full min-w-0 items-center gap-2 rounded px-3 py-2 text-left text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
-                  data-session-list-search-messages
-                >
-                  <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 truncate">{t('sessionList.searchMessages', { query: filterText.trim() })}</span>
-                </button>
               )}
             </div>
   </div>

@@ -5,7 +5,7 @@ namespace Foxwarm.Tests;
 
 public sealed partial class AcpRuntimeTests
 {
-    // An agy home with offloaded media of context `c`, another context's media and lookalikes.
+    // An agy home with offloaded media and text of context `c`, another context's and lookalikes.
     private static string MediaHome(string root)
     {
         var home = Path.Combine(root, "home");
@@ -16,8 +16,12 @@ public sealed partial class AcpRuntimeTests
         {
             Directory.CreateDirectory(Path.Combine(Steps(context), "2"));
             File.WriteAllBytes(Path.Combine(Steps(context), "2", "media_0.png"), [1, 2, 3]);
+            File.WriteAllText(Path.Combine(Steps(context), "2", "output.txt"), "full text");
         }
         File.WriteAllBytes(Path.Combine(Steps("c"), "2", "other.png"), [1]);
+        File.WriteAllText(Path.Combine(Steps("c"), "2", "output.txt.bak"), "copy");
+        File.WriteAllText(Path.Combine(Steps("c"), "2", "output2.txt"), "copy");
+        Directory.CreateDirectory(Path.Combine(Steps("c"), "5", "output.txt"));
         File.WriteAllBytes(Path.Combine(root, "outside.png"), [1]);
         Directory.CreateDirectory(Path.Combine(Steps("c"), "3"));
         File.CreateSymbolicLink(
@@ -36,7 +40,7 @@ public sealed partial class AcpRuntimeTests
         + "},\"id\":\"a\",\"name\":\"read_file\"}}";
 
     [Fact]
-    public async Task Guard_hook_and_policy_admit_read_file_only_for_this_contexts_offloaded_media()
+    public async Task Guard_hook_and_policy_admit_read_file_only_for_this_contexts_offloaded_files()
     {
         using var temp = new TempDirectory();
         var home = MediaHome(temp.Path);
@@ -54,9 +58,18 @@ public sealed partial class AcpRuntimeTests
             Assert.Equal(decision == "allow", profile.PermitsNativeTool(call, home, "c"));
         }
         await Expect("allow", allowed);
+        // Offloaded text follows the same rule as offloaded images.
+        await Expect("allow", steps + "/2/output.txt");
         foreach (
             var denied in new[]
             {
+                home + "/agy/brain/other/.system_generated/steps/2/output.txt",
+                steps + "/2/output.txt.bak",
+                steps + "/2/output2.txt",
+                steps + "/2/Output.txt",
+                steps + "/5/output.txt",
+                steps + "/4/output.txt",
+                steps + "/2/../2/output.txt",
                 home + "/agy/brain/other/.system_generated/steps/2/media_0.png",
                 steps + "/2/other.png",
                 steps + "/3/media_0.png",
@@ -195,12 +208,13 @@ public sealed partial class AcpRuntimeTests
     }
 
     [Fact]
-    public async Task An_admitted_read_file_of_offloaded_media_completes_the_turn()
+    public async Task Admitted_read_file_of_offloaded_media_and_text_completes_the_turn()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
         var home = Path.Combine(f.Main.Data, "state", "acp-runtime", "peer", "home");
         var steps = Path.Combine(home, "agy", "brain", "s", ".system_generated", "steps", "7");
         string? allowed = null;
+        string? text = null;
         string? refused = null;
         await f.RunAsync(
             "look at the screenshot",
@@ -215,6 +229,12 @@ public sealed partial class AcpRuntimeTests
                 await peer.ToolCallAsync("s", "r1", "read_file", "pending", args: args);
                 allowed = await peer.PermissionAsync("s", "r1", "read_file", args);
                 await peer.ToolCallAsync("s", "r1", "read_file", "completed", true, args);
+                var output = Path.Combine(steps, "output.txt");
+                await File.WriteAllTextAsync(output, "full text");
+                var textArgs = new JsonObject { ["Path"] = output };
+                await peer.ToolCallAsync("s", "t1", "read_file", "pending", args: textArgs);
+                text = await peer.PermissionAsync("s", "t1", "read_file", textArgs);
+                await peer.ToolCallAsync("s", "t1", "read_file", "completed", true, textArgs);
                 var outside = new JsonObject
                 {
                     ["Path"] = Path.Combine(home, "config", "hooks.json"),
@@ -227,6 +247,7 @@ public sealed partial class AcpRuntimeTests
         );
         Assert.Null(f.Failure);
         Assert.Equal("allow", allowed);
+        Assert.Equal("allow", text);
         Assert.Equal("deny", refused);
         Assert.Equal("complete", f.Checkpoint["status"]!.GetValue<string>());
         // Only the refused call is recorded; the admitted read belongs to the agent's context.

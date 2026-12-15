@@ -50,7 +50,7 @@ internal sealed partial class DesktopWindow
             "\uE80F",
             "Local",
             Instance is null,
-            () => _ = SwitchAsync(null),
+            () => shell.SwitchTo(this, null),
             () => shell.OpenWindow(new DesktopWindowState(null), this),
             shell.LocalRunning ? ("\uE7E8", "Stop local instance", () => _ = shell.StopLocalAsync(this)) : null
         ));
@@ -64,7 +64,7 @@ internal sealed partial class DesktopWindow
                 "\uE774",
                 DesktopInstances.Label(remote),
                 selected,
-                () => _ = SwitchAsync(remote),
+                () => shell.SwitchTo(this, remote),
                 () => shell.OpenWindow(new DesktopWindowState(remote), this),
                 // A remote that a window shows stays until no window shows it.
                 shell.Shows(remote) ? null : ("\uE711", "Remove", () => shell.RemoveRemote(remote))
@@ -231,7 +231,7 @@ internal sealed partial class DesktopWindow
             dialogOpen = false;
         }
         if (result == ContentDialogResult.Primary && url is not null && !Ending)
-            await SwitchAsync(shell.Instances.Add(url));
+            shell.SwitchTo(this, shell.Instances.Add(url));
     }
 
     internal async Task<bool> ConfirmStopAsync(string detail)

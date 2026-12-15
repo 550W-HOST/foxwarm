@@ -105,18 +105,63 @@ internal sealed partial class SessionListQueries
         return result;
     }
 
-    public JsonObject Search(string query, int limit)
+    /// <summary>
+    /// Ranked metadata search (<see cref="SessionSearch"/>): every catalog row is matched on its
+    /// search fields, and only the requested page is projected. `matches` names, per returned
+    /// Session, the field that explains its match and that field's text; `parentNames` holds the
+    /// display names of the returned Sessions' parents. `agent` keeps one Agent's Sessions;
+    /// `topics` keeps Simple mode's topics (the default Agent's top-level, unarchived Sessions)
+    /// and matches their display names only.
+    /// </summary>
+    public JsonObject Search(
+        string query,
+        int limit,
+        int offset = 0,
+        string? agent = null,
+        bool topics = false
+    )
     {
-        // Source-defined explicit search is a metadata candidate scan, not a typed root-page seek.
-        var candidates = runtime.ListSessions();
-        var matches = candidates.Where(MetadataMatcher(query)).ToArray();
+        var rows = runtime.SearchRows();
+        IEnumerable<SessionSearchRow> candidates = rows;
+        if (agent is not null)
+            candidates = candidates.Where(row => row.Agent == agent);
+        if (topics)
+            candidates = candidates.Where(row =>
+                row.Agent == WebUiMode.DefaultAgent && row.ParentSessionId is null && !row.Archived
+            );
+        var ranked = SessionSearch.Rank(candidates, query, nameOnly: topics);
+        var page = ranked.Skip(offset).Take(limit).ToArray();
+        var projected = runtime
+            .Projections(page.Select(match => match.Row.Id).ToArray())
+            .ToDictionary(Id, StringComparer.Ordinal);
+        var byId = rows.ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var matches = new JsonObject();
+        var parentNames = new JsonObject();
+        foreach (var match in page)
+        {
+            matches[match.Row.Id] = new JsonObject
+            {
+                ["field"] = match.Field,
+                ["value"] = match.Value,
+            };
+            if (
+                match.Row.ParentSessionId is { } parent
+                && byId.TryGetValue(parent, out var parentRow)
+            )
+                parentNames[parent] = parentRow.DisplayName;
+        }
         return new JsonObject
         {
             ["version"] = 1,
             ["query"] = query,
-            ["sessions"] = Array(matches.Take(limit)),
-            ["hasMore"] = matches.Length > limit,
-            ["candidateCount"] = candidates.Length,
+            ["sessions"] = Array(
+                page.Select(match => projected.GetValueOrDefault(match.Row.Id)).OfType<JsonObject>()
+            ),
+            ["total"] = ranked.Count,
+            ["hasMore"] = offset + page.Length < ranked.Count,
+            ["candidateCount"] = rows.Length,
+            ["matches"] = matches,
+            ["parentNames"] = parentNames,
         };
     }
 
@@ -134,8 +179,9 @@ internal sealed partial class SessionListQueries
         "effectiveChildModelKey",
     ];
 
-    // Shared by WebUI search and the session tool: case-insensitive literal substring over
-    // presentation metadata and aliases. The caller supplies an already trimmed query.
+    // The session tool's list query: one case-insensitive literal substring over presentation
+    // metadata and aliases, unranked. The caller supplies an already trimmed query. WebUI search
+    // ranks with SessionSearch instead.
     internal static Func<JsonObject, bool> MetadataMatcher(string query)
     {
         var term = SourceStringLower.Lower(query);

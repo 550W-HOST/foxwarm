@@ -42,6 +42,13 @@ internal sealed partial class WebUIChannel
                                         : !sessions.Vector.Ready
                                             ? "Conversation search is temporarily unavailable."
                                         : null,
+                                    // `starting` still searches one Session (bounded Archive
+                                    // fallback); `unavailable` is a stopped or restarting owner.
+                                    ["state"] =
+                                        !sessions.Vector.Configuration.Enabled ? "off"
+                                        : sessions.Vector.Ready ? "ready"
+                                        : sessions.Vector.Initializing ? "starting"
+                                        : "unavailable",
                                 },
                                 ["claudeCode"] = new JsonObject
                                 {
@@ -169,6 +176,57 @@ internal sealed partial class WebUIChannel
                             );
                     }
                     return Results.Ok(JsonData.WebNode(installation));
+                }
+                catch (Exception error)
+                    when (error
+                            is JsonException
+                                or InvalidDataException
+                                or InvalidOperationException
+                                or IOException
+                    )
+                {
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = configuration.SafeError(error, input) }
+                    );
+                }
+            }
+        );
+        app.MapGet(
+            "/api/setup/models/services",
+            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload()))
+        );
+        app.MapPost(
+            "/api/setup/models/effective",
+            async (HttpRequest request) =>
+            {
+                JsonObject? input = null;
+                try
+                {
+                    input =
+                        await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException(
+                            "Models effective preview input must be an object."
+                        );
+                    var raw =
+                        input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
+                            ? text
+                            : throw new InvalidDataException(
+                                "Models effective preview yaml must be a string."
+                            );
+                    var includeRedundant = true;
+                    if (input.ContainsKey("includeRedundant"))
+                    {
+                        if (
+                            input["includeRedundant"] is not JsonValue flag
+                            || !flag.TryGetValue<bool>(out includeRedundant)
+                        )
+                            throw new InvalidDataException(
+                                "Models effective preview includeRedundant must be boolean."
+                            );
+                    }
+                    return Results.Ok(
+                        JsonData.WebNode(configuration.PreviewEffective(raw, includeRedundant))
+                    );
                 }
                 catch (Exception error)
                     when (error

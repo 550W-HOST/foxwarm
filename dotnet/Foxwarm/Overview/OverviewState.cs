@@ -482,6 +482,9 @@ internal sealed class OverviewState
             projected["compacting"] = true;
         if (SessionWait.Number(row["_runningExecs"]) is > 0 and var execs)
             projected["execs"] = execs;
+        // Background commands by the Node they run on; the Session may have moved since.
+        if (row["_runningExecNodes"] is JsonObject execNodes && execNodes.Count > 0)
+            projected["execNodes"] = execNodes.DeepClone();
         if (runtime["tool"] is JsonObject tool && SessionWait.Text(tool["name"]) is { } name)
         {
             var value = new JsonObject
@@ -498,6 +501,14 @@ internal sealed class OverviewState
         }
         if (SessionWait.Text(runtime["active"]?["modelKey"]) is { } modelKey)
             projected["requestModel"] = modelKey;
+        // An explicit wait's stated reason, already one bounded line. A wait on the user's answer
+        // keeps its own label.
+        if (
+            runtime["waiting"] is JsonObject wait
+            && SessionWait.Text(wait["waitingFor"]) != "question"
+            && SessionWait.Text(wait["reason"]) is { } reason
+        )
+            projected["waitReason"] = reason;
         return projected;
     }
 }

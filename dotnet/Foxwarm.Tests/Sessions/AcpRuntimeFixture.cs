@@ -152,13 +152,14 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
     internal async Task<AcpPeerConnection> NextAsync() =>
         await connections.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
 
-    // Runs one queued input while `agent` plays the started process.
-    internal async Task RunAsync(string? text, Func<AcpPeerConnection, Task> agent)
+    // Runs one queued input while `agents` play the started processes in order: one per turn,
+    // when input queued during a turn opens further turns.
+    internal async Task RunAsync(string? text, params Func<AcpPeerConnection, Task>[] agents)
     {
         // Without text, this is an explicit Continue.
         if (text is not null)
             await Owner.Registry.Ingress.EnqueueAsync(Owner.Id, QueueItem.UserText(text));
-        var played = PlayAsync(agent);
+        var played = PlayAsync(agents);
         var running = text is null
             ? Owner.StartProcessing(retry: true)
             : Owner.Registry.Runner.ProcessQueueAsync(Owner.Id);
@@ -188,23 +189,26 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
         Assert.False(connections.Reader.TryRead(out _));
     }
 
-    private async Task PlayAsync(Func<AcpPeerConnection, Task> agent)
+    private async Task PlayAsync(Func<AcpPeerConnection, Task>[] agents)
     {
-        AcpPeerConnection? connection = null;
-        try
+        foreach (var agent in agents)
         {
-            connection = await NextAsync();
-            await agent(connection);
-        }
-        catch (Exception error)
-            when (error is IOException or ObjectDisposedException or ChannelClosedException)
-        {
-            // The driver may stop the process as part of the scenario.
-        }
-        finally
-        {
-            if (connection is not null)
-                await connection.DisposeAsync();
+            AcpPeerConnection? connection = null;
+            try
+            {
+                connection = await NextAsync();
+                await agent(connection);
+            }
+            catch (Exception error)
+                when (error is IOException or ObjectDisposedException or ChannelClosedException)
+            {
+                // The driver may stop the process as part of the scenario.
+            }
+            finally
+            {
+                if (connection is not null)
+                    await connection.DisposeAsync();
+            }
         }
     }
 

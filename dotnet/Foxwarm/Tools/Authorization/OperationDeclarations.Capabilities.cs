@@ -388,7 +388,8 @@ internal static partial class OperationDeclarations
                 new(
                     "agent-search",
                     null,
-                    [Op("history.search", "targetAgent=caller-agent")],
+                    // The Agent agentName names (`*` for every Agent), else the caller's.
+                    [Op("history.search", "targetAgent=named-agent")],
                     "agent-scope"
                 ),
                 Call(

@@ -19,7 +19,7 @@ const topology = {
   agents: [{ agent: 'main', sessions: 6 }, { agent: 'ops', sessions: 3 }],
   models: { default: 'fast', routes: [{ key: 'fast', provider: 'p1' }, { key: 'pair', provider: 'virtual', targets: ['p1/a', 'p2/b'] }], providers: [{ key: 'p1' }, { key: 'p2' }] },
   rules: { available: true, defaultAction: 'allow', rules: 2, agentLayers: 0 },
-  nodes: [{ id: 'master', online: true, sessions: 9 }, { id: 'gpu', online: false, sessions: 0 }],
+  nodes: [{ id: 'master', online: true }, { id: 'gpu', online: false }],
   mcp: [{ name: 'docs', enabled: true, status: 'ok', toolCount: 3 }],
   inputs: { channels: [{ id: 'tg', type: 'telegram', running: true, enabled: true }], webhooks: [{ id: 'ci' }], mcpClients: 0, timers: 2 },
 }
@@ -120,21 +120,61 @@ test('choreography sends packets out and back, and marks denials and provider er
   assert.equal(marks[0].text, '503')
 })
 
-test('wires: configured routes stay faint, live flows light up and finished ones linger', async () => {
-  const { OverviewStore, overviewWires, routeViews, nodeViews, mcpViews, wireIds } = await load()
+test('wires: only live flows and their fade; configured routes and idle targets have none', async () => {
+  const { OverviewStore, overviewWires, wireIds } = await load()
   const store = new OverviewStore()
   store.apply(snapshot(), 1_000)
-  const visible = () => ({ routes: routeViews(store, 1_000).routes, nodes: nodeViews(store).nodes, servers: mcpViews(store).servers })
-  const byId = new Map(overviewWires(store, 1_000, visible()).map(wire => [wire.id, wire]))
-  assert.equal(byId.get(wireIds.routeProvider('pair', 'p2')).state, 'static')
-  assert.equal(byId.get(wireIds.sessionModel('main/busy', 'fast')).state, 'lit')
-  assert.equal(byId.get(wireIds.rulesTarget('node:master')).state, 'static')
-  assert.ok(!byId.has(wireIds.rulesTarget('node:gpu')), 'offline Nodes fold into a count')
+  const wires = now => new Map(overviewWires(store, now).map(wire => [wire.id, wire]))
+  assert.deepEqual([...wires(1_000).keys()].sort(), [wireIds.routeProvider('fast', 'p1'), wireIds.sessionModel('main/busy', 'fast')], 'no standby wire to a configured route, a Node, an MCP server or the built-in tools')
+  assert.equal(wires(1_000).get(wireIds.sessionModel('main/busy', 'fast')).state, 'lit')
   store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_100, events: [{ kind: 'model', phase: 'first', id: 1, at: 1_100 }] }, 1_100)
-  assert.equal(new Map(overviewWires(store, 1_100, visible()).map(wire => [wire.id, wire])).get(wireIds.sessionModel('main/busy', 'fast')).state, 'flow')
+  assert.equal(wires(1_100).get(wireIds.sessionModel('main/busy', 'fast')).state, 'flow')
   store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_200, events: [{ kind: 'model', phase: 'end', id: 1, outcome: 'ok', at: 1_200 }] }, 1_200)
-  assert.equal(new Map(overviewWires(store, 1_200, visible()).map(wire => [wire.id, wire])).get(wireIds.sessionModel('main/busy', 'fast')).state, 'linger')
-  assert.ok(!overviewWires(store, 60_000, visible()).some(wire => wire.id === wireIds.sessionModel('main/busy', 'fast')))
+  assert.equal(wires(1_200).get(wireIds.sessionModel('main/busy', 'fast')).state, 'linger')
+  assert.deepEqual([...wires(60_000).keys()], [], 'once the fade is over nothing is drawn')
+})
+
+test('a target gets a card while it has work and for a linger after it, in the order it started', async () => {
+  const { OverviewStore, providerViews, nodeViews, mcpViews, ROW_LINGER_MS } = await load()
+  const store = new OverviewStore()
+  store.apply(snapshot(), 1_000)
+  const providers = now => providerViews(store, now).providers.map(view => view.key)
+  assert.deepEqual(providers(1_000), ['api:p1'])
+  assert.deepEqual(providerViews(store, 1_000).idle, { names: ['p2'], more: 0, busy: 0, total: 2 })
+  assert.deepEqual(nodeViews(store, 1_000), { nodes: [], idle: { names: ['master'], more: 0, busy: 0, total: 1 }, offline: 1 }, 'idle online Nodes are named; offline ones only counted')
+  assert.deepEqual(mcpViews(store, 1_000).servers, [])
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_100, events: [
+    { kind: 'model', phase: 'start', id: 2, sessionId: 'ops/x', route: 'pair', model: 'p2/b', provider: 'p2', attempt: 1, at: 1_100 },
+    { kind: 'tool', phase: 'start', id: 8, sessionId: 'ops/x', tool: { source: 'mcp', name: 'search', server: 'docs' }, at: 1_100 },
+    { kind: 'tool', phase: 'start', id: 9, sessionId: 'main/busy', tool: { source: 'node', name: 'exec', node: 'master' }, at: 1_100 },
+  ], sessions: [{ id: 'ops/x', agent: 'ops', active: true, node: 'master', execs: 2, execNodes: { master: 2 } }] }, 1_100)
+  assert.deepEqual(providers(1_100), ['api:p1', 'api:p2'])
+  assert.deepEqual(mcpViews(store, 1_100).servers.map(view => [view.key, view.running]), [['mcp:docs', 1]])
+  // The exec and the other Session's two background commands run there; two Sessions are active there.
+  assert.deepEqual(nodeViews(store, 1_100).nodes.map(view => [view.key, view.running, view.active]), [['node:master', 3, 2]])
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_200, events: [{ kind: 'model', phase: 'end', id: 1, outcome: 'ok', at: 1_200 }] }, 1_200)
+  assert.deepEqual(providers(5_000), ['api:p1', 'api:p2'], 'a finished target keeps its card and its place for a while')
+  assert.equal(providerViews(store, 5_000).providers[0].inFlight, 0)
+  assert.ok(store.nextExpiry(1_200) <= 1_200 + ROW_LINGER_MS, 'the view redraws when the linger ends')
+  assert.deepEqual(providers(1_200 + ROW_LINGER_MS + 1), ['api:p2'])
+  assert.deepEqual(providerViews(store, 1_200 + ROW_LINGER_MS + 1).idle.names, ['p1'])
+  // Working again, it comes back after the cards already shown.
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 20_000, events: [{ kind: 'model', phase: 'start', id: 3, sessionId: 'main/busy', route: 'fast', model: 'p1/m', provider: 'p1', attempt: 1, at: 20_000 }] }, 20_000)
+  assert.deepEqual(providers(20_000), ['api:p2', 'api:p1'])
+  // A resynchronizing snapshot keeps the order of the cards that still have work.
+  store.apply(snapshot({ inFlight: { models: [
+    { id: 3, sessionId: 'main/busy', route: 'fast', model: 'p1/m', provider: 'p1', attempt: 1, startedAt: 20_000 },
+    { id: 2, sessionId: 'ops/x', route: 'pair', model: 'p2/b', provider: 'p2', attempt: 1, startedAt: 1_100 },
+  ], tools: [], asks: [] } }), 21_000)
+  assert.deepEqual(providers(21_000), ['api:p2', 'api:p1'])
+})
+
+test('a cooling model keeps its provider on a card', async () => {
+  const { OverviewStore, providerViews } = await load()
+  const store = new OverviewStore()
+  store.apply(snapshot({ inFlight: { models: [], tools: [], asks: [] }, cooldowns: [{ route: 'pair', target: 'p2/b', until: 9_000 }] }), 1_000)
+  assert.deepEqual(providerViews(store, 1_000).providers.map(view => view.key), ['api:p2'])
+  assert.deepEqual(providerViews(store, 9_100).providers, [])
 })
 
 test('a provider shows its latest error and its age, within the window only', async () => {
@@ -145,15 +185,88 @@ test('a provider shows its latest error and its age, within the window only', as
     { kind: 'model', id: 5, sessionId: 'main/busy', route: 'fast', model: 'p1/m', provider: 'p1', attempt: 1, startedAt: 500, endedAt: 600, outcome: 'error', status: '429' },
     { kind: 'model', id: 4, sessionId: 'main/busy', route: 'fast', model: 'p1/m', provider: 'p1', attempt: 1, startedAt: 300, endedAt: 400, outcome: 'error', status: '503' },
   ] }), 1_000)
-  assert.deepEqual(providerViews(store, 1_000).providers.find(view => view.key === 'p1').error, { status: '429', at: 600 })
+  assert.deepEqual(providerViews(store, 1_000).providers.find(view => view.name === 'p1').error, { status: '429', at: 600 })
   store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_100, events: [{ kind: 'model', phase: 'end', id: 1, outcome: 'error', errorKind: 'timeout', at: 1_100 }] }, 1_100)
-  assert.deepEqual(providerViews(store, 1_100).providers.find(view => view.key === 'p1').error, { status: undefined, at: 1_100 }, 'an error without a status shows only its age')
-  assert.equal(providerViews(store, 1_100 + 15 * 60_000).providers.find(view => view.key === 'p1').error, undefined, 'it leaves with the window')
+  assert.deepEqual(providerViews(store, 1_100).providers.find(view => view.name === 'p1').error, { status: undefined, at: 1_100 }, 'an error without a status shows only its age')
+  assert.deepEqual(providerViews(store, 1_100 + 15 * 60_000).providers, [], 'it leaves with the window, and the card with it')
 })
 
 test('Nodes carry the kind Main reports, and an unknown kind shows none', async () => {
   const { OverviewStore, nodeViews } = await load()
   const store = new OverviewStore()
-  store.apply(snapshot({ topology: { ...topology, nodes: [{ id: 'master', name: 'master', kind: 'main', online: true, sessions: 1 }, { id: 'box', kind: 'provider', online: true }, { id: 'odd', kind: 'teleport', online: true }] } }), 1_000)
-  assert.deepEqual(nodeViews(store).nodes.map(node => [node.id, node.kind]), [['master', 'main'], ['box', 'provider'], ['odd', undefined]])
+  const exec = (id, node) => ({ id, sessionId: 'main/busy', tool: { source: 'node', name: 'exec', node }, startedAt: 900 })
+  store.apply(snapshot({
+    topology: { ...topology, nodes: [{ id: 'master', name: 'master', kind: 'main', online: true }, { id: 'box', kind: 'provider', online: true }, { id: 'odd', kind: 'teleport', online: true }] },
+    inFlight: { models: [], tools: [exec(1, 'master'), exec(2, 'box'), exec(3, 'odd')], asks: [] },
+  }), 1_000)
+  assert.deepEqual(nodeViews(store, 1_000).nodes.map(node => [node.id, node.kind]), [['master', 'main'], ['box', 'provider'], ['odd', undefined]])
+})
+
+test('background commands count on the Node they run on and linger there when they end', async () => {
+  const { OverviewStore, nodeViews, ROW_LINGER_MS } = await load()
+  const store = new OverviewStore()
+  const nodes = [{ id: 'master', online: true }, { id: 'box', online: true }]
+  // The Session started a command on box, then selected master.
+  store.apply(snapshot({ topology: { ...topology, nodes }, inFlight: { models: [], tools: [], asks: [] },
+    sessions: [{ id: 'main/mover', agent: 'main', active: true, node: 'master', state: 'idle', execs: 1, execNodes: { box: 1 } }] }), 1_000)
+  assert.deepEqual(nodeViews(store, 1_000).nodes.map(view => [view.key, view.running, view.active]), [['node:box', 1, 0]], 'no phantom command on master, which keeps only its placement')
+  assert.deepEqual(nodeViews(store, 1_000).idle.names, ['master'])
+  // The command ends and the Session goes idle: box keeps its card for the linger.
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 2_000, sessions: [{ id: 'main/mover', agent: 'main', active: false }] }, 2_000)
+  assert.deepEqual(nodeViews(store, 2_000).nodes.map(view => [view.key, view.running]), [['node:box', 0]])
+  assert.deepEqual(nodeViews(store, 2_000 + ROW_LINGER_MS + 1).nodes, [])
+  // A linger survives a resynchronizing snapshot, and work that ended across the gap lingers too.
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 30_000, sessions: [{ id: 'main/mover', agent: 'main', active: true, node: 'master', execs: 1, execNodes: { box: 1 } }],
+    events: [{ kind: 'tool', phase: 'start', id: 4, sessionId: 'main/other', tool: { source: 'node', name: 'exec', node: 'master' }, at: 30_000 }] }, 30_000)
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 31_000, events: [{ kind: 'tool', phase: 'end', id: 4, ok: true, at: 31_000 }] }, 31_000)
+  store.apply(snapshot({ topology: { ...topology, nodes }, inFlight: { models: [], tools: [], asks: [] }, sessions: [] }), 32_000)
+  // (Within the delta the tool start on master came before the row that started box's command.)
+  assert.deepEqual(nodeViews(store, 32_000).nodes.map(view => view.key), ['node:master', 'node:box'], 'master was lingering; box ended across the gap')
+  assert.deepEqual(nodeViews(store, 31_000 + ROW_LINGER_MS + 1).nodes.map(view => view.key), ['node:box'])
+  assert.deepEqual(nodeViews(store, 32_000 + ROW_LINGER_MS + 1).nodes, [])
+})
+
+test('cards follow the order work started in, also within one delta', async () => {
+  const { OverviewStore, providerViews } = await load()
+  const store = new OverviewStore()
+  store.apply(snapshot({ inFlight: { models: [], tools: [], asks: [] } }), 1_000)
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_100, events: [
+    { kind: 'model', phase: 'start', id: 5, sessionId: 'main/a', route: 'fast', model: 'p1/m', provider: 'p1', attempt: 1, at: 1_050 },
+    { kind: 'model', phase: 'end', id: 5, outcome: 'ok', at: 1_060 },
+    { kind: 'model', phase: 'start', id: 6, sessionId: 'main/b', route: 'pair', model: 'p2/b', provider: 'p2', attempt: 1, at: 1_070 },
+  ] }, 1_100)
+  assert.deepEqual(providerViews(store, 1_100).providers.map(view => view.key), ['api:p1', 'api:p2'], 'a call that started and ended in the delta lingers, before the one that started after it')
+})
+
+test('hours of traffic keep the store bounded without the view pruning it', async () => {
+  const { OverviewStore } = await load()
+  const store = new OverviewStore()
+  store.apply(snapshot({ inFlight: { models: [], tools: [], asks: [] } }), 0)
+  // A frame every 300 ms for two hours; every 10th frame a new short-lived target, a Session
+  // running a command on a new Node until five frames later, a denial, an input, and a provider
+  // error now and then. Nothing calls prune or the views.
+  let id = 100
+  for (let frame = 1; frame <= 24_000; frame++) {
+    const now = frame * 300
+    const events = []
+    if (frame % 10 === 0) {
+      const n = frame / 10
+      events.push(
+        { kind: 'tool', phase: 'start', id: ++id, sessionId: `main/s${n}`, tool: { source: n % 2 ? 'node' : 'mcp', name: 'call', node: `node-${n}`, server: `server-${n}` }, at: now },
+        { kind: 'tool', phase: 'end', id, ok: true, at: now },
+        { kind: 'model', phase: 'start', id: ++id, sessionId: `main/s${n}`, route: 'fast', model: 'p1/m', provider: n % 50 ? 'p1' : 'p2', attempt: 1, at: now },
+        { kind: 'model', phase: 'end', id, outcome: n % 7 ? 'ok' : 'error', status: '503', at: now },
+        { kind: 'deny', sessionId: `main/s${n}`, tool: { source: 'node', name: 'edit', node: 'master' }, at: now },
+        { kind: 'input', sessionId: `main/s${n}`, source: 'webui', at: now },
+      )
+    }
+    const sessions = frame % 10 === 0 ? [{ id: `main/s${frame / 10}`, agent: 'main', active: true, execs: 1, execNodes: { [`exec-node-${frame}`]: 1 } }]
+      : frame % 10 === 5 ? [{ id: `main/s${(frame - 5) / 10}`, agent: 'main', active: false }] : []
+    store.apply({ type: 'overview-delta', overviewId: 'ov', at: now, events, sessions }, now)
+  }
+  const sizes = Object.fromEntries(['targetLingers', 'promoted', 'providerErrors', 'lingers', 'flashes', 'lingerRows'].map(key => [key, store[key].size]))
+  // About 12 s of targets (4 frames of new work each 3 s, with their exec Nodes), the last 2.4 s of wires.
+  for (const [key, size] of Object.entries(sizes)) assert.ok(size <= 20, `${key} holds ${size} entries: ${JSON.stringify(sizes)}`)
+  assert.ok(store.rows.size <= 2, 'the snapshot\'s busy row and at most one traffic row are active')
+  assert.ok(store.recent.length <= 20)
 })

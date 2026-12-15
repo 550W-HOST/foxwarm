@@ -2,6 +2,8 @@
 // Read requests are answered from the recorded snapshot; requests that would
 // change state are refused with a short read-only notice.
 
+import { inspectModelsYaml } from '../../src/setupModels'
+
 type Json = any
 type Recorded = { status: number; body: Json }
 type Binary = { type: string; base64: string }
@@ -237,8 +239,10 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     if (path === '/session-list/search') {
       const query = (url.searchParams.get('q') || url.searchParams.get('query') || '').trim().toLowerCase()
       const limit = Number(url.searchParams.get('limit')) || 50
-      const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(query))
-      return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(0, limit), hasMore: matches.length > limit })
+      const offset = Number(url.searchParams.get('offset')) || 0
+      const terms = query.split(/\s+/).filter(Boolean)
+      const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && terms.every(term => `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(term)))
+      return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(offset, offset + limit), total: matches.length, hasMore: matches.length > offset + limit, matches: {}, parentNames: {} })
     }
     // A recorded file is a file; anything else is unavailable, which the file-link menu and viewer show.
     if (path === '/vscode-web/fs/stat') {
@@ -274,6 +278,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     }
     const proposals = quietProposals(path)
     if (proposals) return json(proposals)
+    if (path === '/setup/models/services') return json({ version: 1, asOf: '', services: [], models: [] })
     if (path === '/history/search') return json({ error: 'History search is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     // Recorded usage depends on the visitor's current day, so the demo leaves the status bar Total out.
     if (path === '/usage') return json({ error: 'Usage is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
@@ -310,6 +315,62 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     }
     const recorded = snapshot.post[`${path} ${rawBody}`]
     if (recorded) return json(recorded.body, recorded.status)
+    if (path === '/setup/models/effective') {
+      const yaml = typeof body?.yaml === 'string' ? body.yaml : ''
+      const outline = inspectModelsYaml(yaml)
+      if (!outline.ok) return json({ error: outline.error }, 400)
+      const providers: Record<string, Json> = {}
+      const models: Json[] = []
+      for (const pKey of outline.providerOrder) {
+        const raw = outline.providers[pKey]
+        providers[pKey] = {
+          kind: 'concrete',
+          service: raw.service ?? null,
+          serviceDeclared: raw.service ?? null,
+          providerType: raw.providerType ?? 'openai-completions',
+          baseUrl: raw.baseUrl ?? null,
+          supports: [],
+          requiresKey: false,
+          hasKey: Boolean(raw.apiKey),
+          keyPlaceholder: false,
+          missingSecrets: [],
+        }
+        for (const modelId of raw.modelIds) {
+          models.push({
+            key: `${pKey}/${modelId}`,
+            providerKey: pKey,
+            modelId,
+            upstreamModelId: modelId,
+            displayName: null,
+            match: { step: 'none' },
+            fields: {
+              contextLimit: { value: raw.contextLimit ?? 200000, source: raw.contextLimit ? 'provider' : 'standard' },
+              maxOutput: { value: raw.maxOutput ?? 32000, source: raw.maxOutput ? 'provider' : 'standard' },
+              imageInput: { value: true, source: 'standard' },
+              audioInput: { value: false, source: 'standard' },
+              'effort.allowed': { value: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], source: 'standard' },
+              'effort.default': { value: 'high', source: 'standard' },
+              pricing: { value: null, source: 'standard' },
+              perMessageEffort: { value: Boolean(raw.perMessageEffort), source: raw.perMessageEffort !== undefined ? 'provider' : 'standard' },
+              asyncCompact: { value: true, source: 'standard' },
+              disallowEmptyResponse: { value: Boolean(raw.disallowEmptyResponse), source: raw.disallowEmptyResponse !== undefined ? 'provider' : 'standard' },
+              idleCompactMinutes: { value: 0, source: 'standard' },
+            },
+            suggestions: [],
+            warnings: [],
+          })
+        }
+      }
+      return json({
+        asOf: '',
+        defaultKey: outline.defaultModel || null,
+        providers,
+        models,
+        redundant: [],
+        pricingNotes: [],
+        defaultsShadowing: [],
+      })
+    }
     if (path === '/session-sequence' || path === '/session-list/group-pages') {
       console.warn('[Foxwarm demo] No recorded answer for', path, rawBody)
       return json({ error: 'Not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 404)
@@ -356,7 +417,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
         agents: [...agents].map(([agent, sessions]) => ({ agent, sessions })),
         models: { routes: [], providers: [] },
         rules: { available: true, defaultAction: 'allow', rules: 0, agentLayers: 0 },
-        nodes: [{ id: 'master', name: 'master', kind: 'main', online: true, sessions: snapshot.sessions.length }],
+        nodes: [{ id: 'master', name: 'master', kind: 'main', online: true }],
         mcp: [],
         inputs: { channels: [], webhooks: [], mcpClients: 0, timers: 0 },
       },

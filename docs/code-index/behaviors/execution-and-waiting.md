@@ -69,11 +69,11 @@ Wait and handoff authority comes from the executed control operation, not contro
 
 `wait` registers Session wait state and returns; it does not hold the tool invocation open until work completes. Its stop-turn request takes effect after the current tool batch.
 
-[2026-10-29] In the maintained runtime, any non-null top-level tool-response `error` in the complete batch suppresses that batch's terminal controls: explicit `wait`, `currentSessionTurnAction:"wait"`, and `currentSessionTurnAction:"end_turn"`, including mixed controls. The complete ordered call/result exchange is committed before the model continues to handle the error. The executor consumes pending controls, clears only explicit wait tokens created by that batch, and does not arm a handoff wait. Successful delivery, child creation and Task effects remain committed and are not replayed. A failed handoff supplies no successful terminal effect.
+[2026-10-29] In the maintained runtime, any non-null top-level tool-response `error` in the complete batch suppresses that batch's terminal controls: explicit `wait`, `currentSessionTurnAction:"wait"`, and `currentSessionTurnAction:"end_turn"` (on `send_to_session`, `create_child_session` or `task`), including mixed controls. The complete ordered call/result exchange is committed before the model continues to handle the error. The executor consumes pending controls, clears only explicit wait tokens created by that batch, and does not arm a handoff wait. Successful delivery, child creation and Task effects remain committed and are not replayed. A failed handoff supplies no successful terminal effect.
 
 This rule uses the existing tool-error classification, not a scan of script return values, stdout or nonzero exec status. Successful controls keep their existing queue/fast-reply behavior. User Stop, unavailable authorization and fatal persistence failures retain their independent handling.
 
-Use a wait when no useful reply or tool work remains, and declare where progress can come from. `reason` explains a wait but is not a progress source by itself.
+Use a wait when no useful reply or tool work remains, and declare where progress can come from. `reason` explains a wait but is not a progress source by itself; the WebUI shows it as the waiting Session's status ([D-runtime-wait-reason](../threads/session-runtime-presentation.md#d-runtime-wait-reason)).
 
 | Declaration | Meaning and important boundary |
 | --- | --- |

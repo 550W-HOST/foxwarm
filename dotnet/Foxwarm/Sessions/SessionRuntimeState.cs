@@ -169,10 +169,13 @@ internal static class SessionRuntimeState
                     .ToArray()
             );
         }
+        // The reason is model text shown as the Session's status: one line, bounded like the
+        // live activity. The persisted wait keeps it as written.
+        if (SessionWait.Text(wait["reason"]) is { } reason && !string.IsNullOrWhiteSpace(reason))
+            details["reason"] = Foxwarm.Tools.ToolActivity.SingleLine(reason);
         foreach (
             var key in new[]
             {
-                "reason",
                 "waitAnySessions",
                 "waitExecIds",
                 "waitQuestionIds",

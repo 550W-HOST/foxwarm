@@ -6,44 +6,39 @@ namespace Foxwarm.Models;
 internal sealed partial class HostModels
 {
     private static ConcreteHostModel Build(
-        string providerKey,
-        string id,
-        string type,
-        JsonObject provider,
-        JsonObject? model,
+        RawLeafSpec spec,
+        KnownModelMatch match,
+        KnownModels known,
         JsonObject defaults,
-        JsonObject llm,
-        ResponsesWsSettings wsSettings
+        JsonObject llm
     )
     {
-        var key = id.Length == 0 ? providerKey : providerKey + "/" + id;
+        var providerKey = spec.ProviderKey;
+        var id = spec.Id;
+        var type = spec.Type;
+        var provider = spec.Provider;
+        var model = spec.Model;
+        var wsSettings = spec.WsSettings;
+        var key = spec.Key;
+
         var config = (JsonObject)provider.DeepClone();
         config["providerType"] = type;
         config["model"] = id;
-        if (model?.ContainsKey("upstreamModelId") == true)
-        {
-            var upstream = Text(model, "upstreamModelId")?.Trim();
-            if (string.IsNullOrEmpty(upstream))
-                throw new InvalidDataException("upstreamModelId must be a nonempty string.");
-            config["upstreamModelId"] = upstream;
-        }
-        if (model?.ContainsKey("sameProviderAs") == true)
-            throw new InvalidDataException("sameProviderAs belongs on provider objects.");
-        if (
-            model is not null
-            && ModelHistoryCompatibility.Reference(model, "sameModelAs") is { } sameModel
-        )
-            config["sameModelAs"] = sameModel;
-        var pricingScope = model ?? provider;
-        if (pricingScope.ContainsKey("pricing"))
-            config["pricing"] = ModelUsageCost.ValidatePrices(pricingScope["pricing"]);
+        if (spec.UpstreamModelId is not null)
+            config["upstreamModelId"] = spec.UpstreamModelId;
+        if (spec.KnownAs is not null)
+            config["knownAs"] = spec.KnownAs;
+        if (spec.SameModelAs is not null)
+            config["sameModelAs"] = spec.SameModelAs;
+
         var family =
             type == "anthropic" ? "anthropic"
             : type is "openai" or "openai-responses" or "openai-ws" or "openai-completions"
                 ? "openai"
             : null;
         var url =
-            Text(provider, "baseUrl")
+            spec.DeclaredService?.ResolveBaseUrl(type)
+            ?? Text(provider, "baseUrl")
             ?? (family is null ? null : Text(llm, family + "BaseUrl"))
             ?? (
                 family == "anthropic" ? "https://api.anthropic.com"
@@ -58,40 +53,172 @@ internal sealed partial class HostModels
         config["apiKey"] = token;
         if (model is not null)
             ValidateDefaults(model, "Model " + key);
-        var context = PositiveSetting(
-            model?["contextLimit"]
-                ?? provider["contextLimit"]
-                ?? defaults["contextLimit"]
-                ?? llm["contextLimit"],
-            200000,
-            "contextLimit"
+
+        var endpointService = spec.DeclaredService ?? known.MatchServiceByBaseUrl(url);
+        var builtin = match.Settings;
+        var builtinSource = match.SettingsSource;
+        var fields = new Dictionary<string, ResolvedFieldProvenance>(StringComparer.Ordinal);
+        var suggestions = new List<ModelSuggestion>();
+        var warnings = new List<string>();
+
+        if (match.UnknownKnownAs && spec.KnownAs is not null)
+            warnings.Add(
+                $"knownAs value \"{spec.KnownAs}\" was not found in the built-in model table."
+            );
+
+        // Helper for ordered candidate chains: first non-null wins, second non-null is exact fallback.
+        static (JsonNode Value, string Source, JsonNode? FallbackValue, string? FallbackSource) Pick(
+            params (JsonNode? Value, string Source)[] candidates
+        )
+        {
+            JsonNode? value = null;
+            string? source = null;
+            JsonNode? fallbackValue = null;
+            string? fallbackSource = null;
+            foreach (var (candidate, candidateSource) in candidates)
+            {
+                if (candidate is null)
+                    continue;
+                if (value is null)
+                {
+                    value = candidate;
+                    source = candidateSource;
+                }
+                else
+                {
+                    fallbackValue = candidate;
+                    fallbackSource = candidateSource;
+                    break;
+                }
+            }
+            return (value!, source!, fallbackValue, fallbackSource);
+        }
+
+        // contextLimit
+        var builtinContextNode =
+            builtin?.ContextLimit is double bCtx ? JsonValue.Create(bCtx) : null;
+        var ctxPick = Pick(
+            (model?["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(model["contextLimit"], 1, "contextLimit")) : null, "model"),
+            (provider["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(provider["contextLimit"], 1, "contextLimit")) : null, "provider"),
+            (defaults["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(defaults["contextLimit"], 1, "contextLimit")) : null, "defaults"),
+            (llm["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(llm["contextLimit"], 1, "contextLimit")) : null, "app"),
+            (builtinContextNode, builtinSource ?? "builtin"),
+            (JsonValue.Create(200000d), "standard")
         );
+        var context = SessionWait.Number(ctxPick.Value)!.Value;
         config["contextLimit"] = context;
-        config["maxOutput"] = PositiveSetting(
-            model?["maxOutput"]
-                ?? provider["maxOutput"]
-                ?? defaults["maxOutput"]
-                ?? llm["maxOutput"],
-            32768,
-            "maxOutput"
+        fields["contextLimit"] = new ResolvedFieldProvenance(
+            ctxPick.Value,
+            ctxPick.Source,
+            builtinContextNode,
+            builtinContextNode is not null ? builtinSource : null,
+            ctxPick.FallbackValue,
+            ctxPick.FallbackSource
         );
-        config["providerImageOutputFormat"] =
-            SessionWait.Text(model?["providerImageOutputFormat"])
-            ?? Text(provider, "providerImageOutputFormat")
-            ?? Text(defaults, "providerImageOutputFormat")
-            ?? Text(llm, "providerImageOutputFormat")
-            ?? "webp";
+        if (match.Model?.Window is double realWindow && context > realWindow)
+            warnings.Add(
+                $"contextLimit ({FormatTokens(context)}) exceeds the model's context window ({FormatTokens(realWindow)})."
+            );
+
+        // maxOutput
+        var builtinMaxOutNode =
+            builtin?.MaxOutput is double bOut ? JsonValue.Create(bOut) : null;
+        var maxOutPick = Pick(
+            (model?["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(model["maxOutput"], 1, "maxOutput")) : null, "model"),
+            (provider["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(provider["maxOutput"], 1, "maxOutput")) : null, "provider"),
+            (defaults["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(defaults["maxOutput"], 1, "maxOutput")) : null, "defaults"),
+            (llm["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(llm["maxOutput"], 1, "maxOutput")) : null, "app"),
+            (builtinMaxOutNode, builtinSource ?? "builtin"),
+            (JsonValue.Create(32768d), "standard")
+        );
+        var maxOutput = SessionWait.Number(maxOutPick.Value)!.Value;
+        config["maxOutput"] = maxOutput;
+        fields["maxOutput"] = new ResolvedFieldProvenance(
+            maxOutPick.Value,
+            maxOutPick.Source,
+            builtinMaxOutNode,
+            builtinMaxOutNode is not null ? builtinSource : null,
+            maxOutPick.FallbackValue,
+            maxOutPick.FallbackSource
+        );
+        if (match.Model?.OutputLimit is double realOutput && maxOutput > realOutput)
+            warnings.Add(
+                $"maxOutput ({FormatTokens(maxOutput)}) exceeds the model's output limit ({FormatTokens(realOutput)})."
+            );
+
+        // providerImageOutputFormat
+        var imgFmtPick = Pick(
+            (SessionWait.Text(model?["providerImageOutputFormat"]) is { } mf ? JsonValue.Create(mf) : null, "model"),
+            (Text(provider, "providerImageOutputFormat") is { } pf ? JsonValue.Create(pf) : null, "provider"),
+            (Text(defaults, "providerImageOutputFormat") is { } df ? JsonValue.Create(df) : null, "defaults"),
+            (Text(llm, "providerImageOutputFormat") is { } lf ? JsonValue.Create(lf) : null, "app"),
+            (JsonValue.Create("webp"), "standard")
+        );
+        config["providerImageOutputFormat"] = imgFmtPick.Value.DeepClone();
+        fields["providerImageOutputFormat"] = new ResolvedFieldProvenance(
+            imgFmtPick.Value,
+            imgFmtPick.Source,
+            FallbackValue: imgFmtPick.FallbackValue,
+            FallbackSource: imgFmtPick.FallbackSource
+        );
+
         config["textRedaction"] = TextRedactionOptions.Resolve(defaults, provider, model);
-        config["imageInput"] =
-            model?["imageInput"]?.DeepClone()
-            ?? provider["imageInput"]?.DeepClone()
-            ?? defaults["imageInput"]?.DeepClone()
-            ?? JsonValue.Create(true);
-        config["audioInput"] =
-            model?["audioInput"]?.DeepClone()
-            ?? provider["audioInput"]?.DeepClone()
-            ?? defaults["audioInput"]?.DeepClone()
-            ?? JsonValue.Create(false);
+
+        // imageInput
+        var builtinImageNode =
+            builtin?.ImageInput is bool bImg ? JsonValue.Create(bImg) : null;
+        var imagePick = Pick(
+            (model?["imageInput"]?.DeepClone(), "model"),
+            (provider["imageInput"]?.DeepClone(), "provider"),
+            (defaults["imageInput"]?.DeepClone(), "defaults"),
+            (builtinImageNode, builtinSource ?? "builtin"),
+            (JsonValue.Create(true), "standard")
+        );
+        config["imageInput"] = imagePick.Value.DeepClone();
+        fields["imageInput"] = new ResolvedFieldProvenance(
+            imagePick.Value,
+            imagePick.Source,
+            builtinImageNode,
+            builtinImageNode is not null ? builtinSource : null,
+            imagePick.FallbackValue,
+            imagePick.FallbackSource
+        );
+
+        // audioInput (Q5 endpoint guard)
+        var protocolSupportsAudio = type is "openai" or "openai-responses" or "openai-ws";
+        var endpointSupportsAudio =
+            protocolSupportsAudio && endpointService?.SupportsFeature("audioInput") == true;
+        var builtinAudioRaw = builtin?.AudioInput is bool bAud ? JsonValue.Create(bAud) : null;
+        var builtinAudioApplied =
+            builtin?.AudioInput == true && endpointSupportsAudio
+                ? JsonValue.Create(true)
+                : null;
+        var audioPick = Pick(
+            (model?["audioInput"]?.DeepClone(), "model"),
+            (provider["audioInput"]?.DeepClone(), "provider"),
+            (defaults["audioInput"]?.DeepClone(), "defaults"),
+            (builtinAudioApplied, builtinSource ?? "builtin"),
+            (JsonValue.Create(false), "standard")
+        );
+        config["audioInput"] = audioPick.Value.DeepClone();
+        fields["audioInput"] = new ResolvedFieldProvenance(
+            audioPick.Value,
+            audioPick.Source,
+            builtinAudioRaw,
+            builtinAudioRaw is not null ? builtinSource : null,
+            audioPick.FallbackValue,
+            audioPick.FallbackSource
+        );
+        if (
+            builtin?.AudioInput == true
+            && !endpointSupportsAudio
+            && protocolSupportsAudio
+            && audioPick.Source == "standard"
+        )
+            suggestions.Add(
+                new ModelSuggestion("audioInput", JsonValue.Create(true), builtinSource ?? "builtin")
+            );
+
         foreach (var scope in new[] { provider, model })
             if (
                 scope?.ContainsKey("keepReasoningOnError") == true
@@ -101,27 +228,64 @@ internal sealed partial class HostModels
                 )
             )
                 throw new InvalidDataException("keepReasoningOnError must be boolean.");
-        config["asyncCompact"] =
-            model?["asyncCompact"]?.DeepClone()
-            ?? provider["asyncCompact"]?.DeepClone()
-            ?? JsonValue.Create(true);
+
+        var asyncCompactPick = Pick(
+            (model?["asyncCompact"]?.DeepClone(), "model"),
+            (provider["asyncCompact"]?.DeepClone(), "provider"),
+            (JsonValue.Create(true), "standard")
+        );
+        config["asyncCompact"] = asyncCompactPick.Value.DeepClone();
+        fields["asyncCompact"] = new ResolvedFieldProvenance(
+            asyncCompactPick.Value,
+            asyncCompactPick.Source,
+            FallbackValue: asyncCompactPick.FallbackValue,
+            FallbackSource: asyncCompactPick.FallbackSource
+        );
+
         foreach (var scope in new[] { defaults, provider, model })
             if (scope is not null)
                 ValidateIdleCompact(scope);
-        config["idleCompactMinutes"] =
-            model?["idleCompactMinutes"]?.DeepClone()
-            ?? provider["idleCompactMinutes"]?.DeepClone()
-            ?? defaults["idleCompactMinutes"]?.DeepClone()
-            ?? JsonValue.Create(0);
-        config["idleCompactMinContextPercent"] =
-            model?["idleCompactMinContextPercent"]?.DeepClone()
-            ?? provider["idleCompactMinContextPercent"]?.DeepClone()
-            ?? defaults["idleCompactMinContextPercent"]?.DeepClone()
-            ?? JsonValue.Create(.5);
-        config["disallowEmptyResponse"] =
-            model?["disallowEmptyResponse"]?.DeepClone()
-            ?? provider["disallowEmptyResponse"]?.DeepClone()
-            ?? JsonValue.Create(false);
+        var idleMinPick = Pick(
+            (model?["idleCompactMinutes"]?.DeepClone(), "model"),
+            (provider["idleCompactMinutes"]?.DeepClone(), "provider"),
+            (defaults["idleCompactMinutes"]?.DeepClone(), "defaults"),
+            (JsonValue.Create(0), "standard")
+        );
+        config["idleCompactMinutes"] = idleMinPick.Value.DeepClone();
+        fields["idleCompactMinutes"] = new ResolvedFieldProvenance(
+            idleMinPick.Value,
+            idleMinPick.Source,
+            FallbackValue: idleMinPick.FallbackValue,
+            FallbackSource: idleMinPick.FallbackSource
+        );
+
+        var idlePctPick = Pick(
+            (model?["idleCompactMinContextPercent"]?.DeepClone(), "model"),
+            (provider["idleCompactMinContextPercent"]?.DeepClone(), "provider"),
+            (defaults["idleCompactMinContextPercent"]?.DeepClone(), "defaults"),
+            (JsonValue.Create(.5), "standard")
+        );
+        config["idleCompactMinContextPercent"] = idlePctPick.Value.DeepClone();
+        fields["idleCompactMinContextPercent"] = new ResolvedFieldProvenance(
+            idlePctPick.Value,
+            idlePctPick.Source,
+            FallbackValue: idlePctPick.FallbackValue,
+            FallbackSource: idlePctPick.FallbackSource
+        );
+
+        var disallowEmptyPick = Pick(
+            (model?["disallowEmptyResponse"]?.DeepClone(), "model"),
+            (provider["disallowEmptyResponse"]?.DeepClone(), "provider"),
+            (JsonValue.Create(false), "standard")
+        );
+        config["disallowEmptyResponse"] = disallowEmptyPick.Value.DeepClone();
+        fields["disallowEmptyResponse"] = new ResolvedFieldProvenance(
+            disallowEmptyPick.Value,
+            disallowEmptyPick.Source,
+            FallbackValue: disallowEmptyPick.FallbackValue,
+            FallbackSource: disallowEmptyPick.FallbackSource
+        );
+
         config["keepReasoningOnError"] =
             model?["keepReasoningOnError"]?.DeepClone()
             ?? provider["keepReasoningOnError"]?.DeepClone()
@@ -138,6 +302,8 @@ internal sealed partial class HostModels
             model?["messageThreads"]?.DeepClone()
             ?? provider["messageThreads"]?.DeepClone()
             ?? JsonValue.Create(false);
+
+        // perMessageEffort (Q5 endpoint guard)
         foreach (var scope in new[] { provider, model })
             if (scope?.ContainsKey(MessageEffort.Option) == true)
             {
@@ -152,10 +318,45 @@ internal sealed partial class HostModels
                             + " is only supported on anthropic, openai, openai-responses and openai-ws."
                     );
             }
-        config[MessageEffort.Option] =
-            model?[MessageEffort.Option]?.DeepClone()
-            ?? provider[MessageEffort.Option]?.DeepClone()
-            ?? JsonValue.Create(false);
+        var protocolSupportsPerMessage = MessageEffort.Supports(type);
+        var endpointSupportsPerMessage =
+            protocolSupportsPerMessage
+            && endpointService?.SupportsFeature(MessageEffort.Option) == true;
+        var builtinPerMsgRaw =
+            builtin?.PerMessageEffort is bool bPme ? JsonValue.Create(bPme) : null;
+        var builtinPerMsgApplied =
+            builtin?.PerMessageEffort == true && endpointSupportsPerMessage
+                ? JsonValue.Create(true)
+                : null;
+        var perMsgPick = Pick(
+            (model?[MessageEffort.Option]?.DeepClone(), "model"),
+            (provider[MessageEffort.Option]?.DeepClone(), "provider"),
+            (builtinPerMsgApplied, builtinSource ?? "builtin"),
+            (JsonValue.Create(false), "standard")
+        );
+        config[MessageEffort.Option] = perMsgPick.Value.DeepClone();
+        fields[MessageEffort.Option] = new ResolvedFieldProvenance(
+            perMsgPick.Value,
+            perMsgPick.Source,
+            builtinPerMsgRaw,
+            builtinPerMsgRaw is not null ? builtinSource : null,
+            perMsgPick.FallbackValue,
+            perMsgPick.FallbackSource
+        );
+        if (
+            builtin?.PerMessageEffort == true
+            && !endpointSupportsPerMessage
+            && protocolSupportsPerMessage
+            && perMsgPick.Source == "standard"
+        )
+            suggestions.Add(
+                new ModelSuggestion(
+                    MessageEffort.Option,
+                    JsonValue.Create(true),
+                    builtinSource ?? "builtin"
+                )
+            );
+
         foreach (var scope in new[] { provider, model })
             if (scope?.ContainsKey("streamContentInactivityTimeoutMs") == true)
             {
@@ -189,23 +390,87 @@ internal sealed partial class HostModels
             );
         if (type == "openai-completions")
         {
-            var reasoning =
-                model?["historyReasoningField"]
-                ?? provider["historyReasoningField"]
-                ?? JsonValue.Create("reasoning_content");
-            if (SessionWait.Text(reasoning) is not ("reasoning_content" or "reasoning"))
+            var builtinReasoningNode =
+                builtin?.HistoryReasoningField is { } bReason
+                    ? JsonValue.Create(bReason)
+                    : null;
+            var reasonPick = Pick(
+                (model?["historyReasoningField"]?.DeepClone(), "model"),
+                (provider["historyReasoningField"]?.DeepClone(), "provider"),
+                (builtinReasoningNode, builtinSource ?? "builtin"),
+                (JsonValue.Create("reasoning_content"), "standard")
+            );
+            if (SessionWait.Text(reasonPick.Value) is not ("reasoning_content" or "reasoning"))
                 throw new InvalidDataException("Invalid historyReasoningField.");
-            config["historyReasoningField"] = reasoning.DeepClone();
+            config["historyReasoningField"] = reasonPick.Value.DeepClone();
+            fields["historyReasoningField"] = new ResolvedFieldProvenance(
+                reasonPick.Value,
+                reasonPick.Source,
+                builtinReasoningNode,
+                builtinReasoningNode is not null ? builtinSource : null,
+                reasonPick.FallbackValue,
+                reasonPick.FallbackSource
+            );
         }
-        var inherited = Effort(provider, Efforts, "high");
-        var effort = Effort(model, inherited.Allowed, inherited.Default);
+
+        // effort (field-by-field + effort-consistency guard)
+        var (effortAllowed, effortDefault) = ResolveEffort(
+            provider,
+            model,
+            builtin?.Effort,
+            builtinSource,
+            fields,
+            warnings
+        );
         config["effort"] = new JsonObject
         {
             ["allowed"] = new JsonArray(
-                effort.Allowed.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()
+                effortAllowed.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()
             ),
-            ["default"] = effort.Default,
+            ["default"] = effortDefault,
         };
+
+        // pricing (user pricing wins; otherwise built-in list price adjusted by provider listPrices)
+        var pricingScope = model ?? provider;
+        var pricingScopeName = model is not null ? "model" : "provider";
+        var appliedBuiltinPrice = ModelUsageCost.ApplyListPrices(builtin?.Pricing, spec.ListPrices);
+        var rawBuiltinPrice = builtin?.Pricing?.DeepClone();
+        if (pricingScope.ContainsKey("pricing"))
+        {
+            var userPrices = ModelUsageCost.ValidatePrices(pricingScope["pricing"]);
+            config["pricing"] = userPrices;
+            fields["pricing"] = new ResolvedFieldProvenance(
+                userPrices.DeepClone(),
+                pricingScopeName,
+                rawBuiltinPrice,
+                rawBuiltinPrice is not null ? builtinSource : null,
+                appliedBuiltinPrice?.DeepClone(),
+                appliedBuiltinPrice is not null ? (builtinSource ?? "builtin") : "standard"
+            );
+        }
+        else if (appliedBuiltinPrice is not null)
+        {
+            config["pricing"] = appliedBuiltinPrice;
+            fields["pricing"] = new ResolvedFieldProvenance(
+                appliedBuiltinPrice.DeepClone(),
+                builtinSource ?? "builtin",
+                rawBuiltinPrice,
+                rawBuiltinPrice is not null ? builtinSource : null,
+                null,
+                "standard"
+            );
+        }
+        else
+        {
+            config.Remove("pricing");
+            fields["pricing"] = new ResolvedFieldProvenance(
+                null,
+                "standard",
+                rawBuiltinPrice,
+                rawBuiltinPrice is not null ? builtinSource : null
+            );
+        }
+
         var headers = Map(provider["extraHeaders"], "extraHeaders");
         foreach (var pair in Map(model?["extraHeaders"], "extraHeaders"))
             headers[pair.Key] = pair.Value?.DeepClone();
@@ -216,6 +481,15 @@ internal sealed partial class HostModels
         );
         config["webSearch"] = Feature(provider, model, "webSearch", image: false);
         config["imageGeneration"] = Feature(provider, model, "imageGeneration", image: true);
+
+        var resolution = new ModelResolutionInfo(
+            match,
+            endpointService,
+            spec.DeclaredService?.Id,
+            fields,
+            suggestions,
+            warnings
+        );
         return new ConcreteHostModel(
             key,
             providerKey,
@@ -224,18 +498,203 @@ internal sealed partial class HostModels
             url,
             token,
             context,
-            effort.Allowed,
-            effort.Default,
+            effortAllowed,
+            effortDefault,
             config,
             []
         )
         {
+            DisplayName = match.Model?.Name,
+            Resolution = resolution,
             WsSettings = wsSettings.Overlay(model, type),
             RetryIntervalsMs = ReadRetryIntervals(
                 model,
                 ReadRetryIntervals(provider, ReadRetryIntervals(defaults))
             ),
         };
+    }
+
+    private static (string[] Allowed, string Default) ResolveEffort(
+        JsonObject provider,
+        JsonObject? model,
+        KnownEffortSettings? builtinEffort,
+        string? builtinSource,
+        Dictionary<string, ResolvedFieldProvenance> fields,
+        List<string> warnings
+    )
+    {
+        static (string[]? Allowed, string? Default) ReadScope(JsonObject? scope)
+        {
+            if (scope?.ContainsKey("effort") != true)
+                return (null, null);
+            var raw =
+                scope["effort"] as JsonObject
+                ?? throw new InvalidDataException("effort must be an object.");
+            string[]? allowed = null;
+            if (raw.ContainsKey("allowed"))
+            {
+                var list =
+                    raw["allowed"] as JsonArray
+                    ?? throw new InvalidDataException("effort.allowed must be an array.");
+                var values = list.Select(SessionWait.Text).ToArray();
+                if (
+                    values.Length == 0
+                    || values.Distinct().Count() != values.Length
+                    || values.Any(value => value is null || !Efforts.Contains(value))
+                )
+                    throw new InvalidDataException("Invalid effort.allowed values.");
+                allowed = Efforts.Where(values.Contains).ToArray();
+            }
+            string? selected = null;
+            if (raw.ContainsKey("default"))
+            {
+                selected = SessionWait.Text(raw["default"]);
+                if (selected is null || !Efforts.Contains(selected))
+                    throw new InvalidDataException("effort.default must be in allowed.");
+            }
+            return (allowed, selected);
+        }
+
+        static JsonArray EffortsArray(string[] list) =>
+            new(list.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
+
+        var prov = ReadScope(provider);
+        var mod = ReadScope(model);
+
+        var baseAllowed = builtinEffort?.Allowed ?? Efforts;
+        var baseAllowedSource = builtinEffort is not null ? (builtinSource ?? "builtin") : "standard";
+        var baseDefault = builtinEffort?.Default ?? "high";
+        var baseDefaultSource = builtinEffort is not null ? (builtinSource ?? "builtin") : "standard";
+
+        // Validate provider's own effort consistency even if model overrides it later.
+        // When provider writes `allowed` without `default`, fall back to legacy "high" if the
+        // built-in default (e.g. "none" or "xhigh") is outside the user's allowed list, so
+        // existing files keep loading.
+        if (prov.Allowed is not null)
+        {
+            var provDefault =
+                prov.Default
+                ?? (prov.Allowed.Contains(baseDefault) ? baseDefault : "high");
+            if (!prov.Allowed.Contains(provDefault))
+                throw new InvalidDataException("effort.default must be in allowed.");
+        }
+
+        string[] effectiveAllowed;
+        string allowedSource;
+        JsonNode? allowedFallbackValue;
+        string? allowedFallbackSource;
+        if (mod.Allowed is not null)
+        {
+            effectiveAllowed = mod.Allowed;
+            allowedSource = "model";
+            allowedFallbackValue = EffortsArray(prov.Allowed ?? baseAllowed);
+            allowedFallbackSource = prov.Allowed is not null ? "provider" : baseAllowedSource;
+        }
+        else if (prov.Allowed is not null)
+        {
+            effectiveAllowed = prov.Allowed;
+            allowedSource = "provider";
+            allowedFallbackValue = EffortsArray(baseAllowed);
+            allowedFallbackSource = baseAllowedSource;
+        }
+        else
+        {
+            effectiveAllowed = baseAllowed;
+            allowedSource = baseAllowedSource;
+            allowedFallbackValue = builtinEffort is not null ? EffortsArray(Efforts) : null;
+            allowedFallbackSource = builtinEffort is not null ? "standard" : null;
+        }
+
+        string effectiveDefault;
+        string defaultSource;
+        JsonNode? defaultFallbackValue;
+        string? defaultFallbackSource;
+        if (mod.Default is not null)
+        {
+            effectiveDefault = mod.Default;
+            defaultSource = "model";
+            defaultFallbackValue = JsonValue.Create(prov.Default ?? baseDefault);
+            defaultFallbackSource = prov.Default is not null ? "provider" : baseDefaultSource;
+        }
+        else if (prov.Default is not null)
+        {
+            effectiveDefault = prov.Default;
+            defaultSource = "provider";
+            defaultFallbackValue = JsonValue.Create(baseDefault);
+            defaultFallbackSource = baseDefaultSource;
+        }
+        else if (
+            (mod.Allowed is not null || prov.Allowed is not null)
+            && !effectiveAllowed.Contains(baseDefault)
+        )
+        {
+            // Legacy compatibility: user set effort.allowed without effort.default, and the
+            // built-in default is outside their allowed list; fall back to the historical "high"
+            // default so previously valid files keep loading.
+            effectiveDefault = "high";
+            defaultSource = "standard";
+            defaultFallbackValue = null;
+            defaultFallbackSource = null;
+        }
+        else
+        {
+            effectiveDefault = baseDefault;
+            defaultSource = baseDefaultSource;
+            defaultFallbackValue = builtinEffort is not null ? JsonValue.Create("high") : null;
+            defaultFallbackSource = builtinEffort is not null ? "standard" : null;
+        }
+
+        var userSetAllowed = mod.Allowed is not null || prov.Allowed is not null;
+        var userSetDefault = mod.Default is not null || prov.Default is not null;
+        if (!effectiveAllowed.Contains(effectiveDefault))
+        {
+            // Effort-consistency guard: when the file sets effort.default without allowed and
+            // the built-in allowed list excludes it, keep the generic six levels so existing
+            // files keep validating, and record a warning for Setup.
+            if (!userSetAllowed && userSetDefault && builtinEffort is not null)
+            {
+                warnings.Add(
+                    $"Configured effort.default ({effectiveDefault}) is not in the built-in allowed list ({string.Join(", ", builtinEffort.Allowed)}); all six effort levels remain allowed."
+                );
+                effectiveAllowed = Efforts;
+                allowedSource = "standard";
+                allowedFallbackValue = null;
+                allowedFallbackSource = null;
+            }
+            else
+            {
+                throw new InvalidDataException("effort.default must be in allowed.");
+            }
+        }
+
+        fields["effort.allowed"] = new ResolvedFieldProvenance(
+            EffortsArray(effectiveAllowed),
+            allowedSource,
+            builtinEffort is not null ? EffortsArray(builtinEffort.Allowed) : null,
+            builtinEffort is not null ? builtinSource : null,
+            allowedFallbackValue,
+            allowedFallbackSource
+        );
+        fields["effort.default"] = new ResolvedFieldProvenance(
+            JsonValue.Create(effectiveDefault),
+            defaultSource,
+            builtinEffort is not null ? JsonValue.Create(builtinEffort.Default) : null,
+            builtinEffort is not null ? builtinSource : null,
+            defaultFallbackValue,
+            defaultFallbackSource
+        );
+        return (effectiveAllowed, effectiveDefault);
+    }
+
+    internal static string FormatTokens(double value)
+    {
+        if (value >= 1_000_000 && value % 100_000 == 0)
+            return (value / 1_000_000).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "M";
+        if (value >= 1_000 && value % 1_000 == 0)
+            return ((long)(value / 1_000)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "K";
+        if (value >= 1_024 && value % 1_024 == 0)
+            return ((long)(value / 1_024)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "K";
+        return ((long)value).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     internal static void ValidateIdleCompact(JsonObject scope)
@@ -376,38 +835,6 @@ internal sealed partial class HostModels
                     ? Merge(old, added)
                     : value?.DeepClone();
         return result;
-    }
-
-    private static (string[] Allowed, string Default) Effort(
-        JsonObject? scope,
-        string[] inherited,
-        string fallback
-    )
-    {
-        if (scope?.ContainsKey("effort") != true)
-            return ([.. inherited], fallback);
-        var raw =
-            scope["effort"] as JsonObject
-            ?? throw new InvalidDataException("effort must be an object.");
-        var allowed = inherited;
-        if (raw.ContainsKey("allowed"))
-        {
-            var list =
-                raw["allowed"] as JsonArray
-                ?? throw new InvalidDataException("effort.allowed must be an array.");
-            var values = list.Select(SessionWait.Text).ToArray();
-            if (
-                values.Length == 0
-                || values.Distinct().Count() != values.Length
-                || values.Any(value => value is null || !Efforts.Contains(value))
-            )
-                throw new InvalidDataException("Invalid effort.allowed values.");
-            allowed = Efforts.Where(values.Contains).ToArray();
-        }
-        var selected = raw.ContainsKey("default") ? SessionWait.Text(raw["default"]) : fallback;
-        if (selected is null || !allowed.Contains(selected))
-            throw new InvalidDataException("effort.default must be in allowed.");
-        return (allowed, selected);
     }
 
     private static JsonObject? Feature(

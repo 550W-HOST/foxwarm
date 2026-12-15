@@ -16,6 +16,8 @@
     <EmbeddedResource Include="Code/workbench.html" />
     <EmbeddedResource Include="Code/workbenchFrame.js" />
     <EmbeddedResource Include="McpInboundTools.json" />
+    <EmbeddedResource Include="Models/KnownModels/known-models.json" />
+    <EmbeddedResource Include="Models/KnownModels/known-models.overlay.json" />
     <EmbeddedResource Include="Tools/Ctl/CtlCommands.json" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.2.0" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />

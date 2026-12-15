@@ -7,7 +7,8 @@ import { formatUsdCost } from '../usageCost'
 import type { TokenUsage } from './TokenUsageDetails'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import Select from './Select'
-import { getRuntimeStateSummary, getSessionRuntimeStateName, isRuntimeStateInactiveName } from '../sessionRuntimeState'
+import WaitReasonText from './WaitReasonText'
+import { getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import { getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
 import { UsagePie, formatBusyDuration, formatTokenCount, getStatusTone, renderMetaBadge } from './SystemShared'
 import { formatRelativeTime } from '../i18n'
@@ -28,7 +29,14 @@ export function SessionStateText({ session, now, className = '' }: { session: Se
   // A failed request needs attention even though the Session is no longer working.
   if (state === 'llm-failed') return <span className={`whitespace-nowrap font-medium text-fw-danger ${className}`}>{getRuntimeStateSummary(session.runtimeState, false)}</span>
   if (isRuntimeStateInactiveName(state)) return queueLength > 0 ? <span className={`whitespace-nowrap font-medium text-fw-warning ${className}`}>{t('system.sessions.queued', { count: queueLength })}</span> : null
-  return <span className={`whitespace-nowrap font-medium text-fw-accent ${className}`}>{getRuntimeStateSummary(session.runtimeState, !!session.busy)} · {formatBusyDuration(session.runtimeState?.since || session.busyStartedAt, now)}</span>
+  const summary = getRuntimeStateSummary(session.runtimeState, !!session.busy)
+  const duration = formatBusyDuration(session.runtimeState?.since || session.busyStartedAt, now)
+  // A wait's stated reason replaces the wait summary, which leads the tooltip.
+  const reason = getSessionWaitReason(session)
+  if (reason) return <span className={`inline-flex min-w-0 max-w-[60%] whitespace-nowrap font-medium text-fw-accent ${className}`} title={`${summary} · ${reason}`}>
+    <WaitReasonText kind={summary} reason={reason} className="min-w-0 truncate" data-system-session-wait-reason="" /><span className="shrink-0">&nbsp;· {duration}</span>
+  </span>
+  return <span className={`whitespace-nowrap font-medium text-fw-accent ${className}`}>{summary} · {duration}</span>
 }
 
 export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer }: {

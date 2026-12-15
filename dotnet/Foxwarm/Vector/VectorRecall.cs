@@ -98,7 +98,8 @@ internal static class VectorRecall
         Action<JsonObject>? fallbackWarning = null,
         Func<string, bool>? sourceAllowed = null,
         bool filterSources = false,
-        RecallNavigation? navigation = null
+        RecallNavigation? navigation = null,
+        CancellationToken cancellationToken = default
     )
     {
         if (Trim(query).Length == 0)
@@ -115,7 +116,8 @@ internal static class VectorRecall
                 options with
                 {
                     PreferBlocks = preferBlocks,
-                }
+                },
+                cancellationToken
             );
         }
         catch (VectorUnavailableException error)
@@ -132,6 +134,7 @@ internal static class VectorRecall
         }
         var hits = detailed.Hits;
         var fallbackUsed = false;
+        cancellationToken.ThrowIfCancellationRequested();
         if (
             effectiveScope == "current-session"
             && resolvedSessionId is not null
@@ -176,7 +179,8 @@ internal static class VectorRecall
             fallbackWarning,
             sourceAllowed,
             filterSources,
-            navigation: navigation
+            navigation: navigation,
+            cancellationToken: cancellationToken
         );
         return selected with { SearchLabel = labelText };
     }
@@ -194,7 +198,8 @@ internal static class VectorRecall
         Func<string, bool>? sourceAllowed = null,
         bool filterSources = false,
         bool strict = false,
-        RecallNavigation? navigation = null
+        RecallNavigation? navigation = null,
+        CancellationToken cancellationToken = default
     )
     {
         var renderer = new ContextPreviewRenderer(filters ?? new(), 1000);
@@ -207,6 +212,7 @@ internal static class VectorRecall
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var hit in hits)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var sourceId = Text(hit["session_id"]);
             if (sourceId.Length == 0 || sourceAllowed is not null && !sourceAllowed(sourceId))
             {
@@ -216,7 +222,12 @@ internal static class VectorRecall
                     );
                 continue;
             }
-            var readId = bounded && resolvedSessionId is not null ? resolvedSessionId : sourceId;
+            // Reloaded, shown and named under the source's current canonical identity, not the
+            // ID its dense row stored before a rename or move, so drill-down hints open it.
+            var readId =
+                bounded && resolvedSessionId is not null
+                    ? resolvedSessionId
+                    : archiveReader(sourceId).CanonicalSessionId;
             if (strict && hit["compatibility"] is JsonObject compatibility)
             {
                 // This source was already unavailable when the filtered window was made.
@@ -285,7 +296,7 @@ internal static class VectorRecall
                     );
                     item = own with
                     {
-                        Heading = $"[vector source session:{sourceId}] " + own.Heading,
+                        Heading = $"[vector source session:{readId}] " + own.Heading,
                         Navigation = placement is null ? null : "[" + placement.Full + "]",
                         CompactNavigation = placement is null
                             ? null
@@ -309,6 +320,9 @@ internal static class VectorRecall
                             ["startSeq"] = block.RawStartSeq,
                             ["endSeq"] = block.RawEndSeq,
                         },
+                        // Its first original message: where Conversation shows the block's range.
+                        ["anchorSeq"] = block.RawStartSeq,
+                        ["blockId"] = block.Id,
                         ["placement"] = placement?.Full,
                         ["messages"] = new JsonArray(BlockSource(block)),
                         ["matchedFacts"] = new JsonArray(
@@ -405,11 +419,18 @@ internal static class VectorRecall
                             rawRange.First,
                             rawRange.Last,
                             query,
-                            Text(hit["chunk_text"])
+                            Text(hit["chunk_text"]),
+                            cancellationToken
                         )
                     : hit["selected_seqs"] is JsonArray && records.Count > 0
                         ? new VectorRawSelection(records, records[0].Seq, records[^1].Seq, 0, [])
-                    : VectorRawWindow.Select(records, query, Text(hit["chunk_text"]), filters);
+                    : VectorRawWindow.Select(
+                        records,
+                        query,
+                        Text(hit["chunk_text"]),
+                        filters,
+                        readId
+                    );
                 if (activeCount > 0)
                     window = window with { OmittedCount = window.OmittedCount + activeCount };
                 if (window.Records.Count > 0)
@@ -424,7 +445,7 @@ internal static class VectorRecall
                     if (key.Length == 0)
                         key = $"vector:raw:{sourceId}:{rawRange.First}-{rawRange.Last}";
                     item = new(
-                        $"[vector source session:{sourceId}; full hit msg#{rawRange.First}-{rawRange.Last}; selected msg#{window.FirstSeq}-{window.LastSeq}; omitted {window.OmittedCount} message(s)]",
+                        $"[vector source session:{readId}; full hit msg#{rawRange.First}-{rawRange.Last}; selected msg#{window.FirstSeq}-{window.LastSeq}; omitted {window.OmittedCount} message(s)]",
                         string.Join(
                             "\n\n",
                             renderer
@@ -467,6 +488,8 @@ internal static class VectorRecall
                                 .ToArray()
                         ),
                     };
+                    if (window.AnchorSeq > 0)
+                        source["anchorSeq"] = window.AnchorSeq;
                     if (coverage is not null)
                         source["coverage"] = coverage.Full;
                     if (bounded)
@@ -520,7 +543,7 @@ internal static class VectorRecall
                 var label = range is { } fallbackRange
                     ? $"msg#{fallbackRange.First}-{fallbackRange.Last}"
                     : "seq:" + Text(hit["seq"]);
-                item = new($"[vector source session:{sourceId} {label}]", text, text, null);
+                item = new($"[vector source session:{readId} {label}]", text, text, null);
                 source = new()
                 {
                     ["key"] = key,

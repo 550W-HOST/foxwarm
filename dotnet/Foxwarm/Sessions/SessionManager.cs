@@ -903,6 +903,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     internal MainBrowserTools Browser { get; } = new();
 
+    /// <summary>Adds the embedding host's tools to master (the Desktop app's desktop_* tools), before Main starts.</summary>
+    internal void AddHostTools(Foxwarm.Nodes.INodeHostTools host) => tools.RegisterHostTools(host);
+
     private Task? shutdown;
 
     public Task ShutdownAsync() => ShutdownAsync(null);

@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Foxwarm.CliNode;
+using Foxwarm.Nodes;
 
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.DesktopControl;
 
 // The desktop_status, desktop_screenshot and desktop_action Node tools over a platform
 // driver. On by default like the rest of the app's access; the menu's toggle turns off only
@@ -75,12 +75,12 @@ internal sealed class DesktopTools : INodeHostTools
                 DesktopToolCopy.Status => Status(),
                 DesktopToolCopy.Screenshot => await Screenshot(args, token),
                 DesktopToolCopy.Action => await Act(args, token),
-                _ => throw new NodeFileException("unknown_tool", "Unknown desktop tool " + tool),
+                _ => throw new HostToolException("unknown_tool", "Unknown desktop tool " + tool),
             };
         }
         catch (DesktopArgumentException error)
         {
-            throw new NodeFileException("invalid_arguments", error.Message);
+            throw new HostToolException("invalid_arguments", error.Message);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -143,7 +143,7 @@ internal sealed class DesktopTools : INodeHostTools
             Ready();
             var displays = DesktopDisplays.Assign(driver.Monitors());
             if (displays.Count == 0)
-                throw new NodeFileException("desktop_unavailable", NoDisplay);
+                throw new HostToolException("desktop_unavailable", NoDisplay);
             var display = requested is null
                 ? displays[0]
                 : displays.FirstOrDefault(candidate => candidate.Id == requested)
@@ -186,7 +186,7 @@ internal sealed class DesktopTools : INodeHostTools
         if (string.IsNullOrEmpty(id))
             throw new DesktopArgumentException("frame is required: the frame of a desktop_screenshot result.");
         var frame = Find(id)
-            ?? throw new NodeFileException(
+            ?? throw new HostToolException(
                 "frame_expired",
                 "Screenshot frame '" + id + "' is unknown or too old. Take a new screenshot and use its frame."
             );
@@ -202,7 +202,7 @@ internal sealed class DesktopTools : INodeHostTools
             Ready();
             var current = DesktopDisplays.Assign(driver.Monitors());
             if (!current.Any(display => display.Monitor == frame.Display.Monitor))
-                throw new NodeFileException(
+                throw new HostToolException(
                     "display_changed",
                     "The display layout changed since screenshot " + frame.Id + ". Take a new screenshot."
                 );
@@ -224,7 +224,7 @@ internal sealed class DesktopTools : INodeHostTools
                         // character needs; releasing it again is harmless if it wasn't.
                         if (input.Kind == DesktopInputKind.KeyDown)
                             pressedKeys.Add(input.Key);
-                        throw new NodeFileException(
+                        throw new HostToolException(
                             "input_blocked",
                             "This computer didn't accept the input of actions[" + index + "] (" + TypeName(actions[index]) + "). "
                                 + Performed(index)
@@ -239,7 +239,7 @@ internal sealed class DesktopTools : INodeHostTools
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             // Turned off from the menu while the group ran.
-            throw new NodeFileException(
+            throw new HostToolException(
                 "desktop_off",
                 "Desktop control was turned off on this computer during this action. " + Performed(performed)
             );
@@ -355,7 +355,7 @@ internal sealed class DesktopTools : INodeHostTools
         state switch
         {
             DesktopUnavailable.Off =>
-                "Desktop control is turned off on this computer. The person using it can turn it on again in the Foxwarm Node menu.",
+                "Desktop control is turned off on this computer. The person using it can turn it on again with Allow desktop control in the Foxwarm menu.",
             DesktopUnavailable.NoInteractiveDesktop =>
                 "This Node has no interactive desktop: it runs in a service session or without a signed-in user.",
             DesktopUnavailable.Disconnected => "The user's session on this computer is disconnected.",
@@ -365,7 +365,7 @@ internal sealed class DesktopTools : INodeHostTools
             _ => "",
         };
 
-    private static NodeFileException Unavailable(DesktopUnavailable state) =>
+    private static HostToolException Unavailable(DesktopUnavailable state) =>
         new(
             state switch
             {

@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { createPortal } from 'react-dom'
 import RuntimeFox from './RuntimeFox'
 import FoxThinkingText from './FoxThinkingText'
+import WaitReasonText from './WaitReasonText'
 import { isRuntimeStateInactiveName, type SessionRuntimeState } from '../sessionRuntimeState'
 import { getRuntimeActivityText, getRuntimeStatusView, type RuntimeStatusView } from '../runtimeStatus'
 
@@ -107,15 +108,20 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
   useEffect(() => { if (open && position) panel.current?.focus({ preventScroll: true }) }, [open, position !== null])
 
   // The owner's live activity: the later reasoning heading or tool summary, in every timeline view.
+  // A wait's stated reason likewise replaces the wait label, which leads its tooltip.
   const liveCaption = getRuntimeActivityText(runtimeState, view)
+  // Assistive technology reads the wait kind, then the reason shown.
+  const accessibleLabel = view?.reason ? t('runtimeStatus.wait.withReason', { kind: view.label, reason: view.reason }) : view?.label
   const caption = view && <>
     <RuntimeFox kind={view.kind} />
-    {liveCaption ? <span className="min-w-0 truncate" title={liveCaption}>{liveCaption}</span> : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
+    {liveCaption ? <span className="min-w-0 truncate" title={liveCaption}>{liveCaption}</span>
+      : view.reason ? <WaitReasonText kind={view.label} reason={view.reason} data-runtime-wait-reason="" className="min-w-0 truncate" title={`${view.label} · ${view.reason}`} />
+      : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
   </>
   return <div data-processing-status-slot className={sessionQueueLength > 0 ? 'flex min-h-14 items-end pt-4' : 'flex min-h-14 items-end'}>
     {(view || backgroundControl || controlFeedback && controlFeedback.status !== 'accepted') && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>
-      {view && <div role="status" aria-label={view.label} aria-atomic="true" className="fw-processing-main flex min-w-0 max-w-full items-center gap-3" data-processing-runtime-state={interrupted ? 'interrupted' : runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')} data-runtime-presentation={view.kind}>
-        {hasDetails ? <button data-runtime-caption ref={trigger} type="button" aria-label={t('status.detailsFor', { label: view.label })} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(previous => !previous)} className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 text-left ${view.secondary ? 'text-sm' : 'text-lg'} leading-7 ${toneClasses[view.tone]} hover:opacity-80 focus-visible:underline`}>
+      {view && <div role="status" aria-label={accessibleLabel} aria-atomic="true" className="fw-processing-main flex min-w-0 max-w-full items-center gap-3" data-processing-runtime-state={interrupted ? 'interrupted' : runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')} data-runtime-presentation={view.kind}>
+        {hasDetails ? <button data-runtime-caption ref={trigger} type="button" aria-label={t('status.detailsFor', { label: accessibleLabel ?? view.label })} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(previous => !previous)} className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 text-left ${view.secondary ? 'text-sm' : 'text-lg'} leading-7 ${toneClasses[view.tone]} hover:opacity-80 focus-visible:underline`}>
           {caption}
         </button> : <div data-runtime-caption className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 ${view.secondary ? 'text-sm' : 'text-lg'} leading-7 ${toneClasses[view.tone]}`}>{caption}</div>}
         {continuable && onContinue && <button type="button" disabled={!!pendingControl} onClick={onContinue} className={`${controlButtonClass} h-8 text-sm`}>{t('status.continue')}</button>}

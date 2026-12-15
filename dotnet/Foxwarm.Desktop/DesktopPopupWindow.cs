@@ -40,7 +40,16 @@ internal sealed partial class DesktopPopupWindow : Window
         Content = content;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Foxwarm.ico"));
         if (frameKind != DesktopWindowFrame.System)
-            frame = new DesktopFrame(this, view, webViews.IsAppUri, frameKind, webViews.InstanceMenu is { } menu ? anchor => menu(this, anchor) : null);
+            frame = new DesktopFrame(
+                this,
+                view,
+                webViews.IsAppUri,
+                frameKind,
+                webViews.InstanceMenu is { } menu ? anchor => menu(this, anchor) : null,
+                // Ctrl+Shift+W, and Ctrl+W in a WebUI app window: as the close button, so without
+                // the page's leave prompt that window.close() would ask for.
+                CloseLater
+            );
         Place(opener, width, height);
         Activated += (_, e) =>
         {

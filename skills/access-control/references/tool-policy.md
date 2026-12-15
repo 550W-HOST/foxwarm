@@ -216,7 +216,7 @@ rules:
     action: deny
 ```
 
-The `session` matcher supports `self: true`, `sameAgent: true`, and `relation: parent | child | [parent, child]`. Present fields are AND; parent/child are direct canonical links and can cross Agents. Self does not include siblings or descendants. This is supported only for exact registered builtin families: `session`, `send_to_session`, `send_file`, timer CRUD, `recall`, archive reads, `view_session`, `stop_session`, and the `task` assignment target. Names combined in one selector must share one registered target resolver. It is not available for arbitrary MCP/Node arguments or external callers. Missing-argument/alias behavior follows each tool, not a universal “missing means self” rule; channel-target file delivery has no Session target. Nonexistent or invalid targets do not match.
+The `session` matcher supports `self: true`, `sameAgent: true`, `agent: <Agent name>` (a Session whose current Agent is that one), and `relation: parent | child | [parent, child]`. Present fields are AND; parent/child are direct canonical links and can cross Agents. Self does not include siblings or descendants. This is supported only for exact registered builtin families: `session`, `send_to_session`, `send_file`, timer CRUD, `recall`, archive reads, `view_session`, `stop_session`, and the `task` assignment target. Names combined in one selector must share one registered target resolver. It is not available for arbitrary MCP/Node arguments or external callers. Missing-argument/alias behavior follows each tool, not a universal “missing means self” rule; channel-target file delivery has no Session target. Nonexistent or invalid targets do not match.
 
 | Registered family | Target/default behavior |
 | --- | --- |
@@ -225,7 +225,7 @@ The `session` matcher supports `self: true`, `sameAgent: true`, and `relation: p
 | `send_file` | Session target defaults to self only without a non-empty channel target. Channel delivery has no Session relationship target. |
 | `create_timer`, `list_timers`, `update_timer`, `delete_timer` | `sessionId` defaults to self. This matcher scopes the owner, not persisted timer settings or `agentName` for new-session delivery. |
 | `get_archived_messages`, `get_archived_blocks` | `sessionId` defaults to self. |
-| `recall` | Exact recall defaults to self. Vector search without `sessionId` has a self target only with `scope: current-session`; broader/default search has no single Session target. |
+| `recall` | Exact recall defaults to self. Vector search without `sessionId` has a self target only with `scope: current-session`; broader/default search has no single Session target, and neither has any call with `agentName` (another Agent, or `*` for every Agent). Decide those with `agentName` conditions (for example `agentName: {exists: false}` keeps a caller in its own Agent) or `history.search` operation rules. |
 | `view_session` | Required `sessionId`; no universal default. |
 | `stop_session` | Required `sessionId`; no universal default. |
 | `task` | `ownerSessionId`, the Session a Task is assigned to; absent means no match. `<parent>` and `<main>` are not resolved here, so callers must pass the real Session ID. Use the owned-Task matcher on `taskId` for the caller's own Tasks. |
@@ -358,7 +358,7 @@ rules:
 ```
 
 - `op` names one operation, a list, a family (`env.*`) or `*`. Patterns never include `secret.use`.
-- Selectors: `agent`, `session`, `externalId` (global policy only); `node`; `path` (`within`, `notWithin`); `targetSession` and `parent` (`{session: {self|sameAgent|relation}}` or `{id: [...]}`); `targetAgent` (`{self: true}`, `{descendant: true}` or `{id: [...]}`); `task` (`{owned: true}` or `{created: true}`); `channel`, `secret` (`anyOf`, `owned`), `mcp` (`server`, `tool`), `nodeTool`, `model`; `with` for attributes such as `{change: rename}`. Each listed op must support every selector the rule uses.
+- Selectors: `agent`, `session`, `externalId` (global policy only); `node`; `path` (`within`, `notWithin`); `targetSession` and `parent` (`{session: {self|sameAgent|agent|relation}}` or `{id: [...]}`); `targetAgent` (`{self: true}`, `{descendant: true}` or `{id: [...]}`); `task` (`{owned: true}` or `{created: true}`); `channel`, `secret` (`anyOf`, `owned`), `mcp` (`server`, `tool`), `nodeTool`, `model`; `with` for attributes such as `{change: rename}`. Each listed op must support every selector the rule uses.
 - Each operation of a call is decided by the first rule that matches it, whether that rule is a version-1 rule matching the whole call or an operation rule. Put an operation deny above any broad version-1 allow it should override.
 - Operation rules see normalized actions, so `op: node.select` also covers spellings such as `" Select"`. A version-1 `args: {action: ...}` rule still compares the raw value.
 - A copy is a read of its source and a write of its target, and both must be allowed.

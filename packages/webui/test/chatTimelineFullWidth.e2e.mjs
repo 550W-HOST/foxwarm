@@ -36,7 +36,7 @@ before(async () => {
     const messages = [
       row('user', [{ text: 'Please check the build and summarise it.' }]),
       // One request: reasoning, then a call. Its usage belongs to the call's card.
-      row('model', [{ thinking: 'Run the build first.' }, { functionCall: { id: 'call-build', name: 'exec', args: { command: 'npm run build -- --mode production --verbose --and-a-long-tail-of-flags', summary: 'Build' } } }], usage(80000, 1200, 40)),
+      row('model', [{ thinking: 'Run the build first.' }, { functionCall: { id: 'call-build', name: 'exec', args: { command: 'npm run build -- --mode production --verbose --and-a-long-tail-of-flags' } } }], usage(80000, 1200, 40)),
       row('tool', [{ functionResponse: { tool_use_id: 'call-build', name: 'exec', response: { output: 'build passed' }, executionTiming: { startedAt: at() - 2500, completedAt: at(), durationMs: 2500 } } }]),
       row('model', [{ functionCall: { id: 'call-read', name: 'read', args: { filePath: 'packages/webui/src/components/ChatTimeline.tsx' } } }], usage(81000, 300, 30)),
       row('tool', [{ functionResponse: { tool_use_id: 'call-read', name: 'read', response: { output: 'file contents' } } }]),

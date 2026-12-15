@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.DesktopControl;
 
 // Definitions of the desktop_* tools: names and parameter schemas are the contract; the
 // descriptions are model-facing copy owned by the coordinator (approved 2026-12-12).
@@ -11,7 +11,7 @@ internal static class DesktopToolCopy
     internal const string Action = "desktop_action";
 
     internal const string StatusDescription =
-        "Report whether this computer's desktop can be observed and controlled now, and list its displays. Returns platform, enabled (desktop control is on in the Foxwarm Node menu), ready, and when not ready a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop. Each display has an id (d1 is the primary display), its position and its size in screen pixels.";
+        "Report whether this computer's desktop can be observed and controlled now, and list its displays. Returns platform, enabled (Allow desktop control is on in the Foxwarm menu on this computer), ready, and when not ready a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop. Each display has an id (d1 is the primary display), its position and its size in screen pixels.";
 
     internal const string ScreenshotDescription =
         "Capture one display of this computer's desktop as an image. Returns the image with frame (pass it to desktop_action), display, the image's width and height, and cursor (the pointer's position in image pixels, when it is on this display). Large displays are scaled down to at most 1600 pixels on the long edge; desktop_action coordinates are pixels of this image. In run_script, return the result, or a dict containing it, to see the image.";

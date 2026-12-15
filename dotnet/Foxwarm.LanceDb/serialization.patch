@@ -1,59 +1,119 @@
+Foxwarm changes to the managed source of lennylxx/lancedb-csharp (Apache License 2.0), applied by
+dotnet/scripts/acquire-lancedb-source.py (git apply) before the binding compiles.
+
+- The JSON Foxwarm's Vector store exchanges with the native library (storage options, query
+  parameters, merge keys, field metadata, versions and optimization statistics) uses generated
+  metadata (LanceJsonContext).
+- Every serialized JSON argument passed to the native library ends in a null terminator
+  (NativeCall.NullTerminated). The native side reads JSON arguments as C strings; without the
+  terminator it read on past the array, and long query parameters intermittently failed to parse.
+
 --- a/src/Connection.cs
 +++ b/src/Connection.cs
-@@ -95,3 +95,3 @@
+@@ -95,3 +95,3 @@ namespace lancedb
              byte[]? storageJson = options?.StorageOptions != null
 -                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions)
-+                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString))
                  : null;
-@@ -153,3 +153,3 @@
+@@ -148,3 +148,3 @@ namespace lancedb
+             byte[] nsImplBytes = NativeCall.ToUtf8(nsImpl);
+-            byte[] propsJson = JsonSerializer.SerializeToUtf8Bytes(properties);
++            byte[] propsJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(properties));
+             double rciSecs = options?.ReadConsistencyInterval.HasValue == true
+@@ -153,3 +153,3 @@ namespace lancedb
              byte[]? storageJson = options?.StorageOptions != null
 -                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions)
-+                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString))
                  : null;
-@@ -219,3 +219,3 @@
+@@ -219,3 +219,3 @@ namespace lancedb
              byte[]? storageJson = options?.StorageOptions != null
 -                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions)
-+                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString))
                  : null;
-@@ -269,3 +269,3 @@
+@@ -225,3 +225,3 @@ namespace lancedb
+             byte[]? namespaceJson = options?.Namespace != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(options.Namespace)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.Namespace))
+                 : null;
+@@ -269,3 +269,3 @@ namespace lancedb
              byte[]? storageJson = options?.StorageOptions != null
 -                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions)
-+                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString))
                  : null;
-@@ -347,3 +347,3 @@
+@@ -275,3 +275,3 @@ namespace lancedb
+             byte[]? namespaceJson = options?.Namespace != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(options.Namespace)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.Namespace))
+                 : null;
+@@ -347,3 +347,3 @@ namespace lancedb
              byte[]? storageJson = options.StorageOptions != null
 -                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions)
-+                ? JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.StorageOptions, LanceJsonContext.Default.DictionaryStringString))
                  : null;
---- a/src/QueryBase.cs
-+++ b/src/QueryBase.cs
-@@ -113,3 +113,3 @@
+@@ -353,3 +353,3 @@ namespace lancedb
+             byte[]? namespaceJson = options.Namespace != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(options.Namespace)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(options.Namespace))
+                 : null;
+@@ -449,3 +449,3 @@ namespace lancedb
+             byte[]? namespaceJson = ns != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(ns)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns))
+                 : null;
+@@ -504,3 +504,3 @@ namespace lancedb
+             byte[]? namespaceJson = ns != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(ns)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns))
+                 : null;
+@@ -552,3 +552,3 @@ namespace lancedb
+                 byte[]? namespaceJson = ns != null
+-                    ? JsonSerializer.SerializeToUtf8Bytes(ns)
++                    ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns))
+                     : null;
+@@ -593,6 +593,6 @@ namespace lancedb
+             byte[]? curNsJson = curNamespace != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(curNamespace)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(curNamespace))
+                 : null;
+             byte[]? newNsJson = newNamespace != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(newNamespace)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(newNamespace))
+                 : null;
+@@ -659,3 +659,3 @@ namespace lancedb
+             byte[]? targetNsJson = targetNamespace != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(targetNamespace)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(targetNamespace))
+                 : null;
+@@ -700,3 +700,3 @@ namespace lancedb
+             byte[]? namespaceJson = ns != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(ns)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns))
+                 : null;
+@@ -738,3 +738,3 @@ namespace lancedb
+             byte[]? namespaceJson = ns != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(ns)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns))
+                 : null;
+@@ -792,3 +792,3 @@ namespace lancedb
          {
--            return JsonSerializer.SerializeToUtf8Bytes(BuildParamsDict());
-+            return JsonSerializer.SerializeToUtf8Bytes(BuildParamsDict(), LanceJsonContext.Default.DictionaryStringObject);
-         }
---- a/src/Table.cs
-+++ b/src/Table.cs
-@@ -915,3 +915,3 @@
-             byte[] fieldBytes = NativeCall.ToUtf8(fieldName);
--            byte[] metaBytes = JsonSerializer.SerializeToUtf8Bytes(metadata);
-+            byte[] metaBytes = JsonSerializer.SerializeToUtf8Bytes(metadata, LanceJsonContext.Default.DictionaryStringString);
-             await NativeCall.Async((completion, userData) =>
-@@ -943,3 +943,3 @@
-             string json = NativeCall.ReadStringAndFree(result);
--            return JsonSerializer.Deserialize<List<VersionInfo>>(json)
-+            return JsonSerializer.Deserialize(json, LanceJsonContext.Default.ListVersionInfo)
-                 ?? new List<VersionInfo>();
-@@ -1655,3 +1655,3 @@
-             string json = NativeCall.ReadStringAndFree(result);
--            return JsonSerializer.Deserialize<OptimizeStats>(json) ?? new OptimizeStats();
-+            return JsonSerializer.Deserialize(json, LanceJsonContext.Default.OptimizeStats) ?? new OptimizeStats();
-         }
-@@ -1712,3 +1712,3 @@
+-            byte[] namespaceJson = JsonSerializer.SerializeToUtf8Bytes(ns);
++            byte[] namespaceJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns));
+             byte[]? modeBytes = mode != null
+@@ -797,3 +797,3 @@ namespace lancedb
+             byte[]? propsJson = properties != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(properties)
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(properties))
+                 : null;
+@@ -851,3 +851,3 @@ namespace lancedb
          {
--            byte[] onColumnsBytes = JsonSerializer.SerializeToUtf8Bytes(onColumns);
-+            byte[] onColumnsBytes = JsonSerializer.SerializeToUtf8Bytes(onColumns, LanceJsonContext.Default.IReadOnlyListString);
-             byte[]? matchedFilterBytes = whenMatchedUpdateAllFilter != null
+-            byte[] namespaceJson = JsonSerializer.SerializeToUtf8Bytes(ns);
++            byte[] namespaceJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns));
+             byte[]? modeBytes = mode != null
+@@ -895,3 +895,3 @@ namespace lancedb
+         {
+-            byte[] namespaceJson = JsonSerializer.SerializeToUtf8Bytes(ns);
++            byte[] namespaceJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(ns));
+ 
 --- /dev/null
 +++ b/src/LanceJsonContext.cs
 @@ -0,0 +1,16 @@
@@ -73,3 +133,98 @@
 +[JsonSerializable(typeof(List<VersionInfo>))]
 +[JsonSerializable(typeof(OptimizeStats))]
 +internal partial class LanceJsonContext : JsonSerializerContext;
+--- a/src/NativeCall.cs
++++ b/src/NativeCall.cs
+@@ -171,2 +171,13 @@ namespace lancedb
+ 
++        /// <summary>
++        /// Appends the null terminator to UTF-8 JSON for passing to Rust FFI, which reads JSON
++        /// arguments as C strings like those of <see cref="ToUtf8"/>.
++        /// </summary>
++        internal static byte[] NullTerminated(byte[] utf8)
++        {
++            byte[] nullTerminated = new byte[utf8.Length + 1];
++            utf8.CopyTo(nullTerminated, 0);
++            return nullTerminated;
++        }
++
+         /// <summary>
+--- a/src/QueryBase.cs
++++ b/src/QueryBase.cs
+@@ -113,3 +113,3 @@ namespace lancedb
+         {
+-            return JsonSerializer.SerializeToUtf8Bytes(BuildParamsDict());
++            return NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(BuildParamsDict(), LanceJsonContext.Default.DictionaryStringObject));
+         }
+--- a/src/Table.cs
++++ b/src/Table.cs
+@@ -681,3 +681,3 @@ namespace lancedb
+             var columnSqlExprs = updatesSql.Select(kv => new[] { kv.Key, kv.Value }).ToArray();
+-            byte[] utf8ColumnSqlExprs = JsonSerializer.SerializeToUtf8Bytes(columnSqlExprs);
++            byte[] utf8ColumnSqlExprs = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(columnSqlExprs));
+ 
+@@ -915,3 +915,3 @@ namespace lancedb
+             byte[] fieldBytes = NativeCall.ToUtf8(fieldName);
+-            byte[] metaBytes = JsonSerializer.SerializeToUtf8Bytes(metadata);
++            byte[] metaBytes = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(metadata, LanceJsonContext.Default.DictionaryStringString));
+             await NativeCall.Async((completion, userData) =>
+@@ -943,3 +943,3 @@ namespace lancedb
+             string json = NativeCall.ReadStringAndFree(result);
+-            return JsonSerializer.Deserialize<List<VersionInfo>>(json)
++            return JsonSerializer.Deserialize(json, LanceJsonContext.Default.ListVersionInfo)
+                 ?? new List<VersionInfo>();
+@@ -1154,5 +1154,5 @@ namespace lancedb
+         {
+-            byte[] columnsBytes = JsonSerializer.SerializeToUtf8Bytes(columns);
++            byte[] columnsBytes = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(columns));
+             int indexType = (int)index.IndexType;
+-            byte[] configBytes = index.ToConfigJsonUtf8();
++            byte[] configBytes = NativeCall.NullTerminated(index.ToConfigJsonUtf8());
+             byte[]? nameBytes = name != null ? NativeCall.ToUtf8(name) : null;
+@@ -1282,3 +1282,3 @@ namespace lancedb
+                 : -1;
+-            byte[] namesJson = JsonSerializer.SerializeToUtf8Bytes(indexNames);
++            byte[] namesJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(indexNames));
+ 
+@@ -1345,3 +1345,3 @@ namespace lancedb
+ 
+-            byte[] columnsJson = JsonSerializer.SerializeToUtf8Bytes(columns);
++            byte[] columnsJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(columns));
+             await NativeCall.Async((completion, userData) =>
+@@ -1378,4 +1378,4 @@ namespace lancedb
+             byte[] columnBytes = NativeCall.ToUtf8(spec.Column);
+-            byte[] indexesJson = JsonSerializer.SerializeToUtf8Bytes(spec.MaintainedIndexes);
+-            byte[] defaultsJson = JsonSerializer.SerializeToUtf8Bytes(spec.WriterConfigDefaults);
++            byte[] indexesJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(spec.MaintainedIndexes));
++            byte[] defaultsJson = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(spec.WriterConfigDefaults));
+ 
+@@ -1496,3 +1496,3 @@ namespace lancedb
+             var pairs = transforms.Select(kv => new[] { kv.Key, kv.Value }).ToArray();
+-            byte[] utf8Json = JsonSerializer.SerializeToUtf8Bytes(pairs);
++            byte[] utf8Json = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(pairs));
+ 
+@@ -1568,3 +1568,3 @@ namespace lancedb
+         {
+-            byte[] utf8Json = JsonSerializer.SerializeToUtf8Bytes(alterations);
++            byte[] utf8Json = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(alterations));
+ 
+@@ -1594,3 +1594,3 @@ namespace lancedb
+         {
+-            byte[] utf8Json = JsonSerializer.SerializeToUtf8Bytes(columns);
++            byte[] utf8Json = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(columns));
+ 
+@@ -1655,3 +1655,3 @@ namespace lancedb
+             string json = NativeCall.ReadStringAndFree(result);
+-            return JsonSerializer.Deserialize<OptimizeStats>(json) ?? new OptimizeStats();
++            return JsonSerializer.Deserialize(json, LanceJsonContext.Default.OptimizeStats) ?? new OptimizeStats();
+         }
+@@ -1712,3 +1712,3 @@ namespace lancedb
+         {
+-            byte[] onColumnsBytes = JsonSerializer.SerializeToUtf8Bytes(onColumns);
++            byte[] onColumnsBytes = NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(onColumns, LanceJsonContext.Default.IReadOnlyListString));
+             byte[]? matchedFilterBytes = whenMatchedUpdateAllFilter != null
+@@ -1829,3 +1829,3 @@ namespace lancedb
+             byte[]? columnsBytes = columns != null
+-                ? JsonSerializer.SerializeToUtf8Bytes(columns) : null;
++                ? NativeCall.NullTerminated(JsonSerializer.SerializeToUtf8Bytes(columns)) : null;
+ 

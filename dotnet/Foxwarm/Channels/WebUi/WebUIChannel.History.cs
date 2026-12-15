@@ -264,10 +264,30 @@ internal sealed partial class WebUIChannel
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 scoped?.Require(canonicalId);
                 if (
-                    !TryReadHistoryQuery(request, ["afterSeq", "beforeSeq", "limit"], out var query, out var error)
-                    || !TryParseSafe(query.GetValueOrDefault("afterSeq"), "afterSeq", out var after, out error)
-                    || !TryParseSafe(query.GetValueOrDefault("beforeSeq"), "beforeSeq", out var before, out error)
-                    || !TryParseSafe(query.GetValueOrDefault("limit"), "limit", out var limit, out error)
+                    !TryReadHistoryQuery(
+                        request,
+                        ["afterSeq", "beforeSeq", "limit"],
+                        out var query,
+                        out var error
+                    )
+                    || !TryParseSafe(
+                        query.GetValueOrDefault("afterSeq"),
+                        "afterSeq",
+                        out var after,
+                        out error
+                    )
+                    || !TryParseSafe(
+                        query.GetValueOrDefault("beforeSeq"),
+                        "beforeSeq",
+                        out var before,
+                        out error
+                    )
+                    || !TryParseSafe(
+                        query.GetValueOrDefault("limit"),
+                        "limit",
+                        out var limit,
+                        out error
+                    )
                 )
                     return Results.BadRequest(new JsonObject { ["error"] = error });
                 if (limit > WebUiTurnIndex.MaxLimit)
@@ -410,7 +430,7 @@ internal sealed partial class WebUIChannel
                 if (
                     !TryReadHistoryQuery(
                         request,
-                        new[] { "query", "limit", "agentName", "sessionId" },
+                        new[] { "query", "limit", "agentName", "sessionId", "view", "scope" },
                         out var query,
                         out var queryError
                     )
@@ -419,6 +439,15 @@ internal sealed partial class WebUIChannel
                         new JsonObject
                         {
                             ["error"] = queryError,
+                            ["code"] = "HISTORY_SEARCH_INVALID",
+                        }
+                    );
+                var view = query.GetValueOrDefault("view", "full");
+                if (view is not ("full" or "compact"))
+                    return Results.BadRequest(
+                        new JsonObject
+                        {
+                            ["error"] = "view must be full or compact.",
                             ["code"] = "HISTORY_SEARCH_INVALID",
                         }
                     );
@@ -449,6 +478,19 @@ internal sealed partial class WebUIChannel
                     );
                 var agentName = query.GetValueOrDefault("agentName", "");
                 var sessionId = query.GetValueOrDefault("sessionId", "");
+                // Simple mode: the topics and their background work, without other filters.
+                var scope = query.GetValueOrDefault("scope", "");
+                if (
+                    scope is not ("" or "topics")
+                    || scope == "topics" && (agentName.Length > 0 || sessionId.Length > 0)
+                )
+                    return Results.BadRequest(
+                        new JsonObject
+                        {
+                            ["error"] = "scope must be topics, without agentName or sessionId.",
+                            ["code"] = "HISTORY_SEARCH_INVALID",
+                        }
+                    );
                 if (agentName.Length > 200 || sessionId.Length > 300)
                     return Results.BadRequest(
                         new JsonObject
@@ -491,19 +533,28 @@ internal sealed partial class WebUIChannel
                             }
                         );
                 }
+                // A browser that leaves (a new search, a closed tab or palette) stops the work.
+                var aborted = request.HttpContext.RequestAborted;
                 try
                 {
                     var result = await sessions.SearchVectorHistoryAsync(
                         search,
                         (int)(limit ?? 5),
                         agentName,
-                        sessionId
+                        sessionId,
+                        view == "compact",
+                        aborted,
+                        topics: scope == "topics"
                     );
                     foreach (
                         var source in (result["results"] as JsonArray ?? []).OfType<JsonObject>()
                     )
                         WebUiMessageTransport.ProjectHistoryViewerMessages(source["messages"]);
                     return Results.Ok(JsonData.WebNode(result));
+                }
+                catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
                 }
                 catch (Foxwarm.Vector.VectorUnavailableException error)
                 {
@@ -620,7 +671,32 @@ internal sealed partial class WebUIChannel
                     );
                 long? start = null;
                 long? end = null;
-                if (target.Length > 0)
+                long? blockId = null;
+                var blockTarget = System.Text.RegularExpressions.Regex.Match(
+                    target,
+                    "^B#([1-9][0-9]*)$",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase
+                );
+                if (blockTarget.Success)
+                {
+                    if (
+                        !TryParseSafe(
+                            blockTarget.Groups[1].Value,
+                            "block",
+                            out var parsedBlock,
+                            out queryError
+                        )
+                    )
+                        return Results.BadRequest(
+                            new JsonObject
+                            {
+                                ["error"] = queryError,
+                                ["code"] = "HISTORY_SEARCH_INVALID",
+                            }
+                        );
+                    blockId = parsedBlock;
+                }
+                else if (target.Length > 0)
                 {
                     var match = System.Text.RegularExpressions.Regex.Match(
                         target,
@@ -639,7 +715,7 @@ internal sealed partial class WebUIChannel
                         return Results.BadRequest(
                             new JsonObject
                             {
-                                ["error"] = queryError ?? "Use msg#123 or msg#123-130.",
+                                ["error"] = queryError ?? "Use msg#123, msg#123-130 or B#12.",
                                 ["code"] = "HISTORY_SEARCH_INVALID",
                             }
                         );
@@ -681,6 +757,8 @@ internal sealed partial class WebUIChannel
                         }
                     );
                 var all = archive.EffectiveMessageStats();
+                if (blockId is long requestedBlock)
+                    return await BlockWindowAsync(request, sessionId, archive, all, requestedBlock);
                 IReadOnlyList<ArchiveMessageRecord> records;
                 if (start is long selectedStart)
                     records = archive.ReadEffectiveMessagesPage(selectedStart, end!.Value, 21);
@@ -754,6 +832,63 @@ internal sealed partial class WebUIChannel
                             (start is not null || targetEnd is not null) && pageHasMore,
                     }
                 );
+            }
+        );
+    }
+
+    // A `B#N` reference: the CTX-BLOCK's card, with the block's original range as the window
+    // bounds, so earlier and later pages continue around it like a block search hit.
+    private async Task<IResult> BlockWindowAsync(
+        HttpRequest request,
+        string sessionId,
+        SqliteArchiveMessageStore archive,
+        ArchiveStats all,
+        long blockId
+    )
+    {
+        var block = archive.ReadEffectiveBlocksRange(blockId, blockId).FirstOrDefault();
+        if (block is null)
+            return Results.NotFound(
+                new JsonObject
+                {
+                    ["error"] = $"CTX-BLOCK B#{blockId} not found.",
+                    ["code"] = "CTX_BLOCK_NOT_FOUND",
+                }
+            );
+        block = ArchiveContextReader.HydrateBlock(archive, block);
+        var card = block.ToMessage();
+        card["__meta"]!["contextArchiveItem"] = new JsonObject
+        {
+            ["kind"] = "block",
+            ["id"] = block.Id,
+        };
+        WebUiMessageTransport.ProjectHistoryViewerMessage(card);
+        var messages = new JsonArray(card);
+        await sessions.Images.ExternalizeTreeAsync(
+            messages,
+            strict: false,
+            request.HttpContext.RequestAborted
+        );
+        return Results.Ok(
+            new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["kind"] = "block",
+                ["block"] = new JsonObject
+                {
+                    ["id"] = block.Id,
+                    ["level"] = block.Level,
+                    ["rawStartSeq"] = block.RawStartSeq,
+                    ["rawEndSeq"] = block.RawEndSeq,
+                },
+                ["messages"] = JsonData.WebNode(messages),
+                ["firstSeq"] = block.RawStartSeq,
+                ["lastSeq"] = block.RawEndSeq,
+                ["hasEarlier"] = all.First is long first && first < block.RawStartSeq,
+                ["hasLater"] = all.Last is long last && last > block.RawEndSeq,
+                ["requestedRange"] = null,
+                ["shownRange"] = null,
+                ["hasMoreInTarget"] = false,
             }
         );
     }

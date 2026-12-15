@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Tools;
 
 namespace Foxwarm.CliNode;
@@ -779,6 +780,7 @@ internal sealed partial class NodeClient
         string? code = error switch
         {
             NodeFileException native => native.Code,
+            HostToolException host => host.Code,
             ExecCollisionException => "PERSISTENT_EXEC_ID_COLLISION",
             FileNotFoundException or DirectoryNotFoundException => "ENOENT",
             UnauthorizedAccessException => "EACCES",

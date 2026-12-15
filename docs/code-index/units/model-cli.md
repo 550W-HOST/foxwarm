@@ -14,7 +14,7 @@ The installable `foxwarm` bin is a thin JavaScript frontend over existing C# con
 
 ## Backend and build integration
 
-`runCoreCli` and `CliCommands` own the child operation, native request behavior, stdout/exit contracts and captured settings; see [the canonical Core CLI contract](./core-delivery-cli.md#cli-behavior). The obsolete production-runtime loaders and in-frontend provider invocation are removed rather than retained as fallbacks. The frontend does not parse flags a second time in C#.
+`runCoreCli` and `CliCommands` own the child operation, native request behavior, stdout/exit contracts and captured settings; see [the canonical Core CLI contract](./core-delivery-cli.md#cli-behavior). `foxwarm model --list` resolves effective settings through `HostModels` (including built-in model knowledge) and prints each entry's display name (when known), provider type, base URL, effective context/maxOutput limits, and effort range/default. The obsolete production-runtime loaders and in-frontend provider invocation are removed rather than retained as fallbacks. The frontend does not parse flags a second time in C#.
 
 Root `npm run build` prepares Core and its delivery assets. Help/version/flag usage paths remain independent of Core/configuration. Complete build/publish resources and prerequisites are owned by [Core delivery](./core-delivery-cli.md#build-and-resource-boundary); this phase does not switch default service/TUI launchers or package `main`.
 

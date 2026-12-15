@@ -100,7 +100,8 @@ internal sealed partial class DesktopShell
                     http,
                     dist,
                     captureDiagnostics: true,
-                    startup: startup
+                    startup: startup,
+                    hostTools: desktop
                 );
                 try
                 {

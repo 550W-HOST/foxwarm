@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom, PanelRight } from 'lucide-react'
-import { sessionPanelShortcutLabel } from '../sessionPanel'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { makeApiUrl } from '../config'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
@@ -10,8 +10,9 @@ import TokenUsageDetails, { formatUsageNumber, type TokenUsage } from './TokenUs
 import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
-import { getSessionRuntimeStateName, type SessionRuntimeStateName } from '../sessionRuntimeState'
+import { getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionWaitReason, type SessionRuntimeStateName } from '../sessionRuntimeState'
 import { listenForFocusIntoFrame } from './menuPositioning'
+import WaitReasonText from './WaitReasonText'
 import { useI18n } from '../i18n/react'
 
 export const TASK_COUNTS_EVENT = 'foxwarm-task-counts'
@@ -201,7 +202,7 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
         {onToggleSessionPanel && <button type="button" className="foxwarm-status-item" data-status-session-panel aria-pressed={sessionPanelOpen}
-          title={sessionPanelOpen ? t('sessionPanel.hideShortcut', { shortcut: sessionPanelShortcutLabel() }) : t('sessionPanel.showShortcut', { shortcut: sessionPanelShortcutLabel() })}
+          title={t(sessionPanelOpen ? 'sessionPanel.hideShortcut' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
           aria-label={sessionPanelOpen ? t('sessionPanel.hide') : t('sessionPanel.show')} data-active={sessionPanelOpen || undefined}
           onClick={() => { setOpen(null); onToggleSessionPanel() }}><PanelRight aria-hidden="true" /></button>}
       </div>
@@ -224,7 +225,13 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
       </>}
       {open === 'waiting' && <>
         {row(t('workbench.status.waitingLoaded'), waiting.length)}
-        <div className="foxwarm-status-popup-section">{waiting.slice(0, 4).map(session => <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{session.displayName || session.id}</span><span className="shrink-0 text-[11px] text-fw-text-muted">{t(STATE_NAMES[getSessionRuntimeStateName(session)])}</span></div>)}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
+        <div className="foxwarm-status-popup-section">{waiting.slice(0, 4).map(session => {
+          // A wait's stated reason replaces the state name; the wait summary leads its tooltip.
+          const reason = getSessionWaitReason(session)
+          return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{session.displayName || session.id}</span>{reason
+            ? <span className="flex min-w-0 max-w-[60%] text-[11px] text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
+            : <span className="shrink-0 text-[11px] text-fw-text-muted">{t(STATE_NAMES[getSessionRuntimeStateName(session)])}</span>}</div>
+        })}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
       </>}
       {open === 'tasks' && <>
         {tasks && <>{row(t('workbench.status.active'), tasks.active)}{row(t('workbench.status.open'), tasks.open)}</>}
