@@ -458,6 +458,7 @@ var TOOL_AUTHORIZATION_OPERATIONS = [
   "history.search",
   "agent.list",
   "agent.view",
+  "skill.run_as",
   "agent.create",
   "agent.manage",
   "task.create",
@@ -779,6 +780,42 @@ var TOOL_AUTHORIZATION_POLICY_SCHEMA = {
   properties: {
     version: { const: 1 },
     defaultAction: { ...action, default: "allow", description: "Decision for internal calls no rule matches. Unmatched external calls are always denied." },
+    skillRunGrants: {
+      type: "array",
+      maxItems: 64,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "skill", "runAs", "timeoutSecs", "callers"],
+        properties: {
+          id: nonBlank,
+          skill: { type: "string", pattern: "^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$" },
+          runAs: nonBlank,
+          timeoutSecs: { type: "number", exclusiveMinimum: 0, maximum: 4294967294e-3 },
+          callers: {
+            type: "array",
+            minItems: 1,
+            maxItems: 64,
+            items: {
+              oneOf: [
+                {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["agent"],
+                  properties: { agent: { type: "string", pattern: "^[A-Za-z0-9_-]+$" }, session: nonBlank }
+                },
+                {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["externalId"],
+                  properties: { externalId: nonBlank }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
     rules: {
       type: "array",
       maxItems: 256,
@@ -1628,6 +1665,32 @@ var APP_CONFIG_SCHEMA = {
     dbWorkers: {
       type: "boolean",
       description: "Run the LanceDB/vector owner in a child process. Defaults to true and requires restart."
+    },
+    otlp: {
+      type: "object",
+      additionalProperties: false,
+      description: "Export Foxwarm execution traces via OTLP/HTTP protobuf. Omit this setting to disable export. Changes require restart.",
+      if: { not: { properties: { enabled: { const: false } }, required: ["enabled"] } },
+      then: { required: ["endpoint"] },
+      properties: {
+        enabled: { type: "boolean", default: true },
+        endpoint: { type: "string", pattern: "^https?://", description: "Full traces URL, including the collector path." },
+        headers: { type: "object", additionalProperties: { type: "string" }, description: "Request headers with values supplied through Foxwarm secret references." },
+        captureContent: {
+          type: "object",
+          description: "Select the content to include in traces. Omit these settings to export metadata only.",
+          additionalProperties: false,
+          properties: {
+            systemPrompt: { type: "boolean", default: false },
+            inputMessages: { type: "boolean", default: false },
+            outputMessages: { type: "boolean", default: false },
+            toolDefinitions: { type: "boolean", default: false },
+            toolArguments: { type: "boolean", default: false, description: "Include arguments of authorized tool calls." },
+            toolResults: { type: "boolean", default: false },
+            reasoning: { type: "boolean", default: false, description: "Include reasoning in the input or output messages selected above." }
+          }
+        }
+      }
     },
     sessionAutoTitle: {
       type: "boolean",

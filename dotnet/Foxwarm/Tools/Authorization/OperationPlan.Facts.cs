@@ -53,6 +53,8 @@ internal sealed partial record OperationPlan
         return when switch
         {
             "file-source" => ["code"],
+            "granted-run" => ["runId"],
+            "skill-grant-probe" => ["probes"],
             "file-action" => ["action"],
             "channel" => ["channelTargetId"],
             "agent-scope" => ["sessionId", "vector_query", "scope", "agentName"],
@@ -111,6 +113,7 @@ internal sealed partial record OperationPlan
             "target-session" or "timer-owner" => ["sessionId"],
             "agent-or-caller" => ["agentName"],
             "skill-agent" => ["agentName"],
+            "skill-grant-agent" => ["grant"],
             "named-agent" => ["agentName"],
             "timer-kind" => ["action"],
             "placement" or "child-node" or "session-node" => ["node", "agentName"],
@@ -171,6 +174,8 @@ internal sealed partial record OperationPlan
             case "has-secret-questions":
             case "session-scope":
                 return ("request", []);
+            case "skill-grant-agent":
+                return ("global skill run grant and Session catalog", ["SkillGrantAgent"]);
             case "memory-source":
             case "move-memory-source":
                 return ("Agent memory directory", ["SessionAgent", "MemoryDirectory"]);

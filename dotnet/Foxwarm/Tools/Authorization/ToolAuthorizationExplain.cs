@@ -345,6 +345,31 @@ internal static class ToolAuthorizationExplain
         return facts;
     }
 
+    internal static JsonObject GrantDiff(
+        ToolAuthorizationPolicy active,
+        ToolAuthorizationPolicy candidate
+    )
+    {
+        var before = active.SkillRunGrants;
+        var after = candidate.SkillRunGrants;
+        static JsonArray Ids(IEnumerable<string> ids) =>
+            new(
+                ids.Order(StringComparer.Ordinal)
+                    .Select(id => (JsonNode?)JsonValue.Create(id))
+                    .ToArray()
+            );
+        return new()
+        {
+            ["added"] = Ids(after.Keys.Except(before.Keys, StringComparer.Ordinal)),
+            ["removed"] = Ids(before.Keys.Except(after.Keys, StringComparer.Ordinal)),
+            ["changed"] = Ids(
+                before
+                    .Keys.Intersect(after.Keys, StringComparer.Ordinal)
+                    .Where(id => !JsonNode.DeepEquals(before[id].ToJson(), after[id].ToJson()))
+            ),
+        };
+    }
+
     // Rules are compared in normalized form, so YAML layout changes are not modifications.
     // Moved rules are common ids outside a longest common subsequence of the two orders,
     // so an insertion does not mark every later rule as moved.

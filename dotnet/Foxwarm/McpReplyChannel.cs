@@ -53,6 +53,12 @@ internal sealed class McpReplyChannel(
         }
     }
 
+    internal Task NotifyAsync(string message, CancellationToken token)
+    {
+        Require();
+        return send(message, token);
+    }
+
     private Task SendAsync(string conversation, string message, CancellationToken token)
     {
         lock (gate)

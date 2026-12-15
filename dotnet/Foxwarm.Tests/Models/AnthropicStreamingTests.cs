@@ -128,6 +128,17 @@ public sealed class AnthropicStreamingTests
         }
     }
 
+    [Theory]
+    [InlineData("max_tokens")]
+    [InlineData("model_context_window_exceeded")]
+    public async Task Truncated_stream_reports_length_finish_reason(string reason)
+    {
+        var events = new[] { Start, TextStart, Close, Stop.Replace("end_turn", reason), End };
+        using var client = Client(new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(events.Select(Event)))));
+        var result = await new AnthropicMessagesService(client, Options()).ChatAsync("s", [], default);
+        Assert.Equal("length", result.FinishReason);
+    }
+
     private static HttpClient Client(Stream stream) =>
         new(
             new Handler(

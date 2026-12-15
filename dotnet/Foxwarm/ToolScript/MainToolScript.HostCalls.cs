@@ -356,20 +356,29 @@ internal sealed partial class MainToolScript
         return result;
     }
 
-    private static JsonObject Project(JsonObject record, bool lean, string? stdoutDelta = null)
+    private static JsonObject Project(
+        JsonObject record,
+        bool lean,
+        string? stdoutDelta = null,
+        bool executionOwner = false,
+        long? asOf = null
+    )
     {
+        if (record["skillRunGrant"] is not null && !executionOwner)
+            return GrantedToolScript.Project(record, asOf);
         _ = new ToolScriptStdout(Text(record["stdout"]) ?? "");
         var budget = new ToolScriptDataBudget();
         budget.JsonValue(record);
         var output = new JsonObject();
-        foreach (
-            var key in lean ? new[] { "status", "runId" } : new[] { "status", "runId", "mode" }
-        )
-            output[key] = record[key]?.DeepClone();
+        var status = GrantedToolScript.EffectiveStatus(record, asOf);
+        output["status"] = status;
+        output["runId"] = record["runId"]?.DeepClone();
+        if (!lean)
+            output["mode"] = record["mode"]?.DeepClone();
         var text = stdoutDelta ?? Text(record["stdout"]) ?? "";
         if (!lean || text.Length > 0)
             output["stdout"] = text;
-        if (record.ContainsKey("lastResult") && (!lean || Text(record["status"]) == "completed"))
+        if (record.ContainsKey("lastResult") && (!lean || status == "completed"))
         {
             output["result"] = record["lastResult"]?.DeepClone();
             if (output["result"] is JsonObject inlineResult)
@@ -389,7 +398,13 @@ internal sealed partial class MainToolScript
                     inlineResult["inlineDataItems"] = $"[{items.Count} image(s) promoted]";
                 }
             }
-            if (output["result"] is JsonObject result && result["parts"] is JsonArray parts)
+            // Granted return values are data, including in runner diagnostics. Their records
+            // never used result admission, so missing resultImages is not a legacy permission.
+            if (
+                record["skillRunGrant"] is null
+                && output["result"] is JsonObject result
+                && result["parts"] is JsonArray parts
+            )
             {
                 // A run completed with admission stores its admitted blobs (`resultImages`), and
                 // only those are promoted. A record without the field completed before admission
@@ -455,9 +470,11 @@ internal sealed partial class MainToolScript
                 }
             }
         }
-        if (record.ContainsKey("error"))
+        if (status != Text(record["status"]))
+            output["error"] = "The skill run grant deadline expired.";
+        else if (record.ContainsKey("error"))
             output["error"] = record["error"]?.DeepClone();
-        if (Text(record["status"]) == "waiting" && record["waiting"] is JsonObject waiting)
+        if (status == "waiting" && record["waiting"] is JsonObject waiting)
         {
             output["waitingReason"] = waiting["reason"]?.DeepClone();
             foreach (var key in new[] { "continuationId", "question" })
@@ -488,6 +505,8 @@ internal sealed partial class MainToolScript
             )
                 if (record.ContainsKey(key))
                     output[key] = record[key]?.DeepClone();
+        // A nested granted invocation may carry private audit metadata on its target.
+        Foxwarm.Sessions.InputSender.Strip(output["subCalls"]);
         return output;
     }
 }

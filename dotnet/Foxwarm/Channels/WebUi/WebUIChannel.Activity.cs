@@ -46,7 +46,7 @@ internal sealed partial class WebUIChannel
     );
 
     private static readonly HashSet<string> ActivityOrigins = new(
-        ["model", "timer-script", "webhook-script", "external-mcp"],
+        ["model", "timer-script", "webhook-script", "grant-script", "external-mcp"],
         StringComparer.Ordinal
     );
 

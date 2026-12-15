@@ -17,7 +17,7 @@ List configured servers with the safe-summary command:
 mcp list
 ```
 
-The result includes safe metadata such as enabled state, transport, command/URL, argument count, environment/header key names, whether a token exists, and the configured tool-call timeout override (`null` means the default of 60 seconds). It does not return secret values.
+The result includes safe metadata such as enabled state, transport, command/URL, argument count, environment/header key names, whether a token exists, the requested protocol version (`null` means SDK negotiation), and the configured tool-call timeout override (`null` means the default of 60 seconds). It does not return secret values.
 
 `ctl mcp --help` lists the MCP commands.
 
@@ -40,6 +40,10 @@ mcp set example-local --transport stdio --command example-mcp-server --args=--st
 ```
 
 Pass `--env` and `--headers` as `@name` values or one JSON object text; repeat `--args` for each server argument.
+
+### Protocol version
+
+Use `ctl mcp set <name> --protocol-version 2025-11-25` for a server that requires the `initialize` handshake. The SDK also supports `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2026-07-28`. Pinning `2026-07-28` requires the peer to support `server/discover`. Omitting the option preserves an existing pin. To restore automatic negotiation, pass `--protocol-version @version` with `values: {"version": null}`, or clear the Protocol version field in Setup → MCP.
 
 ### Tool-call timeout
 

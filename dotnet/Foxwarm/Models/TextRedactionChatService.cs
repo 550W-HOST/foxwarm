@@ -213,7 +213,7 @@ internal sealed class TextRedactionChatService(
         return (instructions, tools);
     }
 
-    private static ChatResult RestoreResult(
+    private ChatResult RestoreResult(
         ChatResult result,
         TextRedactionScope scope,
         IReadOnlyList<JsonObject> committed
@@ -241,6 +241,8 @@ internal sealed class TextRedactionChatService(
         return result with
         {
             AssistantMessage = restoredAssistant,
+            UsedTextRedaction = true,
+            TraceWireResult = options.TraceWireResult ? result : null,
             CommittedSegments = committed,
             HistoryAppend = finalizer is null
                 ? null

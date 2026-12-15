@@ -1,6 +1,7 @@
 using Foxwarm.Channels.WebUi;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
+using Foxwarm.Telemetry;
 using Foxwarm.Terminal;
 
 namespace Foxwarm;
@@ -13,6 +14,7 @@ internal sealed class MainHost : IAsyncDisposable
     private readonly McpInboundHttp? inboundMcp;
     private readonly IHost host;
     private readonly MainLog? log;
+    private readonly FoxwarmTraces? traces;
     private readonly LogRotation rotation;
 
     // Phase timings for the Main log; only hosts that capture it keep them.
@@ -67,6 +69,7 @@ internal sealed class MainHost : IAsyncDisposable
         IHost host,
         McpInboundHttp? inboundMcp,
         MainLog? log,
+        FoxwarmTraces? traces,
         string dataRoot,
         MainPhaseTimeline? startup
     )
@@ -76,6 +79,7 @@ internal sealed class MainHost : IAsyncDisposable
         this.inboundMcp = inboundMcp;
         this.host = host;
         this.log = log;
+        this.traces = traces;
         this.startup = log is null ? null : startup;
         if (sessions.ManagedChannels is { } channels)
             channelStopping = Lifetime.ApplicationStopping.Register(() =>
@@ -164,15 +168,18 @@ internal sealed class MainHost : IAsyncDisposable
         );
         var log = captureDiagnostics ? new MainLog(configuration) : null;
         SessionManager sessions;
+        FoxwarmTraces? traces = null;
         try
         {
+            traces = FoxwarmTraces.Open(configuration);
             sessions = new SessionManager(
                 dataRoot,
                 workspaceRoot,
                 options,
                 configuration.Models,
                 paths?.SkillsRoot,
-                paths
+                paths,
+                traces: traces
             );
             if (hostTools is not null)
                 sessions.AddHostTools(hostTools);
@@ -180,6 +187,7 @@ internal sealed class MainHost : IAsyncDisposable
         catch (Exception error)
         {
             MainLog.Fatal("Session construction", error);
+            traces?.Dispose();
             log?.Dispose();
             throw;
         }
@@ -220,7 +228,7 @@ internal sealed class MainHost : IAsyncDisposable
                 headless
                     .Services.GetRequiredService<IHostApplicationLifetime>()
                     .ApplicationStopping.Register(sessions.BeginShutdown);
-                return new MainHost(sessions, terminals, headless, null, log, dataRoot, phases);
+                return new MainHost(sessions, terminals, headless, null, log, traces, dataRoot, phases);
             }
             server = new HttpServer(
                 args,
@@ -249,6 +257,7 @@ internal sealed class MainHost : IAsyncDisposable
                 server.App,
                 server.InboundMcp,
                 log,
+                traces,
                 dataRoot,
                 phases
             );
@@ -256,6 +265,7 @@ internal sealed class MainHost : IAsyncDisposable
         catch (Exception error)
         {
             MainLog.Fatal("host composition", error);
+            using var traceOwner = traces;
             sessions.BeginShutdown();
             if (sessions.ManagedChannels is { } channels)
                 await channels.DisposeAsync();
@@ -294,6 +304,7 @@ internal sealed class MainHost : IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
+        using var traceOwner = traces;
         var phases = BeginShutdownTiming(
             Lifetime.ApplicationStopping.IsCancellationRequested
                 ? "stop requested"

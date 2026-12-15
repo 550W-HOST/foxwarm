@@ -315,7 +315,8 @@ internal sealed class ToolRegistry(
     internal async Task<JsonNode?> ExecuteAsync(
         ResolvedTool resolved,
         SessionToolExecutor owner,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        System.Diagnostics.Activity? span = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -335,6 +336,7 @@ internal sealed class ToolRegistry(
                     }
         )
             Foxwarm.Secrets.SecretMarkerGuard.Require(resolved.Args, known);
+        owner.RecordAuthorizedArguments(span, resolved);
         var result =
             resolved.Source == "mcp"
                 ? await mcp.CallAsync(
@@ -364,6 +366,8 @@ internal sealed class ToolRegistry(
                     owner.ScriptBudget
                 )
             : await entries[resolved.Name].Execute(owner, resolved.Args, cancellationToken);
+        if (resolved.Source == "mcp")
+            Foxwarm.Telemetry.FoxwarmTraces.ObserveMcpResult(span, result);
         if (
             resolved is { Source: "node", Name: "exec" }
             && resolved.ExecutionNode != "master"

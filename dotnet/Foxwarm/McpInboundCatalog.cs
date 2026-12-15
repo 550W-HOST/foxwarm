@@ -156,6 +156,7 @@ internal sealed partial class McpInboundCatalog
                 {
                     var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     JsonObject? called = null;
+                    (string Id, string RunAs)? grant = null;
                     try
                     {
                         Keys(args, "toolId", "args");
@@ -167,7 +168,15 @@ internal sealed partial class McpInboundCatalog
                         var (source, scope, tool, valid) = ToolIdParts(toolId);
                         if (!valid)
                             throw new McpInboundSafeException("Invalid tool ID.");
-                        return called = await CallConcreteAsync(context, source!, scope, tool, callArgs, token);
+                        return called = await CallConcreteAsync(
+                            context,
+                            source!,
+                            scope,
+                            tool,
+                            callArgs,
+                            token,
+                            (id, runAs) => grant = (id, runAs)
+                        );
                     }
                     finally
                     {
@@ -181,7 +190,8 @@ internal sealed partial class McpInboundCatalog
                                 tool,
                                 args["args"] as JsonObject ?? new JsonObject(),
                                 started,
-                                called
+                                called,
+                                grant
                             );
                         }
                     }
@@ -304,13 +314,21 @@ internal sealed partial class McpInboundCatalog
         string tool,
         JsonObject callArgs,
         long started,
-        JsonObject? result
+        JsonObject? result,
+        (string Id, string RunAs)? grant
     )
     {
         try
         {
             var failed = result is null || result["isError"]?.GetValue<bool>() == true;
             var target = new JsonObject { ["name"] = tool };
+            var runId = SessionWait.Text(result?["structuredContent"]?["runId"]);
+            if (source == "builtin" && ExternalSkillRun(tool))
+            {
+                target["grantId"] = grant?.Id ?? SessionWait.Text(callArgs["grant"]);
+                target["runAs"] = grant?.RunAs;
+                target["requester"] = SkillRunRequester.For(context).ToJson();
+            }
             if (source is not null)
                 target["source"] = source;
             if (source == "mcp" && scope is not null)
@@ -336,8 +354,13 @@ internal sealed partial class McpInboundCatalog
                         ? ToolFailure.Result("The external call failed.", "external_call_failed")
                         : new JsonObject(),
                     SessionToolExecutor.ActivitySummary(manager, tool, callArgs, null),
-                    new(0, "mcp-client", context.ExternalId),
-                    null
+                    new(
+                        0,
+                        "mcp-client",
+                        context.ExternalId,
+                        source == "builtin" && ExternalSkillRun(tool) ? context.Id : null
+                    ),
+                    runId
                 )
             );
         }
@@ -347,7 +370,7 @@ internal sealed partial class McpInboundCatalog
         }
     }
 
-    // A tool ID as foxwarm_call reads it: the two pairing builtins, or source:scope/name split
+    // A tool ID as foxwarm_call reads it: pairing and granted skill builtins, or source:scope/name split
     // at the first slash. An invalid ID is still split as far as it goes, for its activity record.
     private static (string? Source, string? Scope, string Name, bool Valid) ToolIdParts(string id)
     {
@@ -361,6 +384,7 @@ internal sealed partial class McpInboundCatalog
             : id;
         var valid =
             id is "builtin:node_pair_list" or "builtin:node_pair_approve"
+            || source == "builtin" && scope is null && ExternalSkillRun(name)
             || colon > 0 && slash > colon + 1 && slash < id.Length - 1;
         return (source, scope, name, valid);
     }
@@ -377,13 +401,22 @@ internal sealed partial class McpInboundCatalog
     {
         var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         JsonObject? called = null;
+        (string Id, string RunAs)? grant = null;
         try
         {
-            return called = await CallConcreteAsync(context, source, scope, name, callArgs, token);
+            return called = await CallConcreteAsync(
+                context,
+                source,
+                scope,
+                name,
+                callArgs,
+                token,
+                (id, runAs) => grant = (id, runAs)
+            );
         }
         finally
         {
-            RecordExternal(context, source, scope, name, callArgs, started, called);
+            RecordExternal(context, source, scope, name, callArgs, started, called, grant);
         }
     }
 
@@ -393,9 +426,25 @@ internal sealed partial class McpInboundCatalog
         string? scope,
         string name,
         JsonObject callArgs,
-        CancellationToken token
+        CancellationToken token,
+        Action<string, string> recordGrant
     )
     {
+        if (source == "builtin" && scope is null && ExternalSkillRun(name))
+        {
+            var granted = await CallExternalSkillRunAsync(
+                context,
+                name,
+                callArgs,
+                token,
+                recordGrant
+            );
+            context.Require();
+            var reply = Result(granted);
+            if (granted.ContainsKey("error"))
+                reply["isError"] = true;
+            return reply;
+        }
         if (source == "builtin" && scope is null && name is "node_pair_list" or "node_pair_approve")
             return Result(await PairAsync(context, name, callArgs, token));
         if (scope is null)
@@ -454,7 +503,7 @@ internal sealed partial class McpInboundCatalog
         return result;
     }
 
-    // The tools this connection may discover: the pairing builtins its policy may allow,
+    // The tools this connection may discover: pairing and granted skill builtins its policy may allow,
     // tools of its outbound MCP servers and of its Nodes. TotalKnown is false when an MCP
     // server could not be listed.
     private async Task<(
@@ -489,6 +538,16 @@ internal sealed partial class McpInboundCatalog
                 )
                     tools.Add(("builtin", "", definition));
             }
+        if (
+            sources.Contains("builtin")
+            && ExternalSkillRunVisible(context, await manager.Authorization.LoadAsync(token))
+        )
+            foreach (var definition in ToolScriptToolDefinitions.Definitions().OfType<JsonObject>())
+                if (
+                    SessionWait.Text(definition["name"]) is { } capability
+                    && ExternalSkillRun(capability)
+                )
+                    tools.Add(("builtin", "", ExternalSkillDefinition(capability, definition)));
         if (sources.Contains("mcp"))
             foreach (
                 var server in mcp.ExternalServers()
@@ -532,7 +591,7 @@ internal sealed partial class McpInboundCatalog
     }
 
     // foxwarm_discover and, with commands, `ctl tool search`. The command form lists the
-    // pairing builtins as their external commands and shows schemas only when asked; the
+    // builtins as their external commands and shows schemas only when asked; the
     // wrapper keeps its tool IDs and default schemas.
     private async Task<JsonObject> DiscoverAsync(
         McpExternalContext context,
@@ -706,7 +765,7 @@ internal sealed partial class McpInboundCatalog
     }
 
     // `tool call <tool-id> --help` for this connection: the description and arguments of a
-    // tool it may discover, or the command that runs a pairing builtin.
+    // tool it may discover, or the command that runs a builtin.
     private async Task<JsonObject> ToolHelpAsync(
         McpExternalContext context,
         CtlDescription target,

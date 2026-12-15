@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Timers;
 using Foxwarm.Tools;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Sessions;
 
@@ -324,33 +325,11 @@ internal sealed partial class SessionManager
         var owner = await GetExistingAsync(sessionId, shutdown, acceptedScriptDelivery: true)
             ?? throw new InvalidDataException(missing);
         using var input = BeginTransferInput(owner);
-        using (BeginOwnerMutation(owner, acceptedScriptDelivery: true))
-        {
-            await WaitForIdentityMutationAsync(owner.Id, shutdown);
-            owner.Entry.RequireIdentityAuthority();
-            if (!IsCurrentOwner(owner))
-                throw new InvalidOperationException(unavailable);
-        }
+        await AdmitOwnerScriptAsync(owner, acceptedTimer: true, unavailable, shutdown);
         // A webhook handler counted as input when its delivery lane queued it.
         if (origin == "timer")
             Overview.InputAdmitted(owner.Id, "timer", originId);
-        // Admission fences the exact owner, not the script's nested mutations. The caller
-        // drains the accepted slice; retaining this lease would block surviving-child deletion.
-        // A separate dispatcher has no foreground batch, wait control or abort slot.
-        var dispatcher = new SessionToolExecutor(
-            new WorkspaceTools(
-                agents.AgentDirectory(owner.Agent),
-                pendingWrites,
-                owner.Id,
-                owner.Agent
-            ),
-            owner,
-            this,
-            tools,
-            unattended: true,
-            unattendedOrigin: origin,
-            unattendedOriginId: originId
-        ) { ScriptShutdown = shutdown };
+        var dispatcher = OwnerScriptExecutor(owner, origin, originId, shutdown: shutdown);
         var outcome = await dispatcher.ExecuteAsync(
             new JsonObject { ["name"] = "run_script", ["args"] = script.DeepClone() },
             shutdown
@@ -367,6 +346,45 @@ internal sealed partial class SessionManager
             };
         return outcome;
     }
+
+    private async Task AdmitOwnerScriptAsync(
+        SessionOwner owner,
+        bool acceptedTimer,
+        string unavailable,
+        CancellationToken token
+    )
+    {
+        using var admission = BeginOwnerMutation(owner, acceptedTimer);
+        await WaitForIdentityMutationAsync(owner.Id, token);
+        owner.Entry.RequireIdentityAuthority();
+        if (!IsCurrentOwner(owner))
+            throw new InvalidOperationException(unavailable);
+    }
+
+    // Admission fences the exact owner, not the script's nested mutations. The independent
+    // dispatcher has no foreground batch, wait control or abort slot.
+    private SessionToolExecutor OwnerScriptExecutor(
+        SessionOwner owner,
+        string origin,
+        string? originId,
+        GrantedToolScript? grant = null,
+        CancellationToken shutdown = default
+    ) =>
+        new(
+            new WorkspaceTools(
+                agents.AgentDirectory(owner.Agent),
+                pendingWrites,
+                owner.Id,
+                owner.Agent
+            ),
+            owner,
+            this,
+            tools,
+            unattended: true,
+            unattendedOrigin: origin,
+            unattendedOriginId: originId,
+            grantExecution: grant
+        ) { ScriptShutdown = shutdown };
 
     private async Task<SessionOwner> CreateTimerSessionAsync(JsonObject timer)
     {

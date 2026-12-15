@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Telemetry;
 
 namespace Foxwarm.Models;
 
@@ -15,6 +16,7 @@ internal sealed class ModelRequestOwner(
     ModelInteractionDiagnostics? diagnostics = null,
     Func<string, IReadOnlyList<int>>? retryIntervals = null,
     Foxwarm.Secrets.InstanceSecrets? secrets = null,
+    FoxwarmTraces? traces = null,
     AnthropicThreadAvailability? threadAvailability = null
 )
 {
@@ -465,6 +467,19 @@ internal sealed class ModelRequestOwner(
                 if (journal is not null && currentJournalRequestId is not null)
                     journalRequestStarted?.Invoke(currentJournalRequestId);
                 var attemptPrepared = false;
+                Activity? attemptSpan = null;
+                Activity? StartAttemptSpan(JsonNode payload, int number) =>
+                    traces?.StartModel(
+                        sessionId,
+                        leaf,
+                        attributedType,
+                        route.Key,
+                        journalPurpose,
+                        number,
+                        payload,
+                        currentJournalRequestId,
+                        currentJournalRequestId is null ? null : currentJournalAttempt
+                    );
                 async Task RecordFailedAttemptAsync(string outcome, JsonObject error)
                 {
                     if (!attemptPrepared)
@@ -510,6 +525,8 @@ internal sealed class ModelRequestOwner(
                                     .ConfigureAwait(false);
                             }
                             : null,
+                    TraceWireResult =
+                        options.TextRedaction is not null && traces?.NeedsWireResult == true,
                     AttemptPrepared = async payload =>
                     {
                         // Serializers call this only after the complete semantic body exists.
@@ -544,6 +561,7 @@ internal sealed class ModelRequestOwner(
                                 .ConfigureAwait(false);
                         attemptPrepared = true;
                         cancellationToken.ThrowIfCancellationRequested();
+                        attemptSpan = StartAttemptSpan(payload, attempt);
                     },
                 };
                 async Task<ChatResult> SettleAsync(ChatResult result)
@@ -617,6 +635,10 @@ internal sealed class ModelRequestOwner(
                             warning?.Invoke(journalError);
                         }
                     }
+                    traces?.CompleteModel(attemptSpan, result);
+                    FoxwarmTraces.End(attemptSpan, "completed");
+                    attemptSpan?.Dispose();
+                    attemptSpan = null;
                     return result;
                 }
                 if (
@@ -714,6 +736,7 @@ internal sealed class ModelRequestOwner(
                                     );
                                     await observed.Completion;
                                     attemptPrepared = true;
+                                    attemptSpan = StartAttemptSpan(semanticContext, 1);
                                     requestStarted = Stopwatch.GetTimestamp();
                                     journalRequestStarted?.Invoke(child.RequestId);
                                 }
@@ -811,6 +834,7 @@ internal sealed class ModelRequestOwner(
                 catch (OperationCanceledException error)
                     when (error is SessionTurnShutdownException || cancellationToken.IsCancellationRequested)
                 {
+                    FoxwarmTraces.End(attemptSpan, "cancelled", nameof(OperationCanceledException));
                     await RecordFailedAttemptAsync(
                         "abort",
                         new JsonObject { ["message"] = "Request cancelled.", ["kind"] = "abort" }
@@ -836,6 +860,7 @@ internal sealed class ModelRequestOwner(
                 }
                 catch (ModelPreparationException error)
                 {
+                    FoxwarmTraces.End(attemptSpan, "failed", nameof(ModelPreparationException));
                     throw new ModelPreparationException(
                         ConfiguredModelRequests.SafeReason(error.Message, leaf),
                         error
@@ -843,10 +868,20 @@ internal sealed class ModelRequestOwner(
                 }
                 catch (UnsupportedResponsesFeatureException)
                 {
+                    FoxwarmTraces.End(
+                        attemptSpan,
+                        "failed",
+                        nameof(UnsupportedResponsesFeatureException)
+                    );
                     throw;
                 }
                 catch (LlmJournalPreparationException)
                 {
+                    FoxwarmTraces.End(
+                        attemptSpan,
+                        "failed",
+                        nameof(LlmJournalPreparationException)
+                    );
                     throw;
                 }
                 catch (Exception error)
@@ -866,6 +901,7 @@ internal sealed class ModelRequestOwner(
                         ),
                         _ => new ModelAttemptFailure(error.Message, "request-error", true, true),
                     };
+                    FoxwarmTraces.End(attemptSpan, "failed", failure.Kind);
                     if (
                         journalPurpose == "compact-plan"
                         || RequestSizeDiagnostics.IsSizeFailure(failure)
@@ -891,6 +927,7 @@ internal sealed class ModelRequestOwner(
                 }
                 finally
                 {
+                    attemptSpan?.Dispose();
                     if (!succeeded)
                         result?.FinalizeHistory(null, warning);
                 }

@@ -455,7 +455,10 @@ internal sealed partial class SessionManager
         if (operations is not null)
             request = request with { Operations = operations };
         else if (layers.Any(layer => layer.Policy.HasOperationRules))
-            request = request with { Operations = AuthorizationOperations(owner, resolved, request, files) };
+            request = request with
+            {
+                Operations = AuthorizationOperations(owner, resolved, request, files, policy),
+            };
         return new(
             request,
             layers
@@ -685,6 +688,19 @@ internal sealed partial class SessionManager
         }
         else if (policies.Any(policy => ToolAuthorizationEvaluation.NeedsTarget(policy, request)))
             request = PopulateAuthorizationTargets(request, owner);
+        else if (policies.Any(policy => policy.HasOperationRules))
+            // Operation rules read the Session target of every capability that has one, even
+            // when no rule matches the caller's identity: the operation's resource must be
+            // established for the default to apply. A resolution failure leaves the fact
+            // absent, which an operation rule layer treats as unresolved rather than throwing.
+            try
+            {
+                request = PopulateAuthorizationTargets(request, owner);
+            }
+            catch (Exception error) when (error is InvalidDataException or InvalidOperationException)
+            {
+                // The fact stays absent.
+            }
         if (
             policies.Any(policy => ToolAuthorizationEvaluation.NeedsTaskTarget(policy, request))
             && SessionWait.Text(request.Args["taskId"]) is string taskId

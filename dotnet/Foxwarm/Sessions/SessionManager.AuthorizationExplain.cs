@@ -106,7 +106,10 @@ internal sealed partial class SessionManager
             ["probes"] = results,
         };
         if (compare)
+        {
             output["ruleDiff"] = ToolAuthorizationExplain.RuleDiff(active, candidate!);
+            output["grantDiff"] = ToolAuthorizationExplain.GrantDiff(active, candidate!);
+        }
         return output;
     }
 
@@ -281,6 +284,24 @@ internal sealed partial class SessionManager
                     var full = ToolAuthorizationExplain.FullVariant(explained[item].Variant);
                     full["obligations"] = obligations[item];
                     result[explained[item].Name] = full;
+                }
+            if (
+                resolved is { Source: "builtin", Name: "run_skill" }
+                && resolved.Args.ContainsKey("grant")
+            )
+                for (var item = 0; item < variants.Count; item++)
+                {
+                    var resultRow =
+                        compact && variants.Count == 1
+                            ? result
+                            : result[variants[item].Name]!.AsObject();
+                    resultRow["skillRunGrant"] = await ExplainSkillGrantAsync(
+                        caller,
+                        target,
+                        resolved,
+                        variants[item].Policy,
+                        token
+                    );
                 }
             // A variant whose facts give a different plan carries its own.
             var differing = Enumerable
@@ -544,6 +565,62 @@ internal sealed partial class SessionManager
         };
     }
 
+    private async Task<JsonObject> ExplainSkillGrantAsync(
+        SessionOwner caller,
+        SessionOwner target,
+        ResolvedTool resolved,
+        ToolAuthorizationPolicy policy,
+        CancellationToken token
+    )
+    {
+        var result = new JsonObject { ["matched"] = false };
+        try
+        {
+            var grant = RequireSkillRunGrant(policy, SkillRunRequester.For(target), resolved.Args);
+            result["matched"] = true;
+            if (grant.RunAs != caller.Id)
+                await AuthorizeToolAsync(
+                    caller,
+                    new(
+                        "view_session",
+                        "builtin",
+                        "view_session",
+                        new() { ["sessionId"] = grant.RunAs }
+                    ),
+                    null,
+                    token
+                );
+            result["runAs"] = grant.RunAs;
+            try
+            {
+                var entry = await SkillCatalog.ReadGrantedEntryAsync(
+                    grant.Skill,
+                    GrantAgent(policy, grant.Id)!,
+                    token
+                );
+                result["entryAvailable"] = true;
+                result["entryPath"] = entry.Path;
+            }
+            catch (Exception error)
+                when (error
+                        is InvalidDataException
+                            or IOException
+                            or UnauthorizedAccessException
+                            or ArgumentException
+                            or YamlDotNet.Core.YamlException
+                )
+            {
+                result["entryAvailable"] = false;
+            }
+        }
+        catch (Exception error)
+            when (error is ToolAuthorizationDeniedException or ToolApprovalRequiredException)
+        {
+            // The grant's binding is not described without authorization to view the runner.
+        }
+        return result;
+    }
+
     private async Task<ExplainedVariant> ExplainVariantAsync(
         SessionOwner target,
         ResolvedTool resolved,
@@ -554,10 +631,12 @@ internal sealed partial class SessionManager
     {
         try
         {
-            return new(
-                await AssessToolAsync(target, resolved, files, token, global: global),
-                null
-            );
+            if (
+                resolved is { Source: "builtin", Name: "run_skill" }
+                && resolved.Args.ContainsKey("grant")
+            )
+                _ = RequireSkillRunGrant(global, SkillRunRequester.For(target), resolved.Args);
+            return new(await AssessToolAsync(target, resolved, files, token, global: global), null);
         }
         catch (ToolAuthorizationDeniedException denied)
         {

@@ -31,6 +31,7 @@ internal sealed partial class McpClient
         "cwd",
         "headers",
         "token",
+        "protocolVersion",
         "timeoutSeconds",
         "enable",
     ];

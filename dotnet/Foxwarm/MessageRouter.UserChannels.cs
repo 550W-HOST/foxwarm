@@ -68,11 +68,15 @@ internal sealed partial class MessageRouter
             );
             return;
         }
+        var endPresentation = mode == "send-only" ? command.Source.EndSessionPresentation : null;
+        var previous = endPresentation is null ? null : command.CurrentId;
         manager.SetChannelBinding(
             target,
             "mode",
             mode == "normal" ? null : JsonValue.Create("send-only")
         );
+        if (previous is not null)
+            endPresentation!(previous);
         await command.Reply("✅ Channel mode set to " + mode);
     }
 

@@ -6,14 +6,14 @@ namespace Foxwarm.Sessions;
 /// Who sent WebUI input, kept on the committed user message as <c>__meta.sender</c>:
 /// <c>{kind:"administrator"}</c> or <c>{kind:"identity", id}</c>, the shape approval decisions
 /// use. It and the turn initiator on tool rows (<c>__meta.initiator</c>, which can repeat the
-/// sender) are administrator-only evidence: scoped WebUI projections and every model-facing
-/// copy of stored messages remove both, wherever the message is nested.
+/// sender) and granted skill attribution are administrator-only evidence: scoped WebUI
+/// projections and every model-facing copy remove them, wherever the message is nested.
 /// </summary>
 internal static class InputSender
 {
     internal const string Field = "sender";
 
-    private static readonly string[] AuditFields = [Field, TurnInitiator.Field];
+    private static readonly string[] AuditFields = [Field, TurnInitiator.Field, "skillRunGrant"];
 
     internal static JsonObject Administrator() => new() { ["kind"] = "administrator" };
 
@@ -27,7 +27,7 @@ internal static class InputSender
     }
 
     /// <summary>
-    /// Returns the payload without any <c>__meta.sender</c> or <c>__meta.initiator</c>. The input is never
+    /// Returns the payload without audit fields under <c>__meta</c>. The input is never
     /// modified: event payloads and history nodes can be shared with other subscribers, so a
     /// payload that carries a sender is cloned first.
     /// </summary>

@@ -36,6 +36,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.McpClient OutboundMcp => mcp;
     internal SessionRuntimeCredentialStore RuntimeCredentials { get; } = new();
     internal Uri? RuntimeMcpEndpoint { get; set; }
+    private readonly Foxwarm.Telemetry.FoxwarmTraces? Traces;
 
     // Configured ACP runtimes of the active startup configuration.
     internal IReadOnlyDictionary<string, AcpRuntimeConfiguration> AcpRuntimes =>
@@ -83,9 +84,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
         HostPaths? hostPaths = null,
         Action<string, AtomicJsonWriteStage>? authorityStageHook = null,
         Func<string, int, CancellationToken, Task>? canonicalCommitBarrier = null,
-        Foxwarm.Storage.IStorageContext? storage = null
+        Foxwarm.Storage.IStorageContext? storage = null,
+        Foxwarm.Telemetry.FoxwarmTraces? traces = null
     )
     {
+        Traces = traces;
         this.hostPaths = hostPaths;
         websockets = new(clock: options.Clock, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
@@ -766,6 +769,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
             secrets: secrets,
+            traces: Traces,
             threadAvailability: threadAvailability
         )
         {
@@ -801,7 +805,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
             ),
             migrateGoal: MigrateGoalSnapshotAsync,
             parentSessionResolver: _ => hosted.Metadata().ParentSessionId
-        );
+        )
+        {
+            Traces = Traces,
+        };
         if (secrets is { } owner)
             // Canonical append runs under the Session state gate: use the last built
             // matcher there. Queue admission (outside the gate) refreshes it.

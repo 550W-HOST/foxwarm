@@ -815,6 +815,32 @@ export const APP_CONFIG_SCHEMA = {
       type: 'boolean',
       description: 'Run the LanceDB/vector owner in a child process. Defaults to true and requires restart.',
     },
+    otlp: {
+      type: 'object',
+      additionalProperties: false,
+      description: 'Export Foxwarm execution traces via OTLP/HTTP protobuf. Omit this setting to disable export. Changes require restart.',
+      if: { not: { properties: { enabled: { const: false } }, required: ['enabled'] } },
+      then: { required: ['endpoint'] },
+      properties: {
+        enabled: { type: 'boolean', default: true },
+        endpoint: { type: 'string', pattern: '^https?://', description: 'Full traces URL, including the collector path.' },
+        headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Request headers with values supplied through Foxwarm secret references.' },
+        captureContent: {
+          type: 'object',
+          description: 'Select the content to include in traces. Omit these settings to export metadata only.',
+          additionalProperties: false,
+          properties: {
+            systemPrompt: { type: 'boolean', default: false },
+            inputMessages: { type: 'boolean', default: false },
+            outputMessages: { type: 'boolean', default: false },
+            toolDefinitions: { type: 'boolean', default: false },
+            toolArguments: { type: 'boolean', default: false, description: 'Include arguments of authorized tool calls.' },
+            toolResults: { type: 'boolean', default: false },
+            reasoning: { type: 'boolean', default: false, description: 'Include reasoning in the input or output messages selected above.' },
+          },
+        },
+      },
+    },
     sessionAutoTitle: {
       type: 'boolean',
       default: false,

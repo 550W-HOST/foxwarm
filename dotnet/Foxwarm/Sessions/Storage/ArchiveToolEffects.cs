@@ -371,6 +371,9 @@ internal static class ArchiveToolEffects
         return null;
     }
 
+    private static JsonObject? GrantAttribution(JsonObject? target) =>
+        target?["__meta"]?["skillRunGrant"] as JsonObject;
+
     private static string? Refs(
         JsonObject? meta,
         JsonObject? subcall,
@@ -380,6 +383,17 @@ internal static class ArchiveToolEffects
     )
     {
         var refs = new JsonObject();
+        // Archive calls carry private attribution on the audited target. Direct records
+        // from the runner and inbound MCP already have an administrator-only target.
+        var nestedTarget = subcall?["target"] as JsonObject;
+        var targetInfo = GrantAttribution(callTarget ?? nestedTarget) ?? nestedTarget;
+        if (targetInfo is not null && Text(targetInfo["grantId"]) is { } grantId)
+            refs["skillRunGrant"] = new JsonObject
+            {
+                ["grantId"] = Bounded(grantId, MaxText),
+                ["runAs"] = Bounded(Text(targetInfo["runAs"]), MaxText),
+                ["requester"] = targetInfo["requester"]?.DeepClone(),
+            };
         // Whole paths only: a shortened path names another file. Paths beyond the limits are
         // left out rather than cut.
         if ((subcall ?? meta)?["resolvedPaths"] is JsonArray paths)
@@ -586,7 +600,7 @@ internal static class ArchiveToolEffects
                     initiator?.Kind,
                     Bounded(initiator?.Id, MaxText),
                     Bounded(initiator?.From, MaxText),
-                    null,
+                    Text(GrantAttribution(target)?["runId"]),
                     Refs(meta, null, target, toolName, response["response"])
                 )
             );
@@ -658,7 +672,7 @@ internal static class ArchiveToolEffects
             initiator?.Kind,
             Bounded(initiator?.Id, MaxText),
             Bounded(initiator?.From, MaxText),
-            runId,
+            Text(GrantAttribution(target)?["runId"]) ?? runId,
             Refs(null, subcall, target)
         );
     }
@@ -683,7 +697,7 @@ internal static class ArchiveToolEffects
         string? fallbackNode = null
     )
     {
-        var subcall = new JsonObject();
+        var subcall = new JsonObject { ["target"] = target?.DeepClone() };
         if (exec is not null)
             subcall["exec"] = exec.DeepClone();
         if (deliveries is { Count: > 0 })
@@ -712,7 +726,7 @@ internal static class ArchiveToolEffects
             initiator?.Kind,
             Bounded(initiator?.Id, MaxText),
             Bounded(initiator?.From, MaxText),
-            runId,
+            Text(GrantAttribution(target)?["runId"]) ?? runId,
             Refs(null, subcall)
         );
     }
