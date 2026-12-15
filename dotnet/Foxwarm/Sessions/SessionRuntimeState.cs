@@ -200,6 +200,7 @@ internal sealed partial class SessionOwner
 {
     private readonly object runtimeGate = new();
     private JsonObject? foregroundRuntime;
+    private JsonObject? preparingRequest;
     private JsonObject? compactRuntime;
 
     internal JsonObject RuntimeSnapshot(SessionMetadata? meta = null)
@@ -224,15 +225,22 @@ internal sealed partial class SessionOwner
         return runtime;
     }
 
-    internal void BeginModelAttempt()
+    internal void BeginModelAttempt(bool preparing = false)
     {
         lock (runtimeGate)
+        {
+            // ChatCoreAsync can inherit preparation from a continuing batch. Physical
+            // attempts always refresh the clock and clear any retry details.
+            if (preparing && preparingRequest is not null && ReferenceEquals(foregroundRuntime, preparingRequest))
+                return;
             foregroundRuntime = new JsonObject
             {
                 ["state"] = "requesting-model",
                 ["since"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 ["active"] = new JsonObject { ["phase"] = "normal-turn" },
             };
+            preparingRequest = preparing ? foregroundRuntime : null;
+        }
         PublishStateChanged();
     }
 
@@ -246,7 +254,10 @@ internal sealed partial class SessionOwner
         {
             lock (runtimeGate)
                 if (ReferenceEquals(foregroundRuntime, released))
+                {
                     foregroundRuntime = null;
+                    preparingRequest = null;
+                }
         };
     }
 

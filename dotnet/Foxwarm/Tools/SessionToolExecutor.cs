@@ -22,6 +22,7 @@ internal sealed partial class SessionToolExecutor(
 {
     private int finishPending;
     private long? foregroundBatch;
+    private bool InTurnBatch => foregroundBatch is not null && ExternalRun is null;
     private ChatResult? traceBatch;
     internal bool BatchCompacted { get; private set; }
     private int policyUnavailable;
@@ -314,7 +315,7 @@ internal sealed partial class SessionToolExecutor(
         {
             ToolApprovalWaitMeter.Stop(started);
             if (lease is not null)
-                hosted.EndTool(lease);
+                hosted.EndTool(lease, settlingBatch: InTurnBatch);
         }
     }
 
@@ -1104,7 +1105,7 @@ internal sealed partial class SessionToolExecutor(
                 if (invocation.Value is { } current)
                     current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
-                    hosted.EndTool(runtimeLease);
+                    hosted.EndTool(runtimeLease, settlingBatch: InTurnBatch);
                 sessions.Overview.ToolEnded(overviewTool, overviewResult);
             }
         }
