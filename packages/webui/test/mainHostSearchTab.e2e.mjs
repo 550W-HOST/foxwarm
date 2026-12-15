@@ -145,9 +145,19 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await typeQuery(page, 'B#1')
     await page.waitForSelector('[data-global-search-row="reference"]')
     assert.match(await page.$eval('[data-global-search-row="reference"]', row => row.textContent), /B#1 in Long conversation/)
+    // Revealing a row in the visible preview must not stage another navigation:
+    // a late bootstrap could overwrite the next hash before hashchange is delivered.
+    const bootstraps = []
+    const recordBootstrap = request => {
+      const url = new URL(request.url())
+      if (url.pathname === `/api/sessions/${encodeURIComponent(long)}/history` && url.searchParams.has('tail')) bootstraps.push(url.href)
+    }
+    page.on('request', recordBootstrap)
     await page.keyboard.press('Enter')
     await closed(page)
     await revealed(page, long, 'ORIGINAL-120:')
+    page.off('request', recordBootstrap)
+    assert.deepEqual(bootstraps, [])
 
     // A History tab saved before keeps opening, now as Search.
     await page.evaluate(() => { location.hash = '#tab/history%3Atab_legacy' })
