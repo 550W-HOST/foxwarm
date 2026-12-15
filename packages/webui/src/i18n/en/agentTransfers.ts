@@ -69,6 +69,7 @@ export default {
   'agentTransfers.job.expiredImport': 'The upload expired before the import was confirmed.',
   'agentTransfers.job.cancelled': 'This transfer was cancelled.',
   'agentTransfers.job.busy': 'Wait for these sessions to finish, or stop them, then try again:',
+  'agentTransfers.job.notStartedBusy': 'The import didn’t start because some sessions here were still working.',
   'agentTransfers.job.cleanup': 'Cleaning up. You can start another transfer once this finishes.',
   'agentTransfers.job.applying': 'Foxwarm restarts briefly to finish the import. Open pages reconnect on their own.',
   'agentTransfers.job.imported': 'Imported as {agent}.',

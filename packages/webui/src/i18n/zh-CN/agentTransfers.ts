@@ -70,6 +70,7 @@ const zh: Translation<typeof en> = {
   'agentTransfers.job.expiredImport': '确认导入之前，上传已过期。',
   'agentTransfers.job.cancelled': '此次迁移已取消。',
   'agentTransfers.job.busy': '请等待这些会话完成或将其停止，然后重试：',
+  'agentTransfers.job.notStartedBusy': '导入未开始，因为这里有会话仍在工作。',
   'agentTransfers.job.cleanup': '正在清理。清理完成后即可发起新的迁移。',
   'agentTransfers.job.applying': '为完成导入，Foxwarm 会短暂重启。已打开的页面会自动重新连接。',
   'agentTransfers.job.imported': '已导入为 {agent}。',

@@ -400,6 +400,25 @@ test('import: parts retried after 503 and 429 with Retry-After, the preview with
         assert.equal(await page.$eval('[data-transfer-import-as]', input => input.value), 'previous')
         await shot(page, `transfers-import-capacity-${suffix}`)
 
+        // Work running here refuses the confirmation at once; the preview stays as it is.
+        backend.state.commitBusy = ['research/review']
+        await page.click('[data-transfer-commit]')
+        await waitText(page, '[data-transfer-preview] p[role=alert]', messages.text('agentTransfers.job.notStartedBusy'))
+        assert.match(await text(page, '[data-transfer-commit-busy]'), /research\/review/)
+        await page.waitForFunction(() => document.querySelector('[data-transfer-commit]')?.disabled === false)
+
+        // Accepted, but work here doesn't settle: the import comes back as a fresh preview to review again.
+        backend.state.commitReturns = [{ code: 'busy', sessionIds: ['research/review'] }]
+        await page.click('[data-transfer-commit]')
+        await page.waitForSelector('[data-transfer-not-started="busy"]', { timeout: 15000 })
+        assert.equal(await text(page, '[data-transfer-not-started] p'), messages.text('agentTransfers.job.notStartedBusy'))
+        assert.match(await text(page, '[data-transfer-busy]'), /research\/review/)
+        assert.equal(await page.$eval('[data-transfer-reviewed]', input => input.checked), false)
+        assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true)
+        assert.equal(await page.$eval('[data-transfer-display-name]', input => input.value), 'Research desk (previous)')
+        await shot(page, `transfers-import-returned-busy-${suffix}`)
+        await page.click('[data-transfer-reviewed]')
+
         backend.state.outage = 3
         await page.click('[data-transfer-commit]')
         await page.waitForSelector('[data-transfer-reconnecting]', { timeout: 15000 })
@@ -411,11 +430,14 @@ test('import: parts retried after 503 and 429 with Retry-After, the preview with
         assert.equal(await page.$('[data-transfer-report]'), null)
         assert.ok(backend.state.agents.some(agent => agent.id === 'previous'))
         const commits = backend.state.requests.filter(request => request.path.endsWith('/commit'))
-        // The refused confirmation and the accepted one: the same request, sent again.
-        assert.equal(commits.length, 2)
+        // The refused confirmation and the accepted one are the same request; after the new review, a new one.
+        assert.equal(commits.length, 4)
         assert.equal(commits[1].body, commits[0].body)
+        assert.equal(commits[2].body, commits[0].body)
+        assert.notEqual(JSON.parse(commits[3].body).requestId, JSON.parse(commits[2].body).requestId)
+        assert.equal(JSON.parse(commits[3].body).planRevision, `${JSON.parse(commits[2].body).planRevision}-again`)
         assert.deepEqual(Object.keys(JSON.parse(commits[0].body)).sort(), ['displayName', 'planRevision', 'requestId', 'reviewed'])
-        assert.equal(JSON.parse(commits[0].body).displayName, 'Research desk (previous)')
+        assert.equal(JSON.parse(commits[3].body).displayName, 'Research desk (previous)')
         assert.equal(backend.state.agents.find(agent => agent.id === 'previous').displayName, 'Research desk (previous)')
         await shot(page, `transfers-import-complete-${suffix}`)
       } finally { await page.close() }

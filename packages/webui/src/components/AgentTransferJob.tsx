@@ -179,6 +179,11 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
   const terminal = job.state === 'failed' || job.state === 'cancelled' || job.state === 'expired'
   const failure = job.state === 'failed' && job.error ? describeFailure({ code: job.error.code, serverText: job.error.error }) : null
   const busySessions = job.error?.sessionIds?.filter(Boolean) ?? []
+  // A confirmed import that couldn't start comes back as a preview carrying why; it needs a new review.
+  const notStarted = job.state === 'preview' && job.error
+    ? job.error.code === 'busy' ? { message: t('agentTransfers.job.notStartedBusy') }
+      : describeFailure({ code: job.error.code, serverText: job.error.error })
+    : null
   // A completed import keeps up to 100 secret names; `totals.secret` is the full count.
   const secretNames = omittedSecrets(job)
   const secretTotal = Math.max(job.report?.totals?.secret ?? 0, secretNames.length)
@@ -241,6 +246,10 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     {failure && <div role="alert" data-transfer-failure={job.error?.code} className="text-sm text-fw-danger">
       <p>{failure.message}</p>
       {failure.detail && <p className="mt-0.5 text-xs">{failure.detail}</p>}
+    </div>}
+    {notStarted && <div role="alert" data-transfer-not-started={job.error?.code} className="text-sm text-fw-warning">
+      <p>{notStarted.message}</p>
+      {notStarted.detail && <p className="mt-0.5 text-xs">{notStarted.detail}</p>}
     </div>}
     {busySessions.length > 0 && <div data-transfer-busy className="text-sm text-fw-text">
       <p>{t('agentTransfers.job.busy')}</p>

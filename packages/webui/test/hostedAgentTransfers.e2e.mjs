@@ -14,6 +14,8 @@ import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
@@ -98,8 +100,54 @@ function watchAvailability() {
     return { samples: samples.length, unavailableMs: down.length ? down.at(-1)[0] - down[0][0] : 0, statuses: [...new Set(down.map(([, status]) => status))], slowestMs: Math.max(0, ...samples.map(([, , took]) => took)) }
   }
 }
+const mock = async (path, body) => (await fetch(env.mockUrl + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
+
+/**
+ * Confirms the reviewed preview while work here can't settle: a table lock holds the import's file
+ * preparation, a turn starts in evals/runner meanwhile and stays open, then the lock is released.
+ * The import comes back as a preview naming the busy Session and needing a new review; the turn is
+ * then released and the preview reviewed again.
+ */
+async function returnedBusy() {
+  const prefix = process.env.FOXWARM_TEST_PG_PREFIX
+  const lock = spawn(join(prefix, 'usr/lib/postgresql/18/bin/psql'), ['-X', '-q', '-At', env.replicaEnv('r1').FOXWARM_MIGRATE_DATABASE_URL], {
+    env: { ...process.env, LD_LIBRARY_PATH: join(prefix, 'usr/lib/x86_64-linux-gnu'), LC_ALL: 'C.UTF-8' }, stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let output = ''
+  lock.stdout.on('data', chunk => (output += chunk))
+  lock.stderr.on('data', chunk => (output += chunk))
+  lock.stdin.write("BEGIN;\nLOCK TABLE agent_import_charges IN ACCESS EXCLUSIVE MODE;\nSELECT 'locked';\n")
+  await until(() => output.includes('locked') || null, 'the table lock: ' + output, 15_000)
+  await mock('/__drill/script', { key: 'busyhold', rounds: [{ hold: true }] })
+  const commits = []
+  const record = request => { if (request.method() === 'POST' && request.url().endsWith('/commit')) commits.push(JSON.parse(request.postData())) }
+  page.on('request', record)
+  await page.click('[data-transfer-commit]')
+  await until(async () => (await latestJob()).state === 'confirmed' || null, 'the confirmation', 30_000)
+  assert.equal((await api('POST', `/api/sessions/${encodeURIComponent('evals/runner')}/message`, { text: 'DRILL:busyhold Keep working.' })).status, 202)
+  await until(async () => (await mock('/__drill/requests')).some(row => row.key === 'busyhold') || null, 'the held turn', 30_000)
+  lock.stdin.end('COMMIT;\n')
+  await once(lock, 'exit')
+  const started = Date.now()
+  await page.waitForSelector('[data-transfer-not-started="busy"]', { timeout: 120_000 })
+  findings.returnedAfterMs = Date.now() - started
+  assert.equal(await text('[data-transfer-not-started] p'), en.text('agentTransfers.job.notStartedBusy'))
+  assert.match(await text('[data-transfer-busy]'), /evals\/runner/)
+  assert.equal(await page.$eval('[data-transfer-reviewed]', input => input.checked), false)
+  assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true)
+  const returned = await latestJob()
+  assert.equal(returned.state, 'preview')
+  assert.notEqual(returned.planRevision, commits[0].planRevision)
+  await shoot('hosted-import-returned-busy-desktop-en')
+  await mock('/__drill/release', { key: 'busyhold' })
+  await until(async () => (await history('evals/runner')).includes('FINAL:busyhold') || null, 'the held reply', 30_000)
+  page.off('request', record)
+  await page.click('[data-transfer-reviewed]')
+  return commits[0].requestId
+}
+
 /** Names the import (and its display name when given), waits for the server's plan, reviews and confirms, and follows it to complete. */
-async function confirmImport(name, label, { displayName, expectDisplayName, taken = false } = {}) {
+async function confirmImport(name, label, { displayName, expectDisplayName, taken = false, returnBusy = false } = {}) {
   await page.$eval('[data-transfer-import-as]', input => input.select())
   await page.type('[data-transfer-import-as]', name)
   await page.click('[data-transfer-check-name]')
@@ -115,6 +163,10 @@ async function confirmImport(name, label, { displayName, expectDisplayName, take
   assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true, 'Import waits for the review')
   await page.click('[data-transfer-reviewed]')
   assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), false)
+  const firstRequest = returnBusy ? await returnedBusy() : null
+  const confirmations = []
+  const recordConfirmation = request => { if (request.method() === 'POST' && request.url().endsWith('/commit')) confirmations.push(JSON.parse(request.postData())) }
+  page.on('request', recordConfirmation)
   await shoot(`hosted-import-${label}-reviewed-desktop-en`)
   const job = await latestJob()
   const stop = watchAvailability()
@@ -129,6 +181,9 @@ async function confirmImport(name, label, { displayName, expectDisplayName, take
   await page.click('[data-transfer-commit]')
   await page.waitForSelector('[data-transfer-imported]', { timeout: 180_000 })
   const done = Date.now() - started
+  page.off('request', recordConfirmation)
+  // After a returned preview, the new review is a new confirmation.
+  if (firstRequest) assert.notEqual(confirmations[0]?.requestId, firstRequest)
   const availability = await stop()
   findings[label] = { confirmToCompleteMs: done, ...availability, reconnectingShown: await Promise.race([reconnecting, sleep(100).then(() => false)]), preparing: await Promise.race([preparing, sleep(100).then(() => ({ seen: false }))]) }
   assert.equal(await text('[data-transfer-imported] p'), en.text('agentTransfers.job.imported', { agent: name }))
@@ -248,7 +303,7 @@ test('the exported Agent imports into the populated tenant: its own name is refu
     await waitState('preview')
   }
   // `Evaluations` is taken here too, so the suggested display name adds the new ID.
-  await confirmImport('evals-copy', 'copy', { expectDisplayName: 'Evaluations (evals-copy)', taken: true })
+  await confirmImport('evals-copy', 'copy', { expectDisplayName: 'Evaluations (evals-copy)', taken: true, returnBusy: true })
   await shoot('hosted-import-copy-complete-desktop-en')
 
   // The imported Agent and its Session, with the history it had.

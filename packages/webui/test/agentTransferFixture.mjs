@@ -97,6 +97,10 @@ export function createTransferBackend() {
     outage: 0,
     /** Confirmations refused with 429 `capacity` before one is accepted. */
     commitCapacity: 0,
+    /** Errors with which accepted confirmations come back to the preview, one per confirmation, e.g. `{ code: 'busy', sessionIds }`. */
+    commitReturns: [],
+    /** Session IDs with which the next confirmation is refused as busy (409), the preview kept. */
+    commitBusy: null,
     content: exportBytes(),
   }
   let sequence = 0
@@ -241,11 +245,18 @@ export function createTransferBackend() {
       if (job.report.conflictCount) return refuse(response, 409, 'plan_blocked')
       // Busy: the preview stays as it is and the same confirmation can be sent again.
       if (state.commitCapacity > 0) { state.commitCapacity -= 1; return json(response, 429, { code: 'capacity', error: 'capacity' }, { 'Retry-After': '5' }) }
+      if (state.commitBusy) { const sessionIds = state.commitBusy; state.commitBusy = null; return refuse(response, 409, 'busy', { sessionIds }) }
       job.commitRequestId = input.requestId
       const name = job.importAs
       // Files are prepared while Foxwarm keeps serving; the restart comes with applying.
-      touch(job, { state: 'confirmed', cancellable: false, progress: { phase: 'preparing', bytes: 0, records: 0 } })
-      job.steps = [
+      touch(job, { state: 'confirmed', cancellable: false, error: null, progress: { phase: 'preparing', bytes: 0, records: 0 } })
+      const returned = state.commitReturns.shift()
+      // Work here that doesn't settle sends the import back to a fresh preview that needs a new review.
+      if (returned) job.steps = [
+        () => ({ state: 'confirmed', progress: { phase: 'settling', bytes: 0, records: 0 } }),
+        () => ({ state: 'preview', cancellable: true, planRevision: `${job.planRevision}-again`, error: { error: returned.code, ...returned }, progress: { phase: 'preview', bytes: job.bytes, totalBytes: job.bytes, records: 0 } }),
+      ]
+      else job.steps = [
         () => ({ state: 'applying', progress: { phase: 'publishing', bytes: 0, records: 21_000 } }),
         () => {
           state.agents.push(registryAgent(name, { displayName }))

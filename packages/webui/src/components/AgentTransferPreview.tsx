@@ -46,9 +46,11 @@ export default function AgentTransferPreview({ job, agents, onJob, actions }: { 
   const [displayEdit, setDisplayEdit] = useState<string | null>(null)
   const [busy, setBusy] = useState<'check' | 'commit' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Sessions here that kept the import from starting (a busy refusal).
+  const [busySessions, setBusySessions] = useState<string[]>([])
   const commitInFlight = useRef(false)
   // A new plan (after Check name) shows the name it was made for and needs a new review.
-  useEffect(() => { setName(plannedName(job)); setReviewed(false) }, [job.id, job.planRevision])
+  useEffect(() => { setName(plannedName(job)); setReviewed(false); setError(null); setBusySessions([]) }, [job.id, job.planRevision])
   useEffect(() => setDisplayEdit(null), [job.id])
 
   const planned = plannedName(job)
@@ -80,10 +82,13 @@ export default function AgentTransferPreview({ job, agents, onJob, actions }: { 
     setError(null)
     const chosen = displayName.trim()
     const requestId = commitRequestId(job.id, job.planRevision, chosen)
+    setBusySessions([])
     try {
       onJob(await transfersApi.commit(job.id, { requestId, planRevision: job.planRevision, displayName: chosen }))
     } catch (failure) {
-      setError(describeError(failure).message)
+      const busy = failure instanceof TransferError && failure.code === 'busy'
+      setError(busy ? t('agentTransfers.job.notStartedBusy') : describeError(failure).message)
+      setBusySessions(busy ? failure.sessionIds.filter(Boolean) : [])
       // The preview moved on (a new plan, or the import already started): show where it is now.
       if (failure instanceof TransferError && (failure.code === 'stale_plan' || failure.code === 'invalid_state' || failure.status === 0)) {
         try { onJob(await transfersApi.get(job.id)) } catch { /* The page keeps polling. */ }
@@ -152,6 +157,10 @@ export default function AgentTransferPreview({ job, agents, onJob, actions }: { 
         {actions}
       </div>
       {error && <p role="alert" className="mt-2 text-sm text-fw-danger">{error}</p>}
+      {busySessions.length > 0 && <div data-transfer-commit-busy className="mt-1 text-sm text-fw-text">
+        <p>{t('agentTransfers.job.busy')}</p>
+        <ul className="mt-1 flex flex-wrap gap-1.5">{busySessions.map(session => <li key={session} className="break-all rounded bg-fw-neutral-surface px-1.5 py-0.5 font-mono text-xs text-fw-text-strong">{session}</li>)}</ul>
+      </div>}
     </div>
   </section>
 }
