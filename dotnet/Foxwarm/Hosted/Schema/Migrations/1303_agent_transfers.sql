@@ -212,7 +212,7 @@ BEGIN
     ELSIF receipt_attempt=a THEN
         IF NOT work.retired THEN
             IF body ? 'import' THEN
-                body:=jsonb_set(body,'{import,partSha256}','[]') #- '{import,approval,digest}';
+                body:=jsonb_set(body,'{import,partSha256}','[]') #- '{import,approval,digest}' #- '{import,omittedSecrets}';
                 work.owner_epoch:=NULL;
             END IF;
             body:=body || jsonb_build_object('cleanupPending',true,'report',NULL,'updatedAt',now_ms,

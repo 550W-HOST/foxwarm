@@ -128,17 +128,20 @@ internal sealed record ImportKeys(
             if (name != null && Sessions.Contains(name))
                 blocked.Add(new("session", name, code));
         }
+        var agents = Document(tx, "agents");
+        // A retained or occupied name blocks the whole namespace. Replan under a free
+        // name before reporting collisions on the derived Session and reference keys.
         if (
-            tx.Scalar("SELECT 1 FROM agent_files WHERE agent=$1 LIMIT 1", Destination) != null
+            agents.ContainsKey(Destination)
+            || tx.Scalar("SELECT 1 FROM agent_files WHERE agent=$1 LIMIT 1", Destination) != null
             || tx.Scalar("SELECT 1 FROM session_catalog WHERE agent=$1 LIMIT 1", Destination)
                 != null
         )
-            Agent(Destination, "occupied");
+            return [new("agent", Destination, "occupied")];
         if (tx.Scalar("SELECT 1 FROM session_identity_pending_move LIMIT 1") != null)
             Agent(Destination, "pending_move");
-        foreach (var (name, meta) in Document(tx, "agents"))
+        foreach (var (_, meta) in agents)
         {
-            Agent(name, "retained");
             Agent((string?)meta?["inherit"], "inherit");
             Agent((string?)meta?["createdBy"], "creator");
         }

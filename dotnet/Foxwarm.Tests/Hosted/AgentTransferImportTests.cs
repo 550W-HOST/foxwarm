@@ -11,7 +11,7 @@ using static Foxwarm.Tests.StandaloneTransferTests;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
-public sealed class AgentTransferImportTests
+public sealed partial class AgentTransferImportTests
 {
     internal static string Hash(ReadOnlySpan<byte> bytes) =>
         Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -178,6 +178,11 @@ public sealed class AgentTransferImportTests
             await using var next = await Start(harness);
             var status = await Job(await next.Client.GetAsync(path), HttpStatusCode.OK);
             Assert.True((string?)status["state"] == "complete", status.ToJsonString());
+            Assert.Equal(
+                "example",
+                (string?)Assert.Single(status["report"]!["details"]!.AsArray())!["name"]
+            );
+            Assert.Null(status["report"]!["review"]);
             Assert.Equal(
                 "previous/work",
                 (string?)next.Main.Sessions.Catalog.Resolve("previous/old")["sessionId"]

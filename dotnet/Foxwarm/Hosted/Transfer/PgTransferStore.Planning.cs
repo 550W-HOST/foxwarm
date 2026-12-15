@@ -188,6 +188,7 @@ internal sealed partial class PgTransferStore
             BlockedName: code => conflicts.Add(new("agent", name ?? "main", code))
         );
         var detailPage = new JsonArray();
+        var omittedSecrets = new List<string>();
         var number = 0;
         void Flush()
         {
@@ -198,6 +199,8 @@ internal sealed partial class PgTransferStore
         }
         void Detail(PortableNotice row)
         {
+            if (row.Kind == "secret" && omittedSecrets.Count < 100)
+                omittedSecrets.Add(row.Name);
             detailPage.Add(TransferReports.Detail(row));
             if (detailPage.Count == 100)
                 Flush();
@@ -311,6 +314,7 @@ internal sealed partial class PgTransferStore
                 StagedRows = stage.Rows,
                 StagedDigest = stagedDigest,
                 RequiredReader = plan.RequiredReader,
+                OmittedSecrets = omittedSecrets.ToArray(),
             },
         };
     }

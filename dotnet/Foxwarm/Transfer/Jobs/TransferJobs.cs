@@ -60,7 +60,8 @@ internal sealed record TransferImport(
     long? ClaimEpoch = null,
     string? Destination = null,
     long? LogicalBytes = null,
-    int? RequiredReader = null
+    int? RequiredReader = null,
+    string[]? OmittedSecrets = null
 );
 
 internal sealed record ImportApproval(
@@ -160,7 +161,10 @@ internal sealed record TransferJob(
             Progress = Progress with { Phase = state },
             Error = error?.Body(),
             UpdatedAt = Now,
-            Report = null,
+            Report =
+                state == "complete"
+                    ? TransferReports.Receipt(Report!, Import!.OmittedSecrets ?? [])
+                    : null,
             CleanupPending = Occupied && (Import == null || state != "failed"),
             Import = Import is null
                 ? null
@@ -168,6 +172,7 @@ internal sealed record TransferJob(
                 {
                     PartSha256 = state == "failed" ? Import.PartSha256 : [],
                     Revision = null,
+                    OmittedSecrets = null,
                     Approval = Import.Approval is { } proof ? proof with { Digest = null } : null,
                 },
         };

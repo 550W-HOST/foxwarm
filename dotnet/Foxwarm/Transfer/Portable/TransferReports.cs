@@ -5,6 +5,33 @@ namespace Foxwarm.Transfer;
 
 internal static class TransferReports
 {
+    // Retain the administrator's follow-up even when unrelated omissions filled the
+    // preview. Large detail lists and the review of imported content expire with staging.
+    internal static JsonObject Receipt(JsonObject preview, string[] omittedSecrets)
+    {
+        var receipt = new JsonObject();
+        foreach (
+            var field in new[]
+            {
+                "inventory",
+                "totals",
+                "sourceAgent",
+                "importAs",
+                "renamed",
+                "requiresName",
+                "conflictCount",
+                "conflicts",
+                "excludedStores",
+            }
+        )
+            receipt[field] = preview[field]?.DeepClone();
+        receipt["details"] = new JsonArray(
+            omittedSecrets.Select(name => (JsonNode?)Detail(new("secret", name))).ToArray()
+        );
+        receipt["detailCount"] = omittedSecrets.Length;
+        return receipt;
+    }
+
     internal static JsonObject Detail(PortableNotice row)
     {
         var detail = new JsonObject { ["kind"] = row.Kind, ["name"] = row.Name };
