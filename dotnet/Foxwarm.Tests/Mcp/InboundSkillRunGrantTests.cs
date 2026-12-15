@@ -13,6 +13,61 @@ namespace Foxwarm.Tests;
 
 public sealed class InboundSkillRunGrantTests
 {
+    private static async Task CheckDiscovery(SdkClient client)
+    {
+        var discovered = await InboundMcpFixture.CallAsync(
+            client,
+            "foxwarm_discover",
+            new() { ["sources"] = new JsonArray("builtin") }
+        );
+        var tools = discovered["structuredContent"]!["tools"]!.AsArray().OfType<JsonObject>();
+        JsonObject Schema(string name) =>
+            tools.Single(tool => SessionWait.Text(tool["name"]) == name)["inputSchema"]!.AsObject();
+        var start = Schema("run_skill");
+        Assert.Equal(
+            ["args", "grant", "mode", "skillName"],
+            start["properties"]!.AsObject().Select(p => p.Key).Order()
+        );
+        Assert.Equal(
+            ["grant", "skillName"],
+            start["required"]!.AsArray().Select(SessionWait.Text).Order()
+        );
+        var resume = Schema("continue_script");
+        Assert.Equal(
+            ["continuationId", "input", "runId"],
+            resume["properties"]!.AsObject().Select(p => p.Key).Order()
+        );
+        Assert.Equal(
+            ["continuationId", "runId"],
+            resume["required"]!.AsArray().Select(SessionWait.Text).Order()
+        );
+        Assert.Null(resume["properties"]!["input"]!["type"]);
+        Assert.Equal(
+            "runId",
+            Assert.Single(Schema("get_toolscript_run")["properties"]!.AsObject()).Key
+        );
+
+        var help = await InboundMcpFixture.CallAsync(
+            client,
+            "ctl",
+            new() { ["command"] = "skill run probe --grant probe --help" }
+        );
+        var usage = SessionWait.Text(help["content"]?[0]?["text"]);
+        Assert.Contains("--grant", usage);
+        Assert.Contains("args", usage);
+        Assert.DoesNotContain("--agent-name", usage);
+        Assert.DoesNotContain("--script", usage);
+        Assert.DoesNotContain("--timeout-secs", usage);
+        Assert.DoesNotContain("runner/main", usage);
+        var missing = await InboundMcpFixture.CallAsync(
+            client,
+            "ctl",
+            new() { ["command"] = "skill run probe" }
+        );
+        Assert.True(missing["isError"]!.GetValue<bool>());
+        Assert.Contains("--grant", SessionWait.Text(missing["content"]?[0]?["text"]));
+    }
+
     [Fact]
     public async Task A_real_Main_runs_the_local_skill_through_Monty_and_a_real_CLI_Node_for_one_MCP_connection()
     {
@@ -61,7 +116,7 @@ public sealed class InboundSkillRunGrantTests
             print(result['output'])
             success = 'node-synthetic-value' in result['output']
             answer = ask_agent('Continue the probe?')
-            return {'probe': success, 'answered': answer == 'yes'}
+            return {'probe': success, 'answered': answer['choice'] == 'yes'}
             """,
             argsSchema: "  args:\n    type: object\n    properties:\n      kind: {type: string, enum: [probe, summary]}\n"
         );
@@ -107,6 +162,7 @@ public sealed class InboundSkillRunGrantTests
             await online.Task.WaitAsync(TimeSpan.FromSeconds(15));
             await using var client = await Connect();
             await using var other = await Connect();
+            await CheckDiscovery(client);
             var invalid = SkillRunGrantTests.Invocation();
             invalid["args"] = new JsonObject { ["kind"] = "unexpected" };
             var invalidReply = await InboundMcpFixture.ConcreteAsync(
@@ -136,7 +192,8 @@ public sealed class InboundSkillRunGrantTests
             {
                 ["runId"] = id,
                 ["continuationId"] = paused["continuationId"]!.DeepClone(),
-                ["input"] = "yes",
+                ["input"] = new JsonObject { ["choice"] = "yes" },
+                ["timeoutSecs"] = 1, // Existing callers may supply it; the grant owns the deadline.
             };
             foreach (
                 var (tool, call) in new[]

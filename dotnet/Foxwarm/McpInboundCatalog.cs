@@ -370,7 +370,7 @@ internal sealed partial class McpInboundCatalog
         }
     }
 
-    // A tool ID as foxwarm_call reads it: the two pairing builtins, or source:scope/name split
+    // A tool ID as foxwarm_call reads it: pairing and granted skill builtins, or source:scope/name split
     // at the first slash. An invalid ID is still split as far as it goes, for its activity record.
     private static (string? Source, string? Scope, string Name, bool Valid) ToolIdParts(string id)
     {
@@ -503,7 +503,7 @@ internal sealed partial class McpInboundCatalog
         return result;
     }
 
-    // The tools this connection may discover: the pairing builtins its policy may allow,
+    // The tools this connection may discover: pairing and granted skill builtins its policy may allow,
     // tools of its outbound MCP servers and of its Nodes. TotalKnown is false when an MCP
     // server could not be listed.
     private async Task<(
@@ -547,7 +547,7 @@ internal sealed partial class McpInboundCatalog
                     SessionWait.Text(definition["name"]) is { } capability
                     && ExternalSkillRun(capability)
                 )
-                    tools.Add(("builtin", "", definition));
+                    tools.Add(("builtin", "", ExternalSkillDefinition(capability, definition)));
         if (sources.Contains("mcp"))
             foreach (
                 var server in mcp.ExternalServers()
@@ -591,7 +591,7 @@ internal sealed partial class McpInboundCatalog
     }
 
     // foxwarm_discover and, with commands, `ctl tool search`. The command form lists the
-    // pairing builtins as their external commands and shows schemas only when asked; the
+    // builtins as their external commands and shows schemas only when asked; the
     // wrapper keeps its tool IDs and default schemas.
     private async Task<JsonObject> DiscoverAsync(
         McpExternalContext context,
@@ -765,7 +765,7 @@ internal sealed partial class McpInboundCatalog
     }
 
     // `tool call <tool-id> --help` for this connection: the description and arguments of a
-    // tool it may discover, or the command that runs a pairing builtin.
+    // tool it may discover, or the command that runs a builtin.
     private async Task<JsonObject> ToolHelpAsync(
         McpExternalContext context,
         CtlDescription target,

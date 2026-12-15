@@ -10,6 +10,41 @@ internal sealed partial class McpInboundCatalog
     private static bool ExternalSkillRun(string name) =>
         name is "run_skill" or "continue_script" or "get_toolscript_run";
 
+    // These commands map one-to-one to external builtins. Keep their narrower parameter
+    // sets, required flags and descriptions in one place. The internal tools keep their own
+    // shapes; e.g. a granted question accepts a JSON answer and has no slice timeout.
+    private static JsonObject ExternalSkillDefinition(string name, JsonObject definition)
+    {
+        var command = CtlRegistry.ForTarget("builtin", name, Ingress).Single();
+        var properties = new JsonObject();
+        var required = new JsonArray();
+        foreach (var parameter in command.Parameters)
+        {
+            var schema =
+                parameter.Type == "json"
+                    ? new JsonObject()
+                    : definition["parameters"]!["properties"]![parameter.Arg]!
+                        .DeepClone()
+                        .AsObject();
+            schema["description"] = parameter.Help;
+            properties[parameter.Arg] = schema;
+            if (parameter.Required)
+                required.Add((JsonNode?)parameter.Arg);
+        }
+        return new JsonObject
+        {
+            ["name"] = name,
+            ["description"] = command.Summary,
+            ["inputSchema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["additionalProperties"] = false,
+                ["properties"] = properties,
+                ["required"] = required,
+            },
+        };
+    }
+
     private SkillRunGrant RequireExternalSkillGrant(
         McpExternalContext context,
         ToolAuthorizationPolicy policy,
