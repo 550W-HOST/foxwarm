@@ -671,6 +671,24 @@ internal sealed partial class SessionToolExecutor(
                         current.Approval = await AbandonApprovalAsync(grant, token) ?? current.Approval;
                 if (!unattended && !Programmatic && current.Receipt is not null)
                     turnReceipts.Add(current.Receipt);
+                // The target survives both direct and nested calls. Keep the runner identity
+                // in administrator-only audit metadata, separate from the returned value.
+                if (
+                    current.SkillGrant is { } skillGrant
+                    && current.Target is { } target
+                    && response is JsonObject outcome
+                    && SessionWait.Text(outcome["runId"]) is { } runId
+                )
+                    target["__meta"] = new JsonObject
+                    {
+                        ["skillRunGrant"] = new JsonObject
+                        {
+                            ["grantId"] = skillGrant.Id,
+                            ["requester"] = SkillRunRequester.For(hosted).ToJson(),
+                            ["runAs"] = skillGrant.RunAs,
+                            ["runId"] = runId,
+                        },
+                    };
                 var result = new TurnToolExecution(
                     response,
                     current.Timing,

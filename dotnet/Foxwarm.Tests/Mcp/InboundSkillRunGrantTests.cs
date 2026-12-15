@@ -255,6 +255,21 @@ public sealed class InboundSkillRunGrantTests
             var entries = ActivityIndexTests.Items(
                 host.Sessions.Activity.Query(new ActivityQuery(Kind: "all"))
             );
+            var grantCalls = Foxwarm.Channels.WebUi.WebUIChannel.ParseActivityQuery(
+                new() { ["origin"] = "grant-script", ["initiator"] = "grant" },
+                host.Sessions.Activity
+            );
+            var child = Assert.Single(
+                ActivityIndexTests.Items(host.Sessions.Activity.Query(grantCalls))
+            );
+            Assert.Equal("exec", SessionWait.Text(child["tool"]));
+            Assert.Equal(runner.Id, SessionWait.Text(child["sessionId"]));
+            Assert.Equal(id, SessionWait.Text(child["runId"]));
+            Assert.Equal("probe", SessionWait.Text(child["initiator"]?["id"]));
+            Assert.Equal(
+                binding,
+                SessionWait.Text(child["refs"]?["skillRunGrant"]?["requester"]?["contextId"])
+            );
             Assert.DoesNotContain(
                 entries,
                 row => SessionWait.Text(row["origin"]) == "grant-request"
@@ -269,6 +284,7 @@ public sealed class InboundSkillRunGrantTests
                         && SessionWait.Text(row["outcome"]) == "ok"
                 );
                 var metadata = inbound["refs"]?["skillRunGrant"];
+                Assert.Equal(id, SessionWait.Text(inbound["runId"]));
                 Assert.Equal("probe", SessionWait.Text(metadata?["grantId"]));
                 Assert.Equal("runner/main", SessionWait.Text(metadata?["runAs"]));
                 Assert.Equal(binding, SessionWait.Text(metadata?["requester"]?["contextId"]));

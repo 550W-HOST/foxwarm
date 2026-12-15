@@ -22,6 +22,73 @@ public sealed class ActivityAttributionTests
     }
 
     [Fact]
+    public async Task Pure_granted_calls_keep_runner_attribution_only_in_administrator_views()
+    {
+        if (!Foxwarm.ToolScript.MontyWorker.IsSupported || !OperatingSystem.IsLinux())
+            return;
+        await using var f = await ActivityIndexTests.Fixture.Create();
+        f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await f.Manager.CreateAgentAsync("runner", createMainSession: false);
+        var runner = await f.Manager.CreateNamedAsync("runner", "main", null, null);
+        SkillRunGrantTests.InstallSkill(
+            f.Manager,
+            runner,
+            "print('private stdout')\nreturn 'public result'\n"
+        );
+        await f.Manager.Authorization.InstallAsync(
+            System.Text.Encoding.UTF8.GetBytes(
+                SkillRunGrantTests.Policy.Replace("session: script", "session: effects")
+            ),
+            default
+        );
+        await f.TurnAsync([
+            Call("direct", "run_skill", SkillRunGrantTests.Invocation()),
+            Call(
+                "nested",
+                "run_script",
+                new JsonObject
+                {
+                    ["code"] = "return call_tool('run_skill', args)",
+                    ["args"] = SkillRunGrantTests.Invocation(),
+                }
+            ),
+        ]);
+        var rows = Items(
+            f.Manager.Activity.Query(new ActivityQuery(Kind: "all", Tool: "run_skill"))
+        );
+        Assert.Equal(2, rows.Length);
+        foreach (var row in rows)
+        {
+            var grant = row["refs"]?["skillRunGrant"];
+            Assert.Equal("probe", SessionWait.Text(grant?["grantId"]));
+            Assert.Equal(runner.Id, SessionWait.Text(grant?["runAs"]));
+            Assert.Equal(f.Owner.Id, SessionWait.Text(grant?["requester"]?["session"]));
+            var run = await f.Manager.ToolScript.Store.ReadAsync(
+                SessionWait.Text(row["runId"])!,
+                default
+            );
+            Assert.Equal("public result", SessionWait.Text(run?["lastResult"]));
+        }
+        var history = f.Owner.History();
+        var projected = ConcreteRequestHistory.PrepareRequest(history, "wire");
+        foreach (
+            var view in new[]
+            {
+                string.Join('\n', projected.Select(message => message.ToJsonString())),
+                string.Join(
+                    '\n',
+                    history.Select(message => InputSender.Without(message)!.ToJsonString())
+                ),
+            }
+        )
+        {
+            Assert.Contains("public result", view);
+            Assert.DoesNotContain(runner.Id, view);
+            Assert.DoesNotContain("private stdout", view);
+        }
+    }
+
+    [Fact]
     public async Task The_model_cannot_read_audit_records_through_toolscript_recall()
     {
         await using var f = await MainToolScriptTests.Fixture.Create();

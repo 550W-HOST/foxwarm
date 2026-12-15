@@ -51,9 +51,7 @@ Contract: [background mode](../behaviors/automation-and-scheduled-work.md#pause-
 
 ## Granted runs
 
-The runner's diagnostics keep stdout and subcalls. Stored image and audio references in a granted return value stay JSON data in every view, including diagnostics of older granted records ([script results](./tool-operation-rules.md#script-results)). After the deadline a running or waiting grant projects as cancelled without pause fields. A list uses one deadline snapshot for both filtering and projection; reading does not rewrite the saved snapshot.
-
-The execution Session uses the ordinary unattended dispatcher with grant attribution. This path applies the runner's Node, cwd and authorization, has no foreground turn controls or committed pending Session wait, and cannot run in-context compaction. A detachable granted invocation uses the requester's delivery channel. The recorded absolute deadline includes tool and approval waits and question pauses. It does not generate a timeout continuation, and admitted follow-up work follows its own lifecycle. Granted snapshots remain owned by the runner but require the recorded requester to continue. `ask_agent` replies are untrusted data that the entry must validate. Requester projections publish only safe state, the question, or a bounded `return` value.
+The runner owns snapshots and diagnostics. Its unattended dispatcher uses its Node, cwd and policy with grant attribution, without turn controls, Session wait or compaction. Only the requester resumes and receives detached events. Its view limits output to safe state, questions and bounded returns. Entries must validate `ask_agent` replies. [Stored references](./tool-operation-rules.md#script-results) remain data even in old grant diagnostics. The deadline includes tools, approvals and pauses. Running or waiting grants past that deadline appear cancelled, without pause fields or a new timeout continuation. Lists filter and project at one instant. Admitted follow-up work keeps its own lifetime.
 
 ## Waiting, restart, and cancellation
 
