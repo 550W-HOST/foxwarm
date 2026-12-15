@@ -22,6 +22,8 @@ Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Fox
 - **Keys PostgreSQL can't hold.** Text can't contain NUL. A lookup key containing one names no row, which is what SQLite answers for it.
 - **Migration.** Migration from earlier catalog layouts and TypeScript evidence stays file-only. `Exists` is always true, and `OpenIdentityRecovery` has nothing to open.
 
+[Ranked Session search](./webui-global-search.md) reads the tenant catalog in one asynchronous query, overlays resident projections, then captures the model catalog after releasing the database slot. It ranks in memory and renders only the selected page. A runtime without master removes the unset placement from the search fields as well as the presentation.
+
 `Descendants` pages by recent rank and Session ID. Window aggregates cover the whole subtree before offset and limit. An offset beyond the end still returns that summary by reading the first row in the same transaction.
 
 ### D-hosted-catalog-revision

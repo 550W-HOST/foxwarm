@@ -39,8 +39,8 @@ One search box for the administrator workbench: a quick search palette that find
 | `readRecentSessions` / `recordRecentSession` / `forgetRecentSessions` / `readRecentSearches` / `recordRecentSearch` | globalSearch.ts | Browser-local recents: 12 Session IDs (`foxwarm_recent_sessions_v1`), 3 message queries (`foxwarm_recent_searches_v1`) |
 | `requestMessageReveal(sessionId, seq, onUnavailable)` / `useMessageRevealRequests(ids, ready, reveal)` | globalSearch.ts | Asks a Session's Chat to reveal a sequence, also a Chat that mounts later (a request older than 20 s is dropped) |
 | `SessionSearch.Rank(rows, query, nameOnly)` | Sessions/SessionSearch.cs | Ranked metadata match with the field that explains it; `nameOnly` (Simple mode's topics) matches display names alone |
-| `SessionManager.SearchRows()` | Sessions/SessionManager.Catalog.cs | Every cataloged Session's search fields from one catalog read, resident owners overlaid, without projections |
-| `SessionListQueries.Search(query, limit, offset, agent, topics)` | Sessions/SessionListQueries.Summaries.cs | Ranks the rows in scope, then projects only the requested page |
+| `SessionManager.SearchRowsAsync()` | Sessions/SessionManager.Catalog.cs | Every cataloged Session's search fields from one catalog read, resident owners overlaid, without projections |
+| `SessionListQueries.SearchAsync(query, limit, offset, agent, topics)` | Sessions/SessionListQueries.Summaries.cs | Ranks the rows in scope, then projects only the requested page |
 | `SessionManager.TopicMembers()` | Sessions/SessionManager.VectorHistory.cs | Every Session under a topic, in any Agent, with its topic, from one catalog read |
 | `SqliteArchiveMessageStore.HistoricalIdentities()` | Sessions/Storage/SqliteArchiveReservations.cs | Earlier Session IDs (before a rename or move) with the current ID each resolves to |
 | `BlockWindowAsync` | Channels/WebUi/WebUIChannel.History.cs | The `/history/window` answer for `target=B#N`: the block's card and its original range |

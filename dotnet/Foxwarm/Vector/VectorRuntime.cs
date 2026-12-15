@@ -152,12 +152,12 @@ internal sealed partial class VectorRuntime : IVectorOwner
         }
     }
 
-    internal async Task<float[]> EmbeddingAsync(
+    internal Task<float[]> EmbeddingAsync(
         string text,
         bool query = false,
         CancellationToken cancellationToken = default
     )
-        => await RequestEmbeddingAsync(embeddings, config, EmbeddingRedaction, text, query, cancellationToken);
+        => RequestEmbeddingAsync(embeddings, config, EmbeddingRedaction, text, query, cancellationToken);
 
     internal static async Task<float[]> RequestEmbeddingAsync(HttpClient client, VectorConfiguration config,
         Func<string, string>? redact, string text, bool query, CancellationToken token)

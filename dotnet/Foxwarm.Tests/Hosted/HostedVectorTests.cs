@@ -145,7 +145,7 @@ public sealed class HostedVectorTests
         await using var _ = database;
         await using var tenant = new PostgresStorageContext(db, fixture.Temp.Path);
         var store = (PgArchiveStore)tenant.Archive;
-        const string id = "main/old", moved = "main/new";
+        const string id = "main/old", moved = "other/new";
         Append(store, id, 1, "violet first");
         await using (var owner = Open(tenant, fixture))
         {
@@ -167,6 +167,8 @@ public sealed class HostedVectorTests
         Assert.Equal(2, VectorRuntime.Integer((await reopened.StatusAsync(moved))["lastIndexedSeq"]));
         Assert.Empty((await reopened.SearchAsync("violet", 5, new(SessionIds: [id]))).Hits);
         var hits = (await reopened.SearchAsync("violet", 10, new(SessionIds: [moved]))).Hits;
+        Assert.Empty((await reopened.SearchAsync("violet", 10, new(Agent: "main"))).Hits);
+        Assert.NotEmpty((await reopened.SearchAsync("violet", 10, new(Agent: "other"))).Hits);
         Assert.Contains(hits, row => row["source_family"]!.ToString() == moved + ":block:1");
         Assert.Equal(1L, db.Read(tx => (long)tx.Scalar("SELECT count(*) FROM vector_documents WHERE lane='dense' AND memory_kind='fact' AND session_id=$1", moved)!));
     }

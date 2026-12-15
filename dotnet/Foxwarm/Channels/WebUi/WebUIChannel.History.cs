@@ -853,7 +853,7 @@ internal sealed partial class WebUIChannel
     private async Task<IResult> BlockWindowAsync(
         HttpRequest request,
         string sessionId,
-        SqliteArchiveMessageStore archive,
+        IArchiveSession archive,
         ArchiveStats all,
         long blockId
     )

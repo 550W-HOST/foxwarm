@@ -4,6 +4,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class SessionSearchTests
 {
     private static SessionSearchRow Row(
@@ -197,7 +198,7 @@ public sealed class SessionSearchTests
         await manager.CreateNamedAsync("main", "unrelated", "Unrelated work", null);
         var queries = new SessionListQueries(new SessionRuntime(manager));
 
-        var first = queries.Search("invoice", 2);
+        var first = await queries.SearchAsync("invoice", 2);
         Assert.Equal(3, first["total"]!.GetValue<int>());
         Assert.True(first["hasMore"]!.GetValue<bool>());
         Assert.True(first["candidateCount"]!.GetValue<int>() >= 5);
@@ -213,7 +214,7 @@ public sealed class SessionSearchTests
             first["parentNames"]!["tidepool/release"]!.GetValue<string>()
         );
 
-        var next = queries.Search("invoice", 2, 2);
+        var next = await queries.SearchAsync("invoice", 2, 2);
         Assert.False(next["hasMore"]!.GetValue<bool>());
         // Sessions of the default Agent have bare IDs.
         Assert.Equal(
@@ -222,16 +223,16 @@ public sealed class SessionSearchTests
         );
 
         // Their Agent isn't part of the ID, so an Agent match names the Agent field.
-        var byAgent = queries.Search("main", 10);
+        var byAgent = await queries.SearchAsync("main", 10);
         Assert.Equal("agent", byAgent["matches"]!["unrelated"]!["field"]!.GetValue<string>());
         Assert.Equal("main", byAgent["matches"]!["unrelated"]!["value"]!.GetValue<string>());
 
         // The Agent scope keeps one Agent's Sessions.
         Assert.Equal(
             ["tidepool/pdf", "tidepool/fix-ci"],
-            Page(queries.Search("invoice", 10, agent: "tidepool"))
+            Page(await queries.SearchAsync("invoice", 10, agent: "tidepool"))
         );
-        Assert.Empty(Page(queries.Search("invoice", 10, agent: "ops")));
+        Assert.Empty(Page(await queries.SearchAsync("invoice", 10, agent: "ops")));
 
         // Simple mode's topics: the default Agent's top-level Sessions, matched by name only.
         await manager.CreateNamedAsync(
@@ -241,11 +242,11 @@ public sealed class SessionSearchTests
             null,
             parentSessionId: "digest"
         );
-        Assert.Equal(["digest"], Page(queries.Search("digest", 10, topics: true)));
-        Assert.Equal(["digest", "follow-up"], Page(queries.Search("digest", 10)));
+        Assert.Equal(["digest"], Page(await queries.SearchAsync("digest", 10, topics: true)));
+        Assert.Equal(["digest", "follow-up"], Page(await queries.SearchAsync("digest", 10)));
         // `unrelated` matches its ID and its Agent, which a topic search doesn't look at.
-        Assert.Empty(Page(queries.Search("main", 10, topics: true)));
-        Assert.Equal(["unrelated"], Page(queries.Search("unrelated work", 10, topics: true)));
+        Assert.Empty(Page(await queries.SearchAsync("main", 10, topics: true)));
+        Assert.Equal(["unrelated"], Page(await queries.SearchAsync("unrelated work", 10, topics: true)));
 
         static string[] Page(JsonObject result) =>
             result["sessions"]!.AsArray().Select(row => row!["id"]!.GetValue<string>()).ToArray();

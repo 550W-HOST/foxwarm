@@ -549,7 +549,7 @@ internal sealed partial class SessionManager
     {
         var local = LocalProjections()
             .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
-        var rows = await Catalog.QueryAsync(Catalog.List).ConfigureAwait(false);
+        var rows = await Catalog.QueryAsync(() => Catalog.List()).ConfigureAwait(false);
         var catalog = await models.CaptureAsync().ConfigureAwait(false);
         return rows
             .Select(main =>
@@ -570,7 +570,7 @@ internal sealed partial class SessionManager
                         .Select(SessionCatalog.Text)
                         .OfType<string>()
                         .ToArray(),
-                    SessionCatalog.Text(row["currentNode"]),
+                    SessionCatalog.Text(row["currentNode"]) is { } node ? PresentedNode(node, Capabilities.MasterNode) : null,
                     SessionCatalog.Text(row["cwd"]),
                     external ? meta.Model
                         : meta.Model is not null && catalog.Contains(meta.Model)

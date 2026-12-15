@@ -41,7 +41,9 @@ internal sealed partial class PgVectorOwner
     {
         var terms = new List<string>();
         string Bind(object x) { args.Add(x); return "$" + args.Count; }
-        if (options?.Agent is { Length: > 0 } agent) terms.Add("agent=" + Bind(agent));
+        // The indexed Agent is historical attribution. session_id cascades on moves.
+        if (options?.Agent is { Length: > 0 } agent)
+            terms.Add("(CASE WHEN strpos(session_id,'/')=0 THEN 'main' ELSE split_part(session_id,'/',1) END)=" + Bind(agent));
         if (options?.SessionIds is { Length: > 0 } ids) terms.Add($"session_id=ANY({Bind(ids)})");
         if (options?.StartTime is long start) terms.Add("end_timestamp>=" + Bind(start));
         if (options?.EndTime is long end) terms.Add("start_timestamp<" + Bind(end));
@@ -60,13 +62,15 @@ internal sealed partial class PgVectorOwner
         return terms.Count == 0 ? "" : " AND " + string.Join(" AND ", terms);
     }
 
-    public async Task<VectorSearchResult> SearchAsync(string query, int limit, VectorSearchOptions? options)
+    public async Task<VectorSearchResult> SearchAsync(string query, int limit, VectorSearchOptions? options, CancellationToken cancellationToken = default)
     {
-        var vector = await EmbedAsync(query, true);
+        using var search = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token, cancellationToken);
+        var token = search.Token;
+        var vector = await EmbedAsync(query, true, token);
         // Fuse candidate families before trimming the result page, so a dense tie does
         // not discard a strong lexical match at the page boundary.
         var candidateLimit = config.HybridSearch ? Math.Max(limit, Math.Clamp(limit * 4, 20, 200)) : limit;
-        var dense = await VectorRuntime.DenseCandidatesAsync(candidateLimit, options, count => DenseAsync(vector, options, count), archive.ForSession);
+        var dense = await VectorRuntime.DenseCandidatesAsync(candidateLimit, options, count => DenseAsync(vector, options, count, token), archive.ForSession, token);
         var meta = new JsonObject
         {
             ["configured"] = config.HybridSearch,
@@ -77,25 +81,25 @@ internal sealed partial class PgVectorOwner
         IReadOnlyList<JsonObject> hits = [];
         if (config.HybridSearch)
         {
-            try { hits = Lexical(query, options, candidateLimit); }
+            try { hits = await LexicalAsync(query, options, candidateLimit, token); }
             catch (Exception error) when (error is not OperationCanceledException)
             { meta["errorCode"] = "LEXICAL_QUERY_FAILED"; }
         }
         return VectorRuntime.Combine(hits.Count == 0 ? dense.Take(limit).ToArray() : dense, new(hits, meta), limit);
     }
 
-    private Task<IReadOnlyList<JsonObject>> DenseAsync(float[] vector, VectorSearchOptions? options, int count) =>
-        database.ReadAsync<IReadOnlyList<JsonObject>>(tx =>
+    private Task<IReadOnlyList<JsonObject>> DenseAsync(float[] vector, VectorSearchOptions? options, int count, CancellationToken token) =>
+        database.ReadAsync<IReadOnlyList<JsonObject>>(async (tx, cancel) =>
         {
-            tx.Execute("SET LOCAL hnsw.iterative_scan = strict_order");
+            await tx.ExecuteAsync("SET LOCAL hnsw.iterative_scan = strict_order", cancel);
             var args = new List<object?> { new NpgsqlParameter<float[]> { TypedValue = vector }, count };
             // LanceDB's L2 distance is squared Euclidean; order on the direct operator so
             // PostgreSQL can use HNSW, and expose squared distance to shared family ranking.
             var distance = "embedding OPERATOR(public.<->) $1::real[]::public.vector";
             using var command = tx.Command($"SELECT session_id,id,payload,{distance} FROM vector_documents WHERE lane='dense' AND embedding IS NOT NULL" + Scope(options, args) + $" ORDER BY {distance} LIMIT $2", args.ToArray());
-            using var reader = command.ExecuteReader();
+            await using var reader = await command.ExecuteReaderAsync(cancel);
             var rows = new List<JsonObject>();
-            while (reader.Read())
+            while (await reader.ReadAsync(cancel))
             {
                 var row = JsonNode.Parse(reader.GetString(2))!.AsObject();
                 var session = reader.GetString(0);
@@ -108,12 +112,12 @@ internal sealed partial class PgVectorOwner
                 rows.Add(row);
             }
             return rows;
-        });
+        }, token: token);
 
-    private IReadOnlyList<JsonObject> Lexical(string query, VectorSearchOptions? options, int count)
+    private Task<IReadOnlyList<JsonObject>> LexicalAsync(string query, VectorSearchOptions? options, int count, CancellationToken token)
     {
         var compiled = ArchiveSearchText.Compile(query);
-        return database.Read(tx =>
+        return database.ReadAsync<IReadOnlyList<JsonObject>>(async (tx, cancel) =>
         {
             var rows = new List<JsonObject>();
             foreach (var (lane, terms) in new[] { ("identifier", compiled.Identifiers), ("prose", compiled.ProseTerms) })
@@ -137,10 +141,10 @@ internal sealed partial class PgVectorOwner
                 }
                 using var command = tx.Command("SELECT session_id,payload FROM vector_documents WHERE lane='lexical' AND tokens IS NOT NULL" + scope + " AND (" +
                     string.Join(lane == "identifier" ? " OR " : " AND ", predicates) + ") ORDER BY (" + string.Join('+', ranks) + ") / sqrt(greatest(length(search_text),1)) DESC,session_id,id LIMIT $1", args.ToArray());
-                using var reader = command.ExecuteReader();
+                await using var reader = await command.ExecuteReaderAsync(cancel);
                 var rank = 0;
                 var seen = new HashSet<string>(StringComparer.Ordinal);
-                while (reader.Read())
+                while (await reader.ReadAsync(cancel))
                 {
                     var row = JsonNode.Parse(reader.GetString(1))!.AsObject();
                     var session = reader.GetString(0);
@@ -158,6 +162,6 @@ internal sealed partial class PgVectorOwner
                 }
             }
             return rows;
-        }, snapshot: true);
+        }, snapshot: true, token: token);
     }
 }

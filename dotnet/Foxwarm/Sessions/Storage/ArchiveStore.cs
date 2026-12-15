@@ -91,6 +91,8 @@ internal interface IArchiveSession
 
     /// <summary>The Archive scopes of this Session's lineage, for Vector search filters.</summary>
     IReadOnlyList<ArchiveVectorScope> VectorLineage();
+    // Earlier IDs still used in the backend's search index, with their current names.
+    IReadOnlyList<(string Id, string Canonical)> HistoricalIdentities();
 }
 
 /// <summary>

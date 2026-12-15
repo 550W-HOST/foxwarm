@@ -278,12 +278,13 @@ internal sealed partial class VectorRuntime
         var vector = await EmbeddingAsync(query, query: true, cancellationToken);
         IReadOnlyList<JsonObject> hits;
         using (await operations.EnterAsync())
-            hits = await DenseCandidatesAsync(limit, options, count => table.SearchAsync(vector, Predicate(options), count), Archive);
+            hits = await DenseCandidatesAsync(limit, options, count => table.SearchAsync(vector, Predicate(options), count), Archive, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         return Combine(hits, await Lexical.QueryAsync(query, limit, options), limit);
     }
 
     internal static async Task<IReadOnlyList<JsonObject>> DenseCandidatesAsync(int limit, VectorSearchOptions? options,
-        Func<int,Task<IReadOnlyList<JsonObject>>> fetch, Func<string,IArchiveSession> archive)
+        Func<int,Task<IReadOnlyList<JsonObject>>> fetch, Func<string,IArchiveSession> archive, CancellationToken token)
     {
         var include = SearchRegex(options?.IncludeRegex, "includeRegex");
         var exclude = SearchRegex(options?.ExcludeRegex, "excludeRegex");
@@ -298,6 +299,7 @@ internal sealed partial class VectorRuntime
         );
         while (true)
         {
+            token.ThrowIfCancellationRequested();
             var fetched = await fetch(count);
             var rows = fetched
                 .Where(row =>

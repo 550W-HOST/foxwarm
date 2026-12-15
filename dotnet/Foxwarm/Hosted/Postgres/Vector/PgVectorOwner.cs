@@ -296,7 +296,7 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
         foreach (var row in rows)
         {
             stopping.Token.ThrowIfCancellationRequested();
-            if (dense) result.Add(new(row, await EmbedAsync(Text(row["chunk_text"]), false), null, null));
+            if (dense) result.Add(new(row, await EmbedAsync(Text(row["chunk_text"]), false, stopping.Token), null, null));
             else
             {
                 var text = ArchiveSearchText.IndexText(Text(row["text"])).Replace('\0', ' ');
@@ -307,9 +307,9 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
         return result;
     }
 
-    private async Task<float[]> EmbedAsync(string input, bool query)
+    private async Task<float[]> EmbedAsync(string input, bool query, CancellationToken token)
     {
-        var vector = await VectorRuntime.RequestEmbeddingAsync(embeddings, config, redact, input, query, stopping.Token);
+        var vector = await VectorRuntime.RequestEmbeddingAsync(embeddings, config, redact, input, query, token);
         if (vector.Length != 1024 || vector.Any(v => !float.IsFinite(v)))
             throw new InvalidDataException("Expected 1024 finite embedding components.");
         return vector;

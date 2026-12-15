@@ -116,4 +116,5 @@ public sealed partial class SqliteArchiveMessageStore : IArchiveSession
     long IArchiveSession.EffectiveBlockHighWater() => EffectiveBlockHighWater();
 
     IReadOnlyList<ArchiveVectorScope> IArchiveSession.VectorLineage() => VectorLineage();
+    IReadOnlyList<(string Id, string Canonical)> IArchiveSession.HistoricalIdentities() => HistoricalIdentities();
 }

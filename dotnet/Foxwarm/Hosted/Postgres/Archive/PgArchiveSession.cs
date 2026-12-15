@@ -15,6 +15,9 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId, Acti
 
     public string CanonicalSessionId => database.Read(tx => PgArchiveRows.Resolve(tx, sessionId));
 
+    // The branch foreign key cascades every rename to both Vector lanes.
+    public IReadOnlyList<(string Id, string Canonical)> HistoricalIdentities() => [];
+
     public bool HasReadOnlyIdentity() =>
         database.Read(tx =>
         {

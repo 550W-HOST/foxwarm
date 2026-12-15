@@ -47,6 +47,11 @@ public sealed partial class HostedStartupTests
         var hit = Assert.Single(page!["results"]!.AsArray())!;
         Assert.Equal(RetainedSession, hit["sessionId"]!.GetValue<string>());
         Assert.Contains("violet archive documents", hit["messages"]!.ToString());
+        var compact = await client.GetFromJsonAsync<JsonObject>("api/history/search?view=compact&query=violet&agentName=main&limit=1");
+        var anchor = Assert.Single(compact!["results"]!.AsArray())!;
+        Assert.Equal(1, (int)anchor["anchorSeq"]!);
+        Assert.Contains("violet", (string?)anchor["snippet"]!["text"]);
+        Assert.Null(anchor["messages"]);
     }
 
     [Theory]
