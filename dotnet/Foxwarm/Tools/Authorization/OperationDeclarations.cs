@@ -151,6 +151,7 @@ internal static partial class OperationDeclarations
         new("history.search", ["targetAgent"], []),
         new("agent.list", [], []),
         new("agent.view", ["targetAgent"], []),
+        new("skill.run_as", ["targetAgent"], ["grant"]),
         new("agent.create", ["targetAgent"], []),
         new("agent.manage", ["targetAgent"], ["change"]),
         new("task.create", [], ["assigned"]),

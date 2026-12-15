@@ -3,7 +3,8 @@ import { Fragment, type ReactNode } from 'react'
 import { Archive, GitBranch, MessageCircleQuestion, Server, ShieldAlert } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import RuntimeBusySpinner from './RuntimeBusySpinner'
-import { getSessionRuntimeActivity, getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionRuntimeTone } from '../sessionRuntimeState'
+import WaitReasonText from './WaitReasonText'
+import { getSessionRuntimeActivity, getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionRuntimeTone, getSessionWaitReason } from '../sessionRuntimeState'
 import { getResolvedSessionNodeId } from '../sessionNode'
 import { getSessionQuestionAttention, questionAttentionLabel } from '../sessionQuestions'
 import { formatDateTime, formatRelativeTime } from '../i18n'
@@ -171,10 +172,11 @@ export default function SessionRowContent({
   const runtimeStateName = getSessionRuntimeStateName(session)
   const showRuntimeBadge = session.runtimeState ? runtimeStateName !== 'idle' || !!session.runtimeState.compaction : !!session.busy
   const resolvedNodeId = getResolvedSessionNodeId(session)
-  // The owner's live activity names what the Session is doing; the runtime summary keeps the
-  // operation, tool and Node, and is the only text for states with their own labels.
+  // The owner's live activity names what the Session is doing, and a wait's stated reason what it
+  // waits for; the runtime summary keeps the operation, tool, Node or wait kind, and is the only
+  // text for states with their own labels.
   const runtimeSummary = getSessionRuntimeSummary(session)
-  const runtimeActivity = getSessionRuntimeActivity(session)
+  const runtimeCaption = getSessionRuntimeActivity(session) ?? getSessionWaitReason(session)
   const runtimeNote = session.runtimeState?.note ? ` · ${session.runtimeState.note}` : ''
 
   // The title truncates first; the tag keeps up to 45% of the row so the Agent stays readable.
@@ -234,8 +236,8 @@ export default function SessionRowContent({
         {showRuntimeBadge && (
           <span
             role="img"
-            aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}` })}
-            title={`${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}${runtimeNote}`}
+            aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeCaption ? ` · ${runtimeCaption}` : ''}` })}
+            title={`${runtimeSummary}${runtimeCaption ? ` · ${runtimeCaption}` : ''}${runtimeNote}`}
             {...hook('data-session-status', runtimeStateName)}
             className={`session-compact-status ${getRuntimeBadgeTone(session)}`}
           >
@@ -322,8 +324,8 @@ export default function SessionRowContent({
   const titleRuntimeIndicator = !detailedFields.status && showRuntimeBadge && (
     <span
       role="img"
-      aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}` })}
-      title={`${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}${runtimeNote}`}
+      aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeCaption ? ` · ${runtimeCaption}` : ''}` })}
+      title={`${runtimeSummary}${runtimeCaption ? ` · ${runtimeCaption}` : ''}${runtimeNote}`}
       {...hook('data-session-status', runtimeStateName)}
       className={`session-compact-status ${getRuntimeBadgeTone(session)}`}
     >
@@ -397,9 +399,11 @@ export default function SessionRowContent({
                   {...hook('data-session-runtime-summary')}
                 >
                   <RuntimeActivityIndicator state={detailedStatus.state} />
-                  <span className="min-w-0 truncate" {...(detailedStatus.isActivity ? hook('data-session-activity') : {})}>
-                    {detailedStatus.label}
-                  </span>
+                  {detailedStatus.isWaitReason
+                    ? <WaitReasonText kind={detailedStatus.summary} reason={detailedStatus.label} className="min-w-0 truncate" {...hook('data-session-wait-reason')} />
+                    : <span className="min-w-0 truncate" {...(detailedStatus.isActivity ? hook('data-session-activity') : {})}>
+                      {detailedStatus.label}
+                    </span>}
                 </span>
                 {detailedStatus.elapsed && (
                   <>

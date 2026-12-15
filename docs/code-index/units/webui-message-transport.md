@@ -22,13 +22,13 @@ Successful function calls follow [D-webui-message-tool-args-transport](#d-webui-
 
 Visible thinking and summaries, usage, annotations, hosted-tool display metadata, unrelated provider fields and arbitrary nested application values remain available. Complete canonical encrypted/signature/replay data remains available for the next same-model provider request. The browser recognizes encrypted/redacted length presence, including zero, alongside retained legacy string inputs. It never treats these lengths as tokens or visible summary text; existing reasoning cards, badges and usage ownership continue to apply.
 
-The History viewer and the Chat message projection share this transport.
+The Search view and the Chat message projection share this transport.
 
 ## History hosted display projection
 
 `ProjectHistoryViewerMessage` and `ProjectHistoryViewerMessages` add a view-specific allowlist only to known `web_search_call` replay items in History search source messages and exact/adjacent viewer windows. Within that part's `openaiResponses`, retain `sourceModelId`, annotations, and a display output item: `search` keeps a string query and at most 20 string queries; `open_page` keeps its string URL. Other actions have no display output item. Replay IDs, status, source lists and additional hosted replay fields are not forwarded to this viewer. This is the hosted display projection without every historical materializer deletion.
 
-The ordinary WebUI projection runs first. Its approved opaque-length locations, unrelated message metadata, other output-item variants, citations, visible reasoning and arbitrary nested tool/user values retain their existing behavior. Ordinary Chat and other Archive/Debug routes do not use this narrower allowlist. Canonical converter output, Archive and same-model replay remain complete. `ResponsesCanonicalConverter` retains provider hosted items; the History route applies the allowlist after bounded reads. `HistorySearchView` passes returned rows to `ChatTimeline`, whose `getWebSearchAction` and citation links consume these display fields rather than replay sources.
+The ordinary WebUI projection runs first. Its approved opaque-length locations, unrelated message metadata, other output-item variants, citations, visible reasoning and arbitrary nested tool/user values retain their existing behavior. Ordinary Chat and other Archive/Debug routes do not use this narrower allowlist. Canonical converter output, Archive and same-model replay remain complete. `ResponsesCanonicalConverter` retains provider hosted items; the History route applies the allowlist after bounded reads. `SearchView` passes returned rows to `ChatTimeline`, whose `getWebSearchAction` and citation links consume these display fields rather than replay sources.
 
 ## Design decisions
 

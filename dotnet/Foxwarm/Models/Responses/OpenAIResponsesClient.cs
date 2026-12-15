@@ -50,6 +50,7 @@ public sealed record ResponsesClientOptions(
     internal string? ProviderPromptCacheKey { get; init; }
     internal Func<JsonNode, Task>? AttemptPrepared { get; init; }
     internal Action<JsonObject>? ReportPlatformUsage { get; init; }
+    internal bool TraceWireResult { get; init; }
     internal JsonObject? WebSearch { get; init; }
     internal JsonObject? ImageGeneration { get; init; }
     internal bool ImageGenerationOnly { get; init; }

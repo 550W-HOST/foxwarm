@@ -12,7 +12,7 @@ public sealed partial class MainToolScriptTests
     internal sealed class Fixture : IAsyncDisposable
     {
         internal readonly TempDirectory Temp = new();
-        internal string Data => Path.Combine(Temp.Path, "data");
+        internal string Data { get; private set; } = null!;
         internal string Work => Path.Combine(Temp.Path, "work");
         internal SessionManager Manager = null!;
         internal SessionOwner Owner = null!;
@@ -25,13 +25,23 @@ public sealed partial class MainToolScriptTests
             string? skillsRoot = null,
             ResponsesClientOptions? suppliedOptions = null, Foxwarm.Limits.TenantLimits? limits = null,
             Foxwarm.Limits.ReplicaLimits? replica = null,
-            HostModels? models = null
+            bool linkedDataRoot = false,
+            HostModels? models = null,
+            Foxwarm.Telemetry.FoxwarmTraces? traces = null
         )
         {
             var f = new Fixture();
             Console.WriteLine("Owned ToolScript fixture=" + f.Temp.Path);
             try
             {
+                f.Data = Path.Combine(f.Temp.Path, "data");
+                if (linkedDataRoot)
+                {
+                    var backing = Directory.CreateDirectory(Path.Combine(f.Temp.Path, "backing"));
+                    var link = Path.Combine(f.Temp.Path, "linked");
+                    Directory.CreateSymbolicLink(link, backing.FullName);
+                    f.Data = Path.Combine(link, "data");
+                }
                 var options =
                     suppliedOptions
                     ?? new ResponsesClientOptions(
@@ -46,7 +56,7 @@ public sealed partial class MainToolScriptTests
                 // nothing else creates the state directory.
                 Directory.CreateDirectory(Path.Combine(f.Data, "state"));
                 f.Manager = new(f.Data, f.Work, options, models ?? HostModels.ForTest(options), skillsRoot,
-                    capabilities: RuntimeCapabilities.File with { Limits = limits }) { ReplicaLimits = replica };
+                    traces: traces, capabilities: RuntimeCapabilities.File with { Limits = limits }) { ReplicaLimits = replica };
                 await f.Manager.LoadMainHostAsync();
                 f.Owner = await f.Manager.CreateNamedAsync("main", "script", null, null);
                 f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;

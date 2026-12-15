@@ -1,0 +1,488 @@
+{
+  "version": 1,
+  "policy": {
+    "workingWindowCap": 400000,
+    "outputCap": 128000,
+    "since": "2026-06-01"
+  },
+  "services": {
+    "openai": {
+      "name": "OpenAI",
+      "group": "popular",
+      "baseUrl": "https://api.openai.com/v1",
+      "providerType": "openai-responses",
+      "protocols": [
+        "openai-responses",
+        "openai-ws",
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "sk-proj-",
+        "sk-"
+      ],
+      "keyUrl": "https://platform.openai.com/api-keys",
+      "listModels": true,
+      "supports": [
+        "perMessageEffort",
+        "audioInput"
+      ],
+      "sourceProvider": "openai"
+    },
+    "anthropic": {
+      "name": "Anthropic",
+      "group": "popular",
+      "baseUrl": "https://api.anthropic.com",
+      "providerType": "anthropic",
+      "protocols": [
+        "anthropic"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "sk-ant-"
+      ],
+      "keyUrl": "https://platform.claude.com/settings/keys",
+      "listModels": true,
+      "supports": [
+        "perMessageEffort"
+      ],
+      "sourceProvider": "anthropic"
+    },
+    "google": {
+      "name": "Google Gemini",
+      "group": "popular",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "AIza"
+      ],
+      "keyUrl": "https://aistudio.google.com/apikey",
+      "listModels": true,
+      "supports": [],
+      "sourceProvider": "google"
+    },
+    "deepseek": {
+      "name": "DeepSeek",
+      "group": "popular",
+      "baseUrl": "https://api.deepseek.com",
+      "protocolBaseUrls": {
+        "anthropic": "https://api.deepseek.com/anthropic"
+      },
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions",
+        "anthropic"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [],
+      "keyUrl": "https://platform.deepseek.com/api_keys",
+      "listModels": true,
+      "supports": [],
+      "sourceProvider": "deepseek"
+    },
+    "openrouter": {
+      "name": "OpenRouter",
+      "group": "popular",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "sk-or-"
+      ],
+      "keyUrl": "https://openrouter.ai/keys",
+      "listModels": true,
+      "supports": []
+    },
+    "xai": {
+      "name": "xAI",
+      "group": "popular",
+      "baseUrl": "https://api.x.ai/v1",
+      "providerType": "openai-responses",
+      "protocols": [
+        "openai-responses",
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "xai-"
+      ],
+      "keyUrl": "https://console.x.ai/",
+      "listModels": true,
+      "supports": [],
+      "sourceProvider": "xai"
+    },
+    "kimi": {
+      "name": "Kimi",
+      "group": "more",
+      "baseUrl": "https://api.moonshot.ai/v1",
+      "extraHosts": [
+        "api.moonshot.cn"
+      ],
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [],
+      "keyUrl": "https://platform.moonshot.ai/console/api-keys",
+      "listModels": true,
+      "supports": [],
+      "sourceProvider": "moonshotai"
+    },
+    "zhipu": {
+      "name": "Zhipu GLM",
+      "group": "more",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+      "extraHosts": [
+        "api.z.ai"
+      ],
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [],
+      "keyUrl": "https://open.bigmodel.cn/usercenter/apikeys",
+      "listModels": true,
+      "supports": [],
+      "sourceProvider": "zhipuai"
+    },
+    "qwen": {
+      "name": "Qwen",
+      "group": "more",
+      "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      "extraHosts": [
+        "dashscope.aliyuncs.com"
+      ],
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [],
+      "keyUrl": "https://modelstudio.console.alibabacloud.com/",
+      "listModels": true,
+      "supports": [],
+      "sourceProvider": "alibaba",
+      "modelPrefix": [
+        "qwen",
+        "qwq"
+      ]
+    },
+    "minimax": {
+      "name": "MiniMax",
+      "group": "more",
+      "baseUrl": "https://api.minimax.io/anthropic",
+      "extraHosts": [
+        "api.minimax.cn"
+      ],
+      "providerType": "anthropic",
+      "protocols": [
+        "anthropic"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [],
+      "keyUrl": "https://platform.minimax.io/user-center/basic-information/interface-key",
+      "listModels": false,
+      "supports": [],
+      "sourceProvider": "minimax",
+      "modelPrefix": [
+        "minimax"
+      ]
+    },
+    "mistral": {
+      "name": "Mistral",
+      "group": "more",
+      "baseUrl": "https://api.mistral.ai/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [],
+      "keyUrl": "https://console.mistral.ai/api-keys",
+      "listModels": true,
+      "supports": []
+    },
+    "groq": {
+      "name": "Groq",
+      "group": "more",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "gsk_"
+      ],
+      "keyUrl": "https://console.groq.com/keys",
+      "listModels": true,
+      "supports": []
+    },
+    "ollama": {
+      "name": "Ollama",
+      "group": "local",
+      "baseUrl": "http://localhost:11434/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": false,
+      "keyPrefix": [],
+      "listModels": true,
+      "supports": []
+    },
+    "lmstudio": {
+      "name": "LM Studio",
+      "group": "local",
+      "baseUrl": "http://localhost:1234/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": false,
+      "keyPrefix": [],
+      "listModels": true,
+      "supports": []
+    }
+  },
+  "families": [
+    {
+      "id": "gpt-astra",
+      "name": "GPT Astra",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-astra$",
+      "recommendedProtocol": "openai-responses",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        },
+        "perMessageEffort": true
+      }
+    },
+    {
+      "id": "gpt-sol",
+      "name": "GPT Sol",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-sol$",
+      "recommendedProtocol": "openai-responses",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        },
+        "perMessageEffort": true
+      }
+    },
+    {
+      "id": "gpt-terra",
+      "name": "GPT Terra",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-terra$",
+      "recommendedProtocol": "openai-responses",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["none", "low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        },
+        "perMessageEffort": true
+      }
+    },
+    {
+      "id": "gpt-luna",
+      "name": "GPT Luna",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-luna$",
+      "recommendedProtocol": "openai-responses",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["none", "low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        },
+        "perMessageEffort": true
+      }
+    },
+    {
+      "id": "claude-opus",
+      "name": "Claude Opus",
+      "match": "^claude-opus-([5-9]|[1-9]\\d+)([-\\.]\\d+)?$",
+      "recommendedProtocol": "anthropic",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        }
+      }
+    },
+    {
+      "id": "claude-sonnet",
+      "name": "Claude Sonnet",
+      "match": "^claude-sonnet-(5[-\\.]([5-9]|[1-9]\\d+)|([6-9]|[1-9]\\d+)([-\\.]\\d+)?)$",
+      "recommendedProtocol": "anthropic",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        }
+      }
+    },
+    {
+      "id": "claude-fable",
+      "name": "Claude Fable",
+      "match": "^claude-fable-(5[-\\.][1-9]\\d*|([6-9]|[1-9]\\d+)([-\\.]\\d+)?)$",
+      "recommendedProtocol": "anthropic",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        }
+      }
+    },
+    {
+      "id": "claude-haiku",
+      "name": "Claude Haiku",
+      "match": "^claude-haiku-([5-9]|[1-9]\\d+)([-\\.]\\d+)?$",
+      "recommendedProtocol": "anthropic",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["none", "low", "medium", "high", "xhigh", "max"],
+          "default": "high"
+        }
+      }
+    },
+    {
+      "id": "gemini-flash",
+      "name": "Gemini Flash",
+      "match": "^gemini-\\d+(\\.\\d+)?-flash(-lite)?$",
+      "recommendedProtocol": "openai-completions",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high"],
+          "default": "high"
+        }
+      }
+    },
+    {
+      "id": "gemini-pro",
+      "name": "Gemini",
+      "match": "^gemini-\\d+(\\.\\d+)?-(pro|neon|hydrogen|carbon)$",
+      "recommendedProtocol": "openai-completions",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high"],
+          "default": "high"
+        }
+      }
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "match": "^grok-\\d+(\\.\\d+)?$",
+      "recommendedProtocol": "openai-responses",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh"],
+          "default": "high"
+        }
+      }
+    }
+  ],
+  "recommended": {
+    "openai": [
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-terra",
+      "gpt-6-luna"
+    ],
+    "anthropic": [
+      "claude-opus-5-5",
+      "claude-fable-5-2",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5"
+    ],
+    "google": [
+      "gemini-4-neon",
+      "gemini-3.8-flash"
+    ],
+    "deepseek": [
+      "deepseek-v4-pro",
+      "deepseek-flash"
+    ],
+    "xai": [
+      "grok-4.7"
+    ],
+    "kimi": [
+      "kimi-k3.1-pro"
+    ],
+    "zhipu": [
+      "glm-5.4"
+    ],
+    "qwen": [
+      "qwen4-max",
+      "qwen4-35b-a3b"
+    ],
+    "minimax": [
+      "MiniMax-M4"
+    ]
+  },
+  "aliases": {
+    "claude-opus-5-5": [
+      "claude-opus-5.5"
+    ],
+    "claude-sonnet-5-5": [
+      "claude-sonnet-5.5"
+    ],
+    "claude-haiku-5-5": [
+      "claude-haiku-5.5"
+    ],
+    "claude-fable-5-2": [
+      "claude-fable-5.2"
+    ],
+    "claude-fable-5-1": [
+      "claude-fable-5.1"
+    ]
+  },
+  "modelOverrides": {
+    "claude-fable-5-2": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-fable-5-1": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-opus-5-5": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-opus-5": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-sonnet-5-5": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    }
+  }
+}

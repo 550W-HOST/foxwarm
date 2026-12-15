@@ -10,6 +10,7 @@ import { initializeThemeRuntime } from './theme/runtime'
 import BuildUpdateNotice from './components/BuildUpdateNotice'
 import { isStandaloneWebUi } from './updateReload'
 import { initializeWindowFrame } from './windowFrame'
+import { installWindowShortcuts } from './workbenchShortcuts'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
@@ -31,6 +32,7 @@ markIosStandaloneViewport()
 syncViewportHeight()
 initializeThemeRuntime()
 initializeWindowFrame()
+installWindowShortcuts()
 
 window.visualViewport?.addEventListener('resize', syncViewportHeight)
 window.visualViewport?.addEventListener('scroll', syncViewportHeight)

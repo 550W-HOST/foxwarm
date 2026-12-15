@@ -102,9 +102,40 @@ internal sealed partial class SessionManager
             );
         if (scope.SessionIds is { Length: > 0 } ids)
             return ids.Any(id => ArchiveReader(id).CanonicalSessionId == canonical);
-        // Current-agent model recall must satisfy the same canonical target contract as explicit recall.
+        // Agent-scoped model recall must satisfy the same canonical target contract as explicit recall.
         // Canonical identity survives catalog deletion; historical Archive/dense Agent metadata does not grant authority.
+        // Every-Agent recall (no Agent, no Session) admits any canonical source.
         return scope.Agent is null || SessionIdentity.Agent(canonical) == scope.Agent;
+    }
+
+    // The every-Agent value of recall's agentName.
+    internal const string AllAgents = "*";
+
+    // Argument combinations of semantic recall, checked by the handler before it searches.
+    // Policy compares the raw agentName, so it is used exactly as written: surrounding
+    // whitespace is refused rather than trimmed into a different Agent.
+    internal static void ValidateVectorScopeArguments(JsonObject args)
+    {
+        if (!args.ContainsKey("agentName"))
+            return;
+        if (
+            SessionWait.Text(args["agentName"]) is not string agent
+            || agent != AllAgents && !SessionIdentity.IsValidAgent(agent)
+        )
+            throw new InvalidDataException(
+                "agentName must be an Agent name, or * for every Agent."
+            );
+        if (
+            SessionWait.Text(args["vector_query"]) is not string query
+            || SessionGoal.Trim(query).Length == 0
+        )
+            throw new InvalidDataException("agentName requires vector_query.");
+        if (SessionGoal.Trim(SessionWait.Text(args["sessionId"]) ?? "").Length > 0)
+            throw new InvalidDataException("agentName cannot be combined with sessionId.");
+        if (SessionWait.Text(args["scope"]) == "current-session")
+            throw new InvalidDataException(
+                "agentName cannot be combined with scope current-session."
+            );
     }
 
     internal (VectorSearchOptions Options, string Scope, string? SessionId) ResolveVectorScope(
@@ -112,20 +143,26 @@ internal sealed partial class SessionManager
         JsonObject args
     )
     {
+        ValidateVectorScopeArguments(args);
         var targetId = SessionGoal.Trim(SessionWait.Text(args["sessionId"]) ?? "");
         var scope = SessionWait.Text(args["scope"]) ?? "current-agent";
         if (scope is not ("current-session" or "current-agent"))
             throw new InvalidDataException("scope must be current-session or current-agent.");
+        if (SessionWait.Text(args["agentName"]) is { } agent && agent != source.Agent)
+        {
+            if (agent == AllAgents)
+                return (new(), "all-agents", null);
+            if (!agents.Exists(agent))
+                throw new InvalidDataException($"Agent `{agent}` not found.");
+            return (new(Agent: agent), "agent:" + agent, null);
+        }
         string? canonical = null;
         if (targetId.Length > 0)
         {
+            // Like exact recall, a Session of another Agent is governed by tool authorization.
             canonical = SessionCatalog.Text(Catalog.Resolve(targetId)["sessionId"]);
             if (canonical is null)
                 throw new InvalidDataException($"Session `{targetId}` not found.");
-            if (SessionCatalog.Text(Catalog.Get(canonical)?["agent"]) != source.Agent)
-                throw new InvalidDataException(
-                    "recall vector_query cannot access memories outside the current agent."
-                );
         }
         if (canonical is not null || scope == "current-session")
         {

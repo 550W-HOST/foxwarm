@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Telemetry;
 
 namespace Foxwarm.Models;
 
@@ -18,6 +19,7 @@ internal sealed class ModelRequestOwner(
     ModelInteractionDiagnostics? diagnostics = null,
     Func<string, IReadOnlyList<int>>? retryIntervals = null,
     Foxwarm.Secrets.InstanceSecrets? secrets = null,
+    FoxwarmTraces? traces = null,
     AnthropicThreadAvailability? threadAvailability = null
 )
 {
@@ -27,6 +29,9 @@ internal sealed class ModelRequestOwner(
     );
 
     internal const int DefaultMaxAttempts = 6;
+
+    /// <summary>Reports each attempt to System › Overview; null outside a Main server.</summary>
+    internal Foxwarm.Overview.OverviewFeed? Overview { get; init; }
 
     internal const string RedactionFailoverRefused =
         "Can't fail over to {0}: this request started on a model that uses text redaction, and {0} doesn't. Nothing was sent to {0}.";
@@ -219,6 +224,24 @@ internal sealed class ModelRequestOwner(
         var refused = new HashSet<string>(StringComparer.Ordinal);
         // The latest refusal, which ends the request if no admissible target is left.
         ModelRetryEvent? lastRefusal = null;
+        // The attempt in progress was reported to Overview (counted, and a flight when watched);
+        // its end is reported once. Attempts that never reached the prepared stage aren't.
+        var overviewOpen = false;
+        long overviewFlight = 0;
+        void OverviewEnded(
+            string outcome,
+            string? status = null,
+            string? errorKind = null,
+            bool retry = false,
+            bool cooldown = false
+        )
+        {
+            if (!overviewOpen)
+                return;
+            overviewOpen = false;
+            Overview!.ModelAttemptEnded(overviewFlight, outcome, status, errorKind, retry, cooldown);
+            overviewFlight = 0;
+        }
         try
         {
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
@@ -487,6 +510,19 @@ internal sealed class ModelRequestOwner(
                 if (journal is not null && currentJournalRequestId is not null)
                     journalRequestStarted?.Invoke(currentJournalRequestId);
                 var attemptPrepared = false;
+                Activity? attemptSpan = null;
+                Activity? StartAttemptSpan(JsonNode payload, int number) =>
+                    traces?.StartModel(
+                        sessionId,
+                        leaf,
+                        attributedType,
+                        route.Key,
+                        journalPurpose,
+                        number,
+                        payload,
+                        currentJournalRequestId,
+                        currentJournalRequestId is null ? null : currentJournalAttempt
+                    );
                 async Task RecordFailedAttemptAsync(string outcome, JsonObject error)
                 {
                     if (!attemptPrepared)
@@ -532,12 +568,27 @@ internal sealed class ModelRequestOwner(
                                     .ConfigureAwait(false);
                             }
                             : null,
+                    TraceWireResult =
+                        options.TextRedaction is not null && traces?.NeedsWireResult == true,
                     AttemptPrepared = async payload =>
                     {
                         // Serializers call this only after the complete semantic body exists.
                         // A cancelled plan still records its durable start/abort, without a new notice.
                         if (!cancellationToken.IsCancellationRequested)
                             beginAttempt?.Invoke();
+                        if (!overviewOpen && Overview is { } overview)
+                        {
+                            overviewOpen = true;
+                            overviewFlight = overview.ModelAttemptStarted(
+                                sessionId,
+                                journalPurpose,
+                                captured.RouteKey,
+                                request is null ? null : route.Key,
+                                leaf.Key,
+                                leaf.ProviderKey,
+                                attempt
+                            );
+                        }
                         if (journal is not null && currentJournalRequestId is not null)
                             await JournalAttemptStartAsync(
                                     journal,
@@ -553,6 +604,7 @@ internal sealed class ModelRequestOwner(
                                 .ConfigureAwait(false);
                         attemptPrepared = true;
                         cancellationToken.ThrowIfCancellationRequested();
+                        attemptSpan = StartAttemptSpan(payload, attempt);
                     },
                 };
                 async Task<ChatResult> SettleAsync(ChatResult result)
@@ -626,6 +678,10 @@ internal sealed class ModelRequestOwner(
                             warning?.Invoke(journalError);
                         }
                     }
+                    traces?.CompleteModel(attemptSpan, result);
+                    FoxwarmTraces.End(attemptSpan, "completed");
+                    attemptSpan?.Dispose();
+                    attemptSpan = null;
                     return result;
                 }
                 if (
@@ -723,6 +779,7 @@ internal sealed class ModelRequestOwner(
                                     );
                                     await observed.Completion;
                                     attemptPrepared = true;
+                                    attemptSpan = StartAttemptSpan(semanticContext, 1);
                                     requestStarted = Stopwatch.GetTimestamp();
                                     journalRequestStarted?.Invoke(child.RequestId);
                                 }
@@ -769,13 +826,34 @@ internal sealed class ModelRequestOwner(
                         throw new ModelPreparationException(error.Message, error);
                     }
                 }
+                var firstOutput = false;
                 var service = ConfiguredModelRequests.CreatePreparedService(
                     http,
                     leaf,
                     options,
                     providerCache,
                     egress,
-                    progress,
+                    // Only a watched attempt reports its first output: the first text, reasoning
+                    // or tool call, not an empty output item.
+                    progress is null || Overview is not { Active: true } feed
+                        ? progress
+                        : (id, value) =>
+                        {
+                            if (
+                                !firstOutput
+                                && overviewFlight != 0
+                                && (
+                                    value.Text.Length > 0
+                                    || value.Reasoning.Length > 0
+                                    || value.ToolCalls.Count > 0
+                                )
+                            )
+                            {
+                                firstOutput = true;
+                                feed.ModelFirstToken(overviewFlight);
+                            }
+                            progress(id, value);
+                        },
                     websockets,
                     scope
                 );
@@ -796,12 +874,14 @@ internal sealed class ModelRequestOwner(
                     result = await SettleAsync(result);
                     if (request is not null)
                         routing.Success(request, leaf.Key);
+                    OverviewEnded("ok");
                     succeeded = true;
                     return result;
                 }
                 catch (OperationCanceledException error)
                     when (error is SessionTurnShutdownException || cancellationToken.IsCancellationRequested)
                 {
+                    FoxwarmTraces.End(attemptSpan, "cancelled", nameof(OperationCanceledException));
                     await RecordFailedAttemptAsync(
                         "abort",
                         new JsonObject { ["message"] = "Request cancelled.", ["kind"] = "abort" }
@@ -831,6 +911,7 @@ internal sealed class ModelRequestOwner(
                 }
                 catch (ModelPreparationException error)
                 {
+                    FoxwarmTraces.End(attemptSpan, "failed", nameof(ModelPreparationException));
                     throw new ModelPreparationException(
                         ConfiguredModelRequests.SafeReason(error.Message, leaf),
                         error
@@ -838,10 +919,20 @@ internal sealed class ModelRequestOwner(
                 }
                 catch (UnsupportedResponsesFeatureException)
                 {
+                    FoxwarmTraces.End(
+                        attemptSpan,
+                        "failed",
+                        nameof(UnsupportedResponsesFeatureException)
+                    );
                     throw;
                 }
                 catch (LlmJournalPreparationException)
                 {
+                    FoxwarmTraces.End(
+                        attemptSpan,
+                        "failed",
+                        nameof(LlmJournalPreparationException)
+                    );
                     throw;
                 }
                 catch (Exception error)
@@ -866,6 +957,7 @@ internal sealed class ModelRequestOwner(
                             new ModelAttemptFailure(chain.Message, "request-error", true, true),
                         _ => new ModelAttemptFailure(error.Message, "request-error", true, true),
                     };
+                    FoxwarmTraces.End(attemptSpan, "failed", failure.Kind);
                     if (
                         journalPurpose == "compact-plan"
                         || RequestSizeDiagnostics.IsSizeFailure(failure)
@@ -891,6 +983,7 @@ internal sealed class ModelRequestOwner(
                 }
                 finally
                 {
+                    attemptSpan?.Dispose();
                     if (!succeeded)
                         result?.FinalizeHistory(null, warning);
                 }
@@ -909,6 +1002,7 @@ internal sealed class ModelRequestOwner(
                     journalAttempt = 0;
                     if (attempt == maxAttempts)
                         maxAttempts++;
+                    OverviewEnded("error", failure.Status, failure.Kind, retry: true);
                     continue;
                 }
                 // Key, access and model-ID rejections do not improve by repeating the same
@@ -956,6 +1050,13 @@ internal sealed class ModelRequestOwner(
                     || terminalTarget
                     || attempt == maxAttempts
                     || cause is not null && !failsOver;
+                OverviewEnded(
+                    "error",
+                    failure.Status,
+                    failure.Kind,
+                    retry: !final,
+                    cooldown: routed?.EnteredCooldown == true
+                );
                 var reason =
                     ModelAttemptFailure.Summary(
                         ConfiguredModelRequests.SafeReason(failure.Message, leaf)
@@ -1049,6 +1150,9 @@ internal sealed class ModelRequestOwner(
         }
         catch (Exception preparationOrRequestError)
         {
+            OverviewEnded(
+                preparationOrRequestError is OperationCanceledException ? "abort" : "error"
+            );
             if (interaction is not null)
                 await interaction.MoveToErrorAsync().ConfigureAwait(false);
             // Local preparation can fail before the accepted manifest settles. Resolve it before returning.

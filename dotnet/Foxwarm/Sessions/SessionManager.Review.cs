@@ -106,7 +106,10 @@ internal sealed partial class SessionManager
             retryIntervals: models.GetRetryIntervals,
             secrets: secrets,
             threadAvailability: threadAvailability
-        );
+        )
+        {
+            Overview = Overview,
+        };
         var persistent =
             SessionWait.Text(snapshot.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
         var profileCurrent = memory.ProfileCurrent(snapshot.AuthorityEnvelope);

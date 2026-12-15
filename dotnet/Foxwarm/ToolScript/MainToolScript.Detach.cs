@@ -76,7 +76,7 @@ internal sealed partial class MainToolScript
         lock (detach.Gate)
         {
             handedOff = !work.IsCompleted;
-            printed = handedOff ? detach.Output?.Invoke() ?? "" : "";
+            printed = handedOff && context.Grant is null ? detach.Output?.Invoke() ?? "" : "";
             // Registered before the decision, so the settling observer always finds it.
             if (handedOff)
                 lock (gate)
@@ -95,6 +95,8 @@ internal sealed partial class MainToolScript
         var receipt = new JsonObject { ["status"] = "running", ["runId"] = id };
         if (printed.Length > 0)
             receipt["stdout"] = printed;
+        if (context.Grant is not null)
+            return receipt;
         receipt["notice"] =
             "The run continues in the background. A background-script-finished event reports its outcome; wait for it with waitExecIds, or stop it with `"
             + CtlCommandText.For("cancel_toolscript_run", new JsonObject { ["runId"] = id })
@@ -158,7 +160,11 @@ internal sealed partial class MainToolScript
     /// <summary>True while the owner's run is executing detached from its starting call.</summary>
     internal bool IsDetached(string owner, string runId) =>
         active.TryGetValue(runId, out var run)
-        && run.RecordOwner == owner
+        && (
+            run.Context.Grant is { } grant
+                ? grant.Requester.Session == owner
+                : run.RecordOwner == owner
+        )
         && run.Context.Detach?.Detached == true;
 
     /// <summary>

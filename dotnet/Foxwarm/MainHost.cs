@@ -1,6 +1,7 @@
 using Foxwarm.Channels.WebUi;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
+using Foxwarm.Telemetry;
 using Foxwarm.Terminal;
 
 namespace Foxwarm;
@@ -13,6 +14,7 @@ internal sealed class MainHost : IAsyncDisposable
     private readonly McpInboundHttp? inboundMcp;
     private readonly IHost host;
     private readonly MainLog? log;
+    private readonly FoxwarmTraces? traces;
     private readonly LogRotation rotation;
 
     // Phase timings for the Main log; only hosts that capture it keep them.
@@ -69,6 +71,7 @@ internal sealed class MainHost : IAsyncDisposable
         IHost host,
         McpInboundHttp? inboundMcp,
         MainLog? log,
+        FoxwarmTraces? traces,
         string dataRoot,
         MainPhaseTimeline? startup
     )
@@ -78,6 +81,7 @@ internal sealed class MainHost : IAsyncDisposable
         this.inboundMcp = inboundMcp;
         this.host = host;
         this.log = log;
+        this.traces = traces;
         this.startup = log is null ? null : startup;
         if (sessions.ManagedChannels is { } channels)
             channelStopping = Lifetime.ApplicationStopping.Register(() =>
@@ -128,7 +132,8 @@ internal sealed class MainHost : IAsyncDisposable
         string? logTenant = null,
         Foxwarm.Timers.RuntimeSchedule? schedule = null,
         Func<Action<string>, Task<Nodes.TenantProviders>>? openProviders = null,
-        MainPhaseTimeline? startup = null
+        MainPhaseTimeline? startup = null,
+        Foxwarm.Nodes.INodeHostTools? hostTools = null
     ) =>
         CreateAsync(
             args,
@@ -145,7 +150,8 @@ internal sealed class MainHost : IAsyncDisposable
             logTenant: logTenant,
             schedule: schedule,
             openProviders: openProviders,
-            startup: startup
+            startup: startup,
+            hostTools: hostTools
         );
 
     internal static async Task<MainHost> CreateAsync(
@@ -166,7 +172,9 @@ internal sealed class MainHost : IAsyncDisposable
         string? logTenant = null,
         Foxwarm.Timers.RuntimeSchedule? schedule = null,
         Func<Action<string>, Task<Nodes.TenantProviders>>? openProviders = null,
-        MainPhaseTimeline? startup = null
+        MainPhaseTimeline? startup = null,
+        // Tools the embedding host adds to master: the Desktop app's desktop_* tools.
+        Foxwarm.Nodes.INodeHostTools? hostTools = null
     )
     {
         capabilities ??= RuntimeCapabilities.File;
@@ -191,6 +199,7 @@ internal sealed class MainHost : IAsyncDisposable
         } : null;
         log?.UseFor();
         SessionManager sessions;
+        FoxwarmTraces? traces = null;
         try
         {
             if (openProviders is not null)
@@ -200,6 +209,7 @@ internal sealed class MainHost : IAsyncDisposable
                 _ = configuration.Secrets.Redactor;
                 capabilities = capabilities with { Providers = await openProviders(log is not null ? log.WriteErrorLine : Console.Error.WriteLine) };
             }
+            traces = FoxwarmTraces.Open(configuration);
             sessions = new SessionManager(
                 dataRoot,
                 workspaceRoot,
@@ -209,12 +219,16 @@ internal sealed class MainHost : IAsyncDisposable
                 paths,
                 storage: storage,
                 capabilities: capabilities,
-                memoryProfile: configuration.PromptProfile
+                memoryProfile: configuration.PromptProfile,
+                traces: traces
             );
+            if (hostTools is not null)
+                sessions.AddHostTools(hostTools);
         }
         catch (Exception error)
         {
             MainLog.Fatal("Session construction", error);
+            traces?.Dispose();
             log?.Dispose();
             throw;
         }
@@ -261,7 +275,7 @@ internal sealed class MainHost : IAsyncDisposable
                 headless
                     .Services.GetRequiredService<IHostApplicationLifetime>()
                     .ApplicationStopping.Register(sessions.BeginShutdown);
-                return new MainHost(sessions, terminals, headless, null, log, dataRoot, phases);
+                return new MainHost(sessions, terminals, headless, null, log, traces, dataRoot, phases);
             }
             server = new HttpServer(
                 args,
@@ -294,6 +308,7 @@ internal sealed class MainHost : IAsyncDisposable
                 server.App,
                 server.InboundMcp,
                 log,
+                traces,
                 dataRoot,
                 phases
             );
@@ -301,6 +316,7 @@ internal sealed class MainHost : IAsyncDisposable
         catch (Exception error)
         {
             MainLog.Fatal("host composition", error);
+            using var traceOwner = traces;
             // Every step runs even when an earlier one fails; a failed step leaves services that
             // may still run, which the caller must know (a hosted owner then releases nothing).
             List<Exception> failures = [];
@@ -380,6 +396,7 @@ internal sealed class MainHost : IAsyncDisposable
     private async Task StopServicesAsync()
     {
         log?.UseFor();
+        using var traceOwner = traces;
         var phases = BeginShutdownTiming(
             Lifetime.ApplicationStopping.IsCancellationRequested
                 ? "stop requested"

@@ -25,6 +25,7 @@ class DemoSocket {
   onerror: Listener | null = null
   private listeners = new Map<string, Set<Listener>>()
   private sentSessions = new Set<string>()
+  private overviewId = ''
 
   constructor(readonly url: string, private readonly server: DemoServer, private readonly realtime: boolean) {
     setTimeout(() => {
@@ -77,7 +78,11 @@ class DemoSocket {
     if (message.logs?.id) {
       this.emit({ type: 'logs-error', logsId: message.logs.id, message: 'Logs are not available in the demo.' })
     }
+    const overviewId = typeof message.overview?.id === 'string' ? message.overview.id : ''
+    const newOverview = overviewId && overviewId !== this.overviewId
+    this.overviewId = overviewId
     this.emit({ type: 'subscriptions-applied', revision: message.revision })
+    if (newOverview) this.emit(this.server.overviewSnapshot(overviewId))
   }
 
   close(code = 1000, reason = '') {

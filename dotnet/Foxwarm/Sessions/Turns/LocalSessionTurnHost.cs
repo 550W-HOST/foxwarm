@@ -290,7 +290,7 @@ public sealed partial class LocalSessionTurnHost
                         )
                     );
                     if (tools is SessionToolExecutor batchTools)
-                        batchTools.BeginBatch(appended[^1]);
+                        batchTools.BeginBatch(appended[^1], result);
                     var toolParts = await ExecuteToolBatchAsync(
                             ToolCallControls.Plan(calls),
                             registered.Token
@@ -374,6 +374,15 @@ public sealed partial class LocalSessionTurnHost
                                 && compactTools.BatchCompacted,
                         };
                     AssertCanContinue();
+                    // Only the committed batch can tell us whether a wait or end-turn took
+                    // effect. Once it continues, the input and maintenance safe points are
+                    // already preparation for the next request.
+                    if (
+                        iteration + 1 < maxToolIterations
+                        && !registered.Token.IsCancellationRequested
+                        && chat is RequestChatService next
+                    )
+                        next.BeginPreparation();
                     await ContinueAfterResultAsync(result, registered.Token).ConfigureAwait(false);
                     if (iteration + 1 >= maxToolIterations)
                         throw new ToolLoopLimitException(maxToolIterations);

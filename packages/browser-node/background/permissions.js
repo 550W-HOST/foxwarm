@@ -1,18 +1,23 @@
 import * as storage from './storage.js';
 
 export const eligible = (url) => /^https?:\/\//i.test(url || '');
-export function permissionForTab(tab, perms) {
-  if (!eligible(tab.url)) return 'off';
+// The effective sharing of a tab and the rule it comes from: tab, site, window or the Off
+// default. `ignoreTab` gives what clearing the tab's own rule would leave.
+export function explainPermission(tab, perms, { ignoreTab = false } = {}) {
+  if (!eligible(tab.url)) return { level: 'off', source: 'unsupported' };
   const url = new URL(tab.url),
-    direct = perms.tabs[tab.id];
-  if (direct && (direct.level === 'off' || direct.origin === url.origin)) return direct.level;
+    direct = !ignoreTab && perms.tabs[tab.id];
+  if (direct && (direct.level === 'off' || direct.origin === url.origin))
+    return { level: direct.level, source: 'tab' };
   const parts = url.hostname.split('.');
   for (let i = 0; i < Math.max(1, parts.length - 1); i++) {
-    const rule = perms.sites[parts.slice(i).join('.')];
-    if (rule) return rule;
+    const site = parts.slice(i).join('.');
+    if (perms.sites[site]) return { level: perms.sites[site], source: 'site', site };
   }
-  return perms.windows[tab.windowId] || 'off';
+  const windowLevel = perms.windows[tab.windowId];
+  return windowLevel ? { level: windowLevel, source: 'window' } : { level: 'off', source: 'default' };
 }
+export const permissionForTab = (tab, perms) => explainPermission(tab, perms).level;
 export async function resolvePermission(tabId) {
   const perms = await storage.getPermissions();
   return permissionForTab(await chrome.tabs.get(tabId), perms);

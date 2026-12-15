@@ -3,6 +3,11 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
+internal sealed record ListPricesOptions(bool Enabled = true, double Scale = 1.0, bool LongContext = true)
+{
+    internal static ListPricesOptions Default { get; } = new();
+}
+
 /// <summary>USD estimates from the captured concrete model and normalized, nonoverlapping tokens.</summary>
 internal static class ModelUsageCost
 {
@@ -27,8 +32,9 @@ internal static class ModelUsageCost
         }
         if (prices.ContainsKey("longContext"))
         {
-            if (prices["longContext"] is not JsonObject band || Count(band["aboveInputTokens"]) is null or <= 0)
-                throw new InvalidDataException("pricing.longContext requires a positive integer aboveInputTokens.");
+            if (prices["longContext"] is not JsonObject band || band.ContainsKey("above") == band.ContainsKey("aboveInputTokens")
+                || Count(band["above"] ?? band["aboveInputTokens"]) is null or <= 0)
+                throw new InvalidDataException("pricing.longContext requires a positive integer above or aboveInputTokens.");
             ValidateBand(band, longBand: true);
         }
         return (JsonObject)prices.DeepClone();
@@ -45,9 +51,68 @@ internal static class ModelUsageCost
         }
         foreach (var (key, _) in prices)
             if (key is not ("cached" or "input" or "output" or "cacheWrite" or "cacheWrite12h")
-                && key != (longBand ? "aboveInputTokens" : "longContext")
+                && !(longBand ? key is "above" or "aboveInputTokens" : key == "longContext")
                 && (longBand || key is not ("webSearchPerCall" or "imageGeneration")))
                 throw new InvalidDataException(path + key + " is not a pricing field.");
+    }
+
+    internal static ListPricesOptions ValidateListPrices(JsonNode? node)
+    {
+        if (node is JsonValue scalar && scalar.TryGetValue<bool>(out var enabled))
+            return new ListPricesOptions(Enabled: enabled);
+        if (node is not JsonObject obj)
+            throw new InvalidDataException(
+                "listPrices must be a boolean or an object with scale/longContext."
+            );
+        var scale = 1.0;
+        var longContext = true;
+        foreach (var (key, value) in obj)
+        {
+            if (key == "scale")
+            {
+                scale =
+                    Nonnegative(value)
+                    ?? throw new InvalidDataException(
+                        "listPrices.scale must be a finite nonnegative number."
+                    );
+            }
+            else if (key == "longContext")
+            {
+                if (value is not JsonValue flag || !flag.TryGetValue<bool>(out longContext))
+                    throw new InvalidDataException("listPrices.longContext must be boolean.");
+            }
+            else
+            {
+                throw new InvalidDataException("listPrices only accepts scale and longContext.");
+            }
+        }
+        return new ListPricesOptions(Enabled: true, Scale: scale, LongContext: longContext);
+    }
+
+    internal static JsonObject? ApplyListPrices(
+        JsonObject? builtinPricing,
+        ListPricesOptions options
+    )
+    {
+        if (builtinPricing is null || !options.Enabled)
+            return null;
+        var result = (JsonObject)builtinPricing.DeepClone();
+        if (!options.LongContext)
+            result.Remove("longContext");
+        if (options.Scale != 1.0)
+        {
+            ScaleRates(result, options.Scale);
+            if (result["longContext"] is JsonObject longContext)
+                ScaleRates(longContext, options.Scale);
+        }
+        return result;
+    }
+
+    private static void ScaleRates(JsonObject rates, double scale)
+    {
+        foreach (var key in new[] { "cached", "input", "output" })
+            if (SessionWait.Number(rates[key]) is double amount)
+                rates[key] = Math.Round(amount * scale, 12);
     }
 
     // imageGeneration.pricing: text input, reference-image input and output rates of the image
@@ -147,7 +212,7 @@ internal static class ModelUsageCost
         }
         if (Nonnegative(usage["cachedTokens"]) is not { } cached || Nonnegative(usage["inputTokens"]) is not { } input
             || Nonnegative(usage["outputTokens"]) is not { } output) return usage;
-        if (prices["longContext"] is JsonObject band && cached + input > SessionWait.Number(band["aboveInputTokens"]))
+        if (prices["longContext"] is JsonObject band && cached + input > SessionWait.Number(band["above"] ?? band["aboveInputTokens"]))
             prices = band;
 
         // The historical uncached-input count includes writes. Reclassify only those for

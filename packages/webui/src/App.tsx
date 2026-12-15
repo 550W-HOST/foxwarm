@@ -13,7 +13,9 @@ import { Plus } from 'lucide-react'
 import Chat from './components/Chat'
 import SessionList from './components/SessionList'
 import Sidebar from './components/Sidebar'
-import HistorySearchView from './components/HistorySearchView'
+import SearchView from './components/SearchView'
+import GlobalSearchPalette from './components/GlobalSearchPalette'
+import { readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -52,11 +54,12 @@ import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
-import { isSessionPanelShortcut, toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
+import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
+import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
-// systemSection carries a section route (#nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
+// systemSection carries a section route (#overview, #nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
 type RouteState = { view: 'tab'; tabId: string | null; systemSection?: SystemSection }
 
 type ApiErrorPayload = {
@@ -80,6 +83,8 @@ const TAB_HASH_PREFIX = 'tab/'
 const AGENTS_TAB_ID = 'system:agents'
 const SETUP_TAB_ID = 'system:setup'
 const SEARCH_TAB_ID = 'system:search'
+// Search tabs: `search:` IDs; `history:` IDs and `system:search` (earlier History tabs) still open.
+const SEARCH_TAB_PREFIX = 'search:'
 const HISTORY_TAB_PREFIX = 'history:'
 const LOGS_TAB_ID = 'system:logs'
 const TASKS_TAB_ID = 'system:tasks'
@@ -358,7 +363,7 @@ function readHashRoute(): RouteState {
     return { view: 'tab', tabId: NODES_TAB_ID }
   }
 
-  if (hash === 'timers' || hash === 'usage' || hash === 'activity') {
+  if (hash === 'overview' || hash === 'timers' || hash === 'usage' || hash === 'activity') {
     return { view: 'tab', tabId: AGENTS_TAB_ID, systemSection: hash }
   }
 
@@ -471,16 +476,16 @@ function makeSetupTab(): WorkbenchTab {
   }
 }
 
-function makeHistoryTab(): Extract<WorkbenchTab, { type: 'search' }> {
+function makeSearchTab(): Extract<WorkbenchTab, { type: 'search' }> {
   return {
-    id: `${HISTORY_TAB_PREFIX}${createWorkbenchId('tab')}`,
+    id: `${SEARCH_TAB_PREFIX}${createWorkbenchId('tab')}`,
     type: 'search',
-    title: 'History',
+    title: 'Search',
   }
 }
 
 function isRestorableRouteTabId(tabId: string): boolean {
-  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID || tabId === PROPOSALS_TAB_ID
+  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(SEARCH_TAB_PREFIX) || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID || tabId === PROPOSALS_TAB_ID
 }
 
 function App() {
@@ -653,15 +658,54 @@ function App() {
   // State, not a ref: the panel measures the row after it attaches, which follows the panel's own effects.
   const [sessionPanelRow, setSessionPanelRow] = useState<HTMLDivElement | null>(null)
   const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
+  // Set after closeWorkbenchTab: closes the focused pane's active tab through the ordinary path.
+  const closeActiveTabRef = useRef<() => void>(() => {})
+  // Global search (D-webui-global-search): the palette while open, and where focus returns.
+  const [searchPalette, setSearchPalette] = useState<{ initialQuery: string } | null>(null)
+  const searchReturnFocusRef = useRef<HTMLElement | null>(null)
+  const openGlobalSearch = useCallback((initialQuery = '') => {
+    const focused = document.activeElement
+    searchReturnFocusRef.current = focused instanceof HTMLElement && focused !== document.body ? focused : null
+    setSearchPalette({ initialQuery })
+  }, [])
+  const closeGlobalSearch = useCallback((restoreFocus: boolean) => {
+    setSearchPalette(null)
+    const target = searchReturnFocusRef.current
+    searchReturnFocusRef.current = null
+    if (restoreFocus && target?.isConnected) target.focus({ preventScroll: true })
+  }, [])
+  // Recent Sessions for the empty palette: each Chat that gets focus, browser-local.
+  const focusedChatSessionId = focusedActiveTab?.type === 'chat'
+    ? sessions.find(session => session.id === focusedActiveTab.sessionId || session.aliases?.includes(focusedActiveTab.sessionId))?.id || focusedActiveTab.sessionId
+    : null
+  useEffect(() => { if (focusedChatSessionId) recordRecentSession(focusedChatSessionId) }, [focusedChatSessionId])
+  // Workbench layout shortcuts (D-webui-workbench-shortcuts), only with the desktop layout, whose
+  // tabs are visible. Focused content that takes the key, such as xterm sending a control key to
+  // the shell, has handled it already; the Code workbench is its own document. While a modal
+  // dialog is shown, or focus is in a popover form, they do nothing, also for the macOS app's
+  // File › Close Tab (foxwarm-close-tab).
+  // The window command is installed for every root (installWindowShortcuts).
   useEffect(() => {
     if (isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isSessionPanelShortcut(event)) return
+      const shortcut = workbenchShortcut(event, shortcutPlatform())
+      if (!shortcut || modalUiActive()) return
+      // A focused terminal keeps Ctrl/Cmd+K (the open palette closes itself on the key).
+      if (shortcut === 'open-search' && terminalFocused()) return
       event.preventDefault()
-      toggleSessionPanel()
+      if (event.repeat) return
+      if (shortcut === 'toggle-session-panel') toggleSessionPanel()
+      else if (shortcut === 'toggle-sidebar') setSidebarCollapsed(collapsed => !collapsed)
+      else if (shortcut === 'open-search') openGlobalSearch()
+      else closeActiveTabRef.current()
     }
+    const onCloseTab = () => { if (!modalUiActive()) closeActiveTabRef.current() }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('foxwarm-close-tab', onCloseTab)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('foxwarm-close-tab', onCloseTab)
+    }
   }, [isMobile])
   const currentView: AppView = focusedActiveTab?.type === 'agents'
     ? 'agents'
@@ -746,7 +790,11 @@ function App() {
   // A first-run save receipt names the welcome Session; it opens once status confirms that setup is done.
   const firstRunReceiptRef = useRef<{ sessionId: string | null; deferred: boolean } | null>(null)
   const [welcomeSessionId, setWelcomeSessionId] = useState<string | null>(null)
-  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown; modeChoicePending?: unknown }) => {
+  const [firstRunSecretNotice, setFirstRunSecretNotice] = useState<string | null>(null)
+  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown; modeChoicePending?: unknown; secretFallbackNotice?: string }) => {
+    if (typeof receipt.secretFallbackNotice === 'string' && receipt.secretFallbackNotice) {
+      setFirstRunSecretNotice(receipt.secretFallbackNotice)
+    }
     if (!setupOobeRef.current || !('firstSessionId' in receipt)) return
     firstRunReceiptRef.current = {
       sessionId: typeof receipt.firstSessionId === 'string' && receipt.firstSessionId ? receipt.firstSessionId : null,
@@ -914,7 +962,7 @@ function App() {
         return
       }
       if (tab.type !== 'search') return
-      const nextTitle = tab.searchSubmittedQuery?.trim() || 'History'
+      const nextTitle = tab.searchTitle?.trim() || tab.searchSubmittedQuery?.trim() || 'Search'
       if (tab.title !== nextTitle) {
         updateTab(tab.id, (current) => current.type === 'search' ? { ...current, title: nextTitle } : current)
       }
@@ -1190,6 +1238,7 @@ function App() {
     navigateToTab(AGENTS_TAB_ID)
   }
   const openNodesTab = () => openSystemSection('nodes')
+  const openSystemOverview = () => openSystemSection('overview')
   const [sessionsFilterRequest, setSessionsFilterRequest] = useState<{ status: 'active' | 'waiting'; nonce: number } | null>(null)
   const openSystemSessions = (status: 'active' | 'waiting') => {
     setSessionsFilterRequest(current => ({ status, nonce: (current?.nonce || 0) + 1 }))
@@ -1239,15 +1288,33 @@ function App() {
     navigateToTab(LOGS_TAB_ID)
   }
 
-  // Reuses a blank History tab; a query (from the session filter) is prefilled, not submitted.
-  const openSearchTab = (query?: string) => {
+  // Reuses a blank Search tab. Global search hands over a query to submit, optionally scoped to
+  // one Session; the tab's view runs it once (historySubmit).
+  const [historySubmit, setHistorySubmit] = useState<{ tabId: string; nonce: number } | null>(null)
+  const openSearchTab = (query?: string, options?: { submit?: boolean; sessionId?: string }) => {
     const blank = allTabs.find((tab): tab is Extract<WorkbenchTab, { type: 'search' }> => (
       tab.type === 'search' && !tab.searchStarted && !(tab.searchQuery || '').trim()
     ))
-    const base = blank || makeHistoryTab()
-    const tab = query?.trim() ? { ...base, searchQuery: query.trim() } : base
+    const base = blank || makeSearchTab()
+    // The handed-over search sets the whole scope: a reused tab's Agent choice doesn't narrow it.
+    const tab = query?.trim() ? { ...base, searchQuery: query.trim(), searchAgentName: '', searchSessionId: options?.sessionId || '' } : base
     upsertTab(tab, { activate: true })
     navigateToTab(tab.id)
+    if (options?.submit && query?.trim()) setHistorySubmit(current => ({ tabId: tab.id, nonce: (current?.nonce || 0) + 1 }))
+  }
+  // Opens a Session at a message. Where its timeline can't show it, or the Session is gone (a
+  // deleted fork's Archive stays readable), the Search tab shows the reference: `reference`
+  // when given (a CTX-BLOCK's `B#N`), else the message.
+  const openSessionAtMessage = (sessionId: string, seq: number, reference?: string) => {
+    const inHistory = () => openSearchTab(`sessionId=${sessionId} ${reference || `msg#${seq}`}`, { submit: true })
+    const open = (id: string) => {
+      requestMessageReveal(id, seq, inHistory)
+      void openChatTab(id)
+    }
+    void readSessionsById([sessionId], new AbortController().signal).then(
+      ([session]) => { if (session) open(session.id); else inHistory() },
+      () => open(sessionId),
+    )
   }
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId, 'notification')
 
@@ -1499,6 +1566,10 @@ function App() {
     }
   }
 
+  closeActiveTabRef.current = () => {
+    if (focusedActiveTabId) void closeWorkbenchTab(focusedActiveTabId)
+  }
+
   const moveWorkbenchTabToNewWindow = (tabId: string) => {
     const targetTab = tabsById[tabId]
     if (!targetTab) return
@@ -1527,7 +1598,7 @@ function App() {
           : targetTab.type === 'search'
             ? { kind: 'search' }
           : targetTab.type === 'agents'
-            ? (targetTab.section === 'nodes' ? { kind: 'nodes' } : { kind: 'agents' })
+            ? (targetTab.section === 'nodes' ? { kind: 'nodes' } : targetTab.section === 'overview' || !targetTab.section ? { kind: 'overview' } : { kind: 'agents' })
             : { kind: 'setup' }
       url = makeFoxwarmPopupUrl(window.location.href, popupTarget)
     }
@@ -1819,8 +1890,8 @@ function App() {
       return
     }
 
-    if (route.tabId === SEARCH_TAB_ID || route.tabId.startsWith(HISTORY_TAB_PREFIX)) {
-      upsertTab(route.tabId === SEARCH_TAB_ID ? { id: SEARCH_TAB_ID, type: 'search', title: 'History' } : { id: route.tabId, type: 'search', title: 'History' }, { activate: true })
+    if (route.tabId === SEARCH_TAB_ID || route.tabId.startsWith(SEARCH_TAB_PREFIX) || route.tabId.startsWith(HISTORY_TAB_PREFIX)) {
+      upsertTab({ id: route.tabId, type: 'search', title: 'Search' }, { activate: true })
       return
     }
 
@@ -1921,11 +1992,12 @@ function App() {
 
     if (tab.type === 'logs') return <Suspense fallback={<LazyViewFallback label="Loading logs…" />}><LogsView onBack={onBack} /></Suspense>
 
-    if (tab.type === 'search') return <HistorySearchView
+    if (tab.type === 'search') return <SearchView
       visible={visible} mobileHome={tab.id.startsWith('mobile:')} tabId={tab.id} isMobile={isMobile} timelineView={timelineView}
       showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
-      knownSessions={sidebarSessions.map(session => session.id)} onBack={onBack} onOpenSession={openChatTab}
+      agents={agents} onBack={onBack} onOpenSession={openChatTab} onOpenMessage={openSessionAtMessage} onOpenTask={openTask}
       initialDraft={{ query: tab.searchQuery || '', agentName: tab.searchAgentName || '', sessionId: tab.searchSessionId || '' }}
+      submitNonce={historySubmit?.tabId === tab.id ? historySubmit.nonce : undefined}
       onDraftChange={(draft) => updateTab(tab.id, current => current.type === 'search' ? {
         ...current, searchQuery: draft.query, searchAgentName: draft.agentName, searchSessionId: draft.sessionId,
       } : current)}
@@ -1933,7 +2005,11 @@ function App() {
         ...current,
         searchStarted: true,
         searchSubmittedQuery: draft.query,
-        title: draft.query.trim() || 'History',
+      } : current)}
+      onTitleChange={(title) => updateTab(tab.id, current => current.type === 'search' ? {
+        ...current,
+        searchTitle: title,
+        title: title || 'Search',
       } : current)}
     />
 
@@ -2361,6 +2437,23 @@ function App() {
       <WorkbenchContentProvider layout={workbenchContentLayout}>
         {content}
         {renderStableContent()}
+        {firstRunSecretNotice && (
+          <div
+            role="status"
+            data-first-run-secret-notice
+            className="fixed left-1/2 top-4 z-[70] flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-xl border border-fw-warning-border bg-fw-warning-surface px-4 py-2.5 text-xs text-fw-warning shadow-lg"
+          >
+            <span className="min-w-0 flex-1">{firstRunSecretNotice}</span>
+            <button
+              type="button"
+              onClick={() => setFirstRunSecretNotice(null)}
+              aria-label="Dismiss"
+              className="rounded px-1.5 py-0.5 font-medium hover:bg-fw-hover"
+            >
+              ×
+            </button>
+          </div>
+        )}
         <DragOverlay
           style={draggingItem?.type === 'session' ? undefined : { width: 'max-content', height: 'auto' }}
           modifiers={draggingItem?.type === 'pane' ? [snapCenterToPointer] : undefined}
@@ -2474,9 +2567,7 @@ function App() {
             onKeepSession={openPersistentChatTab}
             onSelectArchitecture={openAgentsView}
             onOpenAgentSettings={openAgentSettings}
-            onSelectSearch={() => openSearchTab()}
-            onSearchMessages={openSearchTab}
-            activeTabType={focusedActiveTab?.type}
+            onOpenSearch={openGlobalSearch}
             onSelectSetup={openSetupView}
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
@@ -2503,8 +2594,8 @@ function App() {
           currentSession={currentContextSessionId}
           onSelectSession={openChatTab}
           onSelectArchitecture={openAgentsView}
-          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : currentView === 'proposals' ? 'proposals' : focusedActiveTab?.type === 'search' ? 'search' : undefined}
-          onSelectSearch={() => openSearchTab()}
+          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : currentView === 'proposals' ? 'proposals' : undefined}
+          onOpenSearch={() => openGlobalSearch()}
           onSelectSetup={openSetupView}
           onSelectLogs={openLogsTab}
           setupActive={currentView === 'setup' || currentView === 'logs'}
@@ -2547,7 +2638,7 @@ function App() {
           )}
         </div>
         <WorkbenchStatusBar running={busyCount} sessions={sessions} nodes={nodeTargets}
-          onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
+          onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenOverview={openSystemOverview} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
           onToggleTerminal={toggleTerminalPanel} terminalVisible={statusTerminalVisible}
           terminalNotice={!statusTerminalTab && noTerminalNode ? t('workbench.terminal.noNode') : undefined}
           currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
@@ -2555,6 +2646,16 @@ function App() {
           onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}
         />
       </div>
+      {searchPalette && <GlobalSearchPalette
+        initialQuery={searchPalette.initialQuery}
+        currentSession={focusedChatSessionId ? { id: focusedChatSessionId, name: sessionTitle(focusedChatSessionId) } : null}
+        agents={agents}
+        onClose={() => closeGlobalSearch(true)}
+        onOpenSession={id => { closeGlobalSearch(false); void openChatTab(id) }}
+        onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference) }}
+        onOpenTask={id => { closeGlobalSearch(false); openTask(id) }}
+        onOpenSearchTab={(query, sessionId) => { closeGlobalSearch(false); openSearchTab(query, { submit: true, sessionId }) }}
+      />}
     </div>,
   )
 }

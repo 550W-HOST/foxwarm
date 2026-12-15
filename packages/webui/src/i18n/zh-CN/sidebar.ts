@@ -3,8 +3,10 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'sidebar.collapse': '收起侧边栏',
+  'sidebar.collapseShortcut': '收起侧边栏（{shortcut}）',
   'sidebar.pinOpen': '固定侧边栏',
   'sidebar.expand': '展开侧边栏',
+  'sidebar.expandShortcut': '展开侧边栏（{shortcut}）',
   'sidebar.switchInstance': '切换实例',
   'sidebar.nav.label': '工作区',
   'sidebar.nav.system': '系统',
@@ -13,7 +15,6 @@ const zh: Translation<typeof en> = {
   'sidebar.nav.proposals': '提案',
   'sidebar.nav.proposalsOpen': '提案：{count} 个待处理',
   'sidebar.nav.search': '搜索',
-  'sidebar.nav.searchTitle': '搜索历史',
   'sidebar.nav.nodes': '节点',
   'sidebar.newSession': '新建会话',
   'sidebar.newSessionOptions': '新建会话选项',

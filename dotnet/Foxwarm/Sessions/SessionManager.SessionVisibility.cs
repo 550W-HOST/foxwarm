@@ -51,8 +51,9 @@ internal sealed partial class SessionManager
         new(this, owner, memoize);
 
     // One caller's Session and Agent list projection over one policy snapshot. Probe results
-    // depend only on a target's relation to the caller (self, parent, child, same Agent) and on
-    // which of its spellings a rule names literally, so they are memoized per such class and the
+    // depend only on a target's relation to the caller (self, parent, child, same Agent), on
+    // whether a Session condition names its Agent and on which of its spellings a rule names
+    // literally, so they are memoized per such class and the
     // cost does not grow with the catalog.
     internal sealed class SessionListVisibility
     {
@@ -71,6 +72,9 @@ internal sealed partial class SessionManager
         // parent.id). They compare the target's canonical ID, not a spelling.
         private readonly HashSet<string> operationIds;
         private readonly string[] operationPatterns;
+        // Agents a Session condition names (`session: {agent}`): a Session of one of them is its
+        // own class rather than one of "another Agent".
+        private readonly HashSet<string> namedAgents;
         private readonly Dictionary<string, bool> classes = new(StringComparer.Ordinal);
         private Dictionary<string, int>? hiddenPerAgent;
 
@@ -87,7 +91,33 @@ internal sealed partial class SessionManager
             literals = Literals(context.Policies);
             (operationIds, operationPatterns) = OperationIds(context.Policies);
             literals.UnionWith(operationIds);
+            namedAgents = NamedAgents(context.Policies);
         }
+
+        private static HashSet<string> NamedAgents(IEnumerable<ToolAuthorizationPolicy> policies)
+        {
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var policy in policies)
+            foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
+            foreach (
+                var selector in new[]
+                {
+                    rule["match"]?["args"]?["sessionId"],
+                    rule["match"]?["args"]?["ownerSessionId"],
+                    rule["resources"]?["targetSession"],
+                    rule["resources"]?["parent"],
+                }
+            )
+                if (SessionWait.Text((selector as JsonObject)?["session"]?["agent"]) is { } agent)
+                    result.Add(agent);
+            return result;
+        }
+
+        // The Agent a class of rows stands for: the caller's, one a rule names, or any other.
+        private string AgentClass(string? agent) =>
+            agent == Agent ? Agent
+            : agent is not null && namedAgents.Contains(agent) ? agent
+            : OtherAgent;
 
         // With an operation ID pattern, the Sessions outside the explicit set are not one class:
         // lists scan their scope and count each row.
@@ -249,7 +279,7 @@ internal sealed partial class SessionManager
             return Class(
                 parent,
                 Child(SessionCatalog.Text(row["parentSessionId"])),
-                agent == Agent,
+                AgentClass(agent),
                 named,
                 unnamed: forms.Any(form => !literals.Contains(form)),
                 references,
@@ -260,7 +290,7 @@ internal sealed partial class SessionManager
         private bool Class(
             bool parent,
             bool child,
-            bool sameAgent,
+            string agentClass,
             IReadOnlyList<string> named,
             bool unnamed,
             IReadOnlyList<string> references,
@@ -269,7 +299,7 @@ internal sealed partial class SessionManager
         {
             var key = string.Join(
                 '\u0001',
-                new[] { parent ? "p" : "-", child ? "c" : "-", sameAgent ? "a" : "-" }
+                new[] { parent ? "p" : "-", child ? "c" : "-", agentClass }
                     .Concat(unnamed ? ["*"] : [])
                     .Concat(named)
                     .Append("\u0002")
@@ -285,25 +315,28 @@ internal sealed partial class SessionManager
                 return known;
             var target = new AuthorizationTarget(
                 parent ? callerParent! : canonical ?? Unnamed,
-                sameAgent ? Agent : OtherAgent,
+                agentClass,
                 child ? Caller : null
             );
             var spellings = named.Concat(unnamed ? [Unnamed] : []).ToArray();
             return classes[key] = Addressable(target, spellings, references);
         }
 
-        private bool UnrelatedVisible(bool sameAgent) =>
-            Class(false, false, sameAgent, [], unnamed: true, []);
+        private bool UnrelatedVisible(string agentClass) =>
+            Class(false, false, agentClass, [], unnamed: true, []);
 
-        private IEnumerable<bool> SameAgentValues(string? scopeAgent) =>
-            scopeAgent is null ? [true, false] : [scopeAgent == Agent];
+        // The Agent classes of a list scope: every class, or the one of its Agent.
+        private IEnumerable<string> AgentClasses(string? scopeAgent) =>
+            scopeAgent is null
+                ? [Agent, OtherAgent, .. namedAgents.Where(agent => agent != Agent).Order(StringComparer.Ordinal)]
+                : [AgentClass(scopeAgent)];
 
         // True when some Session outside the explicit set (self, parent, children and Sessions a
         // rule names) might be listed, so the whole scope must be scanned.
         internal bool Broad(string? scopeAgent, bool? sameAgent = null) =>
             Patterned
-            || SameAgentValues(scopeAgent)
-                .Where(value => sameAgent is null || value == sameAgent)
+            || AgentClasses(scopeAgent)
+                .Where(value => sameAgent is null || (value == Agent) == sameAgent)
                 .Any(UnrelatedVisible);
 
         // True when every Session in scope is listed, so the unfiltered indexed page applies.
@@ -311,10 +344,10 @@ internal sealed partial class SessionManager
         {
             if (Patterned)
                 return false;
-            foreach (var sameAgent in SameAgentValues(scopeAgent))
+            foreach (var agentClass in AgentClasses(scopeAgent))
                 if (
-                    !UnrelatedVisible(sameAgent)
-                    || !Class(false, true, sameAgent, [], unnamed: true, [])
+                    !UnrelatedVisible(agentClass)
+                    || !Class(false, true, agentClass, [], unnamed: true, [])
                 )
                     return false;
             return ExplicitRows()
@@ -392,7 +425,7 @@ internal sealed partial class SessionManager
                 );
             if (Patterned)
                 return manager.Catalog.OffsetPage(int.MaxValue, 0, agent: agent).Count(Admits);
-            if (UnrelatedVisible(agent == Agent))
+            if (UnrelatedVisible(AgentClass(agent)))
                 return Math.Max(0, total - hiddenPerAgent.GetValueOrDefault(agent));
             return ExplicitRows()
                 .Count(row => SessionCatalog.Text(row["agent"]) == agent && Admits(row));

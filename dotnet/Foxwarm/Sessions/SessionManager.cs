@@ -36,6 +36,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.McpClient OutboundMcp => mcp;
     internal SessionRuntimeCredentialStore RuntimeCredentials { get; } = new();
     internal Uri? RuntimeMcpEndpoint { get; set; }
+    private readonly Foxwarm.Telemetry.FoxwarmTraces? Traces;
 
     // Configured ACP runtimes of the active startup configuration.
     internal IReadOnlyDictionary<string, AcpRuntimeConfiguration> AcpRuntimes =>
@@ -53,6 +54,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     /// <summary>Installation activity: the derived index of tool effects and its records.</summary>
     internal ActivityIndex Activity { get; }
+
+    /// <summary>The live feed behind System › Overview, and its rolling counters.</summary>
+    internal Foxwarm.Overview.OverviewFeed Overview { get; }
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly IAsyncDisposable archiveWriter;
     internal TaskService Tasks { get; }
@@ -110,13 +114,15 @@ internal sealed partial class SessionManager : IAsyncDisposable
         // The runtime's features; null is file mode's full profile.
         RuntimeCapabilities? capabilities = null,
         // The hosted tenant profile prompts are built for (AgentMemory); null in file mode.
-        string? memoryProfile = null
+        string? memoryProfile = null,
+        Foxwarm.Telemetry.FoxwarmTraces? traces = null
     )
     {
         Capabilities = capabilities ?? RuntimeCapabilities.File;
         // The model client and Responses WebSockets are the tenant's: the egress guard is on
         // their handlers, and no connection is shared with another runtime.
         http = ProviderHttpRequest.CreateClient(Capabilities.Egress);
+        Traces = traces;
         this.hostPaths = hostPaths;
         websockets = new(clock: options.Clock, egress: Capabilities.Egress, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
@@ -229,6 +235,16 @@ internal sealed partial class SessionManager : IAsyncDisposable
         );
         Catalog.Changed += () => TopologyChanged?.Invoke();
         Catalog.BeforePresentationMutation = BeginCatalogMutation;
+        Overview = new(
+            new(
+                token => Foxwarm.Overview.OverviewTopology.BuildAsync(this, token),
+                LocalProjections,
+                // An idle Session named by an event has no overlay row; its catalog row names it.
+                id => LocalProjection(id) ?? Catalog.Get(id),
+                modelRouting.Cooldowns
+            )
+        );
+        TopologyChanged += Overview.TopologyChanged;
         var recoveringMove = Storage.Identities.ReadPendingMove();
         agents = new AgentCatalog(
             this.root,
@@ -896,6 +912,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     }
                     ObserveChannelTurn(owner, meta);
                 }
+                Overview.SessionChanged(owner.Id);
             }
             Changed?.Invoke(value);
         };
@@ -1032,8 +1049,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
             secrets: secrets,
+            traces: Traces,
             threadAvailability: threadAvailability
-        );
+        )
+        {
+            Overview = Overview,
+        };
         JsonArray Definitions(ConcreteHostModel leaf) =>
             ModelDefinitions(CaptureModelTools(hosted), leaf);
         var chat = new SessionChatService(
@@ -1064,7 +1085,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
             ),
             migrateGoal: MigrateGoalSnapshotAsync,
             parentSessionResolver: _ => hosted.Metadata().ParentSessionId
-        ) { MasterNode = Capabilities.MasterNode };
+        )
+        {
+            MasterNode = Capabilities.MasterNode,
+            Traces = Traces,
+        };
         if (secrets is { } owner)
             // Canonical append runs under the Session state gate: use the last built
             // matcher there. Queue admission (outside the gate) refreshes it.
@@ -1165,6 +1190,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
     }
 
     internal MainBrowserTools Browser { get; } = new();
+
+    /// <summary>Adds the embedding host's tools to master (the Desktop app's desktop_* tools), before Main starts.</summary>
+    internal void AddHostTools(Foxwarm.Nodes.INodeHostTools host) => tools.RegisterHostTools(host);
 
     private Task? shutdown;
 
@@ -1312,6 +1340,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         // A failed drain is not permission to close dependencies beneath its owner.
         await ShutdownAsync(phases);
         await DrainPublicationsAsync();
+        // Its pump reads the catalogs and services closed below.
+        await Overview.DisposeAsync();
         await waitTimeouts.DisposeAsync();
         await waitLiveness.DisposeAsync();
         await ToolScript.DisposeAsync();

@@ -30,8 +30,48 @@ const knownProviderType = {
   description: 'Provider protocol or virtual routing strategy. Omit or leave empty to use the OpenAI protocol.',
 }
 
-const effectiveProviderTypeIs = (providerType: string) => ({
-  anyOf: [
+export const KNOWN_SERVICE_IDS = [
+  'openai',
+  'anthropic',
+  'google',
+  'deepseek',
+  'openrouter',
+  'xai',
+  'kimi',
+  'zhipu',
+  'qwen',
+  'minimax',
+  'mistral',
+  'groq',
+  'ollama',
+  'lmstudio',
+] as const
+
+const SERVICES_BY_DEFAULT_PROVIDER_TYPE: Record<string, readonly string[]> = {
+  'openai-responses': ['openai', 'xai'],
+  anthropic: ['anthropic', 'minimax'],
+  'openai-completions': ['google', 'deepseek', 'openrouter', 'kimi', 'zhipu', 'qwen', 'mistral', 'groq', 'ollama', 'lmstudio'],
+}
+
+const noExplicitProviderType = {
+  allOf: [
+    {
+      anyOf: [
+        { not: { required: ['providerType'] } },
+        { properties: { providerType: { enum: ['', null, false] } } },
+      ],
+    },
+    {
+      anyOf: [
+        { not: { required: ['provider'] } },
+        { properties: { provider: { enum: ['', null, false] } } },
+      ],
+    },
+  ],
+}
+
+const effectiveProviderTypeIs = (providerType: string) => {
+  const branches: Record<string, unknown>[] = [
     {
       required: ['providerType'],
       properties: { providerType: { const: providerType } },
@@ -44,8 +84,17 @@ const effectiveProviderTypeIs = (providerType: string) => ({
         { properties: { providerType: { enum: ['', null, false] } } },
       ],
     },
-  ],
-})
+  ]
+  const defaultServices = SERVICES_BY_DEFAULT_PROVIDER_TYPE[providerType]
+  if (defaultServices?.length) {
+    branches.push({
+      required: ['service'],
+      properties: { service: { enum: defaultServices } },
+      ...noExplicitProviderType,
+    })
+  }
+  return { anyOf: branches }
+}
 
 const positiveInteger = {
   type: 'integer',
@@ -190,13 +239,13 @@ const modelDefaultProperties = {
   ...wsConnectionProperties,
   retryIntervalsMs: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 0, maximum: 2147483647 }, default: [2000, 5000, 10000, 20000, 40000, 60000], description: 'Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults; an alias uses those of its model. Saves apply to the next retry wait; an active wait keeps its deadline.' },
   textRedaction,
-  contextLimit: { ...positiveInteger, description: 'Context limit in tokens.' },
+  contextLimit: { ...positiveInteger, description: 'Context limit in tokens. Known models default to built-in values.' },
   idleCompactMinutes: { type: 'number', minimum: 0, description: 'Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults.' },
   idleCompactMinContextPercent: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults.' },
-  maxOutput: { ...positiveInteger, description: 'Maximum output tokens requested from the provider. Provider-specific extraFields may override this value.' },
+  maxOutput: { ...positiveInteger, description: 'Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value.' },
   providerImageOutputFormat: { enum: ['webp', 'jpeg'], description: 'Format used for optimized input images: webp, or jpeg with PNG for transparent images.' },
-  imageInput: { type: 'boolean', default: true, description: 'Whether the model accepts image input. When false, images stay in the Session but each request to this model sends a short text placeholder instead.' },
-  audioInput: { type: 'boolean', default: false, description: 'Whether the model accepts audio input. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio.' },
+  imageInput: { type: 'boolean', default: true, description: 'Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead.' },
+  audioInput: { type: 'boolean', default: false, description: 'Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio.' },
 }
 
 const tokenRates = {
@@ -211,7 +260,7 @@ const pricing = {
   type: 'object',
   required: ['cached', 'input', 'output'],
   additionalProperties: false,
-  description: 'Estimated USD rates for one concrete model. Token rates are per million tokens; web search is per billable call. Set cached, input and output. Price changes apply to new requests.',
+  description: 'Estimated USD prices per million tokens. Known models default to built-in list prices unless disabled by provider listPrices. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.',
   properties: {
     ...tokenRates,
     webSearchPerCall: { type: 'number', minimum: 0, description: 'USD per billable web search request.' },
@@ -226,10 +275,26 @@ const pricing = {
       },
     },
     longContext: {
-      type: 'object', additionalProperties: false, required: ['aboveInputTokens', 'cached', 'input', 'output'],
-      properties: { aboveInputTokens: { type: 'integer', minimum: 1, description: 'Apply these rates to the whole request when total reported input exceeds this threshold.' }, ...tokenRates },
+      type: 'object', additionalProperties: false, required: ['cached', 'input', 'output'],
+      oneOf: [{ required: ['above'] }, { required: ['aboveInputTokens'] }],
+      properties: { above: positiveInteger, aboveInputTokens: { type: 'integer', minimum: 1, description: 'Apply these rates to the whole request when total reported input exceeds this threshold.' }, ...tokenRates },
     },
   },
+}
+
+const listPrices = {
+  oneOf: [
+    { type: 'boolean' },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        scale: { type: 'number', minimum: 0, description: 'Multiplier applied to built-in list prices for this provider.' },
+        longContext: { type: 'boolean', description: 'Whether built-in long-context rates apply on this provider. Default true.' },
+      },
+    },
+  ],
+  description: 'Control built-in list prices on this provider: false disables them, or an object with scale and/or longContext. Per-model pricing overrides this.',
 }
 
 const modelOverrideProperties = {
@@ -241,10 +306,10 @@ const modelOverrideProperties = {
   effort: modelEffortConfig,
   historyReasoningField: {
     enum: ['reasoning_content', 'reasoning'],
-    description: 'Assistant-history reasoning field used by this Chat Completions provider/model. Defaults to reasoning_content.',
+    description: 'Assistant-history reasoning field used by this Chat Completions provider/model. Known models default to built-in values; otherwise defaults to reasoning_content.',
   },
   messageThreads: { type: 'boolean', description: 'Anthropic Messages: continue Session turns through a server-side message thread, sending only new messages. Needs a provider or relay that passes the message threads beta through. Not eligible for zero data retention. Model entries override the provider default. Default false.' },
-  perMessageEffort: { type: 'boolean', description: 'Anthropic Messages and OpenAI Responses: send effort changes within the conversation so they keep the prompt cache. Enable only for models that support it. Model entries override the provider default. Default false.' },
+  perMessageEffort: { type: 'boolean', description: 'Anthropic Messages and OpenAI Responses: send effort changes within the conversation so they keep the prompt cache. Known models on supporting official services default to built-in values; otherwise default false. Model entries override the provider default.' },
   keepReasoningOnError: { type: 'boolean', description: 'Override the provider default for retaining completed encrypted reasoning after a failed normal Responses stream. False disables retention; this does not resume provider execution.' },
   extraFields: { type: 'object', additionalProperties: true, description: 'Provider-specific request fields.' },
   extraHeaders: { type: 'object', additionalProperties: true, description: 'Provider-specific HTTP headers. Values are passed through to the canonical backend loader.' },
@@ -258,11 +323,12 @@ const modelItem = {
     {
       type: 'object',
       required: ['id'],
-      not: { required: ['sameProviderAs'] },
+      not: { anyOf: ['sameProviderAs', 'service', 'listPrices'].map((field) => ({ required: [field] })) },
       additionalProperties: true,
       properties: {
         id: { type: 'string', minLength: 1, description: 'Internal model identifier used for selection and history attribution.' },
         upstreamModelId: { type: 'string', pattern: '\\S', description: 'Optional model identifier sent to the upstream provider. Omitted uses id; internal selection and history keep id.' },
+        knownAs: { type: 'string', pattern: '\\S', description: 'Optional built-in model ID to borrow default limits, capabilities and list prices from.' },
         sameModelAs: { type: 'string', pattern: '\\S', description: 'Compatible native history model: a whole local model ID or provider/model key. Takes precedence over sameProviderAs; keeps model settings and attribution separate.' },
         ...modelOverrideProperties,
       },
@@ -283,15 +349,41 @@ function restrictProviderFields(providerType: string, fields: string[]) {
   }
 }
 
+const SERVICE_PROTOCOL_GROUPS: ReadonlyArray<{ services: readonly string[]; protocols: readonly string[] }> = [
+  { services: ['openai'], protocols: ['openai', 'openai-responses', 'openai-ws', 'openai-completions'] },
+  { services: ['anthropic', 'minimax'], protocols: ['anthropic'] },
+  { services: ['deepseek'], protocols: ['openai-completions', 'anthropic'] },
+  { services: ['xai'], protocols: ['openai', 'openai-responses', 'openai-completions'] },
+  { services: ['google', 'openrouter', 'kimi', 'zhipu', 'qwen', 'mistral', 'groq', 'ollama', 'lmstudio'], protocols: ['openai-completions'] },
+]
+
+const serviceProtocolRules = SERVICE_PROTOCOL_GROUPS.map(({ services, protocols }) => {
+  const allowedWithEmpty = [...protocols, '']
+  return {
+    if: {
+      required: ['service'],
+      properties: { service: { enum: services } },
+    },
+    then: {
+      properties: {
+        providerType: { anyOf: [{ enum: allowedWithEmpty }, { type: 'null' }, { const: false }] },
+        provider: { anyOf: [{ enum: allowedWithEmpty }, { type: 'null' }, { const: false }] },
+      },
+    },
+  }
+})
+
 const providerObjectEntry = {
   type: 'object',
   additionalProperties: true,
-  not: { anyOf: ['upstreamModelId', 'sameModelAs'].map((field) => ({ required: [field] })) },
+  not: { anyOf: ['upstreamModelId', 'sameModelAs', 'knownAs'].map((field) => ({ required: [field] })) },
   properties: {
+    service: { enum: KNOWN_SERVICE_IDS, description: 'Built-in service shorthand (for example openai, anthropic, google, deepseek). Supplies baseUrl and default providerType; cannot be combined with baseUrl.' },
     providerType: knownProviderType,
     provider: { ...knownProviderType, deprecated: true, description: 'Legacy spelling for providerType. Prefer providerType.' },
     baseUrl: { type: 'string', description: 'Provider API base URL.' },
     apiKey: { type: 'string', description: 'Provider credential. Keep this file private.' },
+    listPrices,
     sameProviderAs: { type: 'string', pattern: '\\S', description: 'Concrete provider whose same internal model IDs have compatible native history. Does not inherit connection settings, tools or prices.' },
     models: { type: 'array', items: modelItem, description: 'Preferred provider model list.' },
     model: {
@@ -325,11 +417,16 @@ const providerObjectEntry = {
   },
   allOf: [
     {
+      if: { required: ['service'] },
+      then: { not: { required: ['baseUrl'] } },
+    },
+    ...serviceProtocolRules,
+    {
       if: effectiveProviderTypeIs('session-hash'),
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ['models', 'model', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -337,7 +434,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ['models', 'model', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -725,6 +822,32 @@ export const APP_CONFIG_SCHEMA = {
     dbWorkers: {
       type: 'boolean',
       description: 'Run the LanceDB/vector owner in a child process. Defaults to true and requires restart.',
+    },
+    otlp: {
+      type: 'object',
+      additionalProperties: false,
+      description: 'Export Foxwarm execution traces via OTLP/HTTP protobuf. Omit this setting to disable export. Changes require restart.',
+      if: { not: { properties: { enabled: { const: false } }, required: ['enabled'] } },
+      then: { required: ['endpoint'] },
+      properties: {
+        enabled: { type: 'boolean', default: true },
+        endpoint: { type: 'string', pattern: '^https?://', description: 'Full traces URL, including the collector path.' },
+        headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Request headers with values supplied through Foxwarm secret references.' },
+        captureContent: {
+          type: 'object',
+          description: 'Select the content to include in traces. Omit these settings to export metadata only.',
+          additionalProperties: false,
+          properties: {
+            systemPrompt: { type: 'boolean', default: false },
+            inputMessages: { type: 'boolean', default: false },
+            outputMessages: { type: 'boolean', default: false },
+            toolDefinitions: { type: 'boolean', default: false },
+            toolArguments: { type: 'boolean', default: false, description: 'Include arguments of authorized tool calls.' },
+            toolResults: { type: 'boolean', default: false },
+            reasoning: { type: 'boolean', default: false, description: 'Include reasoning in the input or output messages selected above.' },
+          },
+        },
+      },
     },
     sessionAutoTitle: {
       type: 'boolean',

@@ -31,7 +31,8 @@ internal sealed class SessionChatService(
             sessionId,
             RequestHistory.FromSnapshot(history),
             prepareRetry,
-            cancellationToken
+            cancellationToken,
+            historyVersion: VersionOf(history)
         );
 
     public Task<ChatResult> ChatAsync(
@@ -48,7 +49,15 @@ internal sealed class SessionChatService(
             prepareRetry,
             cancellationToken,
             commitAssistantSegment,
-            iteration
+            iteration,
+            VersionOf(history)
+        );
+
+    // A rewrite can race the handoff from the turn host. Never assign the new version to
+    // an older root: a mismatch forces recapture before the first attempt.
+    private long? VersionOf(SessionHistory history) =>
+        hosted.Entry.WithState<long?>(state =>
+            ReferenceEquals(history, state.History.Snapshot()) ? state.HistoryVersion : null
         );
 
     private async Task<ChatResult> ChatCoreAsync(
@@ -57,7 +66,8 @@ internal sealed class SessionChatService(
         Func<CancellationToken, Task<bool>>? prepareRetry,
         CancellationToken cancellationToken,
         Func<JsonObject, bool, Task<JsonObject>>? commitAssistantSegment = null,
-        int iteration = 0
+        int iteration = 0,
+        long? historyVersion = null
     )
     {
         var catalog = models.Capture();
@@ -76,6 +86,19 @@ internal sealed class SessionChatService(
         var attempts = 0;
         var committedPrefix = false;
         string? capturedSnapshot = null;
+
+        RequestHistory? RefreshHistory(bool force)
+        {
+            var root = hosted.Entry.WithState(state =>
+            {
+                if (!force && (prepareRetry is null || historyVersion == state.HistoryVersion))
+                    return null;
+                historyVersion = state.HistoryVersion;
+                return state.History.Snapshot();
+            });
+            return root is null ? null : RequestHistory.FromSnapshot(root);
+        }
+
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -108,9 +131,7 @@ internal sealed class SessionChatService(
         {
             // Only the retry-capable owner path carries committed history that the reminder can extend.
             if (prepareRetry is not null && await AppendTaskReminderAsync(cancellationToken))
-                history = hosted.Entry.WithState(state =>
-                    RequestHistory.FromSnapshot(state.History.Snapshot())
-                );
+                history = RefreshHistory(force: true)!;
             return await requests.RequestAsync(
                 sessionId,
                 captured,
@@ -135,12 +156,9 @@ internal sealed class SessionChatService(
                     : async token =>
                     {
                         var changed = await prepareRetry(token);
-                        if (!changed && !committedPrefix)
-                            return null;
+                        var updated = RefreshHistory(changed || committedPrefix);
                         committedPrefix = false;
-                        return hosted.Entry.WithState(state =>
-                            RequestHistory.FromSnapshot(state.History.Snapshot())
-                        );
+                        return updated;
                     },
                 "normal-turn",
                 iteration,
@@ -176,15 +194,20 @@ internal sealed class SessionChatService(
                     token.ThrowIfCancellationRequested();
                     // Dispatch tools against the same concrete leaf used for this attempt's declarations.
                     hosted.ToolModel = new(captured.Catalog, leaf, selectedRawModel);
+                    var (node, cwd) = hosted.Entry.WithState(state =>
+                        (
+                            hosted.ExecutionNode(state.AuthorityEnvelope),
+                            SessionWait.Text(state.AuthorityEnvelope["cwd"]) ?? ""
+                        )
+                    );
                     var current = new EffectiveRequestSelection(
                         leaf.Key,
-                        hosted.Entry.WithState(state =>
-                            hosted.ExecutionNode(state.AuthorityEnvelope)
-                        ),
+                        node,
                         effort,
                         selectedRawModel is not null && !captured.Catalog.Contains(selectedRawModel)
                             ? selectedRawModel
-                            : null
+                            : null,
+                        cwd
                     );
                     var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
                         current,
@@ -193,11 +216,7 @@ internal sealed class SessionChatService(
                     );
                     var rebuild = changed || selectionRecaptured;
                     selectionRecaptured = false;
-                    return rebuild
-                        ? hosted.Entry.WithState(state =>
-                            RequestHistory.FromSnapshot(state.History.Snapshot())
-                        )
-                        : null;
+                    return RefreshHistory(rebuild);
                 },
                 commitAssistantSegment is null
                     ? null
@@ -214,7 +233,8 @@ internal sealed class SessionChatService(
                     && hosted.Entry.WithState(state =>
                     {
                         var now = catalog.Select(state.AuthorityEnvelope);
-                        return now.RawModel == selectedRawModel
+                        return state.HistoryVersion == historyVersion
+                            && now.RawModel == selectedRawModel
                             && now.RawEffort == rawEffort
                             && !state.Queue.Any(item => item.Type == QueueItemType.CompactCommit)
                             && (
@@ -261,6 +281,8 @@ internal sealed class SessionChatService(
     {
         if (tasks is null || hosted.Entry.ProviderContinuationPending)
             return false;
+        // Cancellation counts only until the reminder is taken: taking it resets the Task
+        // progress, so from there the reminder is persisted, or it would be lost for a cycle.
         cancellationToken.ThrowIfCancellationRequested();
         var visible = hosted.Entry.WithState(state => TaskProgress.Sequences(state.History));
         if (TaskReminder.Build(tasks.TaskContext(hosted.Id, visible, true)) is not { } reminder)
@@ -269,22 +291,19 @@ internal sealed class SessionChatService(
         try
         {
             rows = await hosted
-                .Entry.SaveLane.CommitCanonicalAppendWithResultAsync(
-                    state =>
-                    {
-                        var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
-                            state,
-                            [reminder],
-                            [],
-                            false,
-                            false,
-                            () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                        );
-                        rows = operation.AppendedMessages;
-                        return operation;
-                    },
-                    cancellationToken: cancellationToken
-                )
+                .Entry.SaveLane.CommitCanonicalAppendWithResultAsync(state =>
+                {
+                    var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
+                        state,
+                        [reminder],
+                        [],
+                        false,
+                        false,
+                        () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    );
+                    rows = operation.AppendedMessages;
+                    return operation;
+                })
                 .ConfigureAwait(false);
         }
         catch (AuthorityCommittedException)

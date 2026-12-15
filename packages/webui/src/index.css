@@ -20,6 +20,8 @@
   --foxwarm-app-height: 100dvh;
 
   --foxwarm-content-width: 1100px;
+  /* Chat's reading column: replies fill it, so it is narrower than the shared page column. */
+  --foxwarm-chat-content-width: 880px;
   --foxwarm-content-gutter: 1rem;
   --foxwarm-context-minimap-width: 20px;
   /* The usage label below the desktop overview column (minimap or turn scrollbar). */
@@ -185,6 +187,19 @@ html.dark {
 
 .foxwarm-content-gutter {
   padding-inline: var(--foxwarm-content-gutter);
+}
+
+/* The Chat timeline and its composer share one column, so the composer lines up with it. */
+.foxwarm-chat-column {
+  width: 100%;
+  max-width: var(--foxwarm-chat-content-width);
+  min-width: 0;
+  margin-inline: auto;
+}
+
+/* Full width fills the pane with the timeline; the composer keeps the shared page width. */
+.foxwarm-chat-root:has(.foxwarm-chat-messages-content[data-full-width="true"]) {
+  --foxwarm-chat-content-width: var(--foxwarm-content-width);
 }
 
 .foxwarm-chat-composer {

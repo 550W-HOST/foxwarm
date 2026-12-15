@@ -335,15 +335,15 @@ export function sanitizeTabsById(tabsById: Record<string, WorkbenchTab>, root: W
     // current single-row tab model.
     const { pinned: _legacyPinned, ...sanitizedTab } = tab as WorkbenchTab & { pinned?: unknown }
     if (sanitizedTab.type === 'agents') {
-      const section = sanitizedTab.section === 'agents' || sanitizedTab.section === 'sessions' || sanitizedTab.section === 'nodes' || sanitizedTab.section === 'timers' || sanitizedTab.section === 'webhooks' || sanitizedTab.section === 'usage' || sanitizedTab.section === 'activity' ? sanitizedTab.section : undefined
+      const section = sanitizedTab.section === 'overview' || sanitizedTab.section === 'agents' || sanitizedTab.section === 'sessions' || sanitizedTab.section === 'nodes' || sanitizedTab.section === 'timers' || sanitizedTab.section === 'webhooks' || sanitizedTab.section === 'usage' || sanitizedTab.section === 'activity' ? sanitizedTab.section : undefined
       return [[tabId, { id: sanitizedTab.id, type: 'agents', title: 'System', ...(section ? { section } : {}) } as WorkbenchTab]]
     }
     if (sanitizedTab.type === 'vscode') {
       return [[tabId, { ...sanitizedTab, title: codeTitle(sanitizedTab) } as WorkbenchTab]]
     }
     if (sanitizedTab.type === 'search') {
-      const query = typeof sanitizedTab.searchSubmittedQuery === 'string' ? sanitizedTab.searchSubmittedQuery.trim() : ''
-      return [[tabId, { ...sanitizedTab, title: query || 'History' } as WorkbenchTab]]
+      const title = [sanitizedTab.searchTitle, sanitizedTab.searchSubmittedQuery].map(value => typeof value === 'string' ? value.trim() : '').find(Boolean)
+      return [[tabId, { ...sanitizedTab, title: title || 'Search' } as WorkbenchTab]]
     }
     return [[tabId, sanitizedTab as WorkbenchTab]]
   }))

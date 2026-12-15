@@ -22,6 +22,8 @@ export default {
   'approvals.target.session': 'Session {session}',
   'approvals.target.secret': 'Secret {name}',
   'approvals.toolOnNode': '{tool} on {node}',
+  'approvals.grantDetails': 'Grant {grant} · {requester} as {runner}',
+  'approvals.origin.grant': 'From a skill run grant',
   'approvals.origin.script': 'From a script',
   'approvals.origin.timer': 'From a scheduled run',
   'approvals.origin.webhook': 'From a webhook',

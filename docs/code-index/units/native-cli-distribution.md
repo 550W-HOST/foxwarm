@@ -1,6 +1,6 @@
 # Unit: native CLI distribution
 
-Files: `scripts/native-aot/collect-notices.sh`, `scripts/native-aot/package-cli.py`, `scripts/native-aot/downloads.wrangler.json`, `scripts/native-aot/tests/test_package.py`, `scripts/native-aot/PACKAGE-README.md`, `scripts/native-aot/PLATFORM-PACKAGE-README.md`, `scripts/native-aot/NOTICE.md`, `.github/workflows/native-cli-node.yml`
+Files: `scripts/native-aot/collect-notices.sh`, `scripts/native-aot/notices/`, `scripts/native-aot/package-cli.py`, `scripts/native-aot/downloads.wrangler.json`, `scripts/native-aot/tests/test_package.py`, `scripts/native-aot/PACKAGE-README.md`, `scripts/native-aot/PLATFORM-PACKAGE-README.md`, `scripts/native-aot/NOTICE.md`, `.github/workflows/native-cli-node.yml`
 Secondary/integration references: `scripts/release/node-app/channel-manifest.mjs`, `scripts/release/node-app/channel-manifest.test.mjs`, `scripts/native-aot/cli-linux-musl-x64.Dockerfile`, `scripts/native-aot/README.md`, `packages/webui/test/dotnetCliNodeAotLinux.e2e.mjs`
 
 ## Distribution contract
@@ -9,7 +9,7 @@ The full Linux x64 static-musl CLI is distributed at `https://foxwarm.net/downlo
 
 The [native build unit](./dotnet-cli-linux-aot.md) owns compiler inputs, execution qualification and remaining OS dependencies. The Dockerfile's separate `distribution` target collects the complete executable, builder inventory and required dependency notices without changing the qualified compiler invocation. `package-cli.py` selects named release files rather than raw publish output, adds source/build provenance and license/prerequisite documentation, and rejects the complete archive above 26,214,400 bytes. Windows includes `Foxwarm.CliNode.exe`; macOS includes `Foxwarm.CliNode`, `libfoxwarm-pty.dylib` and executable `foxwarm-pty-helper`. Every channel has a SHA-256 sidecar. Debug output, state, SDK/Main, Node, Git and browsers are excluded. Missing notices fail packaging; collected files alone do not establish licensing clearance for a new build.
 
-The musl notice collector derives upstream versions from the installed Alpine packages, removing only the Alpine package revision. Current ICU release tags preserve the dotted version (`release-78.1`), matching Alpine's source recipe; converting it to a hyphenated tag selects a nonexistent ref. Notice downloads remain version-specific and mandatory.
+The musl notice collector derives upstream versions from the installed Alpine packages, removing only the Alpine package revision. It copies the corresponding versioned musl, ICU, OpenSSL, zlib and GCC notice inputs from `scripts/native-aot/notices/` and records their upstream sources. A missing or empty matching notice fails the build; update the vendored texts from the corresponding upstream release tags when package versions change. Notice collection requires no network downloads.
 
 ## Website and publication boundaries
 

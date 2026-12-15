@@ -120,6 +120,11 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
         {origin && <span className="text-xs text-fw-text-muted">· {origin}</span>}
         {timeLeft && !simple && <span data-approval-deadline className="ml-auto text-xs text-fw-text-muted">{timeLeft}</span>}
       </div>
+      {record.grantId && (
+        <div className="mt-1 break-all text-xs text-fw-text-muted">
+          {t('approvals.grantDetails', { grant: record.grantId, requester: record.requester?.session ?? record.requester?.externalId ?? '', runner: record.runAs ?? '' })}
+        </div>
+      )}
       {record.summary && <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs text-fw-text">{record.summary}</div>}
       {workingDirectory && <div data-approval-cwd className="mt-0.5 min-w-0 truncate font-mono text-xs text-fw-text-muted" title={workingDirectory}>{workingDirectory}</div>}
       {!!targets.length && (

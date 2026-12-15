@@ -17,6 +17,8 @@ The desktop Sidebar's top: the brand row, the navigation row and the Nodes menu,
 
 ## Design Decisions
 
+[2026-12-14] User decision: Ctrl/Cmd+B shows or hides the sidebar, and the collapse and expand buttons' tooltips name the key; rules in [D-webui-workbench-shortcuts](./webui-workbench.md#d-webui-workbench-shortcuts).
+
 ### D-sidebar-navigation
 
 [2026-11-03] User decision. The expanded desktop sidebar has, top to bottom: a brand row with the settings split button (`GlobalUiSettingsMenu`: gear opens Setup, attached dropdown opens the menu downward; [2026-11-12]) and the collapse button; compact 32px icon + text navigation rows `System`, `Tasks`, `Search`, `Code ▾`, `Terminal ▾` (`SidebarNavItem`, `data-sidebar-nav=<id>`; the focused tab's entry is highlighted; the Code and Terminal Node/path options stay at the row end); then the Session list. There is no sidebar footer. `Search` opens the History search tab (reusing a blank one); its icon is a magnifier, while the workbench tab keeps the History icon. `Terminal` here creates a new terminal tab, while the status bar's `Terminal panel` toggles the bottom panel. [2026-11-13] With a [window frame provider](./webui-window-frame.md#d-window-frame) the brand row's blank space and the band above the sidebar or rail move the window, extended to the window edges; the sidebar organisation is unchanged. Under the macOS traffic lights the sidebar and rail content start below them.
@@ -32,3 +34,5 @@ The desktop Sidebar's top: the brand row, the navigation row and the Nodes menu,
 - The collapsed rail keeps the same entries at the top: expand, the stacked Setup gear/settings dropdown, then System, Tasks, Search and Nodes icons; `New session` leads the Session rail. Mobile keeps its own shell contract.
 
 [2026-12-07] User decision ([D-proposals-v1](./proposals.md#d-proposals-v1)): a `Proposals` entry joins the row after `Tasks` (`data-sidebar-nav=proposals`), with the open proposal count as trailing text; the collapsed rail shows it after Tasks with a dot while proposals are open, and the mobile home lists it in the More menu. It opens the [Proposals tab](./webui-proposals.md).
+
+[2026-12-14] User decision ([D-webui-global-search](./webui-global-search.md#d-webui-global-search)): `Search` leaves the navigation row, which is `System`, `Tasks`, `Proposals`, `Nodes`; the Session list's search field at the top of the list takes its place. The collapsed rail keeps its Search button (`data-global-search-rail`, tooltip `Search (Ctrl+K)`), which opens the palette and leaves the rail collapsed; it is never highlighted. The mobile home's Search tab still opens the History search page.

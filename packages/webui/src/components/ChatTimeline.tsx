@@ -338,7 +338,7 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   return <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1"><ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} /></div>
 })
 
-/** Where a row's usage badge goes: the header line of its last thread card, or a row under it. */
+/** Where a row's usage badge goes: the header line of a thread card (its first reasoning card, first call card or last card), or a row under it. */
 type UsageBadgePlacement = { kind: 'row' } | { kind: 'tool' } | { kind: 'part'; partIndex: number; webSearch: boolean }
 
 const communicationMarkdown = (text: string) => (
@@ -972,7 +972,7 @@ const MessageRow = memo(function MessageRow({
     collapsedGroup,
     hideFoldedThinking,
     suppressWebSearchCards,
-    usageBadge,
+    usageBadge: ownUsageBadge,
     systemLikeMessage,
     interleavedToolGroup,
     marginClass,
@@ -996,6 +996,8 @@ const MessageRow = memo(function MessageRow({
     }, [messageKey, onToolToggle, row.group?.key]),
   }
   const rowSearchTarget = searchTarget?.rowKey === messageKey ? searchTarget : null
+  // On desktop a segmented request's badge can move to an earlier segment's reasoning (timelineRows).
+  const usageBadge = isMobile ? ownUsageBadge : row.usageBadgeOnEarlierSegment ? null : ownUsageBadge ?? row.requestUsageBadge ?? null
   const inlineUsageBadge = useMemo(() => usageBadge && !isMobile
     ? <ModelUsageBadge inline usage={usageBadge.usage} isMobile={false} callCount={usageBadge.callCount} attribution={usageBadge.attribution} sessionId={sessionId} />
     : null, [usageBadge, isMobile, sessionId])
@@ -1065,8 +1067,14 @@ const MessageRow = memo(function MessageRow({
     || (firstGroupContentPartIndex !== -1 && partIndex < firstGroupContentPartIndex ? hideFoldedThinking : collapsedGroup)
   const showsImages = (surface !== 'grouped' || msg.role !== 'model') && imageParts.length > 0
   const showsToolCalls = row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && msg.parts.some(part => part.functionCall)
-  // A request's usage belongs to the last element of its response.
-  const badgePlacement: UsageBadgePlacement | null = !usageBadge || surface === 'ordinary' ? null
+  // On desktop a request's usage opens its response: the first reasoning card that is shown, else the
+  // first call card. A collapsed group keeps its aggregate on the group header (TimelineGroup).
+  const firstReasoning = usageBadge && !isMobile && !collapsedGroup
+    ? visibleModelParts.find(item => item.reasoningRun && !reasoningFolded(item.partIndex))
+    : undefined
+  const badgePlacement: UsageBadgePlacement | null = !usageBadge ? null
+    : firstReasoning ? (surface === 'all' || belongsToOrdinarySurface(firstReasoning) === (surface === 'ordinary') ? { kind: 'part', partIndex: firstReasoning.partIndex, webSearch: false } : null)
+    : surface === 'ordinary' ? null
     : isMobile ? { kind: 'row' }
       : showsToolCalls ? { kind: 'tool' }
         : showsImages ? { kind: 'row' }
@@ -1156,7 +1164,7 @@ const MessageRow = memo(function MessageRow({
               return <AssistantTextCard sessionId={sessionId} reasoningBadges={!hideMetrics && row.reasoningPresentation[partIndex]?.target === 'text' ? row.reasoningPresentation[partIndex]?.badges : undefined} conversation={conversationDetails || row.conversationPartIndex !== undefined} key={`assistant-text-${partIdx}`} text={part.text || ''} message={msg} annotations={getPartWebSearchAnnotations(part)} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'model' && rowSearchTarget.partIndex === partIndex} />
             })}
             {(surface !== 'grouped' || msg.role !== 'model') && <ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} />}
-            {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup && pairedToolResponse ? <InterleavedToolGroup {...toolDisclosure} trailingBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} nextMsg={pairedToolResponse} messageKeyPrefix={messageKey} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} /> : <ToolCallsBlock {...toolDisclosure} trailingBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} />)}
+            {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup && pairedToolResponse ? <InterleavedToolGroup {...toolDisclosure} usageBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} nextMsg={pairedToolResponse} messageKeyPrefix={messageKey} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} /> : <ToolCallsBlock {...toolDisclosure} usageBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} />)}
             {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup ? null : <ToolResponsesBlock {...toolDisclosure} msg={msg} searchTarget={rowSearchTarget} />)}
             {badgePlacement?.kind === 'row' && usageBadge && <ModelUsageAnchor usage={usageBadge.usage} isMobile={isMobile} callCount={usageBadge.callCount} attribution={usageBadge.attribution} sessionId={sessionId} />}
           </div>

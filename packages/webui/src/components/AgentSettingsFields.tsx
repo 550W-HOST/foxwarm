@@ -71,7 +71,8 @@ export default function AgentSettingsFields({ value, onChange, agentId, agents, 
   const set = (patch: Partial<AgentSettingsDraft>) => onChange({ ...value, ...patch })
   const known = (id: string) => !id || nodes.some(node => node.id === id)
   const withSaved = (ids: string[]) => {
-    const extra = ids.filter(id => !known(id)).map(id => ({ id, type: 'unknown', displayName: id, online: false, services: {} }) as WebUiNodeTarget)
+    // The saved value and the installation default can name the same missing Node.
+    const extra = [...new Set(ids.filter(id => !known(id)))].map(id => ({ id, type: 'unknown', displayName: id, online: false, services: {} }) as WebUiNodeTarget)
     return [...nodes, ...extra]
   }
   const startNode = value.defaultNode

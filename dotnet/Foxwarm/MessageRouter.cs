@@ -47,6 +47,13 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
             await runtime.SubmitAndRunAsync(context.SessionId, item, delivery);
         else
             await runtime.SubmitAndRunAsync(attachmentOwner, item, beforeAdmission, delivery);
+        runtime.Manager.Overview.InputAdmitted(
+            attachmentOwner?.Id ?? context.SessionId,
+            context.Platform,
+            SessionWait.Text(message.Sender?["kind"]) == "identity"
+                ? SessionWait.Text(message.Sender!["id"])
+                : null
+        );
         return new(
             202,
             new JsonObject

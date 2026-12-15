@@ -61,7 +61,7 @@ For `units/{unitName}.md`, cover:
 
 ## Final report format
 
-Send this to the parent with `send_to_session` and use `currentSessionTurnAction:"end_turn"`.
+If this work is a Task assignment, put the report below in `task.complete` as its result, with `currentSessionTurnAction:"end_turn"` when no other assigned work remains. Otherwise send it to the parent with `send_to_session` and `currentSessionTurnAction:"end_turn"`.
 
 ```text
 ## Completed

@@ -79,6 +79,7 @@ internal sealed class SessionRuntime(SessionManager manager)
     public JsonObject[] ListSessions() => manager.ListPresentations();
 
     internal Task<JsonObject[]> ListSessionsAsync() => manager.CatalogPresentationsAsync(null, includeLocal: true);
+    internal Task<SessionSearchRow[]> SearchRowsAsync() => manager.SearchRowsAsync();
 
     internal (long Total, JsonObject[] Page) ListPage(int start, int count) =>
         manager.CatalogMetadataOffset(start, count);
@@ -146,7 +147,7 @@ internal sealed class SessionRuntime(SessionManager manager)
             );
     }
 
-    internal async Task SubmitChannelAsync(SessionOwner owner, QueueItem item, bool polled = false, string? receipt = null)
+    internal async Task SubmitChannelAsync(SessionOwner owner, QueueItem item, bool polled = false, string? receipt = null, Action? beforeAdmission = null)
     {
         await manager.WaitForIdentityMutationAsync(owner.Id);
         owner.Entry.RequireIdentityAuthority();
@@ -159,8 +160,10 @@ internal sealed class SessionRuntime(SessionManager manager)
             {
                 if (!manager.Accepting) throw new OperationCanceledException();
             });
-        else
+        else if (beforeAdmission is null)
             await owner.Registry.Ingress.EnqueueAsync(owner.Id, item);
+        else
+            await owner.Registry.Ingress.EnqueueCheckedAsync(owner.Id, item, beforeAdmission);
     }
 
     internal async Task SubmitExternalAsync(

@@ -55,6 +55,7 @@ internal sealed partial class SessionManager
     )
     {
         var connection = SetupProviderRequests.ParseListRequest(input);
+        var explicitProviderKey = HostModels.Text(connection, "providerKey") ?? "";
         var providerType = HostModels.Text(connection, "providerType")!;
         if (!SetupProviderRequests.IsSupportedProviderType(providerType))
             throw new SetupProviderRequestException(
@@ -63,13 +64,15 @@ internal sealed partial class SessionManager
                 400
             );
         var provider = (JsonObject)connection.DeepClone();
+        provider.Remove("providerKey");
         provider["models"] = new JsonArray("__provider_model_list__");
         var model = SetupProviderRequests.ResolveTransientModel(
             provider,
             models.ConfigurationOwner?.AppConfiguration ?? new JsonObject(),
-            "provider-model-list",
+            explicitProviderKey.Length > 0 ? explicitProviderKey : "provider-model-list",
             "__provider_model_list__",
-            secrets
+            secrets,
+            explicitProviderKey.Length > 0 ? models.Capture() : null
         );
         return await SetupProviderRequests.ListAsync(http, model, cancellationToken);
     }
@@ -79,8 +82,14 @@ internal sealed partial class SessionManager
         CancellationToken cancellationToken
     )
     {
-        var providerKey = TextOrDefault(input["providerKey"] ?? input["provider"], "openai");
-        var providerType = TextOrDefault(input["providerType"], "openai-completions");
+        var explicitProviderKey = TextOrDefault(input["providerKey"] ?? input["provider"], "");
+        var providerKey = explicitProviderKey.Length > 0 ? explicitProviderKey : "openai";
+        var serviceId = TextOrDefault(input["service"], "");
+        var serviceRow = serviceId.Length > 0 ? KnownModels.Default.FindService(serviceId) : null;
+        var providerType = TextOrDefault(
+            input["providerType"],
+            serviceRow?.ProviderType ?? "openai-completions"
+        );
         var baseUrl = TextOrDefault(input["baseUrl"], "");
         var apiKey = TextOrDefault(input["apiKey"], "");
         var rawModels = TextOrDefault(input["models"] ?? input["model"], "");
@@ -97,10 +106,19 @@ internal sealed partial class SessionManager
         var provider = new JsonObject
         {
             ["providerType"] = providerType,
-            ["baseUrl"] = baseUrl,
             ["apiKey"] = apiKey,
             ["models"] = new JsonArray((JsonNode?)JsonValue.Create(testModel)),
         };
+        if (serviceId.Length > 0)
+        {
+            provider["service"] = serviceId;
+            if (baseUrl.Length > 0)
+                provider["baseUrl"] = baseUrl;
+        }
+        else
+        {
+            provider["baseUrl"] = baseUrl;
+        }
         if (input["extraHeaders"] is not null)
             provider["extraHeaders"] = input["extraHeaders"]!.DeepClone();
         var model = SetupProviderRequests.ResolveTransientModel(
@@ -108,7 +126,8 @@ internal sealed partial class SessionManager
             models.ConfigurationOwner?.AppConfiguration ?? new JsonObject(),
             providerKey,
             testModel,
-            secrets
+            secrets,
+            explicitProviderKey.Length > 0 ? models.Capture() : null
         );
         // A key and model check: the request declares no tools.
         var options = ConfiguredModelRequests.Plan(

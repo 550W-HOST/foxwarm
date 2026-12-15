@@ -1,15 +1,18 @@
 // Minimal owned-profile WebDriver client; the product never requires geckodriver.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { until } from './mainHostFixture.mjs';
-export async function launchFirefox(extension, logPath) {
+export async function launchFirefox(extension, logPath, { prefs = {}, headless = true } = {}) {
   const socket = createServer(); socket.listen(0, '127.0.0.1'); await once(socket, 'listening');
   const port = socket.address().port; await new Promise(done => socket.close(done));
   const { open } = await import('node:fs/promises');
   const log = await open(logPath, 'w');
-  const driver = spawn(process.env.FOXWARM_GECKODRIVER || 'geckodriver', ['--port', String(port)], {
+  const geckodriver = process.env.FOXWARM_GECKODRIVER || 'geckodriver';
+  // geckodriver 0.37+ owns the system-access switch; older drivers pass it to Firefox.
+  const driverSystemAccess = execFileSync(geckodriver, ['--help'], { encoding: 'utf8' }).includes('--allow-system-access');
+  const driver = spawn(geckodriver, ['--port', String(port), ...(driverSystemAccess ? ['--allow-system-access'] : [])], {
     stdio: ['ignore', log.fd, log.fd],
   });
   let sid;
@@ -39,8 +42,8 @@ export async function launchFirefox(extension, logPath) {
       browserName: 'firefox', 'moz:firefoxOptions': {
         binary: process.env.FOXWARM_FIREFOX || '/usr/bin/firefox',
         // Needed only by WebDriver to automate extension/browser permission UI.
-        args: ['-headless', '--remote-allow-system-access'],
-        prefs: { 'extensions.webextensions.uuids': JSON.stringify({ 'browser-node@foxwarm.dev': uuid }) },
+        args: [...(headless ? ['-headless'] : []), ...(driverSystemAccess ? [] : ['--remote-allow-system-access'])],
+        prefs: { ...prefs, 'extensions.webextensions.uuids': JSON.stringify({ 'browser-node@foxwarm.dev': uuid }) },
       },
     } } });
     sid = session.sessionId;
@@ -61,8 +64,21 @@ export async function launchFirefox(extension, logPath) {
       return call('/url', { url });
     };
     await goto(`moz-extension://${uuid}/popup/popup.html`);
+    // Browser-chrome evaluation, used to drive the real toolbar popup panel.
+    async function chromeEvaluate(fn, ...args) {
+      await call('/moz/context', { context: 'chrome' });
+      try { return await evaluate(fn, ...args); } finally { await call('/moz/context', { context: 'content' }); }
+    }
+    // Real key input to the focused element of the browser-chrome window, such as an open popup.
+    async function chromeKeys(text) {
+      await call('/moz/context', { context: 'chrome' });
+      try {
+        await call('/actions', { actions: [{ type: 'key', id: 'keyboard', actions: [...text].flatMap(value => [{ type: 'keyDown', value }, { type: 'keyUp', value }]) }] });
+        await call('/actions', undefined, 'DELETE');
+      } finally { await call('/moz/context', { context: 'content' }); }
+    }
     return {
-      version: session.capabilities.browserVersion, uuid, evaluate, goto, close,
+      version: session.capabilities.browserVersion, uuid, evaluate, chromeEvaluate, chromeKeys, goto, close,
       async click(selector) {
         await evaluate(async () => { const tab = await chrome.tabs.getCurrent(); await chrome.tabs.update(tab.id, { active: true }); });
         const element = await call('/element', { using: 'css selector', value: selector });

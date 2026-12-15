@@ -5,6 +5,7 @@ import WorkbenchTabs, { type WorkbenchTabRevealRequest } from './WorkbenchTabs'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
 import type { WorkbenchTab } from '../workbench/types'
 import { useI18n } from '../i18n/react'
+import { isHistoryButton } from '../workbenchShortcuts'
 
 export interface WorkbenchPaneProps {
   paneId: string
@@ -173,7 +174,7 @@ export default function WorkbenchPane({
       data-workbench-focused={focused || undefined}
       data-workbench-collapsed-pane={collapsed ? 'true' : undefined}
       className={`foxwarm-workbench-panel relative flex min-h-0 min-w-0 overflow-hidden border ${containerChromeClass} ${collapsed ? verticalRail ? 'h-full w-12 flex-col' : 'h-10 w-full flex-row items-center' : 'h-full flex-col'}`}
-      onMouseDown={() => onFocusPane(paneId)}
+      onMouseDown={event => { if (!isHistoryButton(event.button)) onFocusPane(paneId) }}
     >
       {collapsed ? (
         <>

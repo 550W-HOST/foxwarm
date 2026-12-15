@@ -1,7 +1,7 @@
 # Unit: Installation lock
 
 Files: `dotnet/Foxwarm/InstallationLock.cs`, `dotnet/Foxwarm.Tests/InstallationLockTests.cs`
-Secondary files: `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm/CliCommands.cs`, `dotnet/Foxwarm/MainLog.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Local.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Local.cs`, `scripts/main.js`, `scripts/main.test.js`
+Secondary files: `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm/CliCommands.cs`, `dotnet/Foxwarm/MainLog.cs`, `dotnet/Foxwarm.Desktop/DesktopShell.Local.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Local.cs`, `scripts/main.js`, `scripts/main.test.js`
 
 ## Purpose
 

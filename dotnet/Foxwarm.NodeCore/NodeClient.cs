@@ -789,6 +789,7 @@ internal sealed partial class NodeClient
         string? code = error switch
         {
             NodeFileException native => native.Code,
+            HostToolException host => host.Code,
             ExecCollisionException => "PERSISTENT_EXEC_ID_COLLISION",
             FileNotFoundException or DirectoryNotFoundException => "ENOENT",
             UnauthorizedAccessException => "EACCES",

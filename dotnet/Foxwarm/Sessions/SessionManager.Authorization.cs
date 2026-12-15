@@ -139,11 +139,15 @@ internal sealed partial class SessionManager
         }
         else if (family == "recall")
         {
+            // A call naming an Agent never has a Session target, whatever else it names (the
+            // handler refuses agentName with sessionId), and neither does an Agent-wide search
+            // of this Agent: a Session rule never matches either.
             if (
-                requested is null
-                && SessionWait.Text(request.Args["vector_query"]) is string vector
-                && SessionGoal.Trim(vector).Length > 0
-                && SessionWait.Text(request.Args["scope"]) != "current-session"
+                request.Args.ContainsKey("agentName")
+                || requested is null
+                    && SessionWait.Text(request.Args["vector_query"]) is string vector
+                    && SessionGoal.Trim(vector).Length > 0
+                    && SessionWait.Text(request.Args["scope"]) != "current-session"
             )
                 return request with { SourceParent = parent };
             requested ??= owner.Id;
@@ -151,10 +155,18 @@ internal sealed partial class SessionManager
         else
             requested ??= owner.Id;
         var target = AuthorizationTarget(requested);
-        // An Archive outlives its catalog row. Without a live row, the requested identity's
-        // Agent names the owner, so same-Agent rules still cover deleted Sessions.
+        // An Archive outlives its catalog row. Without a live row, the Archive's canonical
+        // identity names the owner: the tools read through it, so a Session moved to another
+        // Agent and then deleted is that Agent's, and never-moved deleted history stays with
+        // its own Agent for same-Agent rules.
         if (target is null && family == "archive" && SessionIdentity.IsValid(requested))
-            target = new(requested, SessionIdentity.Agent(requested), null);
+        {
+            var canonical = ArchiveReader(requested).CanonicalSessionId;
+            if (SessionIdentity.IsValid(canonical))
+                target =
+                    AuthorizationTarget(canonical)
+                    ?? new(canonical, SessionIdentity.Agent(canonical), null);
+        }
         return request with { SourceParent = parent, SessionTarget = target };
     }
 
@@ -480,7 +492,7 @@ internal sealed partial class SessionManager
         if (operations is not null)
             request = request with { Operations = operations };
         else if (layers.Any(layer => layer.Policy.HasOperationRules))
-            request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files) };
+            request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy) };
         return new(
             request,
             layers
@@ -716,6 +728,19 @@ internal sealed partial class SessionManager
         }
         else if (policies.Any(policy => ToolAuthorizationEvaluation.NeedsTarget(policy, request)))
             request = PopulateAuthorizationTargets(request, owner);
+        else if (policies.Any(policy => policy.HasOperationRules))
+            // Operation rules read the Session target of every capability that has one, even
+            // when no rule matches the caller's identity: the operation's resource must be
+            // established for the default to apply. A resolution failure leaves the fact
+            // absent, which an operation rule layer treats as unresolved rather than throwing.
+            try
+            {
+                request = PopulateAuthorizationTargets(request, owner);
+            }
+            catch (Exception error) when (error is InvalidDataException or InvalidOperationException)
+            {
+                // The fact stays absent.
+            }
         return request;
     }
 

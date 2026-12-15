@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Acquire the pinned LanceDB managed source and apply Foxwarm's JSON metadata patch."""
+"""Acquire the pinned LanceDB managed source and apply Foxwarm's serialization patch."""
 import argparse
 import hashlib
 import io
@@ -56,4 +56,4 @@ with tempfile.TemporaryDirectory(prefix='foxwarm-lancedb-') as temporary:
         shutil.rmtree(prefix)
     shutil.copytree(stage, prefix)
     (prefix / 'prepared').write_text(source['commit'] + '\n')
-print('Prepared LanceDB ' + source['version'] + ' managed source with explicit JSON metadata.')
+print('Prepared LanceDB ' + source['version'] + ' managed source with Foxwarm\'s serialization patch.')

@@ -11,6 +11,11 @@ export interface RuntimeStatusView {
   secondary?: boolean
   /** The shown retry wait, while Retry now can end it. */
   retryWaitId?: string
+  /**
+   * An explicit wait's stated reason. Status text shows it in place of the label, which stays the
+   * accessible name and leads the tooltip. Model text: render it as plain text only.
+   */
+  reason?: string
   details: Array<[string, string]>
 }
 
@@ -42,7 +47,7 @@ export function describeRuntimeTool(runtime: SessionRuntimeState): { label: stri
   return { label: tool.executionNode && tool.executionNode !== 'master' ? `${label} · ${tool.executionNode}` : label, details }
 }
 
-export function describeRuntimeWaiting(runtime: SessionRuntimeState): { label: string; details: Array<[string, string]> } {
+export function describeRuntimeWaiting(runtime: SessionRuntimeState): { label: string; reason?: string; details: Array<[string, string]> } {
   const wait = runtime.waiting
   if (!wait) return { label: t('runtimeStatus.wait.generic'), details: [] }
   const details: Array<[string, string]> = []
@@ -54,15 +59,17 @@ export function describeRuntimeWaiting(runtime: SessionRuntimeState): { label: s
   if (wait.waitQuestionIds?.length) details.push([t('runtimeStatus.detail.questions'), wait.waitQuestionIds.join('\n')])
   if (wait.waitForInput) details.push([t('runtimeStatus.detail.input'), t('runtimeStatus.detail.waitingExternal')])
   if (wait.timeoutAt) details.push([t('runtimeStatus.detail.wakeDeadline'), formatDateTime(wait.timeoutAt)])
+  // A wait on the user's answer keeps its own label: it asks the user to act.
   if (wait.waitingFor === 'question') return { label: t('sessionRow.question.waiting'), details }
+  const reason = wait.reason?.trim() || undefined
   if (wait.waitingFor === 'all-sessions') {
     const count = wait.pendingSessions?.length ?? Math.max(0, (wait.waitAllSessions?.length || 0) - (wait.satisfiedSessions?.length || 0))
-    return { label: count ? t('runtimeStatus.wait.sessions', { count }) : t('runtimeStatus.wait.sessionsUnknownCount'), details }
+    return { label: count ? t('runtimeStatus.wait.sessions', { count }) : t('runtimeStatus.wait.sessionsUnknownCount'), reason, details }
   }
-  if (wait.waitingFor === 'any-session') return { label: t('runtimeStatus.wait.sessionReply'), details }
-  if (wait.waitingFor === 'exec') { const count = wait.waitExecIds?.length || 1; return { label: count > 1 ? t('runtimeStatus.wait.commands', { count }) : t('runtimeStatus.wait.command'), details } }
-  if (wait.waitingFor === 'input') return { label: t('runtimeStatus.wait.input'), details }
-  return { label: t('runtimeStatus.wait.wake'), details }
+  if (wait.waitingFor === 'any-session') return { label: t('runtimeStatus.wait.sessionReply'), reason, details }
+  if (wait.waitingFor === 'exec') { const count = wait.waitExecIds?.length || 1; return { label: count > 1 ? t('runtimeStatus.wait.commands', { count }) : t('runtimeStatus.wait.command'), reason, details } }
+  if (wait.waitingFor === 'input') return { label: t('runtimeStatus.wait.input'), reason, details }
+  return { label: t('runtimeStatus.wait.wake'), reason, details }
 }
 
 const compactionTriggerKeys = {
@@ -114,7 +121,7 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
     : { kind: 'request', tone: 'accent', label: t('runtimeStatus.requesting'), playful: true, details }
   if (state === 'running-tool' && runtime?.tool?.approval?.status === 'pending') { const tool = describeRuntimeTool(runtime); return { kind: 'waiting', tone: 'warning', label: tool.label, details: [...tool.details, ...details] } }
   if (state === 'running-tool' && runtime) { const tool = describeRuntimeTool(runtime); return { kind: 'tool', tone: 'special', label: tool.label, details: [...tool.details, ...details] } }
-  if (state === 'waiting' && runtime) { const wait = describeRuntimeWaiting(runtime); return { kind: 'waiting', tone: 'warning', label: wait.label, details: [...wait.details, ...details] } }
+  if (state === 'waiting' && runtime) { const wait = describeRuntimeWaiting(runtime); return { kind: 'waiting', tone: 'warning', label: wait.label, ...(wait.reason ? { reason: wait.reason } : {}), details: [...wait.details, ...details] } }
   if (compact) return { kind: 'compact', tone: 'muted', label: t('runtimeStatus.compactingBackground'), secondary: true, details }
   if (state === 'idle' && runtime?.processing) return { kind: 'unknown', tone: 'muted', label: t('runtimeStatus.running'), details }
   return null

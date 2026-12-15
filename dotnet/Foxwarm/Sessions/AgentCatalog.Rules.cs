@@ -93,6 +93,14 @@ internal sealed partial class AgentCatalog
     }
 
     private readonly PolicyLoadWarnings loadWarnings = new();
+    /// <summary>Agents whose own rule layer is not empty.</summary>
+    internal int RuleAgentCount()
+    {
+        lock (stateGate)
+            return metadata.Count(pair =>
+                pair.Value is JsonObject row && AgentRulePolicy.HasLocalLayer(row["rules"])
+            );
+    }
 
     internal ToolAuthorizationPolicy[] RuleLayers(string name) =>
         NamedRuleLayers(name).Select(layer => layer.Policy).ToArray();

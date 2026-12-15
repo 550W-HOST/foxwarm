@@ -17,6 +17,7 @@ type ServerView = {
   cwd?: string
   env?: Record<string, Value>
   headers?: Record<string, Value>
+  protocolVersion?: string
   timeoutSeconds?: number
   enable?: boolean
   oauth?: { scope?: string; clientId?: string; hasClientSecret?: boolean }
@@ -36,6 +37,7 @@ type Form = {
   cwd: string
   env: Pair[]
   headers: Pair[]
+  protocolVersion: string
   timeoutSeconds: string
   enable: boolean
 }
@@ -83,7 +85,7 @@ const alertClass = 'rounded-lg border border-fw-danger-border bg-fw-danger-surfa
 const SECRET_LIST_ID = 'setup-mcp-secret-references'
 
 function emptyForm(): Form {
-  return { name: '', transport: 'auto', url: '', token: '', command: '', args: [], cwd: '', env: [], headers: [], timeoutSeconds: '', enable: true }
+  return { name: '', transport: 'auto', url: '', token: '', command: '', args: [], cwd: '', env: [], headers: [], protocolVersion: '', timeoutSeconds: '', enable: true }
 }
 
 function formOf(entry: ServerEntry): Form {
@@ -99,6 +101,7 @@ function formOf(entry: ServerEntry): Form {
     cwd: server.cwd ?? '',
     env: pairs(server.env),
     headers: pairs(server.headers),
+    protocolVersion: server.protocolVersion ?? '',
     timeoutSeconds: server.timeoutSeconds === undefined ? '' : String(server.timeoutSeconds),
     enable: enabledOf(server),
   }
@@ -122,6 +125,7 @@ function serverOf(form: Form): Record<string, unknown> {
     const headers = map(form.headers)
     if (Object.keys(headers).length > 0) server.headers = headers
   }
+  if (form.protocolVersion.trim()) server.protocolVersion = form.protocolVersion.trim()
   if (form.timeoutSeconds.trim()) server.timeoutSeconds = Number(form.timeoutSeconds)
   return server
 }
@@ -249,6 +253,9 @@ function ServerForm({ initial, revision, existing, onSaved, onCancel, onReload }
     </>}
     <p className={hintClass}>To use a saved secret, enter <code className="font-mono">{'${secret:NAME}'}</code>. Saved secrets are suggested as you type.</p>
     <div className="grid gap-4 sm:grid-cols-2">
+      <label className={labelClass}>Protocol version
+        <input className={`${inputClass} mt-1`} data-mcp-field="protocolVersion" value={form.protocolVersion} onChange={event => set('protocolVersion', event.target.value)} placeholder="SDK default" />
+      </label>
       <label className={labelClass}>Tool call timeout (seconds)
         <input className={`${inputClass} mt-1`} type="number" data-mcp-field="timeoutSeconds" min={1} max={3600} value={form.timeoutSeconds} onChange={event => set('timeoutSeconds', event.target.value)} placeholder="60" />
       </label>

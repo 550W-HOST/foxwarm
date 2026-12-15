@@ -312,10 +312,44 @@ internal sealed partial class ModelConfiguration
         var document = ConfigurationYaml.Parse(raw, "models config");
         Platform?.RemoveCollisions(document, install);
         var (root, resolvedApp, missing) = ResolveModelSecrets(document);
-        var next = HostModels.Parse(root, resolvedApp, Platform?.Catalog);
+        var next = HostModels.Parse(root, resolvedApp, platform: Platform?.Catalog);
         next.PlatformBudget = PlatformBudget;
         next.MissingSecrets = missing;
         return next;
+    }
+
+    /// <summary>
+    /// Validates and resolves an unsaved models YAML draft without mutating active state,
+    /// returning effective values, field provenance, built-in matches, suggestions and warnings.
+    /// </summary>
+    internal JsonObject PreviewEffective(string raw, bool includeRedundant = true)
+    {
+        var rawRoot = ConfigurationYaml.Parse(raw, "models config");
+        JsonObject resolvedRoot;
+        JsonObject resolvedApp;
+        HostModels catalog;
+        lock (gate)
+        {
+            var savedLocked = resolvedWhileLocked;
+            try
+            {
+                IReadOnlyDictionary<string, IReadOnlyList<string>> missing;
+                (resolvedRoot, resolvedApp, missing) = ResolveModelSecrets(rawRoot);
+                catalog = HostModels.Parse(resolvedRoot, resolvedApp);
+                catalog.MissingSecrets = missing;
+            }
+            finally
+            {
+                resolvedWhileLocked = savedLocked;
+            }
+        }
+        return ModelEffectivePreview.Build(
+            rawRoot,
+            catalog,
+            resolvedRoot: resolvedRoot,
+            resolvedApp: resolvedApp,
+            includeRedundant: includeRedundant
+        );
     }
 
     private static object? JsonNodeToObject(JsonNode? node)
@@ -497,10 +531,15 @@ internal sealed partial class ModelConfiguration
                     ["providerType"] = "alias",
                     ["targets"] = new JsonArray(SessionWait.Text(value)?.Trim()),
                 };
+            var declaredService = KnownModels.Default.FindService(
+                HostModels.Text(config, "service")
+            );
             var type =
                 HostModels.Text(config, "providerType")
                 ?? HostModels.Text(config, "provider")
+                ?? declaredService?.ProviderType
                 ?? "openai-completions";
+            // Entries without connection settings of their own.
             var virtualModel = type is "session-hash" or "failover" or "alias";
             var secret = SessionWait.Text(config["apiKey"]) ?? "";
             if (!virtualModel && ModelApiKeys.IsPlaceholder(secret))
@@ -513,37 +552,38 @@ internal sealed partial class ModelConfiguration
                         ? new JsonArray(config["model"]!.DeepClone())
                         : new JsonArray()
                 );
-            drafts.Add(
-                new JsonObject
-                {
-                    ["id"] = key,
-                    ["providerType"] = type,
-                    ["isVirtual"] = virtualModel,
-                    ["baseUrl"] = config["baseUrl"]?.DeepClone() ?? JsonValue.Create(""),
-                    ["apiKey"] = secret,
-                    ["models"] = string.Join(
-                        "\n",
-                        members
-                            .Select(member =>
-                                SessionWait.Text(member) ?? SessionWait.Text(member?["id"])
-                            )
-                            .Where(id => !string.IsNullOrWhiteSpace(id))
-                    ),
-                    ["targets"] = config["targets"] is JsonArray targets
-                        ? targets.DeepClone()
-                        : new JsonArray(),
-                    ["failureThreshold"] =
-                        config["failureThreshold"]?.DeepClone()
-                        ?? (type == "failover" ? JsonValue.Create(5) : null),
-                    ["cooldownMs"] =
-                        config["cooldownMs"]?.DeepClone()
-                        ?? (type == "failover" ? JsonValue.Create(600000) : null),
-                    ["defaultModel"] =
-                        defaultModel?.StartsWith(key + "/", StringComparison.Ordinal) == true
-                            ? defaultModel[(key.Length + 1)..]
-                            : "",
-                }
-            );
+            var draftEntry = new JsonObject
+            {
+                ["id"] = key,
+                ["providerType"] = type,
+                ["isVirtual"] = virtualModel,
+                ["baseUrl"] = config["baseUrl"]?.DeepClone() ?? JsonValue.Create(""),
+                ["apiKey"] = secret,
+                ["models"] = string.Join(
+                    "\n",
+                    members
+                        .Select(member =>
+                            SessionWait.Text(member) ?? SessionWait.Text(member?["id"])
+                        )
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                ),
+                ["targets"] = config["targets"] is JsonArray targets
+                    ? targets.DeepClone()
+                    : new JsonArray(),
+                ["failureThreshold"] =
+                    config["failureThreshold"]?.DeepClone()
+                    ?? (type == "failover" ? JsonValue.Create(5) : null),
+                ["cooldownMs"] =
+                    config["cooldownMs"]?.DeepClone()
+                    ?? (type == "failover" ? JsonValue.Create(600000) : null),
+                ["defaultModel"] =
+                    defaultModel?.StartsWith(key + "/", StringComparison.Ordinal) == true
+                        ? defaultModel[(key.Length + 1)..]
+                        : "",
+            };
+            if (HostModels.Text(config, "service") is { } serviceName)
+                draftEntry["service"] = serviceName;
+            drafts.Add(draftEntry);
         }
         var diagnostics = new JsonObject
         {

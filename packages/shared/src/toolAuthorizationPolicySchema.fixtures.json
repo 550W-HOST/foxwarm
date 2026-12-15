@@ -2,6 +2,21 @@
   "description": "Tool authorization policies with the Main server parser's verdict. The shared schema must accept every valid policy and reject every invalid one except those marked server-only (rules the parser checks across fields) or yaml-syntax.",
   "cases": [
     {
+      "name": "skill-run-grants",
+      "yaml": "version: 1\nrules: []\nskillRunGrants:\n  - id: probe\n    skill: inspection/probe\n    runAs: worker/main\n    timeoutSecs: 120\n    callers: [{agent: review, session: review/main}, {externalId: example-client}]\n",
+      "valid": true
+    },
+    {
+      "name": "scripted-skill-run-grants",
+      "yaml": "version: 1\nscript: return []\nskillRunGrants:\n  - id: probe\n    skill: inspection/probe\n    runAs: worker/main\n    timeoutSecs: 120\n    callers: [{agent: review, session: review/main}, {externalId: example-client}]\n",
+      "valid": true
+    },
+    {
+      "name": "skill-run-grants-mixed-caller-selector",
+      "yaml": "version: 1\nskillRunGrants:\n  - id: probe\n    skill: inspection/probe\n    runAs: worker/main\n    timeoutSecs: 120\n    callers: [{agent: review, session: review/main}, {agent: review, externalId: example-client}]\n",
+      "valid": false
+    },
+    {
       "name": "minimal",
       "yaml": "version: 1\n",
       "valid": true
@@ -169,6 +184,16 @@
     {
       "name": "operation-tool-selector",
       "yaml": "version: 1\nrules:\n  - op: env.exec\n    tool: exec\n    action: deny\n",
+      "valid": false
+    },
+    {
+      "name": "session-agent",
+      "yaml": "version: 1\nrules:\n  - match:\n      agent: worker\n      tool: { source: builtin, name: recall }\n      args: { sessionId: { session: { agent: coordinator } } }\n    action: allow\n  - op: history.read\n    targetSession: { session: { agent: coordinator, sameAgent: true } }\n    action: deny\n",
+      "valid": true
+    },
+    {
+      "name": "session-agent-not-a-name",
+      "yaml": "version: 1\nrules:\n  - tool: { source: builtin, name: recall }\n    args: { sessionId: { session: { agent: 'a/b' } } }\n    action: allow\n",
       "valid": false
     },
     {

@@ -16,6 +16,10 @@ internal sealed class McpConfiguration
 
     internal McpConfiguration(IConfigDocumentStore documents) => this.documents = documents;
 
+    // Protocol revisions accepted by ModelContextProtocol.Core 2.2.0 (its list is internal).
+    private static readonly string[] ProtocolVersions =
+        ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+
     private readonly SemaphoreSlim mutation = new(1, 1);
     private readonly object gate = new();
     private JsonObject? live;
@@ -279,6 +283,12 @@ internal sealed class McpConfiguration
             && (config["enable"] is not JsonValue enabled || !enabled.TryGetValue<bool>(out _))
         )
             throw new InvalidDataException("MCP enable must be boolean.");
+        if (config["protocolVersion"] is null)
+            config.Remove("protocolVersion");
+        else if (!ProtocolVersions.Contains(SessionWait.Text(config["protocolVersion"])))
+            throw new InvalidDataException(
+                "MCP protocolVersion must be null or one of: " + string.Join(", ", ProtocolVersions) + "."
+            );
         if (config["timeoutSeconds"] is not null)
         {
             var timeout = SessionWait.Number(config["timeoutSeconds"]);

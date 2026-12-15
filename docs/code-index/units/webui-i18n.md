@@ -55,6 +55,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `system` | System page frame, section tabs and subtitles, Sessions section (filters, rows, inspector, timeline switch), the token usage pie |
 | `systemAgents` | System › Agents: rows, inspector tabs (Overview, Prompt, Rules, Settings), prompt and rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
 | `agentCreation` | New session / New agent dialog, its validation messages and the shared Agent settings fields |
+| `systemOverview` | System › Overview: inputs, the Main server's Session rows and hubs, targets, the selected Session's trace, Latest and the counters |
 | `systemNodes` | System › Nodes table, cards and row actions |
 | `nodeSetup` | New nodes dialog (platforms and methods, Browser and Android steps, pending approvals), its reconnect mode for an existing Node and Node deletion |
 | `systemTimers` | System › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |
@@ -63,7 +64,8 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `systemUsage` | System › Usage: periods, groupings, purposes, totals, charts, tables, text redaction statistics and failure reasons |
 | `systemActivity` | System › Activity: periods, kinds, outcomes, sources, initiators, approval and rule labels, scope chips, rows and details |
 | `tasks` | Tasks list, Board, filters, details, comments, owner changes, the New task dialog, and the Task status labels (`taskStatusLabel`) also shown by the status bar's task preview |
-| `historySearch` | Search: form, availability hints, result range rows, errors |
+| `globalSearch` | [Global search](./webui-global-search.md): the sidebar search field, the rail tooltip, the palette's groups, rows, states and key hints |
+| `historySearch` | Search tab and mobile Search page: box, scope chips, result cards, availability hints, range rows, errors |
 | `chat` | The Chat frame: header, connection and history notices, find in chat, Code launch, usage totals, the sent version and debug dialogs |
 | `timeline` | Timeline cards: messages and their actions, time separators, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks |
 | `tools` | Tool cards, exec and file links, diffs and tool results |
@@ -84,6 +86,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `boot` | The startup and recovery screen and the reload confirmation |
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
 | `simple` | [Simple mode](./webui-simple-mode.md): the first-run mode choice, the header and its menu, progress cards, the read-only view, the mode switch in the UI settings menu. Copy for non-technical users without Session, Agent, Node or Task wording |
+| `setup` | [Setup › Models](./webui-setup-view.md): Overview, redundant-setting cleanup review, model override sheet, provider settings dialog, add-provider flow and first-run connect screen |
 
 In extracted areas these stay as they are in every language: content from the model, tools, Sessions and the backend (messages, tool names, arguments and results, error text received from the server, Session and model names); protocol names shown as tags (system message kinds such as `event` or `wait-timeout`); compact unit-letter durations in standalone timing badges (tool cards, usage badges, the sequence view: `5m3s`, `450ms`), while a duration inside a translated phrase uses the localized `formatPhraseDuration` (`Elapsed 7m 3s`); key names in shortcuts (`Ctrl+Enter`); LaTeX and Mermaid source labels; `ctl` command syntax; and the debug snapshot's JSON.
 
@@ -96,4 +99,4 @@ In extracted areas these stay as they are in every language: content from the mo
 
 ## Open Questions
 
-- Backend error text, Setup, Logs, the workbench tab titles and the remaining dialogs are English until their batches. Within the extracted areas, the Session inspector's raw runtime state and phase, rule action values (`allow`, `deny`, `ask`) and redaction detector labels stay as stored.
+- Backend error text, the remaining Setup tabs (Appearance, Config, Authorization, MCP, Secrets, Notifications), Logs, the workbench tab titles and the remaining dialogs are English until their batches. Within the extracted areas, the Session inspector's raw runtime state and phase, rule action values (`allow`, `deny`, `ask`) and redaction detector labels stay as stored.

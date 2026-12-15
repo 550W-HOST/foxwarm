@@ -35,7 +35,7 @@ public sealed partial class ToolAuthorizationEffectsTests
 
     // The bytes the next provider request would carry for a script result.
 
-    private static async Task<byte[]?> Promoted(SessionManager manager, JsonObject result)
+    internal static async Task<byte[]?> Promoted(SessionManager manager, JsonObject result)
     {
         var message = new JsonObject
         {

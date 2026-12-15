@@ -13,7 +13,8 @@ internal readonly record struct FrameRect(double X, double Y, double Width, doub
 /// The Desktop hosts' custom window frame message: drag rectangles for the window's title
 /// area and the page's color scheme. Both hosts accept it only from a top-level document of
 /// the selected instance and ignore anything that doesn't match this exact shape. The only
-/// other page-to-host message is <see cref="DesktopInstanceMenuRequest"/>.
+/// other page-to-host messages are <see cref="DesktopInstanceMenuRequest"/> and
+/// <see cref="DesktopCloseWindowRequest"/>.
 /// </summary>
 internal sealed record DesktopFrameRegions(IReadOnlyList<FrameRect> Regions, bool Dark)
 {

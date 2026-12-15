@@ -14,7 +14,7 @@ Owns Session row presentation across Normal (compact) and Detailed densities, in
 | `DetailedChildrenToggle(props)` | SessionRowContent.tsx | Detailed-row children disclosure: chevron plus optional `N children · K active` label, placed on the Field, Status or title line; non-interactive in the drag overlay |
 | `useSessionListCompact()` / `loadSessionListCompact(storage?)` | sessionListDensity.ts | Browser-local Normal vs Detailed density preference (`foxwarm_session_list_compact_v1`), synchronized across tabs and mounted roots |
 | `useSessionListDetailedFields()` / `loadSessionListDetailedFields(storage?)` | sessionListFields.ts | Browser-local Detailed-row Status toggle and field toggles (`foxwarm_session_list_detailed_fields_v1`), synchronized across tabs and mounted roots; options missing from a stored selection keep their defaults |
-| `resolveDetailedRowStatus(session, now?)` | sessionListFields.ts | Priority-ordered Detailed status-line resolver (question/approval waiting → `llm-failed` → running/compacting/waiting → idle queued → muted `lastReplyExcerpt`) |
+| `resolveDetailedRowStatus(session, now?)` | sessionListFields.ts | Priority-ordered Detailed status-line resolver (question/approval waiting → `llm-failed` → running/compacting/waiting → idle queued → muted `lastReplyExcerpt`); live activity or a wait's [stated reason](../threads/session-runtime-presentation.md#d-runtime-wait-reason) replaces the runtime summary, which leads the title |
 | `getResolvedSessionNodeId(session)` | sessionNode.ts | Effective Node resolution shared with Architecture: running tool `executionNode`, then session `currentNode`, then `master` |
 
 ## Behavior

@@ -29,7 +29,7 @@ The project targets plain `net10.0` with `SupportedOSPlatform("windows10.0.17763
 - **Wake and network**: `WM_POWERBROADCAST` resume and `NetworkChange.NetworkAddressChanged` call the controller's `NetworkChanged()`.
 - **Log**: `start` (with background, url and version), unhandled exceptions as `crash` with their stack, before the process ends.
 - **Shutdown**: `WM_QUERYENDSESSION` never vetoes; `WM_ENDSESSION` runs Quit for up to five seconds.
-- **Desktop tools**: `WindowsDesktop` (with `WindowsImageEncoder` and `DesktopNative`) is the desktop driver: WTS session and input-desktop state, GDI capture with WIC scaling and encoding, `SendInput`. See [Node app desktop tools](./node-app-desktop.md#windows-driver).
+- **Desktop tools**: `WindowsDesktop` (with `WindowsImageEncoder` and `WindowsDesktopNative`, in `Foxwarm.WindowsShell`, shared with the Desktop app) is the desktop driver: WTS session and input-desktop state, GDI capture with WIC scaling and encoding, `SendInput`. See [Desktop control tools](./node-app-desktop.md#windows-driver).
 - **Language**: `GetUserDefaultUILanguage` through `LCIDToLocaleName` selects the shared strings (no .NET culture data needed).
 
 ## Installer

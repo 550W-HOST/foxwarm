@@ -168,6 +168,10 @@ internal static class ToolScriptToolDefinitions
       "additionalProperties": false,
       "required": ["skillName"],
       "properties": {
+        "grant": {
+          "type": "string",
+          "description": "Optional installation grant for running the named skill as its configured Session."
+        },
         "skillName": {
           "type": "string",
           "description": "Skill to run."

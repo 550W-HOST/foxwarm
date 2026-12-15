@@ -181,6 +181,30 @@ public sealed class CtlCommandTests
         Assert.Equal("'x'", timer.Text("message"));
     }
 
+    // A boolean flag with a constant (`--all-agents`) fills the same argument as `--agent`.
+    [Fact]
+    public void Constant_flags_fill_their_argument_exclusively_and_read_back()
+    {
+        Assert.Equal(
+            "*",
+            Target("history recall --vector-query x --all-agents").Args["agentName"]!.GetValue<string>()
+        );
+        Assert.False(Target("history recall --vector-query x --no-all-agents").Args.ContainsKey("agentName"));
+        Assert.Contains(
+            "`--agent` and `--all-agents` cannot be combined",
+            Error("history recall --vector-query x --agent beta --all-agents").Message
+        );
+        foreach (var agent in new[] { "*", "beta" })
+        {
+            var written = CtlCommandText.For(
+                "recall",
+                new JsonObject { ["vector_query"] = "x", ["agentName"] = agent }
+            );
+            Assert.Equal(agent, Target(written).Args["agentName"]!.GetValue<string>());
+            Assert.Equal(agent == "*", written.Contains("--all-agents"));
+        }
+    }
+
     // Selection intent is read from the command words, even when the call is invalid.
     [Theory]
     [InlineData("node select box", null, true)]

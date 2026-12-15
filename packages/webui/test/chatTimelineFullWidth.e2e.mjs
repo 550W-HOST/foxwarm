@@ -7,9 +7,9 @@ import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
 
 // Real Chat over a scripted history at a wide desktop pane: non-user messages fill the timeline's
-// content width while user bubbles keep their 80% cap, and each request's usage badge sits on the
-// last element of its response: inline at the end of a thread card's header line, or in a
-// right-aligned row under a plain reply.
+// content width while user bubbles keep their 80% cap, and each request's usage badge sits inline at
+// the end of a thread card's header line (its first reasoning card, else its first call card), or in
+// a right-aligned row under a plain reply.
 const webui = new URL('..', import.meta.url).pathname
 const shots = process.env.FOXWARM_FULL_WIDTH_SCREENSHOTS
 let browser, page, server, fixtureUrl
@@ -25,6 +25,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { setLocalePreference } from './src/i18n'
     const params = new URLSearchParams(location.search)
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
@@ -34,8 +35,8 @@ before(async () => {
     const usage = (cachedTokens, inputTokens, outputTokens) => ({ usage: { cachedTokens, inputTokens, outputTokens }, modelId: 'local/wire', llmRequestTiming: { startedAt: at() - 4000, completedAt: at(), durationMs: 4000 } })
     const messages = [
       row('user', [{ text: 'Please check the build and summarise it.' }]),
-      // One request: reasoning, then a call. Its usage belongs to the call's card.
-      row('model', [{ thinking: 'Run the build first.' }, { functionCall: { id: 'call-build', name: 'exec', args: { command: 'npm run build -- --mode production --verbose --and-a-long-tail-of-flags', summary: 'Build' } } }], usage(80000, 1200, 40)),
+      // One request: reasoning, then a call. Its usage ends the reasoning card's header line.
+      row('model', [{ thinking: 'Run the build first, then read the timeline component to confirm where each usage badge ends up.' }, { functionCall: { id: 'call-build', name: 'exec', args: { command: 'npm run build -- --mode production --verbose --and-a-long-tail-of-flags' } } }], usage(80000, 1200, 40)),
       row('tool', [{ functionResponse: { tool_use_id: 'call-build', name: 'exec', response: { output: 'build passed' }, executionTiming: { startedAt: at() - 2500, completedAt: at(), durationMs: 2500 } } }]),
       row('model', [{ functionCall: { id: 'call-read', name: 'read', args: { filePath: 'packages/webui/src/components/ChatTimeline.tsx' } } }], usage(81000, 300, 30)),
       row('tool', [{ functionResponse: { tool_use_id: 'call-read', name: 'read', response: { output: 'file contents' } } }]),
@@ -66,7 +67,7 @@ before(async () => {
       }) }
     }
     window.WebSocket = Socket
-    createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} />)
+    setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} fullWidth={params.get('fullWidth') !== 'false'} />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-full-width-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -81,12 +82,12 @@ before(async () => {
 })
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
 
-async function mount(view, width = 1200) {
+async function mount(view, width = 1200, { fullWidth = true, lang = 'en' } = {}) {
   await page.setViewport({ width, height: 1000 })
-  await page.goto(`${fixtureUrl}/?view=${view}`, { waitUntil: 'load' })
+  await page.goto(`${fixtureUrl}/?view=${view}&fullWidth=${fullWidth}&lang=${lang}`, { waitUntil: 'load' })
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('PLAIN-REPLY'))
   await wait(300)
-  if (shots) await page.screenshot({ path: join(shots, `${view}-${width}.png`) })
+  if (shots) await page.screenshot({ path: join(shots, `${view}-${width}${fullWidth ? '' : '-column'}${lang === 'en' ? '' : '-' + lang}.png`) })
 }
 
 /** The committed row whose text includes `text`; the last match wins. */
@@ -133,13 +134,13 @@ test('a Conversation reply fills the timeline width', async () => {
   assert.ok(near(reply[0].left, timeline.left) && near(reply[0].right, timeline.right), JSON.stringify({ reply, timeline }))
 })
 
-for (const width of [1200, 800]) test(`each request badge sits on the last element of its response (Detailed, ${width}px)`, async () => {
+for (const width of [1200, 800]) test(`each request badge sits on a header line of its response or under a plain reply (Detailed, ${width}px)`, async () => {
   await mount('detailed', width)
   // One badge per usage-bearing request, each with its API duration.
   assert.deepEqual(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => badge.querySelector('[data-usage-timing-kind="api"]')?.textContent)), ['4s', '4s', '4s', '4s'])
 
   // A call's badge ends its card's header line, after the duration, without adding height.
-  for (const text of ['npm run build', 'ChatTimeline.tsx']) {
+  for (const text of ['ChatTimeline.tsx']) {
     const placement = await (await rowWith(text)).evaluate(row => {
       const cards = row.querySelectorAll('.foxwarm-tool-card')
       const card = cards[cards.length - 1]
@@ -163,10 +164,18 @@ for (const width of [1200, 800]) test(`each request badge sits on the last eleme
     assert.ok(placement.durationBeforeBadge, `${text}: ${JSON.stringify(placement)}`)
   }
   assert.ok(await (await rowWith('npm run build')).$('[data-tool-execution-time]'), 'the exec card shows its duration')
-  // At a narrower pane the long command truncates; the badge keeps its full width.
-  if (width < 1000) assert.equal(await (await rowWith('npm run build')).$eval('.foxwarm-tool-call-summary', element => element.scrollWidth > element.clientWidth), true)
-  // The reasoning card before the call carries no badge of its own.
-  assert.equal(await (await rowWith('npm run build')).$$eval('[data-usage-badge]', badges => badges.length), 1)
+  // At a narrower pane the reasoning preview truncates; the badge keeps its full width.
+  if (width < 1000) assert.deepEqual(await (await rowWith('npm run build')).evaluate(row => ({
+    preview: row.querySelector('.foxwarm-reasoning-preview').scrollWidth > row.querySelector('.foxwarm-reasoning-preview').clientWidth,
+    badge: row.querySelector('[data-usage-badge]').scrollWidth <= row.querySelector('[data-usage-badge]').clientWidth,
+  })), { preview: true, badge: true })
+  // Reasoning before the call takes the badge at the end of its header line; the call card has none.
+  const reasoned = await (await rowWith('npm run build')).evaluate(row => {
+    const header = row.querySelector('.foxwarm-reasoning-header')
+    const badge = row.querySelector('[data-usage-badge]')
+    return { count: row.querySelectorAll('[data-usage-badge]').length, inHeader: header.contains(badge), last: header.lastElementChild.contains(badge), tool: !!row.querySelector('.foxwarm-tool-header-toggle [data-usage-badge]') }
+  })
+  assert.deepEqual(reasoned, { count: 1, inHeader: true, last: true, tool: false })
 
   // An ask_user card carries its badge at the end of its header line, not in a row under it.
   const ask = await (await rowWith('ASK-CARD')).evaluate(row => {
@@ -236,9 +245,41 @@ test('Grouped puts the aggregate badge on the group header and per-row badges in
   await wait(300)
   const expanded = await page.$eval('[data-chat-timeline="committed"] [data-tool-group-card]', card => ({
     header: card.querySelector('.foxwarm-tool-group-header').querySelectorAll('[data-usage-badge]').length,
-    rows: [...card.querySelectorAll('.foxwarm-tool-header-toggle')].filter(header => header.querySelector('[data-usage-badge]')).length,
+    tools: [...card.querySelectorAll('.foxwarm-tool-header-toggle')].filter(header => header.querySelector('[data-usage-badge]')).length,
+    reasoning: [...card.querySelectorAll('.foxwarm-reasoning-header')].filter(header => header.querySelector('[data-usage-badge]')).length,
   }))
-  assert.deepEqual(expanded, { header: 0, rows: 2 })
+  assert.deepEqual(expanded, { header: 0, tools: 1, reasoning: 1 })
   assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 4)
   if (shots) await page.screenshot({ path: join(shots, 'grouped-expanded-1200.png') })
 })
+
+// With Full width off, Chat reads in its own 880px column (other pages keep the shared 1100px),
+// centred, with the composer aligned to it; Full width fills the pane.
+const columns = () => page.evaluate(() => {
+  const box = selector => { const rect = document.querySelector(selector).getBoundingClientRect(); return { left: rect.left, right: rect.right, width: rect.width } }
+  return { content: box('.foxwarm-chat-messages-content'), composer: box('.foxwarm-chat-composer-inner'), scroller: box('.foxwarm-chat-messages') }
+})
+for (const [view, width, lang] of [['detailed', 1440, 'en'], ['conversation', 1440, 'zh-CN'], ['detailed', 1920, 'zh-CN'], ['conversation', 1920, 'en']]) {
+  test(`Chat reads in an 880px column unless Full width is on (${view}, ${width}px, ${lang})`, async () => {
+    await mount(view, width, { fullWidth: false, lang })
+    const narrow = await columns()
+    assert.ok(near(narrow.content.width, 880), JSON.stringify(narrow))
+    assert.ok(near(narrow.composer.left, narrow.content.left) && near(narrow.composer.right, narrow.content.right), JSON.stringify(narrow))
+    // Centred in the scroller's content box, whose right padding also holds the overview column.
+    const style = await page.$eval('.foxwarm-chat-messages', element => { const value = getComputedStyle(element); return { left: parseFloat(value.paddingLeft), right: parseFloat(value.paddingRight) } })
+    const innerLeft = narrow.scroller.left + style.left, innerRight = narrow.scroller.right - style.right - (await page.$eval('.foxwarm-chat-messages', element => element.offsetWidth - element.clientWidth))
+    assert.ok(near(narrow.content.left - innerLeft, innerRight - narrow.content.right, 2), JSON.stringify({ narrow, innerLeft, innerRight }))
+    // Replies fill the column; a user bubble keeps its 80% cap of it.
+    const timeline = await timelineBox()
+    const reply = view === 'conversation'
+      ? await page.$$eval('[data-chat-timeline="committed"] [data-conversation-body]', rows => { const box = rows.find(row => row.textContent.includes('PLAIN-REPLY')).firstElementChild.getBoundingClientRect(); return { left: box.left, right: box.right } })
+      : await wrapperBox(await rowWith('PLAIN-REPLY'))
+    assert.ok(near(reply.left, timeline.left) && near(reply.right, timeline.right), JSON.stringify({ reply, timeline }))
+    const bubble = await (await rowWith('Please check the build')).evaluate(element => element.querySelector('.foxwarm-user-message-bubble').getBoundingClientRect().width)
+    assert.ok(bubble <= 880 * 0.8 + 1)
+
+    await mount(view, width, { fullWidth: true, lang })
+    const wide = await columns()
+    assert.ok(wide.content.width > 880 + 100, JSON.stringify(wide))
+  })
+}

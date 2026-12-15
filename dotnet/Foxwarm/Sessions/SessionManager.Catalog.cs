@@ -26,6 +26,13 @@ internal sealed partial class SessionManager
             return localVisible.Values.Select(row => (JsonObject)row.DeepClone()).ToArray();
     }
 
+    /// <summary>One Session's visible overlay row, or null when it has none. Never loads an owner.</summary>
+    internal JsonObject? LocalProjection(string id)
+    {
+        lock (presentationGate)
+            return localVisible.TryGetValue(id, out var row) ? (JsonObject)row.DeepClone() : null;
+    }
+
     private static JsonObject SnapshotProjection(SessionSnapshot snapshot)
     {
         var raw = new JsonObject { ["id"] = snapshot.Id };
@@ -230,7 +237,8 @@ internal sealed partial class SessionManager
             return;
         var context = ExecutionPlacement(owner);
         var runtime = owner.RuntimeSnapshot(meta);
-        var runningExecs = RunningExecs(owner).Length;
+        var execs = RunningExecs(owner);
+        var runningExecs = execs.Length;
         var active =
             runningExecs > 0
             || runtime["processing"]?.GetValue<bool>() == true
@@ -290,7 +298,14 @@ internal sealed partial class SessionManager
             projected["_runtimeState"] = runtime;
         // Volatile only: a Session keeps its local projection while background commands run.
         if (runningExecs > 0)
+        {
             projected["_runningExecs"] = runningExecs;
+            // Where they run, which need not be the Session's current Node.
+            var nodes = new JsonObject();
+            foreach (var group in execs.GroupBy(exec => exec.NodeId, StringComparer.Ordinal))
+                nodes[group.Key] = group.Count();
+            projected["_runningExecNodes"] = nodes;
+        }
         if (persisted is not null)
             SessionCatalog.OverlayMain(projected, persisted);
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
@@ -523,6 +538,51 @@ internal sealed partial class SessionManager
             pending = next.Distinct(StringComparer.Ordinal).ToArray();
         }
         return result;
+    }
+
+    /// <summary>
+    /// Every cataloged Session's search fields (<see cref="SessionSearchRow"/>), with a resident
+    /// owner's live values, from one catalog read and no projection. The model keys follow the
+    /// presentation: the effective model key (the default when none is set) and the child default.
+    /// </summary>
+    internal async Task<SessionSearchRow[]> SearchRowsAsync()
+    {
+        var local = LocalProjections()
+            .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
+        var rows = await Catalog.QueryAsync(Catalog.List).ConfigureAwait(false);
+        var catalog = await models.CaptureAsync().ConfigureAwait(false);
+        return rows
+            .Select(main =>
+            {
+                var row = main;
+                if (local.TryGetValue(SessionCatalog.Text(main["id"])!, out var hot))
+                {
+                    SessionCatalog.OverlayMain(hot, main);
+                    row = hot;
+                }
+                var meta = Metadata(row);
+                var external = ExternalRuntimeState.IsExternalKind(meta.Runtime);
+                return new SessionSearchRow(
+                    meta.Id,
+                    meta.DisplayName,
+                    SessionCatalog.Text(main["agent"]) ?? meta.Agent,
+                    (row["aliases"] as JsonArray ?? [])
+                        .Select(SessionCatalog.Text)
+                        .OfType<string>()
+                        .ToArray(),
+                    SessionCatalog.Text(row["currentNode"]),
+                    SessionCatalog.Text(row["cwd"]),
+                    external ? meta.Model
+                        : meta.Model is not null && catalog.Contains(meta.Model)
+                            ? catalog.Canonical(meta.Model)
+                        : catalog.DefaultKey,
+                    external ? null : catalog.Canonical(meta.ChildModel),
+                    meta.ParentSessionId,
+                    meta.Archived,
+                    meta.LastMessageTime
+                );
+            })
+            .ToArray();
     }
 
     internal JsonObject[] ListPresentations()

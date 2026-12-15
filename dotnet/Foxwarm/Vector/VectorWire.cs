@@ -54,7 +54,8 @@ internal static class VectorWire
     internal static async Task<JsonNode?> DispatchAsync(
         IVectorOwner runtime,
         string method,
-        JsonObject input
+        JsonObject input,
+        CancellationToken cancellationToken = default
     )
     {
         var id = VectorText.Text(input["sessionId"]);
@@ -65,7 +66,8 @@ internal static class VectorWire
                     await runtime.SearchAsync(
                         VectorText.Text(input["query"]),
                         (int)VectorRuntime.Number(input["limit"], 5),
-                        input["options"]?.Deserialize<VectorSearchOptions>(Json)
+                        input["options"]?.Deserialize<VectorSearchOptions>(Json),
+                        cancellationToken
                     ),
                     Json
                 );

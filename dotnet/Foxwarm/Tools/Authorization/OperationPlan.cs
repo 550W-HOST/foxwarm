@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Tools;
 
@@ -8,6 +9,7 @@ namespace Foxwarm.Tools;
 internal sealed record PlanContext(string CurrentNode)
 {
     internal string? PolicyPath { get; init; }
+    internal Func<string, string?>? SkillGrantAgent { get; init; }
 
     // The authorization subtree of a Node, the Node first (node_remove cascades).
     internal Func<string, IReadOnlyList<string>?>? Subtree { get; init; }
@@ -504,9 +506,12 @@ internal sealed partial record OperationPlan(
                 case "channel":
                     return Foxwarm.Channels.ChannelRegistry.FileDeliveryTarget(args).Length > 0;
                 case "agent-scope":
-                    return Text("sessionId") is null
-                        && Text("vector_query") is not null
-                        && SessionWait.Text(args["scope"]) != "current-session";
+                    // Like the recall Session-target resolver: naming an Agent is always a search
+                    // of that Agent (the handler refuses it with anything narrower).
+                    return args.ContainsKey("agentName")
+                        || Text("sessionId") is null
+                            && Text("vector_query") is not null
+                            && SessionWait.Text(args["scope"]) != "current-session";
                 case "default-cwd-probe":
                     if (Action != "select")
                         return false;
@@ -524,6 +529,15 @@ internal sealed partial record OperationPlan(
                 case "invalid-plan":
                     // Known only after the plan is parsed and validated.
                     return null;
+                case "granted-run":
+                    return Text("runId")
+                            ?.StartsWith(
+                                ToolScriptRunStore.GrantRunPrefix,
+                                StringComparison.Ordinal
+                            ) == true;
+                case "skill-grant-probe":
+                    return args["probes"] is JsonArray probes
+                        && probes.OfType<JsonObject>().Any(IsSkillGrantProbe);
                 case "model-request":
                     // Known only when the script calls the model.
                     return null;
@@ -554,6 +568,16 @@ internal sealed partial record OperationPlan(
                     gaps.Add("unknown condition " + when);
                     return null;
             }
+        }
+
+        private static bool IsSkillGrantProbe(JsonObject probe)
+        {
+            var command = probe.ContainsKey("command");
+            var described = command ? CtlParser.Describe(probe) : CtlParser.DescribeCall(probe);
+            if (!command && described is { Source: "builtin", Name: "ctl" })
+                described = CtlParser.Describe(described.Args);
+            return described is { Source: "builtin", Name: "run_skill", Args: { } args }
+                && args.ContainsKey("grant");
         }
 
         // The items a template expands over.
@@ -866,6 +890,11 @@ internal sealed partial record OperationPlan(
                     return value is not null;
                 case "agent-or-caller":
                     value = ChildAgent();
+                    return value is not null;
+                case "skill-grant-agent":
+                    value = Text("grant") is { } grant
+                        ? context.SkillGrantAgent?.Invoke(grant)
+                        : null;
                     return value is not null;
                 case "named-agent":
                     // An Agent named by agentName, else the caller's.
@@ -1243,6 +1272,16 @@ internal sealed partial record OperationPlan(
                     break;
                 case (_, "plan-read") when Text("argsFilePath") is string plan:
                     yield return Planned(request: Read("read", plan, context.CurrentNode));
+                    break;
+                case (_, "grant-admission"):
+                    yield return Planned(
+                        gap: "the original request comes from the requester's granted run record"
+                    );
+                    break;
+                case (_, "grant-runner-view"):
+                    yield return Planned(
+                        gap: "the execution Session comes from the grant matched for a probe"
+                    );
                     break;
                 case (_, "probe-view"):
                     // A probe of the caller itself needs no view (aliases resolve at run time).

@@ -13,6 +13,9 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
 
     // Whether the policy contains an operation rule (a rule with `op`). Only such a policy is
     // evaluated by the two-domain evaluator; a version-1-only policy decides as before.
+    internal IReadOnlyDictionary<string, SkillRunGrant> SkillRunGrants { get; init; } =
+        new Dictionary<string, SkillRunGrant>(StringComparer.Ordinal);
+
     internal bool HasOperationRules => operationRules ??= OperationRules.HasOperationRules(this);
 
     // Load-time notes about rules that can never match, such as rules naming a removed
@@ -420,7 +423,7 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         Fields(wrapper, "session");
         if (wrapper["session"] is not JsonObject match || match.Count == 0)
             throw new InvalidDataException("Invalid Session-target matcher.");
-        Fields(match, "self", "sameAgent", "relation");
+        Fields(match, "self", "sameAgent", "agent", "relation");
         var result = new JsonObject();
         foreach (var key in new[] { "self", "sameAgent" })
             if (match.ContainsKey(key))
@@ -429,6 +432,16 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
                     throw new InvalidDataException("Session-target condition must be true.");
                 result[key] = true;
             }
+        // A Session whose current canonical Agent is the named one.
+        if (match.ContainsKey("agent"))
+        {
+            if (
+                SessionWait.Text(match["agent"]) is not string agent
+                || !SessionIdentity.IsValidAgent(agent)
+            )
+                throw new InvalidDataException("Session-target agent must be an Agent name.");
+            result["agent"] = agent;
+        }
         if (match.ContainsKey("relation"))
         {
             var relations = match["relation"] is JsonArray values
@@ -599,7 +612,8 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
 
     private static ToolAuthorizationPolicy NormalizeCore(JsonObject root, bool fromScript)
     {
-        Fields(root, "version", "defaultAction", "rules");
+        Fields(root, "version", "defaultAction", "rules", "skillRunGrants");
+        var grants = SkillRunGrant.Parse(root);
         var action = ValidateHeader(root);
         var raw = root.ContainsKey("rules")
             ? root["rules"] as JsonArray
@@ -834,6 +848,7 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         )
         {
             FromScript = fromScript,
+            SkillRunGrants = grants,
             SourceRules = (JsonArray)raw.DeepClone(),
         };
     }

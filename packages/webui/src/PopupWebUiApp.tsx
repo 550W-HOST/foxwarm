@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import Chat from './components/Chat'
 import TerminalView from './components/TerminalView'
-import HistorySearchView from './components/HistorySearchView'
+import SearchView from './components/SearchView'
+import type { AgentSummary } from './agentCreation'
 import { API_BASE_PATH } from './config'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { readEmbeddedSessionLink } from './embeddedWebUi'
@@ -9,9 +10,10 @@ import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { useChatPreferences } from './chatPreferences'
 import { useTheme } from './theme/useTheme'
 import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
-import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
+import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { nodeTargetAllowed, requireNodeTarget, useMasterNodeOffered, useMasterNodeRoot } from './masterNode'
+import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
@@ -29,17 +31,40 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   const masterChecked = useMasterNodeRoot()
   const masterOffered = useMasterNodeOffered()
+  // The Search view's Agent scope lists the Agents.
+  const [agents, setAgents] = useState<AgentSummary[]>([])
+  useEffect(() => {
+    if (target.kind !== 'search') return
+    const controller = new AbortController()
+    void fetch(`${API_BASE_PATH}/agents`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (Array.isArray(data?.agents)) setAgents(data.agents) }, () => {})
+    return () => controller.abort()
+  }, [target.kind])
 
   const navigate = useCallback((next: FoxwarmPopupTarget) => {
     window.location.assign(makeFoxwarmPopupUrl(window.location.href, next).toString())
   }, [])
 
   const framed = useSyncExternalStore(subscribeWindowFrame, windowFrameActive, () => false)
-  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
+  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' || target.kind === 'overview' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'Search' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
 
   useEffect(() => {
     document.title = `${title} · Foxwarm`
   }, [title])
+
+  // An app window has no tabs: in the Windows app Ctrl+W closes it, as Ctrl+Shift+W does for every
+  // root (installWindowShortcuts). The macOS app's File menu closes it for Cmd+W and Shift+Cmd+W.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const platform = shortcutPlatform()
+      if (platform.apple || workbenchShortcut(event, platform) !== 'close-tab' || modalUiActive()) return
+      event.preventDefault()
+      if (!event.repeat) requestCloseWindow()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   useEffect(() => {
     if (target.kind !== 'chat') return
@@ -104,8 +129,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     content = target.nodeId === 'master' && !masterChecked
       ? <PopupLeafFallback label="terminal" />
       : <TerminalView initialTerminalId={target.terminalId} initialNodeId={nodeTargetAllowed(target.nodeId, masterOffered) ? target.nodeId : undefined} />
-  } else if (target.kind === 'nodes') {
-    content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section="nodes" onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
+  } else if (target.kind === 'nodes' || target.kind === 'overview') {
+    content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section={target.kind} onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'tasks') {
     content = <Suspense fallback={<PopupLeafFallback label="Tasks" />}><TasksView onOpenSession={(sessionId) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'proposals') {
@@ -113,7 +138,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   } else if (target.kind === 'logs') {
     content = <Suspense fallback={<PopupLeafFallback label="Logs" />}><LogsView /></Suspense>
   } else if (target.kind === 'search') {
-    content = <HistorySearchView isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} />
+    content = <SearchView isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} agents={agents} />
   } else if (target.kind === 'agents') {
     content = (
       <Suspense fallback={<PopupLeafFallback label="System" />}>

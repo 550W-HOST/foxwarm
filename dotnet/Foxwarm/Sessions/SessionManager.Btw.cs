@@ -45,8 +45,12 @@ internal sealed partial class SessionManager
                 journal: Journal,
                 diagnostics: diagnostics,
                 retryIntervals: models.GetRetryIntervals,
-                secrets: secrets
-            );
+                secrets: secrets,
+                traces: Traces
+            )
+            {
+                Overview = Overview,
+            };
             var history = RequestHistory
                 .FromSnapshot(snapshot.History)
                 .WithContext([

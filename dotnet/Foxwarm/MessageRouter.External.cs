@@ -72,8 +72,7 @@ internal sealed partial class MessageRouter
         if (message.IngressMetadataParts is { } metadata)
             parts = metadata.Concat(parts).ToArray();
         await runtime.Manager.RecordLastChannelAsync(owner, source);
-        var sendOnly =
-            SessionWait.Text(runtime.Manager.ChannelBinding(source.Target)?["mode"]) == "send-only";
+        var sendOnly = runtime.Manager.IsChannelSendOnly(source.Target);
         var item = new QueueItem(
             QueueItemType.User,
             SessionBoundary.ExternalChannelInput(parts, source, sendOnly),
@@ -91,7 +90,14 @@ internal sealed partial class MessageRouter
         // Ordinary channel input uses the existing best-effort queue lane; external identity is not Session authority.
         try
         {
-            await runtime.SubmitChannelAsync(owner, item, source.Polled, source.Receipt);
+            await runtime.SubmitChannelAsync(
+                owner,
+                item, source.Polled, source.Receipt,
+                source.BeforeQueueAdmission is { } beforeAdmission
+                    ? () => beforeAdmission(owner.Id)
+                    : null
+            );
+            runtime.Manager.Overview.InputAdmitted(owner.Id, "channel", source.Instance);
         }
         catch (AgentFrozenException error)
         {

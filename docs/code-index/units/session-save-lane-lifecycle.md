@@ -1,6 +1,6 @@
-# Unit: Session save-lane fork, clear, selective deletion, and lifecycle operations
+# Unit: Session save-lane fork, clear, history cleanup, and lifecycle operations
 
-Files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Lifecycle.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.DeleteMessages.cs`
+Files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Lifecycle.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.DeleteMessages.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.ClearReasoning.cs`, `dotnet/Foxwarm/Sessions/ReasoningCleaner.cs`
 
 ## Purpose
 
@@ -14,7 +14,9 @@ Coordinates history mutation safe points for fork and clear without letting conc
 
 - `DeleteMessagesAsync` stages an oldest/newest active slice with a new history version and legacy indexing-position updates. It preserves next message/block identities, queue/busy/Stop state and committed Archive rows. It joins ordinary canonical writes through the lane without claiming the fork/clear history-mutation gate.
 
-Callers: `/session delete-messages`, `SessionManager.ForkAsync`, `SessionManager.ClearAsync`, `MessageRouter` `/fork` and `/session clear`, and lifecycle tests. Archive branch creation and child publication are coordinated by the manager and `PersistentSessionAuthorityStore`, not by copying parent Archive rows.
+- `ClearReasoningAsync` uses `SessionReasoningCleaner` to remove reasoning artifacts from active rows, drops model rows left empty, and publishes the rewritten root with a new history version and legacy indexing updates. It preserves non-reasoning content, usage accounting, queue/busy/Stop state, next identities and Archive rows, and joins the lane without the fork/clear gate.
+
+Callers: `/session delete-messages`, `/session clear-reasoning`, `SessionManager.ForkAsync`, `SessionManager.ClearAsync`, `MessageRouter` `/fork` and `/session clear`, and lifecycle tests. Archive branch creation and child publication are coordinated by the manager and `PersistentSessionAuthorityStore`, not by copying parent Archive rows.
 
 ## Contract and side effects
 
@@ -22,4 +24,4 @@ The active JSON history may be replaced or cleared while immutable Archive rows 
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/ForkClearLifecycleTests.cs`; `SessionDeletionTests.cs`; `CommittedArchiveBoundaryTests.cs`; `ArchiveStoreContractTests.cs`.
+`dotnet/Foxwarm.Tests/Sessions/ForkClearLifecycleTests.cs`; `SessionDeletionTests.cs`; `CommittedArchiveBoundaryTests.cs`; `ArchiveStoreContractTests.cs`; `ClearReasoningCommandTests.cs`.

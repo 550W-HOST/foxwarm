@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Telemetry;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Tools;
 
@@ -13,11 +16,14 @@ internal sealed partial class SessionToolExecutor(
     // What started an unattended dispatcher, as approval requests name it: timer or webhook.
     string unattendedOrigin = "timer",
     // The timer or webhook ID, for the activity record of an unattended run.
-    string? unattendedOriginId = null
+    string? unattendedOriginId = null,
+    GrantedToolScript? grantExecution = null
 ) : ITurnToolExecutor, ITurnToolControl
 {
     private int finishPending;
     private long? foregroundBatch;
+    private bool InTurnBatch => foregroundBatch is not null && ExternalRun is null;
+    private ChatResult? traceBatch;
     internal bool BatchCompacted { get; private set; }
     private int policyUnavailable;
     private readonly List<TurnToolReceipt> turnReceipts = [];
@@ -39,6 +45,8 @@ internal sealed partial class SessionToolExecutor(
         JsonObject? target = null
     )
     {
+        // The call's last assessment, for the Overview denial's rule.
+        AuthorizationAssessment? observed = null;
         void RequireRuntime()
         {
             if (
@@ -87,11 +95,19 @@ internal sealed partial class SessionToolExecutor(
                     token,
                     observe: assessment =>
                     {
+                        observed = assessment;
                         if (target is not null)
                             target["rules"] = RuleRecord(assessment);
                     }
                 );
                 break;
+            }
+            // Approvals reach Overview when they are requested and settled.
+            catch (ToolAuthorizationDeniedException error)
+                when (error is not (ToolApprovalOutcomeException or ToolApprovalRequiredException))
+            {
+                sessions.Overview.ToolDenied(hosted.Id, resolved, observed);
+                throw;
             }
             // Each stage is requested once, inputs before the call. An ask the re-check after an
             // approval finds in that stage or an earlier one is a changed request, which fails
@@ -268,7 +284,13 @@ internal sealed partial class SessionToolExecutor(
                     ? "runtime"
                 : "turn",
             invocation.Value?.CallId,
-            scriptScope.Value?.RunId
+            scriptScope.Value?.RunId,
+            grantExecution?.Grant.Id ?? invocation.Value?.SkillGrant?.Id,
+            grantExecution?.Requester
+                ?? (
+                    invocation.Value?.SkillGrant is not null ? SkillRunRequester.For(hosted) : null
+                ),
+            grantExecution?.Grant.RunAs ?? invocation.Value?.SkillGrant?.RunAs
         );
 
     // While a foreground call waits, the Session's runtime state names the pending approval.
@@ -294,7 +316,7 @@ internal sealed partial class SessionToolExecutor(
         {
             ToolApprovalWaitMeter.Stop(started);
             if (lease is not null)
-                hosted.EndTool(lease);
+                hosted.EndTool(lease, settlingBatch: InTurnBatch);
         }
     }
 
@@ -358,6 +380,10 @@ internal sealed partial class SessionToolExecutor(
     private readonly List<string> explicitWaitIds = [];
     private readonly List<string> handoffTargets = [];
     internal SessionOwner Hosted => hosted;
+
+    // A call whose result the model reads in a turn: not a timer or webhook run, and not a
+    // ToolScript run that detached from its turn.
+    internal bool Attended => !unattended && !ScriptDetached;
     internal MainBrowserTools Browser => sessions.Browser;
     internal SessionManager Manager => sessions;
     private readonly AsyncLocal<TurnToolInvocation?> invocation = new();
@@ -600,81 +626,192 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        // One Provider Node discovery per call: a caller that already started the call (a
-        // ToolScript subcall, a prepared exec) passes the descriptors it resolved.
-        using var calling = NodeProviderRegistry.EnterToolCall(
-            resolution ?? approved?.Resolution ?? new()
-        );
-        await sessions.WaitForIdentityMutationAsync(hosted.Id, token);
-        hosted.Entry.RequireIdentityAuthority();
-        var previous = invocation.Value;
-        var placement = sessions.ExecutionPlacement(hosted);
-        var captured =
-            (!Programmatic ? execSnapshot.Value : null)
-            ?? new ExecSnapshot(placement.Node, placement.Cwd);
-        var current = new TurnToolInvocation(SessionWait.Text(call["id"]) ?? "")
-        {
-            Files = workspace is WorkspaceTools ? sessions.IdentityWorkspace(hosted) : null,
-            Node = captured.Node,
-            Cwd = captured.Cwd,
-            Index = index,
-            Total = total,
-            // Only a model batch call has a committed anchor; a script subcall inherits its parent's ID.
-            AnchorSeq = index is null ? null : foregroundBatch,
-            InheritedDelivery = scriptDelivery,
-            Approval = (JsonObject?)approved?.Approval?.DeepClone(),
-            Command = command,
-            Started = started,
-            Prepared = approved?.PreparationTime ?? TimeSpan.Zero,
-        };
-        invocation.Value = current;
-        using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
-        // Each invocation gets its own approval scope; nested calls never inherit a grant.
-        var scope = new ToolApprovalScope(hosted);
-        if (approved?.Grant is { } prepared)
-            scope.Add(prepared);
-        using var approvalScope = ToolApprovalScope.Enter(scope);
+        var traces = hosted.Registry.Traces;
+        var batch = ScriptDetached ? null : traceBatch;
+        using var span = traces?.StartTool(hosted.Id, call);
+        FoxwarmTraces.SetJournal(span, batch?.JournalRequestId, batch?.JournalAttempt);
         try
         {
-            JsonNode? response;
+            // Nested calls and prepared execs reuse the provider descriptors resolved for this call.
+            using var calling = NodeProviderRegistry.EnterToolCall(
+                resolution ?? approved?.Resolution ?? new()
+            );
+            await sessions.WaitForIdentityMutationAsync(hosted.Id, token);
+            hosted.Entry.RequireIdentityAuthority();
+            var previous = invocation.Value;
+            var placement = sessions.ExecutionPlacement(hosted);
+            var captured =
+                (!Programmatic ? execSnapshot.Value : null)
+                ?? new ExecSnapshot(placement.Node, placement.Cwd);
+            var current = new TurnToolInvocation(SessionWait.Text(call["id"]) ?? "")
+            {
+                Files = workspace is WorkspaceTools ? sessions.IdentityWorkspace(hosted) : null,
+                Node = captured.Node,
+                Cwd = captured.Cwd,
+                Index = index,
+                Total = total,
+                // Only a model batch call has a committed anchor; a script subcall inherits its parent's ID.
+                AnchorSeq = index is null ? null : foregroundBatch,
+                InheritedDelivery = scriptDelivery,
+                Approval = (JsonObject?)approved?.Approval?.DeepClone(),
+                Command = command,
+                Started = started,
+                Prepared = approved?.PreparationTime ?? TimeSpan.Zero,
+            };
+            invocation.Value = current;
+            using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
+            // Each invocation gets its own approval scope; nested calls never inherit a grant.
+            var scope = new ToolApprovalScope(hosted);
+            if (approved?.Grant is { } prepared)
+                scope.Add(prepared);
+            using var approvalScope = ToolApprovalScope.Enter(scope);
             try
             {
-                response = await ExecuteCoreAsync(call, token);
+                JsonNode? response;
+                try
+                {
+                    response = await ExecuteCoreAsync(call, token, span);
+                }
+                catch when (scope is { Grant: not null, Dispatched: false })
+                {
+                    foreach (var grant in scope.Grants)
+                        await AbandonApprovalAsync(grant, token);
+                    throw;
+                }
+                if (scope is { Grant: not null, Dispatched: false })
+                    foreach (var grant in scope.Grants)
+                        current.Approval = await AbandonApprovalAsync(grant, token) ?? current.Approval;
+                if (!unattended && !Programmatic && current.Receipt is not null)
+                    turnReceipts.Add(current.Receipt);
+                // The target survives both direct and nested calls. Keep the runner identity
+                // in administrator-only audit metadata, separate from the returned value.
+                if (
+                    current.SkillGrant is { } skillGrant
+                    && current.Target is { } target
+                    && response is JsonObject outcome
+                    && SessionWait.Text(outcome["runId"]) is { } runId
+                )
+                    target["__meta"] = new JsonObject
+                    {
+                        ["skillRunGrant"] = new JsonObject
+                        {
+                            ["grantId"] = skillGrant.Id,
+                            ["requester"] = SkillRunRequester.For(hosted).ToJson(),
+                            ["runAs"] = skillGrant.RunAs,
+                            ["runId"] = runId,
+                        },
+                    };
+                var result = new TurnToolExecution(
+                    response,
+                    current.Timing,
+                    (response as JsonObject)?["error"] is null ? current.ResolvedPaths : null,
+                    current.DeferredCwd,
+                    current.ToolScriptSubCalls,
+                    current.Receipt,
+                    current.SessionMessages,
+                    current.DeferredCwdNode,
+                    current.ExecPlacement,
+                    current.Approval,
+                    current.Target
+                );
+                traces?.CompleteTool(
+                    span,
+                    result,
+                    current.Timing is not null,
+                    captureResult: grantExecution is null
+                        && current.SkillGrant is null
+                        && !ScriptDetached
+                        && batch?.UsedTextRedaction != true
+                );
+                return result;
             }
-            catch when (scope is { Grant: not null, Dispatched: false })
+            finally
             {
-                foreach (var grant in scope.Grants)
-                    await AbandonApprovalAsync(grant, token);
-                throw;
+                invocation.Value = previous;
             }
-            if (scope is { Grant: not null, Dispatched: false })
-                foreach (var grant in scope.Grants)
-                    current.Approval = await AbandonApprovalAsync(grant, token) ?? current.Approval;
-            if (!unattended && !Programmatic && current.Receipt is not null)
-                turnReceipts.Add(current.Receipt);
-            return new(
-                response,
-                current.Timing,
-                (response as JsonObject)?["error"] is null ? current.ResolvedPaths : null,
-                current.DeferredCwd,
-                current.ToolScriptSubCalls,
-                current.Receipt,
-                current.SessionMessages,
-                current.DeferredCwdNode,
-                current.ExecPlacement,
-                current.Approval,
-                current.Target
-            );
         }
-        finally
+        catch (Exception error)
         {
-            invocation.Value = previous;
+            FoxwarmTraces.End(
+                span,
+                error is OperationCanceledException or SessionTurnShutdownException
+                    ? "cancelled"
+                    : "failed",
+                error.GetType().Name
+            );
+            throw;
         }
     }
 
-    internal void BeginBatch(JsonObject canonicalAssistant)
+    internal void RecordAuthorizedArguments(Activity? span, ResolvedTool resolved)
+    {
+        var traces = hosted.Registry.Traces;
+        if (
+            span is null
+            || traces?.CaptureArguments != true
+            // The runner has restored inputs but no access to the requester's wire batch.
+            || grantExecution is not null
+            || ScriptDetached
+            || IsCtlFrontEnd(resolved)
+        )
+            return;
+        // A script can embed unapproved calls and credentials in either source or input data.
+        if (
+            resolved.Source == "builtin"
+            && resolved.Name
+                is "run_script"
+                    or "start_toolscript_run"
+                    or "continue_script"
+                    or "run_skill"
+        )
+            return;
+        var args = resolved.Args;
+        if (traceBatch?.UsedTextRedaction == true)
+        {
+            // Resolved wrapper/dynamic arguments may have been restored. Only the direct
+            // provider proposal can supply a safe representation of a redacting leaf's call.
+            if (
+                Programmatic
+                || resolved.InvocationName != resolved.Name
+                || traceBatch.TraceWireResult?.AssistantMessage?["parts"] is not JsonArray parts
+                || parts.Count > 256
+            )
+                return;
+            var id = invocation.Value?.CallId;
+            var calls = parts
+                .OfType<JsonObject>()
+                .Select(part => part["functionCall"] as JsonObject)
+                .Where(call =>
+                    call is not null
+                    && SessionWait.Text(call["id"]) == id
+                    && SessionWait.Text(call["name"]) == resolved.Name
+                )
+                .Take(2)
+                .ToArray();
+            if (calls.Length != 1 || calls[0]!["args"] is not JsonObject wire)
+                return;
+            args = wire;
+        }
+        traces.RecordArguments(
+            span,
+            args,
+            resolved.Source == "builtin" && resolved.Name == "add_secret",
+            sessions.Secrets
+        );
+    }
+
+    internal void TraceUnstarted(JsonObject call, TurnToolExecution result)
+    {
+        var traces = hosted.Registry.Traces;
+        using var span = traces?.StartTool(hosted.Id, call);
+        FoxwarmTraces.SetJournal(span, traceBatch?.JournalRequestId, traceBatch?.JournalAttempt);
+        traces?.CompleteTool(span, result, started: false);
+    }
+
+    internal void BeginBatch(JsonObject canonicalAssistant, ChatResult? result = null)
     {
         foregroundBatch = CompactCandidateBuilder.Number(canonicalAssistant["__meta"]?["seq"]);
+        traceBatch = hosted.Registry.Traces is null ? null : result;
         BatchCompacted = false;
     }
 
@@ -682,6 +819,7 @@ internal sealed partial class SessionToolExecutor(
     {
         var sequence = foregroundBatch;
         foregroundBatch = null;
+        traceBatch = null;
         if (sequence is long seq)
             await hosted.Compactor.DiscardUnpairedInContextAsync(seq);
     }
@@ -837,7 +975,8 @@ internal sealed partial class SessionToolExecutor(
 
     private async Task<JsonNode?> ExecuteCoreAsync(
         JsonObject functionCall,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Activity? span
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -874,6 +1013,12 @@ internal sealed partial class SessionToolExecutor(
                 return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
             if (invocation.Value is { } targeted)
                 targeted.Target = TargetRecord(resolved);
+            FoxwarmTraces.SetToolTarget(
+                span,
+                resolved.Source,
+                resolved.Name,
+                resolved.ExecutionNode
+            );
             if (
                 resolved.Name is "run_script" or "start_toolscript_run"
                 && invocation.Value is { } scriptCall
@@ -920,6 +1065,19 @@ internal sealed partial class SessionToolExecutor(
                 }
                 if (invocation.Value is { } authorized)
                     authorized.Resolved = resolved;
+                if (
+                    resolved is { Source: "builtin", Name: "run_skill" }
+                    && resolved.Args.ContainsKey("grant")
+                )
+                {
+                    var grant = await sessions.RequireSkillRunGrantAsync(
+                        hosted,
+                        resolved.Args,
+                        cancellationToken
+                    );
+                    if (invocation.Value is { } grantCall)
+                        grantCall.SkillGrant = grant;
+                }
                 await AuthorizeAsync(resolved, cancellationToken, invocation.Value?.Target);
                 if (identity == hosted.Id)
                     break;
@@ -927,19 +1085,26 @@ internal sealed partial class SessionToolExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             if (!unattended)
                 hosted.Registry.Runner.AssertCanContinue();
+            if (grantExecution is not null)
+                await grantExecution.RequireAsync(cancellationToken);
             BroadcastVerboseToolStart(functionCall);
             dispatched = true;
+            span?.SetTag("foxwarm.tool.started", true);
             if (ToolApprovalScope.Current is { } approvalScope)
                 approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended ? null : hosted.BeginTool(ToolRuntime(resolved));
+            var overviewTool = sessions.Overview.ToolStarted(hosted, resolved, Programmatic);
+            JsonNode? overviewResult = null;
             try
             {
-                var result = await registry.ExecuteAsync(resolved, this, cancellationToken);
+                var result = await registry.ExecuteAsync(resolved, this, cancellationToken, span);
+                overviewResult = result;
                 // The approver's note reaches the model beside the result; native ToolScript
                 // values are never altered.
                 if (
                     !Programmatic
+                    && invocation.Value?.SkillGrant is null
                     && ToolApprovalScope.Current?.Grants is { } grants
                     && string.Join(
                         "\n",
@@ -955,7 +1120,8 @@ internal sealed partial class SessionToolExecutor(
                 if (invocation.Value is { } current)
                     current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
-                    hosted.EndTool(runtimeLease);
+                    hosted.EndTool(runtimeLease, settlingBatch: InTurnBatch);
+                sessions.Overview.ToolEnded(overviewTool, overviewResult);
             }
         }
         catch (TaskError error)
@@ -1024,6 +1190,21 @@ internal sealed partial class SessionToolExecutor(
 
     private async Task<JsonObject> ExecuteTaskAsync(JsonObject args, CancellationToken token)
     {
+        // Turn control for the caller, like send_to_session's; the Task store never sees it.
+        var endTurn = false;
+        if (args.ContainsKey("currentSessionTurnAction"))
+        {
+            endTurn = SessionWait.Text(args["currentSessionTurnAction"]) switch
+            {
+                "continue" => false,
+                "end_turn" => true,
+                _ => throw new InvalidDataException(
+                    "currentSessionTurnAction must be continue or end_turn."
+                ),
+            };
+            args = (JsonObject)args.DeepClone();
+            args.Remove("currentSessionTurnAction");
+        }
         sessions.SetDeliverySeq(hosted, invocation.Value?.DeliverySeq(script: false));
         var (response, completionTarget) = await Manager
             .Tasks.ExecuteForToolWithReceiptAsync(Hosted, args, RecordDelivery)
@@ -1057,6 +1238,8 @@ internal sealed partial class SessionToolExecutor(
         }
         else if (completionTarget is not null)
             invocation.Value!.Receipt = new TurnToolReceipt(completionTarget, null, null);
+        if (endTurn && !unattended && !ScriptDetached)
+            Interlocked.Exchange(ref finishPending, 1);
         return visible;
     }
 
@@ -1182,8 +1365,8 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         var change = providerNode is null
-            ? await hosted.UpdateCwdAsync(cwd)
-            : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd);
+            ? await hosted.UpdateCwdAsync(cwd, own: Attended)
+            : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd, Attended);
         if (change["changed"]?.GetValue<bool>() != true)
             return response;
         var copy = (JsonObject)response.DeepClone();
@@ -1469,7 +1652,6 @@ internal sealed partial class SessionToolExecutor(
             {
                 "run_script",
                 "start_toolscript_run",
-                "continue_script",
                 "list_toolscript_runs",
                 "get_toolscript_run",
                 "cancel_toolscript_run",
@@ -1477,6 +1659,8 @@ internal sealed partial class SessionToolExecutor(
         )
             handlers[name] = (owner, args, token) =>
                 owner.ExecuteToolScriptAsync(name, args, token);
+        handlers["continue_script"] = (owner, args, token) =>
+            owner.ExecuteContinueScriptAsync(args, token);
         handlers["run_skill"] = (owner, args, token) => owner.ExecuteRunSkillAsync(args, token);
         handlers["skill"] = (owner, args, token) => owner.ExecuteSkillAsync(args, token);
         foreach (
@@ -1582,7 +1766,7 @@ internal sealed partial class SessionToolExecutor(
                 owner.CandidateFiles
             );
         handlers["node"] = (owner, args, token) =>
-            owner.Manager.ExecuteNodeToolAsync(owner.Hosted, args, token);
+            owner.Manager.ExecuteNodeToolAsync(owner.Hosted, args, token, owner.Attended);
         handlers["node_create_auth_token"] = (owner, args, token) =>
             owner.Manager.CreateNodeAuthTokenAsync(owner.Hosted, args, token);
         handlers["node_remove"] = (owner, args, token) =>
@@ -1693,6 +1877,7 @@ internal sealed class TurnToolInvocation(string callId)
     internal WorkspaceTools? Files { get; set; }
     internal WorkspaceTools? ExecFiles { get; set; }
     internal WorkspaceTools? AgentFolderFiles { get; set; }
+    internal SkillRunGrant? SkillGrant { get; set; }
     internal ToolScriptSourcePlacement? ScriptSource { get; set; }
     internal JsonObject? Timing { get; set; }
 

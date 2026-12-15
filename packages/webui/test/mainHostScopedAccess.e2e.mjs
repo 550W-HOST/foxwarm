@@ -110,7 +110,7 @@ try {
   assert.equal(scopedCookie.headers.get('set-cookie'), null)
   const introspection = await alice('GET', '/api/auth/session'); assert.equal(introspection.body.role, 'webui'); assert.deepEqual(new Set(introspection.body.sessionIds), new Set([seed.parent, 'chat'])); assert.equal(introspection.body.features.commands, false)
   assert((await bob('GET', '/api/auth/session')).body.sessionIds.includes('chat'), 'Agent scope includes unprefixed main identity')
-  for (const [method, path, body] of [['GET', '/api/setup/status'], ['GET', '/api/models'], ['GET', route('chat') + '/state'], ['GET', route('chat') + '/debug-file'], ['GET', '/api/nodes'], ['POST', '/api/download/sign', { path: join(host.work, 'reference.png') }], ['POST', '/api/sessions', { sessionId: 'forbidden' }], ['GET', route('chat') + '/nodes'], ['POST', route('chat') + '/node', { nodeId: 'master' }], ['GET', '/vscode-web'], ['GET', '/api/vscode-web/fs/workspace-roots'], ['GET', '/api/vscode-web/git/status']]) {
+  for (const [method, path, body] of [['GET', '/api/setup/status'], ['GET', '/api/models'], ['GET', route('chat') + '/state'], ['GET', route('chat') + '/debug-file'], ['GET', '/api/nodes'], ['POST', '/api/download/sign', { path: join(host.work, 'reference.png') }], ['POST', '/api/sessions', { sessionId: 'forbidden' }], ['GET', route('chat') + '/nodes'], ['POST', route('chat') + '/node', { nodeId: 'master' }], ['GET', '/vscode-web'], ['GET', '/api/vscode-web/fs/workspace-roots'], ['GET', '/api/vscode-web/git/status'], ['GET', '/api/session-list/search?q=chat'], ['GET', '/api/history/search?query=chat&view=compact']]) {
     assert.equal((await alice(method, path, body)).status, 403, path)
   }
   assert.equal((await api('synthetic-mcp-only', 'POST', '/mcp', {})).status, 401)
@@ -215,6 +215,10 @@ try {
   await page.goto(host.origin + '/nested/app/#setup', { waitUntil: 'networkidle0' }); await page.waitForSelector('input[type="password"]'); await page.type('input[type="password"]', aliceToken); await page.click('button[type="submit"]')
   await page.waitForSelector('[data-webui-role="webui"] .foxwarm-chat-root'); await waitForWebUiReady(page)
   assert.equal(await page.$('#setup-tab-config'), null); assert.equal(await page.$('.foxwarm-model-selector-trigger'), null)
+  // Global search belongs to the administrator workbench: the scoped root has no field and no shortcut.
+  await page.keyboard.down('Control'); await page.keyboard.press('KeyK'); await page.keyboard.up('Control')
+  await new Promise(done => setTimeout(done, 200))
+  assert.equal(await page.$('[data-global-search], [data-global-search-field]'), null)
   await chooseSelectOption(page, '[role="combobox"][aria-label="Session"]', moved)
   await page.evaluate(() => { localStorage.setItem('foxwarm_timeline_view_v1', 'conversation') }); await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
   await chooseSelectOption(page, '[role="combobox"][aria-label="Session"]', moved)

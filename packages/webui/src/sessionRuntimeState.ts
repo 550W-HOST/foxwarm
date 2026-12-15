@@ -128,3 +128,8 @@ export function getSessionRuntimeSummary(session: RuntimeStateSessionLike): stri
 export function getSessionRuntimeActivity(session: RuntimeStateSessionLike): string | undefined {
   return getRuntimeActivityText(session.runtimeState, getRuntimeStatusView(session.runtimeState, !!session.busy))
 }
+
+/** What a waiting Session said it waits for, shown in place of the generic wait summary. */
+export function getSessionWaitReason(session: RuntimeStateSessionLike): string | undefined {
+  return getRuntimeStatusView(session.runtimeState, !!session.busy)?.reason
+}

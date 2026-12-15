@@ -577,7 +577,10 @@ internal sealed partial class SessionManager
         var taskRecipient = taskNotification?["recipient"]?.GetValue<string>();
         var taskHint =
             taskRecipient == "new"
-                ? "Task assignment from Foxwarm, not direct user input. Complete this task with the task tool when the assigned work is finished; completion automatically notifies the task creator. Do not send a separate routine completion message."
+                ? "Task assignment from Foxwarm, not direct user input. "
+                    + SessionBoundary.TaskCompletionGuidance(
+                        ExternalRuntimeState.IsExternal(target.Entry.Snapshot().AuthorityEnvelope)
+                    )
                 : "task notification from Foxwarm; not direct user input";
         var deliverySeq = selfSend ? null : DeliverySeqFor(source);
         var deliveryAttribute = deliverySeq is null
@@ -630,6 +633,13 @@ internal sealed partial class SessionManager
             && target.Registry.HasRunnableWork(target.Entry)
         )
             target.Registry.Trigger(target.Id);
+        if (!selfSend)
+            Overview.MessageDelivered(
+                target.Id,
+                source.Id,
+                taskId.Length > 0 ? taskId : null,
+                taskEvent.Length > 0 ? taskEvent : null
+            );
         // Only a send that wakes the parent is the child's report.
         if (
             relation == "direct-child"

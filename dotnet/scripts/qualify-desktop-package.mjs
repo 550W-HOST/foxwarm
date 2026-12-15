@@ -318,7 +318,9 @@ try {
   browser?.disconnect(); browser = undefined
   const children = await descendants(mainPid)
   const menu = await desktop('exit', mainPid)
-  assert.deepEqual(menu.items, ['Open', 'Switch instance…', null, 'Exit'])
+  assert.deepEqual(menu.items, ['Open', 'Switch instance…', 'Allow desktop control', null, 'Exit'])
+  // Desktop control is on by default (D-desktop-local-desktop-tools).
+  assert.deepEqual(menu.checked, ['Allow desktop control'])
   await stopped('the notification icon Exit item')
   assert.match(await readFile(join(data, 'state/logs/foxwarm.log'), 'utf8'), /Main stopped\./)
   await childrenEnded(children, 'Desktop child processes ended')

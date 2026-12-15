@@ -18,6 +18,8 @@ Model/tool request
 - **Durable boundary:** `ToolScriptRecordJson` streams run status/result/error/host-call fields through `AtomicJsonFile`. Waiting state stores opaque `snapshotBase64`, continuation metadata, stdout, and VM identity. Session changes requested by host calls still go through SessionManager/save-lane/authority; a run record is not Session history or a child-handoff receipt.
 - **Consumers:** host-call results resume the worker or become the final tool result; LocalSessionTurnHost appends only the outer canonical tool result; WebUI receives explicit progress/timeline updates.
 
+[Granted skill runs](../units/toolscript.md#granted-runs) execute through the same interpreter and runner-side tool gates with requester-scoped continuation and projection.
+
 ## Budget boundaries
 
 `MontyFrameBudget.Preflight` parses the fixed protobuf envelope before generated materialization, rejecting frames above 256 MiB or message nesting at depth 100; values travel as a flat node arena that `MontyValues` converts child-first. This is a frame/protocol preflight, not a global RSS or instruction sandbox. `MontyWorker.ConfigureAsync` passes Monty’s native 64 MiB memory, recursion-depth 200, and requested-duration (per-feed, run-wide) limits; `TurnAsync` uses a watchdog and kills the worker when its duration expires.

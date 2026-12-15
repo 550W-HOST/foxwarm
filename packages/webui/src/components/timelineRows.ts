@@ -19,12 +19,13 @@ import { readTextRedaction, sameTextRedaction, type TextRedactionTurn } from '..
 import { getContextScrollbarAnchorKey, getMessageStableKey, getMessageViewportAnchorKey } from '../chatViewportState'
 import { parsePastedTextSegments } from '../pastedText'
 import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
-import { deriveReasoningPresentation, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
+import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
 import { buildConversationActivitySummary } from './conversationActivity'
 import { applyConversationTiming, readConversationWorkInterval, getConversationActivityStart, getConversationLiveRequestStart, type ConversationTimingContext } from './conversationTiming'
 import { isCompactCompletionMaintenanceMessage } from '../../../shared/src/sessionContinuation'
+import { isStreamingAssistantDraftMeta } from '../../../shared/src/webuiToolRendering'
 import { getPartWebSearchAction } from '../webSearchAction'
 import { askUserArgs, isAskUserCall } from '../sessionQuestions'
 import { ctlConcrete } from '../ctlCall'
@@ -130,6 +131,13 @@ export interface TimelineRowView {
   readonly hideFoldedThinking: boolean
   readonly suppressWebSearchCards: boolean
   readonly usageBadge: TimelineUsageBadgeView | null
+  /**
+   * Responses segments of one logical request: an earlier loaded segment whose reasoning is the
+   * first shown gets the suffix's badge (`requestUsageBadge`), and the suffix row, which keeps its
+   * own `usageBadge` for phones, is marked `usageBadgeOnEarlierSegment`. Desktop only.
+   */
+  readonly requestUsageBadge?: TimelineUsageBadgeView
+  readonly usageBadgeOnEarlierSegment?: boolean
   readonly timeMarker: TimelineTimeMarker | null
   readonly systemLikeMessage: boolean
   readonly interleavedToolGroup: boolean
@@ -622,6 +630,8 @@ const sameRowView = (a: TimelineRowView, b: TimelineRowView): boolean => (
   && (a.timeMarker === b.timeMarker || a.timeMarker?.timestamp === b.timeMarker?.timestamp)
   && sameRequestTiming(a.requestTiming, b.requestTiming)
   && sameUsageBadge(a.usageBadge, b.usageBadge)
+  && sameUsageBadge(a.requestUsageBadge ?? null, b.requestUsageBadge ?? null)
+  && a.usageBadgeOnEarlierSegment === b.usageBadgeOnEarlierSegment
 )
 
 const reuseWhenEqual = <T,>(previous: T | undefined, next: T, isEqual: (a: T, b: T) => boolean): T => (
@@ -942,7 +952,8 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         const foldedText = hasConversationText(part) && !textBody
         const image = hasConversationImage(part)
         const call = part.functionCall
-        if (call && isQuestionCall(call) && !msg.__meta?.queuedPreview) {
+        // A question still being generated stays in the activity as an ordinary draft card.
+        if (call && isQuestionCall(call) && !msg.__meta?.queuedPreview && !isStreamingAssistantDraftMeta(msg.__meta)) {
           flushActivity()
           emitRow(index, null, false, null, { key: `${messageKeys[index]}-question-${call.id || partIndex}`, partIndex, question: call })
           return
@@ -1069,5 +1080,47 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     cursor = scan.contentBreakIdx !== -1 ? scan.contentBreakIdx : scan.end
   }
 
+  lendSegmentedRequestBadges(rows)
+  for (const [index, row] of rows.entries()) {
+    const cached = reuseWhenEqual(previous?.rows.get(row.key), row, sameRowView)
+    rowCache.set(row.key, cached)
+    rows[index] = cached
+  }
   return { rows, cache: { rows: rowCache, groups: groupCache, reasoningPresentation } }
+}
+
+/** Whether a row shows one of its reasoning cards, by the fold rule `MessageRow` renders with. */
+const showsReasoning = (row: TimelineRowView): boolean => {
+  const contentIndex = getGroupContentPartIndex(row.msg)
+  return getReasoningRuns(row.msg.parts).some(run => {
+    const partIndex = run[0].partIndex
+    if (row.reasoningPresentation[partIndex]?.hidden) return false
+    return !(contentIndex !== -1 && partIndex < contentIndex ? row.hideFoldedThinking : row.collapsedGroup)
+  })
+}
+
+/**
+ * A Responses request persists its reasoning and commentary as earlier segments and its usage on
+ * the suffix. The badge opens the request on the first shown reasoning, so when that reasoning is
+ * in an earlier loaded segment of the same `llmRequestId`, that row takes the suffix's badge.
+ * Only adjacent rows of the same request are read; a collapsed group keeps its aggregate.
+ */
+function lendSegmentedRequestBadges(rows: TimelineRowView[]) {
+  for (let index = 0; index < rows.length; index++) {
+    const suffix = rows[index]
+    const requestId = suffix.msg.__meta?.llmRequestId
+    if (!suffix.usageBadge || suffix.collapsedGroup || suffix.msg.role !== 'model' || typeof requestId !== 'string' || !requestId) continue
+    let lender = -1
+    for (let earlier = index - 1; earlier >= 0; earlier--) {
+      const row = rows[earlier]
+      if (row.msg === suffix.msg || row.communication) continue
+      if (row.msg.role !== 'model' || row.msg.__meta?.llmRequestId !== requestId) break
+      if (row.usageBadge || !row.msg.__meta?.llmSegment) break
+      // MessageRow places a badge on reasoning only outside a collapsed group.
+      if (!row.collapsedGroup && showsReasoning(row)) lender = earlier
+    }
+    if (lender < 0) continue
+    rows[lender] = { ...rows[lender], requestUsageBadge: suffix.usageBadge }
+    rows[index] = { ...suffix, usageBadgeOnEarlierSegment: true }
+  }
 }

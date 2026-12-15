@@ -176,7 +176,7 @@ internal static class SecretConfigurationChanges
             models = models.DeepClone().AsObject();
             platform.RemoveCollisions(models, install: false);
         }
-        foreach (var (_, leaf) in HostModels.Parse(models, app, platform?.Catalog).Entries)
+        foreach (var (_, leaf) in HostModels.Parse(models, app, platform: platform?.Catalog).Entries)
         {
             if (leaf.IsVirtual || leaf.IsPlatform)
                 continue;
@@ -225,6 +225,13 @@ internal static class SecretConfigurationChanges
             && SessionWait.Text(asr["url"])?.Trim().TrimEnd('/') is { Length: > 0 } service
         )
             Add(routes, "asr " + service, "key", SessionWait.Text(asr["key"]));
+        if (
+            app["otlp"] is JsonObject otlp
+            && SessionWait.Text(otlp["endpoint"]) is { } endpoint
+            && otlp["headers"] is JsonObject headers
+        )
+            foreach (var (name, value) in headers)
+                Add(routes, "otlp " + endpoint, name, SessionWait.Text(value));
         if (app["channels"] is not JsonObject channels)
             return routes;
         foreach (var (id, value) in channels)

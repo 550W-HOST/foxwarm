@@ -182,6 +182,10 @@ internal sealed partial class WebUIChannel
         target["scripted"] = policy.FromScript;
         target["defaultAction"] = policy.Value["defaultAction"]?.DeepClone() ?? "allow";
         target["expandedRules"] = policy.PreviewRules;
+        if (policy.SkillRunGrants.Count > 0)
+            target["skillRunGrants"] = new JsonArray(
+                policy.SkillRunGrants.Values.Select(grant => (JsonNode)grant.ToJson()).ToArray()
+            );
         if (policy.Warnings.Count > 0)
             target["warnings"] = Warnings(policy);
     }

@@ -462,7 +462,7 @@ internal static class ToolAuthorizationEvaluation
     private static bool SessionMatch(JsonObject match, ToolAuthorizationRequest request) =>
         request.SessionTarget is { } target && SessionCondition(match, target, request);
 
-    // A `{self, sameAgent, relation}` Session condition over one resolved target Session.
+    // A `{self, sameAgent, agent, relation}` Session condition over one resolved target Session.
     // External principals never match it.
     internal static bool SessionCondition(
         JsonObject match,
@@ -475,6 +475,7 @@ internal static class ToolAuthorizationEvaluation
         if (
             match.ContainsKey("self") && target.Id != request.Session
             || match.ContainsKey("sameAgent") && target.Agent != request.Agent
+            || match["agent"] is { } agent && target.Agent != SessionWait.Text(agent)
         )
             return false;
         if (match.ContainsKey("relation"))

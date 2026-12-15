@@ -86,6 +86,32 @@ public sealed partial class ToolAuthorizationEffectsTests
         ("builtin", "recall", """{"sessionId":"outside"}""", "master", null, false),
         (
             "builtin",
+            "recall",
+            """{"vector_query":"x","scope":"current-session"}""",
+            "master",
+            null,
+            true
+        ),
+        // Cross-Agent semantic search: another Agent, every Agent, or another Agent's Session.
+        (
+            "builtin",
+            "recall",
+            """{"vector_query":"x","agentName":"beta"}""",
+            "master",
+            null,
+            false
+        ),
+        ("builtin", "recall", """{"vector_query":"x","agentName":"*"}""", "master", null, false),
+        (
+            "builtin",
+            "recall",
+            """{"vector_query":"x","sessionId":"outside"}""",
+            "master",
+            null,
+            false
+        ),
+        (
+            "builtin",
             "send_to_session",
             """{"sessionId":"kid","message":"x"}""",
             "master",

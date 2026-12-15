@@ -126,6 +126,105 @@ public sealed partial class ToolAuthorizationEffectsTests
     }
 
     [Fact]
+    public async Task Op_rule_for_another_agent_still_resolves_session_targets_for_the_caller()
+    {
+        using var temp = new TempDirectory();
+        await Seed(temp.Path);
+        await using var manager = Manager(temp.Path);
+        await manager.LoadAsync();
+        var owner = await manager.RequiredAsync("opaque");
+        // A global operation rule limited to another Agent's caller identity. The caller here
+        // has no local rules and matches no rule, yet the operation plan's targetSession must be
+        // established for the default to apply.
+        await Policy(
+            manager,
+            "version: 1\nrules:\n- {id: beta-only, agent: beta, session: foreign, op: [session.send, session.view, history.read, session.control], action: allow}\n"
+        );
+        var calls = new (string Name, JsonObject Args)[]
+        {
+            ("send_to_session", Obj("""{"sessionId":"direct","message":"hi"}""")),
+            ("view_session", Obj("""{"sessionId":"direct"}""")),
+            ("recall", Obj("""{"sessionId":"direct","query":"hello"}""")),
+            ("session", Obj("""{"action":"status","sessionId":"direct"}""")),
+            ("get_archived_messages", Obj("""{"sessionId":"direct"}""")),
+            ("stop_session", Obj("""{"sessionId":"direct"}""")),
+        };
+        foreach (var (name, args) in calls)
+        {
+            var assessment = await manager.AssessToolAsync(
+                owner,
+                new ResolvedTool(name, "builtin", name, args),
+                null,
+                CancellationToken.None
+            );
+            Assert.Null(assessment.Denied);
+            Assert.Equal(ToolAuthorizationEffect.Allow, assessment.Effect);
+            Assert.Equal("direct", assessment.Request.SessionTarget?.Id);
+        }
+    }
+
+    [Fact]
+    public async Task Op_rule_deny_matching_the_caller_and_a_ghost_target_remain_effective()
+    {
+        using var temp = new TempDirectory();
+        await Seed(temp.Path);
+        await using var manager = Manager(temp.Path);
+        await manager.LoadAsync();
+        var owner = await manager.RequiredAsync("opaque");
+        await Policy(
+            manager,
+            "version: 1\nrules:\n- {id: deny-send, agent: alpha, session: opaque, op: session.send, targetSession: {id: direct}, action: deny}\n"
+        );
+        var denied = await manager.AssessToolAsync(
+            owner,
+            new ResolvedTool(
+                "send_to_session",
+                "builtin",
+                "send_to_session",
+                Obj("""{"sessionId":"direct","message":"hi"}""")
+            ),
+            null,
+            CancellationToken.None
+        );
+        Assert.Equal(ToolAuthorizationEffect.Deny, denied.Effect);
+        Assert.Null(denied.Denied!.Decision.Unresolved);
+        Assert.Equal("deny-send", denied.Denied.Decision.Rule?["id"]?.GetValue<string>());
+
+        await Policy(
+            manager,
+            "version: 1\nrules:\n- {id: beta-only, agent: beta, session: foreign, op: session.view, action: allow}\n"
+        );
+        var ghost = await manager.AssessToolAsync(
+            owner,
+            new ResolvedTool(
+                "view_session",
+                "builtin",
+                "view_session",
+                Obj("""{"sessionId":"ghost"}""")
+            ),
+            null,
+            CancellationToken.None
+        );
+        Assert.Equal(ToolAuthorizationEffect.Deny, ghost.Effect);
+        Assert.Null(ghost.Request.SessionTarget);
+        Assert.NotNull(ghost.Denied!.Decision.Unresolved);
+        // An unresolvable reference leaves the fact absent instead of throwing.
+        var unresolvable = await manager.AssessToolAsync(
+            owner,
+            new ResolvedTool(
+                "send_to_session",
+                "builtin",
+                "send_to_session",
+                Obj("""{"sessionId":"<parent>","message":"hi"}""")
+            ),
+            null,
+            CancellationToken.None
+        );
+        Assert.Equal(ToolAuthorizationEffect.Deny, unresolvable.Effect);
+        Assert.NotNull(unresolvable.Denied!.Decision.Unresolved);
+    }
+
+    [Fact]
     public async Task Op_rules_decide_real_calls_with_attribution_explain_and_staged_approval()
     {
         using var temp = new TempDirectory();

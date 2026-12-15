@@ -1,7 +1,7 @@
 // The Session panel: an optional right side bar for the context Session. Its sections show the
 // requests waiting on the user across the Session's subtree, the Session's child Sessions, its
 // Tasks and the files it changed or sent.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { BookText, ChevronDown, ChevronRight, FileText, MessageCircleQuestion, PanelRight, Send, Server, X } from 'lucide-react'
 import { QuestionDockView, type DockItem } from './QuestionCard'
@@ -15,6 +15,7 @@ import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId } from '../nodeTargets'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { TaskStatusBadge } from './StatusBadge'
+import WaitReasonText from './WaitReasonText'
 import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import { useLaterPages, type LaterPage } from '../sessionPanelPaging'
@@ -212,7 +213,7 @@ function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile 
 }
 
 /** The status line of a child row: the Sidebar's Detailed row status, else the card state. */
-function ChildStatus({ session, state, now }: { session: SubtreeSession; state: ProgressState; now: number }) {
+function ChildStatus({ id, session, state, now }: { id: string; session: SubtreeSession; state: ProgressState; now: number }) {
   const { t } = useI18n()
   const status = resolveDetailedRowStatus(session, now)
   const tone = !status ? 'text-fw-text-muted'
@@ -222,17 +223,21 @@ function ChildStatus({ session, state, now }: { session: SubtreeSession; state: 
       : status.kind === 'runtime' ? [status.label, status.elapsed].filter(Boolean).join(' · ')
         : status.label
   if (!text) return null
-  return <div data-session-panel-status className={`truncate text-xs leading-[17px] ${tone}`} title={status && 'title' in status && status.title ? status.title : text}>{text}</div>
+  return <div id={id} data-session-panel-status className={`truncate text-xs leading-[17px] ${tone}`} title={status && 'title' in status && status.title ? status.title : text}>
+    {status?.kind === 'runtime' && status.isWaitReason ? <WaitReasonText kind={status.summary} reason={status.label} /> : text}
+  </div>
 }
 
 function ChildRow({ session, state, depth, rootNode, now, onOpen }: { session: SubtreeSession; state: ProgressState; depth: number; rootNode: string; now: number; onOpen: (session: SubtreeSession) => void }) {
   const { t } = useI18n()
   const name = sessionName(session, session.id)
   const node = session.currentNode ? normalizeNodeId(session.currentNode) : null
+  // The button's name is the Session; its status line describes it.
+  const statusId = useId()
   return (
     <li>
       <button type="button" data-session-panel-child={session.id} data-progress-state={state}
-        aria-label={t('sessionPanel.open', { name })} title={session.id}
+        aria-label={t('sessionPanel.open', { name })} aria-describedby={statusId} title={session.id}
         onClick={() => onOpen(session)}
         style={{ paddingLeft: 14 + Math.min(depth, 4) * 16 }}
         className="mx-1.5 flex w-[calc(100%-0.75rem)] min-w-0 items-start gap-2 rounded-lg py-1.5 pr-3 text-left hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
@@ -243,7 +248,7 @@ function ChildRow({ session, state, depth, rootNode, now, onOpen }: { session: S
             {node && node !== rootNode && <span data-session-panel-node={node} title={t('chat.header.node', { node })} className="inline-flex min-w-0 max-w-[8rem] shrink items-center gap-1 rounded-md border border-fw-border px-1 font-mono text-[10.5px] leading-[15px] text-fw-text dark:border-fw-border-strong"><Server className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{node}</span></span>}
             {session.lastMessageTime ? <span className="ml-auto shrink-0 pl-1.5 text-[11.5px] text-fw-text-subtle">{formatAge(session.lastMessageTime, now)}</span> : null}
           </span>
-          <ChildStatus session={session} state={state} now={now} />
+          <ChildStatus id={statusId} session={session} state={state} now={now} />
         </span>
       </button>
     </li>

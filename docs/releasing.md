@@ -118,10 +118,11 @@ Tests and Release call the same `code-resources.yml` producer once per workflow 
 
 For 14 days after a workflow run, the **Artifacts** section offers each release file by its filename. For example, downloading `foxwarm-desktop-win-x64.zip` gives you the Desktop ZIP directly. `SHA256SUMS` is a separate download covering the server and Desktop packages, Android APK, standalone CLI archives, and Code archive. The tag-only release job downloads those same files after the qualification and checksum jobs succeed. To publish:
 
-1. Set `version` in the root `package.json` (and the root entries of `package-lock.json`) to the release version.
-2. Push a tag `v<version>` for that commit. The workflow refuses a tag that differs from `package.json`.
-3. After all qualification jobs pass, the workflow creates the GitHub release with the assets and pushes `ghcr.io/550w-host/foxwarm` tagged with the version, its minor version and `latest`.
-4. Afterwards, move `PREVIOUS_RELEASE` at the top of `release.yml`, the release the upgrade checks start from, to the new release.
+1. Refresh built-in model knowledge: run `node scripts/known-models/refresh.mjs`, review the diff in `dotnet/Foxwarm/Models/KnownModels/known-models.json` (new model IDs, changed limits and prices), verify new or changed rows against each vendor's official documentation, and update `dotnet/Foxwarm/Models/KnownModels/known-models.overlay.json` (`recommended`, `families`, `aliases`, `services`) and `templates/models.example.yaml` if recommended models changed. Release notes should note that downgrading an installation whose `models.yaml` uses the `service:` shorthand to a version predating built-in service rows requires restoring explicit `providerType` and `baseUrl` on those providers.
+2. Set `version` in the root `package.json` (and the root entries of `package-lock.json`) to the release version.
+3. Push a tag `v<version>` for that commit. The workflow refuses a tag that differs from `package.json`.
+4. After all qualification jobs pass, the workflow creates the GitHub release with the assets and pushes `ghcr.io/550w-host/foxwarm` tagged with the version, its minor version and `latest`.
+5. Afterwards, move `PREVIOUS_RELEASE` at the top of `release.yml`, the release the upgrade checks start from, to the new release.
 
 The container package must be public on GitHub for anonymous `docker pull`; set its visibility once after the first push.
 

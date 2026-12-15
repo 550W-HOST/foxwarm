@@ -23,6 +23,7 @@ internal sealed record ToolScriptContext(
     string? SourceNode = null
 )
 {
+    internal GrantedToolScript? Grant { get; init; }
     // The unattended delivery owns this cancellation through nested VMs and host effects.
     internal CancellationToken Shutdown { get; init; }
     internal string? ToolScriptRunId { get; set; }

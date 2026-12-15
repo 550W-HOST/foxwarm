@@ -221,6 +221,7 @@ internal sealed class McpInboundSessions(
         try
         {
             await runtime.SubmitExternalAsync(owner, item, Check);
+            runtime.Manager.Overview.InputAdmitted(owner.Id, "mcp", context.ExternalId);
         }
         catch (McpInboundSafeException)
         {

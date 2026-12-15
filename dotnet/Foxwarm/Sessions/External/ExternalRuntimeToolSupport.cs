@@ -22,7 +22,7 @@ internal static class ExternalRuntimeToolSupport
     {
         var projected = (JsonObject)declaration.DeepClone();
         var name = SessionWait.Text(projected["name"]);
-        if (name is "send_to_session" or "create_child_session")
+        if (name is "send_to_session" or "create_child_session" or "task")
         {
             var after =
                 projected["parameters"]?["properties"]?["currentSessionTurnAction"] as JsonObject;
@@ -30,7 +30,9 @@ internal static class ExternalRuntimeToolSupport
             {
                 after["enum"] = new JsonArray("continue");
                 after["description"] =
-                    "Continue the current Session after delivery. This runtime supports only continue (the default).";
+                    name == "task"
+                        ? "Continue the current Session after this call. This runtime supports only continue (the default)."
+                        : "Continue the current Session after delivery. This runtime supports only continue (the default).";
             }
             if (name == "send_to_session")
             {
@@ -68,7 +70,7 @@ internal static class ExternalRuntimeToolSupport
             return;
         var args = resolved.Args;
         if (
-            resolved.Name is "send_to_session" or "create_child_session"
+            resolved.Name is "send_to_session" or "create_child_session" or "task"
             && SessionWait.Text(args["currentSessionTurnAction"]) is { } after
             && after != "continue"
         )

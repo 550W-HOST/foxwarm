@@ -87,6 +87,12 @@ internal abstract class ExternalSessionDriver(
     // Removes per-run files after the process and admitted tool work have drained.
     protected virtual void Cleanup() { }
 
+    // Largest tool-result text the agent hands its model in full, or null (AcpProfile).
+    protected virtual int? ToolResultTextBytes => null;
+
+    // Whether the agent reads structuredContent in place of text blocks (AcpProfile).
+    protected virtual bool PrefersStructuredContent => false;
+
     internal async Task<ChatResult> RunAsync(CancellationToken token)
     {
         if (!OperatingSystem.IsLinux())
@@ -121,6 +127,15 @@ internal abstract class ExternalSessionDriver(
             ValidateResume();
         Checkpoint["cwd"] = Cwd;
         PrepareCheckpoint();
+        // A Node or cwd change made outside the agent's own tool calls reaches it as it reaches a
+        // native Session's model: one persisted notice, submitted with the next input.
+        if (
+            await owner.Entry.SaveLane.AdoptRuntimePlacementAsync(
+                SessionManager.ResolveExecutionNode(Snapshot.AuthorityEnvelope),
+                SessionWait.Text(Snapshot.AuthorityEnvelope["cwd"]) ?? ""
+            )
+        )
+            Snapshot = owner.Entry.Snapshot();
         var inputParts = await InputAsync(token);
         Checkpoint["submittedThroughSeq"] ??= 0;
         Checkpoint["status"] = "running";
@@ -150,15 +165,17 @@ internal abstract class ExternalSessionDriver(
                 run.Require();
                 if (ToolCallRefusal() is { } refusal)
                     return McpInboundCatalog.Error(refusal);
-                return await host.ExecuteRuntimeToolAsync(
+                var result = await host.ExecuteRuntimeToolAsync(
                     new JsonObject
                     {
                         ["id"] = "runtime-" + Guid.NewGuid().ToString("N"),
                         ["name"] = name,
                         ["args"] = args.DeepClone(),
                     },
-                    requestToken
+                    requestToken,
+                    textOnly: PrefersStructuredContent
                 );
+                return await WithMidTurnInputAsync(result, requestToken);
             }
             catch (ToolAuthorizationUnavailableException error)
             {
@@ -252,6 +269,7 @@ internal abstract class ExternalSessionDriver(
             )
             .ToArray();
         var inputParts = new List<JsonObject>();
+        var notices = 0;
         if (messages.Length > 0)
         {
             var hydrated = await manager.Images.HydrateAsync(messages, "anthropic", token: token);
@@ -259,12 +277,20 @@ internal abstract class ExternalSessionDriver(
             foreach (var part in (row["parts"] as JsonArray ?? []).OfType<JsonObject>())
             {
                 if (SessionWait.Text(part["text"] ?? part["system"]) is { } value)
+                {
                     inputParts.Add(TextInput(value));
+                    if (
+                        part["system"] is not null
+                        && value.StartsWith(SettingsNotice, StringComparison.Ordinal)
+                    )
+                        notices++;
+                }
                 if (part["inlineData"] is JsonObject inline)
                     inputParts.Add(ImageInput(inline));
             }
         }
-        if (inputParts.Count == 0)
+        // A settings notice alone is not input: it accompanies Continue or waits for input.
+        if (inputParts.Count == notices)
         {
             if (!ExternalRuntimeState.Interrupted(Snapshot.AuthorityEnvelope))
                 throw new ExternalRuntimeException("No unsubmitted input is available.");
@@ -272,6 +298,8 @@ internal abstract class ExternalSessionDriver(
         }
         return inputParts;
     }
+
+    private const string SettingsNotice = "<foxwarm-system kind=\"session-settings-changed\"";
 
     // The committed instruction snapshot, after the same secret stage as model requests.
     protected string Instructions() =>
@@ -292,6 +320,102 @@ internal abstract class ExternalSessionDriver(
         Run.ChildAlive = () => !process.HasExited;
         processStop = Run.Cancellation.Token.Register(process.Interrupt);
         return process;
+    }
+
+    // Input that arrived during the turn reaches the agent in the result of its next Foxwarm tool
+    // call, after the call's own content, as a native Session reads queued input at its next
+    // step: the same rows and blocks a prompt would carry. Only after the prompt was submitted, so
+    // the advanced frontier stays ahead of MarkSubmittedAsync. A protocol that can steer a running
+    // turn itself would replace this carrier, not the selection and commit in the host.
+    private async Task<JsonObject> WithMidTurnInputAsync(JsonObject result, CancellationToken token)
+    {
+        if (
+            !inputMayBeAccepted
+            || token.IsCancellationRequested
+            || result["content"] is not JsonArray content
+        )
+            return result;
+        var candidates = host.MidTurnCandidates();
+        if (candidates.Count == 0)
+            return result;
+        // Each candidate is prepared as the agent would receive it. Only the leading ones that are
+        // ready and fit are taken: within the agent's inline text limit, since text it moves out
+        // of its model's view would hide the input, and within the bridge's result limit. The rest
+        // stays queued in order for a later call or the next turn.
+        var text = RuntimeMcpService.TextBytes(content);
+        long bytes = Encoding.UTF8.GetByteCount(result.ToJsonText());
+        var selected = new List<QueueItem>();
+        foreach (var candidate in candidates)
+        {
+            JsonNode[] blocks;
+            try
+            {
+                var prepared = await manager.Images.HydrateAsync(
+                    candidate.Rows,
+                    "anthropic",
+                    token: token
+                );
+                blocks = [.. RuntimeMcpService.InputContent(prepared).Select(RedactInput)];
+            }
+            catch (Exception)
+            {
+                // A cancelled call takes nothing; input that can't be prepared waits, in order.
+                if (token.IsCancellationRequested)
+                    return result;
+                break;
+            }
+            text += RuntimeMcpService.TextBytes(blocks);
+            bytes += blocks.Sum(block => Encoding.UTF8.GetByteCount(block.ToJsonText()) + 1L);
+            if (text > ToolResultTextBytes || bytes > McpInboundHttp.MaxResultBytes - ResultMargin)
+                break;
+            selected.Add(candidate.Item);
+        }
+        IReadOnlyList<JsonObject> rows;
+        try
+        {
+            rows = await host.AppendMidTurnInputAsync(Checkpoint, selected, token);
+        }
+        catch (AuthorityCommittedException)
+        {
+            // The input is submitted even though the call reports the failure: a later
+            // checkpoint save must not write the older frontier back.
+            AdoptPublishedFrontier();
+            throw;
+        }
+        if (rows.Count == 0)
+            return result;
+        AdoptPublishedFrontier();
+        IReadOnlyList<JsonObject> delivered;
+        try
+        {
+            delivered = await manager.Images.HydrateAsync(
+                rows,
+                "anthropic",
+                token: CancellationToken.None
+            );
+        }
+        catch (Exception)
+        {
+            // Prepared a moment ago; should it fail now, the committed text still arrives.
+            delivered = rows;
+        }
+        foreach (var block in RuntimeMcpService.InputContent(delivered))
+            content.Add(RedactInput(block));
+        return result;
+    }
+
+    // Room left in the bridge's result limit for the committed rows' sequence numbers, which
+    // can differ slightly from the prepared candidates'.
+    private const int ResultMargin = 64 * 1024;
+
+    // Takes over the input frontier the host committed with mid-turn input.
+    private void AdoptPublishedFrontier()
+    {
+        var published = owner.Entry.WithState(state =>
+            SessionWait.Number(state.AuthorityEnvelope["externalRuntime"]?["submittedThroughSeq"])
+        );
+        if (published > (SessionWait.Number(Checkpoint["submittedThroughSeq"]) ?? 0))
+            Checkpoint["submittedThroughSeq"] = (long)published!.Value;
     }
 
     // Records the input frontier before the input is written: from here its outcome is unknown.

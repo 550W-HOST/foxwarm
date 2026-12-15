@@ -107,6 +107,28 @@ export function missingNodeTarget(id: string, pending = false): WebUiNodeTarget 
     : { id, type: 'unavailable', displayName: id, online: false, services: {}, unavailable: true }
 }
 
+/** Who starts on a Node: the installation default and the Agents whose own start Node it is. */
+export type NodeStartUse = { installation: boolean; agents: string[] }
+
+/**
+ * Splits System › Nodes: directory Nodes, then IDs outside the directory that are a start Node, stay in
+ * the table; the other IDs Sessions name are folded, most Sessions first. Until the directory has
+ * loaded once nothing is known to be missing, so nothing is folded and only start Nodes show.
+ */
+export function splitNodeRows(nodes: WebUiNodeTarget[], sessionCounts: Map<string, number>, startNodes: Map<string, NodeStartUse>, { loaded, directoryLoaded }: { loaded: boolean; directoryLoaded: boolean }) {
+  const known = new Set(nodes.map(node => node.id))
+  const outside = (ids: Iterable<string>) => [...ids].filter(id => !known.has(id))
+  const kept = outside(startNodes.keys()).sort().map(id => missingNodeTarget(id, !loaded))
+  const keptIds = new Set(kept.map(node => node.id))
+  const folded = directoryLoaded
+    ? outside(sessionCounts.keys()).filter(id => !keptIds.has(id))
+      .sort((left, right) => (sessionCounts.get(right) || 0) - (sessionCounts.get(left) || 0) || left.localeCompare(right))
+      .map(id => missingNodeTarget(id))
+    : []
+  const foldedSessions = folded.reduce((total, node) => total + (sessionCounts.get(node.id) || 0), 0)
+  return { rows: [...nodes, ...kept], folded, foldedSessions }
+}
+
 export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string, pending = false): WebUiNodeTarget[] {
   const normalizedId = normalizeNodeId(selectedNodeId)
   if (nodes.some(node => node.id === normalizedId)) return [...nodes]

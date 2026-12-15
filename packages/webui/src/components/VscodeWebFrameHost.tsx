@@ -2,6 +2,7 @@ import { createRef, useEffect, useRef } from 'react'
 import { useDndContext } from '@dnd-kit/core'
 import { useTheme } from '../theme'
 import { CODE_BRIDGE_CHANNEL, CODE_BRIDGE_VERSION, type CodeOpenRequest } from '../vscodeWeb'
+import { listenForCloseWindow } from '../workbenchShortcuts'
 
 type PendingRequest = {
   request: CodeOpenRequest
@@ -16,6 +17,7 @@ export function createCodeFrame(src: string) {
   const pending = new Map<string, PendingRequest>()
   let ready = false
   let sequence = 0
+  let stopListening = () => {}
   const flush = () => {
     const target = iframeRef.current?.contentWindow
     if (!ready || !target) return
@@ -63,9 +65,13 @@ export function createCodeFrame(src: string) {
     onLoad() {
       ready = false
       for (const entry of pending.values()) entry.sent = false
+      // Each document of the frame has its own window.
+      stopListening()
+      stopListening = listenForCloseWindow(iframeRef.current?.contentWindow)
     },
     dispose() {
       ready = false
+      stopListening()
       for (const entry of pending.values()) {
         window.clearTimeout(entry.timer)
         entry.reject(new DOMException('Code frame was closed before the open request completed.', 'AbortError'))

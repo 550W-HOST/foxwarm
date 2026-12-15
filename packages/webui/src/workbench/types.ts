@@ -9,8 +9,8 @@ export type WorkbenchTab =
   | (WorkbenchTabBase & { type: 'chat'; sessionId: string; preview?: boolean })
   | (WorkbenchTabBase & { type: 'terminal'; terminalId?: string; nodeId?: string; cwd?: string; createMode?: 'new' | 'reuse' })
   | (WorkbenchTabBase & { type: 'vscode' } & CodeFolderTarget)
-  /** The System page (Agents, Sessions, Nodes, Timers, Webhooks, Usage); its ID and type predate the page's name. */
-  | (WorkbenchTabBase & { type: 'agents'; section?: 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity' })
+  /** The System page (Overview, Agents, Sessions, Nodes, Timers, Webhooks, Usage, Activity); its ID and type predate the page's name. */
+  | (WorkbenchTabBase & { type: 'agents'; section?: 'overview' | 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity' })
   | (WorkbenchTabBase & {
       type: 'search'
       /** Browser-local draft metadata; archive results remain ephemeral to the tab instance. */
@@ -19,6 +19,8 @@ export type WorkbenchTab =
       searchSessionId?: string
       searchStarted?: boolean
       searchSubmittedQuery?: string
+      /** The submitted search as its title: the query, or a reference with its Session's name. */
+      searchTitle?: string
     })
   | (WorkbenchTabBase & { type: 'logs' })
   | (WorkbenchTabBase & { type: 'tasks' })

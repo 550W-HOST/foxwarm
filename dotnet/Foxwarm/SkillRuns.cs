@@ -94,6 +94,63 @@ internal sealed partial class Skills
         return new SkillEntry(info, run, null, path, code, hash);
     }
 
+    internal async Task<SkillEntry> ReadGrantedEntryAsync(
+        string name,
+        string agent,
+        CancellationToken token
+    )
+    {
+        ValidateName(name);
+        var agentRoot = agents.SourceDirectory(agent);
+        var segments = name.Split('/');
+        var manifest = Contained(
+            agentRoot,
+            ["skills", .. segments, "SKILL.md"],
+            directoryLast: false,
+            skipNames: false
+        );
+        if (manifest is null || !Tools.WorkspaceTools.RegularFile(manifest))
+            throw new InvalidDataException(
+                "The local skill manifest must be a regular, unlinked file."
+            );
+        var root = Path.Combine(agentRoot, "skills");
+        var directory = root;
+        foreach (var segment in segments)
+        {
+            if (directory != root && File.Exists(Path.Combine(directory, "SKILL.md")))
+                throw new InvalidDataException(
+                    "A nested skill is a resource of its enclosing skill."
+                );
+            directory = Path.Combine(directory, segment);
+        }
+        var content = await File.ReadAllTextAsync(manifest, new UTF8Encoding(false, true), token);
+        var (run, error) = Run(content, directory);
+        if (run is null)
+            throw new InvalidDataException(error ?? "The local skill has no runnable entry.");
+        var path = EntryPath(directory, run.Entry);
+        if (!Tools.WorkspaceTools.RegularFile(path))
+            throw new InvalidDataException("The local skill entry must be a regular file.");
+        var (code, hash) = await ReadSourceAsync(path, "Skill entry", token);
+        return new(
+            new SkillInfo(
+                name,
+                Description(content),
+                directory,
+                manifest,
+                "agent-local",
+                agent,
+                [],
+                false,
+                run
+            ),
+            run,
+            null,
+            path,
+            code,
+            hash
+        );
+    }
+
     // Another ToolScript file of a skill, for `skill run <name> --script <path>`: resolved as
     // load resolves the skill (no `run` block is needed), contained as a resource, read like the
     // entry. Its extension is not checked; non-ToolScript source fails in the VM.
@@ -415,6 +472,21 @@ internal sealed partial class Skills
 
     // Checks run arguments against the skill's schema before any run exists. Errors name the
     // field and what it expects.
+    internal static void ValidateEntryArgs(SkillEntry entry, JsonNode? value, string? grant = null)
+    {
+        try
+        {
+            ValidateArgs(entry.Run!.Args, value);
+        }
+        catch (InvalidDataException error)
+        {
+            var grantFlag = grant is null ? "" : $" --grant {grant}";
+            throw new InvalidDataException(
+                $"Invalid arguments for skill `{entry.Info.Name}`: {error.Message} `ctl skill run {entry.Info.Name}{grantFlag} --help` lists them."
+            );
+        }
+    }
+
     internal static void ValidateArgs(JsonObject schema, JsonNode? value) =>
         CheckArgs(schema, value, "args");
 

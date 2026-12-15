@@ -372,6 +372,7 @@ internal static class WebUiContract
                             {
                                 ["key"] = model.Key,
                                 ["label"] = model.Key,
+                                ["displayName"] = model.DisplayName,
                                 ["isDefault"] = model.Key == config.DefaultKey,
                                 ["contextLimit"] = model.ContextLimit,
                                 ["imageInput"] = model.ImageInput,

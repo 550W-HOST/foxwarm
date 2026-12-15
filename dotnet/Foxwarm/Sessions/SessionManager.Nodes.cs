@@ -27,12 +27,14 @@ internal sealed partial class SessionManager
     internal Task<JsonObject> UpdateProviderExecCwdAsync(
         SessionOwner owner,
         string node,
-        string cwd
+        string cwd,
+        bool own
     ) =>
         owner.UpdateCwdAsync(
             cwd,
             preserveWhitespace: true,
-            condition: () => IsCurrentOwner(owner) && CurrentNode(owner) == node
+            condition: () => IsCurrentOwner(owner) && CurrentNode(owner) == node,
+            own: own
         );
 
     internal string CurrentNode(SessionOwner owner) => ExecutionPlacement(owner).Node;
@@ -81,7 +83,8 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         string id,
         CancellationToken token = default,
-        bool clearCwd = true
+        bool clearCwd = true,
+        bool own = false
     )
     {
         await WaitForIdentityMutationAsync(owner.Id, token);
@@ -147,7 +150,7 @@ internal sealed partial class SessionManager
         token.ThrowIfCancellationRequested();
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Session owner changed before Node selection.");
-        await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd);
+        await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own);
         return new JsonObject
         {
             ["nodeId"] = id,

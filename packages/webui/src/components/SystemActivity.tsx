@@ -84,6 +84,15 @@ function Detail({ item, stacked }: { item: ActivityItem; stacked: boolean }) {
   if (item.agent) rows.push([t('systemActivity.detail.agentThen'), item.agent, false])
   if (item.currentAgent && item.currentAgent !== item.agent) rows.push([t('systemActivity.detail.agentNow'), item.currentAgent, false])
   if (item.deleted && item.sessionId) rows.push([t('systemActivity.detail.session'), t('systemActivity.detail.deleted'), false])
+  const grant = item.refs?.skillRunGrant
+  if (grant) {
+    rows.push([t('systemActivity.initiator.grant'), grant.grantId, true])
+    const { session, externalId, contextId } = grant.requester
+    if (session) rows.push([t('systemActivity.detail.requester'), session, true])
+    if (externalId) rows.push([t('systemActivity.detail.requester'), t('systemActivity.initiator.mcpClientNamed', { client: externalId }), false])
+    if (contextId) rows.push([t('systemActivity.detail.connection'), contextId, true])
+    if (grant.runAs) rows.push([t('systemActivity.detail.runner'), grant.runAs, true])
+  }
   if (item.runId) rows.push([t('systemActivity.detail.scriptRun'), item.runId, true])
   rows.push([t('systemActivity.startedBy'), activityInitiatorLabel(item), false])
   if (item.durationMs !== null) rows.push([t('systemActivity.detail.duration'), formatCallDuration(item.durationMs), false])
