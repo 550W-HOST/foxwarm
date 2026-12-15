@@ -1078,6 +1078,21 @@
       ]
     },
     {
+      "path": "session clear-reasoning",
+      "summary": "Remove all reasoning from the active history; archived history is kept.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "session-clear-reasoning",
+        "session": "required"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": []
+    },
+    {
       "path": "session verbose",
       "summary": "Show or set whether tool calls are shown in this conversation.",
       "ingress": [

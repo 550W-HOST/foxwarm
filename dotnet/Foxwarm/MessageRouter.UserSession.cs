@@ -451,6 +451,24 @@ internal sealed partial class MessageRouter
         await command.Reply($"✅ Deleted {deleted.Deleted} messages. Remaining: {deleted.Remaining}.");
     }
 
+    private async Task SessionClearReasoningAsync(UserCommand command)
+    {
+        var owner = await command.TargetAsync();
+        var cleared = await owner.Entry.SaveLane.ClearReasoningAsync();
+        if (cleared.Messages == 0)
+        {
+            await command.Reply("No reasoning found in active history.");
+            return;
+        }
+        var dropped =
+            cleared.Dropped > 0
+                ? $", {cleared.Dropped} reasoning-only message(s) dropped"
+                : "";
+        await command.Reply(
+            $"✅ Cleared reasoning from {cleared.Messages} message(s) ({cleared.Items} item(s) removed{dropped}). Active history: {cleared.Remaining} message(s). Archive is unchanged."
+        );
+    }
+
     private async Task SessionVerboseAsync(UserCommand command)
     {
         var owner = await command.TargetAsync();

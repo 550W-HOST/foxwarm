@@ -211,6 +211,7 @@ internal sealed partial class MessageRouter
             "session-fork" => SessionForkAsync(command),
             "session-messages" => SessionMessagesAsync(command),
             "session-delete-messages" => SessionDeleteMessagesAsync(command),
+            "session-clear-reasoning" => SessionClearReasoningAsync(command),
             "session-verbose" => SessionVerboseAsync(command),
             "session-index" => SessionIndexAsync(command),
             "session-refresh" => SessionRefreshAsync(command),
