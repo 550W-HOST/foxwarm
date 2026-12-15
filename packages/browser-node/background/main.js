@@ -21,6 +21,7 @@ async function handle(message) {
     case 'connect':
       await ws.disconnect();
       await storage.saveConnectionConfig(message.host, message.pairingToken, message.nodeName);
+      await storage.clearConnectionDraft();
       await ws.connect();
       return { success: true };
     case 'disconnect':
@@ -28,6 +29,7 @@ async function handle(message) {
       return { success: true };
     case 'reset':
       await ws.resetAndDisconnect();
+      await storage.clearConnectionDraft();
       return { success: true };
     case 'get_connection': {
       const conn = await storage.getConnection();

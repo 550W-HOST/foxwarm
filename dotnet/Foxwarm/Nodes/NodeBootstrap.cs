@@ -343,7 +343,13 @@ internal sealed partial class NodeBootstrap(
                             }
                             else if (firefox && name == "manifest.json")
                                 continue;
-                            if (name == (firefox ? "background/cdp.js" : "background/firefox.js"))
+                            // Each archive omits the other browser's page driver; the CDP
+                            // operations serve only the Chrome driver.
+                            if (
+                                firefox
+                                    ? name is "background/cdp.js" or "background/cdpOps.js"
+                                    : name == "background/firefox.js"
+                            )
                                 continue;
                             var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
                             await using var output = entry.Open();

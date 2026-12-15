@@ -31,6 +31,8 @@ const testLike = /(?:\.test\.(?:ts|js|mjs|cjs)|\.e2e\.mjs|\/test_[^/]+\.py)$/
 
 const manualGroups = new Map([
   ['packages/webui/test/mainHostFirefoxNode.e2e.mjs', 'manual-smoke'],
+  // Needs a supplied Firefox 153+, geckodriver and an owned Xvfb display for the real toolbar popup.
+  ['packages/webui/test/mainHostFirefoxPopup.e2e.mjs', 'manual-smoke'],
   // Needs a real agy release; qualifies the Antigravity ACP profile against a scripted model gateway.
   ['packages/webui/test/mainHostAcpAgy.e2e.mjs', 'manual-smoke'],
   // Needs the pinned claude-agent-acp release; qualifies the Claude Code ACP profile against a scripted model gateway.

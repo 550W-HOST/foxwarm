@@ -1,3 +1,5 @@
+import { getConnectionDraft, normalizeHost, saveConnectionDraft } from '../background/storage.js';
+
 const $ = (selector) => document.querySelector(selector);
 const escape = (text) => {
   const el = document.createElement('span');
@@ -12,6 +14,42 @@ async function send(message) {
 const host = $('#host-input'),
   token = $('#token-input'),
   name = $('#name-input');
+const isRunning = (state) =>
+  !['disconnected', 'pair_rejected', 'protocol_incompatible'].includes(state.state);
+// Save unsubmitted fields as they are typed; Firefox closes the popup on focus loss.
+let draftWrite = Promise.resolve();
+// A token typed while the address is a valid Main server belongs to that server. Changing the
+// address to a different server clears it; a token typed before any valid address follows the
+// address the user completes.
+let tokenTarget = null;
+const target = (value) => {
+  try {
+    return normalizeHost(value);
+  } catch {
+    return null;
+  }
+};
+function saveDraft() {
+  draftWrite = saveConnectionDraft({
+    host: host.value,
+    pairingToken: token.value,
+    nodeName: name.value,
+    tokenTarget,
+  }).catch(() => {});
+}
+token.addEventListener('input', () => {
+  tokenTarget = token.value ? target(host.value) : null;
+  saveDraft();
+});
+host.addEventListener('input', () => {
+  const next = target(host.value);
+  if (tokenTarget && next && next !== tokenTarget) {
+    token.value = '';
+    tokenTarget = null;
+  }
+  saveDraft();
+});
+name.addEventListener('input', saveDraft);
 function status(state) {
   $('#status-badge').className =
     `badge badge-${state.state === 'registered' ? 'registered' : state.state === 'disconnected' ? 'disconnected' : 'connecting'}`;
@@ -26,7 +64,7 @@ function status(state) {
       protocol_incompatible: 'Update required',
       pair_rejected: 'Rejected',
     }[state.state] || 'Connecting…';
-  const running = !['disconnected', 'pair_rejected', 'protocol_incompatible'].includes(state.state);
+  const running = isRunning(state);
   $('#connect-btn').style.display = running ? 'none' : '';
   $('#disconnect-btn').style.display = running ? '' : 'none';
   $('#reset-btn').style.display = '';
@@ -39,14 +77,18 @@ function status(state) {
   $('#node-id-display').textContent = state.nodeId || '';
 }
 async function action(run) {
+  const error = $('#action-error');
+  error.hidden = true;
   try {
     await run();
-  } catch (error) {
-    $('#status-badge').textContent = error.message;
+  } catch (failure) {
+    error.textContent = failure.message;
+    error.hidden = false;
   }
 }
 $('#connect-btn').onclick = () =>
   action(async () => {
+    await draftWrite;
     await send({
       type: 'connect',
       host: host.value.trim(),
@@ -54,6 +96,7 @@ $('#connect-btn').onclick = () =>
       nodeName: name.value.trim(),
     });
     token.value = '';
+    tokenTarget = null;
   });
 $('#disconnect-btn').onclick = () =>
   action(async () => {
@@ -62,8 +105,12 @@ $('#disconnect-btn').onclick = () =>
   });
 $('#reset-btn').onclick = () =>
   action(async () => {
+    await draftWrite;
     await send({ type: 'reset' });
     token.value = '';
+    tokenTarget = null;
+    // Forget clears any typed token; unsubmitted address and name edits remain.
+    if (!host.disabled) saveDraft();
     status(await send({ type: 'get_state' }));
   });
 function toggles(kind, id, effective, explicit) {
@@ -78,7 +125,7 @@ async function sharing() {
     Object.entries(perms.sites)
       .map(
         ([site, level]) =>
-          `<div class="rule-item"><span>${escape(site)}</span>${toggles('domain', site, level, true)}</div>`,
+          `<div class="rule-item"><span class="rule-domain">${escape(site)}</span>${toggles('domain', site, level, true)}</div>`,
       )
       .join('') || '<div class="empty-state">No site rules</div>';
   const groups = [];
@@ -97,7 +144,7 @@ async function sharing() {
       );
     }
     groups.push(
-      `<div class="window-group"><h3>Window ${window.id}</h3>${toggles('window', window.id, perms.windows[window.id] || 'off', !!perms.windows[window.id])}${tabs.join('') || '<div class="empty-state">No supported pages</div>'}</div>`,
+      `<div class="window-group"><div class="window-header"><h3>Window ${window.id}</h3>${toggles('window', window.id, perms.windows[window.id] || 'off', !!perms.windows[window.id])}</div>${tabs.join('') || '<div class="empty-state">No supported pages</div>'}</div>`,
     );
   }
   $('#tabs-list').innerHTML = groups.join('');
@@ -163,10 +210,21 @@ chrome.tabs.onRemoved.addListener(() => {
   void sharing();
 });
 void action(async () => {
-  const conn = await send({ type: 'get_connection' });
+  const [conn, state, draft] = await Promise.all([
+    send({ type: 'get_connection' }),
+    send({ type: 'get_state' }),
+    getConnectionDraft(),
+  ]);
   host.value = conn.host || '';
   name.value = conn.nodeName || '';
-  status(await send({ type: 'get_state' }));
+  // An active connection shows its stored settings; otherwise restore the exact draft.
+  if (draft && !isRunning(state)) {
+    host.value = draft.host;
+    token.value = draft.pairingToken;
+    name.value = draft.nodeName;
+    tokenTarget = draft.pairingToken ? draft.tokenTarget || null : null;
+  }
+  status(state);
   await sharing();
   await confirmations();
 });
