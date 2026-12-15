@@ -234,6 +234,7 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
                 LATERAL (SELECT CASE WHEN live AND r.heartbeat_at>now()-make_interval(secs=>$1)
                     AND heartbeat->'tenantId'=to_jsonb(t.tenant_id) AND heartbeat->'epoch'=to_jsonb(l.epoch)
                     THEN heartbeat END AS sample) observation),
+                'transfers',foxwarm_transfer_usage(),
                 'replicas',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',replica_id,'name',name,'role',role,'version',capacity->>'version','binaryLevel',binary_level,
                     'readerVersion',reader_version,'capacity',capacity-'tenants','draining',draining,'heartbeatAt',heartbeat_at,
                     'heldGrants',(SELECT count(*) FROM tenant_leases held WHERE held.owner_replica=replicas.replica_id AND held.state='active' AND held.expires_at>now())) ORDER BY replica_id),'[]') FROM replicas))::text

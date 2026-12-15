@@ -3,11 +3,12 @@ namespace Foxwarm.Transfer;
 // Only the current part is held, regardless of caller read size or package length.
 internal sealed class TransferReadStream(
     long length,
-    Func<int, CancellationToken, Task<byte[]>> load
+    Func<int, Memory<byte>, CancellationToken, Task<int>> load
 ) : Stream
 {
     internal const int PartBytes = 1 << 20;
-    private byte[]? part;
+    private System.Buffers.IMemoryOwner<byte>? storage;
+    private Memory<byte> part;
     private int current = -1;
     private long offset;
     public override bool CanRead => true;
@@ -21,6 +22,13 @@ internal sealed class TransferReadStream(
     }
 
     public override void Flush() { }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            storage?.Dispose();
+        base.Dispose(disposing);
+    }
 
     public override void SetLength(long value) => throw new NotSupportedException();
 
@@ -42,13 +50,15 @@ internal sealed class TransferReadStream(
         var index = checked((int)(offset / PartBytes));
         if (current != index)
         {
-            part = null;
-            part = await load(index, token);
-            if (part.Length != Math.Min(PartBytes, length - (long)index * PartBytes))
+            storage ??= System.Buffers.MemoryPool<byte>.Shared.Rent(
+                (int)Math.Min(PartBytes, length)
+            );
+            part = storage.Memory[..(int)Math.Min(PartBytes, length - (long)index * PartBytes)];
+            if (await load(index, part, token) != part.Length)
                 throw new InvalidDataException("Unexpected transfer part length.");
             current = index;
         }
-        var bytes = part!.AsMemory((int)(offset % PartBytes));
+        var bytes = part[(int)(offset % PartBytes)..];
         var n = Math.Min(bytes.Length, buffer.Length);
         bytes[..n].CopyTo(buffer);
         offset += n;

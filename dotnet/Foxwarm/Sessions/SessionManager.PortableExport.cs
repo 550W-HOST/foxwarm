@@ -35,12 +35,22 @@ internal sealed partial class SessionManager
             _ => throw TransferError.Missing(),
         };
 
-    internal void PreflightTransfer(string agent, string mode, CancellationToken token)
+    internal void PreflightTransfer(TransferJob job, CancellationToken token)
     {
+        var agent = job.Agent;
         AgentCatalog.ValidateName(agent);
         if (!agents.Exists(agent))
             throw new TransferError(404, "not_found", "Agent not found.");
-        if (mode == "backup" && agents.FrozenForTransfer(agent))
+        if (
+            job.Mode == "backup"
+            && agents.FrozenForTransfer(agent)
+            && (
+                job.Attempt == 1
+                || agents.MetadataSnapshot()[agent]?["transferFreeze"] is not JsonObject freeze
+                || SessionWait.Text(freeze["jobId"]) != job.Id.ToString()
+                || freeze["exportedAt"] != null
+            )
+        )
             throw new TransferError(
                 409,
                 "agent_frozen",
@@ -142,16 +152,26 @@ internal sealed partial class SessionManager
         try
         {
             progress(new("preflight"));
-            PreflightTransfer(name, job.Mode, token);
+            PreflightTransfer(job, token);
             token.ThrowIfCancellationRequested();
             if (!agents.FrozenForTransfer(name))
             {
-                release = job.Mode == "backup";
                 await agents.SetTransferFreezeAsync(
                     name,
                     new() { ["frozenAt"] = TransferJob.Now, ["jobId"] = job.Id.ToString() }
                 );
             }
+            else if (job.Mode == "migrate")
+            {
+                // Migration takes ownership even if it later stops at the busy check.
+                var claimed = agents.MetadataSnapshot()[name]!["transferFreeze"]!
+                    .DeepClone()
+                    .AsObject();
+                claimed["jobId"] = job.Id.ToString();
+                await agents.SetTransferFreezeAsync(name, claimed);
+            }
+            // Preflight under this lane established ownership, including after a crash.
+            release = job.Mode == "backup";
             var frozen = agents.MetadataSnapshot()[name]!.DeepClone();
             var initialPolicy = await Authorization.LoadAsync();
             progress(new("settling"));

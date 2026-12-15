@@ -26,7 +26,7 @@ internal static partial class HostedMetrics
     }
     internal static void IndexedRecords(long count) => Interlocked.Add(ref indexedRecords, count);
 
-    internal static string Render(int resident, int active, int runtimes)
+    internal static string Render(int resident, int active, int runtimes, System.Text.Json.Nodes.JsonNode? transfers = null)
     {
         var text = new StringBuilder();
         void Sample(string name, string type, string help, long value)
@@ -47,6 +47,12 @@ internal static partial class HostedMetrics
         Sample("foxwarm_resident_tenants", "gauge", "Tenant grants held on this replica.", resident);
         Sample("foxwarm_active_tenants", "gauge", "Published tenant generations.", active);
         Sample("foxwarm_runtimes", "gauge", "Built tenant runtimes not yet disposed.", runtimes);
+        if (transfers != null)
+        {
+            Sample("foxwarm_transfer_reserved_bytes", "gauge", "Deployment-wide transfer staging bytes reserved.", (long)transfers["reservedBytes"]!);
+            Sample("foxwarm_transfer_overdue_jobs", "gauge", "Deployment-wide transfer jobs past cleanup due time.", (long)transfers["overdueJobs"]!);
+            Sample("foxwarm_transfer_oldest_overdue_seconds", "gauge", "Age of the oldest overdue transfer cleanup, zero if none.", (long)transfers["oldestOverdueSeconds"]!);
+        }
         return text.ToString();
     }
 

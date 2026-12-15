@@ -204,18 +204,15 @@ internal sealed partial class WebUIChannel
         var response = ctx.Response;
         var headers = response.Headers;
         headers.CacheControl = "private, no-store, no-transform";
-        headers.ETag = "\"" + job.Sha256 + "\"";
-        headers.AcceptRanges = "bytes";
-        headers.XContentTypeOptions = "nosniff";
-        headers.ContentDisposition = $"attachment; filename=\"{job.Agent}.fwagent\"";
-        response.ContentType = "application/octet-stream";
+        var etag = "\"" + job.Sha256 + "\"";
         var request = ctx.Request.Headers;
         long start = 0,
             end = length - 1;
         var head = HttpMethods.IsHead(ctx.Request.Method);
+        var partial = false;
         if (
             !head
-            && (request.IfRange.Count == 0 || request.IfRange.ToString() == headers.ETag.ToString())
+            && (request.IfRange.Count == 0 || request.IfRange.ToString() == etag)
             && RangeHeaderValue.TryParse(request.Range.ToString(), out var range)
             && range.Unit.Equals("bytes", StringComparison.OrdinalIgnoreCase)
             && range.Ranges.Count == 1
@@ -232,32 +229,47 @@ internal sealed partial class WebUIChannel
                 response.ContentLength = 0;
                 return Results.Empty;
             }
-            headers.ContentRange = $"bytes {start}-{end}/{length}";
-            response.StatusCode = 206;
+            partial = true;
         }
+        CancellationToken token = default;
+        using var slot = head ? null : service.Open(job, ctx.RequestAborted, out token);
+        headers.ETag = etag;
+        headers.AcceptRanges = "bytes";
+        headers.XContentTypeOptions = "nosniff";
+        headers.ContentDisposition = $"attachment; filename=\"{job.Agent}.fwagent\"";
+        response.ContentType = "application/octet-stream";
         if (head)
         {
             response.ContentLength = length;
             return Results.Empty;
         }
-        using var slot = service.Open(job, ctx.RequestAborted, out var token);
+        if (partial)
+        {
+            headers.ContentRange = $"bytes {start}-{end}/{length}";
+            response.StatusCode = 206;
+        }
         response.ContentLength = end - start + 1;
         try
         {
             await response.StartAsync(token);
+            using var storage = System.Buffers.MemoryPool<byte>.Shared.Rent(
+                TransferReadStream.PartBytes
+            );
+            var part = storage.Memory[..TransferReadStream.PartBytes];
             while (start <= end)
             {
                 token.ThrowIfCancellationRequested();
-                var part = await service.ReadAsync(
+                var size = await service.ReadAsync(
                     job,
                     (int)(start / TransferReadStream.PartBytes),
+                    part,
                     token
                 );
                 var offset = (int)(start % TransferReadStream.PartBytes);
-                var count = (int)Math.Min(end - start + 1, part.Length - offset);
+                var count = (int)Math.Min(end - start + 1, size - offset);
                 if (count <= 0)
                     throw new EndOfStreamException();
-                await response.Body.WriteAsync(part.AsMemory(offset, count), token);
+                await response.Body.WriteAsync(part.Slice(offset, count), token);
                 start += count;
             }
         }

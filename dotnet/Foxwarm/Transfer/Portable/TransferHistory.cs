@@ -20,6 +20,11 @@ internal sealed class TransferHistory(TransferReport report)
     internal JsonObject Project(JsonObject message)
     {
         SessionAuthorityDocument.ValidateMessage(message, null, "portable history");
+        // Archive validation and request projection both read text; the latter also
+        // copies it. Share one decoded immutable string across those traversals.
+        foreach (var part in message["parts"]!.AsArray().OfType<JsonObject>())
+            if (SessionWait.Text(part["text"]) is { } text)
+                part["text"] = text;
         ArchiveMessageRecord.ValidateArchiveShape(message, 0);
         ProjectMessage(message);
         Visit(message);

@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Secrets;
 using Foxwarm.Sessions;
@@ -73,15 +72,13 @@ internal abstract partial class TransferSource(string agent, CancellationToken t
         return page;
     }
 
-    private void Track(IPortableRecord record)
+    private void Track(PortableTag tag, ReadOnlyMemory<byte> json)
     {
         Token.ThrowIfCancellationRequested();
         if (++rows > PortableBounds.Records)
             throw new InvalidDataException("Too many transfer records.");
-        var tag = PortableJson.Tag(record);
-        var json = JsonSerializer.SerializeToUtf8Bytes(record, PortableJson.TypeFor(tag));
         transcript.AppendData([(byte)tag]);
-        transcript.AppendData(json);
+        transcript.AppendData(json.Span);
     }
 
     private PortableAgent Metadata(TransferReport details)
@@ -159,21 +156,21 @@ internal abstract partial class TransferSource(string agent, CancellationToken t
             1,
             []
         );
-        Track(header);
         if (output != null)
-            await PortablePackage.WriteAsync(output, header, Entries(selected), Token);
+            await PortablePackage.WriteAsync(output, header, Select(selected), Token, Track);
         else
-            await foreach (var _ in Entries(selected)) { }
-        return transcript.GetHashAndReset();
-    }
-
-    private async IAsyncEnumerable<PortableEntry> Entries(PortableAgent selected)
-    {
-        await foreach (var entry in Select(selected))
         {
-            Track(entry.Record);
-            yield return entry;
+            var encoded = new System.Buffers.ArrayBufferWriter<byte>();
+            void Repeat(IPortableRecord record)
+            {
+                var tag = PortableJson.Tag(record);
+                Track(tag, PortablePackage.Encode(encoded, tag, record));
+            }
+            Repeat(header);
+            await foreach (var entry in Select(selected))
+                Repeat(entry.Record);
         }
+        return transcript.GetHashAndReset();
     }
 
     private async IAsyncEnumerable<PortableEntry> Select(PortableAgent selected)

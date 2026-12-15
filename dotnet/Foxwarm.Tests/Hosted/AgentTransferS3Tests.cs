@@ -67,7 +67,9 @@ public sealed class AgentTransferS3Tests
         var other = prefix.TrimEnd('/') + "0/0";
         var bytes = "immutable"u8.ToArray();
         await store.WritePartAsync(job, 0, bytes, SHA256.HashData(bytes), default);
-        Assert.Equal(bytes, await store.ReadPartAsync(job, 0, default));
+        var readBack = new byte[bytes.Length];
+        Assert.Equal(bytes.Length, await store.ReadPartAsync(job, 0, readBack, default));
+        Assert.Equal(bytes, readBack);
         Assert.False(
             await storage.TransferObjects!.CreateAsync(
                 job.Prefix + "0",

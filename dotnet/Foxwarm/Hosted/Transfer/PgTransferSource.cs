@@ -138,13 +138,20 @@ internal sealed class PgTransferSource(
                                 ? new MemoryStream(inline, false)
                                 : new TransferReadStream(
                                     length,
-                                    (index, ct) =>
-                                        stores.AgentFileBlobs.ReadRangeAsync(
-                                            key!,
-                                            (long)index * TransferReadStream.PartBytes,
-                                            TransferReadStream.PartBytes,
-                                            ct
-                                        )
+                                    (index, part, ct) =>
+                                        stores.AgentFileBlobs is Blobs.S3BlobStore s3
+                                            ? s3.ReadIntoAsync(
+                                                key!,
+                                                (long)index * TransferReadStream.PartBytes,
+                                                part,
+                                                ct
+                                            )
+                                            : ((PgBlobStore)stores.AgentFileBlobs).ReadIntoAsync(
+                                                key!,
+                                                (long)index * TransferReadStream.PartBytes,
+                                                part,
+                                                ct
+                                            )
                                 );
                         return new SelectedFile(path, directory, length, digest, generation, Open);
                     }

@@ -89,27 +89,32 @@ internal sealed class PortableBounds
         var envelope = new JsonObject();
         foreach (var (key, value) in root)
             envelope[key] = key == "history" ? new JsonArray() : value?.DeepClone();
-        var json = JsonData.SerializeToUtf8Bytes(envelope);
-        bounds.ChargeAuthority(
-            PortableTag.Authority,
-            json.Length,
-            CheckJson(json, AuthorityTokens)
-        );
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer, new() { Encoder = JsonData.Options.Encoder });
+        void Charge(PortableTag tag, JsonNode node, int separator)
+        {
+            buffer.ResetWrittenCount();
+            writer.Reset(buffer);
+            node.WriteTo(writer, JsonData.Options);
+            writer.Flush();
+            bounds.ChargeAuthority(
+                tag,
+                buffer.WrittenCount + separator,
+                CheckJson(buffer.WrittenSpan, AuthorityTokens)
+            );
+        }
+        Charge(PortableTag.Authority, envelope, 0);
         var separator = 0;
         foreach (var row in root["history"]!.AsArray())
         {
-            json = JsonData.SerializeToUtf8Bytes(row);
-            bounds.ChargeAuthority(
-                PortableTag.History,
-                json.Length + separator,
-                CheckJson(json, AuthorityTokens)
-            );
+            Charge(PortableTag.History, row!, separator);
             separator = 1;
         }
     }
 
     // Validate even open JSON data (history, facts and declarative policy) before a DOM or
-    // typed object exists. GetString rejects invalid UTF-8 and unpaired escaped surrogates.
+    // typed object exists. Decode escapes to reject unpaired surrogates, and validate
+    // ordinary strings directly on their UTF-8 span without a second copy of the text.
     internal static int CheckJson(ReadOnlySpan<byte> json, int limit = Tokens)
     {
         var reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = Depth });
@@ -132,7 +137,10 @@ internal sealed class PortableBounds
                         throw new InvalidDataException("Duplicate Agent package JSON property.");
                     break;
                 case JsonTokenType.String:
-                    _ = reader.GetString();
+                    if (reader.ValueIsEscaped)
+                        _ = reader.GetString();
+                    else if (!System.Text.Unicode.Utf8.IsValid(reader.ValueSpan))
+                        throw new InvalidDataException("Invalid UTF-8 in Agent package.");
                     break;
                 case JsonTokenType.Number:
                     var number = reader.GetDouble();

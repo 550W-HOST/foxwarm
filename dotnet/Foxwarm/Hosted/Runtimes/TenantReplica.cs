@@ -94,6 +94,7 @@ internal sealed class TenantReplica
     private long operatorVersion;
     private volatile bool administrativelyDraining;
     private TenantActivations? activations;
+    private volatile System.Text.Json.Nodes.JsonNode? transferUsage;
 
     /// <param name="operatorDocumentsChanged">
     /// Applied to every live runtime when the operator documents may have changed: on each
@@ -198,7 +199,7 @@ internal sealed class TenantReplica
             var resident = renewer.Count;
             int runtimes;
             lock (gate) runtimes = live.Count;
-            return Metrics.HostedMetrics.Render(resident, active, runtimes);
+            return Metrics.HostedMetrics.Render(resident, active, runtimes, transferUsage);
         }
         await using var health = options.HealthEndpoint is { } healthAddress
             ? new HealthEndpoint(healthAddress, () => new TenantReplicaHealth(HealthState(), Replica, options.Role, coordinator.Published().Count), MetricsReport)
@@ -220,6 +221,7 @@ internal sealed class TenantReplica
             loops.Add(HeartbeatAsync(registry, background.Token));
             loops.Add(placement.RunAsync(background.Token));
             loops.Add(IdleScanAsync(coordinator, background.Token));
+            if (health != null) loops.Add(SampleTransferUsageAsync(background.Token));
             var wakeups = new Autonomous.Wakeups(app, options.Timings.Ttl, options.Role, options.ReaderVersion, router.MayStartAutonomousAsync,
                 (slug, cause, token) => coordinator.ActivateAsync(slug, cause, token), log);
             loops.Add(ListenAsync(hostnames, placement.Signal, wakeups.Signal, background.Token));
@@ -350,6 +352,28 @@ internal sealed class TenantReplica
         var server = ((TenantRuntime)generation.Runtime!).Server;
         if (!await server.DispatchAsync(context.Features).ConfigureAwait(false))
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+    }
+
+    // Health scrapes never wait for PostgreSQL and do not consume a grant-renewal slot.
+    private async Task SampleTransferUsageAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        try
+        {
+            do
+            {
+                try
+                {
+                    transferUsage = await app.ClusterAsync(async (tx, ct) =>
+                    {
+                        await using var command = tx.Command("SELECT foxwarm_transfer_usage()::text");
+                        return System.Text.Json.Nodes.JsonNode.Parse((string)(await command.ExecuteScalarAsync(ct))!);
+                    }, token);
+                }
+                catch (Exception) when (!token.IsCancellationRequested) { transferUsage = null; }
+            } while (await timer.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private async Task RefreshHostnamesAsync(HostnameDirectory directory, CancellationToken token)

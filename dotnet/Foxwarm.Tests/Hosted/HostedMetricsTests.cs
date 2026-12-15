@@ -56,6 +56,27 @@ public sealed class HostedMetricsTests
     }
 
     [Fact]
+    public async Task Health_reports_deployment_transfer_debt_without_exposing_the_job_or_tenant()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await db.ExecuteOwnerAsync("""
+            INSERT INTO operator_transfers(tenant_id,job_id,attempt,destination,reserved,due)
+              SELECT tenant_id,gen_random_uuid(),1,'postgres',729,now()-interval '30 seconds' FROM tenants;
+            """);
+        await using var replica = await Replica.StartReplicaAsync(db,"reader",System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var samples = await Scrape(replica, PostgresServer.Tenant);
+        while (!samples.ContainsKey("foxwarm_transfer_reserved_bytes"))
+        {
+            await Task.Delay(50, timeout.Token);
+            samples = await Scrape(replica, PostgresServer.Tenant);
+        }
+        Assert.Equal(729, samples["foxwarm_transfer_reserved_bytes"]);
+        Assert.Equal(1, samples["foxwarm_transfer_overdue_jobs"]);
+        Assert.True(samples["foxwarm_transfer_oldest_overdue_seconds"] >= 30);
+    }
+
+    [Fact]
     public async Task IndexMetricCountsOnlyCommittedActivitySourcesAndVectorDocuments()
     {
         const string metric = "foxwarm_indexed_records_total";

@@ -20,13 +20,15 @@ internal static class PortablePackage
         Stream output,
         PortableHeader header,
         IAsyncEnumerable<PortableEntry> entries,
-        CancellationToken token = default
+        CancellationToken token = default,
+        Action<PortableTag, ReadOnlyMemory<byte>>? observe = null
     )
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var bounds = new PortableBounds();
         var prefix = new byte[FrameLength];
         var buffer = new byte[64 * 1024];
+        var encoded = new System.Buffers.ArrayBufferWriter<byte>();
 
         async ValueTask Write(ReadOnlyMemory<byte> bytes, bool hashed = true)
         {
@@ -42,10 +44,12 @@ internal static class PortablePackage
         )
         {
             var tag = PortableJson.Tag(record);
-            var json = JsonSerializer.SerializeToUtf8Bytes(record, PortableJson.TypeFor(tag));
+            var json = Encode(encoded, tag, record);
+            if (tag != PortableTag.Trailer)
+                observe?.Invoke(tag, json);
             var length = PayloadLength(record);
             bounds.Admit(tag, json.Length, length, PortableBounds.FileBytes);
-            bounds.ChargeAuthority(tag, json.Length, PortableBounds.CheckJson(json));
+            bounds.ChargeAuthority(tag, json.Length, PortableBounds.CheckJson(json.Span));
             prefix[0] = (byte)tag;
             BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(1), json.Length);
             BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(5), length);
@@ -86,6 +90,19 @@ internal static class PortablePackage
         var trailer = new PortableTrailer(bounds.Length, bounds.Inventory, Finish(hash));
         await Frame(trailer);
         return new(bounds.Length, trailer.Inventory, trailer.Sha256);
+    }
+
+    internal static ReadOnlyMemory<byte> Encode(
+        System.Buffers.ArrayBufferWriter<byte> buffer,
+        PortableTag tag,
+        IPortableRecord record
+    )
+    {
+        buffer.ResetWrittenCount();
+        using var writer = new Utf8JsonWriter(buffer);
+        JsonSerializer.Serialize(writer, record, PortableJson.TypeFor(tag));
+        writer.Flush();
+        return buffer.WrittenMemory;
     }
 
     internal static Task<TransferPlan> VerifyExportAsync(
@@ -162,6 +179,7 @@ internal static class PortablePackage
         var inspection = new TransferInspection(target, stage, observe);
         var prefix = new byte[FrameLength];
         var buffer = new byte[64 * 1024];
+        var frame = new System.Buffers.ArrayBufferWriter<byte>();
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -172,11 +190,11 @@ internal static class PortablePackage
             var jsonLength = BinaryPrimitives.ReadInt32LittleEndian(prefix.AsSpan(1));
             var length = BinaryPrimitives.ReadInt32LittleEndian(prefix.AsSpan(5));
             bounds.Admit(tag, jsonLength, length, target?.FileLimit ?? PortableBounds.FileBytes);
-            var json = new byte[jsonLength];
+            var json = frame.GetMemory(jsonLength)[..jsonLength];
             await input.ReadExactlyAsync(json, token);
-            bounds.ChargeAuthority(tag, jsonLength, PortableBounds.CheckJson(json));
+            bounds.ChargeAuthority(tag, jsonLength, PortableBounds.CheckJson(json.Span));
             var record =
-                JsonSerializer.Deserialize(json, type) as IPortableRecord
+                JsonSerializer.Deserialize(json.Span, type) as IPortableRecord
                 ?? throw new InvalidDataException("Empty Agent package record.");
             if (length != PayloadLength(record))
                 throw new InvalidDataException("Agent package payload length mismatch.");
@@ -196,7 +214,7 @@ internal static class PortablePackage
                 return await inspection.CompleteAsync(new(bounds.Length, counts, digest));
             }
             hash.AppendData(prefix);
-            hash.AppendData(json);
+            hash.AppendData(json.Span);
             await inspection.AcceptAsync(tag, record);
             if (record is PortableMedia media)
             {

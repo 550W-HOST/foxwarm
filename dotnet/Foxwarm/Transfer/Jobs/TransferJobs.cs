@@ -133,9 +133,10 @@ internal abstract class TransferStore
         byte[] digest,
         CancellationToken token
     );
-    internal abstract Task<byte[]> ReadPartAsync(
+    internal abstract Task<int> ReadPartAsync(
         TransferJob job,
         int index,
+        Memory<byte> buffer,
         CancellationToken token
     );
     internal abstract void Details(TransferJob job, int page, JsonArray items);

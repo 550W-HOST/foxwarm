@@ -66,6 +66,15 @@ CREATE TABLE operator_transfers (
 );
 CREATE INDEX operator_transfer_due ON operator_transfers(due);
 
+-- Replicas may sample only deployment totals. Completed receipts and late verification
+-- sweeps have released their staging reservation and contribute no cleanup debt.
+CREATE FUNCTION foxwarm_transfer_usage() RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER AS $$
+    SELECT jsonb_build_object('reservedBytes',coalesce(sum(reserved),0),
+        'overdueJobs',count(*) FILTER (WHERE due<=now()),
+        'oldestOverdueSeconds',greatest(0,floor(extract(epoch FROM now()-min(due))))::bigint)
+    FROM operator_transfers WHERE reserved>0
+$$;
+
 CREATE FUNCTION foxwarm_transfer_charge() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE body jsonb; amount bigint; running boolean; deadline timestamptz;
 BEGIN
@@ -98,7 +107,7 @@ BEGIN
     ELSE
         UPDATE operator_transfers SET reserved=least(reserved,amount),
             owner_epoch=CASE WHEN running THEN owner_epoch ELSE NULL END,
-            due=CASE WHEN running THEN least(due,deadline) ELSE deadline END,
+            due=CASE WHEN running OR (body->>'cleanupPending')::boolean THEN least(due,deadline) ELSE deadline END,
             retired=(body->>'cleanupPending')::boolean
         WHERE tenant_id=NEW.tenant_id AND job_id=NEW.id AND attempt=NEW.attempt AND NOT late;
     END IF;
@@ -115,8 +124,10 @@ DECLARE e bigint; live boolean; maintenance boolean; work operator_transfers%ROW
     body jsonb; now_ms bigint; receipt_attempt integer; removed integer;
 BEGIN
     IF NOT EXISTS (SELECT FROM tenants WHERE tenant_id=t AND state<>'deleting' FOR KEY SHARE) THEN RETURN NULL; END IF;
-    SELECT epoch,state='active' AND expires_at>clock_timestamp() INTO e,live
-        FROM tenant_leases WHERE tenant_id=t FOR UPDATE;
+    -- An expired active lease is a crash recovery signal. Only a lease already
+    -- released can be borrowed and closed by maintenance.
+    SELECT epoch,state='active' INTO e,live
+        FROM tenant_leases WHERE tenant_id=t AND (state='released' OR expires_at>clock_timestamp()) FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     PERFORM set_config('foxwarm.tenant',t::text,true),set_config('foxwarm.epoch',e::text,true);
     SELECT receipt::jsonb,attempt INTO body,receipt_attempt FROM agent_transfer_jobs WHERE id=j FOR UPDATE;
@@ -175,10 +186,11 @@ END $$;
 DO $$
 DECLARE fn text;
 BEGIN
-    FOREACH fn IN ARRAY ARRAY['foxwarm_transfer_charge','foxwarm_transfer_maintenance'] LOOP
+    FOREACH fn IN ARRAY ARRAY['foxwarm_transfer_charge','foxwarm_transfer_maintenance','foxwarm_transfer_usage'] LOOP
         EXECUTE format('ALTER FUNCTION %I SET search_path TO pg_catalog,%I,pg_temp',fn,current_schema());
         EXECUTE format('REVOKE ALL ON FUNCTION %I FROM PUBLIC',fn);
     END LOOP;
     EXECUTE format('GRANT SELECT ON operator_transfers TO %I',current_setting('foxwarm.operator_role'));
+    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_transfer_usage TO %I,%I',current_setting('foxwarm.operator_role'),current_setting('foxwarm.app_role'));
     EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_transfer_maintenance TO %I',current_setting('foxwarm.operator_role'));
 END $$;

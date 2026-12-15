@@ -210,6 +210,15 @@ internal sealed class S3BlobStore : IBlobStore
     {
         if (count <= 0)
             return [];
+        return (await ReadIntoAsync(key, offset, count, null, token)).Allocated!;
+    }
+
+    // A null offset selects the complete object, so a longer-than-declared part fails too.
+    internal async Task<int> ReadIntoAsync(string key, long? offset, Memory<byte> buffer, CancellationToken token) =>
+        (await ReadIntoAsync(key, offset, buffer.Length, buffer, token)).Length;
+
+    private async Task<(byte[]? Allocated, int Length)> ReadIntoAsync(string key, long? offset, int count, Memory<byte>? buffer, CancellationToken token)
+    {
         try
         {
             using var response = await client
@@ -218,19 +227,21 @@ internal sealed class S3BlobStore : IBlobStore
                     {
                         BucketName = bucket,
                         Key = root + key,
-                        ByteRange = new ByteRange(offset, offset + count - 1),
+                        ByteRange = offset is long start ? new ByteRange(start, start + count - 1) : null,
                     },
                     token
                 )
                 .ConfigureAwait(false);
-            var bytes = new byte[Math.Min(count, response.ContentLength)];
+            if (response.ContentLength > count) throw new InvalidDataException("Unexpected object length.");
+            var allocated = buffer == null ? new byte[response.ContentLength] : null;
+            var bytes = (buffer ?? allocated!)[..(int)response.ContentLength];
             await response.ResponseStream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
-            return bytes;
+            return (allocated, bytes.Length);
         }
         // A range that starts at or past the end.
         catch (AmazonS3Exception error) when (error.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
         {
-            return [];
+            return ([], 0);
         }
         catch (Exception error) when (S3Blobs.Failure(error, key) is { } failure)
         {

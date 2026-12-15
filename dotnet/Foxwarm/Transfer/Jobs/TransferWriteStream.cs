@@ -53,7 +53,10 @@ internal sealed class TransferWriteStream(
             used += n;
             bytes = bytes[n..];
             if (used == buffer.Length)
+            {
                 await PutAsync(token);
+                progress(length);
+            }
         }
     }
 
@@ -63,7 +66,6 @@ internal sealed class TransferWriteStream(
         var bytes = buffer.AsMemory(0, used);
         await store.WritePartAsync(job, index++, bytes, SHA256.HashData(bytes.Span), token);
         used = 0;
-        progress(length);
     }
 
     internal async Task<TransferJob> SealAsync(TenantImageDecoder decoder, CancellationToken token)
@@ -89,11 +91,11 @@ internal sealed class TransferWriteStream(
         }
         using var input = new TransferReadStream(
             length,
-            async (i, ct) =>
+            async (i, part, ct) =>
             {
-                var bytes = await store.ReadPartAsync(job, i, ct);
-                hash.AppendData(bytes);
-                return bytes;
+                var count = await store.ReadPartAsync(job, i, part, ct);
+                hash.AppendData(part.Span[..count]);
+                return count;
             }
         );
         var plan = await PortablePackage.VerifyExportAsync(input, decoder, token, Detail);

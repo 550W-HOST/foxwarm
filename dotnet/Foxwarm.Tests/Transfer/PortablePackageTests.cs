@@ -173,6 +173,12 @@ public sealed class PortablePackageTests
     }
 
     [Fact]
+    public void Rejects_invalid_utf8_inside_an_unescaped_string()
+    {
+        Assert.Throws<InvalidDataException>(() => PortableBounds.CheckJson([34, 0xc0, 0xaf, 34]));
+    }
+
+    [Fact]
     public async Task Rejects_bad_declarations_before_body_reads_and_malformed_DTOs_before_trailer()
     {
         var bytes = await File.ReadAllBytesAsync(Golden);

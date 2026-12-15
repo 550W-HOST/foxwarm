@@ -101,7 +101,9 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
                     index,
                     bytes.Length,
                     digest,
-                    objects == null ? bytes.ToArray() : null,
+                    objects == null
+                        ? new NpgsqlParameter<ReadOnlyMemory<byte>> { TypedValue = bytes }
+                        : null,
                     objects == null
                 ),
             token: token
@@ -116,13 +118,12 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
         token.ThrowIfCancellationRequested();
         if (!await objects.CreateAsync(key, bytes, keepExisting: true, token))
         {
-            var found = await objects.ReadRangeAsync(
-                key,
-                0,
-                TransferReadStream.PartBytes + 1,
-                token
-            );
-            if (!bytes.Span.SequenceEqual(found))
+            using var rental = System.Buffers.MemoryPool<byte>.Shared.Rent(bytes.Length);
+            var found = rental.Memory[..bytes.Length];
+            if (
+                await objects.ReadIntoAsync(key, null, found, token) != bytes.Length
+                || !bytes.Span.SequenceEqual(found.Span)
+            )
                 throw new InvalidDataException("Conflicting transfer object.");
         }
         if (
@@ -142,9 +143,10 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
             throw TransferError.State();
     }
 
-    internal override async Task<byte[]> ReadPartAsync(
+    internal override async Task<int> ReadPartAsync(
         TransferJob job,
         int index,
+        Memory<byte> buffer,
         CancellationToken token
     )
     {
@@ -153,41 +155,46 @@ internal sealed class PgTransferStore(PostgresStorageContext tenant) : TransferS
             {
                 using var cmd = tx.Command(
                     """
-                    SELECT p.bytes,p.digest,p.data,j.destination FROM agent_transfer_parts p JOIN agent_transfer_jobs j ON j.id=p.job_id AND j.attempt=p.attempt
+                    SELECT p.bytes,p.digest,j.destination,p.data FROM agent_transfer_parts p JOIN agent_transfer_jobs j ON j.id=p.job_id AND j.attempt=p.attempt
                     WHERE p.job_id=$1 AND p.attempt=$2 AND p.part=$3 AND p.received AND j.occupied
                     """,
                     job.Id,
                     job.Attempt,
                     index
                 );
-                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                await using var reader = await cmd.ExecuteReaderAsync(
+                    System.Data.CommandBehavior.SequentialAccess,
+                    ct
+                );
                 if (!await reader.ReadAsync(ct))
                     throw TransferError.Missing();
-                return (
-                    Length: reader.GetInt32(0),
-                    Digest: reader.GetFieldValue<byte[]>(1),
-                    Data: reader.IsDBNull(2) ? null : reader.GetFieldValue<byte[]>(2),
-                    Destination: reader.GetString(3)
-                );
+                var length = reader.GetInt32(0);
+                var digest = reader.GetFieldValue<byte[]>(1);
+                if (length > buffer.Length || reader.GetString(2) != Destination)
+                    throw TransferError.State();
+                var inline = !await reader.IsDBNullAsync(3, ct);
+                if (inline)
+                {
+                    await using var stream = reader.GetStream(3);
+                    await stream.ReadExactlyAsync(buffer[..length], ct);
+                }
+                return (Length: length, Digest: digest, Inline: inline);
             },
             token: token
         );
-        if (row.Destination != Destination)
-            throw TransferError.State();
-        var bytes =
-            row.Data
-            ?? await tenant.TransferObjects!.ReadRangeAsync(
-                job.Prefix + index,
-                0,
-                row.Length + 1,
-                token
-            );
+        var bytes = buffer[..row.Length];
         if (
-            bytes.Length != row.Length
-            || !SHA256.HashData(bytes).AsSpan().SequenceEqual(row.Digest)
+            !row.Inline
+                && await tenant.TransferObjects!.ReadIntoAsync(
+                    job.Prefix + index,
+                    null,
+                    bytes,
+                    token
+                ) != row.Length
+            || !SHA256.HashData(bytes.Span).AsSpan().SequenceEqual(row.Digest)
         )
             throw new InvalidDataException("Transfer part digest mismatch.");
-        return bytes;
+        return row.Length;
     }
 
     internal override void Details(TransferJob job, int page, JsonArray items) =>

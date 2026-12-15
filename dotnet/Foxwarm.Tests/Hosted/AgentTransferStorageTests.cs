@@ -1,8 +1,10 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted;
+using Foxwarm.Hosted.Autonomous;
 using Foxwarm.Hosted.Operator;
 using Foxwarm.Hosted.Postgres;
+using Foxwarm.Hosted.Runtimes;
 using Foxwarm.Hosted.Transfer;
 using Foxwarm.Transfer;
 
@@ -119,7 +121,9 @@ public sealed class AgentTransferStorageTests
         );
         var op = Maintenance(db);
         await op.MaintainTransfersAsync(default);
-        Assert.Equal(bytes, await store.ReadPartAsync(job, 0, default));
+        var readBack = new byte[bytes.Length];
+        Assert.Equal(bytes.Length, await store.ReadPartAsync(job, 0, readBack, default));
+        Assert.Equal(bytes, readBack);
         if (scenario == "takeover")
         {
             await db.TakeLeaseAsync(id, "next-owner");
@@ -172,5 +176,51 @@ public sealed class AgentTransferStorageTests
                 "released",
                 await db.ScalarAsync("SELECT state FROM tenant_leases WHERE tenant_id=$1", id)
             );
+    }
+
+    [Fact]
+    public async Task Overdue_cleanup_preserves_the_crashed_owner_for_autonomous_recovery()
+    {
+        using var temp = new TempDirectory();
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await db.RegisterBootsAsync("replacement/boot");
+        var app = db.OpenApp();
+        var id = await db.TenantIdAsync();
+        await using var storage = new PostgresStorageContext(
+            new TenantDb(app, id, await db.TakeLeaseAsync(id)),
+            temp.Path
+        );
+        var store = new PgTransferStore(storage);
+        var job = StartJob();
+        store.Save(job);
+        store.Save(job.End("failed"));
+        await db.ExecuteOwnerAsync(
+            "UPDATE tenant_leases SET expires_at=now()-interval '1 minute'; UPDATE operator_transfers SET due=now()-interval '1 minute'"
+        );
+        var scanner = new Wakeups(
+            app,
+            TimeSpan.FromMinutes(1),
+            "general",
+            2,
+            (_, _, _) => Task.FromResult(true),
+            (_, _, _) => Task.CompletedTask,
+            Assert.Fail
+        );
+        var candidate = Assert.Single(await scanner.ReadAsync(ActivationCause.Recovery, default));
+        var op = Maintenance(db);
+        await op.MaintainTransfersAsync(default);
+        Assert.Equal(
+            candidate,
+            Assert.Single(await scanner.ReadAsync(ActivationCause.Recovery, default))
+        );
+        var usage = (await op.PlacementAsync(default))["transfers"]!;
+        Assert.Equal(1, (int)usage["overdueJobs"]!);
+        Assert.Equal(512L << 20, (long)usage["reservedBytes"]!);
+        Assert.True((long)usage["oldestOverdueSeconds"]! >= 60);
+        await db.TakeLeaseAsync(id, "replacement/boot");
+        await op.MaintainTransfersAsync(default);
+        var cleared = (await op.PlacementAsync(default))["transfers"]!;
+        foreach (var field in new[] { "reservedBytes", "overdueJobs", "oldestOverdueSeconds" })
+            Assert.Equal(0L, (long)cleared[field]!);
     }
 }

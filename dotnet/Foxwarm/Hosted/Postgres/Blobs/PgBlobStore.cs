@@ -181,14 +181,25 @@ internal sealed class PgBlobStore(TenantDb database, string store) : IBlobStore
     // Only the chunks the range covers, and of each only the covered part: chunks are stored
     // uncompressed out of line, so PostgreSQL reads just those bytes.
     public Task<byte[]> ReadRangeAsync(string key, long offset, int count, CancellationToken token) =>
+        ReadRangeAsync(key, offset, count, null, token);
+
+    internal async Task<int> ReadIntoAsync(string key, long offset, Memory<byte> buffer, CancellationToken token)
+    {
+        await ReadRangeAsync(key, offset, buffer.Length, buffer, token);
+        return buffer.Length;
+    }
+
+    private Task<byte[]> ReadRangeAsync(string key, long offset, int count, Memory<byte>? buffer, CancellationToken token) =>
         database.ReadAsync(
             async (tx, cancel) =>
             {
                 var (length, _) = await ObjectAsync(tx, key, cancel).ConfigureAwait(false);
+                if (buffer != null && length < offset + count) throw Corrupt(key);
                 if (offset >= length || count <= 0)
                     return Array.Empty<byte>();
                 var end = Math.Min(length, offset + count);
-                var result = new byte[end - offset];
+                var result = buffer == null ? new byte[end - offset] : [];
+                var destination = buffer ?? result;
                 var position = 0;
                 for (var index = (int)(offset / ChunkBytes); (long)index * ChunkBytes < end; index++)
                 {
@@ -203,9 +214,10 @@ internal sealed class PgBlobStore(TenantDb database, string store) : IBlobStore
                         from + 1,
                         take
                     );
-                    if (await command.ExecuteScalarAsync(cancel).ConfigureAwait(false) is not byte[] part || part.Length != take)
-                        throw Corrupt(key);
-                    part.CopyTo(result, position);
+                    await using var reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, cancel);
+                    if (!await reader.ReadAsync(cancel)) throw Corrupt(key);
+                    await using var part = reader.GetStream(0);
+                    await part.ReadExactlyAsync(destination.Slice(position, take), cancel);
                     position += take;
                 }
                 return result;

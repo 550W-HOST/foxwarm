@@ -238,7 +238,7 @@ internal sealed class TransferService : IAsyncDisposable
             throw Interrupted();
         try
         {
-            manager.PreflightTransfer(job.Agent, job.Mode, token);
+            manager.PreflightTransfer(job, token);
         }
         catch (InvalidDataException)
         {
@@ -400,31 +400,35 @@ internal sealed class TransferService : IAsyncDisposable
             currentJob.RequireReady();
             if (currentJob.Attempt != job.Attempt)
                 throw TransferError.State();
-            if (serving != null)
-                throw TransferError.Capacity();
+            serving?.Cancel();
             serving = CancellationTokenSource.CreateLinkedTokenSource(request, shutdown.Token);
             serving.CancelAfter(
                 TimeSpan.FromMilliseconds(Math.Max(1, job.ExpiresAt!.Value - TransferJob.Now))
             );
             token = serving.Token;
-            return new Reader(this);
+            return new Reader(this, serving);
         }
     }
 
-    private sealed class Reader(TransferService owner) : IDisposable
+    private sealed class Reader(TransferService owner, CancellationTokenSource lease) : IDisposable
     {
         public void Dispose()
         {
             lock (owner.gate)
             {
-                owner.serving!.Dispose();
-                owner.serving = null;
+                if (ReferenceEquals(owner.serving, lease))
+                    owner.serving = null;
+                lease.Dispose();
             }
         }
     }
 
-    internal Task<byte[]> ReadAsync(TransferJob job, int index, CancellationToken token) =>
-        store.ReadPartAsync(job, index, token);
+    internal Task<int> ReadAsync(
+        TransferJob job,
+        int index,
+        Memory<byte> part,
+        CancellationToken token
+    ) => store.ReadPartAsync(job, index, part, token);
 
     public async ValueTask DisposeAsync()
     {

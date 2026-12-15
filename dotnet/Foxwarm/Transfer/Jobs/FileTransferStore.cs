@@ -79,24 +79,25 @@ internal sealed class FileTransferStore : TransferStore
         await File.WriteAllBytesAsync(Path.Combine(Folder(job), index + ".sha256"), digest, token);
     }
 
-    internal override async Task<byte[]> ReadPartAsync(
+    internal override async Task<int> ReadPartAsync(
         TransferJob job,
         int index,
+        Memory<byte> buffer,
         CancellationToken token
     )
     {
         using var file = AgentExportFiles.OpenRegular(Path.Combine(Folder(job), index + ".part"));
-        if (file.Length > TransferReadStream.PartBytes)
+        if (file.Length > buffer.Length)
             throw new InvalidDataException("Oversized transfer part.");
-        var bytes = new byte[file.Length];
+        var bytes = buffer[..(int)file.Length];
         await file.ReadExactlyAsync(bytes, token);
         var digest = await File.ReadAllBytesAsync(
             Path.Combine(Folder(job), index + ".sha256"),
             token
         );
-        if (!SHA256.HashData(bytes).AsSpan().SequenceEqual(digest))
+        if (!SHA256.HashData(bytes.Span).AsSpan().SequenceEqual(digest))
             throw new InvalidDataException("Transfer part digest mismatch.");
-        return bytes;
+        return bytes.Length;
     }
 
     internal override void Details(TransferJob job, int page, JsonArray items) =>

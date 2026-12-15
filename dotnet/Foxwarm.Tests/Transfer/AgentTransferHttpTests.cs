@@ -210,7 +210,10 @@ public sealed class AgentTransferHttpTests
         var root = await Install(temp);
         await using var host = await Boot(root);
         using var client = Client(host);
-        await Finish(client, await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate"))));
+        await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate")))
+        );
         await CheckFrozenRoutes(client, "previous", "previous/work");
     }
 
@@ -220,7 +223,10 @@ public sealed class AgentTransferHttpTests
         var path = root + "/" + Uri.EscapeDataString(session);
         async Task Conflict(string route, object body)
         {
-            var result = await Job(await client.PostAsJsonAsync(route, body), HttpStatusCode.Conflict);
+            var result = await Job(
+                await client.PostAsJsonAsync(route, body),
+                HttpStatusCode.Conflict
+            );
             Assert.Equal("agent_frozen", (string?)result["code"]);
         }
         await Conflict(root, new { agentId = agent, sessionId = "frozen" });
@@ -291,6 +297,78 @@ public sealed class AgentTransferHttpTests
         Assert.Equal(owner.Id, (string?)Assert.Single(job["error"]!["sessionIds"]!.AsArray()));
         Assert.Single(owner.Entry.Snapshot().Queue);
         Assert.True(await Frozen(client, "previous"));
+    }
+
+    [Fact]
+    public async Task A_resumed_download_replaces_a_stalled_reader_and_refusals_have_no_attachment()
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        File.WriteAllBytes(Path.Combine(root, "agents", "previous", "large"), new byte[8 << 20]);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        var job = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request()))
+        );
+        var url = Endpoint + "/" + job["id"] + "/content";
+        using var stalled = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        stalled.EnsureSuccessStatusCode();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Range = new(0, 9);
+        using var resumed = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.PartialContent, resumed.StatusCode);
+        Assert.Equal(10, (await resumed.Content.ReadAsByteArrayAsync()).Length);
+        using var stream = await stalled.Content.ReadAsStreamAsync();
+        await Assert.ThrowsAnyAsync<IOException>(() => stream.CopyToAsync(Stream.Null));
+        using var denied = new HttpRequestMessage(HttpMethod.Get, url);
+        denied.Headers.Range = new(0, 9);
+        using var guest = Client(host, "synthetic-alice");
+        using var refusal = await guest.SendAsync(denied);
+        Assert.Equal(HttpStatusCode.Forbidden, refusal.StatusCode);
+        Assert.Null(refusal.Content.Headers.ContentRange);
+        Assert.Null(refusal.Content.Headers.ContentDisposition);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_an_interrupted_backups_own_freeze_can_be_resumed(bool owned)
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        var store = new FileTransferStore(root);
+        TransferJob ready;
+        await using (var host = await Boot(root))
+        {
+            using var client = Client(host);
+            await Finish(client, await Job(await client.PostAsJsonAsync(Endpoint, Request())));
+            ready = store.Occupied()!;
+            await host.Sessions.AgentCatalog.SetTransferFreezeAsync(
+                "previous",
+                new()
+                {
+                    ["frozenAt"] = TransferJob.Now,
+                    ["jobId"] = (owned ? ready.Id : Guid.NewGuid()).ToString(),
+                }
+            );
+        }
+        store.Save(ready with { State = "exporting", ExpiresAt = null, Report = null });
+        await using var restarted = await Boot(root);
+        using var caller = Client(restarted);
+        var url = Endpoint + "/" + ready.Id;
+        var recovered = await Job(await caller.GetAsync(url), HttpStatusCode.OK);
+        Assert.True((bool?)recovered["retryable"]);
+        Assert.True(await Frozen(caller, "previous"));
+        var attempt = await caller.PostAsJsonAsync(url + "/retry", new { attempt = 1 });
+        if (owned)
+            await Finish(caller, await Job(attempt));
+        else
+            Assert.Equal(
+                "agent_frozen",
+                (string?)(await Job(attempt, HttpStatusCode.Conflict))["code"]
+            );
+        Assert.Equal(!owned, await Frozen(caller, "previous"));
     }
 
     [Fact]
