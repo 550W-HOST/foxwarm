@@ -3,7 +3,7 @@ import { parseFoxwarmMetadataLine, type Message } from './chatShared'
 
 /** Where one direct user message came from, read from its trusted channel envelope and sender meta. */
 export type UserMessageSource =
-  | { kind: 'webui'; identityId?: string }
+  | { kind: 'webui'; identityId: string }
   | {
     kind: 'channel'
     channelType: string
@@ -36,8 +36,9 @@ const channelEnvelope = (message: Message): Record<string, string> | null => {
 }
 
 /**
- * Reads only the outer channel envelope. WebUI sender evidence stays in administrator-only
- * `__meta.sender`; a scoped projection strips it, leaving the WebUI channel type without a sender.
+ * Reads only the outer channel envelope. WebUI input has a source only when administrator-only
+ * `__meta.sender` names a scoped identity; administrator input, older input and scoped
+ * projections (which strip the sender) have none.
  */
 export function getUserMessageSource(message: Message): UserMessageSource | null {
   if (message.role !== 'user') return null
@@ -47,13 +48,8 @@ export function getUserMessageSource(message: Message): UserMessageSource | null
   if (!channelType) return null
   if (channelType === 'webui') {
     const sender = message.__meta?.sender
-    if (sender && typeof sender === 'object') {
-      if (sender.kind === 'administrator') return null
-      if (sender.kind === 'identity' && typeof sender.id === 'string' && sender.id.trim()) {
-        return { kind: 'webui', identityId: sender.id.trim() }
-      }
-    }
-    return { kind: 'webui' }
+    const id = sender && typeof sender === 'object' && sender.kind === 'identity' && typeof sender.id === 'string' ? sender.id.trim() : ''
+    return id ? { kind: 'webui', identityId: id } : null
   }
   return {
     kind: 'channel',
@@ -79,10 +75,7 @@ const channelTypeLabel = (type: string): string => {
 
 /** The visible source line; null when the message has nothing worth showing. */
 export function formatUserMessageSource(source: UserMessageSource): UserMessageSourceDisplay | null {
-  if (source.kind === 'webui') {
-    const webui = t('timeline.source.webui')
-    return { text: source.identityId ? `${webui} · ${source.identityId}` : webui }
-  }
+  if (source.kind === 'webui') return { text: `${t('timeline.source.webui')} · ${source.identityId}` }
   const typeLabel = channelTypeLabel(source.channelType)
   const parts = [typeLabel]
   const instance = source.channelInstanceId
