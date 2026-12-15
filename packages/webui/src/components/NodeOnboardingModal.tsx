@@ -7,6 +7,7 @@ import { nodeAppPairingLink, openNodeAppPairingLink, uniqueNodeName } from '../n
 import NodeSetupQr from './NodeSetupQr'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
+import { useBackdropDismiss } from './backdropDismiss'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { NODE_SETUP_PLATFORMS, detectNodeSetupPlatform, nodeSetupFromLaunch, nodeSetupPlatform, type NodeSetupMethod, type NodeSetupPlatformId } from '../nodeSetupPlatforms'
@@ -361,6 +362,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   const command = (direct ? created?.commands[commandKey] : commands[commandKey]) || ''
   const fieldClass = 'mt-1 w-full rounded-lg border border-fw-border bg-fw-canvas px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border'
   const close = useCallback(() => closeRef.current(), [])
+  const backdrop = useBackdropDismiss(close)
   const [recommended, ...others] = platform.methods
   const appDownload = appDownloads[appPlatform]
   const macosCli = nodeSetupPlatform('macos').methods.find(item => item.id === 'macos')!
@@ -409,7 +411,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     </button>
   }
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={event => { if (event.target === event.currentTarget) close() }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" {...backdrop}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="node-onboarding-title" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-4 sm:p-5 text-fw-text shadow-xl">
         <div className="flex items-center justify-between gap-3"><div><h2 id="node-onboarding-title" className="text-lg font-semibold text-fw-text-strong">{target ? t('nodeSetup.reconnect.title', { node: target.id }) : t('nodeSetup.new.title')}</h2><p className="mt-1 text-sm text-fw-text-muted">{target ? t('nodeSetup.reconnect.intro', { node: target.id }) : t('nodeSetup.new.intro')}</p></div><button type="button" aria-label={target ? t('nodeSetup.reconnect.close') : t('nodeSetup.new.close')} onClick={close} className="rounded-lg p-2 hover:bg-fw-hover"><X className="h-5 w-5" /></button></div>
         {unused ? <div className="mt-4 space-y-3" data-node-app-unused>

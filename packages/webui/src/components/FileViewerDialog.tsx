@@ -7,6 +7,7 @@ import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { CodeLinkActivate } from './CodeFileLink'
 import type { CodeLinkBase } from '../codeFileLinks'
 import SimpleCodeEditor from './SimpleCodeEditor'
+import { useBackdropDismiss } from './backdropDismiss'
 import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { t as translate } from '../i18n/core'
@@ -231,6 +232,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   // only while the viewer is the top layer: a menu or another viewer opened above it handles its own.
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const backdrop = useBackdropDismiss(onClose)
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (!isTopLayer(overlayRef.current)) return
@@ -342,9 +344,10 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   return createPortal(<>
     <div
       ref={overlayRef}
+      {...backdrop}
       data-file-viewer-overlay
       className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay/50 p-2 sm:p-4"
-      onClick={(event) => { event.stopPropagation(); onClose() }}
+      onClick={(event) => { event.stopPropagation(); backdrop.onClick(event) }}
       onKeyDown={(event) => {
         // A menu open above this viewer dismisses itself on Escape at the document.
         if (event.key === 'Escape' && !isTopLayer(overlayRef.current)) return

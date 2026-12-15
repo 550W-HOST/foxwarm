@@ -1,6 +1,6 @@
 # Unit: webui-small-components
 
-Files: packages/webui/src/components/FoxwarmMark.tsx, packages/webui/src/components/MobilePageHeader.tsx, packages/webui/src/components/ContentHeader.tsx, packages/webui/src/components/ContextMenu.tsx, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/agentCreation.ts, packages/webui/src/components/CreateTabButton.tsx, packages/webui/src/components/CodeLaunchButton.tsx, packages/webui/src/components/NodeTargetSelect.tsx, packages/webui/src/components/Select.tsx, packages/webui/src/components/selectKeyboard.ts, packages/webui/src/pointerQueries.ts, packages/webui/src/launcherDraft.ts, packages/webui/src/components/ImageParts.tsx, packages/webui/src/components/RuntimeBusySpinner.tsx, packages/webui/src/components/ReasoningCard.tsx, packages/webui/src/reasoningSummary.ts, packages/webui/src/components/ReloadAppButton.tsx, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/SpecialBlock.tsx, packages/webui/src/components/SyntaxHighlightedText.tsx, packages/webui/src/components/ThreadLineButton.tsx, packages/webui/src/utils/languages.ts, packages/webui/test/selectDriver.mjs
+Files: packages/webui/src/components/FoxwarmMark.tsx, packages/webui/src/components/MobilePageHeader.tsx, packages/webui/src/components/ContentHeader.tsx, packages/webui/src/components/ContextMenu.tsx, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/agentCreation.ts, packages/webui/src/components/CreateTabButton.tsx, packages/webui/src/components/CodeLaunchButton.tsx, packages/webui/src/components/NodeTargetSelect.tsx, packages/webui/src/components/Select.tsx, packages/webui/src/components/selectKeyboard.ts, packages/webui/src/pointerQueries.ts, packages/webui/src/launcherDraft.ts, packages/webui/src/components/ImageParts.tsx, packages/webui/src/components/RuntimeBusySpinner.tsx, packages/webui/src/components/ReasoningCard.tsx, packages/webui/src/reasoningSummary.ts, packages/webui/src/components/ReloadAppButton.tsx, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/SpecialBlock.tsx, packages/webui/src/components/SyntaxHighlightedText.tsx, packages/webui/src/components/ThreadLineButton.tsx, packages/webui/src/utils/languages.ts, packages/webui/src/components/backdropDismiss.ts, packages/webui/test/selectDriver.mjs, packages/webui/test/dialogDragSelection.e2e.mjs
 Secondary files: packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/ModelThreadCard.tsx
 
 ## Purpose
@@ -22,6 +22,7 @@ A collection of small, reusable React UI components and utility functions for th
 - `reduceSelectKey` / `typeaheadIndex` / `stepEnabledIndex` — Pure keyboard model of the desktop list (`selectKeyboard.ts`)
 - `usePrimaryPointerCoarse` / `isPrimaryPointerCoarse` — The WebUI's `(pointer: coarse)` touch check (`pointerQueries.ts`), shared by `Select` and `SessionListCore`
 - `ImageParts` — Renders safe image attachments from legacy inline data or current authenticated blob URLs
+- `useBackdropDismiss(onDismiss)` — Click-to-dismiss handlers for a modal's backdrop element or native modal `<dialog>` (`backdropDismiss.ts`); see [Backdrop dismissal](#backdrop-dismissal)
 - [Runtime status](./webui-runtime-status.md) owns ProcessingStatus and queue controls.
 - `QueuedMessageStatus` — Separate muted queue-count/dequeue footer, aligned by its owning timeline
 - `RuntimeBusySpinner` — Shared decorative busy ring for list rows, collapsed rail, and timeline runtime status
@@ -107,6 +108,10 @@ A collection of small, reusable React UI components and utility functions for th
 - `CodeLaunchButton` validates absolute POSIX paths before opening, shows inline errors for invalid input, and exposes controlled node/path/open-mode callbacks so `App` owns global persistence.
 
 Sidebar and collapsed-rail settings delegate Setup (gear) and Logs actions to App, which also supplies `setupActive` to both; mobile delegation belongs to SessionList. The Logs contract is documented in [WebUI Logs](./webui-logs.md).
+
+### Backdrop dismissal
+
+[2026-12-15] A modal that closes on a backdrop click closes only when the primary press and its release were both on the backdrop: the overlay element itself, or for a native modal `<dialog>` the area outside the dialog's box (its `::backdrop`; the dialog's own padding, border and scrollbar don't count). A text selection that starts in the dialog and is released on the backdrop therefore keeps the dialog and, where the browser keeps it (Firefox for native dialogs; Chromium clears a selection while the pointer is over `::backdrop`), the selection. A press on the backdrop released inside, and secondary-button clicks, keep it too. Dismissal stays on `click`, so the release never reaches what lies under the backdrop; touch taps, Escape and close buttons are unchanged. `useBackdropDismiss` implements this for the file viewer, the sent version dialog, New nodes, Delete node and the mobile Workspace tools dialog; overlays that close on `mousedown`/`pointerdown` on the backdrop itself already ignore drags that start inside and keep their handlers. `dialogDragSelection.e2e.mjs` mounts those five components and drives real mouse drags, backdrop clicks, Escape and a touch tap.
 
 ## Integration
 
