@@ -118,14 +118,12 @@ public sealed partial class AgentTransferImportTests
             await Part(client, path, new byte[bytes.Length], status: HttpStatusCode.Conflict);
             await Part(client, path, bytes);
         }
-        var completed = new TaskCompletionSource(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
+        using var handoffs = new SemaphoreSlim(0);
         await using var owner = await Start(
             harness,
             () =>
             {
-                completed.TrySetResult();
+                handoffs.Release();
                 return Task.CompletedTask;
             }
         );
@@ -136,6 +134,10 @@ public sealed partial class AgentTransferImportTests
         await Part(next, path, bytes);
         var blocked = await Plan(next, path);
         Assert.Null(blocked["planRevision"]);
+        Assert.Equal(
+            "name_required",
+            (string?)Assert.Single(blocked["report"]!["conflicts"]!.AsArray())!["code"]
+        );
         Assert.True((bool)blocked["report"]!["requiresName"]!);
         var review = await Plan(next, path, "previous");
         Assert.Equal(Hash(bytes), (string?)review["sha256"]);
@@ -154,8 +156,11 @@ public sealed partial class AgentTransferImportTests
         var approved = await Job(await next.PostAsJsonAsync(path + "/commit", current));
         Assert.Equal("confirmed", (string?)approved["state"]);
         Assert.Null(approved["import"]);
-        await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(await handoffs.WaitAsync(TimeSpan.FromSeconds(5)));
+        // The first hand-off didn't retire the owner. Repeating this exact confirmation
+        // can request the same retirement, without issuing another approval.
         await Job(await next.PostAsJsonAsync(path + "/commit", current));
+        Assert.True(await handoffs.WaitAsync(TimeSpan.FromSeconds(5)));
         await Job(await next.DeleteAsync(path), HttpStatusCode.Conflict);
         Assert.Null(owner.Main.Sessions.Catalog.Get("another/work"));
     }

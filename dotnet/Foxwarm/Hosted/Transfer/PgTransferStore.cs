@@ -48,7 +48,25 @@ internal sealed partial class PgTransferStore(PostgresStorageContext tenant) : T
     {
         try
         {
-            var saved = db.Write(tx => Save(tx, job));
+            var saved = db.Write(tx =>
+            {
+                // Interrupted validation may have written only a prefix, or none. Keep
+                // charging its private rows while returning unused staging capacity.
+                if (job is { State: "failed", Import: { StagedDigest: null } upload })
+                {
+                    var bytes = (long)
+                        tx.Scalar(
+                            """
+                            SELECT coalesce((SELECT sum(octet_length(kind)+octet_length(identity_key)+octet_length(value))
+                                FROM agent_transfer_stage WHERE job_id=$1),0)
+                                +coalesce((SELECT sum(octet_length(items)) FROM agent_transfer_details WHERE job_id=$1),0)
+                            """,
+                            job.Id
+                        )!;
+                    job = job with { Import = upload with { StagedBytes = bytes } };
+                }
+                return Save(tx, job);
+            });
             if (saved != 1)
                 throw TransferError.State();
         }
@@ -245,13 +263,16 @@ internal sealed partial class PgTransferStore(PostgresStorageContext tenant) : T
     }
 
     internal override void Details(TransferJob job, int page, JsonArray items) =>
+        WriteDetails(job, page, items.ToJsonString());
+
+    private void WriteDetails(TransferJob job, int page, string items) =>
         db.Write(tx =>
             tx.Execute(
                 "INSERT INTO agent_transfer_details(job_id,attempt,page,items) VALUES($1,$2,$3,$4)",
                 job.Id,
                 job.Attempt,
                 page,
-                items.ToJsonString()
+                items
             )
         );
 

@@ -234,10 +234,16 @@ internal sealed partial class TransferService
             var job = Get(id);
             var upload = job.Import ?? throw TransferError.State();
             var login = context.Features.Get<TenantAccounts.Login>();
-            if (upload.Approval is { } prior && prior.RequestId == requestId)
-                return prior.Revision == revision && prior.Account == login?.Account
-                    ? job
-                    : throw new TransferError(409, "request_conflict", "Request ID already used.");
+            var restart = Uploads.Storage.RestartForTransfer ?? throw TransferError.Missing();
+            if (Uploads.AlreadyConfirmed(id, requestId, revision, login?.Account))
+            {
+                // An accepted commit can outlive its original HTTP response or even
+                // the verifier of a lost acknowledgement. Re-arm only that exact
+                // confirmation. Retiring an already latched generation is a no-op.
+                if (job.State == "confirmed" && upload.Approval?.RequestId == requestId)
+                    AfterResponse(context, restart);
+                return job;
+            }
             if (job.State != "preview")
                 throw TransferError.State();
             if (upload.Revision == null)
@@ -259,13 +265,6 @@ internal sealed partial class TransferService
                     "Wait for ongoing work to finish before importing.",
                     manager.TransferBusySessions()
                 );
-            var restart =
-                Uploads.Storage.RestartForTransfer
-                ?? throw new TransferError(
-                    503,
-                    "unavailable",
-                    "This tenant cannot restart for import."
-                );
             var now = TransferJob.Now;
             var proof = new ImportApproval(
                 requestId,
@@ -284,15 +283,18 @@ internal sealed partial class TransferService
                 Import = upload with { Approval = proof },
             };
             Uploads.Confirm(confirmed);
-            // The front owns completion, after releasing admission. Never await the
-            // current generation's own stop in its HTTP pipeline.
-            context.Response.OnCompleted(() =>
-            {
-                using (ExecutionContext.SuppressFlow())
-                    _ = Task.Run(restart);
-                return Task.CompletedTask;
-            });
+            AfterResponse(context, restart);
             return confirmed;
         }
     }
+
+    // The front owns completion, after releasing admission. Never await the current
+    // generation's own stop in its HTTP pipeline.
+    private static void AfterResponse(HttpContext context, Func<Task> restart) =>
+        context.Response.OnCompleted(() =>
+        {
+            using (ExecutionContext.SuppressFlow())
+                _ = Task.Run(restart);
+            return Task.CompletedTask;
+        });
 }

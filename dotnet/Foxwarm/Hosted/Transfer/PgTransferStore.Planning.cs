@@ -68,6 +68,25 @@ internal sealed partial class PgTransferStore
             throw TransferError.State();
     }
 
+    // Scope the idempotency key to this job's commit endpoint. Even a rolled-back
+    // confirmation remains recognizable after revalidation has issued another plan.
+    internal bool AlreadyConfirmed(Guid job, Guid request, string revision, Guid? account)
+    {
+        var saved =
+            db.Read(tx =>
+                tx.Scalar(
+                    "SELECT confirmations->>$2 FROM agent_transfer_jobs WHERE id=$1",
+                    job,
+                    request.ToString()
+                )
+            ) as string;
+        if (saved == null)
+            return false;
+        if (saved != $"{account}:{revision}")
+            throw new TransferError(409, "request_conflict", "Request ID already used.");
+        return true;
+    }
+
     internal void Confirm(TransferJob confirmed)
     {
         db.Write(
@@ -87,6 +106,13 @@ internal sealed partial class PgTransferStore
                 var choices = ImportKeys.Read(tx, confirmed.Id, import.Destination!);
                 if (choices.Conflicts(tx).Count != 0)
                     throw Stale();
+                var approval = import.Approval!;
+                tx.Execute(
+                    "UPDATE agent_transfer_jobs SET confirmations=confirmations||jsonb_build_object($2::text,$3::text) WHERE id=$1",
+                    confirmed.Id,
+                    approval.RequestId.ToString(),
+                    $"{approval.Account}:{approval.Revision}"
+                );
                 Replace(tx, confirmed);
                 return true;
             },
@@ -105,18 +131,19 @@ internal sealed partial class PgTransferStore
 
     internal static string Scope(PgTx tx) =>
         Digest(
-            (string)
-                tx.Scalar(
-                    """
-                    SELECT jsonb_build_array(t.settings_revision,t.profile,t.limits,t.settings,
-                        (SELECT jsonb_agg(jsonb_build_array(scope,name,generation,updated_at) ORDER BY scope,name) FROM operator_documents WHERE tenant_id IS NULL OR tenant_id=t.tenant_id),
-                        (SELECT jsonb_agg(jsonb_build_array(name,generation,encode(sha256,'hex')) ORDER BY name) FROM config_documents),
-                        (SELECT jsonb_agg(jsonb_build_array(name,generation) ORDER BY name) FROM state_documents WHERE name IN ('agents','installation')),
-                        (SELECT min_reader_version FROM tenant_leases WHERE tenant_id=t.tenant_id))::text
-                    FROM tenants t WHERE t.tenant_id=$1 AND t.state='active' AND t.profile='hosted'
-                    """,
-                    tx.TenantId
-                )!
+            "portable-import-v1:"
+                + (string)
+                    tx.Scalar(
+                        """
+                        SELECT jsonb_build_array(t.settings_revision,t.profile,t.limits,t.settings,
+                            (SELECT jsonb_agg(jsonb_build_array(scope,name,generation,updated_at) ORDER BY scope,name) FROM operator_documents WHERE tenant_id IS NULL OR tenant_id=t.tenant_id),
+                            (SELECT jsonb_agg(jsonb_build_array(name,generation,encode(sha256,'hex')) ORDER BY name) FROM config_documents),
+                            (SELECT jsonb_agg(jsonb_build_array(name,generation) ORDER BY name) FROM state_documents WHERE name IN ('agents','installation')),
+                            (SELECT min_reader_version FROM tenant_leases WHERE tenant_id=t.tenant_id))::text
+                        FROM tenants t WHERE t.tenant_id=$1 AND t.state='active' AND t.profile='hosted'
+                        """,
+                        tx.TenantId
+                    )!
         );
 
     private void ClearPreview(TransferJob job, CancellationToken token)
@@ -185,8 +212,13 @@ internal sealed partial class PgTransferStore
             name,
             (_, _) => false,
             models.Contains,
-            BlockedName: code => conflicts.Add(new("agent", name ?? "main", code))
+            BlockedName: code =>
+            {
+                if (conflicts.Count == 0)
+                    conflicts.Add(new("agent", name ?? "main", code));
+            }
         );
+        using var stage = new PgTransferStage(db, job.Id, input, token);
         var detailPage = new JsonArray();
         var omittedSecrets = new List<string>();
         var number = 0;
@@ -194,18 +226,23 @@ internal sealed partial class PgTransferStore
         {
             if (detailPage.Count == 0)
                 return;
-            Details(job, number++, detailPage);
+            var text = detailPage.ToJsonString();
+            stage.IncludeDetails(text);
+            WriteDetails(job, number++, text);
             detailPage = [];
         }
         void Detail(PortableNotice row)
         {
-            if (row.Kind == "secret" && omittedSecrets.Count < 100)
-                omittedSecrets.Add(row.Name);
+            if (row.Kind == "secret")
+            {
+                Foxwarm.Secrets.SecretStore.ValidateName(row.Name);
+                if (omittedSecrets.Count < 100)
+                    omittedSecrets.Add(row.Name);
+            }
             detailPage.Add(TransferReports.Detail(row));
             if (detailPage.Count == 100)
                 Flush();
         }
-        using var stage = new PgTransferStage(db, job.Id, input, token);
         var plan = await PortablePackage.InspectAsync(
             input,
             target,
@@ -310,7 +347,7 @@ internal sealed partial class PgTransferStore
                 Revision = revision,
                 Scope = scope,
                 LogicalBytes = logical,
-                StagedBytes = stage.Bytes,
+                StagedBytes = stage.ReservedBytes,
                 StagedRows = stage.Rows,
                 StagedDigest = stagedDigest,
                 RequiredReader = plan.RequiredReader,

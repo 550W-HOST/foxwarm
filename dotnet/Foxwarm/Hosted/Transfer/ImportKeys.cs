@@ -19,7 +19,7 @@ internal sealed record ImportConflict(string Kind, string Name, string Code)
                 "An Agent with local rules must keep its original name."
             ),
             "quota_exceeded" => (Code, "The destination has insufficient storage for this Agent."),
-            "occupied" or "retained" => (Kind + "_conflict", "This name or ID is already in use."),
+            "occupied" => (Kind + "_conflict", "This name or ID is already in use."),
             "reserved_or_referenced" => (
                 "session_conflict",
                 "This Session ID is reserved or already referenced."
@@ -140,6 +140,17 @@ internal sealed record ImportKeys(
             return [new("agent", Destination, "occupied")];
         if (tx.Scalar("SELECT 1 FROM session_identity_pending_move LIMIT 1") != null)
             Agent(Destination, "pending_move");
+        if (
+            tx.Scalar(
+                "SELECT 1 FROM proposals WHERE target_agent=$1 AND status IN ('open','stale') LIMIT 1",
+                Destination
+            ) != null
+            || tx.Scalar(
+                "SELECT 1 FROM fact_ledger WHERE agent=$1 AND state='pending' LIMIT 1",
+                Destination
+            ) != null
+        )
+            Agent(Destination, "pending_review");
         foreach (var (_, meta) in agents)
         {
             Agent((string?)meta?["inherit"], "inherit");
@@ -194,6 +205,9 @@ internal sealed record ImportKeys(
                 UNION SELECT DISTINCT session_id FROM archive_messages WHERE session_id=ANY($1)
                 UNION SELECT v FROM tasks,unnest(ARRAY["createdBySessionId","ownerSessionId","previousOwnerSessionId","legacyGoalSessionId","attachedSessionId"]) AS r(v) WHERE v=ANY($1)
                 UNION SELECT "sessionId" FROM task_notes WHERE "sessionId"=ANY($1)
+                UNION SELECT owner FROM toolscript_runs WHERE owner=ANY($1)
+                UNION SELECT grant_runner FROM toolscript_runs WHERE grant_runner=ANY($1)
+                UNION SELECT session_id FROM review_watermarks WHERE session_id=ANY($1)
                 """,
                 [page]
             );
@@ -209,7 +223,8 @@ internal sealed record ImportKeys(
                 blocked.Add(new("task", reader.GetString(0), "occupied"));
         }
         return blocked
-            .OrderBy(row => row.Kind)
+            .DistinctBy(row => (row.Kind, row.Name))
+            .OrderBy(row => row.Kind, StringComparer.Ordinal)
             .ThenBy(row => row.Name, StringComparer.Ordinal)
             .ToList();
     }

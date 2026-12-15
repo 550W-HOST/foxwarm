@@ -39,6 +39,8 @@ internal sealed class PgTransferStage(TenantDb db, Guid job, Stream input, Cance
     internal Guid JobId => job;
     internal int Rows { get; private set; }
     internal long Bytes { get; private set; }
+    private long details;
+    internal long ReservedBytes => Bytes + details;
     internal long FileBytes { get; private set; }
     internal int Largest { get; private set; }
     internal int FileCount { get; private set; }
@@ -62,16 +64,27 @@ internal sealed class PgTransferStage(TenantDb db, Guid job, Stream input, Cance
             + Encoding.UTF8.GetByteCount(key)
             + Encoding.UTF8.GetByteCount(value);
         Bytes += size;
-        if (Bytes > PortableBounds.Structured)
+        CheckReservation();
+        pending.Add(row);
+        pageBytes += size;
+        if (pending.Count >= 256 || pageBytes >= 1 << 20)
+            Flush();
+    }
+
+    internal void IncludeDetails(string page)
+    {
+        details += Encoding.UTF8.GetByteCount(page);
+        CheckReservation();
+    }
+
+    private void CheckReservation()
+    {
+        if (ReservedBytes > PortableBounds.Structured)
             throw new TransferError(
                 413,
                 "too_large",
                 "The validated records exceed the staging limit."
             );
-        pending.Add(row);
-        pageBytes += size;
-        if (pending.Count >= 256 || pageBytes >= 1 << 20)
-            Flush();
     }
 
     private void Flush()

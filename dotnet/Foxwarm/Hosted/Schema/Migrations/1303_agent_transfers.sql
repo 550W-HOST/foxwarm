@@ -23,6 +23,7 @@ CREATE TABLE agent_transfer_jobs (
     occupied boolean NOT NULL,
     destination text COLLATE "C" NOT NULL,
     receipt text COLLATE "C" NOT NULL,
+    confirmations jsonb NOT NULL DEFAULT '{}',
     PRIMARY KEY(tenant_id,id), UNIQUE(tenant_id,request_id)
 );
 SELECT foxwarm_tenant_table('agent_transfer_jobs','SELECT, INSERT, UPDATE');
@@ -64,6 +65,7 @@ CREATE TABLE agent_transfer_stage (
 );
 SELECT foxwarm_tenant_table('agent_transfer_stage','SELECT, INSERT, DELETE');
 CREATE INDEX transfer_stage_batch ON agent_transfer_stage(tenant_id,job_id,batch,ordinal);
+CREATE UNIQUE INDEX transfer_stage_titles ON agent_transfer_stage(tenant_id,job_id,identity_key) WHERE kind='presentation';
 
 -- Committed logical bytes are never refunded on Agent deletion. A dispatched object
 -- from a rolled-back attempt stays charged until a publication adopts that content.

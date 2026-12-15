@@ -261,7 +261,8 @@ internal sealed partial class PgTransferStore
             (long)
                 tx.Scalar(
                     $"""
-                    SELECT count(*) FROM (SELECT {columns} {records} INTERSECT SELECT {columns} FROM tasks) matching
+                    SELECT count(*) FROM (SELECT {columns} {records} INTERSECT SELECT {columns} FROM tasks
+                        WHERE id IN (SELECT identity_key FROM agent_transfer_stage WHERE job_id=$1 AND kind='Task')) matching
                     """,
                     job
                 )! == tasks
@@ -305,6 +306,35 @@ internal sealed partial class PgTransferStore
         foreach (var page in StagePages(tx, job.Id, plan.StagedRows, plan.StagedDigest!, token))
         {
             await ArchiveAsync(tx, page, token);
+            var reservations = page.Where(r => r.Kind == "reservation").ToArray();
+            if (reservations.Length > 0)
+            {
+                var ids = reservations.Select(r => r.Key).ToArray();
+                var targets = reservations.Select(r => r.Value).ToArray();
+                Require(
+                    tx.Execute(
+                        """
+                        INSERT INTO session_id_reservations(session_id,canonical_session_id,created_at,updated_at)
+                        SELECT id,target,$3,$3 FROM unnest($1::text[],$2::text[]) r(id,target)
+                        """,
+                        ids,
+                        targets,
+                        job.CreatedAt
+                    ) == ids.Length
+                );
+                Require(
+                    (long)
+                        tx.Scalar(
+                            """
+                            SELECT count(*) FROM session_id_reservations s JOIN unnest($1::text[],$2::text[]) r(id,target)
+                            ON s.session_id=r.id AND s.canonical_session_id=r.target AND s.created_at=$3 AND s.updated_at=$3
+                            """,
+                            ids,
+                            targets,
+                            job.CreatedAt
+                        )! == ids.Length
+                );
+            }
             foreach (var row in page)
             {
                 token.ThrowIfCancellationRequested();
@@ -313,21 +343,6 @@ internal sealed partial class PgTransferStore
                     case "agent":
                         Require(row.Key == agent);
                         Append(tx, "agents", doc => doc.Add(agent, row.Object()));
-                        break;
-                    case "reservation":
-                        tx.Execute(
-                            "INSERT INTO session_id_reservations(session_id,canonical_session_id,created_at,updated_at) VALUES($1,$2,$3,$3)",
-                            row.Key,
-                            row.Value,
-                            job.CreatedAt
-                        );
-                        Require(
-                            (string?)
-                                tx.Scalar(
-                                    "SELECT canonical_session_id FROM session_id_reservations WHERE session_id=$1",
-                                    row.Key
-                                ) == row.Value
-                        );
                         break;
                     case "Branch":
                         var b = row.Read<PortableBranch>(PortableTag.Branch);

@@ -18,7 +18,6 @@ public sealed class AgentTransferCapacityTests(ITestOutputHelper output)
     [Fact]
     public async Task Large_cold_Session_and_a_multi_hundred_MiB_package_stream_to_object_storage()
     {
-        const int MiB = 1 << 20;
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         await using var bucket = await S3TestBucket.CreateAsync();
         await using var runtime = await harness.StartAsync(PostgresServer.Tenant);
@@ -39,6 +38,16 @@ public sealed class AgentTransferCapacityTests(ITestOutputHelper output)
             PostgresServer.Tenant,
             default
         );
+        var sessionBytes = await SeedColdAgentAsync(storage);
+        await MeasureExportAsync(runtime, bucket, sessionBytes);
+    }
+
+    internal static async Task<int> SeedColdAgentAsync(
+        PostgresStorageContext storage,
+        bool distinctFiles = false
+    )
+    {
+        const int MiB = 1 << 20;
         var raw = JsonNode
             .Parse(
                 """
@@ -85,7 +94,21 @@ public sealed class AgentTransferCapacityTests(ITestOutputHelper output)
         var file = new byte[8 * MiB];
         new Random(7).NextBytes(file);
         for (int i = 0; i < 40; i++)
+        {
+            if (distinctFiles)
+                file[0] = (byte)i;
             await storage.AgentFiles!.WriteAsync("main", "data-" + i, file, null, default);
+        }
+        return input.Sum(item => item.Records.Length);
+    }
+
+    private async Task MeasureExportAsync(
+        HostedRuntimeHarness.Runtime runtime,
+        S3TestBucket bucket,
+        int sessionBytes
+    )
+    {
+        const int MiB = 1 << 20;
         var clock = Stopwatch.StartNew();
         using var process = Process.GetCurrentProcess();
         var baseline = process.WorkingSet64;
@@ -118,7 +141,7 @@ public sealed class AgentTransferCapacityTests(ITestOutputHelper output)
             }
         }
         output.WriteLine(
-            $"Session: {input.Sum(item => item.Records.Length)} bytes; package: {bytes} bytes; elapsed: {clock.Elapsed}; test host RSS before: {baseline / MiB} MiB, peak during export and download: {peak / MiB} MiB."
+            $"Session: {sessionBytes} bytes; package: {bytes} bytes; elapsed: {clock.Elapsed}; test host RSS before: {baseline / MiB} MiB, peak during export and download: {peak / MiB} MiB."
         );
         Assert.Equal((long)job["bytes"]!, bytes);
         Assert.True(bytes > 320L * MiB);

@@ -93,8 +93,12 @@ public sealed partial class HostedStartupTests
         }
     }
 
-    [Fact]
-    public async Task Confirmed_import_hands_off_the_generation_then_indexes_and_continues_the_imported_Session()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirmed_import_hands_off_the_generation_then_indexes_and_continues_the_imported_Session(
+        bool referenceSize
+    )
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         var db = harness.Database;
@@ -107,6 +111,9 @@ public sealed partial class HostedStartupTests
             $"vector: {{enabled: true, baseUrl: '{peer.BaseUrl}', lexicalIndex: true, hybridSearch: true}}\nvectorMaintenance: false\n",
             harness.Models
         );
+        var package = Path.Combine(temp.Path, "portable.fwagent");
+        if (referenceSize)
+            await ExportReference(harness, package);
         var replica = await StartTransferReplica(db, files);
         try
         {
@@ -114,59 +121,126 @@ public sealed partial class HostedStartupTests
             MainHostRuntime Owner() => (MainHostRuntime)replica.Runtimes.Last();
             using var client = SearchClient(replica, Owner().Host.Sessions.Storage);
             await HostedRuntimeHarness.TurnsAsync(client, "retained-chat", 1);
-            var path = await Upload(
-                client,
-                await File.ReadAllBytesAsync(StandaloneTransferTests.Golden)
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
             );
-            var preview = await Plan(client, path, "previous");
-            var watch = Stopwatch.StartNew();
-            await Job(await client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
-            using var until = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            await AwaitPublication(client, path, until.Token);
-            Console.Error.WriteLine(
-                $"[transfer] Commit through available: {watch.ElapsedMilliseconds} ms."
+            harness.HoldModelReplies = release.Task;
+            var requests = harness.ModelRequests;
+            var started = await client.PostAsJsonAsync(
+                "api/sessions/retained-chat/message",
+                new { text = "Unrelated work" }
             );
-            Assert.Equal(2, replica.Runtimes.Count);
-            Assert.True(
-                ((PostgresStorageContext)Owner().Host.Sessions.Storage).Database.Epoch
-                    > initial.Id.Epoch
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            await WaitUntilAsync(
+                () => harness.ModelRequests > requests,
+                TimeSpan.FromSeconds(15),
+                "the unrelated turn"
             );
-            var search = "api/history/search?query=Saved&agentName=previous&limit=1";
-            while (true)
+            using var sample = Process.GetCurrentProcess();
+            var baseline = sample.WorkingSet64;
+            long peak = baseline;
+            using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            async Task Observe()
             {
-                var result = await client.GetFromJsonAsync<JsonObject>(search, until.Token);
-                if (
-                    result!["results"]!
-                        .AsArray()
-                        .Any(hit => (string?)hit!["sessionId"] == "previous/work")
-                )
-                    break;
-                await Task.Delay(75, until.Token);
+                while (!stop.IsCancellationRequested)
+                {
+                    sample.Refresh();
+                    peak = Math.Max(peak, sample.WorkingSet64);
+                    await Task.Delay(50);
+                }
             }
-            var prior = harness.ModelRequests;
-            var sent = await client.PostAsJsonAsync(
-                "api/sessions/previous%2Fwork/message",
-                new { text = "Continue with the next turn." }
-            );
-            Assert.True(
-                sent.StatusCode == HttpStatusCode.Accepted,
-                await sent.Content.ReadAsStringAsync()
-            );
-            await WaitUntilAsync(
-                () => harness.ModelRequests > prior,
-                TimeSpan.FromSeconds(20),
-                "a post-import model request"
-            );
-            var owner = await Owner().Host.Sessions.RequiredAsync("previous/work");
-            await WaitUntilAsync(
-                () => !owner.Processing && owner.Entry.Snapshot().History.Count >= 3,
-                TimeSpan.FromSeconds(20),
-                "the post-import reply"
-            );
-            Assert.Contains(
-                "Turn 0",
-                await client.GetStringAsync("api/sessions/retained-chat/history")
-            );
+            var observed = referenceSize ? Observe() : Task.CompletedTask;
+            try
+            {
+                var path = referenceSize
+                    ? await UploadReference(client, package)
+                    : await Upload(
+                        client,
+                        await File.ReadAllBytesAsync(StandaloneTransferTests.Golden)
+                    );
+                var preview = await Plan(client, path, "previous");
+                Assert.True(preview["planRevision"] != null, preview.ToJsonString());
+                var busy = await Job(
+                    await client.PostAsJsonAsync(path + "/commit", Confirm(preview)),
+                    HttpStatusCode.Conflict
+                );
+                Assert.Equal("busy", (string?)busy["code"]);
+                Assert.Contains(busy["sessionIds"]!.AsArray(), s => (string?)s == "retained-chat");
+                Assert.Single(replica.Runtimes);
+                release.TrySetResult();
+                await WaitUntilAsync(
+                    () => !Owner().Host.Sessions.HasDrainWork,
+                    TimeSpan.FromSeconds(10),
+                    "the unrelated turn to settle"
+                );
+                var retained = await client.GetStringAsync("api/sessions/retained-chat/history");
+                var watch = Stopwatch.StartNew();
+                await Job(await client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
+                using var until = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+                await AwaitPublication(client, path, until.Token);
+                watch.Stop();
+                stop.Cancel();
+                await observed;
+                Console.Error.WriteLine(
+                    $"[transfer] Commit through available: {watch.ElapsedMilliseconds} ms; package={preview["bytes"]} bytes; host RSS: {baseline >> 20} to {peak >> 20} MiB."
+                );
+                Assert.Equal(2, replica.Runtimes.Count);
+                Assert.True(
+                    ((PostgresStorageContext)Owner().Host.Sessions.Storage).Database.Epoch
+                        > initial.Id.Epoch
+                );
+                if (referenceSize)
+                    await VerifyReference(Owner().Host.Sessions, preview);
+                var search =
+                    "api/history/search?query="
+                    + (referenceSize ? "Turn" : "Saved")
+                    + "&agentName=previous&limit=1";
+                while (true)
+                {
+                    var result = await client.GetFromJsonAsync<JsonObject>(search, until.Token);
+                    if (
+                        result!["results"]!
+                            .AsArray()
+                            .Any(hit => (string?)hit!["sessionId"] == "previous/work")
+                    )
+                        break;
+                    await Task.Delay(75, until.Token);
+                }
+                var prior = harness.ModelRequests;
+                var sent = await client.PostAsJsonAsync(
+                    "api/sessions/previous%2Fwork/message",
+                    new { text = "Continue with the next turn." }
+                );
+                Assert.True(
+                    sent.StatusCode == HttpStatusCode.Accepted,
+                    await sent.Content.ReadAsStringAsync()
+                );
+                await WaitUntilAsync(
+                    () => harness.ModelRequests > prior,
+                    TimeSpan.FromSeconds(20),
+                    "a post-import model request"
+                );
+                var owner = await Owner().Host.Sessions.RequiredAsync("previous/work");
+                await WaitUntilAsync(
+                    () =>
+                        !owner.Processing
+                        && owner.Entry.Snapshot().History.Count >= (referenceSize ? 4 : 3),
+                    TimeSpan.FromSeconds(20),
+                    "the post-import reply"
+                );
+                Assert.Contains("Turn 0", retained);
+                Assert.Contains("Unrelated work", retained);
+                Assert.Equal(
+                    retained,
+                    await client.GetStringAsync("api/sessions/retained-chat/history")
+                );
+            }
+            finally
+            {
+                stop.Cancel();
+                release.TrySetResult();
+                await observed;
+            }
         }
         finally
         {

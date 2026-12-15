@@ -420,7 +420,7 @@ internal sealed partial class TransferService : IAsyncDisposable
             if (job.State == "cancelled")
                 return job;
 #if FOXWARM_HOSTED
-            if (job.Import != null)
+            if (job.State == "receiving")
                 receiving?.Cancel();
 #endif
             if (job.Committing || job.State == "complete")

@@ -49,7 +49,6 @@ internal sealed partial class PgAgentFileStore
                 if (remote != null)
                 {
                     await file.ReadAsync(input, buffer, token);
-                    beforeDispatch(file);
                 }
                 var hash = Convert.FromHexString(file.Sha256);
                 var reserved = await ReserveAsync(
@@ -62,7 +61,8 @@ internal sealed partial class PgAgentFileStore
                         return Task.CompletedTask;
                     },
                     token,
-                    remote == null ? file.Length : null
+                    remote == null ? file.Length : null,
+                    () => beforeDispatch(file)
                 );
                 var slot = reserved[BlobKey(agent, hash)];
                 reservations.Add(file.Sha256, slot);

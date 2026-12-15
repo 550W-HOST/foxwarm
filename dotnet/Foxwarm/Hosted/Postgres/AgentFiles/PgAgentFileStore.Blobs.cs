@@ -43,7 +43,7 @@ internal sealed partial class PgAgentFileStore
     private async Task<Dictionary<string, BlobReservation>> ReserveAsync(
         Claim claim, string agent, (byte[] Hash, ReadOnlyMemory<byte> Bytes)[] files,
         Func<PgTx, UsageRow, AgentStoreLimits, CancellationToken, Task> admit, CancellationToken token,
-        int? deferredPgFileLength = null)
+        int? deferredPgFileLength = null, Action? dispatch = null)
     {
         if (files.Length == 0) return [];
         if (claim.Id == Guid.Empty) claim.Id = Guid.NewGuid();
@@ -100,7 +100,10 @@ internal sealed partial class PgAgentFileStore
         }, new PgWriteOptions(Retryable: true), token);
         if (s3 is not null)
             foreach (var r in reservations.Values)
+            {
+                if (r.State != "stored") dispatch?.Invoke();
                 await EnsureRemoteAsync(s3, claim, r, contents[r.ContentKey], token);
+            }
         return reservations;
     }
 

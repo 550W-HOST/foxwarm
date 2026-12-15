@@ -196,8 +196,13 @@ internal sealed partial class PgTransferStore
         }
     }
 
-    private static TransferJob? Receipt(PgTx tx, Guid id) =>
-        tx.Scalar("SELECT receipt FROM agent_transfer_jobs WHERE id=$1", id) is string row
+    private static TransferJob? Receipt(PgTx tx, Guid id, bool forUpdate = false) =>
+        tx.Scalar(
+            "SELECT receipt FROM agent_transfer_jobs WHERE id=$1"
+                + (forUpdate ? " FOR UPDATE" : ""),
+            id
+        )
+            is string row
             ? TransferJob.Parse(row)
             : null;
 
@@ -277,7 +282,9 @@ internal sealed partial class PgTransferStore
     private void FailAttempt(TransferJob expected, TransferError error) =>
         db.Write(tx =>
         {
-            var current = Receipt(tx, expected.Id);
+            // Serialize recovery against a publication whose reply was lost. A terminal
+            // receipt that won the race must never be demoted to a retryable failure.
+            var current = Receipt(tx, expected.Id, forUpdate: true);
             if (
                 current is not { Committing: true }
                 || current.Import?.Approval?.RequestId != expected.Import?.Approval?.RequestId

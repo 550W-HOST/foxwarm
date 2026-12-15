@@ -38,6 +38,7 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
     internal HostedTestDatabase Database => database;
 
     internal int ModelRequests => model.Requests;
+    internal Task HoldModelReplies { set => model.HoldReplies = value; }
 
     internal string Models =>
         $"default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: {model.BaseUri}\n    models: [wire]\n";
@@ -56,9 +57,9 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
     }
 
     /// <summary>Creates the tenant when it doesn't exist yet, takes its lease at a new epoch and starts its runtime.</summary>
-    internal async Task<Runtime> StartAsync(string tenant, TenantFront? front = null, int maxInFlight = TenantDb.DefaultMaxInFlight, Func<Task>? restartForTransfer = null)
+    internal async Task<Runtime> StartAsync(string tenant, TenantFront? front = null, int maxInFlight = TenantDb.DefaultMaxInFlight, Func<Task>? restartForTransfer = null, Foxwarm.Hosted.Blobs.S3BlobSettings? objects = null)
     {
-        var (_, build, client, scratch) = await BuildAsync(tenant, withKey: true, front, maxInFlight, restartForTransfer);
+        var (_, build, client, scratch) = await BuildAsync(tenant, withKey: true, front, maxInFlight, restartForTransfer,objects);
         var runtime = await build;
         await runtime.StartAsync();
         return new Runtime(tenant, runtime, client, scratch);
@@ -77,7 +78,8 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
         bool withKey,
         TenantFront? front = null,
         int maxInFlight = TenantDb.DefaultMaxInFlight,
-        Func<Task>? restartForTransfer = null
+        Func<Task>? restartForTransfer = null,
+        Foxwarm.Hosted.Blobs.S3BlobSettings? objects = null
     )
     {
         if (await database.ScalarAsync("SELECT count(*) FROM tenants WHERE name = $1", tenant) is 0L)
@@ -103,6 +105,7 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
                 + "egress: {allow: {hosted: [127.0.0.1]}}\n"
         );
         var context = new PostgresStorageContext(new TenantDb(app, tenantId, epoch, maxInFlight: maxInFlight), scratch) { RestartForTransfer=restartForTransfer };
+        if(objects!=null)await context.UseS3BlobsAsync(objects,tenant,default);
         var storage = HostedTestBackend.Compose(context, scratch);
         // Behind a front, the runtime has no listener and its requests carry the tenant's host.
         var server = front?.Server(Host(tenant));
@@ -218,6 +221,7 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
 
         internal Uri BaseUri { get; }
         internal int Requests => Volatile.Read(ref requests);
+        internal Task HoldReplies { get; set; } = Task.CompletedTask;
 
         private async Task ServeAsync()
         {
@@ -238,6 +242,7 @@ internal sealed class HostedRuntimeHarness : IAsyncDisposable
                     await using var stream = client.GetStream();
                     _ = await LoopbackResponsesServer.ReadRequestAsync(stream);
                     Interlocked.Increment(ref requests);
+                    await HoldReplies.WaitAsync(stop.Token);
                     await LoopbackResponsesServer.WriteResponseAsync(
                         stream,
                         200,
