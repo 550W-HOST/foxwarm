@@ -27,6 +27,7 @@ public sealed partial class AgentTransferImportTests
             path = await Upload(owner.Client, await File.ReadAllBytesAsync(Golden));
             var preview = await Plan(owner.Client, path, "previous");
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
+            await AwaitHandoff(owner.Client, path);
         }
         var db = harness.Database;
         var id = await db.TenantIdAsync();
@@ -59,7 +60,7 @@ public sealed partial class AgentTransferImportTests
             )}
                 {(lost ? "DEFERRABLE INITIALLY DEFERRED" : "")} FOR EACH ROW
                 WHEN ({(
-                before ? "NEW.agent='previous'" : "NEW.content_key LIKE 'complete:%'"
+                before ? "NEW.agent='previous'" : "NEW.job_id IS NOT NULL"
             )}) EXECUTE FUNCTION transfer_barrier();
             """
         );

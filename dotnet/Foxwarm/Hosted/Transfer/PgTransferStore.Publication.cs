@@ -33,17 +33,7 @@ internal sealed class TransferContents
     internal List<TransferPayload> Originals { get; } = [];
     internal List<string> Folders { get; } = [];
 
-    internal static string MediaKey(TransferPayload media) => "media:" + media.Key;
-
-    internal static string FileKey(string agent, TransferPayload file) =>
-        "file:" + agent + "/" + file.Sha256;
-
-    internal string[] Adopted(string agent) =>
-        Originals
-            .Select(MediaKey)
-            .Concat(Files.Select(f => FileKey(agent, f)))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+    internal Dictionary<string, byte[]> Inline { get; } = new(StringComparer.Ordinal);
 }
 
 internal sealed partial class PgTransferStore

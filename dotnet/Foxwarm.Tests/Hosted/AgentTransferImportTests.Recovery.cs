@@ -49,6 +49,7 @@ public sealed partial class AgentTransferImportTests
                 return;
             }
             await Job(response);
+            await AwaitHandoff(client, path);
             if (failure == "after-confirmation")
                 await sessions.CreateAgentAsync("previous", false);
         }
@@ -60,7 +61,13 @@ public sealed partial class AgentTransferImportTests
             var injector = new TenantDb(
                 db.OpenApp(db.SuperuserConnectionString),
                 id,
-                await db.TakeLeaseAsync(id, "injector")
+                (long)
+                    (
+                        await db.ScalarAsync(
+                            "SELECT epoch FROM tenant_leases WHERE tenant_id=$1",
+                            id
+                        )
+                    )!
             );
             injector.Write(tx =>
                 tx.Execute(
@@ -80,6 +87,8 @@ public sealed partial class AgentTransferImportTests
         await using var next = await Start(harness);
         var failed = await Job(await next.Client.GetAsync(path), HttpStatusCode.OK);
         Assert.True((string?)failed["state"] == "failed", failed.ToJsonString());
+        if (failure is "corrupt-stage" or "corrupt-readback")
+            Assert.Equal("publication_failed", (string?)failed["error"]!["code"]);
         var storage = (PostgresStorageContext)next.Main.Sessions.Storage;
         Assert.NotNull(next.Main.Sessions.Catalog.Get("retained"));
         Assert.Null(next.Main.Sessions.Catalog.Get("previous/work"));
@@ -158,6 +167,7 @@ public sealed partial class AgentTransferImportTests
             path = await Upload(client, await File.ReadAllBytesAsync(Golden));
             var preview = await Plan(client, path, "previous");
             await Job(await client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
+            await AwaitHandoff(client, path);
             using var revoke = removeMember
                 ? await owner.Client.DeleteAsync("api/setup/members/" + account)
                 : await client.PostAsync("api/auth/signout", null);

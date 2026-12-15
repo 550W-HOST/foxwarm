@@ -66,10 +66,13 @@ public sealed class AgentBlobReservationTests
         var server = await PostgresServer.SharedAsync();
         await using var db = await server.CreateDatabaseAsync(migrated: false);
         var owner = db.OpenOwner();
-        var previous = SchemaMigrator.Embedded.Where(m => m.Version is not (1102 or 1103)).ToArray();
+        // Exercise the historical out-of-order upgrade through the then-current
+        // operator head. Later migrations extend the ledger's collection function.
+        var head = SchemaMigrator.Embedded.Where(m => m.Version <= 1201).ToArray();
+        var previous = head.Where(m => m.Version is not (1102 or 1103)).ToArray();
         await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, previous);
         Assert.True(previous.Any(m => m.Version == 1201));
-        var applied = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole);
+        var applied = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, head);
         Assert.Equal(new[] { 1102, 1103 }, applied.Select(m => m.Version));
     }
 

@@ -42,22 +42,33 @@ internal sealed partial class PgAgentFileStore
     // transaction authorizes no network write; a subsequent admission finds the same charge.
     private async Task<Dictionary<string, BlobReservation>> ReserveAsync(
         Claim claim, string agent, (byte[] Hash, ReadOnlyMemory<byte> Bytes)[] files,
-        Func<PgTx, UsageRow, AgentStoreLimits, CancellationToken, Task> admit, CancellationToken token,
-        int? deferredPgFileLength = null, Action? dispatch = null)
+        Func<PgTx, UsageRow, AgentStoreLimits, CancellationToken, Task> admit, CancellationToken token)
     {
         if (files.Length == 0) return [];
-        if (claim.Id == Guid.Empty) claim.Id = Guid.NewGuid();
         var contents = files.DistinctBy(file => BlobKey(agent, file.Hash))
             .ToDictionary(file => BlobKey(agent, file.Hash), file => file.Bytes, StringComparer.Ordinal);
+        var reservations = await ReserveSlotsAsync(claim,
+            contents.ToDictionary(pair => pair.Key, pair => pair.Value.Length, StringComparer.Ordinal), admit, token);
+        if (blobs is S3BlobStore remote)
+            foreach (var r in reservations.Values)
+                await EnsureRemoteAsync(remote, claim, r, contents[r.ContentKey], token);
+        return reservations;
+    }
+
+    private async Task<Dictionary<string, BlobReservation>> ReserveSlotsAsync(
+        Claim claim, Dictionary<string, int> lengths,
+        Func<PgTx, UsageRow, AgentStoreLimits, CancellationToken, Task> admit, CancellationToken token)
+    {
+        if (claim.Id == Guid.Empty) claim.Id = Guid.NewGuid();
         var s3 = blobs as S3BlobStore;
-        var reservations = await database.WriteAsync(async (tx, ct) =>
+        return await database.WriteAsync(async (tx, ct) =>
         {
             var usage = await LockUsageAsync(tx, ct);
             var limit = limits();
             await admit(tx, usage, limit, ct);
             await RequireInventoryAsync(tx, s3, ct);
             var result = new Dictionary<string, BlobReservation>(StringComparer.Ordinal);
-            foreach (var (key, bytes) in contents)
+            foreach (var (key, length) in lengths)
             {
                 string objectKey;
                 string state;
@@ -74,11 +85,11 @@ internal sealed partial class PgAgentFileStore
                     }
                 }
                 objectKey = s3 is null ? key : key + "." + Guid.NewGuid().ToString("N");
-                await tx.ExecuteAsync("INSERT INTO agent_blob_reservations(content_key,object_key,byte_length,state) VALUES ($1,$2,$3,'reserved')", ct, key, objectKey, (long)(deferredPgFileLength ?? bytes.Length));
+                await tx.ExecuteAsync("INSERT INTO agent_blob_reservations(content_key,object_key,byte_length,state) VALUES ($1,$2,$3,'reserved')", ct, key, objectKey, (long)length);
                 result.Add(key, new(key, objectKey, "reserved", true));
             }
             await tx.ExecuteAsync("UPDATE agent_blob_reservations SET claim=$1, claim_epoch=$2 WHERE content_key=ANY($3)", ct,
-                claim.Id, database.Epoch, contents.Keys.ToArray());
+                claim.Id, database.Epoch, lengths.Keys.ToArray());
             if (result.Values.Any(r => r.Fresh))
             {
                 if (s3 is null)
@@ -98,13 +109,6 @@ internal sealed partial class PgAgentFileStore
             claim.Held = true;
             return result;
         }, new PgWriteOptions(Retryable: true), token);
-        if (s3 is not null)
-            foreach (var r in reservations.Values)
-            {
-                if (r.State != "stored") dispatch?.Invoke();
-                await EnsureRemoteAsync(s3, claim, r, contents[r.ContentKey], token);
-            }
-        return reservations;
     }
 
     private static async Task RequireInventoryAsync(PgTx tx, S3BlobStore? s3, CancellationToken ct)

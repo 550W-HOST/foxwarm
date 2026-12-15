@@ -14,14 +14,14 @@ namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
 [Trait("Backend", "s3")]
-public sealed class AgentImportObjectTests
+[Collection("Transfer process environment")]
+public sealed partial class AgentImportObjectTests
 {
-    [Fact]
-    public async Task Dispatched_content_stays_charged_until_equal_content_is_adopted_and_inline_spill_is_readable()
+    private static async Task<Foxwarm.Hosted.Blobs.S3BlobSettings> ConfigureAsync(
+        TempDirectory temp,
+        S3TestBucket bucket
+    )
     {
-        await using var harness = await HostedRuntimeHarness.CreateAsync();
-        await using var bucket = await S3TestBucket.CreateAsync();
-        using var temp = new TempDirectory();
         var gateway = await S3Server.SharedAsync();
         var settings = bucket.Settings with
         {
@@ -30,6 +30,16 @@ public sealed class AgentImportObjectTests
         };
         File.WriteAllText(settings.AccessKeyIdFile, gateway.AccessKey);
         File.WriteAllText(settings.SecretAccessKeyFile, gateway.SecretKey);
+        return settings;
+    }
+
+    [Fact]
+    public async Task Aborted_objects_release_import_allowance_and_reuse_the_verified_inline_spill()
+    {
+        await using var harness = await HostedRuntimeHarness.CreateAsync();
+        await using var bucket = await S3TestBucket.CreateAsync();
+        using var temp = new TempDirectory();
+        var settings = await ConfigureAsync(temp, bucket);
         var db = harness.Database;
         var admin = db.OpenApp(db.OperatorConnectionString);
         var id = await db.TenantIdAsync();
@@ -105,6 +115,20 @@ public sealed class AgentImportObjectTests
             Assert.Equal(0, (int)preview["report"]!["conflictCount"]!);
             firstConfirmation = Confirm(preview);
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", firstConfirmation));
+            await AwaitHandoff(owner.Client, path);
+            var roots = await admin.ClusterAsync(
+                (tx, ct) =>
+                    Task.FromResult(
+                        (long)
+                            tx.Scalar(
+                                "SELECT count(*) FROM foxwarm_blob_roots($1) r WHERE r=ANY($2)",
+                                id,
+                                new[] { Hash(png), Hash(audioBytes) }
+                            )!
+                    ),
+                default
+            );
+            Assert.Equal(2L, roots);
         }
         await db.ExecuteOwnerAsync(
             """
@@ -122,10 +146,7 @@ public sealed class AgentImportObjectTests
             Assert.False(storage.AgentFiles.FileExists("previous", "large"));
             Assert.Equal(png, await storage.ImageBlobs.ReadAllAsync(image.BlobId, default));
             Assert.Equal(audioBytes, await storage.ImageBlobs.ReadAllAsync(audio.BlobId, default));
-            Assert.Equal(
-                (long)large.Length + small.Length + audioBytes.Length + png.Length,
-                await db.ScalarAsync("SELECT sum(bytes)::bigint FROM agent_import_charges")
-            );
+            Assert.Equal(0L, await db.ScalarAsync("SELECT count(*) FROM agent_import_charges"));
             Assert.Equal(
                 0L,
                 await db.ScalarAsync(
@@ -159,6 +180,7 @@ public sealed class AgentImportObjectTests
             );
             Assert.Equal("request_conflict", (string?)duplicate["code"]);
             await Job(await retry.Client.PostAsJsonAsync(path + "/commit", Confirm(fresh)));
+            await AwaitHandoff(retry.Client, path);
         }
         await using (var next = await Start())
         {

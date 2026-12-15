@@ -51,6 +51,7 @@ public sealed partial class AgentTransferImportTests
                 Assert.Equal("invalid_display_name", (string?)refused["code"]);
             }
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", commit));
+            await AwaitHandoff(owner.Client, path);
         }
         await using var next = await Start(harness);
         if (display != null)
@@ -193,6 +194,7 @@ public sealed partial class AgentTransferImportTests
                 row => (string?)row!["kind"] == "secret"
             );
             await Job(await source.Client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
+            await AwaitHandoff(source.Client, path);
         }
         await using var next = await Start(harness);
         var cleanup = new OperatorStore(

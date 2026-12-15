@@ -67,15 +67,65 @@ SELECT foxwarm_tenant_table('agent_transfer_stage','SELECT, INSERT, DELETE');
 CREATE INDEX transfer_stage_batch ON agent_transfer_stage(tenant_id,job_id,batch,ordinal);
 CREATE UNIQUE INDEX transfer_stage_titles ON agent_transfer_stage(tenant_id,job_id,identity_key) WHERE kind='presentation';
 
--- Committed logical bytes are never refunded on Agent deletion. A dispatched object
--- from a rolled-back attempt stays charged until a publication adopts that content.
+-- The one occupied transfer reserves its logical bytes in the job. Only successful
+-- publication leaves a cumulative charge, independent of the Agent's later lifetime.
 CREATE TABLE agent_import_charges (
     tenant_id integer NOT NULL,
-    content_key text COLLATE "C" NOT NULL,
+    job_id uuid NOT NULL,
     bytes bigint NOT NULL CHECK (bytes>=0),
-    PRIMARY KEY(tenant_id,content_key)
+    PRIMARY KEY(tenant_id,job_id)
 );
-SELECT foxwarm_tenant_table('agent_import_charges','SELECT, INSERT, UPDATE, DELETE');
+SELECT foxwarm_tenant_table('agent_import_charges','SELECT, INSERT');
+
+-- Reverse references are checked by incoming Session ID. Creator and legacy goal
+-- already lead their own indexes in the task schema.
+CREATE INDEX tasks_owner_session ON tasks(tenant_id,"ownerSessionId");
+CREATE INDEX tasks_previous_session ON tasks(tenant_id,"previousOwnerSessionId") WHERE "previousOwnerSessionId" IS NOT NULL;
+CREATE INDEX tasks_attached_session ON tasks(tenant_id,"attachedSessionId") WHERE "attachedSessionId" IS NOT NULL;
+CREATE INDEX task_notes_session ON task_notes(tenant_id,"sessionId");
+CREATE INDEX fact_ledger_pending_agent ON fact_ledger(tenant_id,agent) WHERE state='pending';
+
+-- The serving grant can prepare a job's immutable objects before the next grant
+-- adopts them. Collection must not retire those claims between the two epochs.
+CREATE OR REPLACE FUNCTION foxwarm_agent_gc_next(destination text) RETURNS TABLE(key text, status text)
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE id integer := current_setting('foxwarm.tenant')::integer; epoch bigint := current_setting('foxwarm.epoch')::bigint;
+BEGIN
+    IF foxwarm_agent_inventory_lock() IS DISTINCT FROM destination THEN RETURN; END IF;
+    RETURN QUERY WITH candidate AS (
+        SELECT r.content_key FROM agent_blob_reservations r WHERE r.tenant_id=id AND r.state<>'pinned'
+            AND r.claim_epoch IS DISTINCT FROM epoch AND NOT EXISTS
+            (SELECT 1 FROM agent_files f WHERE f.tenant_id=id AND f.blob_key=r.object_key)
+            AND NOT EXISTS (SELECT 1 FROM agent_transfer_jobs j WHERE j.tenant_id=r.tenant_id AND j.occupied
+                AND j.id=r.claim)
+            ORDER BY r.gc_attempt NULLS FIRST,r.content_key LIMIT 1
+    ) UPDATE agent_blob_reservations r SET state=CASE WHEN r.state='pending' THEN 'pending' ELSE 'deleting' END,
+        gc_attempt=clock_timestamp() FROM candidate c WHERE r.tenant_id=id AND r.content_key=c.content_key
+        RETURNING r.object_key,r.state;
+END $$;
+
+-- Unlinked originals can already have an old GC mark when an import adopts
+-- them. Protect their digests if the operator suspends and sweeps at hand-off.
+CREATE OR REPLACE FUNCTION foxwarm_blob_roots(id integer) RETURNS SETOF text LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    PERFORM set_config('foxwarm.tenant',id::text,true);
+    RETURN QUERY SELECT DISTINCT foxwarm_blob_tokens(payload) FROM (
+        SELECT convert_from(envelope,'UTF8') AS payload FROM session_heads
+        UNION ALL SELECT convert_from(records,'UTF8') FROM session_segments
+        UNION ALL SELECT encode(value,'escape') FROM session_envelope_parts
+        UNION ALL SELECT metadata_json FROM session_catalog
+        UNION ALL SELECT row_to_json(m)::text FROM archive_messages m
+        UNION ALL SELECT row_to_json(b)::text FROM archive_blocks b
+        UNION ALL SELECT row_to_json(d)::text FROM archive_direct_effects d
+        UNION ALL SELECT record FROM session_identity_pending_move
+        UNION ALL SELECT identity_key FROM agent_transfer_stage WHERE kind='media' AND job_id IN
+            (SELECT j.id FROM agent_transfer_jobs j WHERE j.occupied AND j.receipt::jsonb->>'state' IN ('confirmed','applying'))
+    ) roots UNION SELECT unnest(tokens) FROM blob_manifest_intents;
+END $$;
+DO $$ BEGIN
+    EXECUTE format('ALTER FUNCTION foxwarm_agent_gc_next SET search_path TO pg_catalog,%I,pg_temp',current_schema());
+    EXECUTE format('ALTER FUNCTION foxwarm_blob_roots SET search_path TO pg_catalog,%I,pg_temp',current_schema());
+END $$;
 
 -- Order membership removal before login deletion, as foxwarm_remove_member does.
 -- The runtime has no direct membership grant or right to lock tenant settings. Do
@@ -138,10 +188,18 @@ BEGIN
         RETURN NULL;
     END IF;
     importing := body ? 'import';
-    running := body->>'state' IN ('queued','exporting','validating','applying','unknown');
+    running := body->>'state' IN ('queued','exporting','validating','applying');
+    IF importing AND TG_OP='UPDATE' AND body->>'state' IN ('failed','expired','cancelled')
+        AND OLD.receipt::jsonb->>'state' IN ('confirmed','applying') THEN
+        PERFORM 1 FROM agent_file_usage WHERE tenant_id=NEW.tenant_id FOR UPDATE;
+        UPDATE agent_blob_reservations SET claim=NULL,claim_epoch=NULL
+            WHERE tenant_id=NEW.tenant_id AND claim=NEW.id;
+    END IF;
     amount := CASE WHEN importing THEN (body->>'bytes')::bigint + (body->'import'->>'stagedBytes')::bigint
         WHEN body->>'state'='ready' THEN (body->>'bytes')::bigint ELSE 536870912 END;
     deadline := CASE WHEN (body->>'cleanupPending')::boolean THEN clock_timestamp()
+        WHEN body->>'state'='confirmed' THEN least(to_timestamp((body->>'expiresAt')::bigint/1000.0),
+            to_timestamp((body#>>'{import,approval,startBy}')::bigint/1000.0))
         WHEN importing THEN to_timestamp((body->>'expiresAt')::bigint/1000.0)
         WHEN running THEN clock_timestamp()+interval '10 minutes'
         ELSE to_timestamp((body->>'expiresAt')::bigint/1000.0) END;
@@ -199,7 +257,7 @@ BEGIN
         RETURN NULL;
     END IF;
     IF work.owner_epoch=e AND live OR work.owner_epoch IS NULL AND work.due>clock_timestamp() THEN RETURN NULL; END IF;
-    IF body->>'state' IN ('applying','unknown') THEN RETURN NULL; END IF;
+    IF body->>'state'='applying' THEN RETURN NULL; END IF;
     IF body ? 'import' AND work.due>clock_timestamp() THEN RETURN NULL; END IF;
     IF work.owner_epoch IS NOT NULL AND work.owner_epoch<>e AND work.due>clock_timestamp() AND NOT live THEN RETURN NULL; END IF;
     maintenance:=NOT live;
@@ -208,7 +266,15 @@ BEGIN
         PERFORM foxwarm_maintenance_lease(t,e,true);
     END IF;
     now_ms:=floor(extract(epoch FROM clock_timestamp())*1000);
-    IF work.reserved=0 THEN
+    IF receipt_attempt=a AND body->>'state'='confirmed' AND (body->>'expiresAt')::bigint>now_ms THEN
+        -- A prior binary may have started normally without claiming this job. Keep
+        -- the sealed upload available for an explicit retry or cancellation.
+        body := (body #- '{import,approval}' #- '{import,revision}' #- '{import,omittedSecrets}')
+            || jsonb_build_object('state','failed','updatedAt',now_ms,'report',NULL,
+                'progress',(body->'progress') || '{"phase":"failed"}'::jsonb,
+                'error',jsonb_build_object('code','interrupted','error','The import was interrupted. Review a fresh preview to retry.'));
+        UPDATE agent_transfer_jobs SET receipt=body::text WHERE id=j;
+    ELSIF work.reserved=0 THEN
         IF receipt_attempt=a THEN DELETE FROM agent_transfer_jobs WHERE id=j AND NOT occupied; END IF;
         DELETE FROM operator_transfers WHERE tenant_id=t AND job_id=j AND attempt=a;
     ELSIF receipt_attempt=a THEN

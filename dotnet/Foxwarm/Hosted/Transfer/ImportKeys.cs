@@ -108,12 +108,8 @@ internal sealed record ImportKeys(
         return reader.Read() ? (reader.GetInt64(0), reader.GetInt64(1)) : (0, 0);
     }
 
-    internal static long Charged(PgTx tx, string[] adopted) =>
-        (long)
-            tx.Scalar(
-                "SELECT coalesce(sum(bytes),0)::bigint FROM agent_import_charges WHERE NOT(content_key=ANY($1))",
-                [adopted]
-            )!;
+    internal static long Charged(PgTx tx) =>
+        (long)tx.Scalar("SELECT coalesce(sum(bytes),0)::bigint FROM agent_import_charges")!;
 
     internal List<ImportConflict> Conflicts(PgTx tx)
     {
@@ -203,7 +199,11 @@ internal sealed record ImportKeys(
                 UNION SELECT parent_session_id FROM archive_branches WHERE parent_session_id=ANY($1)
                 UNION SELECT DISTINCT session_id FROM archive_blocks WHERE session_id=ANY($1)
                 UNION SELECT DISTINCT session_id FROM archive_messages WHERE session_id=ANY($1)
-                UNION SELECT v FROM tasks,unnest(ARRAY["createdBySessionId","ownerSessionId","previousOwnerSessionId","legacyGoalSessionId","attachedSessionId"]) AS r(v) WHERE v=ANY($1)
+                UNION SELECT "createdBySessionId" FROM tasks WHERE "createdBySessionId"=ANY($1)
+                UNION SELECT "ownerSessionId" FROM tasks WHERE "ownerSessionId"=ANY($1)
+                UNION SELECT "previousOwnerSessionId" FROM tasks WHERE "previousOwnerSessionId"=ANY($1)
+                UNION SELECT "legacyGoalSessionId" FROM tasks WHERE "legacyGoalSessionId"=ANY($1)
+                UNION SELECT "attachedSessionId" FROM tasks WHERE "attachedSessionId"=ANY($1)
                 UNION SELECT "sessionId" FROM task_notes WHERE "sessionId"=ANY($1)
                 UNION SELECT owner FROM toolscript_runs WHERE owner=ANY($1)
                 UNION SELECT grant_runner FROM toolscript_runs WHERE grant_runner=ANY($1)

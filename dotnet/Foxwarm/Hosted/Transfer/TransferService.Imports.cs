@@ -260,8 +260,13 @@ internal sealed partial class TransferService
                 // An accepted commit can outlive its original HTTP response or even
                 // the verifier of a lost acknowledgement. Re-arm only that exact
                 // confirmation. Retiring an already latched generation is a no-op.
-                if (job.State == "confirmed" && upload.Approval?.RequestId == requestId)
-                    AfterResponse(context, restart);
+                if (
+                    job.State == "confirmed"
+                    && job.Progress.Phase == "confirmed"
+                    && upload.Approval?.RequestId == requestId
+                    && Worker.Wait(0)
+                )
+                    ScheduleHandoff(context, job, restart, prepare: false);
                 return job;
             }
             if (job.State != "preview")
@@ -292,30 +297,137 @@ internal sealed partial class TransferService
                 ((PgInstanceCredentials)Uploads.Storage.Credentials).Version,
                 login?.Account,
                 login?.Digest,
-                now + 60000,
+                now + (long)TransferJob.Deadline.TotalMilliseconds,
                 Uploads.Storage.Database.Epoch,
                 displayName
             );
             var confirmed = job with
             {
                 State = "confirmed",
-                Progress = new("confirmed"),
+                Progress = new("preparing"),
                 UpdatedAt = now,
                 Import = upload with { Approval = proof },
             };
-            Uploads.Confirm(confirmed);
-            AfterResponse(context, restart);
+            if (current != null || !Worker.Wait(0))
+                throw TransferError.Capacity();
+            ScheduleHandoff(context, confirmed, restart, prepare: true);
             return confirmed;
         }
     }
 
-    // The front owns completion, after releasing admission. Never await the current
-    // generation's own stop in its HTTP pipeline.
-    private static void AfterResponse(HttpContext context, Func<Task> restart) =>
-        context.Response.OnCompleted(() =>
+    private void ScheduleHandoff(
+        HttpContext context,
+        TransferJob job,
+        Func<Task> restart,
+        bool prepare
+    )
+    {
+        IDisposable? hold = null;
+        try
         {
+            var producers = manager.ScheduledProducers;
+            hold = producers?.TryEnterProducer();
+            if ((hold == null && producers != null) || shutdown.IsCancellationRequested)
+                throw Interrupted();
+            var complete = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            context.Response.OnCompleted(() =>
+            {
+                complete.TrySetResult();
+                return Task.CompletedTask;
+            });
+            if (prepare)
+                Uploads.Confirm(job);
+            var deadline = Math.Min(job.Import!.Approval!.StartBy, job.ExpiresAt!.Value);
+            current = job.Id;
+            stop = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+            stop.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(1, deadline - TransferJob.Now)));
             using (ExecutionContext.SuppressFlow())
-                _ = Task.Run(restart);
-            return Task.CompletedTask;
-        });
+                worker = Task.Run(() =>
+                    PrepareAndHandOffAsync(job, hold, complete.Task, prepare, restart, stop.Token)
+                );
+        }
+        catch
+        {
+            hold?.Dispose();
+            Worker.Release();
+            throw;
+        }
+    }
+
+    private async Task PrepareAndHandOffAsync(
+        TransferJob job,
+        IDisposable? hold,
+        Task response,
+        bool prepare,
+        Func<Task> restart,
+        CancellationToken token
+    )
+    {
+        ImportHandoff? handoff = null;
+        try
+        {
+            await response.WaitAsync(token);
+            TransferContents? contents = null;
+            if (prepare)
+            {
+                var records = 0;
+                long last = job.UpdatedAt;
+                void Progress(int count)
+                {
+                    records += count;
+                    var now = TransferJob.Now;
+                    if (now - last < 1000)
+                        return;
+                    last = now;
+                    Uploads.PreparationProgress(job, records);
+                }
+                contents = await Uploads.PrepareAsync(job, manager, Progress, token);
+            }
+            lock (gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (manager.HasDrainWork)
+                    throw new TransferError(
+                        409,
+                        "busy",
+                        "Wait for ongoing work to finish before importing.",
+                        manager.TransferBusySessions()
+                    );
+                var armed = contents == null ? job : Uploads.Arm(job, contents);
+                handoff = new(armed, contents);
+            }
+        }
+        catch (Exception error)
+        {
+            if (!store.Lost.IsCancellationRequested)
+            {
+                try
+                {
+                    Uploads.FailAttempt(job, PgTransferStore.Failure(error));
+                }
+                catch (Exception failure)
+                {
+                    Console.Error.WriteLine(
+                        $"[transfer] Import recovery deferred: {failure.GetType().Name}."
+                    );
+                }
+            }
+        }
+        finally
+        {
+            lock (gate)
+            {
+                current = null;
+                stop?.Dispose();
+                stop = null;
+            }
+            hold?.Dispose();
+            if (handoff == null)
+                Worker.Release();
+            else
+                handoff.Start(restart);
+        }
+    }
 }

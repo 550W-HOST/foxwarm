@@ -31,7 +31,7 @@ The empty path is the Agent's own directory: it can be listed and statted, never
 
 - **Key bound (store only).** The btree key `(tenant_id, agent, path)` must fit PostgreSQL's 2,704-byte index row limit. The store refuses a path whose UTF-8 bytes exceed `KeyBytes` (2,560) minus the Agent name's bytes with `AgentFilePathTooLongException`: "This path is too long: {bytes} bytes, and the limit here is {limit}." The margin covers the tenant key and row overhead; tests store incompressible paths at the bound with a 128-character Agent name. A tree rename or copy checks its longest resulting path before it commits. File mode keeps only the 4,096-byte rule.
 
-The [portable Agent package](./agent-transfer.md) uses `AgentFilePaths.CompositeKeyProblem` to apply this same key bound to a transfer in either direction. [Cloud import](./agent-transfer-import.md) uses the ordinary usage lock, charged claims and blob publication in a pre-start transaction.
+The [portable Agent package](./agent-transfer.md) uses `AgentFilePaths.CompositeKeyProblem` to apply this same key bound in either direction. [Cloud import](./agent-transfer-import.md) prepares content under the serving owner's usage lock and claimed admissions before pre-start publication. Collection skips job claims across the grant change; failure or expiry releases them under the same lock.
 
 ## D-agent-store-writes
 

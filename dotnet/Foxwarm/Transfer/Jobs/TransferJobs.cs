@@ -102,7 +102,7 @@ internal sealed record TransferJob(
     internal static readonly TimeSpan Availability = TimeSpan.FromHours(24);
     internal static readonly TimeSpan Retention = TimeSpan.FromDays(7);
     internal bool Running => State is "queued" or "exporting" or "validating";
-    internal bool Committing => State is "confirmed" or "applying" or "unknown";
+    internal bool Committing => State is "confirmed" or "applying";
     internal bool Occupied =>
         Running
         || Committing

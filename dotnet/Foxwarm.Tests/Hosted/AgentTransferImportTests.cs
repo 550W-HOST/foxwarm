@@ -11,6 +11,7 @@ using static Foxwarm.Tests.StandaloneTransferTests;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
+[Collection("Transfer process environment")]
 public sealed partial class AgentTransferImportTests
 {
     internal static string Hash(ReadOnlySpan<byte> bytes) =>
@@ -86,6 +87,21 @@ public sealed partial class AgentTransferImportTests
             ["planRevision"] = (string)job["planRevision"]!,
             ["reviewed"] = true,
         };
+
+    // The harness drives retirement explicitly. Leave the old runtime serving
+    // until the worker has completed preparation and armed the next grant.
+    internal static async Task AwaitHandoff(HttpClient client, string path)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        while (true)
+        {
+            var status = await Job(await client.GetAsync(path, timeout.Token), HttpStatusCode.OK);
+            Assert.True((string?)status["state"] == "confirmed", status.ToJsonString());
+            if ((string?)status["progress"]!["phase"] == "confirmed")
+                return;
+            await Task.Delay(100, timeout.Token);
+        }
+    }
 
     private static Task<HostedRuntimeHarness.Runtime> Start(
         HostedRuntimeHarness harness,
@@ -177,6 +193,7 @@ public sealed partial class AgentTransferImportTests
             var job = await Plan(owner.Client, path, "previous");
             commit = Confirm(job);
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", commit));
+            await AwaitHandoff(owner.Client, path);
         }
         for (int i = 0; i < 2; i++)
         {
@@ -211,12 +228,7 @@ public sealed partial class AgentTransferImportTests
             );
             storage.Database.Read(tx =>
             {
-                Assert.Equal(
-                    1L,
-                    tx.Scalar(
-                        "SELECT count(*) FROM agent_import_charges WHERE content_key LIKE 'complete:%'"
-                    )
-                );
+                Assert.Equal(1L, tx.Scalar("SELECT count(*) FROM agent_import_charges"));
                 Assert.Equal(
                     1L,
                     tx.Scalar("SELECT count(*) FROM task_notes WHERE \"taskId\"='task_example'")

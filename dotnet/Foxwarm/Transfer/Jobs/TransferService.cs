@@ -73,6 +73,15 @@ internal sealed partial class TransferService : IAsyncDisposable
     private TransferJob? Refresh()
     {
         var occupied = store.Occupied();
+#if FOXWARM_HOSTED
+        if (occupied is { State: "confirmed" } && Uploads.Lapsed(occupied))
+        {
+            if (current == occupied.Id)
+                stop?.Cancel();
+            Uploads.FailAttempt(occupied);
+            occupied = store.Occupied();
+        }
+#endif
         if (!recovered && occupied?.Running == true)
         {
             store.Save(occupied.End("failed", Interrupted()));

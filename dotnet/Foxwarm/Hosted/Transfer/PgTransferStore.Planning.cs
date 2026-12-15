@@ -135,6 +135,27 @@ internal sealed partial class PgTransferStore
         );
     }
 
+    internal void PreparationProgress(TransferJob job, int records) =>
+        db.Write(tx =>
+        {
+            var current = Locked(tx, job.Id);
+            if (
+                current is not { State: "confirmed", Progress.Phase: "preparing" }
+                || current.Import?.Approval?.RequestId != job.Import!.Approval!.RequestId
+                || Lapsed(current)
+            )
+                throw Stale();
+            Replace(
+                tx,
+                current with
+                {
+                    UpdatedAt = TransferJob.Now,
+                    Progress = new("preparing", Records: records),
+                }
+            );
+            return true;
+        });
+
     internal static string Digest(string value) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -266,7 +287,7 @@ internal sealed partial class PgTransferStore
         if (job.Sha256 != null && job.Sha256 != sha)
             throw new InvalidDataException("Sealed upload changed.");
         var stagedDigest = stage.Complete(plan);
-        var verified = ReadStage(job.Id, stage.Rows, stagedDigest, token);
+        ReadStage(job.Id, stage.Rows, stagedDigest, token);
         var destination = plan.Identity.Destination;
         var logical = stage.Bytes + stage.FileBytes + stage.Originals.Sum(x => x.Bytes);
         progress(new("planning", length, stage.Rows, length));
@@ -290,10 +311,7 @@ internal sealed partial class PgTransferStore
                     || stage.Largest > limits.AgentStore.FileBytes
                 )
                     conflicts.Add(new("quota", "agentStore", "quota_exceeded"));
-                if (
-                    ImportKeys.Charged(tx, verified.Adopted(destination)) + logical
-                    > limits.AgentImportBytes
-                )
+                if (ImportKeys.Charged(tx) + logical > limits.AgentImportBytes)
                     conflicts.Add(new("quota", "agentImportBytes", "quota_exceeded"));
                 return Task.FromResult(limits);
             },

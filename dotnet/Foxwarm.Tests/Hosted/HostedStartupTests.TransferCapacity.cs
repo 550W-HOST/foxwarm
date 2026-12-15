@@ -150,9 +150,7 @@ public sealed partial class HostedStartupTests
         int seq = 0;
         foreach (var message in root["history"]!.AsArray())
         {
-            Assert.True(
-                text.Equals((string?)message!["parts"]![0]!["text"], StringComparison.Ordinal)
-            );
+            Assert.Equal(text, (string?)message!["parts"]![0]!["text"]);
             Assert.Equal(++seq, (int)message["__meta"]!["seq"]!);
         }
         storage.Database.Read(tx =>
@@ -178,10 +176,8 @@ public sealed partial class HostedStartupTests
                     )! >= 2
             );
             Assert.True(
-                (long)
-                    tx.Scalar(
-                        "SELECT sum(bytes)::bigint FROM agent_import_charges WHERE content_key LIKE 'complete:%'"
-                    )! > (335L << 20)
+                (long)tx.Scalar("SELECT sum(bytes)::bigint FROM agent_import_charges")!
+                    > (335L << 20)
             );
             return true;
         });

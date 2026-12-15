@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Limits;
 using Foxwarm.Sessions;
@@ -10,30 +9,98 @@ namespace Foxwarm.Hosted.Transfer;
 
 internal sealed partial class PgTransferStore
 {
-    private static string Pending(Guid id) => "pending:" + id.ToString("D");
+    internal async Task<TransferContents> PrepareAsync(
+        TransferJob job,
+        SessionManager manager,
+        Action<int> progress,
+        CancellationToken token
+    )
+    {
+        var plan = job.Import!;
+        var contents = ReadStage(job.Id, plan.StagedRows, plan.StagedDigest!, token);
+        var limits = db.Read(tx =>
+        {
+            var limits = ImportKeys.Limits(tx);
+            CheckQuota(tx, job, contents, limits);
+            return limits;
+        });
+        using var input = OpenParts(job);
+        // Ordinary writes and imports share the running generation's admission state.
+        var images = manager.Images.Blobs;
+        foreach (var original in contents.Originals)
+        {
+            using var rental = MemoryPool<byte>.Shared.Rent(original.Length);
+            var bytes = rental.Memory[..original.Length];
+            await original.ReadAsync(input, bytes, token);
+            if (!await images.ExistsAsync(original.Key, token))
+                await images.CreateAsync(original.Key, bytes, true, token);
+            var stored = await images.ReadAllAsync(original.Key, token);
+            if (!bytes.Span.SequenceEqual(stored))
+                throw Stale();
+            progress(1);
+        }
+        var files = (PgAgentFileStore)tenant.AgentFiles;
+        await files.ReadInlineAsync(contents, () => OpenParts(job), token);
+        await files.PrepareImportAsync(job.Id, plan.Destination!, contents, input, progress, token);
+        if (
+            contents.Originals.Count > 0
+            && await tenant.StoredBlobBytesAsync(token) > limits.BlobBytes
+        )
+            throw Quota();
+        return contents;
+    }
 
-    // The first database transaction after taking a fresh grant owns recovery. A complete
-    // receipt and the installed rows committed together; neither can be replayed here.
+    private TransferReadStream OpenParts(TransferJob job) =>
+        new(job.Bytes!.Value, (index, buffer, ct) => ReadPartAsync(job, index, buffer, ct));
+
+    internal TransferJob Arm(TransferJob job, TransferContents contents)
+    {
+        var now = TransferJob.Now;
+        var ready = job with
+        {
+            Progress = new("confirmed"),
+            UpdatedAt = now,
+            Import = job.Import! with
+            {
+                Approval = job.Import.Approval! with { StartBy = now + 60000 },
+            },
+        };
+        db.Write(
+            tx =>
+            {
+                Check(tx, job);
+                CheckQuota(tx, job, contents, ImportKeys.Limits(tx));
+                Replace(tx, ready);
+                return true;
+            },
+            new(Verify: tx =>
+                Receipt(tx, job.Id) is { Progress.Phase: "confirmed" } saved
+                && saved.Import?.Approval?.RequestId == ready.Import.Approval.RequestId
+            )
+        );
+        return ready;
+    }
+
+    // The first transaction under the new grant owns recovery. A complete receipt
+    // and the installed rows committed together; neither can be replayed here.
     internal async Task ActivateAsync(CancellationToken lifetime)
     {
         var job = Occupied();
         if (job?.Import == null || !job.Committing)
             return;
-        if (job.State != "confirmed")
+        if (
+            job.State != "confirmed"
+            || job.Progress.Phase != "confirmed"
+            || job.Import.Approval!.OriginEpoch + 1 != db.Epoch
+            || job.Import.Approval.StartBy <= TransferJob.Now
+        )
         {
-            FailAttempt(
-                job,
-                new(
-                    409,
-                    "interrupted",
-                    "The attempt was interrupted. Review a fresh preview to retry."
-                )
-            );
+            FailAttempt(job, Interrupted());
             return;
         }
-        var entered = TransferService.Worker.Wait(0);
+        var entered = ImportHandoff.Take(job, out var contents);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime, Lost);
-        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
         var elapsed = Stopwatch.StartNew();
         try
@@ -43,9 +110,6 @@ internal sealed partial class PgTransferStore
             if (!Enabled)
                 throw Stale();
             var plan = job.Import;
-            var contents = ReadStage(job.Id, plan.StagedRows, plan.StagedDigest!, token);
-            var agent = plan.Destination!;
-            var adopted = contents.Adopted(agent);
             var claimed = job with
             {
                 State = "applying",
@@ -53,141 +117,87 @@ internal sealed partial class PgTransferStore
                 Progress = new("publishing"),
                 Import = plan with { ClaimEpoch = db.Epoch },
             };
-            var limits = db.Write(
+            db.Write(
                 tx =>
                 {
-                    Check(tx, job, "confirmed");
-                    var limits = ImportKeys.Limits(tx);
-                    CheckQuota(tx, job, contents, adopted, limits);
-                    var already = (long)
-                        tx.Scalar(
-                            "SELECT coalesce(sum(bytes),0)::bigint FROM agent_import_charges WHERE content_key=ANY($1)",
-                            [adopted]
-                        )!;
-                    tx.Execute(
-                        "INSERT INTO agent_import_charges(content_key,bytes) VALUES($1,$2)",
-                        Pending(job.Id),
-                        plan.LogicalBytes!.Value - already
-                    );
+                    Check(tx, job);
                     Replace(tx, claimed);
-                    return limits;
+                    return true;
                 },
                 new(Verify: tx => Receipt(tx, job.Id)?.Import?.ClaimEpoch == db.Epoch)
             );
+            var files = (PgAgentFileStore)tenant.AgentFiles;
             PgTx? publication = null;
             using var input = new TransferReadStream(
                 job.Bytes!.Value,
                 (index, buffer, ct) => ReadPartAsync(publication, claimed, index, buffer, ct)
             );
-            var images = new BlobQuota.Store(
-                tenant.ImageBlobs,
-                new BlobQuota(limits.BlobBytes, tenant.StoredBlobBytesAsync)
-            );
-            foreach (var original in contents.Originals)
+            if (contents == null)
             {
-                using var rental = MemoryPool<byte>.Shared.Rent(original.Length);
-                var bytes = rental.Memory[..original.Length];
-                await original.ReadAsync(input, bytes, token);
-                if (!await images.ExistsAsync(original.Key, token))
-                {
-                    Dispatch(job, TransferContents.MediaKey(original), original.Length);
-                    await images.CreateAsync(original.Key, bytes, true, token);
-                }
-                var stored = await images.ReadAllAsync(original.Key, token);
-                if (!bytes.Span.SequenceEqual(stored))
-                    throw Stale();
+                // A different replica can reconstruct the bounded inline set from
+                // the sealed parts. Never dispatch or re-fetch individual objects.
+                contents = ReadStage(job.Id, plan.StagedRows, plan.StagedDigest!, token);
+                using var refill = CancellationTokenSource.CreateLinkedTokenSource(token);
+                refill.CancelAfter(TimeSpan.FromSeconds(5));
+                await files.ReadInlineAsync(contents, () => OpenParts(job), refill.Token);
             }
-            var files = (PgAgentFileStore)tenant.AgentFiles;
-            await files.WithImportAsync(
-                agent,
-                contents,
-                input,
-                file => Dispatch(job, TransferContents.FileKey(agent, file), file.Length),
-                async materialize =>
+            var start = Stopwatch.GetTimestamp();
+            await db.WriteAsync(
+                async (tx, ct) =>
                 {
-                    if (
-                        contents.Originals.Count > 0
-                        && await tenant.StoredBlobBytesAsync(token) > limits.BlobBytes
-                    )
-                        throw Quota();
-                    var start = Stopwatch.GetTimestamp();
-                    var done = await db.WriteAsync(
-                        async (tx, ct) =>
-                        {
-                            publication = tx;
-                            Check(tx, claimed, "applying");
-                            var current = ImportKeys.Limits(tx);
-                            CheckQuota(tx, claimed, contents, adopted, current);
-                            await materialize(tx, ct);
-                            await InstallAsync(tx, claimed, ct);
-                            tx.Execute(
-                                "DELETE FROM agent_import_charges WHERE content_key=ANY($1) OR content_key=$2",
-                                adopted,
-                                Pending(job.Id)
-                            );
-                            tx.Execute(
-                                "INSERT INTO agent_import_charges(content_key,bytes) VALUES($1,$2)",
-                                "complete:" + job.Id,
-                                plan.LogicalBytes!.Value
-                            );
-                            // Authorization, settings and grant still have to hold at the end.
-                            Authorize(tx, plan.Approval!);
-                            Require(
-                                tx.Scalar(
-                                    "SELECT 1 FROM tenant_leases WHERE tenant_id=$1 AND epoch=$2 AND state='active' AND expires_at>clock_timestamp() AND to_timestamp($3/1000.0)>clock_timestamp()",
-                                    tx.TenantId,
-                                    db.Epoch,
-                                    job.ExpiresAt!.Value
-                                ) != null
-                            );
-                            ct.ThrowIfCancellationRequested();
-                            Replace(tx, claimed.End("complete"));
-                            return true;
-                        },
-                        new(Verify: tx =>
-                        {
-                            var receipt = Receipt(tx, job.Id);
-                            return receipt?.State == "complete"
-                                && receipt.Import?.Approval?.RequestId == plan.Approval!.RequestId;
-                        }),
-                        token
+                    publication = tx;
+                    Check(tx, claimed);
+                    CheckQuota(tx, claimed, contents, ImportKeys.Limits(tx));
+                    await files.InstallImportAsync(
+                        tx,
+                        job.Id,
+                        plan.Approval!.OriginEpoch,
+                        plan.Destination!,
+                        contents,
+                        input,
+                        ct
                     );
-                    Console.Error.WriteLine(
-                        $"[transfer] Publication committed: transactionMs={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}, activationWorkMs={elapsed.ElapsedMilliseconds}."
+                    await InstallAsync(tx, claimed, ct);
+                    tx.Execute(
+                        "INSERT INTO agent_import_charges(job_id,bytes) VALUES($1,$2)",
+                        job.Id,
+                        plan.LogicalBytes!.Value
                     );
-                    return done;
+                    Authorize(tx, plan.Approval);
+                    Require(
+                        tx.Scalar(
+                            "SELECT 1 FROM tenant_leases WHERE tenant_id=$1 AND epoch=$2 AND state='active' AND expires_at>clock_timestamp() AND to_timestamp($3/1000.0)>clock_timestamp()",
+                            tx.TenantId,
+                            db.Epoch,
+                            job.ExpiresAt!.Value
+                        ) != null
+                    );
+                    ct.ThrowIfCancellationRequested();
+                    Replace(tx, claimed.End("complete"));
+                    return true;
                 },
+                new(Verify: tx =>
+                {
+                    var receipt = Receipt(tx, job.Id);
+                    return receipt?.State == "complete"
+                        && receipt.Import?.Approval?.RequestId == plan.Approval!.RequestId;
+                }),
                 token
+            );
+            Console.Error.WriteLine(
+                $"[transfer] Publication committed: transactionMs={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}, activationWorkMs={elapsed.ElapsedMilliseconds}."
             );
         }
         catch (CommitOutcomeUnknownException)
         {
-            // A fresh transaction could not resolve the outcome. Do not expose an owner
-            // until acquisition can read the receipt under a new epoch.
+            // No writer can know the outcome until a fresh connection reads the
+            // terminal receipt or the durable applying marker. Never replay blindly.
             throw;
         }
         catch (Exception error)
             when (!Lost.IsCancellationRequested && !lifetime.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"[transfer] Publication stopped: {error.GetType().Name}.");
-            FailAttempt(
-                job,
-                error switch
-                {
-                    TransferError known => known,
-                    TenantLimitException or AgentStoreQuotaException => Quota(),
-                    OperationCanceledException => new(
-                        503,
-                        "timeout",
-                        "Import timed out before publication."
-                    ),
-                    _ => new(
-                        503,
-                        "publication_failed",
-                        "The import could not be verified or published."
-                    ),
-                }
-            );
+            FailAttempt(job, Failure(error));
         }
         finally
         {
@@ -206,34 +216,39 @@ internal sealed partial class PgTransferStore
             ? TransferJob.Parse(row)
             : null;
 
-    private void Check(PgTx tx, TransferJob job, string state)
+    private void Check(PgTx tx, TransferJob job)
     {
         var plan = job.Import!;
+        var proof = plan.Approval!;
+        var applying = job.State == "applying";
+        var preparing = job.Progress.Phase == "preparing";
         var locked = Locked(tx, job.Id);
         if (
-            locked?.State != state
-            || locked.Import == null
-            || locked.Import.Approval?.RequestId != plan.Approval!.RequestId
-            || locked.Import.Approval.DisplayName != plan.Approval.DisplayName
+            locked?.State != job.State
+            || locked.Progress.Phase != job.Progress.Phase
+            || locked.Import?.Approval?.RequestId != proof.RequestId
+            || locked.Import.Approval.DisplayName != proof.DisplayName
             || locked.Import.Revision != plan.Revision
-            || plan.Approval.Revision != plan.Revision
+            || proof.Revision != plan.Revision
             || plan.Revision == null
             || locked.Import.StagedDigest != plan.StagedDigest
             || locked.Sha256 != job.Sha256
             || locked.Import.Destination != plan.Destination
             || locked.ExpiresAt <= TransferJob.Now
-            || state == "confirmed"
-                && (
-                    plan.Approval.StartBy <= TransferJob.Now
-                    || db.Epoch <= plan.Approval.OriginEpoch
-                )
-            || state == "applying" && locked.Import.ClaimEpoch != db.Epoch
+            || (!applying && proof.StartBy <= TransferJob.Now)
+            || db.Epoch != proof.OriginEpoch + (preparing ? 0 : 1)
+            || applying && locked.Import.ClaimEpoch != db.Epoch
         )
             throw Stale();
-        Authorize(tx, plan.Approval);
+        Authorize(tx, proof);
+        // Check all reverse references before retirement and once in the publication
+        // transaction. The intervening claim need only fence authorization and epoch.
         if (
-            Scope(tx) != plan.Scope
-            || ImportKeys.Read(tx, job.Id, plan.Destination!).Conflicts(tx).Count != 0
+            (preparing || applying)
+            && (
+                Scope(tx) != plan.Scope
+                || ImportKeys.Read(tx, job.Id, plan.Destination!).Conflicts(tx).Count != 0
+            )
         )
             throw Stale();
     }
@@ -242,14 +257,12 @@ internal sealed partial class PgTransferStore
         PgTx tx,
         TransferJob job,
         TransferContents contents,
-        string[] adopted,
         TenantLimits limits
     )
     {
         var usage = ImportKeys.Usage(tx);
         if (
-            ImportKeys.Charged(tx, [.. adopted, Pending(job.Id)]) + job.Import!.LogicalBytes
-                > limits.AgentImportBytes
+            ImportKeys.Charged(tx) + job.Import!.LogicalBytes > limits.AgentImportBytes
             || contents.Files.Sum(f => (long)f.Length) > limits.AgentStore.TotalBytes - usage.Bytes
             || contents.Files.Count + contents.Folders.Count
                 > limits.AgentStore.Files - usage.Entries
@@ -258,44 +271,47 @@ internal sealed partial class PgTransferStore
             throw Quota();
     }
 
-    // Move the at-risk portion of this reservation to a content-addressed charge before
-    // dispatch. A failed attempt releases only the rest. A retry can adopt equal content.
-    private void Dispatch(TransferJob job, string key, int length) =>
-        db.Write(tx =>
+    internal static TransferError Failure(Exception error)
+    {
+        Console.Error.WriteLine($"[transfer] Import stopped: {error.GetType().Name}.");
+        return error switch
         {
-            if (
-                tx.Execute(
-                    "INSERT INTO agent_import_charges(content_key,bytes) VALUES($1,$2) ON CONFLICT DO NOTHING",
-                    key,
-                    (long)length
-                ) == 1
-            )
-                Require(
-                    tx.Execute(
-                        "UPDATE agent_import_charges SET bytes=bytes-$2 WHERE content_key=$1",
-                        Pending(job.Id),
-                        (long)length
-                    ) == 1
-                );
-            return true;
-        });
+            TransferError known => known,
+            TenantLimitException or AgentStoreQuotaException => Quota(),
+            OperationCanceledException => new(
+                503,
+                "timeout",
+                "Import timed out before publication."
+            ),
+            _ => new(503, "publication_failed", "The import could not be verified or published."),
+        };
+    }
 
-    private void FailAttempt(TransferJob expected, TransferError error) =>
+    private static TransferError Interrupted() =>
+        new(409, "interrupted", "The attempt was interrupted. Review a fresh preview to retry.");
+
+    internal bool Lapsed(TransferJob job) =>
+        job.State == "confirmed"
+        && job.Import?.Approval is { } proof
+        && (
+            proof.StartBy <= TransferJob.Now
+            || job.ExpiresAt <= TransferJob.Now
+            || proof.OriginEpoch != db.Epoch
+        );
+
+    internal void FailAttempt(TransferJob expected, TransferError? failure = null) =>
         db.Write(tx =>
         {
-            // Serialize recovery against a publication whose reply was lost. A terminal
-            // receipt that won the race must never be demoted to a retryable failure.
+            // A receipt that won a race against recovery must remain terminal.
             var current = Receipt(tx, expected.Id, forUpdate: true);
             if (
                 current is not { Committing: true }
                 || current.Import?.Approval?.RequestId != expected.Import?.Approval?.RequestId
             )
                 return false;
-            tx.Execute(
-                "DELETE FROM agent_import_charges WHERE content_key=$1",
-                Pending(current.Id)
-            );
-            Replace(tx, current.End("failed", error));
+            if (failure == null && !Lapsed(current))
+                return false;
+            Replace(tx, current.End("failed", failure ?? Interrupted()));
             return true;
         });
 }
