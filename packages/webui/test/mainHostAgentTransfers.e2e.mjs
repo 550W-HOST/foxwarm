@@ -15,6 +15,7 @@ const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
 const en = await catalog('agentTransfers'), zh = await catalog('agentTransfers', 'zh-CN')
 const simpleEn = await catalog('simple'), simpleZh = await catalog('simple', 'zh-CN')
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
+const agentCreation = { en: await catalog('agentCreation'), 'zh-CN': await catalog('agentCreation', 'zh-CN') }
 await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} } }))
 // No turn runs here; the provider only completes Setup.
 await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'], contextLimit: 100000 } } }))
@@ -109,6 +110,12 @@ test('a frozen Agent group shows its state and unfreezes from its menu; New sess
     await page.waitForSelector('[data-creation-agent="evals"] [data-creation-agent-frozen]')
     await page.click('[data-creation-agent="evals"]')
     await page.waitForSelector('[data-creation-agent-frozen-notice]')
+    // The server refuses new Sessions in a frozen Agent, so Create isn't offered.
+    assert.equal(await page.$eval('form[role="dialog"] button[type="submit"]', button => button.disabled), true)
+    await page.click('[data-creation-agent="main"]')
+    await page.waitForFunction(() => !document.querySelector('[data-creation-agent-frozen-notice]') && !document.querySelector('form[role="dialog"] button[type="submit"]').disabled)
+    await page.click('[data-creation-agent="evals"]')
+    await page.waitForSelector('[data-creation-agent-frozen-notice]')
     await shoot(`app-new-session-frozen-desktop-${locale}`)
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('[data-creation-agent-frozen-notice]'))
@@ -117,12 +124,16 @@ test('a frozen Agent group shows its state and unfreezes from its menu; New sess
     const box = await header.boundingBox()
     await page.mouse.click(box.x + 20, box.y + box.height / 2, { button: 'right' })
     await page.waitForSelector('[data-context-menu-key="unfreeze"]')
+    assert.equal(await page.$eval('[data-context-menu-key="new-session"]', button => button.disabled), true)
+    assert.equal(await page.$eval('[data-context-menu-note]', element => element.textContent), agentCreation[locale].text('agentCreation.frozen'))
+    assert.equal(await page.$eval('[data-session-group-create="evals"]', button => button.disabled), true)
     await shoot(`app-session-group-frozen-desktop-${locale}`)
     const question = confirmNext(true)
     await page.click('[data-context-menu-key="unfreeze"]')
     assert.equal(await question, messages.text('agentTransfers.unfreezeConfirm', { agent: 'Evaluations' }))
     await page.waitForFunction(() => !document.querySelector('[data-session-group="evals"] [data-session-group-frozen]'))
     assert.equal(stub.unfreezes.at(-1), 'evals')
+    assert.equal(await page.$eval('[data-session-group-create="evals"]', button => button.disabled), false)
   }
   await setLocale(null)
   assert.deepEqual(errors, [])
@@ -136,6 +147,7 @@ test('Simple mode pauses conversations while main is frozen and resumes them', a
     await setLocale(locale)
     await page.waitForSelector('[data-simple-app] [data-simple-paused]', { timeout: 15000 })
     assert.equal(await page.$eval('[data-simple-paused] span', element => element.textContent), messages.text('simple.paused.notice'))
+    assert.equal(await page.$eval('[data-simple-new-topic]', button => button.disabled), true, 'no new topic while main is frozen')
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await shoot(`app-simple-paused-${mobile ? 'mobile' : 'desktop'}-${locale}`)
     const question = confirmNext(true)
@@ -143,6 +155,7 @@ test('Simple mode pauses conversations while main is frozen and resumes them', a
     assert.equal(await question, messages.text('simple.paused.resumeConfirm'))
     await page.waitForFunction(() => !document.querySelector('[data-simple-paused]'))
     assert.equal(stub.unfreezes.at(-1), 'main')
+    assert.equal(await page.$eval('[data-simple-new-topic]', button => button.disabled), false)
   }
   assert.deepEqual(errors, [])
 })

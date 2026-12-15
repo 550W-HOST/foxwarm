@@ -32,6 +32,8 @@ export type ContextMenuEntry =
   | { key: string; type: 'separator' }
   /** A section title; the menu draws a separator above it unless it comes first. */
   | { key: string; type: 'header'; label: ReactNode }
+  /** A short sentence that explains the items around it, such as why one is unavailable. */
+  | { key: string; type: 'note'; label: ReactNode }
 
 interface ContextMenuProps {
   open: boolean
@@ -213,6 +215,9 @@ export default function ContextMenu({
             {entry.label}
           </div>
         )
+      }
+      if (entry.type === 'note') {
+        return <div key={entry.key} role="presentation" data-context-menu-note className="max-w-[17rem] px-3 py-1.5 text-xs leading-5 text-fw-text-muted">{entry.label}</div>
       }
       return <div key={entry.key} role="separator" className="my-1 border-t border-fw-border/80 dark:border-fw-border/80" />
     }

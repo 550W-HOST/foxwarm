@@ -12,7 +12,7 @@ export default {
   'simple.header.menu': 'Menu',
   'simple.header.untitled': 'New conversation',
   'simple.newTopicFailed': 'A new topic could not be started.',
-  'simple.paused.notice': 'Conversations are paused for a transfer. New messages get no reply until you resume.',
+  'simple.paused.notice': 'Conversations are paused for a transfer. Resume them to send messages again.',
   'simple.paused.resume': 'Resume',
   'simple.paused.resumeConfirm': 'Resume conversations? If you’ve already imported this copy elsewhere, the two copies then change separately.',
   'simple.menu.topics': 'Topics',

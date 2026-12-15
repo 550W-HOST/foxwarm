@@ -216,6 +216,8 @@ export default function AgentCreationMenu({
       }
     } else if (mode === 'session') {
       if (!sessionAgent) return setError(t('agentCreation.error.chooseAgent'))
+      // The server refuses new Sessions in an Agent frozen for transfer; the line above Create says so.
+      if (selectedAgentFrozen) return
       if (runtimeUnavailable) {
         return setError(t('agentCreation.error.runtimeUnavailable', { name: selectedExternal?.label ?? runtime }))
       }
@@ -375,7 +377,7 @@ export default function AgentCreationMenu({
 
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={closeDialog} disabled={loading} className="rounded-lg px-3 py-2 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text dark:hover:bg-fw-hover">{t('common.cancel')}</button>
-              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
+              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable || selectedAgentFrozen))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
                 {loading ? t('agentCreation.creating') : t('agentCreation.create')}
               </button>
             </div>

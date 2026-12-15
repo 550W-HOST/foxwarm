@@ -239,7 +239,7 @@ export default function SimpleApp() {
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
           <Search className="h-4 w-4" aria-hidden="true" />
         </button>
-        <button type="button" data-simple-new-topic disabled={creating} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={t('simple.header.newTopic')}
+        <button type="button" data-simple-new-topic disabled={creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
           className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm text-fw-text-strong hover:bg-fw-hover disabled:opacity-50 ${isMobile ? 'w-9' : 'border border-fw-border px-3'}`}>
           <SquarePen className="h-4 w-4" aria-hidden="true" />
           {!isMobile && <span>{t('simple.header.newTopic')}</span>}

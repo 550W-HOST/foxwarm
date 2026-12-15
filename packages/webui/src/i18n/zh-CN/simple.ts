@@ -14,7 +14,7 @@ const zh: Translation<typeof en> = {
   'simple.header.menu': '菜单',
   'simple.header.untitled': '新对话',
   'simple.newTopicFailed': '无法开始新话题。',
-  'simple.paused.notice': '对话因迁移已暂停。恢复之前，新消息不会得到回复。',
+  'simple.paused.notice': '对话因迁移已暂停。恢复后才能继续发送消息。',
   'simple.paused.resume': '恢复',
   'simple.paused.resumeConfirm': '要恢复对话吗？如果你已在其他地方导入这份副本，两份副本此后会各自变化。',
   'simple.menu.topics': '话题',

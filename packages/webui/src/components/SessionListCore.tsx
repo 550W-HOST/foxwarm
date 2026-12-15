@@ -1255,10 +1255,12 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   <button
                     type="button"
                     onClick={() => onRequestSession({ agent: group.key })}
+                    // A frozen Agent takes no new Sessions; the tooltip says why.
+                    disabled={frozenAgents.has(group.key)}
                     aria-label={t('sessionList.group.newSession', { agent: label })}
-                    title={t('sessionList.group.newSession', { agent: label })}
+                    title={frozenAgents.has(group.key) ? t('agentCreation.frozen') : t('sessionList.group.newSession', { agent: label })}
                     data-session-group-create={group.key}
-                    className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100"
+                    className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
@@ -1555,6 +1557,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         key: 'fork',
         icon: <GitFork size={14} />,
         label: t('sessionList.menu.fork'),
+        // A fork is a new Session of the same Agent, which a frozen Agent refuses.
+        disabled: frozenAgents.has(session?.agent || 'main'),
+        title: frozenAgents.has(session?.agent || 'main') ? t('agentCreation.frozen') : undefined,
         onSelect: () => { void forkSession(contextMenu.sessionId) },
       },
       {
@@ -1779,9 +1784,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <ContextMenu
         open={!!groupMenu}
         entries={groupMenu ? [
-          ...(onRequestSession ? [{ key: 'new-session', icon: <Plus size={14} />, label: t('sidebar.newSession'), onSelect: () => { onRequestSession({ agent: groupMenu.agent }) } }] : []),
+          ...(onRequestSession ? [{ key: 'new-session', icon: <Plus size={14} />, label: t('sidebar.newSession'), disabled: frozenAgents.has(groupMenu.agent), onSelect: () => { onRequestSession({ agent: groupMenu.agent }) } }] : []),
           ...(onOpenAgentSettings ? [{ key: 'agent-settings', icon: <Settings size={14} />, label: t('sessionList.group.agentSettings'), onSelect: () => { onOpenAgentSettings(groupMenu.agent) } }] : []),
-          ...(frozenAgents.has(groupMenu.agent) ? [{ key: 'unfreeze', icon: <Snowflake size={14} />, label: t('agentTransfers.unfreeze'), onSelect: () => { void unfreeze.unfreeze(groupMenu.agent, agentName(groupMenu.agent)) } }] : []),
+          // A frozen Agent: why New session is unavailable, and the way out.
+          ...(frozenAgents.has(groupMenu.agent) ? [
+            { key: 'frozen-separator', type: 'separator' as const },
+            { key: 'frozen', type: 'note' as const, label: t('agentCreation.frozen') },
+            { key: 'unfreeze', icon: <Snowflake size={14} />, label: t('agentTransfers.unfreeze'), onSelect: () => { void unfreeze.unfreeze(groupMenu.agent, agentName(groupMenu.agent)) } },
+          ] : []),
         ] : []}
         point={groupMenu ? { x: groupMenu.x, y: groupMenu.y } : null}
         preferredPlacement="point"
