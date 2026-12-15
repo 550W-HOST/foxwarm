@@ -26,6 +26,8 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     await page.setViewport({ width: 1280, height: 720 })
     // Nothing but the Models step is offered, so no Session can exist before the welcome.
     await page.waitForSelector('[data-first-run-surface] [data-setup-first-run]')
+    await page.waitForSelector('[data-first-run-add-flow] [data-service-tile]', { visible: true })
+    await page.waitForSelector('[data-setup-first-run] [data-models-view="yaml"]', { visible: true })
     assert.deepEqual(await page.evaluate(() => ({
       sidebar: !!document.querySelector('.foxwarm-sidebar-frame, .foxwarm-sidebar-panel'),
       startConversation: [...document.querySelectorAll('button, a')].some(element => element.textContent?.trim() === 'Start a conversation'),

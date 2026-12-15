@@ -186,9 +186,9 @@ const sql = async (statement, parameters = []) => JSON.parse((await run('python3
 const mapped = async pid => (await run('lsof', ['-p', String(pid), '-Fn'], { maxBuffer: 16 << 20 })).stdout
 const gone = pid => { try { process.kill(pid, 0); return false } catch (error) { if (error.code !== 'ESRCH') throw error; return true } }
 
-// A new installation renders the first-run surface (the Models step alone); a configured one the
-// workbench, whose sidebar offers "Open setup".
-const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes('Connect a model') && texts.includes('Save and continue') && !texts.includes('Open setup') }
+// The first screen offers a service picker and the YAML alternative. Save appears only
+// after choosing one of those paths. A configured installation opens the workbench.
+const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes('Connect a model') && texts.includes('Edit YAML instead') && !texts.includes('Open setup') }
 const WORKBENCH = { label: 'workbench', test: texts => texts.includes('Open setup') && !texts.includes('Connect a model') }
 async function start(surface) {
   child = spawn(executable, [], { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] })
