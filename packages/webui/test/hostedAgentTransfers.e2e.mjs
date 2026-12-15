@@ -119,12 +119,18 @@ async function confirmImport(name, label, { displayName, expectDisplayName, take
   const job = await latestJob()
   const stop = watchAvailability()
   const reconnecting = page.waitForSelector('[data-transfer-reconnecting]', { timeout: 60_000 }).then(() => true, () => false)
+  // Files are prepared while the tenant keeps serving; the card shows it when a poll catches it.
+  const preparing = page.waitForSelector('[data-transfer-progress="preparing"]', { timeout: 30_000 }).then(async () => {
+    const restartNote = !!(await page.$('[data-transfer-restart-note]'))
+    await shoot(`hosted-import-${label}-preparing-desktop-en`)
+    return { seen: true, restartNote }
+  }, () => ({ seen: false }))
   const started = Date.now()
   await page.click('[data-transfer-commit]')
   await page.waitForSelector('[data-transfer-imported]', { timeout: 180_000 })
   const done = Date.now() - started
   const availability = await stop()
-  findings[label] = { confirmToCompleteMs: done, ...availability, reconnectingShown: await Promise.race([reconnecting, sleep(100).then(() => false)]) }
+  findings[label] = { confirmToCompleteMs: done, ...availability, reconnectingShown: await Promise.race([reconnecting, sleep(100).then(() => false)]), preparing: await Promise.race([preparing, sleep(100).then(() => ({ seen: false }))]) }
   assert.equal(await text('[data-transfer-imported] p'), en.text('agentTransfers.job.imported', { agent: name }))
   const final = (await api('GET', `/api/agent-transfers/${job.id}`)).body
   assert.equal(final.state, 'complete', JSON.stringify(final))

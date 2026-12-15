@@ -73,7 +73,6 @@ export default {
   'agentTransfers.job.applying': 'Foxwarm restarts briefly to finish the import. Open pages reconnect on their own.',
   'agentTransfers.job.imported': 'Imported as {agent}.',
   'agentTransfers.job.importedSecrets': 'Add its secrets again in Setup › Secrets: {names}.',
-  'agentTransfers.job.unknown': 'Foxwarm is still confirming whether the import finished. Don’t start it again; this page updates on its own.',
   'agentTransfers.job.reconnecting': 'Reconnecting…',
 
   'agentTransfers.state.queued': 'Waiting',
@@ -88,7 +87,6 @@ export default {
   'agentTransfers.state.failed': 'Failed',
   'agentTransfers.state.cancelled': 'Cancelled',
   'agentTransfers.state.expired': 'Expired',
-  'agentTransfers.state.unknown': 'Confirming',
 
   'agentTransfers.phase.preflight': 'Getting ready',
   'agentTransfers.phase.settling': 'Waiting for running work to finish',
@@ -98,6 +96,7 @@ export default {
   'agentTransfers.phase.uploading': 'Uploading',
   'agentTransfers.phase.planning': 'Preparing the preview',
   'agentTransfers.phase.confirmed': 'Starting the import',
+  'agentTransfers.phase.preparing': 'Preparing files',
   'agentTransfers.phase.publishing': 'Adding the Agent',
   'agentTransfers.phase.cleanup': 'Cleaning up',
   'agentTransfers.progress.bytes': '{done} of {total}',

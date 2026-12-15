@@ -93,12 +93,14 @@ export function createTransferBackend() {
     /** A part index whose PUT is held until `releasePart()`. */
     holdPart: null,
     heldPart: null,
-    /** GETs of a job that answer 503 after a confirmation, as during the tenant restart. */
+    /** GETs of a job that answer 503 while it applies, as during the tenant restart. */
     outage: 0,
+    /** Confirmations refused with 429 `capacity` before one is accepted. */
+    commitCapacity: 0,
     content: exportBytes(),
   }
   let sequence = 0
-  const occupiedJob = () => state.jobs.find(job => job.cleanupPending || ['queued', 'exporting', 'ready', 'receiving', 'validating', 'preview', 'confirmed', 'applying', 'unknown'].includes(job.state))
+  const occupiedJob = () => state.jobs.find(job => job.cleanupPending || ['queued', 'exporting', 'ready', 'receiving', 'validating', 'preview', 'confirmed', 'applying'].includes(job.state))
   const touch = (job, patch) => Object.assign(job, patch, { updatedAt: Date.now() })
   const listRow = ({ report: _report, partSha256: _parts, missingParts: _missing, steps: _steps, allDetails: _all, ...row }) => row
   const view = ({ steps: _steps, allDetails: _all, ...job }) => job
@@ -179,12 +181,12 @@ export function createTransferBackend() {
       return json(response, 202, view(created))
     }
     if (parts.length === 1 && request.method === 'GET') {
-      if (state.outage > 0 && (job.state === 'confirmed' || job.state === 'applying')) { state.outage -= 1; return json(response, 503, { error: 'restarting' }, { 'Retry-After': '1' }) }
+      if (state.outage > 0 && job.state === 'applying') { state.outage -= 1; return json(response, 503, { error: 'restarting' }, { 'Retry-After': '1' }) }
       step(job)
       return json(response, 200, view(job))
     }
     if (parts.length === 1 && request.method === 'DELETE') {
-      if (['confirmed', 'applying', 'complete', 'unknown'].includes(job.state)) return refuse(response, 409, 'invalid_state')
+      if (['confirmed', 'applying', 'complete'].includes(job.state)) return refuse(response, 409, 'invalid_state')
       if (job.operation === 'export' && job.mode === 'backup' && ['queued', 'exporting'].includes(job.state)) agentById(job.agent).frozenForTransfer = false
       touch(job, { state: job.state === 'expired' || job.state === 'failed' ? job.state : 'cancelled', cancellable: false, retryable: false, steps: [], report: null, missingParts: null })
       return json(response, 202, view(job))
@@ -237,9 +239,12 @@ export function createTransferBackend() {
       // Absent keeps the package's display name; blank clears it.
       const displayName = 'displayName' in input ? input.displayName.trim() || null : job.report.sourceDisplayName || null
       if (job.report.conflictCount) return refuse(response, 409, 'plan_blocked')
+      // Busy: the preview stays as it is and the same confirmation can be sent again.
+      if (state.commitCapacity > 0) { state.commitCapacity -= 1; return json(response, 429, { code: 'capacity', error: 'capacity' }, { 'Retry-After': '5' }) }
       job.commitRequestId = input.requestId
       const name = job.importAs
-      touch(job, { state: 'confirmed', cancellable: false, progress: { phase: 'confirmed', bytes: 0, records: 0 } })
+      // Files are prepared while Foxwarm keeps serving; the restart comes with applying.
+      touch(job, { state: 'confirmed', cancellable: false, progress: { phase: 'preparing', bytes: 0, records: 0 } })
       job.steps = [
         () => ({ state: 'applying', progress: { phase: 'publishing', bytes: 0, records: 21_000 } }),
         () => {

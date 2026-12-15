@@ -74,7 +74,6 @@ const zh: Translation<typeof en> = {
   'agentTransfers.job.applying': '为完成导入，Foxwarm 会短暂重启。已打开的页面会自动重新连接。',
   'agentTransfers.job.imported': '已导入为 {agent}。',
   'agentTransfers.job.importedSecrets': '请在“设置 › 密钥”中重新添加它的密钥：{names}。',
-  'agentTransfers.job.unknown': 'Foxwarm 仍在确认导入是否已完成。请不要重新导入，此页面会自动更新。',
   'agentTransfers.job.reconnecting': '正在重新连接…',
 
   'agentTransfers.state.queued': '等待中',
@@ -89,7 +88,6 @@ const zh: Translation<typeof en> = {
   'agentTransfers.state.failed': '失败',
   'agentTransfers.state.cancelled': '已取消',
   'agentTransfers.state.expired': '已过期',
-  'agentTransfers.state.unknown': '确认中',
 
   'agentTransfers.phase.preflight': '正在准备',
   'agentTransfers.phase.settling': '正在等待进行中的工作完成',
@@ -99,6 +97,7 @@ const zh: Translation<typeof en> = {
   'agentTransfers.phase.uploading': '正在上传',
   'agentTransfers.phase.planning': '正在生成预览',
   'agentTransfers.phase.confirmed': '正在开始导入',
+  'agentTransfers.phase.preparing': '正在准备文件',
   'agentTransfers.phase.publishing': '正在添加 Agent',
   'agentTransfers.phase.cleanup': '正在清理',
   'agentTransfers.progress.bytes': '{done} / {total}',

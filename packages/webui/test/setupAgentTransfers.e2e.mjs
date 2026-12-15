@@ -391,6 +391,15 @@ test('import: parts retried after 503 and 429 with Retry-After, the preview with
         assert.ok(await noHorizontalScroll(page))
         await shot(page, `transfers-import-preview-ready-${suffix}`)
 
+        // Transfers are busy: the preview stays, with the review kept, and Import can be sent again.
+        backend.state.commitCapacity = 1
+        await page.click('[data-transfer-commit]')
+        await waitText(page, '[data-transfer-preview] p[role=alert]', messages.text('agentTransfers.error.capacity'))
+        await page.waitForFunction(() => document.querySelector('[data-transfer-commit]')?.disabled === false)
+        assert.equal(await page.$eval('[data-transfer-reviewed]', input => input.checked), true)
+        assert.equal(await page.$eval('[data-transfer-import-as]', input => input.value), 'previous')
+        await shot(page, `transfers-import-capacity-${suffix}`)
+
         backend.state.outage = 3
         await page.click('[data-transfer-commit]')
         await page.waitForSelector('[data-transfer-reconnecting]', { timeout: 15000 })
@@ -402,7 +411,9 @@ test('import: parts retried after 503 and 429 with Retry-After, the preview with
         assert.equal(await page.$('[data-transfer-report]'), null)
         assert.ok(backend.state.agents.some(agent => agent.id === 'previous'))
         const commits = backend.state.requests.filter(request => request.path.endsWith('/commit'))
-        assert.equal(commits.length, 1)
+        // The refused confirmation and the accepted one: the same request, sent again.
+        assert.equal(commits.length, 2)
+        assert.equal(commits[1].body, commits[0].body)
         assert.deepEqual(Object.keys(JSON.parse(commits[0].body)).sort(), ['displayName', 'planRevision', 'requestId', 'reviewed'])
         assert.equal(JSON.parse(commits[0].body).displayName, 'Research desk (previous)')
         assert.equal(backend.state.agents.find(agent => agent.id === 'previous').displayName, 'Research desk (previous)')
@@ -446,7 +457,7 @@ test('an interrupted upload resumes after reload with only the missing parts; an
   }
 })
 
-test('validation, a refused file, an unconfirmed outcome and cleanup after a cancel', async () => {
+test('validation, a refused file, preparing and applying, and cleanup after a cancel', async () => {
   const size = 3 * PART + PART / 2
   const cases = [
     ['import-validating', { operation: 'import', state: 'validating', bytes: size, cancellable: true, progress: { phase: 'checking', bytes: 2 * PART, totalBytes: size, records: 0 } }, async (page) => {
@@ -459,9 +470,14 @@ test('validation, a refused file, an unconfirmed outcome and cleanup after a can
       assert.ok(await page.$('[data-transfer-discard]'))
       assert.equal(await page.$('[data-transfer-retry]'), null)
     }],
-    ['import-unknown', { operation: 'import', state: 'unknown', agent: 'main', importAs: 'previous', bytes: size }, async (page, messages) => {
-      await waitText(page, '[data-transfer-job] p[role=status]', messages.text('agentTransfers.job.unknown'))
-      assert.equal(await page.$('[data-transfer-actions]'), null, 'nothing to do while the outcome is confirmed')
+    ['import-preparing', { operation: 'import', state: 'confirmed', agent: 'main', importAs: 'previous', bytes: size, progress: { phase: 'preparing', bytes: 0, records: 0 } }, async (page, messages) => {
+      await page.waitForSelector('[data-transfer-progress="preparing"]')
+      assert.match(await text(page, '[data-transfer-progress="preparing"]'), new RegExp(messages.text('agentTransfers.phase.preparing')))
+      assert.equal(await page.$('[data-transfer-restart-note]'), null, 'no restart while the files are prepared')
+      assert.equal(await page.$('[data-transfer-actions]'), null, 'nothing to do while the import is confirmed')
+    }],
+    ['import-applying', { operation: 'import', state: 'applying', agent: 'main', importAs: 'previous', bytes: size, progress: { phase: 'publishing', bytes: 0, records: 21_000 } }, async (page, messages) => {
+      await waitText(page, '[data-transfer-restart-note]', messages.text('agentTransfers.job.applying'))
     }],
     ['export-cleanup', { operation: 'export', agent: 'research', mode: 'migrate', state: 'cancelled', cleanupPending: true }, async (page, messages) => {
       await waitText(page, '[data-transfer-cleanup]', messages.text('agentTransfers.job.cleanup'))

@@ -25,7 +25,6 @@ export const STATE_LABELS: Record<TransferState, PlainMessageKey> = {
   failed: 'agentTransfers.state.failed',
   cancelled: 'agentTransfers.state.cancelled',
   expired: 'agentTransfers.state.expired',
-  unknown: 'agentTransfers.state.unknown',
 }
 
 const PHASE_LABELS: Record<string, PlainMessageKey> = {
@@ -37,6 +36,7 @@ const PHASE_LABELS: Record<string, PlainMessageKey> = {
   uploading: 'agentTransfers.phase.uploading',
   planning: 'agentTransfers.phase.planning',
   confirmed: 'agentTransfers.phase.confirmed',
+  preparing: 'agentTransfers.phase.preparing',
   publishing: 'agentTransfers.phase.publishing',
   cleanup: 'agentTransfers.phase.cleanup',
 }
@@ -46,12 +46,11 @@ const TONES: Partial<Record<TransferState, string>> = {
   complete: 'bg-fw-success-surface text-fw-success',
   preview: 'bg-fw-accent-surface text-fw-accent',
   failed: 'bg-fw-danger-surface text-fw-danger',
-  unknown: 'bg-fw-warning-surface text-fw-warning',
 }
 
 export function StatePill({ state }: { state: TransferState }) {
   const { t } = useI18n()
-  return <span data-transfer-state={state} className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ${TONES[state] ?? 'bg-fw-neutral-surface text-fw-text'}`}>{t(STATE_LABELS[state] ?? 'agentTransfers.state.unknown')}</span>
+  return <span data-transfer-state={state} className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ${TONES[state] ?? 'bg-fw-neutral-surface text-fw-text'}`}>{STATE_LABELS[state] ? t(STATE_LABELS[state]) : state}</span>
 }
 
 /** Agent display name, else its ID. */
@@ -69,7 +68,7 @@ function ProgressBar({ value, label }: { value: number | null; label: string }) 
 function ServerProgress({ job }: { job: TransferJob }) {
   const { t } = useI18n()
   const { phase, bytes, totalBytes, records } = job.progress
-  const label = PHASE_LABELS[phase] ? t(PHASE_LABELS[phase]) : t(STATE_LABELS[job.state] ?? 'agentTransfers.state.unknown')
+  const label = PHASE_LABELS[phase] ? t(PHASE_LABELS[phase]) : STATE_LABELS[job.state] ? t(STATE_LABELS[job.state]) : job.state
   const amount = totalBytes ? t('agentTransfers.progress.bytes', { done: formatBytes(bytes), total: formatBytes(totalBytes) })
     : bytes > 0 ? formatBytes(bytes) : records > 0 ? t('agentTransfers.progress.records', { count: records }) : ''
   return <div data-transfer-progress={phase} className="flex flex-col gap-1.5">
@@ -229,8 +228,8 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     {(job.state === 'queued' || job.state === 'exporting' || job.state === 'validating' || job.state === 'confirmed' || job.state === 'applying') && <ServerProgress job={job} />}
     {exporting && (job.state === 'queued' || job.state === 'exporting') && <p className="text-xs text-fw-text-muted">{t('agentTransfers.job.frozenWhile', { agent: name })}</p>}
     {job.state === 'receiving' && <UploadArea job={job} />}
-    {(job.state === 'confirmed' || job.state === 'applying') && <p role="status" className="text-sm text-fw-text">{t('agentTransfers.job.applying')}</p>}
-    {job.state === 'unknown' && <p role="status" className="text-sm text-fw-warning">{t('agentTransfers.job.unknown')}</p>}
+    {/* Foxwarm keeps serving while a confirmed import prepares its files; it restarts only to apply them. */}
+    {job.state === 'applying' && <p role="status" data-transfer-restart-note className="text-sm text-fw-text">{t('agentTransfers.job.applying')}</p>}
     {reconnecting && isWorking(job) && <p role="status" data-transfer-reconnecting className="text-xs text-fw-text-muted">{t('agentTransfers.job.reconnecting')}</p>}
 
     {exporting && job.state === 'ready' && <p className="text-sm text-fw-text" data-transfer-ready>{t('agentTransfers.job.ready', { size: formatBytes(job.bytes || 0), time: job.expiresAt ? formatDateTime(job.expiresAt) : '—' })}</p>}

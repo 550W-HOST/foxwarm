@@ -12,7 +12,7 @@ export const PART_SIZE = 1_048_576
 export type TransferCapability = { export: boolean; import: boolean; admissions: boolean }
 
 export type TransferState = 'queued' | 'exporting' | 'ready' | 'receiving' | 'validating' | 'preview'
-  | 'confirmed' | 'applying' | 'complete' | 'failed' | 'cancelled' | 'expired' | 'unknown'
+  | 'confirmed' | 'applying' | 'complete' | 'failed' | 'cancelled' | 'expired'
 
 export type TransferDetail = { kind: string; name: string; targetSessionId?: string | null }
 export type TransferConflict = { code: string; name?: string | null; error: string }
@@ -62,7 +62,7 @@ export type TransferJob = {
 export type TransferList = { jobs: TransferJob[]; nextOffset: number | null; occupiedJobId: string | null }
 
 /** States in which the server is still working on the job, so its page polls it. */
-const WORKING: ReadonlySet<TransferState> = new Set(['queued', 'exporting', 'receiving', 'validating', 'confirmed', 'applying', 'unknown'])
+const WORKING: ReadonlySet<TransferState> = new Set(['queued', 'exporting', 'receiving', 'validating', 'confirmed', 'applying'])
 export const isWorking = (job: TransferJob) => WORKING.has(job.state) || job.cleanupPending
 export const isTerminal = (job: TransferJob) => job.state === 'failed' || job.state === 'cancelled' || job.state === 'expired' || job.state === 'complete'
 
