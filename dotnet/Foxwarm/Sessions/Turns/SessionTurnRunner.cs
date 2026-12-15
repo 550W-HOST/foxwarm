@@ -121,6 +121,8 @@ public sealed class SessionTurnRunner
         TaskCompletionSource? settled = null;
         try
         {
+            var finishCompact = !retry && entry.TurnsPaused
+                && registry.HasCompletedCompact?.Invoke(entry) == true;
             lock (lifecycle)
             {
                 if (closing)
@@ -128,7 +130,7 @@ public sealed class SessionTurnRunner
                     if (retry)
                         throw new SessionTurnShutdownException();
                 }
-                else if (entry.TryClaimAdmittedProcessor())
+                else if (entry.TryClaimAdmittedProcessor(finishCompact))
                 {
                     settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     processors.Add(entry, settled);
@@ -278,9 +280,9 @@ public sealed class SessionTurnRunner
                     break;
                 }
                 AssertCanContinue();
+                await host.SafePointAsync().ConfigureAwait(false);
                 if (entry.TurnsPaused && !retryPending)
                     break;
-                await host.SafePointAsync().ConfigureAwait(false);
                 IReadOnlyList<QueueItem>? batch = null;
                 if (retryPending)
                 {

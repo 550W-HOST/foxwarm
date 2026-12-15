@@ -164,6 +164,11 @@ internal sealed partial class SessionOwner
                 throw new SessionTurnShutdownException();
             return Task.CompletedTask;
         }
+        // Leave queued arrivals unregistered during a reversible drain. A
+        // finishing compact or Stop still needs the ordinary processor cleanup.
+        if (!retry && Entry.TurnsPaused && !Entry.HasUnobservedStop
+            && Registry.HasCompletedCompact?.Invoke(Entry) != true)
+            return Task.CompletedTask;
         using var admission = Entry.AdmitMutation();
         var index = Interlocked.Increment(ref nextRun);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

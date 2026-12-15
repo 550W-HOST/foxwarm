@@ -5,6 +5,33 @@ namespace Foxwarm.Tests;
 
 public sealed class PersistentSessionTurnTests
 {
+    [Fact]
+    public async Task A_settling_processor_finishes_a_ready_compact_before_deferring_ordinary_input()
+    {
+        using var temp = new TempDirectory();
+        var store = new PersistentSessionAuthorityStore(temp.Path, "s");
+        var chat = new ControlledChat();
+        chat.QueueResult("answer");
+        var ready = true;
+        var registry = new SessionRegistry(store, chat)
+        {
+            TriggerOverride = _ => Task.CompletedTask,
+            HasCompletedCompact = _ => ready,
+            OnSafePoint = _ => { ready = false; return Task.CompletedTask; },
+        };
+        var entry = registry.Add("s");
+        entry.PauseTurns = () => true;
+        await registry.Ingress.EnqueueAsync("s", QueueItem.UserText("Later"));
+        await registry.Runner.ProcessQueueAsync("s");
+        Assert.False(ready);
+        Assert.Single(entry.Snapshot().Queue);
+        Assert.Empty(entry.Snapshot().History);
+        entry.PauseTurns = null;
+        await registry.Runner.ProcessQueueAsync("s");
+        Assert.Empty(entry.Snapshot().Queue);
+        Assert.Equal("answer", MessageText(entry.Snapshot().History.Materialize()[^1]));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

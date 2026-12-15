@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted;
+using Foxwarm.Sessions;
 using Foxwarm.Transfer;
 using Npgsql;
 using static Foxwarm.Tests.AgentTransferHttpTests;
@@ -131,6 +132,18 @@ public sealed partial class AgentTransferImportTests
                     // work at an idle owner must not claim a new processor.
                     await Send("chat", "A queued follow-up");
                     await Send("inbox", "An inbound message");
+                    // A polling adapter can redeliver a request before observing
+                    // its acknowledgement. Both the input and receipt survive.
+                    var runtime = new SessionRuntime(sessions);
+                    Task Deliver() =>
+                        runtime.SubmitChannelAsync(
+                            inbox,
+                            QueueItem.UserText("Channel message"),
+                            polled: true,
+                            receipt: "channel:42"
+                        );
+                    await Deliver();
+                    await Deliver();
                     await sessions.Timers.CreateAsync(
                         Timers.MainTimers.CreateRow(
                             "inbox",
@@ -139,7 +152,8 @@ public sealed partial class AgentTransferImportTests
                         ),
                         default
                     );
-                    await Until(() => inbox.Entry.Snapshot().Queue.Count == 2);
+                    await Until(() => inbox.Entry.Snapshot().Queue.Count == 3);
+                    Assert.False(inbox.Processing);
                     Assert.False(inbox.Entry.HasProcessor);
                     Assert.Single(chat.Entry.Snapshot().Queue);
                     Assert.False(retire.Task.IsCompleted);
@@ -178,7 +192,7 @@ public sealed partial class AgentTransferImportTests
                     if (!outlast)
                     {
                         Assert.Single(chat.Entry.Snapshot().Queue);
-                        Assert.Equal(2, inbox.Entry.Snapshot().Queue.Count);
+                        Assert.Equal(3, inbox.Entry.Snapshot().Queue.Count);
                     }
                     Assert.False(sessions.HasDrainWork);
                 }
@@ -207,7 +221,7 @@ public sealed partial class AgentTransferImportTests
                 }
             }
             await Answered("chat", "A queued follow-up");
-            await Answered("inbox", "An inbound message", "A due timer");
+            await Answered("inbox", "An inbound message", "Channel message", "A due timer");
         }
         finally
         {

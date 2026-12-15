@@ -247,7 +247,7 @@ public sealed class SessionEntry
         return TryClaimAdmittedProcessor();
     }
 
-    internal bool TryClaimAdmittedProcessor()
+    internal bool TryClaimAdmittedProcessor(bool finishCompact = false)
     {
         lock (stateGate)
         {
@@ -256,7 +256,7 @@ public sealed class SessionEntry
             // Publish the claim before checking the pause. A concurrent drain then
             // sees this processor or we leave the input for recovery. Stop still
             // needs a processor to finalize its previously accepted cancellation.
-            if (TurnsPaused && !State.Stopping)
+            if (TurnsPaused && !State.Stopping && !finishCompact)
             {
                 ReleaseProcessor();
                 return false;
