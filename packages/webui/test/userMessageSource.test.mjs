@@ -51,13 +51,13 @@ test('WebUI identity input shows the identity after WebUI', () => {
   assert.deepEqual(displayOf(message), { text: 'WebUI · guest-1' })
 })
 
-test('WebUI input without sender evidence shows only WebUI', () => {
-  assert.deepEqual(displayOf(webuiEnvelope()), { text: 'WebUI' })
+test('WebUI input without sender evidence shows nothing', () => {
+  assert.equal(displayOf(webuiEnvelope()), null)
   const split = {
     role: 'user',
     parts: [{ system: '<foxwarm-message type="channel" channelType="webui">' }, { text: 'hello' }, { system: '</foxwarm-message>' }],
   }
-  assert.deepEqual(displayOf(split), { text: 'WebUI' })
+  assert.equal(displayOf(split), null)
 })
 
 test('old messages without a channel envelope show nothing', () => {

@@ -104,7 +104,7 @@ When the Session's model redacts text, message actions include `Sent version` (`
 
 ### D-webui-user-message-source
 
-[2026-12-15, user decision] A direct user bubble shows a faint right-aligned source line above it only when it adds information; messages without a channel envelope show nothing. External channel envelopes show the localized channel type, a distinct `channelInstanceId` and the envelope sender, omitting empty or repeated fields, with `conversationId` and `channelTargetId` on hover. WebUI input shows `WebUI · <identityId>` for a scoped identity and `WebUI` when sender evidence is absent (a scoped projection strips `__meta.sender`); administrator input shows nothing. The header is presentation-only and never rewrites history or changes the envelope metadata toggle.
+[2026-12-15, user decision] A direct user bubble shows a faint right-aligned source line above it only when it adds information; messages without a channel envelope show nothing. External channel envelopes show the localized channel type, a distinct `channelInstanceId` and the envelope sender, omitting empty or repeated fields, with `conversationId` and `channelTargetId` on hover. WebUI input shows `WebUI · <identityId>` only when `__meta.sender` names a scoped identity; administrator input, older input without sender evidence and scoped projections (which strip `__meta.sender`) show nothing. The header is presentation-only and never rewrites history or changes the envelope metadata toggle.
 
 ### D-webui-timeline-audio-cards
 
