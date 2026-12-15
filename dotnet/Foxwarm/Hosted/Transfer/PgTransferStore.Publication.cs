@@ -342,7 +342,15 @@ internal sealed partial class PgTransferStore
                 {
                     case "agent":
                         Require(row.Key == agent);
-                        Append(tx, "agents", doc => doc.Add(agent, row.Object()));
+                        var metadata = row.Object();
+                        if (plan.Approval!.DisplayName is { } display)
+                        {
+                            if (display.Length == 0)
+                                metadata.Remove("displayName");
+                            else
+                                metadata["displayName"] = display;
+                        }
+                        Append(tx, "agents", doc => doc.Add(agent, metadata));
                         break;
                     case "Branch":
                         var b = row.Read<PortableBranch>(PortableTag.Branch);

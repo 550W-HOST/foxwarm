@@ -14,6 +14,59 @@ namespace Foxwarm.Tests.Hosted;
 public sealed partial class AgentTransferImportTests
 {
     [Theory]
+    [InlineData("  Notebook  ", null, "Notebook")]
+    [InlineData("Notebook", "  Notebook (previous)  ", "Notebook (previous)")]
+    [InlineData("Notebook", "   ", null)]
+    [InlineData(null, "From home", "From home")]
+    public async Task Commit_binds_a_display_name_without_changing_the_reviewed_identity(
+        string? source,
+        string? display,
+        string? expected
+    )
+    {
+        await using var harness = await HostedRuntimeHarness.CreateAsync();
+        string path;
+        JsonObject commit;
+        await using (var owner = await Start(harness))
+        {
+            var package = await Encode([Agent with { DisplayName = source }]);
+            path = await Upload(owner.Client, package);
+            var preview = await Plan(owner.Client, path, "previous");
+            Assert.Equal(
+                source != null,
+                preview["report"]!.AsObject().ContainsKey("sourceDisplayName")
+            );
+            Assert.Equal(source?.Trim(), (string?)preview["report"]!["sourceDisplayName"]);
+            commit = Confirm(preview);
+            if (display != null)
+                commit["displayName"] = display;
+            foreach (JsonNode? invalid in new JsonNode?[] { null, 42, "Two\nlines" })
+            {
+                var body = commit.DeepClone();
+                body["displayName"] = invalid;
+                var refused = await Job(
+                    await owner.Client.PostAsJsonAsync(path + "/commit", body),
+                    HttpStatusCode.BadRequest
+                );
+                Assert.Equal("invalid_display_name", (string?)refused["code"]);
+            }
+            await Job(await owner.Client.PostAsJsonAsync(path + "/commit", commit));
+        }
+        await using var next = await Start(harness);
+        if (display != null)
+            commit["displayName"] = display.Trim();
+        var replay = await Job(await next.Client.PostAsJsonAsync(path + "/commit", commit));
+        Assert.Equal("complete", (string?)replay["state"]);
+        Assert.Equal(expected, next.Main.Sessions.AgentDisplayName("previous"));
+        commit["displayName"] = "Other";
+        var changed = await Job(
+            await next.Client.PostAsJsonAsync(path + "/commit", commit),
+            HttpStatusCode.Conflict
+        );
+        Assert.Equal("request_conflict", (string?)changed["code"]);
+    }
+
+    [Theory]
     [InlineData("foreign")]
     [InlineData("case")]
     [InlineData("path")]

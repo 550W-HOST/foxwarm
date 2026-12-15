@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Foxwarm.Hosted.Accounts;
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Hosted.Transfer;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
@@ -217,8 +218,27 @@ internal sealed partial class TransferService
 
     internal TransferJob Confirm(Guid id, JsonObject body, HttpContext context)
     {
+        // Absent preserves validated metadata. A supplied blank deliberately clears it.
+        string? displayName = null;
+        if (body.TryGetPropertyValue("displayName", out var supplied))
+        {
+            if (supplied is not JsonValue value || !value.TryGetValue<string>(out var text))
+                throw new TransferError(
+                    400,
+                    "invalid_display_name",
+                    "Enter a single-line Agent display name."
+                );
+            try
+            {
+                displayName = AgentCatalog.NormalizeDisplayName(text) ?? "";
+            }
+            catch (InvalidDataException error)
+            {
+                throw new TransferError(400, "invalid_display_name", error.Message);
+            }
+        }
         if (
-            body.Count != 3
+            body.Count != (displayName == null ? 3 : 4)
             || body["requestId"] is not JsonValue request
             || !request.TryGetValue<string>(out var uuid)
             || !Guid.TryParseExact(uuid, "D", out var requestId)
@@ -235,7 +255,7 @@ internal sealed partial class TransferService
             var upload = job.Import ?? throw TransferError.State();
             var login = context.Features.Get<TenantAccounts.Login>();
             var restart = Uploads.Storage.RestartForTransfer ?? throw TransferError.Missing();
-            if (Uploads.AlreadyConfirmed(id, requestId, revision, login?.Account))
+            if (Uploads.AlreadyConfirmed(id, requestId, revision, login?.Account, displayName))
             {
                 // An accepted commit can outlive its original HTTP response or even
                 // the verifier of a lost acknowledgement. Re-arm only that exact
@@ -273,7 +293,8 @@ internal sealed partial class TransferService
                 login?.Account,
                 login?.Digest,
                 now + 60000,
-                Uploads.Storage.Database.Epoch
+                Uploads.Storage.Database.Epoch,
+                displayName
             );
             var confirmed = job with
             {

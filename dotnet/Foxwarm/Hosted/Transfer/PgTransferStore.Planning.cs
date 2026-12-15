@@ -68,9 +68,18 @@ internal sealed partial class PgTransferStore
             throw TransferError.State();
     }
 
+    private static string ApprovalKey(Guid? account, string revision, string? displayName) =>
+        $"{account}:{(displayName == null ? "keep" : Digest(displayName))}:{revision}";
+
     // Scope the idempotency key to this job's commit endpoint. Even a rolled-back
     // confirmation remains recognizable after revalidation has issued another plan.
-    internal bool AlreadyConfirmed(Guid job, Guid request, string revision, Guid? account)
+    internal bool AlreadyConfirmed(
+        Guid job,
+        Guid request,
+        string revision,
+        Guid? account,
+        string? displayName
+    )
     {
         var saved =
             db.Read(tx =>
@@ -82,7 +91,7 @@ internal sealed partial class PgTransferStore
             ) as string;
         if (saved == null)
             return false;
-        if (saved != $"{account}:{revision}")
+        if (saved != ApprovalKey(account, revision, displayName))
             throw new TransferError(409, "request_conflict", "Request ID already used.");
         return true;
     }
@@ -111,7 +120,7 @@ internal sealed partial class PgTransferStore
                     "UPDATE agent_transfer_jobs SET confirmations=confirmations||jsonb_build_object($2::text,$3::text) WHERE id=$1",
                     confirmed.Id,
                     approval.RequestId.ToString(),
-                    $"{approval.Account}:{approval.Revision}"
+                    ApprovalKey(approval.Account, approval.Revision, approval.DisplayName)
                 );
                 Replace(tx, confirmed);
                 return true;
@@ -301,6 +310,8 @@ internal sealed partial class PgTransferStore
                 conflicts.Add(new("quota", "blobBytes", "quota_exceeded"));
         }
         var report = TransferReports.Summary(plan);
+        if (plan.Metadata["displayName"] is { } displayName)
+            report["sourceDisplayName"] = displayName.DeepClone();
         report["requiresName"] = conflicts.Any(x =>
             x.Code == "requires_name" || x.Kind == "agent" && x.Code != "policy"
         );

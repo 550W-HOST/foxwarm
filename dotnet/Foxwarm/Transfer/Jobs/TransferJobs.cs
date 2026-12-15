@@ -71,7 +71,8 @@ internal sealed record ImportApproval(
     Guid? Account,
     byte[]? Digest,
     long StartBy,
-    long OriginEpoch
+    long OriginEpoch,
+    string? DisplayName
 );
 
 // Durable receipt. Package bytes, detail pages and credentials never enter this object.

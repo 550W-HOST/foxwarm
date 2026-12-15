@@ -214,6 +214,7 @@ internal sealed partial class PgTransferStore
             locked?.State != state
             || locked.Import == null
             || locked.Import.Approval?.RequestId != plan.Approval!.RequestId
+            || locked.Import.Approval.DisplayName != plan.Approval.DisplayName
             || locked.Import.Revision != plan.Revision
             || plan.Approval.Revision != plan.Revision
             || plan.Revision == null

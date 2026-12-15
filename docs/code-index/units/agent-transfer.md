@@ -73,7 +73,7 @@ Below, `T` stands for `./api/agent-transfers`, `J` for `T/{id}`. Create and conf
 | `POST ./api/agents/{name}/unfreeze` | 200 `{agent:string,frozenForTransfer:false}`. Idempotent for an existing Agent; independent of job retention. During its snapshot, wait for completion or cancel it first. |
 | `PUT J/parts/{index}` | 204, including an identical retry. Import only; see upload contract below. |
 | `POST J/plan` | 202 `Job`. `{importAs?:string}` seals a complete upload or replans a preview, invalidating the previous revision. Omitting the name requests the original if eligible; an invalid or occupied choice yields a blocked preview. |
-| `POST J/commit` | 202 `Job`. `{requestId,planRevision,reviewed:true}` confirms only a conflict-free current preview after reviewing memory, skills and rules. Response precedes a short tenant-only restart. Resume polling the same ID after reconnect. |
+| `POST J/commit` | 202 `Job`. `{requestId,planRevision,reviewed:true,displayName?:string}` confirms the current conflict-free review. Omit the display name to retain it; blank clears it. Poll the same ID after reconnect. |
 
 ### Job and report
 
@@ -94,7 +94,7 @@ type Report = {
   inventory: {kind:string; count:number; jsonBytes:number; payloadBytes:number}[]
   excludedStores: string[]; totals: Record<string, number>; details: Detail[]; detailCount: number
   conflicts: {code:string; name?:string; error:string}[]; conflictCount: number
-  sourceAgent: string; importAs?: string; requiresName: boolean; renamed: boolean
+  sourceAgent: string; sourceDisplayName?: string; importAs?: string; requiresName: boolean; renamed: boolean
   review?: { memory: string[]; skills: string[]; memoryCount: number; skillCount: number; localRules: number }
 }
 type Detail = {kind:string; name:string; targetSessionId?:string}
@@ -104,7 +104,7 @@ type Detail = {kind:string; name:string; targetSessionId?:string}
 
 An import preview includes `review`: `memory` lists Agent-relative top-level `memory/*.md` paths, `skills` lists directory names immediately under `skills/`, each limited to 100 names. `memoryCount` and `skillCount` are the full counts, `localRules` the number of carried local rules. Other reports may omit it.
 
-An occupied or retained Agent name gets one `agent_conflict`. Check derived Session IDs and references again under the next free name. A `complete` import retains a compact `report` for seven days: inventory, totals, and up to 100 omitted secret names for the administrator to re-enter. `details` contains only those `secret` rows; `detailCount` is the retained length and `totals.secret` the full count. There is no further paging, review, secret value or other detail list in a terminal receipt. Cancellation and expiry discard the report.
+An occupied or retained Agent ID gets one `agent_conflict`. Recheck derived IDs and references under the next free name. A `complete` import retains inventory, totals and up to 100 omitted secret names for seven days. `details` contains only those `secret` rows; `detailCount` is the retained length and `totals.secret` the full count. No further paging, review, values or other detail lists. Cancellation and expiry discard the report.
 
 Inventory kinds are the camel-case record names `header`, `agent`, `member` (Sessions), `reservation`, `branch`, `message` (Archive), `block`, `authority`, `history` (active), `task`, `note`, `timer`, `directory`, `file`, `media`, `notice`. `excludedStores` names omitted families. `totals` counts details by kind; `details` and `conflicts` preview up to 100 each. Page the full detail list when `detailCount` is larger. `secret` names each omitted secret without any value. `droppedIdentity` names an omitted Session ID and `targetSessionId` its successor; `remap` uses the same fields for an ID change. Other kinds include `inherit`, `createdBy`, `node`, `defaultNode`, `model`, `modelFallback`, `channel`, `globalRules`, `excludedFile`, `mixedTask`, `detachedParent`, `detachedTaskParent`, `excludedTimer`, `closedWait`, `closedQuestions`, `artifact`, `fileDelivery`. Show unfamiliar kinds as text. A conflict-free import preview has `conflictCount:0`, `requiresName:false` and a `planRevision`. Conflict codes include `name_required`, `invalid_agent`, `agent_conflict`, `session_conflict`, `task_conflict`, `timer_conflict`, `reference_conflict`, `policy_conflict`, `quota_exceeded`. Never infer that the target is free from the local Agent list.
 
