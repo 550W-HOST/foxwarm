@@ -269,6 +269,89 @@ public sealed class SkillRunGrantTests
     }
 
     [Fact]
+    public async Task Granted_diagnostics_never_promote_stored_references_as_legacy_images()
+    {
+        if (!MontyWorker.IsSupported || !OperatingSystem.IsLinux())
+            return;
+        await using var f = await ScriptFixture.Create();
+        var runner = await RunnerAsync(f);
+        var bytes = ImageCodecTests.Raster(SkiaSharp.SKEncodedImageFormat.Png);
+        var reference = await f.Manager.Images.PutAsync(bytes, "image/png", "outside");
+        InstallSkill(
+            f.Manager,
+            runner,
+            "return {'parts':[{'inlineDataRef':args['reference']}]}\n",
+            argsSchema: "  args: {type: object, properties: {reference: {type: object}}}\n"
+        );
+        await f.Manager.Authorization.InstallAsync(Encoding.UTF8.GetBytes(Policy), default);
+        var args = Invocation();
+        args["args"] = new JsonObject { ["reference"] = reference };
+        var run = await f.Call("run_skill", args);
+        Assert.Equal("completed", SessionWait.Text(run["status"]));
+        Assert.Null(await ToolAuthorizationEffectsTests.Promoted(f.Manager, run));
+        var id = SessionWait.Text(run["runId"])!;
+        var store = f.Manager.ToolScript.Store;
+        var record = (await store.ReadAsync(id, default))!;
+        Assert.Empty(record["producedImages"]!.AsArray());
+        record.Remove("resultImages");
+        await store.WriteAsync(record, default);
+        var diagnostic = await CallAs(f, runner, "get_toolscript_run", new() { ["runId"] = id });
+        Assert.True(JsonNode.DeepEquals(run["result"], diagnostic["result"]));
+        Assert.Null(await ToolAuthorizationEffectsTests.Promoted(f.Manager, diagnostic));
+
+        // An ordinary record from before admission keeps its original promotion behavior.
+        record.Remove("skillRunGrant");
+        record.Remove("producedImages");
+        record["runId"] = "tsr_legacy";
+        await store.WriteAsync(record, default);
+        var legacy = await CallAs(
+            f,
+            runner,
+            "get_toolscript_run",
+            new() { ["runId"] = "tsr_legacy" }
+        );
+        Assert.Equal(bytes, await ToolAuthorizationEffectsTests.Promoted(f.Manager, legacy));
+    }
+
+    [Fact]
+    public async Task Expired_pauses_are_cancelled_in_both_views_and_status_filters()
+    {
+        if (!MontyWorker.IsSupported || !OperatingSystem.IsLinux())
+            return;
+        await using var f = await ScriptFixture.Create();
+        var runner = await RunnerAsync(f);
+        InstallSkill(f.Manager, runner, "print('private')\nreturn ask_agent('Answer?')\n");
+        await f.Manager.Authorization.InstallAsync(Encoding.UTF8.GetBytes(Policy), default);
+        var pause = await f.Call("run_skill", Invocation());
+        Assert.Equal("waiting", SessionWait.Text(pause["status"]));
+        var id = SessionWait.Text(pause["runId"])!;
+        var store = f.Manager.ToolScript.Store;
+        var record = (await store.ReadAsync(id, default))!;
+        record["skillRunGrant"]!["deadlineAt"] = 1;
+        await store.WriteAsync(record, default);
+        foreach (var owner in new[] { f.Owner, runner })
+        {
+            var run = await CallAs(f, owner, "get_toolscript_run", new() { ["runId"] = id });
+            Assert.Contains("deadline", SessionWait.Text(run["error"]));
+            Assert.Equal(owner == runner, run.ContainsKey("stdout"));
+            async Task<JsonArray> List(string status) =>
+                (await CallAs(f, owner, "list_toolscript_runs", new() { ["status"] = status }))[
+                    "runs"
+                ]!.AsArray();
+            Assert.Empty(await List("waiting"));
+            var item = Assert.Single(await List("cancelled"))!.AsObject();
+            foreach (var view in new[] { run, item })
+            {
+                Assert.Equal(id, SessionWait.Text(view["runId"]));
+                Assert.Equal("cancelled", SessionWait.Text(view["status"]));
+                Assert.False(view.ContainsKey("question"));
+                Assert.False(view.ContainsKey("continuationId"));
+                Assert.False(view.ContainsKey("waitingReason"));
+            }
+        }
+    }
+
+    [Fact]
     public async Task Absolute_deadline_cancels_a_sleep_instead_of_producing_a_checkpoint()
     {
         if (!MontyWorker.IsSupported || !OperatingSystem.IsLinux())

@@ -688,7 +688,10 @@ internal sealed partial class SessionToolExecutor(
                     span,
                     result,
                     current.Timing is not null,
-                    captureResult: !ScriptDetached && batch?.UsedTextRedaction != true
+                    captureResult: grantExecution is null
+                        && current.SkillGrant is null
+                        && !ScriptDetached
+                        && batch?.UsedTextRedaction != true
                 );
                 return result;
             }
@@ -716,6 +719,8 @@ internal sealed partial class SessionToolExecutor(
         if (
             span is null
             || traces?.CaptureArguments != true
+            // The runner has restored inputs but no access to the requester's wire batch.
+            || grantExecution is not null
             || ScriptDetached
             || IsCtlFrontEnd(resolved)
         )

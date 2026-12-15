@@ -72,6 +72,7 @@ internal sealed class ToolScriptRunStore(string root)
         string owner,
         int limit,
         string? status,
+        long asOf,
         CancellationToken token,
         SkillRunRequester? requester = null
     )
@@ -97,13 +98,7 @@ internal sealed class ToolScriptRunStore(string root)
                         record["ownerSessionId"]?.GetValue<string>() != owner
                         && (requester is null || !GrantedToolScript.MayAccess(record, requester))
                     )
-                    || status is not null
-                        && (
-                            GrantedToolScript.Expired(record)
-                            && SessionWait.Text(record["status"]) is "waiting" or "running"
-                                ? "cancelled"
-                                : SessionWait.Text(record["status"])
-                        ) != status
+                    || status is not null && GrantedToolScript.EffectiveStatus(record, asOf) != status
                 )
                     continue;
                 records.Add(record);

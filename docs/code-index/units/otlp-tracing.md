@@ -16,4 +16,6 @@ Operator configuration and content controls are documented in `docs/otlp-tracing
 
 Each content class is opt-in. Project provider input after preparation and provider output before `TextRedactionChatService` restores it. Proposed and historical calls carry names/IDs only. Tool execution projects resolved arguments after authorization, masking known secrets and omitting sensitive fields. For text-redacted batches only a direct call with matching provider-form arguments can export them; local results are omitted. Reasoning requires its own switch as well as the corresponding message class. `TraceField` bounds the visited source, string lengths, depth and UTF-8 output per field. A content projection failure is diagnostic only. No telemetry state enters persisted messages or model input.
 
+The granted skill dispatcher runs outside the requester's execution context and receives restored inputs without the corresponding provider-form batch. Its tool spans and those of the granted start and continuation carry metadata only, including after background hand-off.
+
 `OtlpTraceTests` exercises the headless host, synthetic providers and an OTLP/HTTP protobuf receiver. `OtlpEnvironmentTests` covers disabled and unsupported exporter policies under isolated process settings.

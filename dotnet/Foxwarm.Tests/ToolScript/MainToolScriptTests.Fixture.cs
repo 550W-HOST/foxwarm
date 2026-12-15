@@ -24,7 +24,8 @@ public sealed partial class MainToolScriptTests
             string? skillsRoot = null,
             ResponsesClientOptions? suppliedOptions = null,
             bool linkedDataRoot = false,
-            HostModels? models = null
+            HostModels? models = null,
+            Foxwarm.Telemetry.FoxwarmTraces? traces = null
         )
         {
             var f = new Fixture();
@@ -54,7 +55,8 @@ public sealed partial class MainToolScriptTests
                     f.Work,
                     options,
                     models ?? HostModels.ForTest(options),
-                    skillsRoot
+                    skillsRoot,
+                    traces: traces
                 );
                 await f.Manager.LoadMainHostAsync();
                 f.Owner = await f.Manager.CreateNamedAsync("main", "script", null, null);

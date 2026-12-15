@@ -38,26 +38,7 @@ public sealed class OtlpTraceTests
         string? wirePerson = null;
         var requests =
             new ConcurrentQueue<(string? Authorization, string? ContentType, byte[] Body)>();
-        var builder = WebApplication.CreateBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        await using var collector = builder.Build();
-        collector.MapPost(
-            "/v1/traces",
-            async (HttpContext context) =>
-            {
-                using var bytes = new MemoryStream();
-                await context.Request.Body.CopyToAsync(bytes);
-                requests.Enqueue(
-                    (
-                        context.Request.Headers.Authorization,
-                        context.Request.ContentType,
-                        bytes.ToArray()
-                    )
-                );
-                return Results.Bytes([], "application/x-protobuf");
-            }
-        );
+        await using var collector = Collector(requests);
         await collector.StartAsync();
         await using var mcp = await StatelessSdkPeer.StartAsync();
         await using var provider = await StreamingModelPeer.StartAsync(
@@ -418,6 +399,107 @@ public sealed class OtlpTraceTests
             Assert.True(Encoding.UTF8.GetByteCount(value) <= 16 * 1024, key);
             Assert.NotNull(JsonNode.Parse(value));
         }
+    }
+
+    private static WebApplication Collector(
+        ConcurrentQueue<(string? Authorization, string? ContentType, byte[] Body)> requests
+    )
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        var collector = builder.Build();
+        collector.MapPost(
+            "/v1/traces",
+            async (HttpContext context) =>
+            {
+                using var bytes = new MemoryStream();
+                await context.Request.Body.CopyToAsync(bytes);
+                requests.Enqueue(
+                    (
+                        context.Request.Headers.Authorization,
+                        context.Request.ContentType,
+                        bytes.ToArray()
+                    )
+                );
+                return Results.Bytes([], "application/x-protobuf");
+            }
+        );
+        return collector;
+    }
+
+    [Fact]
+    public async Task Granted_execution_and_its_continuation_export_only_tool_metadata()
+    {
+        if (!Foxwarm.ToolScript.MontyWorker.IsSupported || !OperatingSystem.IsLinux())
+            return;
+        using var temp = new TempDirectory();
+        var requests =
+            new ConcurrentQueue<(string? Authorization, string? ContentType, byte[] Body)>();
+        await using var collector = Collector(requests);
+        await collector.StartAsync();
+        Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
+        await File.WriteAllTextAsync(
+            Path.Combine(temp.Path, "state", "config.yaml"),
+            $"otlp:\n  endpoint: {collector.Urls.Single()}/v1/traces\n"
+                + "  captureContent: {toolArguments: true, toolResults: true}\n"
+        );
+        var config = new ModelConfiguration(temp.Path);
+        using var secrets = config.Secrets;
+        using (var traces = Foxwarm.Telemetry.FoxwarmTraces.Open(config))
+        {
+            await using var f = await MainToolScriptTests.Fixture.Create(traces: traces);
+            await f.Manager.CreateAgentAsync("runner", createMainSession: false);
+            var runner = await f.Manager.CreateNamedAsync("runner", "main", null, null);
+            await f.Manager.Authorization.InstallAsync(
+                Encoding.UTF8.GetBytes(SkillRunGrantTests.Policy),
+                default
+            );
+            await File.WriteAllTextAsync(
+                Path.Combine(f.Manager.AgentDirectory("runner"), "restored.txt"),
+                "private contents"
+            );
+            SkillRunGrantTests.InstallSkill(
+                f.Manager,
+                runner,
+                "call_tool('read', {'filePath':args['path']})\npath = ask_agent('Next?')\nreturn call_tool('read', {'filePath':path})['content']\n",
+                argsSchema: "  args: {type: object, properties: {path: {type: string}}}\n"
+            );
+            var args = SkillRunGrantTests.Invocation();
+            args["args"] = new JsonObject { ["path"] = "restored.txt" };
+            var pause = await f.Call("run_skill", args);
+            Assert.Equal("waiting", SessionWait.Text(pause["status"]));
+            var completed = await f.Call(
+                "continue_script",
+                new()
+                {
+                    ["runId"] = pause["runId"]!.DeepClone(),
+                    ["continuationId"] = pause["continuationId"]!.DeepClone(),
+                    ["input"] = "restored.txt",
+                }
+            );
+            Assert.Contains("private contents", SessionWait.Text(completed["result"]));
+        }
+        var spans = requests
+            .SelectMany(request => Fields(request.Body, 1, 2, 2).Select(ParseSpan))
+            .ToArray();
+        var reads = spans
+            .Where(span => span.Attributes["gen_ai.conversation.id"] == "runner/main")
+            .ToArray();
+        Assert.Equal(2, reads.Length);
+        Assert.All(
+            reads,
+            span => Assert.Equal("read", span.Attributes["foxwarm.tool.resolved_name"])
+        );
+        Assert.All(
+            spans,
+            span =>
+            {
+                Assert.Equal("completed", span.Attributes["foxwarm.outcome"]);
+                Assert.DoesNotContain("gen_ai.tool.call.arguments", span.Attributes);
+                Assert.DoesNotContain("gen_ai.tool.call.result", span.Attributes);
+            }
+        );
     }
 
     [Fact]

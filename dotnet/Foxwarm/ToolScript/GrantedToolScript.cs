@@ -27,26 +27,27 @@ internal sealed record GrantedToolScript(
         record["skillRunGrant"] is JsonObject grant
         && SkillRunRequester.FromJson(grant["requester"]) == requester;
 
-    internal static bool Expired(JsonObject record) =>
+    internal static bool Expired(JsonObject record, long? asOf = null) =>
         record["skillRunGrant"] is JsonObject grant
         && MainToolScript.Number(grant["deadlineAt"], 0)
-            <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            <= (asOf ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
-    internal static JsonObject Project(JsonObject record)
+    internal static string? EffectiveStatus(JsonObject record, long? asOf = null)
+    {
+        var status = SessionWait.Text(record["status"]);
+        return status is "waiting" or "running" && Expired(record, asOf) ? "cancelled" : status;
+    }
+
+    internal static JsonObject Project(JsonObject record, long? asOf = null)
     {
         const int limit = 12_000; // Keep this projection below the generic output spool threshold.
-        var status = SessionWait.Text(record["status"]);
+        var status = EffectiveStatus(record, asOf);
         var result = new JsonObject
         {
             ["runId"] = record["runId"]?.DeepClone(),
             ["status"] = status,
         };
-        if (status is "waiting" or "running" && Expired(record))
-        {
-            result["status"] = "cancelled";
-            result["error"] = "The skill run grant deadline expired.";
-        }
-        else if (status == "completed")
+        if (status == "completed")
         {
             var value = record["lastResult"];
             if ((value?.ToJsonString().Length ?? 0) <= limit)
@@ -69,7 +70,7 @@ internal sealed record GrantedToolScript(
         else if (status is "failed" or "cancelled")
             result["error"] =
                 status == "failed" ? "The granted skill run failed."
-                : Expired(record) ? "The skill run grant deadline expired."
+                : Expired(record, asOf) ? "The skill run grant deadline expired."
                 : "The granted skill run was cancelled.";
         return result;
     }

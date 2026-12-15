@@ -151,10 +151,13 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     ? (int)Math.Clamp(Math.Truncate(count), 1, 200)
                     : 20;
                 var status = Text(args["status"]);
+                // Filter and project against the same deadline even during a long scan.
+                var asOf = Now();
                 var rows = await store.ListAsync(
                     context.LiteralOwner,
                     limit,
                     status,
+                    asOf,
                     token,
                     SkillRunRequester.For(context.Owner)
                 );
@@ -166,10 +169,10 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     {
                         if (Text(row["ownerSessionId"]) == context.LiteralOwner)
                         {
-                            output.Add(Project(row, lean: false, executionOwner: true));
+                            output.Add(Project(row, lean: false, executionOwner: true, asOf: asOf));
                             continue;
                         }
-                        var grant = GrantedToolScript.Project(row);
+                        var grant = GrantedToolScript.Project(row, asOf);
                         output.Add(
                             new JsonObject
                             {

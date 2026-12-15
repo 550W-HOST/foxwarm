@@ -33,6 +33,8 @@ Set individual `otlp.captureContent` switches to `true`. All seven default to `f
 | `toolResults` | Processed tool results. With text redaction, results appear only in the captured model input, so turn on `inputMessages` as well. |
 | `reasoning` | Reasoning in the input or output messages selected above. |
 
+Tool execution spans for granted skill starts, continuations and their nested calls carry metadata only, even when `toolArguments` and `toolResults` are enabled.
+
 Content is sampled from a bounded number of parts and limited to 16 KiB per attribute before SDK serialization. Large values and unrecognized parts can be shortened or omitted. Main batches spans in memory and allows up to five seconds to drain them at shutdown. A full queue drops spans.
 
 ## Process environment
