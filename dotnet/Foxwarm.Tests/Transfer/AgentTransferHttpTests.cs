@@ -204,6 +204,33 @@ public sealed class AgentTransferHttpTests
     }
 
     [Fact]
+    public async Task Frozen_Agent_rejects_WebUI_input_with_a_stable_conflict()
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        await Finish(client, await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate"))));
+        await CheckFrozenRoutes(client, "previous", "previous/work");
+    }
+
+    internal static async Task CheckFrozenRoutes(HttpClient client, string agent, string session)
+    {
+        const string root = "api/sessions";
+        var path = root + "/" + Uri.EscapeDataString(session);
+        async Task Conflict(string route, object body)
+        {
+            var result = await Job(await client.PostAsJsonAsync(route, body), HttpStatusCode.Conflict);
+            Assert.Equal("agent_frozen", (string?)result["code"]);
+        }
+        await Conflict(root, new { agentId = agent, sessionId = "frozen" });
+        await Conflict(path + "/children", new { suffix = "child" });
+        await Conflict(path + "/fork", new { suffix = "fork" });
+        await Conflict(path + "/message", new { text = "unavailable" });
+        await Conflict(path + "/message", new { text = "/fork" });
+    }
+
+    [Fact]
     public async Task Admissions_switch_does_not_disable_existing_exports_cleanup_or_unfreeze()
     {
         using var temp = new TempDirectory();

@@ -58,6 +58,7 @@ public sealed class HostedAgentTransferTests
         var start = await Job(await one.Client.PostAsJsonAsync(Endpoint, request));
         var ready = await Finish(one.Client, start);
         Assert.True(await Frozen(one.Client, "main"));
+        await CheckFrozenRoutes(one.Client, "main", "writing");
         var id = Endpoint + "/" + ready["id"];
         await using (var other = await harness.StartAsync("unrelated"))
             Assert.Equal(HttpStatusCode.NotFound, (await other.Client.GetAsync(id)).StatusCode);

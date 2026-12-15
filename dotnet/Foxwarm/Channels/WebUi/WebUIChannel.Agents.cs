@@ -203,6 +203,10 @@ internal sealed partial class WebUIChannel
                         statusCode: 409
                     );
                 }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
+                }
                 catch (Exception error)
                     when (error
                             is InvalidDataException
@@ -665,6 +669,10 @@ internal sealed partial class WebUIChannel
                 {
                     return Results.Conflict(new JsonObject { ["error"] = error.Message });
                 }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
+                }
                 catch (Exception error)
                     when (error
                             is InvalidDataException
@@ -772,6 +780,10 @@ internal sealed partial class WebUIChannel
                 catch (CommittedSessionCreationException error)
                 {
                     return CommittedCreationConflict(error);
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
                 }
                 catch (Exception error)
                     when (error

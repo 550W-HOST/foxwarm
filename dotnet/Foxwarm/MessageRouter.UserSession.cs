@@ -405,7 +405,7 @@ internal sealed partial class MessageRouter
         {
             throw;
         }
-        catch (Exception error)
+        catch (Exception error) when (!command.FromWebUi || error is not AgentFrozenException)
         {
             throw new UserCommandException("❌ Fork failed: " + error.Message);
         }

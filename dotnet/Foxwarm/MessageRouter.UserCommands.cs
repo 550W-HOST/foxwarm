@@ -36,6 +36,7 @@ internal sealed partial class MessageRouter
         private bool resolved;
 
         internal ExternalChannelContext Source => source;
+        internal bool FromWebUi => selectedId is not null;
         internal CtlUser Call => call;
         internal string Verb => call.Command.Verb;
 
@@ -191,7 +192,7 @@ internal sealed partial class MessageRouter
         {
             await source.Reply(error.Message);
         }
-        catch (Exception error)
+        catch (Exception error) when (selectedId is null || error is not AgentFrozenException)
         {
             await source.Reply(
                 error.Message.StartsWith("❌", StringComparison.Ordinal)
