@@ -33,6 +33,9 @@ internal interface IStorageContext
     /// folders of the Agent catalog's layout (<see cref="FileAgentFiles"/>), as in file mode.
     /// </summary>
     IAgentStore? AgentFiles { get; }
+
+    /// <summary>Open portable transfers if this store can snapshot the runtime's Agent folders.</summary>
+    Foxwarm.Transfer.TransferStore? OpenTransfers(bool physicalAgentFolders);
 }
 
 /// <summary>Construction seams of the file stores, used only by tests.</summary>
@@ -97,4 +100,7 @@ internal sealed class FileStorageContext : IStorageContext
     public IBlobStore ArtifactBlobs { get; }
 
     public IAgentStore? AgentFiles => null;
+
+    public Foxwarm.Transfer.TransferStore OpenTransfers(bool physicalAgentFolders) =>
+        new Foxwarm.Transfer.FileTransferStore(DataRoot);
 }

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted.Postgres;
+using Foxwarm.Sessions;
 using Foxwarm.Transfer;
 using Npgsql;
 
@@ -14,6 +15,24 @@ internal sealed partial class PgTransferStore(PostgresStorageContext tenant) : T
     internal override bool Enabled => tenant.TransferObjects?.ConditionalWrites != false;
     internal override CancellationToken Lost => tenant.GenerationLost;
     private string Destination => tenant.TransferObjects?.InventoryDestination ?? "postgres";
+
+    internal override TransferSource OpenSource(AgentCatalog catalog, string agent, CancellationToken token) =>
+        new PgTransferSource(tenant, agent, token);
+
+    internal override Task<byte[]> RepeatSelectionAsync(
+        AgentCatalog catalog,
+        string agent,
+        int globalRuleCount,
+        CancellationToken token
+    ) => db.ReadAsync(
+        async (tx, ct) =>
+        {
+            using var check = new PgTransferSource(tenant, agent, ct, tx);
+            return await check.CaptureAsync(null, globalRuleCount);
+        },
+        snapshot: true,
+        token: token
+    );
 
     private TransferJob? Read(string where, params object[] values) =>
         db.Read(tx =>

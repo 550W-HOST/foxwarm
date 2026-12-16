@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
@@ -8,9 +9,11 @@ namespace Foxwarm.Transfer;
 internal sealed class FileTransferStore : TransferStore
 {
     private readonly string root;
+    private readonly string dataRoot;
 
     internal FileTransferStore(string dataRoot)
     {
+        this.dataRoot = dataRoot;
         root = Path.Combine(
             Foxwarm.Tools.AuthorizationPaths.CanonicalPotential(dataRoot),
             "state",
@@ -26,6 +29,11 @@ internal sealed class FileTransferStore : TransferStore
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
             );
     }
+
+    internal override bool LocalMaintenance => true;
+
+    internal override TransferSource OpenSource(AgentCatalog catalog, string agent, CancellationToken token) =>
+        new FileTransferSource(dataRoot, catalog, agent, token);
 
     private string Metadata(Guid id) => Path.Combine(root, id + ".json");
 

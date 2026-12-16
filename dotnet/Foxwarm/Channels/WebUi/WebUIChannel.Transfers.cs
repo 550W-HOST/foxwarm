@@ -11,7 +11,7 @@ internal sealed partial class WebUIChannel
 
     private void RegisterTransferRoutes(WebApplication app)
     {
-        if (sessions.TransferStorage() is not { } store)
+        if (sessions.Storage.OpenTransfers(physicalAgentFolders: sessions.Capabilities.MasterNode) is not { } store)
             return;
         var service = transfers = new TransferService(
             sessions,
@@ -111,14 +111,11 @@ internal sealed partial class WebUIChannel
                 var login = ctx.Features.Get<BrowserPrincipal>()!;
                 if (body["operation"]?.ToString() == "import")
                 {
-#if FOXWARM_HOSTED
-                    if (store.CanImport)
-                        return Results.Json(
-                            service.Present(service.Receive(body, login.Kind + ":" + login.Id)),
-                            statusCode: 202
-                        );
-#endif
-                    throw TransferError.Missing();
+                    var receiver = service.Imports ?? throw TransferError.Missing();
+                    return Results.Json(
+                        service.Present(receiver.Receive(body, login.Kind + ":" + login.Id)),
+                        statusCode: 202
+                    );
                 }
                 if (
                     body.Count != 4
@@ -177,15 +174,14 @@ internal sealed partial class WebUIChannel
             ["GET", "HEAD"],
             ctx => DownloadTransfer(ctx, service, service.Get(Id(ctx)))
         );
-#if FOXWARM_HOSTED
-        if (store.CanImport)
+        if (service.Imports is { } imports)
         {
             Route(
                 job + "/parts/{index:int}",
                 ["PUT"],
                 async ctx =>
                 {
-                    await service.UploadAsync(
+                    await imports.UploadAsync(
                         Id(ctx),
                         int.Parse((string)ctx.Request.RouteValues["index"]!),
                         ctx.Request
@@ -198,7 +194,7 @@ internal sealed partial class WebUIChannel
                 ["POST"],
                 async ctx =>
                     Results.Json(
-                        service.Plan(Id(ctx), await TransferBody(ctx.Request)).Public(),
+                        imports.Plan(Id(ctx), await TransferBody(ctx.Request)).Public(),
                         statusCode: 202
                     )
             );
@@ -207,12 +203,11 @@ internal sealed partial class WebUIChannel
                 ["POST"],
                 async ctx =>
                     Results.Json(
-                        service.Confirm(Id(ctx), await TransferBody(ctx.Request), ctx).Public(),
+                        imports.Confirm(Id(ctx), await TransferBody(ctx.Request), ctx).Public(),
                         statusCode: 202
                     )
             );
         }
-#endif
     }
 
     private static async Task<JsonObject> TransferBody(HttpRequest request)

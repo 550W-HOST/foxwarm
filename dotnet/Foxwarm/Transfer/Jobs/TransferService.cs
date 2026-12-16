@@ -3,12 +3,29 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
+// An import shares the export service's job slot, lock, worker and lifetime. Recovery and
+// reporting must also work on owners that cannot accept a new import hand-off.
+internal interface ITransferImports
+{
+    TransferJob? Recover(TransferJob? occupied);
+    JsonObject Present(TransferJob job);
+    TransferJob Retry(TransferJob job, int attempt);
+    Task<TransferJob> ValidateAsync(TransferJob job, Action<TransferProgress> progress, CancellationToken token);
+    void Cancel(TransferJob job);
+
+    TransferJob Receive(JsonObject body, string initiator);
+    Task UploadAsync(Guid id, int index, HttpRequest request);
+    TransferJob Plan(Guid id, JsonObject body);
+    TransferJob Confirm(Guid id, JsonObject body, HttpContext context);
+}
+
 internal sealed partial class TransferService : IAsyncDisposable
 {
     // The process hosts many tenants but only one heavy export or validation at a time.
     internal static readonly SemaphoreSlim Worker = new(1, 1);
     private readonly Lock gate = new();
     private readonly TransferStore store;
+    private readonly ITransferImports? imports;
     private readonly SessionManager manager;
     private readonly CancellationTokenSource shutdown;
     private readonly TimeSpan settle;
@@ -21,12 +38,15 @@ internal sealed partial class TransferService : IAsyncDisposable
     private bool discarded;
     private bool recovered;
     internal bool Admissions => store.Enabled && manager.Capabilities.AgentTransferAdmissions;
+    internal ITransferImports? Imports => store.CanImport ? imports : null;
+
+    partial void BindImports(ref ITransferImports? operations);
 
     internal JsonObject Capabilities() =>
         new()
         {
             ["export"] = true,
-            ["import"] = store.CanImport,
+            ["import"] = Imports is not null,
             ["admissions"] = Admissions,
         };
 
@@ -39,6 +59,7 @@ internal sealed partial class TransferService : IAsyncDisposable
     {
         this.manager = manager;
         this.store = store;
+        BindImports(ref imports);
         settle = settling ?? TimeSpan.FromSeconds(30);
         shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime, store.Lost);
         housekeeper = MaintainAsync(shutdown.Token);
@@ -46,7 +67,7 @@ internal sealed partial class TransferService : IAsyncDisposable
 
     private async Task MaintainAsync(CancellationToken token)
     {
-        if (store is not FileTransferStore)
+        if (!store.LocalMaintenance)
             return;
         using var clock = new PeriodicTimer(TimeSpan.FromMinutes(1));
         try
@@ -72,15 +93,8 @@ internal sealed partial class TransferService : IAsyncDisposable
     private TransferJob? Refresh()
     {
         var occupied = store.Occupied();
-#if FOXWARM_HOSTED
-        if (occupied is { State: "confirmed" } && Uploads.Lapsed(occupied))
-        {
-            if (current == occupied.Id)
-                stop?.Cancel();
-            Uploads.FailAttempt(occupied);
-            occupied = store.Occupied();
-        }
-#endif
+        if (imports is not null)
+            occupied = imports.Recover(occupied);
         if (!recovered && occupied?.Running == true)
         {
             store.Save(occupied.End("failed", Interrupted()));
@@ -96,7 +110,7 @@ internal sealed partial class TransferService : IAsyncDisposable
             store.Save(occupied.End("expired"));
             occupied = store.Occupied();
         }
-        if (current == null && (occupied?.CleanupPending == true || store is FileTransferStore))
+        if (current == null && (occupied?.CleanupPending == true || store.LocalMaintenance))
         {
             store.Maintain();
             if (occupied?.CleanupPending == true)
@@ -110,14 +124,7 @@ internal sealed partial class TransferService : IAsyncDisposable
 
     private TransferJob Require(Guid id) => store.Get(id) ?? throw TransferError.Missing();
 
-    internal JsonObject Present(TransferJob job)
-    {
-#if FOXWARM_HOSTED
-        if (job.State == "receiving")
-            return job.Public(missing: Uploads.Missing(job));
-#endif
-        return job.Public();
-    }
+    internal JsonObject Present(TransferJob job) => imports?.Present(job) ?? job.Public();
 
     internal TransferJob Get(Guid id)
     {
@@ -218,18 +225,8 @@ internal sealed partial class TransferService : IAsyncDisposable
         {
             var occupied = Refresh();
             var existing = Require(id);
-#if FOXWARM_HOSTED
-            if (existing.Import is { } upload)
-            {
-                if (attempt == upload.Round - 1 && attempt > 0)
-                    return existing;
-                if (attempt != upload.Round || !existing.Retryable)
-                    throw TransferError.State();
-                if (!Admissions)
-                    throw new TransferError(503, "admissions_closed", "New transfers are paused.");
-                return StartValidation(existing, upload.ImportAs, retry: true);
-            }
-#endif
+            if (existing.Import is not null && imports is not null)
+                return imports.Retry(existing, attempt);
             if (attempt == existing.Attempt - 1 && attempt > 0)
                 return existing;
             if (attempt != existing.Attempt || !existing.Retryable)
@@ -268,7 +265,7 @@ internal sealed partial class TransferService : IAsyncDisposable
             throw Interrupted();
         try
         {
-            manager.PreflightTransfer(job, token);
+            manager.PreflightTransfer(store, job, token);
         }
         catch (InvalidDataException)
         {
@@ -343,13 +340,9 @@ internal sealed partial class TransferService : IAsyncDisposable
                     store.Save(running);
                 }
             }
-            var result =
-#if FOXWARM_HOSTED
-            job.Import is not null
-                ? await Uploads.ValidateAsync(job, manager, Save, token)
-                :
-#endif
-                await manager.ExportPortableAsync(job, store, Save, settle, token);
+            var result = job.Import is not null && imports is not null
+                ? await imports.ValidateAsync(job, Save, token)
+                : await manager.ExportPortableAsync(job, store, Save, settle, token);
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
@@ -431,10 +424,7 @@ internal sealed partial class TransferService : IAsyncDisposable
             var job = Get(id);
             if (job.State == "cancelled")
                 return job;
-#if FOXWARM_HOSTED
-            if (job.State == "receiving")
-                receiving?.Cancel();
-#endif
+            imports?.Cancel(job);
             if (job.Committing || job.State == "complete")
                 throw TransferError.State();
             if (job.Running && current == id)

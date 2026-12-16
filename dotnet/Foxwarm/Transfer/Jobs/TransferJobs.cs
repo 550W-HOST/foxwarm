@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
@@ -200,6 +201,19 @@ internal sealed partial class TransferJobsJson : JsonSerializerContext;
 
 internal abstract class TransferStore
 {
+    internal abstract TransferSource OpenSource(AgentCatalog catalog, string agent, CancellationToken token);
+
+    internal virtual async Task<byte[]> RepeatSelectionAsync(
+        AgentCatalog catalog,
+        string agent,
+        int globalRuleCount,
+        CancellationToken token
+    )
+    {
+        using var source = OpenSource(catalog, agent, token);
+        return await source.CaptureAsync(null, globalRuleCount);
+    }
+
     internal abstract TransferJob? Occupied();
     internal abstract TransferJob? Get(Guid id);
     internal abstract TransferJob? Request(Guid id);
@@ -221,6 +235,7 @@ internal abstract class TransferStore
     internal abstract void Details(TransferJob job, int page, JsonArray items);
     internal abstract JsonArray DetailPage(TransferJob job, int page);
     internal abstract void Maintain();
+    internal virtual bool LocalMaintenance => false;
     internal virtual bool Enabled => true;
     internal virtual bool CanImport => false;
     internal virtual CancellationToken Lost => CancellationToken.None;

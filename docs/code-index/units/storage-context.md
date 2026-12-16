@@ -102,6 +102,10 @@ The Node registry's write-stage hook is the registry's `WriteStage` test propert
 - **Artifacts:** `ArtifactBlobFiles` keeps the owner-only directories and files under `state/artifacts`, keyed `<artifact ID>/<revision>.json` and `<artifact ID>/resources/<SHA-256>`. `ArtifactStore` keeps validation and per-artifact ordering; resources are created before the exclusively created revision ([artifacts](./dotnet-artifacts.md)).
 - **Hosted mode** keeps both on S3 or PostgreSQL, as the deployment selects ([hosted blobs](./hosted-blobs.md)).
 
+### Portable transfers
+
+`IStorageContext.OpenTransfers` opens the job store for a supported Agent layout when the WebUI registers the [transfer routes](./agent-transfer-export.md#serving-owner). File mode snapshots the local Agent tree. PostgreSQL can snapshot the Agent store, so operator-profile physical folders have no transfer routes. The job store also supplies the source view and the second-pass snapshot.
+
 ### Agent files
 
 `IAgentFileStore` (`Sessions/AgentFiles.cs`) is where Agent files and the installation prompt files live. Its read half is `Locator`, `FileExists`, `ReadTextAsync` and `List` (entries directly in a directory in ordinal name order, optionally only files matching a platform name pattern, with link flags so callers can reject or skip links), plus `Stat` and `ReadAsync` (bytes with their generation). A null Agent addresses the installation level beside the Agent folders. `AgentMemory` composes the system prompt through it (the framework copies, `00_SYSTEM.local.md`, and inherited `memory/*.md` in ordinal order, rejecting links), and the memory manifest walks it, skipping links. The prompt shows each file's locator, so `FileAgentFiles` returns exactly the paths shown before ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)). The bundled framework template is a program resource and selected-memory paths are caller-chosen paths; both stay file reads.

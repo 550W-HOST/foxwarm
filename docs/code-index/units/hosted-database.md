@@ -23,7 +23,7 @@ The store implementations, the lease monitor and the hosted startup build on it.
 
 - Enabled builds include `FOXWARM_HOSTED`, the `Hosted/` sources and embedded migrations, Npgsql, the AWS SDK and their notices, and the operator and accounts pages.
 - Disabled builds omit those resources. Requests to start a hosted runtime or use its CLI commands report that hosted mode is unavailable and exit 2.
-- Code outside `Hosted/` reaches hosted types only under `#if FOXWARM_HOSTED`.
+- Code outside `Hosted/` reaches hosted types only under `#if FOXWARM_HOSTED`. `Program.cs` uses the switch to select process and command entries. Runtime behavior comes from the [capability profile](./hosted-capabilities.md#d-capability-profile), [storage context](./storage-context.md) and [HTTP authentication](./host-runtime.md#stable-methods-and-callers). The hosted partial of `TransferService` binds [import operations](./agent-transfer-import.md#receiving-and-planning) only in enabled builds.
 - `Yarp.ReverseProxy` and its notice (`Licenses/YARP-LICENSE.txt`) are in every build, because [Node HTTP previews](./node-previews.md) proxy through it in file mode too; the preview feature stays off until a preview domain is configured.
 
 Npgsql is pinned to 10.0.4. Npgsql 11 requires `Microsoft.Extensions.*` 11, which is above the ASP.NET 10 shared framework.

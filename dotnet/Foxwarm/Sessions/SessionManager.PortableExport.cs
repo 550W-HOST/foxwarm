@@ -1,11 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
-using Foxwarm.Storage;
 using Foxwarm.Transfer;
-#if FOXWARM_HOSTED
-using Foxwarm.Hosted;
-using Foxwarm.Hosted.Transfer;
-#endif
 
 namespace Foxwarm.Sessions;
 
@@ -23,31 +18,7 @@ internal sealed partial class SessionManager
             .Take(100)
             .ToArray();
 
-    internal TransferStore? TransferStorage() =>
-        Storage switch
-        {
-            FileStorageContext files => new FileTransferStore(files.DataRoot),
-#if FOXWARM_HOSTED
-            PostgresStorageContext pg when !Capabilities.MasterNode => new PgTransferStore(pg),
-#endif
-            _ => null,
-        };
-
-    private TransferSource SourceView(string agent, CancellationToken token) =>
-        Storage switch
-        {
-            FileStorageContext files => new FileTransferSource(files, agents, agent, token),
-#if FOXWARM_HOSTED
-            PostgresStorageContext pg when !Capabilities.MasterNode => new PgTransferSource(
-                pg,
-                agent,
-                token
-            ),
-#endif
-            _ => throw TransferError.Missing(),
-        };
-
-    internal void PreflightTransfer(TransferJob job, CancellationToken token)
+    internal void PreflightTransfer(TransferStore store, TransferJob job, CancellationToken token)
     {
         var agent = job.Agent;
         AgentCatalog.ValidateName(agent);
@@ -68,11 +39,11 @@ internal sealed partial class SessionManager
                 "agent_frozen",
                 "Unfreeze the Agent before starting a backup."
             );
-        using var source = SourceView(agent, token);
+        using var source = store.OpenSource(agents, agent, token);
         source.Preflight();
     }
 
-    private async Task SettleTransferAsync(string name, TimeSpan timeout, CancellationToken token)
+    private async Task SettleTransferAsync(TransferStore store, string name, TimeSpan timeout, CancellationToken token)
     {
         var now = Stopwatch.StartNew();
         while (true)
@@ -104,7 +75,7 @@ internal sealed partial class SessionManager
                 .ToArray();
             if (!admitting && busy.Length == 0)
             {
-                using var source = SourceView(name, token);
+                using var source = store.OpenSource(agents, name, token);
                 busy = source.Unsettled();
                 if (busy.Length == 0)
                     return;
@@ -127,28 +98,6 @@ internal sealed partial class SessionManager
         }
     }
 
-    private async Task<byte[]> RepeatSelectionAsync(
-        string agent,
-        int globalRuleCount,
-        CancellationToken token
-    )
-    {
-#if FOXWARM_HOSTED
-        if (Storage is PostgresStorageContext pg)
-            return await pg.Database.ReadAsync(
-                async (tx, ct) =>
-                {
-                    using var check = new PgTransferSource(pg, agent, ct, tx);
-                    return await check.CaptureAsync(null, globalRuleCount);
-                },
-                snapshot: true,
-                token: token
-            );
-#endif
-        using var source = SourceView(agent, token);
-        return await source.CaptureAsync(null, globalRuleCount);
-    }
-
     internal async Task<TransferJob> ExportPortableAsync(
         TransferJob job,
         TransferStore store,
@@ -164,7 +113,7 @@ internal sealed partial class SessionManager
         try
         {
             progress(new("preflight"));
-            PreflightTransfer(job, token);
+            PreflightTransfer(store, job, token);
             token.ThrowIfCancellationRequested();
             if (!agents.FrozenForTransfer(name))
             {
@@ -187,9 +136,9 @@ internal sealed partial class SessionManager
             var frozen = agents.MetadataSnapshot()[name]!.DeepClone();
             var initialPolicy = await Authorization.LoadAsync();
             progress(new("settling"));
-            await SettleTransferAsync(name, wait, token);
+            await SettleTransferAsync(store, name, wait, token);
             progress(new("writing"));
-            using var source = SourceView(name, token);
+            using var source = store.OpenSource(agents, name, token);
             using var output = new TransferWriteStream(
                 job,
                 store,
@@ -198,7 +147,7 @@ internal sealed partial class SessionManager
             var count = initialPolicy.Value["rules"]!.AsArray().Count;
             var selected = await source.CaptureAsync(output, count);
             progress(new("checking", output.Length, source.Records, output.Length));
-            var repeated = await RepeatSelectionAsync(name, count, token);
+            var repeated = await store.RepeatSelectionAsync(agents, name, count, token);
             if (!selected.AsSpan().SequenceEqual(repeated))
                 throw Changed();
             progress(new("verifying", output.Length, source.Records, output.Length));
@@ -206,7 +155,7 @@ internal sealed partial class SessionManager
             token.ThrowIfCancellationRequested();
             if (!JsonNode.DeepEquals(frozen, agents.MetadataSnapshot()[name]))
                 throw Changed();
-            using (var check = SourceView(name, token))
+            using (var check = store.OpenSource(agents, name, token))
                 check.Preflight();
             var policy = await Authorization.LoadAsync();
             if (!JsonNode.DeepEquals(initialPolicy.Value, policy.Value))

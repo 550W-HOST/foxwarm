@@ -9,12 +9,57 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
-internal sealed partial class TransferService
+internal sealed partial class TransferService : ITransferImports
 {
     private PgTransferStore Uploads => (PgTransferStore)store;
     private CancellationTokenSource? receiving;
 
-    internal TransferJob Receive(JsonObject body, string initiator)
+    partial void BindImports(ref ITransferImports? operations)
+    {
+        if (store is PgTransferStore)
+            operations = this;
+    }
+
+    TransferJob? ITransferImports.Recover(TransferJob? occupied)
+    {
+        if (occupied is { State: "confirmed" } && Uploads.Lapsed(occupied))
+        {
+            if (current == occupied.Id)
+                stop?.Cancel();
+            Uploads.FailAttempt(occupied);
+            occupied = store.Occupied();
+        }
+        return occupied;
+    }
+
+    JsonObject ITransferImports.Present(TransferJob job) =>
+        job.State == "receiving" ? job.Public(missing: Uploads.Missing(job)) : job.Public();
+
+    TransferJob ITransferImports.Retry(TransferJob job, int attempt)
+    {
+        var upload = job.Import!;
+        if (attempt == upload.Round - 1 && attempt > 0)
+            return job;
+        if (attempt != upload.Round || !job.Retryable)
+            throw TransferError.State();
+        if (!Admissions)
+            throw new TransferError(503, "admissions_closed", "New transfers are paused.");
+        return StartValidation(job, upload.ImportAs, retry: true);
+    }
+
+    Task<TransferJob> ITransferImports.ValidateAsync(
+        TransferJob job,
+        Action<TransferProgress> progress,
+        CancellationToken token
+    ) => Uploads.ValidateAsync(job, manager, progress, token);
+
+    void ITransferImports.Cancel(TransferJob job)
+    {
+        if (job.State == "receiving")
+            receiving?.Cancel();
+    }
+
+    TransferJob ITransferImports.Receive(JsonObject body, string initiator)
     {
         if (
             body.Count != 4
@@ -90,7 +135,7 @@ internal sealed partial class TransferService
         }
     }
 
-    internal async Task UploadAsync(Guid id, int index, HttpRequest request)
+    async Task ITransferImports.UploadAsync(Guid id, int index, HttpRequest request)
     {
         if (request.Headers.ContentEncoding.Count != 0)
             throw new TransferError(
@@ -164,7 +209,7 @@ internal sealed partial class TransferService
         }
     }
 
-    internal TransferJob Plan(Guid id, JsonObject body)
+    TransferJob ITransferImports.Plan(Guid id, JsonObject body)
     {
         string? name = null;
         if (
@@ -217,7 +262,7 @@ internal sealed partial class TransferService
         );
     }
 
-    internal TransferJob Confirm(Guid id, JsonObject body, HttpContext context)
+    TransferJob ITransferImports.Confirm(Guid id, JsonObject body, HttpContext context)
     {
         // Absent preserves validated metadata. A supplied blank deliberately clears it.
         string? displayName = null;

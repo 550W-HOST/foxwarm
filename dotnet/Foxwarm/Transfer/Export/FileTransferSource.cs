@@ -9,7 +9,7 @@ using Microsoft.Data.Sqlite;
 namespace Foxwarm.Transfer;
 
 internal sealed class FileTransferSource(
-    FileStorageContext storage,
+    string dataRoot,
     AgentCatalog catalog,
     string agent,
     CancellationToken token
@@ -17,7 +17,7 @@ internal sealed class FileTransferSource(
 {
     private readonly Dictionary<Store, SqliteConnection> dbs = [];
     private readonly string state = AuthorizationPaths.CanonicalPotential(
-        Path.Combine(storage.DataRoot, "state")
+        Path.Combine(dataRoot, "state")
     );
 
     private string Source(string relative)

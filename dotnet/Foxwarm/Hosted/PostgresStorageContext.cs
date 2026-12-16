@@ -135,6 +135,9 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
 
     public IAgentStore AgentFiles => Require(agentFiles);
 
+    public Foxwarm.Transfer.TransferStore? OpenTransfers(bool physicalAgentFolders) =>
+        physicalAgentFolders ? null : new Transfer.PgTransferStore(this);
+
     // Store tracks implement these in PostgresStorageContext.<Store>.cs. The authority is built
     // last, so it can use the Archive and blob stores.
     partial void CreateAuthority(ref ISessionAuthorityBackend? store);

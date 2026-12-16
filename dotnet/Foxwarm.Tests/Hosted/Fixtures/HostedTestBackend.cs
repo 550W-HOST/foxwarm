@@ -145,5 +145,7 @@ internal static class HostedTestBackend
         public IBlobStore ArtifactBlobs => Pick(context => context.ArtifactBlobs);
 
         public IAgentStore? AgentFiles => Pick(context => context.AgentFiles);
+
+        public Foxwarm.Transfer.TransferStore? OpenTransfers(bool physicalAgentFolders) => null;
     }
 }
