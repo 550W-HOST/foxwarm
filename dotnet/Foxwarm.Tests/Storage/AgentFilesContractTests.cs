@@ -346,10 +346,17 @@ public abstract class AgentFilesContractTests
         var files = store.Files;
         // Fullwidth dots and the two-dot leader only become ".." under compatibility
         // normalization, which the store never applies.
-        foreach (var name in new[] { "\uFF0E\uFF0E", "\u2025", "...", ".hidden", "café.md" })
+        var names = new List<string> { "\uFF0E\uFF0E", "\u2025", ".hidden", "café.md" };
+        if (OperatingSystem.IsWindows() && files is FileAgentFiles)
+            await Assert.ThrowsAsync<AgentFilePathException>(() =>
+                files.WriteAsync("alpha", ".../x.md", Bytes("..."), null, None)
+            );
+        else
+            names.Add("...");
+        foreach (var name in names)
             await files.WriteAsync("alpha", name + "/x.md", Bytes(name), null, None);
         Assert.Equal(
-            new[] { "...", ".hidden", "café.md", "\u2025", "\uFF0E\uFF0E" }.Order(StringComparer.Ordinal),
+            names.Order(StringComparer.Ordinal),
             files.List("alpha", "").Select(entry => entry.Name).Where(name => name is not "memory")
         );
         Assert.Empty(files.List("beta", "").Where(entry => entry.Name != "memory"));
