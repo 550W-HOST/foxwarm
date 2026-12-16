@@ -126,7 +126,7 @@ internal static class ModelUsageCost
 
     // imageGeneration.pricing: text input, reference-image input and output rates of the image
     // model. There is no cached rate: the Images API reports no cached count.
-    internal static JsonObject ValidateImagePrices(JsonNode? node)
+    internal static JsonObject ValidateImagePrices(JsonNode? node, List<string> ignored)
     {
         if (node is not JsonObject prices)
             throw new InvalidDataException(
@@ -137,11 +137,13 @@ internal static class ModelUsageCost
                 throw new InvalidDataException(
                     "imageGeneration.pricing." + key + " must be a finite nonnegative number."
                 );
-        if (prices.Any(pair => !ImageRates.Contains(pair.Key)))
-            throw new InvalidDataException(
-                "imageGeneration.pricing only accepts input, imageInput and output."
-            );
-        return (JsonObject)prices.DeepClone();
+        var result = new JsonObject();
+        foreach (var (key, value) in prices)
+            if (ImageRates.Contains(key))
+                result[key] = value!.DeepClone();
+            else
+                ignored.Add("imageGeneration.pricing." + key);
+        return result;
     }
 
     private static readonly string[] ImageRates = ["input", "imageInput", "output"];

@@ -21,6 +21,11 @@ public sealed class ModelPricingTests
         const string yaml = """
             providers:
               relay:
+                imageGeneration:
+                  api: images
+                  mode: separate
+                  model: image
+                  pricing: { input: 1, imageInput: 2, output: 3, unknown: 4 }
                 models:
                   - id: text
                     pricing:
@@ -52,6 +57,9 @@ public sealed class ModelPricingTests
             var prices = model.Configuration["pricing"]!.AsObject();
             Assert.False(prices.ContainsKey("future"));
             Assert.False(prices["longContext"]!.AsObject().ContainsKey("extra"));
+            var imagePrices = model.Configuration["imageGeneration"]!["pricing"]!.AsObject();
+            Assert.False(imagePrices.ContainsKey("unknown"));
+            Assert.Equal(2, SessionWait.Number(imagePrices["imageInput"]));
             var usage = new JsonObject { ["cachedTokens"] = 0, ["inputTokens"] = 101, ["outputTokens"] = 1 };
             Assert.Equal(410e-6, (double)ModelUsageCost.Complete(model, new ChatResult(null, usage))!["cost"]!, 12);
         }
@@ -64,6 +72,7 @@ public sealed class ModelPricingTests
         var text = Assert.Single(lines, line => line.Contains("relay/text"));
         Assert.Contains("pricing.future", text);
         Assert.Contains("pricing.longContext.extra", text);
+        Assert.Contains("imageGeneration.pricing.unknown", text);
         Assert.DoesNotContain("unknown-value", text);
         Assert.Contains(lines, line => line.Contains("other") && line.Contains("pricing.imageGeneration.newRate"));
     }
@@ -79,6 +88,16 @@ public sealed class ModelPricingTests
         var preview = ModelEffectivePreview.Build(root, HostModels.Parse(root, new(), table), table);
         Assert.DoesNotContain(preview["redundant"]!.AsArray(), row => row!["field"]!.ToString() == "pricing");
         Assert.Equal(1, (int)root["providers"]!["beta"]!["models"]![0]!["pricing"]!["future"]!);
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("\"1\"")]
+    [InlineData("null")]
+    public void Future_image_rates_do_not_relax_required_image_rates(string input)
+    {
+        var prices = JsonNode.Parse($$"""{"input":{{input}},"imageInput":2,"output":3,"future":4}""");
+        Assert.Throws<InvalidDataException>(() => ModelUsageCost.ValidateImagePrices(prices, []));
     }
 
     [Theory]

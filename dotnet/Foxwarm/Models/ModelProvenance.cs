@@ -499,7 +499,8 @@ internal static class ModelEffectivePreview
     )
     {
         // A newer reader may use the fields omitted from this effective tariff.
-        if (field == "pricing" && getCurrent().Resolution?.IgnoredPricingFields.Count > 0)
+        if (field == "pricing" && getCurrent().Resolution?.IgnoredPricingFields.Any(
+            path => path.StartsWith("pricing.", StringComparison.Ordinal)) == true)
             return;
         if (!TryRemove(targetObject, targetKey, subKey, out var original))
             return;

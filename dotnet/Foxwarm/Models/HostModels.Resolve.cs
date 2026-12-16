@@ -480,8 +480,8 @@ internal sealed partial class HostModels
             Map(provider["extraFields"], "extraFields"),
             Map(model?["extraFields"], "extraFields")
         );
-        config["webSearch"] = Feature(provider, model, "webSearch", image: false);
-        config["imageGeneration"] = Feature(provider, model, "imageGeneration", image: true);
+        config["webSearch"] = Feature(provider, model, "webSearch", ignoredPricingFields);
+        config["imageGeneration"] = Feature(provider, model, "imageGeneration", ignoredPricingFields);
         if (config["pricing"]?["imageGeneration"] is JsonObject tariff &&
             SessionWait.Text(config["imageGeneration"]?["model"]) != SessionWait.Text(tariff["model"]))
             throw new InvalidDataException($"{key}: pricing.imageGeneration.model must match imageGeneration.model.");
@@ -846,9 +846,11 @@ internal sealed partial class HostModels
         JsonObject provider,
         JsonObject? model,
         string property,
-        bool image
+        List<string> ignoredPricingFields
     )
     {
+        var image = property == "imageGeneration";
+
         JsonObject? Normalize(JsonObject? scope)
         {
             if (scope?.ContainsKey(property) != true)
@@ -921,7 +923,7 @@ internal sealed partial class HostModels
                     result["outputCompression"] = compression;
                 }
                 if (raw.ContainsKey("pricing"))
-                    result["pricing"] = ModelUsageCost.ValidateImagePrices(raw["pricing"]);
+                    result["pricing"] = ModelUsageCost.ValidateImagePrices(raw["pricing"], ignoredPricingFields);
                 CheckImageConflict(result);
             }
             else

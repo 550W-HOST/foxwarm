@@ -107,6 +107,7 @@ public sealed class PlatformModelTests
             (yaml.Replace("default: chat", "default: absent"), "platformModels.default"),
             (yaml.Replace("0.15", "-1"), "defaultWeeklyBudgetUsd"),
             (yaml.Replace("apiKeyFile:", "imageGeneration: true\n      apiKeyFile:"), "imageGeneration"),
+            (yaml.Replace("apiKeyFile:", "imageGeneration: {enabled: false, api: images, mode: separate, model: img, pricing: {input: 1, imageInput: 2, output: 3, future: 1}}\n      apiKeyFile:"), "imageGeneration.pricing.future"),
             (yaml.Replace("apiKeyFile:", "webSearch: true\n      apiKeyFile:"), "webSearchPerCall"),
             (yaml.Replace("apiKeyFile:", "imageGeneration: {model: img}\n      apiKeyFile:"), "pricing.imageGeneration"),
             (yaml.Replace("apiKeyFile:", "imageGeneration: {model: img}\n      apiKeyFile:").Replace("cacheWrite12h: 5", "cacheWrite12h: 5, imageGeneration: {model: other, textInput: 5, cachedTextInput: 1, imageInput: 8, cachedImageInput: 2, imageOutput: 30}"), "must match"),
