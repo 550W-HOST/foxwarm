@@ -649,3 +649,96 @@ providers:
     baseUrl: 'https://gw.example/v1',
   })
 })
+
+test('model connection overrides are read, written and reset on the model object only', () => {
+  const raw = `providers:
+  relay:
+    service: openai
+    apiKey: \${secret:relay-key}
+    extraHeaders:
+      X-Team: core
+    models:
+      - plain # keep plain
+      - id: tuned
+        contextLimit: 100000
+`
+  const before = mod.inspectModelsYaml(raw)
+  assert.deepEqual(before.modelConnections, {})
+  assert.equal(mod.hasConnectionOverride(before.modelConnections['relay/plain']), false)
+
+  const withUrl = mod.setModelConnectionInYaml(raw, 'relay', 'plain', {
+    baseUrl: 'https://other.example/v1',
+    apiKey: '${secret:relay-plain-key}',
+  })
+  assert.match(withUrl, /- id: plain # keep plain\n\s+baseUrl: "https:\/\/other\.example\/v1"\n\s+apiKey: "\$\{secret:relay-plain-key\}"\n\s+- id: tuned/)
+  const after = mod.inspectModelsYaml(withUrl)
+  assert.deepEqual(after.modelConnections['relay/plain'], {
+    baseUrl: 'https://other.example/v1',
+    apiKey: '${secret:relay-plain-key}',
+  })
+  assert.equal(after.providers.relay.apiKey, '${secret:relay-key}')
+  assert.equal(after.providers.relay.baseUrl, undefined)
+
+  // Removing one field keeps the other; removing both collapses back to the bare ID.
+  const keyOnly = mod.setModelConnectionInYaml(withUrl, 'relay', 'plain', { baseUrl: null })
+  assert.deepEqual(mod.inspectModelsYaml(keyOnly).modelConnections['relay/plain'], { apiKey: '${secret:relay-plain-key}' })
+  assert.equal(mod.setModelConnectionInYaml(withUrl, 'relay', 'plain', { baseUrl: null, apiKey: null }), raw)
+
+  // A model that already has other fields keeps them across set and reset.
+  const tuned = mod.setModelConnectionInYaml(raw, 'relay', 'tuned', { apiKey: 'sk-direct' })
+  assert.match(tuned, /contextLimit: 100000\n\s+apiKey: sk-direct/)
+  assert.equal(mod.setModelConnectionInYaml(tuned, 'relay', 'tuned', { apiKey: null }), raw)
+  // Empty strings are never written.
+  assert.equal(mod.setModelConnectionInYaml(raw, 'relay', 'tuned', { baseUrl: '', apiKey: '' }), raw)
+})
+
+test('model test requests merge the model connection over the provider draft', () => {
+  const effectiveProvider = { serviceDeclared: 'openai', providerType: 'openai-responses', baseUrl: 'https://api.openai.com/v1' }
+  const rawProvider = { apiKey: '${secret:relay-key}', extraHeaders: { 'X-Team': 'core', 'X-Mode': 'a' } }
+  const base = { providerKey: 'relay', modelId: 'fast', upstreamModelId: 'gpt-fast', rawProvider, effectiveProvider }
+
+  // Key only: the provider's service and protocol stay.
+  assert.deepEqual(mod.buildModelTestRequest({ ...base, connection: { apiKey: '${secret:fast-key}' } }), {
+    providerKey: 'relay',
+    modelId: 'fast',
+    model: 'gpt-fast',
+    service: 'openai',
+    providerType: 'openai-responses',
+    apiKey: '${secret:fast-key}',
+    extraHeaders: { 'X-Team': 'core', 'X-Mode': 'a' },
+  })
+
+  // URL only: no service, the provider key is forwarded, model headers win per name.
+  assert.deepEqual(
+    mod.buildModelTestRequest({
+      ...base,
+      connection: { baseUrl: 'https://other.example/v1', extraHeaders: { 'X-Mode': 'b' } },
+    }),
+    {
+      providerKey: 'relay',
+      modelId: 'fast',
+      model: 'gpt-fast',
+      providerType: 'openai-responses',
+      baseUrl: 'https://other.example/v1',
+      apiKey: '${secret:relay-key}',
+      extraHeaders: { 'X-Team': 'core', 'X-Mode': 'b' },
+    }
+  )
+
+  // Without a service the provider URL is sent; a keyless provider sends no key; the local ID is the fallback model.
+  const keyless = mod.buildModelTestRequest({
+    ...base,
+    upstreamModelId: '',
+    rawProvider: {},
+    effectiveProvider: { serviceDeclared: null, providerType: 'openai-completions', baseUrl: 'http://127.0.0.1:9/v1' },
+    connection: undefined,
+  })
+  assert.deepEqual(keyless, {
+    providerKey: 'relay',
+    modelId: 'fast',
+    model: 'fast',
+    providerType: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:9/v1',
+  })
+  assert.equal(mod.secretNameForModel('Relay', 'gpt-5.1/fast'), 'relay-gpt-5-1-fast-key')
+})

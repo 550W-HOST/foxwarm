@@ -181,6 +181,25 @@ export type EffectiveModelLeaf = {
   fields: Record<string, EffectiveFieldProvenance>
   suggestions: ModelSuggestion[]
   warnings: string[]
+  /** The model's effective connection: its own `baseUrl`/`apiKey` where set, else the provider's. */
+  baseUrl?: string | null
+  service?: string | null
+  hasKey?: boolean
+  requiresKey?: boolean
+  keyPlaceholder?: boolean
+  missingSecrets?: string[]
+}
+
+/** A model object's own connection fields as written in YAML. */
+export type ModelConnectionFields = {
+  baseUrl?: string
+  apiKey?: string
+  extraHeaders?: Record<string, string | number | boolean>
+}
+
+/** True when a model sets its own endpoint or key instead of using its provider's. */
+export function hasConnectionOverride(conn: ModelConnectionFields | undefined): boolean {
+  return conn?.baseUrl !== undefined || conn?.apiKey !== undefined
 }
 
 export type RedundantSetting = {
@@ -299,6 +318,8 @@ export type ModelsYamlOutline =
       modelFieldEditability: Record<string, Record<string, EditabilityInfo>>
       /** False when removing a model row would drop a referenced anchor or touch a non-editable sequence. */
       modelRemovable: Record<string, boolean>
+      /** Per concrete leaf: connection fields its model object declares (absent for a bare ID). */
+      modelConnections: Record<string, ModelConnectionFields>
       otherEntries: YamlOtherEntry[]
     }
   | {
@@ -1055,6 +1076,7 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   const modelEditability: Record<string, EditabilityInfo> = {}
   const modelFieldEditability: Record<string, Record<string, EditabilityInfo>> = {}
   const modelRemovable: Record<string, boolean> = {}
+  const modelConnections: Record<string, ModelConnectionFields> = {}
   const otherEntries: YamlOtherEntry[] = []
 
   // Top-level keys outside default / providers / models
@@ -1190,6 +1212,14 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
               if (name) fields[name] = rowEdit.editable ? nodeEditability(pair.value, aliasCounts, true) : rowEdit
             }
             modelFieldEditability[leafKey] = fields
+            const conn: ModelConnectionFields = {}
+            const leafUrl = scalarString(resolveYamlAlias(doc, row.get('baseUrl', true)))?.trim()
+            const leafKeyValue = scalarString(resolveYamlAlias(doc, row.get('apiKey', true)))
+            const leafHeaders = readExtraHeaders(doc, row)
+            if (leafUrl) conn.baseUrl = leafUrl
+            if (leafKeyValue !== undefined) conn.apiKey = leafKeyValue
+            if (leafHeaders) conn.extraHeaders = leafHeaders
+            if (Object.keys(conn).length > 0) modelConnections[leafKey] = conn
           }
         }
       }
@@ -1256,6 +1286,7 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
     modelEditability,
     modelFieldEditability,
     modelRemovable,
+    modelConnections,
     otherEntries,
   }
 }
@@ -2037,6 +2068,72 @@ export function removeModelFieldInYaml(
     seq.items[idx] = scalar
   }
   return finalizeDoc(doc)
+}
+
+/** `null` removes the model's own value so it uses the provider's again; `undefined` leaves it as is. */
+export type ModelConnectionPatch = {
+  baseUrl?: string | null
+  apiKey?: string | null
+}
+
+export function setModelConnectionInYaml(
+  raw: string,
+  providerKey: string,
+  modelId: string,
+  patch: ModelConnectionPatch
+): string {
+  let next = raw
+  // Writes go first so a removal never collapses the model object while another field is still to be set.
+  for (const field of ['baseUrl', 'apiKey'] as const) {
+    const value = patch[field]
+    if (typeof value === 'string' && value) next = setModelFieldInYaml(next, providerKey, modelId, field, value)
+  }
+  for (const field of ['baseUrl', 'apiKey'] as const) {
+    const value = patch[field]
+    if (value === null || value === '') next = removeModelFieldInYaml(next, providerKey, modelId, field)
+  }
+  return next
+}
+
+export function secretNameForModel(providerKey: string, modelId: string): string {
+  return secretNameForProvider(`${providerKey}-${modelId}`)
+}
+
+export type ModelTestInput = {
+  providerKey: string
+  modelId: string
+  upstreamModelId: string
+  rawProvider: Pick<RawProviderInfo, 'apiKey' | 'extraHeaders'>
+  effectiveProvider: { serviceDeclared: string | null; providerType: string; baseUrl: string | null }
+  connection: ModelConnectionFields | undefined
+}
+
+/**
+ * The `/setup/models/test` body for one model of the current draft: the provider's connection with the
+ * model's own URL, key and headers merged over it. A model URL replaces the provider's `service`.
+ */
+export function buildModelTestRequest(input: ModelTestInput): Record<string, unknown> {
+  const { connection: conn, effectiveProvider: eff, rawProvider: raw } = input
+  const body: Record<string, unknown> = {
+    providerKey: input.providerKey,
+    modelId: input.modelId,
+    model: input.upstreamModelId || input.modelId,
+  }
+  if (conn?.baseUrl) {
+    body.providerType = eff.providerType || 'openai-responses'
+    body.baseUrl = conn.baseUrl
+  } else if (eff.serviceDeclared) {
+    body.service = eff.serviceDeclared
+    if (eff.providerType) body.providerType = eff.providerType
+  } else {
+    body.providerType = eff.providerType || 'openai-responses'
+    if (eff.baseUrl) body.baseUrl = eff.baseUrl
+  }
+  const apiKey = conn?.apiKey !== undefined ? conn.apiKey : raw.apiKey
+  if (apiKey) body.apiKey = apiKey
+  const headers = { ...(raw.extraHeaders ?? {}), ...(conn?.extraHeaders ?? {}) }
+  if (Object.keys(headers).length > 0) body.extraHeaders = headers
+  return body
 }
 
 export function removeProviderFieldInYaml(raw: string, providerKey: string, field: string): string {
