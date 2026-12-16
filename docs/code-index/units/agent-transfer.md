@@ -51,7 +51,7 @@ The [export service](./agent-transfer-export.md) owns snapshots, storage and cle
 
 ## Offline conversion
 
-`foxwarm agent convert --input FILE.fwagent --out NEW_DIRECTORY [--import-as NAME]` requires an existing parent and a name for `main`. Both builds validate and stage a new key, minimal config, native stores, authorities and Agent tree, verify and publish by exclusive rename. The sibling `.report.json` lists every omission and remap. Review it, memory, skills and rules, then configure models. Exit: 0 converted, 1 failure, 2 usage.
+`foxwarm agent convert --input FILE.fwagent --out NEW_DIRECTORY [--import-as NAME]` requires an existing parent and a name for `main`. Stage a fresh key, minimal config, stores, authorities and Agent tree; verify before exclusive rename. Managed and NativeAOT builds stream authorities with [generated metadata](./dotnet-serialization.md). Review all omissions and remaps in the sibling `.report.json`, memory, skills and rules, then set up models. Exit: 0 converted, 1 failure, 2 usage.
 
 ## Administrator HTTP contract
 

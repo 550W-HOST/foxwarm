@@ -311,7 +311,7 @@ internal sealed class StandaloneStage(string root, SessionCatalog catalog)
     {
         var id = (string)authority["id"]!;
         using (var output = NewFile(State("sessions/" + id + ".json")))
-            JsonSerializer.Serialize(output, authority, JsonData.Options);
+            JsonSerializer.Serialize(output, authority, MainJsonContext.Text.JsonObject);
         var projection = SessionCatalog.Project(authority);
         using var titles = Command(
                 "SELECT display,archived,pinned,excerpt FROM titles WHERE id=$p0",
