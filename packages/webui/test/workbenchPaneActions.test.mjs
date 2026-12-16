@@ -73,6 +73,14 @@ test('adjacent panes across a grid are only those that overlap the shared edge',
   assert.deepEqual(neighbors(utils, grid, 'a', measured), ['right:b', 'bottom:c', 'bottom:d'])
 })
 
+test('several neighbors along one edge are named by place, or numbered when there are more than three', async () => {
+  const { getEdgeNeighborPosition } = await loadTypeScriptModule('../src/workbench/utils.ts')
+  const places = count => Array.from({ length: count }, (_, index) => getEdgeNeighborPosition(index, count))
+  assert.deepEqual(places(2), ['start', 'end'])
+  assert.deepEqual(places(3), ['start', 'middle', 'end'])
+  assert.deepEqual(places(5), [1, 2, 3, 4, 5])
+})
+
 test('a removed pane gives its share to the neighbor that receives its tabs', async () => {
   const { removePaneFromLayout } = await loadTypeScriptModule('../src/workbench/utils.ts')
   const row = split('root', 'row', [pane('a'), pane('b'), pane('c')], [30, 40, 30])

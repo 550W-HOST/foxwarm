@@ -5,6 +5,7 @@ import WorkbenchTabs, { type WorkbenchTabRevealRequest } from './WorkbenchTabs'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { WorkbenchPaneEdge, WorkbenchPaneRect, WorkbenchTab } from '../workbench/types'
+import { getEdgeNeighborPosition } from '../workbench/utils'
 import { useI18n } from '../i18n/react'
 import { isHistoryButton } from '../workbenchShortcuts'
 
@@ -72,11 +73,14 @@ function ToolbarButton({ title, disabled, onClick, children, collapseMarker }: {
   )
 }
 
+// Panes beside a left or right edge stack top to bottom; above or below, they run left to right.
+const STACKED = { start: 'workbench.pane.position.top', end: 'workbench.pane.position.bottom', nth: 'workbench.pane.position.fromTop' } as const
+const SIDE_BY_SIDE = { start: 'workbench.pane.position.left', end: 'workbench.pane.position.right', nth: 'workbench.pane.position.fromLeft' } as const
 const MERGE_ITEMS = {
-  left: { label: 'workbench.pane.mergeLeft', named: 'workbench.pane.mergeLeftNamed', Icon: ArrowLeftToLine },
-  right: { label: 'workbench.pane.mergeRight', named: 'workbench.pane.mergeRightNamed', Icon: ArrowRightToLine },
-  top: { label: 'workbench.pane.mergeUp', named: 'workbench.pane.mergeUpNamed', Icon: ArrowUpToLine },
-  bottom: { label: 'workbench.pane.mergeDown', named: 'workbench.pane.mergeDownNamed', Icon: ArrowDownToLine },
+  left: { label: 'workbench.pane.mergeLeft', places: STACKED, Icon: ArrowLeftToLine },
+  right: { label: 'workbench.pane.mergeRight', places: STACKED, Icon: ArrowRightToLine },
+  top: { label: 'workbench.pane.mergeUp', places: SIDE_BY_SIDE, Icon: ArrowUpToLine },
+  bottom: { label: 'workbench.pane.mergeDown', places: SIDE_BY_SIDE, Icon: ArrowDownToLine },
 } as const
 
 export type WorkbenchPaneToolbarProps = {
@@ -103,13 +107,24 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
     if (!menu) return []
     const result: ContextMenuEntry[] = menu.targets.map((target) => {
       const item = MERGE_ITEMS[target.edge]
-      // Several panes along one edge are told apart by the tab each one shows, in their order on screen.
-      const named = !!target.title && menu.targets.filter((other) => other.edge === target.edge).length > 1
-      const label = named ? t(item.named, { title: target.title }) : t(item.label)
+      const action = t(item.label)
+      // Several panes along one edge are told apart by their place on screen, which holds even when
+      // their tabs share a title or a header doesn't show it; the title helps where it is shown.
+      const along = menu.targets.filter((other) => other.edge === target.edge)
+      let label = action
+      if (along.length > 1) {
+        const place = getEdgeNeighborPosition(along.indexOf(target), along.length)
+        const position = typeof place === 'number' ? t(item.places.nth, { index: place })
+          : place === 'middle' ? t('workbench.pane.position.middle')
+          : t(place === 'start' ? item.places.start : item.places.end)
+        label = target.title
+          ? t('workbench.pane.mergeAtNamed', { action, position, title: target.title })
+          : t('workbench.pane.mergeAt', { action, position })
+      }
       return {
         key: `merge:${target.paneId}`,
         label: <span className="block max-w-[18rem] truncate">{label}</span>,
-        title: named ? label : undefined,
+        title: label === action ? undefined : label,
         icon: <item.Icon className="h-4 w-4" />,
         onSelect: () => onMergePane(target.paneId),
       }
@@ -126,9 +141,10 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
     return result
   }, [menu, onCloseAllTabs, onMergePane, t, tabCount])
 
-  // Every pane of a split has a neighbor; a lone pane offers only closing several tabs.
-  if (!multiPane && tabCount < 2) return null
-  const open = (anchor: HTMLElement, keyboard: boolean) => setMenu({ anchor, keyboard, targets: multiPane ? getMergeTargets() : [] })
+  // A lone pane has no pane controls; its tab menu still closes several tabs. Every pane of a split
+  // has a neighbor, so the menu is never empty there.
+  if (!multiPane) return null
+  const open = (anchor: HTMLElement, keyboard: boolean) => setMenu({ anchor, keyboard, targets: getMergeTargets() })
   const title = t('workbench.pane.actions')
   // The menu renders in a portal but its events still pass through the pane in React; they must not
   // focus the pane or start a pane drag before an item acts.

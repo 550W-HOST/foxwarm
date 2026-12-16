@@ -31,11 +31,12 @@ try {
     assert.equal(created.status, 200, JSON.stringify(created.body))
     return created.body.terminal
   }
-  const [server, client] = [await terminal('api-server'), await terminal('web-client')]
+  // Two terminals in one directory: their tabs share a title.
+  const [server, client, serverAgain] = [await terminal('api-server'), await terminal('web-client'), await terminal('api-server')]
   const chatTab = (id, extra = {}) => ({ id: `chat:${id}`, type: 'chat', sessionId: id, title: id, ...extra })
   const terminalTab = record => ({ id: `terminal:${record.id}`, type: 'terminal', terminalId: record.id, nodeId: 'master', cwd: record.cwd, title: record.cwd.split('/').pop() })
-  const tabs = Object.fromEntries([chatTab(notes), chatTab(research, { preview: true }), chatTab(review), terminalTab(server), terminalTab(client)].map(tab => [tab.id, tab]))
-  const T = { notes: `chat:${notes}`, research: `chat:${research}`, review: `chat:${review}`, server: `terminal:${server.id}`, client: `terminal:${client.id}` }
+  const tabs = Object.fromEntries([chatTab(notes), chatTab(research, { preview: true }), chatTab(review), terminalTab(server), terminalTab(client), terminalTab(serverAgain)].map(tab => [tab.id, tab]))
+  const T = { notes: `chat:${notes}`, research: `chat:${research}`, review: `chat:${review}`, server: `terminal:${server.id}`, client: `terminal:${client.id}`, serverAgain: `terminal:${serverAgain.id}` }
   const pane = (id, tabIds, extra = {}) => ({ id, kind: 'pane', tabIds, activeTabId: extra.activeTabId || tabIds[0], collapsed: false, ...extra })
   const split = (id, direction, children, sizes) => ({ id, kind: 'split', direction, sizes: sizes || children.map(() => 100 / children.length), children })
 
@@ -88,8 +89,8 @@ try {
   await seed(nested(), { focus: 'left', route: T.research })
   const reviewTitle = await title(T.review), serverTitle = await title(T.server)
   assert.deepEqual(await openPaneMenu('left'), [
-    `merge:right-top|${en.text('workbench.pane.mergeRightNamed', { title: reviewTitle })}`,
-    `merge:right-bottom|${en.text('workbench.pane.mergeRightNamed', { title: serverTitle })}`,
+    `merge:right-top|${en.text('workbench.pane.mergeAtNamed', { action: en.text('workbench.pane.mergeRight'), position: en.text('workbench.pane.position.top'), title: reviewTitle })}`,
+    `merge:right-bottom|${en.text('workbench.pane.mergeAtNamed', { action: en.text('workbench.pane.mergeRight'), position: en.text('workbench.pane.position.bottom'), title: serverTitle })}`,
     '---',
     `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
   ], 'two panes along the right edge are named by the tab each shows, top first')
@@ -169,10 +170,12 @@ try {
   assert.equal(await marked(T.client), true, 'the shown Terminal kept its emulator')
   assert.equal(terminalStreams.length, clientStreams, 'merging opened no terminal connection')
   assert.deepEqual(terminalDeletes, [])
-  // A lone pane with several tabs offers closing them; there is nothing to merge into.
-  assert.deepEqual(await openPaneMenu('chat'), [`close-tabs|${en.text('workbench.pane.closeTabs', { count: 3 })}`])
+  // A lone pane has no pane controls, also with several tabs; its tab menu closes them.
+  assert.equal(await page.$$eval('[data-workbench-pane-actions], [data-workbench-pane-collapse]', nodes => nodes.length), 0, 'a lone pane has no pane menu or Collapse')
+  await page.click(`[data-tab-id="${T.server}"]`, { button: 'right' })
+  await page.waitForSelector('[role="menu"]', { visible: true })
+  assert(JSON.stringify(await menuItems()).includes(`close-all|${en.text('workbench.menu.closeAll')}`))
   await closeMenu()
-  assert.equal(await page.$$eval(`[data-workbench-pane-collapse]`, nodes => nodes.length), 0, 'a lone pane has no Collapse')
 
   // ── Closing a pane's tabs closes each tab: the pane goes, its Sessions and PTYs keep running.
   await seed(split('root', 'row', [pane('chat', [T.notes]), pane('mixed', [T.research, T.server, T.client], { activeTabId: T.server })]), { focus: 'mixed', route: T.server })
@@ -219,17 +222,29 @@ try {
   assert.equal(await route(), '#tab/' + T.notes)
 
   // ── Chinese copy.
+  // Three panes along one edge, two of them Terminals with the same title whose headers show
+  // status, Node and PID rather than the title: their place on screen tells them apart.
   await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
-  await seed(nested(), { focus: 'left', route: T.research })
+  await seed(split('root', 'row', [
+    pane('left', [T.notes, T.research], { activeTabId: T.research }),
+    split('right', 'column', [pane('right-top', [T.review]), pane('right-middle', [T.server]), pane('right-bottom', [T.serverAgain])]),
+  ], [55, 45]), { focus: 'left', route: T.research })
+  assert.equal(await title(T.server), await title(T.serverAgain))
+  const zhRight = position => ({ action: zh.text('workbench.pane.mergeRight'), position: zh.text(`workbench.pane.position.${position}`) })
   assert.deepEqual(await openPaneMenu('left'), [
-    `merge:right-top|${zh.text('workbench.pane.mergeRightNamed', { title: await title(T.review) })}`,
-    `merge:right-bottom|${zh.text('workbench.pane.mergeRightNamed', { title: await title(T.server) })}`,
+    `merge:right-top|${zh.text('workbench.pane.mergeAtNamed', { ...zhRight('top'), title: await title(T.review) })}`,
+    `merge:right-middle|${zh.text('workbench.pane.mergeAtNamed', { ...zhRight('middle'), title: await title(T.server) })}`,
+    `merge:right-bottom|${zh.text('workbench.pane.mergeAtNamed', { ...zhRight('bottom'), title: await title(T.serverAgain) })}`,
     '---',
     `close-tabs|${zh.text('workbench.pane.closeTabs', { count: 2 })}`,
   ])
   await shot('nested-pane-menu-zh')
   await closeMenu()
-  await openPaneMenu('right-top')
+  // A single neighbor on an edge keeps the plain direction.
+  assert.deepEqual(await openPaneMenu('right-top'), [
+    `merge:left|${zh.text('workbench.pane.mergeLeft')}`,
+    `merge:right-middle|${zh.text('workbench.pane.mergeDown')}`,
+  ])
   await shot('single-tab-pane-menu-zh')
   await closeMenu()
   await page.click(`[data-tab-id="${T.notes}"]`, { button: 'right' })

@@ -235,6 +235,15 @@ export function findAdjacentPanes(
   return result
 }
 
+/**
+ * Where one of `count` panes along an edge sits in screen order (top to bottom, left to right):
+ * up to three are named by place, longer runs are numbered from the start.
+ */
+export function getEdgeNeighborPosition(index: number, count: number): 'start' | 'middle' | 'end' | number {
+  if (count > 3) return index + 1
+  return index === 0 ? 'start' : index === count - 1 ? 'end' : 'middle'
+}
+
 export function mapLayoutTree(node: WorkbenchLayoutNode, updater: (node: WorkbenchLayoutNode) => WorkbenchLayoutNode): WorkbenchLayoutNode {
   const nextNode = isSplitNode(node)
     ? updater({
