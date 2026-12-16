@@ -422,9 +422,16 @@ internal static partial class OperationDeclarations
                 Branch("accept", "accept", Op("agent.view", "targetAgent=caller-agent")),
                 Branch("reject", "reject", Op("agent.view", "targetAgent=caller-agent")),
                 Branch("facts", "facts", Op("agent.view", "targetAgent=caller-agent")),
+                Branch("proposeSkill", "proposeSkill", Op("agent.view", "targetAgent=caller-agent")),
             ],
             [
                 Primary(),
+                Sub(
+                    "skill-read",
+                    "builtin:skill",
+                    "load of the current shared skill file before proposing edits",
+                    "action:proposeSkill"
+                ),
                 Sub(
                     "memory-write",
                     "builtin:edit_memory",

@@ -56,6 +56,13 @@ const provider = createServer(async (request, response) => {
       complete(final('```json\n' + JSON.stringify({ proposals }) + '\n```'))
       return
     }
+    if (input.includes('PROP-TASK:shared') && body.tools?.length && !body.input.some(item => item.call_id === 'file-shared')) {
+      complete([{ type: 'function_call', call_id: 'file-shared', name: 'ctl', arguments: JSON.stringify({
+        command: 'skill propose preview SKILL.md --content @text --reason @why',
+        values: { text: '# Preview\nBuild before previewing.', why: 'Share the preview steps.' },
+      }) }])
+      return
+    }
     complete(final('Done: ' + ([...input.matchAll(/PROP-TASK:([a-z]+)/g)].at(-1)?.[1] || 'none')))
   } catch (error) { failures.push(String(error.stack || error)); if (!response.headersSent) response.writeHead(500); response.end() }
 })
@@ -240,6 +247,21 @@ try {
   await page.waitForSelector('[data-proposal-agent-panel] [data-proposal-runs]', { visible: true })
   assert.equal(await page.$$eval('[data-proposal-run]', rows => rows.length), 2)
   await shot('08-agent-settings')
+  await send('shared')
+  await click('[data-proposal-status="open"]')
+  const group = '[data-proposal-group="@skills"]'
+  await page.waitForSelector(`${group} [data-proposal-row]`, { visible: true })
+  assert.equal(await page.$(`${group} .proposals-group-actions`), null)
+  const shared = (await fixture.api('GET', '/api/proposals?status=open')).body.proposals.find(p => p.source === 'direct')
+  assert.equal(shared.sourceSessionId, SESSION)
+  assert.equal(shared.targetAgent, '@skills')
+  await openDetail(shared.id)
+  const detail = `[data-proposal-detail="${shared.id}"]`
+  assert((await textIn(detail)).includes('Build before previewing.'))
+  assert.equal(await page.$eval(`${detail} dl`, root => [...root.querySelectorAll('button')].some(button => button.textContent === '@skills')), false)
+  await click(`${detail} [data-proposal-accept]`)
+  await notice(shared.id)
+  assert.equal(await readFile(join(fixture.data, 'agents', '@skills', 'preview', 'SKILL.md'), 'utf8'), shared.content)
   assert.deepEqual(failures, [])
   console.log('proposals e2e passed' + (shots ? ' (screenshots: ' + suffix + ')' : ''))
 } catch (error) {

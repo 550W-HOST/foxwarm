@@ -122,6 +122,7 @@ internal sealed partial class ProposalService
             var chain = manager.AgentMetadata.InheritanceChain(owner.Agent);
             var instruction = ReviewPrompts.Review(
                 range.Locator,
+                chain,
                 archivedNote,
                 blocks.ToString().TrimEnd(),
                 skills,
@@ -133,6 +134,7 @@ internal sealed partial class ProposalService
             );
             var targets = chain.ToHashSet(StringComparer.Ordinal);
             targets.Add(ProposalTargets.Framework);
+            targets.Add(Skills.SharedDirectory);
             var validator = new ProposalValidator
             {
                 Targets = Targets,

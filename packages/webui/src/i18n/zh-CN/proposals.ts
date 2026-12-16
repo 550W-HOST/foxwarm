@@ -17,6 +17,8 @@ const zh: Translation<typeof en> = {
   'proposals.kind.note': '备忘',
   'proposals.edited': '已编辑',
   'proposals.source.review': '复盘',
+  'proposals.source.direct': '直接提交',
+  'proposals.sharedSkills': '共享技能',
   'proposals.source.facts': '事实提升',
   'proposals.fromSession': '来自 {session}',
   'proposals.proposedAgain': '又被提出 {count} 次',

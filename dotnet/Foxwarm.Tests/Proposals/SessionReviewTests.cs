@@ -59,6 +59,16 @@ public sealed class SessionReviewTests
                                                 }
                                             ),
                                             ["evidence"] = new JsonArray("msg#1-2"),
+                                        },
+                                        new JsonObject
+                                        {
+                                            ["kind"] = "skill",
+                                            ["target"] = new JsonObject { ["agent"] = "@skills", ["skill"] = "build" },
+                                            ["rule"] = "Share the build sequence.",
+                                            ["reason"] = "It applies to every Agent.",
+                                            ["create"] = true,
+                                            ["content"] = "Build before testing.",
+                                            ["evidence"] = new JsonArray("msg#1-2"),
                                         }
                                     ),
                                 }.ToJsonString()
@@ -121,7 +131,9 @@ public sealed class SessionReviewTests
         string summary;
         lock (replies)
             summary = Assert.Single(replies.Skip(1));
-        Assert.Contains("1 new proposal", summary);
+        Assert.Contains("2 new proposal", summary);
+        var shared = Assert.Single(f.Manager.Proposals.Store.List(["@skills"], [ProposalStatuses.Open]));
+        Assert.Equal("Build before testing.", shared.Draft.Content);
 
         // The reviewed Session is unchanged: history, version, cache key.
         var after = owner.Entry.Snapshot();

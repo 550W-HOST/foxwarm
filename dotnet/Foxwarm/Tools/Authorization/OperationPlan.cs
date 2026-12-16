@@ -1300,6 +1300,10 @@ internal sealed partial record OperationPlan(
                             )
                         );
                     break;
+                case (_, "skill-read"):
+                    if (Proposals.ProposalTools.SharedSkillRead(args) is { } load)
+                        yield return Planned(request: load);
+                    break;
                 case (_, "target-view"):
                     // review_session of another Session views it first; the caller's own needs
                     // no view (aliases resolve at run time).

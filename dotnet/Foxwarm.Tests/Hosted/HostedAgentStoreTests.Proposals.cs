@@ -6,6 +6,34 @@ namespace Foxwarm.Tests.Hosted;
 public sealed partial class HostedAgentStoreTests
 {
     [Fact]
+    public async Task Direct_shared_skill_proposals_are_owned_by_the_installation_and_rechecked_on_accept()
+    {
+        await using var f = await StoreFixture.Create(true);
+        var service = f.Manager.Proposals;
+        var admin = ProposalDecider.Administrator(f.Manager, "tester");
+        const string key = "@skills/guide/SKILL.md";
+        var filed = await f.Call("ctl", new() { ["command"] = "skill propose guide SKILL.md --content guide --reason Share" });
+        Assert.True((bool?)filed["created"], filed.ToJsonString());
+        var id = (string)filed["proposalId"]!;
+        Assert.Null(f.Store.Stat(null, key));
+        var self = ProposalTools.Decider(f.Manager, f.Inner.Owner);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.AcceptAsync(id, self, false, null, null));
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.RejectAsync(id, self, null));
+        Assert.Equal(AcceptOutcome.Applied, (await service.AcceptAsync(id, admin, false, null, null)).Outcome);
+        Assert.Equal("guide", await f.Store.ReadTextAsync(null, key, default));
+        var edit = await f.Call("ctl", new()
+        {
+            ["command"] = "skill propose guide SKILL.md --edits @e --reason Update",
+            ["values"] = System.Text.Json.Nodes.JsonNode.Parse("""{"e":[{"oldText":"guide","newText":"steps"}]}"""),
+        });
+        Assert.True((bool?)edit["created"], edit.ToJsonString());
+        await f.Store.WriteAsync(null, key, "changed"u8.ToArray(), null, default);
+        var result = await service.AcceptAsync((string)edit["proposalId"]!, admin, true, null, null);
+        Assert.Equal(AcceptOutcome.Stale, result.Outcome);
+        Assert.Equal("changed", await f.Store.ReadTextAsync(null, key, default));
+    }
+
+    [Fact]
     public async Task Skill_decisions_keep_folder_authority_generations_and_quotas()
     {
         await using var f = await StoreFixture.Create(true);

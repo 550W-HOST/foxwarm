@@ -24,7 +24,7 @@ internal static class ProposalTools
   {
     "type": "function",
     "name": "proposals",
-    "description": "List, show, accept or reject memory and skill proposals of this Session's Agent family, or run fact promotion. Accept and reject only after the user decided; a memory or skill edit is applied with this Session's own permission to edit that file, and a note becomes a Task for the Session that should carry it out.",
+    "description": "List, show, accept or reject memory and skill proposals of this Session's Agent family, propose a change to a shared skill (proposeSkill), or run fact promotion. Accept and reject only after the user decided; a memory or skill edit is applied with this Session's own permission to edit that file, and a note becomes a Task for the Session that should carry it out. Only an administrator can accept or reject a shared-skill proposal.",
     "strict": false,
     "parameters": {
       "type": "object",
@@ -32,7 +32,33 @@ internal static class ProposalTools
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["list", "show", "accept", "reject", "facts"]
+          "enum": ["list", "show", "accept", "reject", "facts", "proposeSkill"]
+        },
+        "skillName": {
+          "type": "string",
+          "description": "proposeSkill: Name of the shared skill. Nested names use slashes."
+        },
+        "path": {
+          "type": "string",
+          "description": "proposeSkill: File within the skill, for example SKILL.md or references/guide.md."
+        },
+        "content": {
+          "type": "string",
+          "description": "proposeSkill: Complete text of a new file, up to 20,000 characters. Only for a file that doesn't exist yet."
+        },
+        "edits": {
+          "type": "array",
+          "description": "proposeSkill: Exact replacements for an existing file: an array of {oldText, newText}, where each oldText matches exactly once. Up to 20,000 characters in total.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "oldText": { "type": "string" }, "newText": { "type": "string" } },
+            "required": ["oldText", "newText"]
+          }
+        },
+        "reason": {
+          "type": "string",
+          "description": "proposeSkill: One line, up to 400 characters, telling the administrator why the change is needed."
         },
         "agentName": {
           "type": "string",
@@ -103,6 +129,8 @@ internal static class ProposalTools
     )
     {
         var draft = proposal.Draft;
+        if (draft.Target.Agent == Skills.SharedDirectory)
+            throw new InvalidDataException("Only an administrator can decide a shared-skill proposal.");
         if (draft.Kind == "note")
             return
             [
@@ -224,6 +252,8 @@ internal static class ProposalTools
         CancellationToken token
     )
     {
+        if (SessionWait.Text(args["action"]) == "proposeSkill")
+            return await ProposeSkillAsync(manager, owner, args, token);
         ToolRegistry.Keys(
             args,
             ["action", "agentName", "status", "proposalId", "rebase", "sessionId", "note"]
@@ -333,9 +363,86 @@ internal static class ProposalTools
             }
             default:
                 throw new InvalidDataException(
-                    "action must be list, show, accept, reject or facts."
+                    "action must be list, show, accept, reject, facts or proposeSkill."
                 );
         }
+    }
+
+    // Edits check the current text. Use the same load request in approval planning and at
+    // execution; filing a new file doesn't read any skill content.
+    internal static ResolvedTool? SharedSkillRead(JsonObject args)
+    {
+        if (args["edits"] is not JsonArray { Count: > 0 })
+            return null;
+        var load = new JsonObject { ["action"] = "load", ["skillName"] = SessionWait.Text(args["skillName"])?.Trim() };
+        if (SessionWait.Text(args["path"])?.Trim() is { } path and not "SKILL.md")
+            load["path"] = path;
+        return new("skill", "builtin", "skill", load);
+    }
+
+    private static async Task<JsonObject> ProposeSkillAsync(
+        SessionManager manager,
+        SessionOwner owner,
+        JsonObject args,
+        CancellationToken token
+    )
+    {
+        ToolRegistry.Keys(args, ["action", "skillName", "path", "reason", "content", "edits"]);
+        var skill = Required(args, "skillName");
+        var path = Required(args, "path");
+        var reason = Required(args, "reason");
+        if (reason.Length > ProposalValidator.ReasonLimit || reason.Contains('\n') || reason.Contains('\r'))
+            throw new InvalidDataException($"reason must be one line of at most {ProposalValidator.ReasonLimit} characters.");
+        var target = new ProposalTarget(Skills.SharedDirectory, Skill: skill, Path: path);
+        var content = SessionWait.Text(args["content"]);
+        if (args.ContainsKey("content") == args.ContainsKey("edits")
+            || content is null && args["edits"] is not JsonArray { Count: > 0 })
+            throw new InvalidDataException("Give content for a new file or edits for an existing file.");
+        var edits = new List<ProposalEdit>();
+        if (args["edits"] is JsonArray replacements)
+        {
+            foreach (var item in replacements)
+            {
+                if (item is not JsonObject pair || pair.Count != 2
+                    || SessionWait.Text(pair["oldText"]) is not { } oldText
+                    || SessionWait.Text(pair["newText"]) is not { } newText)
+                    throw new InvalidDataException("Each edit needs string oldText and newText.");
+                edits.Add(new(oldText, newText));
+            }
+            if (edits.Sum(edit => edit.OldText.Length + edit.NewText.Length) > ProposalValidator.ContentLimit)
+                throw new InvalidDataException($"Edits may contain at most {ProposalValidator.ContentLimit} characters in total.");
+        }
+        var service = manager.Proposals;
+        var file = service.Targets.Resolve("skill", target);
+        var draft = new ProposalDraft("skill", target, reason, reason, edits, content, null, []);
+        if (SharedSkillRead(args) is { } read)
+        {
+            await manager.AuthorizeToolAsync(owner, read, null, token);
+            var info = await manager.SkillCatalog.ResolveAsync(skill, owner.Agent);
+            if (info.SourceType != "shared" || !file.Exists || Skills.ResourcePath(info, path).IsDirectory)
+                throw new InvalidDataException("Load the file from the shared skill before proposing an edit.");
+            var (current, _) = await file.ReadAsync(token);
+            ProposalService.ValidateEdited(draft, current, edits, null);
+            draft = draft with { BaseSha256 = ProposalText.Sha256(current) };
+        }
+        else
+        {
+            if (file.Exists)
+                throw new InvalidDataException("The file already exists. Use edits to propose a change.");
+            ProposalService.ValidateEdited(draft, null, null, content);
+        }
+        var (proposal, created) = service.Store.File(draft, "direct", owner.Agent, owner.Id, null);
+        if (!created && !ProposalService.InFamily(proposal, service.Family(owner.Agent)))
+            return new JsonObject { ["created"] = false, ["output"] = "A matching proposal already exists." };
+        return new JsonObject
+        {
+            ["created"] = created,
+            ["proposalId"] = proposal.Id,
+            ["status"] = proposal.Status,
+            ["output"] = created
+                ? $"Proposal {proposal.Id} awaits an administrator's decision."
+                : $"Matching proposal {proposal.Id} is {proposal.Status}. No new proposal was filed.",
+        };
     }
 
     // ---- review_session ----
@@ -418,7 +525,7 @@ internal static class ProposalTools
             ["target"] = ProposalValidator.Describe(draft.Kind, draft.Target),
             ["rule"] =
                 full || rule.Length <= RuleLimit ? draft.Rule : rule[..(RuleLimit - 3)] + "...",
-            ["source"] = proposal.Source == "facts" ? "fact promotion" : "review",
+            ["source"] = proposal.Source == "facts" ? "fact promotion" : proposal.Source,
             ["sourceSessionId"] = proposal.SourceSessionId,
         };
         if (!full)

@@ -33,8 +33,8 @@ internal sealed record ResolvedProposalFile(
 }
 
 // Resolves proposal targets with the memory tools' and skills' containment rules. Only an
-// Agent's top-level memory files, the installation's framework addition and Agent-local skill
-// files are editable targets; everything else is a note.
+// Agent's top-level memory files, the installation's framework addition, and local or shared
+// skill files are editable targets; everything else is a note.
 internal sealed class ProposalTargets(SessionManager manager)
 {
     internal const string Framework = "framework";
@@ -57,7 +57,8 @@ internal sealed class ProposalTargets(SessionManager manager)
 
     internal ResolvedProposalFile Resolve(string kind, ProposalTarget target)
     {
-        if (!AgentExists(target.Agent))
+        var shared = kind == "skill" && target.Agent == Skills.SharedDirectory;
+        if (!shared && !AgentExists(target.Agent))
             throw new InvalidDataException($"Agent `{target.Agent}` does not exist.");
         ResolvedProposalFile Stored(IAgentStore store, string? agent, string path)
         {
@@ -116,8 +117,14 @@ internal sealed class ProposalTargets(SessionManager manager)
                     "target.path must be a relative path inside the skill directory."
                 );
             if (manager.AgentStore is { } store)
-                return Stored(store, target.Agent, $"skills/{skill}/{relative}");
-            var root = Path.Combine(manager.AgentMetadata.SourceDirectory(target.Agent), "skills");
+                return shared
+                    ? Stored(store, null, $"{Skills.SharedDirectory}/{skill}/{relative}")
+                    : Stored(store, target.Agent, $"skills/{skill}/{relative}");
+            var root = shared
+                ? Path.Combine(manager.AgentMetadata.AgentRoot, Skills.SharedDirectory)
+                : Path.Combine(manager.AgentMetadata.SourceDirectory(target.Agent), "skills");
+            if (shared && new DirectoryInfo(root).LinkTarget is not null)
+                throw new InvalidDataException("The shared skills folder cannot be a symbolic link.");
             full = Path.GetFullPath(Path.Combine(root, skill, relative));
             if (
                 !full.StartsWith(
@@ -169,14 +176,14 @@ internal sealed class ProposalValidator
     // Characters a memory proposal may add to a file (design: about a few lines).
     internal const int MemoryAdditionLimit = 800;
     private const int RuleLimit = 1200;
-    private const int ReasonLimit = 400;
+    internal const int ReasonLimit = 400;
     private const int DetailsLimit = 4000;
     internal const int ContentLimit = 20000;
 
     internal required ProposalTargets Targets { get; init; }
     internal required int MaxProposals { get; init; }
 
-    // Agents whose memory and Agent-local skills this producer may target.
+    // The producer's Agent and installation targets.
     internal required IReadOnlySet<string> TargetAgents { get; init; }
 
     // The Agent a note without a valid owner falls back to.
@@ -426,7 +433,7 @@ internal sealed class ProposalValidator
         }
         catch (InvalidDataException error)
         {
-            var shown = shownFiles.Add(Describe(kind, target))
+            var shown = target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
                 ? $" Current text of {Describe(kind, target)}:\n{Bounded(current)}"
                 : "";
             problems.Add(error.Message + shown);
@@ -485,6 +492,8 @@ internal sealed class ProposalValidator
         kind switch
         {
             "memory" => $"{target.Agent}/memory/{target.File}",
+            "skill" when target.Agent == Skills.SharedDirectory =>
+                $"{Skills.SharedDirectory}/{target.Skill}/{target.Path ?? "SKILL.md"}",
             "skill" => $"{target.Agent} skill {target.Skill}/{target.Path ?? "SKILL.md"}",
             _ => $"note for {target.Agent}: {target.About}",
         };

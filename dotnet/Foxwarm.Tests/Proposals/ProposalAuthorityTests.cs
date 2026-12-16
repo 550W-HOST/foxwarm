@@ -85,12 +85,12 @@ public sealed class ProposalAuthorityTests
             return tools;
         }
 
-        internal static JsonObject CtlCall(string command) =>
+        internal static JsonObject CtlCall(string command, JsonObject? values = null) =>
             new()
             {
                 ["id"] = "proposal-authority",
                 ["name"] = "ctl",
-                ["args"] = new JsonObject { ["command"] = command },
+                ["args"] = new JsonObject { ["command"] = command, ["values"] = values },
             };
 
         internal async Task<JsonObject> Ctl(SessionOwner owner, string command) =>
@@ -210,6 +210,120 @@ public sealed class ProposalAuthorityTests
     }
 
     [Fact]
+    public async Task A_direct_shared_skill_proposal_needs_no_review_and_only_an_administrator_can_decide()
+    {
+        await using var h = await Host.Create();
+        var manager = h.Manager;
+        var service = manager.Proposals;
+        var admin = ProposalDecider.Administrator(manager, "tester");
+        Assert.False(service.Settings("worker").Enabled);
+        const string command = "skill propose build/guide SKILL.md --content @body --reason @why";
+        const string body = "---\ndescription: Build guide\n---\nBuild first.\n";
+        async Task<JsonObject> FileDraft(SessionOwner owner) => (await h.Tools(owner).ExecuteAsync(
+            Host.CtlCall(command, new() { ["body"] = body, ["why"] = "Make the guide available across Agents." }), default))!.AsObject();
+        var result = await FileDraft(h.Worker);
+        Assert.True((bool?)result["created"], Text(result));
+        var id = (string)result["proposalId"]!;
+        var proposal = h.Store.Get(id)!;
+        Assert.Equal(("direct", "worker", h.Worker.Id), (proposal.Source, proposal.SourceAgent, proposal.SourceSessionId));
+        Assert.Null(proposal.RunId);
+        Assert.Null(service.Reaches(proposal.Draft));
+        Assert.Equal(new("@skills", Skill: "build/guide", Path: "SKILL.md"), proposal.Draft.Target);
+        Assert.Equal(body, proposal.Draft.Content);
+        Assert.False(service.Targets.Resolve("skill", proposal.Draft.Target).Exists);
+        Assert.Equal(id, (string?)(await FileDraft(h.Worker))["proposalId"]);
+        var outsider = await manager.CreateNamedAsync("outsider", "other", null, null);
+        Assert.DoesNotContain(id, Text(await FileDraft(outsider)));
+        Assert.DoesNotContain(id, Text(await h.Ctl(outsider, "proposals list")));
+        Assert.Contains(id, Text(await h.Ctl(h.Worker, "proposals list")));
+        foreach (var action in new[] { "accept", "reject" })
+            Assert.Contains("administrator", Text(await h.Ctl(h.Worker, $"proposals {action} {id}")));
+        Assert.Equal(ProposalStatuses.Open, h.Store.Get(id)!.Status);
+        Assert.Equal(AcceptOutcome.Applied, (await service.AcceptAsync(id, admin, false, null, null)).Outcome);
+        Assert.Equal(body, (await manager.SkillCatalog.LoadAsync("build/guide", "outsider")).Content);
+        Assert.NotNull((await FileDraft(h.Worker))["error"]);
+    }
+
+    [Fact]
+    public async Task Editing_a_shared_resource_checks_the_matching_load_and_confirms_a_changed_base()
+    {
+        await using var h = await Host.Create();
+        var manager = h.Manager;
+        var service = manager.Proposals;
+        var shared = Path.Combine(manager.AgentMetadata.AgentRoot, "@skills");
+        var directory = RunnableSkillTests.WriteSkill(shared, "guide", "", entry: null);
+        var path = Path.Combine(directory, "steps.md");
+        await File.WriteAllTextAsync(path, "Build first.");
+        JsonObject Call() => Host.CtlCall("skill propose guide steps.md --edits @edits --reason Sequence",
+            new() { ["edits"] = new JsonArray(new JsonObject { ["oldText"] = "Build", ["newText"] = "Restore" }) });
+        const string policy = """
+            version: 1
+            rules:
+              - id: control-guide
+                action: ask
+                tool: {source: builtin, name: skill}
+                args: {action: load, skillName: guide, path: steps.md}
+                approval: {approvers: [ops]}
+            """;
+        await h.Policy(policy.Replace("action: ask", "action: deny").Split("approval:")[0]);
+        var denied = (await h.Tools(h.Worker).ExecuteAsync(Call(), default))!.AsObject();
+        Assert.Equal("tool_authorization_denied", denied.FailureCode());
+        Assert.Empty(h.Store.List(null, null));
+        await h.Policy(policy);
+        var call = h.Tools(h.Worker).ExecuteAttributedAsync(Call(), default);
+        var pending = await ApprovalStagingSupport.PendingAsync(h.Worker);
+        Assert.Equal(["skill-read"], ApprovalStagingSupport.CheckIds(pending));
+        Assert.Empty(h.Store.List(null, null));
+        await ApprovalStagingSupport.Approve(manager, h.Worker, pending);
+        var response = (await call.WaitAsync(TimeSpan.FromSeconds(30))).Response!.AsObject();
+        Assert.Null(response["error"]);
+        var id = (string)response["proposalId"]!;
+        Assert.Equal("Build first.", await File.ReadAllTextAsync(path));
+        var admin = ProposalDecider.Administrator(manager, "tester");
+        await File.AppendAllTextAsync(path, " Then test.");
+        Assert.Equal(AcceptOutcome.NeedsRebase, (await service.AcceptAsync(id, admin, false, null, null)).Outcome);
+        Assert.Equal(AcceptOutcome.Applied, (await service.AcceptAsync(id, admin, true, null, null)).Outcome);
+        Assert.Equal("Restore first. Then test.", await File.ReadAllTextAsync(path));
+        await h.Policy("version: 1\nrules: []");
+        RunnableSkillTests.WriteSkill(Path.Combine(manager.AgentDirectory("worker"), "skills"), "guide", "", entry: null);
+        Assert.Contains("shared skill", Text((await h.Tools(h.Worker).ExecuteAsync(Call(), default))!.AsObject()));
+    }
+
+    [Fact]
+    public async Task A_shared_skill_draft_rejects_ambiguous_oversized_or_unsafe_changes()
+    {
+        await using var h = await Host.Create();
+        var shared = Path.Combine(h.Manager.AgentMetadata.AgentRoot, "@skills");
+        var outside = Directory.CreateDirectory(Path.Combine(h.F.Work, "other")).FullName;
+        var oversized = new string('a', 20001);
+        foreach (var command in new[]
+        {
+            "guide SKILL.md --reason Missing",
+            "guide SKILL.md --content new --edits [] --reason Both",
+            "guide SKILL.md --content @big --reason Long",
+            "guide SKILL.md --edits @edits --reason Long",
+            "guide SKILL.md --content new --reason @big",
+            "guide SKILL.md --content new --reason @lines",
+            "guide SKILL.md --content new --reason Local --agent-name worker",
+            "../guide SKILL.md --content new --reason Escape",
+            "guide ../memory/file --content new --reason Escape",
+        })
+        {
+            var values = new JsonObject();
+            if (command.Contains("@big")) values["big"] = oversized;
+            if (command.Contains("@lines")) values["lines"] = "First\nSecond";
+            if (command.Contains("@edits"))
+                values["edits"] = new JsonArray(new JsonObject { ["oldText"] = "x", ["newText"] = oversized });
+            var input = Host.CtlCall("skill propose " + command, values);
+            var response = (await h.Tools(h.Worker).ExecuteAsync(input, default))!.AsObject();
+            Assert.True(response["error"] is not null, command + ": " + response);
+        }
+        Directory.CreateSymbolicLink(shared, outside);
+        Assert.NotNull((await h.Ctl(h.Worker, "skill propose guide SKILL.md --content new --reason Link"))["error"]);
+        Assert.Empty(h.Store.List(null, null));
+    }
+
+    [Fact]
     public async Task An_asking_memory_write_rule_asks_before_the_proposal_is_applied()
     {
         await using var h = await Host.Create();
@@ -300,6 +414,8 @@ public sealed class ProposalAuthorityTests
         Assert.DoesNotContain("proposals list", Text(noun));
         Assert.Contains("not available", Text(await h.Ctl(restricted, "proposals list --help")));
         Assert.True(Failed(await h.Ctl(restricted, "proposals list")));
+        Assert.DoesNotContain("skill propose", Text(await h.Ctl(restricted, "skill")));
+        Assert.True(Failed(await h.Ctl(restricted, "skill propose guide SKILL.md --content guide --reason Share")));
         Assert.True(Failed(await h.Ctl(restricted, "session review")));
         Assert.DoesNotContain("session review", Text(await h.Ctl(restricted, "session")));
     }

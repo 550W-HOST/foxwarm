@@ -16,6 +16,8 @@ export default {
   'proposals.kind.note': 'Note',
   'proposals.edited': 'Edited',
   'proposals.source.review': 'Review',
+  'proposals.source.direct': 'Direct submission',
+  'proposals.sharedSkills': 'Shared skills',
   'proposals.source.facts': 'Fact promotion',
   'proposals.fromSession': 'From {session}',
   'proposals.proposedAgain': { one: 'Proposed again once', other: 'Proposed again {count} times' },

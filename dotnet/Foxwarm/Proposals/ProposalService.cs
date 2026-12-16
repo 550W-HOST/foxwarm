@@ -150,10 +150,10 @@ internal sealed partial class ProposalService : IAsyncDisposable
         family.Contains(proposal.TargetAgent) || family.Contains(proposal.SourceAgent);
 
     // Every Agent a memory or skill edit reaches: the owner and the Agents inheriting from it.
-    // Null for the framework addition, which reaches every Agent.
+    // Null for installation-wide targets. A higher-priority skill may shadow a shared one.
     internal IReadOnlyList<string>? Reaches(ProposalDraft draft)
     {
-        if (draft.Target.Agent == ProposalTargets.Framework)
+        if (draft.Target.Agent is ProposalTargets.Framework or Skills.SharedDirectory)
             return null;
         var agents = manager.AgentMetadata;
         var seen = new List<string> { draft.Target.Agent };

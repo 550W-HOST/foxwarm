@@ -83,6 +83,7 @@ internal static partial class OperationDeclarations
             "builtin:proposals#handoff-task"
         ),
         Site("Proposals/ProposalTools.cs", "ReviewAsync", 1, Tool, "builtin:review_session#target-view"),
+        Site("Proposals/ProposalTools.cs", "ProposeSkillAsync", 1, Tool, "builtin:proposals#skill-read"),
         Site(
             Staging,
             "RequireCreationTargetAsync",

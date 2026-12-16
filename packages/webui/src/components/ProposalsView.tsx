@@ -125,7 +125,7 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
       <div className="proposals-row-rule" title={proposal.rule}><ProposalText text={proposal.rule} /></div>
       <div className="proposals-row-meta">
         <span>{proposal.kind === 'note' ? proposal.target.about : proposal.targetLabel}</span>
-        <span>{proposal.source === 'facts' ? t('proposals.source.facts') : proposal.sourceSessionId ? t('proposals.fromSession', { session: proposal.sourceSessionId }) : t('proposals.source.review')}</span>
+        <span>{proposal.source === 'direct' ? t('proposals.source.direct') : proposal.source === 'facts' ? t('proposals.source.facts') : proposal.sourceSessionId ? t('proposals.fromSession', { session: proposal.sourceSessionId }) : t('proposals.source.review')}</span>
         {proposal.occurrences && proposal.occurrences.length > 0 && <span>{t('proposals.proposedAgain', { count: proposal.occurrences.length })}</span>}
       </div>
     </div>
@@ -185,12 +185,12 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
             : groups.length === 0 ? empty()
             : groups.map(([agent, proposals]) => <section key={agent} className="proposals-group" data-proposal-group={agent}>
               <div className="proposals-group-head">
-                <h3>{agent}</h3>
+                <h3>{agent === '@skills' ? t('proposals.sharedSkills') : agent}</h3>
                 <span className="proposals-group-count">{t('proposals.count', { count: proposals.length })}</span>
-                <div className="proposals-group-actions">
+                {agent !== '@skills' && <div className="proposals-group-actions">
                   {reviewState(agentsByName.get(agent), agent)}
                   <button type="button" className="task-button task-icon-button" title={t('proposals.agent.settingsFor', { agent })} aria-label={t('proposals.agent.settingsFor', { agent })} onClick={() => openSettings(agent)}><Settings2 size={14} /></button>
-                </div>
+                </div>}
               </div>
               <div className="proposals-list">{proposals.map(row)}</div>
             </section>)}

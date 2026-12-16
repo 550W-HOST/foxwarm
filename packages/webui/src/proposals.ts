@@ -13,7 +13,7 @@ export type ProposalEdit = { oldText: string; newText: string }
 export type Proposal = {
   id: string
   status: ProposalStatus
-  source: 'review' | 'facts' | string
+  source: 'review' | 'facts' | 'direct' | string
   sourceAgent: string
   sourceSessionId?: string | null
   runId?: string | null

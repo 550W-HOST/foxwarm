@@ -40,6 +40,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 
 ## Behavior
 
+- **Shared skills.** The `@skills` group shows [installation-wide proposals](./proposals.md#shared-skill-proposals) without Agent settings. Direct submissions identify the source Session and the reason. Source-Agent filters and the existing decision flow apply.
 - **Accept.** A `rebase` preview shows a warning in the detail and Accept opens a confirmation dialog with the change in its current-file context; confirming sends `rebase: true`. A `needs-rebase` outcome (the file changed after the detail loaded) opens the same dialog. A stale proposal shows why and offers only Reject.
 - **Note.** Accept becomes Hand off as a task, with a Session selector defaulting to `<agent>/main` and an optional note.
 - **Edit and accept.** Each replacement shows the text it replaces and an editable replacement (a new skill file: its content); the server revalidates and an error stays in the panel. Edited decisions show an Edited chip and the applied version.
