@@ -441,7 +441,7 @@ public sealed class PostgresConfigDocumentsContractTests : ConfigDocumentsContra
         await backend.Documents.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(LocalModels), CancellationToken.None);
         await backend.Documents.ReplaceAsync(ConfigDocumentName.Config, Encoding.UTF8.GetBytes(Callback), CancellationToken.None);
         var configuration = backend.Open();
-        Assert.True(configuration.Hosted);
+        Assert.Equal(TenantProfile.Hosted, configuration.Profile);
         foreach (var raw in new[]
         {
             Callback,

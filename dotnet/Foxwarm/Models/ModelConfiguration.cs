@@ -31,7 +31,6 @@ internal sealed partial class ModelConfiguration
 {
     private readonly StoreGate gate = new();
     private readonly JsonObject? deployment;
-    private readonly TenantProfile profile;
     private readonly IInstanceCredentials? credentials;
     private readonly SemaphoreSlim mutation = new(1);
     private readonly SemaphoreSlim appPersistence = new(1);
@@ -214,7 +213,7 @@ internal sealed partial class ModelConfiguration
         PlatformBudget = sources?.PlatformBudget;
         credentials = sources?.Credentials;
         OperatorCeiling = sources?.OperatorCeiling;
-        profile = sources?.Profile ?? TenantProfile.Hosted;
+        Profile = sources?.Profile;
         // The app file's location is captured before it is read; its `paths` section can move
         // only the other documents.
         var captured = sources?.Documents ?? new FileConfigDocuments(paths);
@@ -421,11 +420,11 @@ internal sealed partial class ModelConfiguration
     // The operator's deployment settings in hosted mode; null in file mode.
     internal JsonObject? Deployment => (JsonObject?)deployment?.DeepClone();
 
-    // Hosted mode: the app configuration is a tenant document over a deployment configuration.
-    internal bool Hosted => deployment is not null;
+    // The grant's profile determines which settings the tenant document may contain.
+    internal TenantProfile? Profile { get; }
 
     // The profile name a hosted runtime records with its prompt snapshots; null in file mode.
-    internal string? PromptProfile => Hosted ? TenantProfiles.Name(profile) : null;
+    internal string? PromptProfile => Profile is { } profile ? TenantProfiles.Name(profile) : null;
 
     // The effective app configuration of an app document: the document itself in file mode,
     // otherwise the tenant document with the deployment settings laid over it. A tenant document
@@ -435,7 +434,7 @@ internal sealed partial class ModelConfiguration
     // and logs paths that aren't tenant settings instead of refusing to start.
     private JsonObject Effective(JsonObject document, bool tenantDocument = false, bool load = false)
     {
-        if (deployment is null)
+        if (Profile is not { } profile)
             return document;
         if (load)
         {
@@ -453,7 +452,7 @@ internal sealed partial class ModelConfiguration
             AppConfigurationSplit.RequireTenantDocument(document, profile);
             AppConfigurationSplit.RequireHostedChannels(document);
         }
-        return AppConfigurationSplit.Merge(deployment, document);
+        return AppConfigurationSplit.Merge(deployment!, document);
     }
 
     internal string ReadCurrentAppRaw() =>

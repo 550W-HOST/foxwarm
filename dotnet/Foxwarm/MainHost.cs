@@ -421,7 +421,7 @@ internal sealed class MainHost : IAsyncDisposable
             // Any remainder when another caller had already started Session shutdown.
             phases?.Mark("sessionShutdown");
         }
-        catch (SessionTurnDrainException error) when (sessions.Storage is Foxwarm.Storage.FileStorageContext)
+        catch (SessionTurnDrainException error) when (sessions.Capabilities.FailFastOnDrainTimeout)
         {
             // Cross-platform, Main-only crash-like exit. No dependency teardown
             // or process-tree kill beneath cancellation-ignoring accepted work.

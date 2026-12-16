@@ -53,7 +53,7 @@ internal sealed class HttpServer
     )
     {
         var address = publicAddress ?? PublicWebAddress.Capture(port, bindAddress: bindAddress);
-        var hosted = sessions.Models.ConfigurationOwner?.Hosted == true;
+        var hosted = sessions.Capabilities.PublicOriginOnly;
         Uri? cookieOrigin = hosted || address.HasConfiguredOrigin ? new Uri(address.Origin) : null;
         Func<string, CancellationToken, Task<bool>>? ownsHostname = null;
         string? tenantSlug = null;
@@ -577,7 +577,7 @@ internal sealed class HttpServer
             }
         );
         new WebhookHttp(accessConfiguration, new SessionRuntime(sessions)).Register(app, address);
-        Foxwarm.Nodes.NodeRoutes.Register(app, sessions, address, usePublicTemplateUrl: sessions.Models.ConfigurationOwner?.Hosted == true);
+        Foxwarm.Nodes.NodeRoutes.Register(app, sessions, address, usePublicTemplateUrl: sessions.Capabilities.PublicOriginOnly);
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);
         InboundMcp.Register(app);

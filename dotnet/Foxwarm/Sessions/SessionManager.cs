@@ -151,7 +151,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Images = new(
             root,
             limitedImageBlobs ?? Storage.ImageBlobs,
-            Foxwarm.Images.TenantImageDecoder.ForStorage(Storage)
+            Storage.ImageDecoder
         );
         Artifacts = new(
             Path.Combine(root, "state", "artifacts"),
@@ -382,7 +382,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             definitions.Add(definition?.DeepClone());
         foreach (var definition in AgentToolDefinitions.Definitions())
         {
-            if (Storage is not Foxwarm.Storage.FileStorageContext && SessionWait.Text(definition?["name"]) is "export_agent" or "unfreeze_agent")
+            if (!Capabilities.FileAgentTools && SessionWait.Text(definition?["name"]) is "export_agent" or "unfreeze_agent")
                 continue;
             definitions.Add(definition?.DeepClone());
         }

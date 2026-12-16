@@ -17,15 +17,6 @@ internal sealed class TenantImageDecoder(
 
     internal static TenantImageDecoder ForTenant(int id) => new(id, Worker, Admission);
 
-    internal static TenantImageDecoder ForStorage(Foxwarm.Storage.IStorageContext storage)
-    {
-#if FOXWARM_HOSTED
-        if (storage is Foxwarm.Hosted.PostgresStorageContext hosted)
-            return ForTenant(hosted.Database.TenantId);
-#endif
-        return Local;
-    }
-
     private async Task<ImageDecoderProcess.Result> Run(
         DecodeOperation op,
         byte[] bytes,

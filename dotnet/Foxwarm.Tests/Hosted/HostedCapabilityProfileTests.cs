@@ -677,6 +677,17 @@ public sealed class HostedCapabilityProfileTests
     }
 
     [Fact]
+    public async Task File_export_commands_follow_the_profile_even_with_a_local_master()
+    {
+        foreach (var profile in new[] { RuntimeCapabilities.File, RuntimeCapabilities.Hosted, RuntimeCapabilities.Operator })
+        {
+            await using var fixture = await Fixture.Create(profile);
+            foreach (var name in new[] { "export_agent", "unfreeze_agent" })
+                Assert.Equal(profile == RuntimeCapabilities.File, fixture.Manager.ToolRegistry.HasBuiltin(name));
+        }
+    }
+
+    [Fact]
     public void A_stored_profile_selects_its_capabilities()
     {
         static object Features(RuntimeCapabilities set) =>
@@ -700,8 +711,11 @@ public sealed class HostedCapabilityProfileTests
         Assert.False(@operator.Egress.Denies(System.Net.IPAddress.Parse("10.0.0.5")));
         Assert.True(@operator.Egress.Denies(System.Net.IPAddress.Parse("10.0.0.4")));
         Assert.Equal(Foxwarm.Net.EgressProfile.Operator, RuntimeCapabilities.Operator.Egress.Profile);
-        // The operator profile has file mode's features; only its stores and egress differ.
+        // The operator has file mode's Main-local features, but shares its process with other tenants.
         Assert.Equal(Features(RuntimeCapabilities.File), Features(RuntimeCapabilities.Operator));
+        Assert.True(RuntimeCapabilities.File.FailFastOnDrainTimeout);
+        Assert.False(hosted.FailFastOnDrainTimeout);
+        Assert.False(@operator.FailFastOnDrainTimeout);
         Assert.Throws<InvalidDataException>(() => TenantProfiles.Parse("file"));
         Assert.Throws<InvalidDataException>(() => TenantProfiles.Parse(null));
     }

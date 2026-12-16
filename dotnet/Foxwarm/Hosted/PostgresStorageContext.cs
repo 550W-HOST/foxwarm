@@ -128,6 +128,9 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
 
     public IBlobStore ImageBlobs => Require(imageBlobs);
 
+    public Foxwarm.Images.TenantImageDecoder ImageDecoder =>
+        Foxwarm.Images.TenantImageDecoder.ForTenant(Database.TenantId);
+
     public IBlobStore ArtifactBlobs => Require(artifactBlobs);
 
     public IAgentStore AgentFiles => Require(agentFiles);

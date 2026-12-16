@@ -35,6 +35,14 @@ internal sealed record RuntimeCapabilities(
     bool LogsView
 )
 {
+    /// <summary>The tenant profile from the grant; null for a standalone installation.</summary>
+    internal TenantProfile? Profile { get; private init; }
+
+    // A master Node on an operator's replica does not make that tenant a file installation.
+    internal bool FileAgentTools => Profile is null;
+    internal bool FailFastOnDrainTimeout => Profile is null;
+    internal bool PublicOriginOnly => Profile is not null;
+
     /// <summary>
     /// Outbound connections of the runtime (<see cref="Net.EgressHttp"/>): unguarded in file mode,
     /// internal destinations denied for hosted tenants. The hosted entry adds the deployment's
@@ -63,6 +71,7 @@ internal sealed record RuntimeCapabilities(
     internal static RuntimeCapabilities Hosted { get; } =
         new(false, true, false, false, false, true, true)
         {
+            Profile = TenantProfile.Hosted,
             Egress = Net.EgressPolicy.Hosted(),
             Limits = Foxwarm.Limits.TenantLimits.Defaults,
         };
@@ -76,6 +85,7 @@ internal sealed record RuntimeCapabilities(
     internal static RuntimeCapabilities Operator { get; } =
         new(true, true, true, true, true, true, true)
         {
+            Profile = TenantProfile.Operator,
             Egress = Net.EgressPolicy.Operator(),
             Limits = Foxwarm.Limits.TenantLimits.Defaults,
         };

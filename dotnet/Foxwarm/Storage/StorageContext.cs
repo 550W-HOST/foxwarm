@@ -23,6 +23,8 @@ internal interface IStorageContext
     /// <summary>Content-addressed image originals.</summary>
     IBlobStore ImageBlobs { get; }
 
+    Foxwarm.Images.TenantImageDecoder ImageDecoder { get; }
+
     /// <summary>Artifact revisions and their resources.</summary>
     IBlobStore ArtifactBlobs { get; }
 
@@ -89,6 +91,8 @@ internal sealed class FileStorageContext : IStorageContext
     public IInstanceCredentials Credentials { get; }
 
     public IBlobStore ImageBlobs { get; }
+
+    public Foxwarm.Images.TenantImageDecoder ImageDecoder => Foxwarm.Images.TenantImageDecoder.Local;
 
     public IBlobStore ArtifactBlobs { get; }
 

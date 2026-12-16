@@ -140,6 +140,8 @@ internal static class HostedTestBackend
 
         public IBlobStore ImageBlobs => Pick(context => context.ImageBlobs);
 
+        public Foxwarm.Images.TenantImageDecoder ImageDecoder => file.ImageDecoder;
+
         public IBlobStore ArtifactBlobs => Pick(context => context.ArtifactBlobs);
 
         public IAgentStore? AgentFiles => Pick(context => context.AgentFiles);
