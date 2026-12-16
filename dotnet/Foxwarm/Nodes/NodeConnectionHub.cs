@@ -18,6 +18,7 @@ internal sealed partial class NodeConnectionHub : IDisposable
     private readonly ConcurrentDictionary<string, Invocation> calls = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource shutdown = new();
     private readonly Timer expiry;
+    private readonly PendingWriteRefs pendingWrites;
     internal ApprovedNodeRegistry Registry { get; }
     internal event Action? Changed;
 
@@ -52,11 +53,13 @@ internal sealed partial class NodeConnectionHub : IDisposable
     internal NodeConnectionHub(
         string root,
         Foxwarm.Storage.IStateDocuments? documents = null,
-        Foxwarm.Storage.IInstanceCredentials? credentials = null
+        Foxwarm.Storage.IInstanceCredentials? credentials = null,
+        PendingWriteRefs? pendingWrites = null
     )
     {
         Registry = new(root, documents, credentials);
         ExecClaims = new(root, credentials);
+        this.pendingWrites = pendingWrites ?? new();
         ExternalExec = new(ExecClaims);
         Registry.Expired += id => RejectSocket(id, "Pairing request expired after 1 hour");
         expiry = new Timer(

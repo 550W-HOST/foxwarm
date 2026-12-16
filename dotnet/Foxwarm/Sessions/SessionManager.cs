@@ -179,7 +179,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             Recording = Storage.Journal.RecordingPolicy,
         };
         RecallTargets = new(this.root);
-        Nodes = new(this.root, Storage.Documents, Storage.Credentials)
+        Nodes = new(this.root, Storage.Documents, Storage.Credentials, pendingWrites)
         {
             MasterNode = Capabilities.MasterNode,
         };

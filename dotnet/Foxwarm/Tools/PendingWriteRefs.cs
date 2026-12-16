@@ -73,9 +73,9 @@ internal sealed class PendingWriteRefs
                     $"Pending write contentRef not found or expired: {id}. Re-run write with content, or use a fresh contentRef from the previous write error."
                 );
             if (
-                lifetime is null
-                    ? entry.SessionId != sessionId || entry.Agent != agent
-                    : !ReferenceEquals(entry.Lifetime, lifetime)
+                entry.SessionId != sessionId
+                || entry.Agent != agent
+                || entry.Lifetime is not null && !ReferenceEquals(entry.Lifetime, lifetime)
             )
                 throw new InvalidDataException(
                     $"Pending write contentRef {id} is not available in this session/agent."
@@ -88,5 +88,13 @@ internal sealed class PendingWriteRefs
     {
         lock (gate)
             entries.Remove(id);
+    }
+
+    internal static string Hint(string pathText, string? id, bool parents)
+    {
+        if (id is null)
+            return " The attempted content was too large to cache for contentRef retry; call write again with content and "
+                + (parents ? "createDirs=true." : "overwrite=true.");
+        return $" The attempted content is cached. Retry write({{ filePath: {JsonData.Serialize(pathText)}, contentRef: {JsonData.Serialize(id)}, overwrite: true{(parents ? ", createDirs: true" : "")} }}). Use contentRef without content, or supply new content to replace it. The same cached text may be written to another permitted path in this session and agent. The contentRef expires in 15 minutes.";
     }
 }

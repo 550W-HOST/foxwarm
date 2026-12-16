@@ -57,6 +57,14 @@ internal sealed partial class NodeConnectionHub
                     ? Detail == $"Persistent exec `{id}` already exists."
                     : Code == "PERSISTENT_EXEC_ID_COLLISION"
             );
+
+        internal NodeToolException WithDetailSuffix(string suffix)
+        {
+            var error = new JsonObject { ["message"] = (Detail ?? "") + suffix };
+            if (Code is not null)
+                error["code"] = Code;
+            return new NodeToolException(error, Started);
+        }
     }
 
     /// <summary>
@@ -143,6 +151,19 @@ internal sealed partial class NodeConnectionHub
         // The tenant's limit on calls in flight to resident Nodes, taken at dispatch, after a
         // legacy edit has read its source (a call of its own).
         using var slot = AdmitCall is null ? null : await AdmitCall(token);
+        if (tool == "write")
+            return await ExecuteWriteAsync(
+                connection,
+                args,
+                sessionId,
+                agent,
+                currentNode,
+                cwd,
+                programmatic,
+                token,
+                owner,
+                pathMetadata
+            );
         if (tool != "exec")
             return await ExecuteOnceAsync(
                 connection,

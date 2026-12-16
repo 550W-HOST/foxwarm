@@ -183,15 +183,17 @@ internal sealed class NodeCoreClient : IAsyncDisposable
         string root,
         Func<NodeClientOptions, NodeClientOptions>? configure = null,
         NodePaths? paths = null,
-        bool authenticated = true
+        bool authenticated = true,
+        string? nodeId = null,
+        string? authToken = null
     )
     {
         Root = root;
         var options = new NodeClientOptions(
             host,
-            authenticated ? "one" : null,
+            authenticated ? nodeId ?? "one" : null,
             null,
-            authenticated ? "synthetic-client-token" : null,
+            authenticated ? authToken ?? "synthetic-client-token" : null,
             null,
             LocalTrigger: false,
             OnStatus: (state, detail) =>
