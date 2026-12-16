@@ -29,12 +29,39 @@ export function externalRuntimeLabel(session: { runtime?: string | null; runtime
   return session.runtimeName === 'claude-code' ? 'Claude Code' : session.runtimeName || 'ACP'
 }
 
-export type ExternalRunResult = { cost?: { amount?: unknown; currency?: unknown }; total_cost_usd?: unknown }
+export type AcpField = 'model' | 'thoughtLevel'
+export type AcpSelector = { currentValue: string; options: { value: string; name: string; group?: string }[] }
+export type ExternalRunResult = {
+  source?: string
+  contextUsed?: number
+  contextSize?: number
+  cost?: { amount?: unknown; currency?: unknown }
+  total_cost_usd?: unknown
+  usage?: Partial<Record<'inputTokens' | 'outputTokens' | 'cachedReadTokens' | 'cachedWriteTokens' | 'thoughtTokens' | 'totalTokens', number>>
+}
+export type ExternalRuntime = {
+  status?: string
+  model?: string
+  thoughtLevel?: string
+  canContinue?: boolean
+  configOptions?: Partial<Record<AcpField, AcpSelector>>
+  selection?: Partial<Record<AcpField, string>>
+  pendingModel?: boolean
+  pendingThoughtLevel?: boolean
+  lastResult?: ExternalRunResult
+}
 
-/** The agent's USD cost estimate for its context, as of its last completed run. */
-export function externalCostEstimate(result: ExternalRunResult | null | undefined): number | undefined {
-  const amount = result?.cost?.currency === 'USD' ? result.cost.amount : result?.total_cost_usd
-  return typeof amount === 'number' && Number.isFinite(amount) ? amount : undefined
+/** The runtime's latest cumulative estimate. Some agents report credits instead of money. */
+export function externalCostEstimate(result: ExternalRunResult | null | undefined) {
+  const { amount, currency } = result?.cost ?? { amount: result?.total_cost_usd, currency: 'USD' }
+  if (typeof amount === 'number' && Number.isFinite(amount) && typeof currency === 'string' && currency) return { amount, currency }
+}
+
+export function externalContextUsage(result: ExternalRunResult | null | undefined) {
+  const { contextUsed: usedTokens, contextSize: capacityTokens } = result || {}
+  if (typeof usedTokens !== 'number' || !Number.isSafeInteger(usedTokens) || usedTokens < 0
+    || typeof capacityTokens !== 'number' || !Number.isSafeInteger(capacityTokens) || capacityTokens <= 0) return null
+  return { usedTokens, capacityTokens, freeTokens: Math.max(0, capacityTokens - usedTokens), usageAnchorKey: null }
 }
 
 export type AgentSummary = {

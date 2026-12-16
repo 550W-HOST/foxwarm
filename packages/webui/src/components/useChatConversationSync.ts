@@ -1,4 +1,4 @@
-import type { ExternalRunResult, SessionRuntimeKind } from '../agentCreation'
+import type { AcpField, ExternalRuntime, SessionRuntimeKind } from '../agentCreation'
 import { isKnownCommand } from '../commandIngress'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { applyToolCallActivity, type ToolCallActivity, type ToolCallActivityEvent } from '../toolCallActivity'
@@ -61,7 +61,7 @@ type ChatSessionRecord = {
   runtime?: SessionRuntimeKind
   /** Configured ACP runtime name of an `acp` Session. */
   runtimeName?: string
-  externalRuntime?: { status?: string; model?: string; canContinue?: boolean; lastResult?: ExternalRunResult }
+  externalRuntime?: ExternalRuntime
   displayName?: string | null
   archived?: boolean
   currentNode?: string | null
@@ -1424,6 +1424,18 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     setSessionRecord(previous => ({ ...(previous || { id: sessionId }), ...settings }))
   }, [sessionId])
 
+  const changeAcpSelection = useCallback(async (field: AcpField, value: string | null, signal: AbortSignal) => {
+    const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/acp-model`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [field]: value }), signal,
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data?.error || t('chat.error.updateModelStatus', { status: response.status }))
+    signal.throwIfAborted()
+    // A live update since the click owns the latest gauges, option set and pending state.
+    setSessionRecord(previous => previous && previous.externalRuntime === sessionRecord?.externalRuntime
+      ? { ...previous, externalRuntime: data.session.externalRuntime } : previous)
+  }, [sessionId, sessionRecord?.externalRuntime])
+
   const retryEarlierHistory = useCallback(() => {
     setEarlierHistoryError(false)
     setContextHistoryError(null)
@@ -1492,5 +1504,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     sendSessionCommand,
     changeQueuedMessage,
     mergeConfirmedSettings,
+    changeAcpSelection,
   }
 }

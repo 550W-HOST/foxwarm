@@ -28,22 +28,26 @@ const legendLabels = {
  * Detailed and Grouped draw it under the context overview, Conversation under the turn
  * scrollbar. It never starts track navigation or a native drag.
  */
-const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, contextUsage, memorySize }: {
+const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, contextUsage: nativeUsage, reportedContext, memorySize }: {
   legendStats: ContextScrollbarLegendStat[]
   contextUsage: ContextScrollbarContextUsage | null
+  reportedContext?: ContextScrollbarContextUsage | null
   memorySize?: MemorySize | null
 }) {
   const { t } = useI18n()
+  // An external runtime owns its context. The rows in Chat cannot tell us its composition.
+  const contextUsage = reportedContext === undefined ? nativeUsage : reportedContext
   const usedFraction = contextUsage ? clamp(contextUsage.usedTokens / contextUsage.capacityTokens) : null
   // With provider usage, the estimated category split is scaled to the measured used share.
   const tooltipLegendStats = useMemo(() => {
+    if (reportedContext !== undefined) return []
     if (!contextUsage) return legendStats
     const rawTotal = legendStats.reduce((total, stat) => total + stat.estimatedTokens, 0)
     return legendStats.map(stat => {
       const tokens = rawTotal > 0 ? contextUsage.usedTokens * stat.estimatedTokens / rawTotal : 0
       return { ...stat, estimatedTokens: tokens, percentage: tokens / contextUsage.capacityTokens * 100 }
     })
-  }, [contextUsage, legendStats])
+  }, [contextUsage, legendStats, reportedContext])
   const usagePercent = usedFraction === null ? null : Math.round(usedFraction * 100)
   const formatTokens = (tokens: number) => `${formatCount(tokens / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}K`
 
@@ -72,6 +76,7 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
         {contextUsage && <>
           <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatTokens(contextUsage.usedTokens), capacity: formatTokens(contextUsage.capacityTokens) })}</div>
           <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
+            {reportedContext && <span className="bg-fw-accent" style={{ width: `${usedFraction! * 100}%` }} />}
             {tooltipLegendStats.map(stat => stat.percentage > 0 && <span key={stat.category} className={`foxwarm-context-scrollbar-category-${stat.category}`} style={{ width: `${stat.percentage}%` }} />)}
           </div>
         </>}
@@ -97,15 +102,16 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
  * pages): it measures active history and the persistent snapshot, as the Detailed overview
  * does, never the rows the view has loaded.
  */
-export const ActiveContextUsageLabel = memo(function ActiveContextUsageLabel({ activeMessages, persistentMemorySnapshot, contextLimit, memorySize }: {
+export const ActiveContextUsageLabel = memo(function ActiveContextUsageLabel({ activeMessages, persistentMemorySnapshot, contextLimit, reportedContext, memorySize }: {
   activeMessages: Message[]
   persistentMemorySnapshot: Message | null
   contextLimit: number | null | undefined
+  reportedContext?: ContextScrollbarContextUsage | null
   memorySize?: MemorySize | null
 }) {
   const legendStats = useMemo(() => getContextScrollbarLegendStats(buildContextScrollbarSegments(activeMessages, persistentMemorySnapshot)), [activeMessages, persistentMemorySnapshot])
   const contextUsage = useMemo(() => getContextScrollbarContextUsage(activeMessages, contextLimit), [activeMessages, contextLimit])
-  return <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} memorySize={memorySize} />
+  return <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} reportedContext={reportedContext} memorySize={memorySize} />
 })
 
 export default ContextUsageLabel

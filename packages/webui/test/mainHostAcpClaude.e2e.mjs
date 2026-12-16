@@ -196,6 +196,25 @@ try {
   assert(lastUser.includes('/security-review CLAUDE-QUALIFY:three'), 'slash text kept: ' + lastUser.slice(0, 400))
   assert.equal(slash.state.session.externalRuntime?.status, 'complete')
 
+  // The adapter offers aliases, then reports the concrete model at init and on usage updates.
+  const options = checkpoint.configOptions
+  assert(options.model.options.some(choice => choice.value === 'sonnet'), JSON.stringify(options))
+  assert.equal(options.mode, undefined)
+  assert.equal((await fixture.api('POST', route + '/acp-model', { model: 'sonnet' })).status, 200)
+  const switched = await turn('switch', [{ text: 'CLAUDE-DONE-switch' }])
+  const changed = switched.state.session.externalRuntime
+  assert.match(switched.requests[0].model, /sonnet/)
+  assert.equal(changed.configOptions.model.currentValue, 'sonnet')
+  assert.notEqual(changed.model, 'default')
+  assert(changed.configOptions.thoughtLevel.options.some(choice => choice.value === 'low'))
+  assert.equal((await fixture.api('POST', route + '/acp-model', { thoughtLevel: 'low' })).status, 200)
+  const effort = await turn('effort', [{ text: 'CLAUDE-DONE-effort' }])
+  assert.equal(effort.state.session.externalRuntime.thoughtLevel, 'low')
+  assert.match(effort.requests[0].model, /sonnet/)
+  assert.equal(effort.requests[0].output_config?.effort, 'low')
+  assert(effort.state.session.externalRuntime.lastResult.usage.inputTokens > 0)
+  assert.equal(effort.state.session.externalRuntime.lastResult.cost.currency, 'USD')
+
   // A model error interrupts the turn; the adapter's streamed copy of it is not kept as text.
   const failed = await turn('four', [{ status: 429 }])
   assert.equal(failed.state.session.externalRuntime?.status, 'interrupted', JSON.stringify(failed.state.session))

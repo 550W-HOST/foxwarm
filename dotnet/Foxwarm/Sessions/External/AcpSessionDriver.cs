@@ -36,9 +36,8 @@ internal sealed class AcpSessionDriver(
     private int echoStart = -1;
     private string? lastMessageId;
     private string? sessionId;
-    private long? contextUsed;
-    private long? contextSize;
-    private JsonObject? cost;
+    private readonly AcpSessionOptions selectors = new();
+    private JsonObject? selection;
 
     private sealed class ToolCall
     {
@@ -78,6 +77,7 @@ internal sealed class AcpSessionDriver(
             );
         home = config.HomeDirectory(Manager.DataRoot);
         contextId = SessionWait.Text(envelope["externalRuntime"]?["contextId"]);
+        selection = envelope["acpSelection"] as JsonObject;
     }
 
     // The private directory is keyed by a Foxwarm context ID: the agent assigns its own session
@@ -224,9 +224,20 @@ internal sealed class AcpSessionDriver(
                 "resume this Session's context"
             );
         }
-        ObserveConfiguration(opened);
         await SaveCheckpointAsync();
+        ObserveConfiguration(opened);
         await ToolsListedAsync();
+        try
+        {
+            await ApplySelectionAsync();
+        }
+        catch (ExternalRuntimeException)
+        {
+            // The input is still pending. Offer the newly discovered choices for correcting
+            // the setting, while restoring the original context and submission frontier.
+            CaptureOptions();
+            throw;
+        }
         var prompt = new JsonArray(input.Select(part => (JsonNode)part.DeepClone()).ToArray());
         foreach (var block in prompt.OfType<JsonObject>())
             if (SessionWait.Text(block["type"]) == "text")
@@ -303,7 +314,12 @@ internal sealed class AcpSessionDriver(
         catch (AcpRequestException error)
         {
             throw new ExternalRuntimeException(
-                DisplayName + " could not " + (purpose ?? method) + ": " + error.Message
+                DisplayName
+                    + " could not "
+                    + (purpose ?? method)
+                    + ": "
+                    + error.Message
+                    + (method == "session/set_config_option" ? SelectionRecovery : "")
             );
         }
     }
@@ -383,7 +399,17 @@ internal sealed class AcpSessionDriver(
             return;
         }
         if (method == "session/update" && parameters["update"] is JsonObject update)
+        {
+            if (
+                SessionWait.Text(update["sessionUpdate"])
+                    is "config_option_update"
+                        or "usage_update"
+                && sessionId is not null
+                && SessionWait.Text(parameters["sessionId"]) != sessionId
+            )
+                return;
             await ObserveAsync(() => UpdateAsync(update));
+        }
         else
             await ObserveAsync(() =>
             {
@@ -438,6 +464,7 @@ internal sealed class AcpSessionDriver(
 
     private async Task UpdateAsync(JsonObject update)
     {
+        var previousModel = SessionWait.Text(Checkpoint["model"]);
         Profile.ObserveUpdate(update, Checkpoint);
         var kind = SessionWait.Text(update["sessionUpdate"]);
         if (kind is "agent_message_chunk" or "agent_thought_chunk" or "tool_call")
@@ -472,14 +499,17 @@ internal sealed class AcpSessionDriver(
                     await ToolCallAsync(callId, update);
                 break;
             case "usage_update":
-                contextUsed = (long?)SessionWait.Number(update["used"]) ?? contextUsed;
-                contextSize = (long?)SessionWait.Number(update["size"]) ?? contextSize;
-                // The agent's own cost estimate for the context, as it last reported it.
-                if (update["cost"] is JsonObject reported)
-                    cost = (JsonObject)reported.DeepClone();
+                var changed = AcpUsage.Update(Checkpoint, update);
+                if (
+                    InputMayBeAccepted
+                    && (changed || previousModel != SessionWait.Text(Checkpoint["model"]))
+                )
+                    await SaveCheckpointAsync();
                 break;
             case "config_option_update":
                 ObserveConfiguration(update);
+                if (InputMayBeAccepted && CaptureOptions())
+                    await SaveCheckpointAsync();
                 break;
         }
     }
@@ -566,26 +596,80 @@ internal sealed class AcpSessionDriver(
 
     private void ObserveConfiguration(JsonObject source)
     {
-        if (!Profile.ConfigurationNamesModel)
-            return;
-        if (SessionWait.Text(source["models"]?["currentModelId"]) is { Length: > 0 } model)
+        if (
+            Profile.ConfigurationNamesModel
+            && SessionWait.Text(source["models"]?["currentModelId"]) is { Length: > 0 } model
+        )
             Checkpoint["model"] = model;
-        foreach (var option in (source["configOptions"] as JsonArray ?? []).OfType<JsonObject>())
-        {
-            var value = SessionWait.Text(option["currentValue"]);
-            if (value is not { Length: > 0 })
-                continue;
-            switch (SessionWait.Text(option["category"]) ?? SessionWait.Text(option["id"]))
-            {
-                case "model":
-                    Checkpoint["model"] = value;
-                    break;
-                case "thought_level":
-                    Checkpoint["thoughtLevel"] = value;
-                    break;
-            }
-        }
+        if (source["configOptions"] is JsonArray entries)
+            selectors.Observe(entries, Checkpoint, Profile.ConfigurationNamesModel);
     }
+
+    private bool CaptureOptions()
+    {
+        if (selectors.Options.Count == 0)
+            return AcpControls.Remove("configOptions");
+        if (JsonNode.DeepEquals(AcpControls["configOptions"], selectors.Options))
+            return false;
+        AcpControls["configOptions"] = selectors.Options.DeepClone();
+        return true;
+    }
+
+    // A new process may reopen a different default. Only this process can say which values
+    // are offered; the reply to changing the model replaces the effort list as well.
+    private async Task ApplySelectionAsync()
+    {
+        foreach (var field in AcpSessionOptions.Fields)
+        {
+            if (SessionWait.Text(selection?[field]) is not { } requested)
+                continue;
+            var label = field == AcpSessionOptions.Model ? "model" : "reasoning effort";
+            if (selectors.ConfigId(field, requested) is not { } id)
+                throw SelectionFailure(label, requested);
+            if (SessionWait.Text(selectors.Options[field]?["currentValue"]) == requested)
+                continue;
+            var response = await SetupAsync(
+                "session/set_config_option",
+                new JsonObject
+                {
+                    ["sessionId"] = sessionId,
+                    ["configId"] = id,
+                    ["value"] = requested,
+                },
+                "set the selected " + label
+            );
+            ObserveConfiguration(response);
+            if (
+                response["configOptions"] is not JsonArray
+                || SessionWait.Text(selectors.Options[field]?["currentValue"]) != requested
+            )
+                throw SelectionFailure(label, requested);
+        }
+        if (
+            SessionWait.Text(selection?["model"]) is { } model
+            && SessionWait.Text(selectors.Options["model"]?["currentValue"]) != model
+        )
+            throw SelectionFailure("model", model);
+        CaptureOptions();
+        if (selection is null)
+            AcpControls.Remove("appliedSelection");
+        else
+            AcpControls["appliedSelection"] = selection.DeepClone();
+    }
+
+    private const string SelectionRecovery =
+        ". Choose another value or let the runtime choose, then Continue; the input is kept.";
+
+    private ExternalRuntimeException SelectionFailure(string label, string requested) =>
+        new(
+            DisplayName
+                + " could not apply the selected "
+                + label
+                + " ("
+                + requested
+                + ")"
+                + SelectionRecovery
+        );
 
     private async Task ResultAsync(JsonObject reply)
     {
@@ -647,19 +731,6 @@ internal sealed class AcpSessionDriver(
         // Fence admission before result publication and process termination.
         Manager.RuntimeCredentials.Retire(Run);
         await CommitTextAsync();
-        var lastResult = new JsonObject
-        {
-            ["source"] = ExternalRuntimeState.Acp,
-            ["stopReason"] = stopReason,
-        };
-        if (usage is not null)
-            lastResult["usage"] = usage.DeepClone();
-        if (contextUsed is not null)
-            lastResult["contextUsed"] = contextUsed;
-        if (contextSize is not null)
-            lastResult["contextSize"] = contextSize;
-        if (cost is not null)
-            lastResult["cost"] = cost;
-        await CompleteAsync(lastResult);
+        await CompleteAsync(AcpUsage.Result(Checkpoint, stopReason, usage));
     }
 }

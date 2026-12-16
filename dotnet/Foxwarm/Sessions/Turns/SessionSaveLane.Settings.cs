@@ -25,6 +25,8 @@ public sealed partial class SessionSaveLane
                 var desired = patch.Any(pair => SessionModelSettings.Fields.Contains(pair.Key))
                     ? SessionModelSettings.Normalize(envelope, patch, models)
                     : new JsonObject();
+                if (patch["acpSelection"] is JsonObject acp)
+                    desired["acpSelection"] = AcpSessionOptions.Change(envelope, acp);
                 if (patch.ContainsKey("compactThresholdTokens"))
                 {
                     var supplied = patch["compactThresholdTokens"];

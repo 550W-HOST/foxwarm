@@ -7,7 +7,7 @@ Secondary files: packages/webui/src/components/ProcessingStatus.tsx, packages/we
 
 Viewport behavior and decisions are in [WebUI Chat Viewport](./webui-chat-viewport.md).
 
-External Continue follows the [runtime checkpoint capability](./session-claude-runtime.md).
+External Continue follows the [runtime checkpoint capability](./session-claude-runtime.md). `changeAcpSelection` posts a single [ACP setting](./session-acp-runtime.md#model-and-usage-controls); an intervening live Session snapshot takes priority over the HTTP response. Both desktop overview modes use the runtime's reported context pair for external Sessions, independent of the native model catalog.
 
 `useChatConversationSync` owns session history, queue, runtime/model state, realtime subscription, uploads and sends. `Chat` owns presentation, settings, ASR, debug, search and viewport. Active context and Archive originals stay separate. `continuousHistory.ts` filters/merges originals, derives loaded-row membership demand, prunes non-leaf CTX traversal and projects active-authoritative rows. [History rules](../behaviors/conversation-and-history.md) and [retrieval invariants](../threads/archive-and-recall.md#d-webui-continuous-chat-history).
 

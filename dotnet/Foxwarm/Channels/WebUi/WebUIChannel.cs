@@ -220,6 +220,33 @@ internal sealed partial class WebUIChannel(
             }
         );
         app.MapPost(
+            "/api/sessions/{id}/acp-model",
+            async (string id, HttpRequest request) =>
+            {
+                if (!sessions.Accepting)
+                    return Results.StatusCode(503);
+                try
+                {
+                    var body =
+                        await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException("ACP model settings must be an object.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    await use.Owner.Entry.SaveLane.CommitSettingsAsync(
+                        new JsonObject { ["acpSelection"] = body },
+                        models
+                    );
+                    return Results.Ok(new JsonObject { ["session"] = use.Owner.BuildDto() });
+                }
+                catch (Exception error)
+                    when (error is JsonException or InvalidDataException or InvalidOperationException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+                }
+            }
+        );
+        app.MapPost(
             "/api/sessions/{id}/child-model",
             async (string id, HttpRequest request) =>
             {

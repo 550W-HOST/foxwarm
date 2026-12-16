@@ -459,6 +459,7 @@ internal sealed partial class SessionOwner
         {
             dto["currentNode"] = PresentedNode(state.AuthorityEnvelope);
             dto["cwd"] = state.AuthorityEnvelope["cwd"]?.DeepClone();
+            AcpSessionOptions.Present(dto, state.AuthorityEnvelope);
         });
         return dto;
     }

@@ -1,5 +1,5 @@
-import { formatUsdCostCompact } from '../usageCost'
-import { isExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -71,7 +71,8 @@ interface ChatComposerProps {
   sessionRuntime?: SessionRuntimeKind
   /** Product label of an external runtime, for example Claude Code. */
   externalRuntimeLabel?: string | null
-  externalCostEstimate?: number
+  externalRuntime?: ExternalRuntime
+  onChangeAcpSelection?: ChangeAcpSelection
   webUiIdentityMode?: boolean
   /** Simple mode: no model, Node or delivery choices, and plain copy. */
   simple?: boolean
@@ -779,7 +780,8 @@ function ModelSelector({
 const ChatComposer = memo(function ChatComposer({
   sessionRuntime,
   externalRuntimeLabel,
-  externalCostEstimate,
+  externalRuntime,
+  onChangeAcpSelection,
   compactModelSelector,
   sessionId,
   webUiIdentityMode = false,
@@ -1733,7 +1735,13 @@ const ChatComposer = memo(function ChatComposer({
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name: externalRuntimeLabel || '' })}>{externalRuntimeLabel} · {currentModelKey || t('composer.externalRuntime.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.externalRuntime.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
+            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <AcpModelPicker
+              key={sessionId}
+              name={externalRuntimeLabel || 'ACP'}
+              runtime={externalRuntime}
+              disabled={unavailable}
+              onChange={onChangeAcpSelection}
+            />}
             {!webUiIdentityMode && !simple && !isExternalRuntime(sessionRuntime) && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}

@@ -7,7 +7,7 @@ async function loadTypeScriptModule(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { buildSessionCreationBody, externalCostEstimate, externalRuntimeLabel, isExternalRuntime, runtimeChoices } = await loadTypeScriptModule('../src/agentCreation.ts')
+const { buildSessionCreationBody, externalContextUsage, externalCostEstimate, externalRuntimeLabel, isExternalRuntime, runtimeChoices } = await loadTypeScriptModule('../src/agentCreation.ts')
 
 test('runtime choices list Claude Code, then configured ACP runtimes by name', () => {
   assert.deepEqual(runtimeChoices({
@@ -36,10 +36,20 @@ test('external Sessions are labelled by runtime and ACP runtime name', () => {
 })
 
 test('the cost estimate reads the agent cost, or the cost of a run before the ACP runtime', () => {
-  assert.equal(externalCostEstimate({ cost: { amount: 0.25, currency: 'USD' } }), 0.25)
-  assert.equal(externalCostEstimate({ cost: { amount: 3, currency: 'EUR' } }), undefined)
-  assert.equal(externalCostEstimate({ total_cost_usd: 1.25 }), 1.25)
+  for (const currency of ['USD', 'EUR', 'credits']) {
+    const cost = { amount: 0.25, currency }
+    assert.deepEqual(externalCostEstimate({ cost }), cost)
+  }
+  assert.deepEqual(externalCostEstimate({ total_cost_usd: 1.25 }), { amount: 1.25, currency: 'USD' })
+  assert.equal(externalCostEstimate({ cost: { amount: 3 } }), undefined)
   assert.equal(externalCostEstimate(undefined), undefined)
+})
+
+test('only a reported context pair contributes occupancy, including zero', () => {
+  assert.equal(externalContextUsage({ usage: { totalTokens: 12 }, contextSize: 50 }), null)
+  assert.equal(externalContextUsage({ contextUsed: 30, contextSize: 0 }), null)
+  assert.equal(externalContextUsage({ contextUsed: 0, contextSize: 50 }).freeTokens, 50)
+  assert.equal(externalContextUsage({ contextUsed: 60, contextSize: 50 }).freeTokens, 0)
 })
 
 test('creation sends an ACP runtime name as the runtime selection', () => {

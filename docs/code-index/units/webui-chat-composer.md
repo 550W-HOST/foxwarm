@@ -1,12 +1,12 @@
 # Unit: webui-chat-composer
 
-Files: packages/webui/src/components/ChatComposer.tsx, packages/webui/src/sendDelivery.ts, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/composerEditorModel.ts, packages/webui/src/components/ComposerAttachmentGrid.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/components/modelFilter.ts, packages/webui/src/messageAttachmentDrafts.ts, packages/webui/test/composerDraft.test.mjs, packages/webui/test/mainHostModelPicker.e2e.mjs
+Files: packages/webui/src/components/ChatComposer.tsx, packages/webui/src/components/AcpModelPicker.tsx, packages/webui/test/mainHostAcpControls.e2e.mjs, packages/webui/test/fixtures/acp-agent.mjs, packages/webui/src/sendDelivery.ts, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/composerEditorModel.ts, packages/webui/src/components/ComposerAttachmentGrid.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/components/modelFilter.ts, packages/webui/src/messageAttachmentDrafts.ts, packages/webui/test/composerDraft.test.mjs, packages/webui/test/mainHostModelPicker.e2e.mjs
 Secondary files: packages/webui/src/imageInputSupport.ts, packages/webui/src/audioInputSupport.ts, packages/webui/src/attachmentRefs.ts, packages/webui/src/attachmentSend.ts, packages/webui/src/components/NodePicker.tsx, packages/webui/test/attachmentSend.test.mjs
 Integration files: packages/webui/src/index.css
 
 ## Purpose
 
-For external Sessions ([Claude Code](./session-claude-runtime.md), [ACP](./session-acp-runtime.md)), the composer replaces the Foxwarm model/effort picker with the runtime label, the observed model and, when the agent reports one, its labeled USD cost estimate (`externalCostEstimate`). Business-tool Node selection remains separate from the trusted Main-local driver.
+For external Sessions, `AcpModelPicker` replaces the Foxwarm model/effort picker in administrator Chat. It shows the runtime and reported model until [ACP options or usage](./session-acp-runtime.md#model-and-usage-controls) become available. Its anchored panel uses the shared `Select`, separates the observed values from the next run's settings, and keeps removing an override available even if its choice disappears. It shows the reported context pair, cumulative estimate with unit and optional counts for the last completed turn. Business-tool Node selection stays separate. `mainHostAcpControls.e2e.mjs` covers live updates, scoped identity exclusion, selection across a Main restart and narrow touch layout.
 
 A rich chat composer component for the web UI that handles ordered ordinary text, pasted-text blocks, and inline image/file attachment segments, plus slash-command autocomplete, audio transcription, model selection, and message submission with versioned draft persistence.
 

@@ -1,4 +1,4 @@
-import { externalCostEstimate, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
+import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
@@ -247,7 +247,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     messages: activeMessages, continuousMessages, continuousHistoryReady, windowedHistory, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
     persistentMemorySnapshot, memorySize, streamingAssistantDraft, toolScriptProgress, toolCallActivity,
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
-    pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings,
+    pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
   } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
   const historyMode = windowedHistory ? 'continuous' : sourceMode
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
@@ -2098,10 +2098,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Conversation draws the context usage label below the turn scrollbar, in the column the
   // rail reserves on desktop (the rail leaves its slot free), once active history is complete.
   const showConversationUsage = workbench && showTurnRail && !isMobile && isFullHistoryLoaded
+  const reportedContext = isExternalRuntime(sessionRecord?.runtime) ? externalContextUsage(sessionRecord?.externalRuntime?.lastResult) : undefined
   const contextLimit = useMemo(() => {
+    if (isExternalRuntime(sessionRecord?.runtime)) return null
     const currentModelKey = sessionRecord?.modelKey
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
-  }, [modelOptions, sessionRecord?.modelKey])
+  }, [modelOptions, sessionRecord?.modelKey, sessionRecord?.runtime])
 
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
@@ -2277,7 +2279,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               />}
               {showConversationUsage && (
                 <div className="foxwarm-context-usage-slot">
-                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} contextLimit={contextLimit} memorySize={webUiIdentityMode ? null : memorySize} />
+                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} contextLimit={contextLimit} reportedContext={reportedContext} memorySize={webUiIdentityMode ? null : memorySize} />
                 </div>
               )}
             </div>
@@ -2291,6 +2293,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 persistentMemorySnapshot={snapshotSystemMessage}
                 memorySize={webUiIdentityMode ? null : memorySize}
                 contextLimit={contextLimit}
+                reportedContext={reportedContext}
                 historyComplete={isFullHistoryLoaded}
                 containerId={chatMessageContainerId}
                 containerRef={messagesContainerRef}
@@ -2422,7 +2425,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
         externalRuntimeLabel={externalRuntimeLabel(sessionRecord)}
-        externalCostEstimate={externalCostEstimate(sessionRecord?.externalRuntime?.lastResult)}
+        externalRuntime={sessionRecord?.externalRuntime}
+        onChangeAcpSelection={changeAcpSelection}
         webUiIdentityMode={webUiIdentityMode}
         currentNode={sessionRecord?.currentNode}
         onChangeNode={updateSessionNode}

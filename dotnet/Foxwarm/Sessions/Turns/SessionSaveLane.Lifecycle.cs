@@ -106,6 +106,7 @@ public sealed partial class SessionSaveLane
             envelope["nextBlockId"] = nextBlock;
             envelope["promptCacheKey"] = cache;
             envelope.Remove(AcpHistory.Key);
+            envelope.Remove("acpControls");
             if (ExternalRuntimeState.IsExternal(envelope))
                 envelope["externalRuntime"] = ExternalRuntimeState.NewCheckpoint(
                     ExternalRuntimeState.RuntimeName(envelope)!
@@ -147,6 +148,7 @@ public sealed partial class SessionSaveLane
                 state.Stopping = false;
                 state.AuthorityEnvelope["promptCacheKey"] = cache;
                 state.AuthorityEnvelope.Remove(AcpHistory.Key);
+                state.AuthorityEnvelope.Remove("acpControls");
                 if (ExternalRuntimeState.IsExternal(envelope))
                     state.AuthorityEnvelope["externalRuntime"] = envelope[
                         "externalRuntime"

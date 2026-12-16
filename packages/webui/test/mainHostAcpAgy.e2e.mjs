@@ -54,12 +54,14 @@ console.log('Qualifying agy ' + version)
 const requests = [], failures = [], steps = new Map()
 // agy reads images only for models it knows to be multimodal.
 const MODEL = 'gemini-3-pro-preview'
+const alternate = 'gemini-4-neon'
+const modelRequests = []
 const gateway = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const bytes of request) raw += bytes
     if (request.method === 'GET' && /models/.test(request.url)) {
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ models: [{ name: 'models/' + MODEL, displayName: MODEL, supportedGenerationMethods: ['generateContent', 'streamGenerateContent'], inputTokenLimit: 1000000, outputTokenLimit: 65536 }] }))
+      response.end(JSON.stringify({ models: [MODEL, alternate].map(id => ({ name: 'models/' + id, displayName: id, supportedGenerationMethods: ['generateContent', 'streamGenerateContent'], inputTokenLimit: 1000000, outputTokenLimit: 65536 })) }))
       return
     }
     if (!/generateContent|streamGenerateContent/.test(request.url)) {
@@ -70,6 +72,7 @@ const gateway = createServer(async (request, response) => {
     let part = { text: 'Qualification title' }
     if (body.tools) {
       requests.push(body)
+      modelRequests.push(request.url)
       const contents = body.contents || []
       let start = -1, key = null
       contents.forEach((content, index) => {
@@ -217,6 +220,22 @@ try {
   const lastUser = JSON.stringify(slash.requests[0].contents.filter(content => content.role === 'user' && JSON.stringify(content).includes('AGY-QUALIFY:three')).at(-1))
   assert(lastUser.includes('/learn AGY-QUALIFY:three'), 'slash text kept: ' + lastUser.slice(0, 400))
   assert.equal(slash.state.session.externalRuntime?.status, 'complete')
+
+  // A model selection must reach the gateway even after a second process has resumed.
+  const options = first.state.session.externalRuntime.configOptions
+  assert(options.model.options.some(choice => choice.value === alternate), JSON.stringify(options))
+  assert.equal(options.mode, undefined)
+  const picked = await fixture.api('POST', route + '/acp-model', { model: alternate })
+  assert.equal(picked.status, 200, JSON.stringify(picked.body))
+  assert.equal(picked.body.session.externalRuntime.pendingModel, true)
+  for (const marker of ['switch', 'reapply']) {
+    const changed = await turn(marker, [{ text: 'AGY-DONE-' + marker }])
+    assert.equal(changed.state.session.externalRuntime.model, alternate)
+    assert(modelRequests.at(-1).includes('/models/' + alternate + ':'), modelRequests.at(-1))
+    const last = changed.state.session.externalRuntime.lastResult
+    assert(last.contextSize > 0 && last.contextUsed > 0)
+    assert.equal(last.usage.outputTokens, 5)
+  }
 
   // A model error becomes a failed turn: interrupted, with the error reported.
   const failed = await turn('four', [{ status: 400 }])

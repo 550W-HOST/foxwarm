@@ -86,6 +86,7 @@ internal static class WebUiContract
             SessionWait.Text(snapshot.AuthorityEnvelope["runtime"]) ?? "foxwarm",
             external
         );
+        AcpSessionOptions.Present(result, snapshot.AuthorityEnvelope);
         return result;
     }
 

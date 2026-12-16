@@ -470,7 +470,8 @@ public sealed partial class LocalSessionTurnHost
     internal async Task<IReadOnlyList<JsonObject>> AppendHistoryMessageStrictAsync(
         JsonObject? message,
         JsonObject? usage = null,
-        JsonObject? externalRuntime = null
+        JsonObject? externalRuntime = null,
+        JsonObject? acpControls = null
     )
     {
         if (message is not null && store is ISessionAuthority persistent)
@@ -485,7 +486,8 @@ public sealed partial class LocalSessionTurnHost
                     finalizing: false,
                     clock,
                     usage,
-                    externalRuntime
+                    externalRuntime,
+                    acpControls
                 )
             )
             .ConfigureAwait(false);
@@ -840,7 +842,8 @@ public sealed partial class LocalSessionTurnHost
         bool finalizing,
         Func<long> clock,
         JsonObject? usage = null,
-        JsonObject? externalRuntime = null
+        JsonObject? externalRuntime = null,
+        JsonObject? acpControls = null
     )
     {
         var capturedNextSeq = state.NextMessageSeq;
@@ -893,6 +896,19 @@ public sealed partial class LocalSessionTurnHost
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
+        // The external checkpoint has a closed version-2 schema. Keep the optional menus
+        // beside it, staged and published by exactly the same save.
+        if (acpControls is not null)
+        {
+            if (acpControls["configOptions"] is null && acpControls["appliedSelection"] is null)
+                stagedEnvelope.Remove("acpControls");
+            else
+            {
+                var controls = (JsonObject)acpControls.DeepClone();
+                controls["promptCacheKey"] = stagedEnvelope["promptCacheKey"]?.DeepClone();
+                stagedEnvelope["acpControls"] = controls;
+            }
+        }
         if (ExternalRuntimeState.IsExternal(stagedEnvelope))
         {
             var latestUser =
@@ -984,6 +1000,13 @@ public sealed partial class LocalSessionTurnHost
                     live.AuthorityEnvelope["externalRuntime"] = stagedEnvelope[
                         "externalRuntime"
                     ]!.DeepClone();
+                if (acpControls is not null)
+                {
+                    if (stagedEnvelope["acpControls"] is { } controls)
+                        live.AuthorityEnvelope["acpControls"] = controls.DeepClone();
+                    else
+                        live.AuthorityEnvelope.Remove("acpControls");
+                }
                 if (usage is not null)
                     live.AuthorityEnvelope["stats"] = stagedEnvelope["stats"]!.DeepClone();
                 if (stagedEnvelope["childHandoffState"] is null)
