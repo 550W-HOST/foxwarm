@@ -22,6 +22,7 @@ import {
   removeProviderFromYaml,
   setAliasInYaml,
   setDefaultModelInYaml,
+  setModelConnectionInYaml,
   setModelFieldInYaml,
   updateProviderSettingsInYaml,
   type AddProviderInput,
@@ -798,6 +799,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
                 >)
               : null
           }
+          rawProvider={modelsOutline.ok ? modelsOutline.providers[selectedLeaf.providerKey] : undefined}
+          connection={modelsOutline.ok ? modelsOutline.modelConnections[selectedLeaf.key] : undefined}
           asOf={effectivePreview?.asOf || servicesCatalog?.asOf || ''}
           knownModels={catalogKnownModels}
           editability={modelsOutline.ok ? modelsOutline.modelEditability[selectedLeaf.key] : undefined}
@@ -809,6 +812,10 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           onRemoveField={(field) =>
             updateModelsYaml(removeModelFieldInYaml(rawModelsYamlRef.current, selectedLeaf.providerKey, selectedLeaf.modelId, field))
           }
+          onApplyConnection={(patch, fallbackNotice) => {
+            if (fallbackNotice) setSecretNotice(fallbackNotice)
+            updateModelsYaml(setModelConnectionInYaml(rawModelsYamlRef.current, selectedLeaf.providerKey, selectedLeaf.modelId, patch))
+          }}
           onOpenYaml={() => setModelsView('yaml')}
           onClose={() => setSelectedModelKey(null)}
         />

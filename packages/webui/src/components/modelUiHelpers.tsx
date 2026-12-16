@@ -1,8 +1,9 @@
 import { useContext, useEffect, type ReactNode } from 'react'
+import { AlertTriangle, KeyRound } from 'lucide-react'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n/react'
-import type { FieldSource } from '../setupModels'
+import { maskApiKey, type FieldSource } from '../setupModels'
 
 const fieldBase = 'min-w-0 rounded-lg border border-fw-border-strong bg-fw-input text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-60'
 export const modelFieldClass = `${fieldBase} h-[38px] px-3 text-sm`
@@ -147,6 +148,50 @@ export function SourcePill({
   return (
     <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${tone}`}>
       {label}
+    </span>
+  )
+}
+
+/** The key of a connection: missing secrets first, then the secret name, a placeholder, a masked key or none. */
+export function ApiKeyChip({ apiKey, missingSecrets = [] }: { apiKey: string | undefined; missingSecrets?: readonly string[] }) {
+  const { t } = useI18n()
+  const masked = maskApiKey(apiKey)
+  if (missingSecrets.length > 0) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-danger-border bg-fw-danger-surface px-2.5 py-0.5 text-xs text-fw-danger">
+        <AlertTriangle className="h-3 w-3" />
+        {t('setup.models.missingSecret', { names: missingSecrets.join(', ') })}
+      </span>
+    )
+  }
+  if (masked.kind === 'secret') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text">
+        <KeyRound className="h-3 w-3 text-fw-text-muted" />
+        {t('setup.models.secretKey', { name: masked.text })}
+      </span>
+    )
+  }
+  if (masked.kind === 'placeholder') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-warning-border bg-fw-warning-surface px-2.5 py-0.5 text-xs text-fw-warning">
+        <KeyRound className="h-3 w-3" />
+        {t('setup.models.placeholderKey')}
+      </span>
+    )
+  }
+  if (masked.kind === 'key') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 font-mono text-xs text-fw-text">
+        <KeyRound className="h-3 w-3 text-fw-text-muted" />
+        {masked.text}
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text-muted">
+      <KeyRound className="h-3 w-3" />
+      {t('setup.models.noKey')}
     </span>
   )
 }

@@ -6,6 +6,7 @@ import {
   Code2,
   KeyRound,
   Loader2,
+  Plug,
   Plus,
   Settings2,
   Trash2,
@@ -18,7 +19,7 @@ import {
   extractHostDisplay,
   formatPricingCompact,
   formatTokenCount,
-  maskApiKey,
+  hasConnectionOverride,
   type EffectiveEffort,
   type EffectiveModelLeaf,
   type EffectivePreview,
@@ -30,7 +31,7 @@ import {
   type RedundantSetting,
 } from '../setupModels'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
-import { modelFieldClass, modelInlineFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
+import { ApiKeyChip, modelFieldClass, modelInlineFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select, { type SelectOption } from './Select'
 
 type ConnectionState =
@@ -457,7 +458,6 @@ export default function ModelsOverview({
               const leaves = leavesByProvider.get(pKey) ?? []
               const modelCount = leaves.length || raw.modelIds.length
               const expanded = isExpanded(pKey, idx)
-              const maskedKey = maskApiKey(raw.apiKey)
               const status = connStatus[pKey] ?? { kind: 'idle' }
               const missingSecrets = concrete?.missingSecrets ?? []
 
@@ -490,33 +490,7 @@ export default function ModelsOverview({
                       <div className="truncate text-xs text-fw-text-muted">{metaParts.join(' · ')}</div>
                     </div>
 
-                    {/* Key chip */}
-                    {missingSecrets.length > 0 ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-danger-border bg-fw-danger-surface px-2.5 py-0.5 text-xs text-fw-danger">
-                        <AlertTriangle className="h-3 w-3" />
-                        {t('setup.models.missingSecret', { names: missingSecrets.join(', ') })}
-                      </span>
-                    ) : maskedKey.kind === 'secret' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text">
-                        <KeyRound className="h-3 w-3 text-fw-text-muted" />
-                        {t('setup.models.secretKey', { name: maskedKey.text })}
-                      </span>
-                    ) : maskedKey.kind === 'placeholder' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-warning-border bg-fw-warning-surface px-2.5 py-0.5 text-xs text-fw-warning">
-                        <KeyRound className="h-3 w-3" />
-                        {t('setup.models.placeholderKey')}
-                      </span>
-                    ) : maskedKey.kind === 'key' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 font-mono text-xs text-fw-text">
-                        <KeyRound className="h-3 w-3 text-fw-text-muted" />
-                        {maskedKey.text}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text-muted">
-                        <KeyRound className="h-3 w-3" />
-                        {t('setup.models.noKey')}
-                      </span>
-                    )}
+                    <ApiKeyChip apiKey={raw.apiKey} missingSecrets={missingSecrets} />
 
                     {/* Connection status */}
                     <span className="ml-auto inline-flex min-w-24 items-center justify-end gap-1.5 text-xs text-fw-text-muted">
@@ -607,6 +581,10 @@ export default function ModelsOverview({
                                   : isFileSet(aud?.source)
                                     ? aud?.source
                                     : img?.source ?? 'standard'
+                                const conn = outline.modelConnections[leaf.key]
+                                const ownConnection = hasConnectionOverride(conn)
+                                const connectionProblem =
+                                  ownConnection && ((leaf.missingSecrets?.length ?? 0) > 0 || leaf.keyPlaceholder === true)
                                 const hasCustomAliasId = leaf.upstreamModelId && leaf.upstreamModelId !== leaf.modelId
                                 const primaryLabel = hasCustomAliasId ? leaf.modelId : leaf.displayName || leaf.modelId
                                 const showAsMatch =
@@ -647,10 +625,36 @@ export default function ModelsOverview({
                                           </span>
                                         )}
                                       </div>
-                                      <div className="mt-0.5 text-[11px] text-fw-text-muted">
-                                        <span className="font-mono">{leaf.upstreamModelId}</span>
-                                        {showAsMatch && (
-                                          <span> · {t('setup.models.asModel', { name: leaf.match.name! })}</span>
+                                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-fw-text-muted">
+                                        <span>
+                                          <span className="font-mono">{leaf.upstreamModelId}</span>
+                                          {showAsMatch && (
+                                            <span> · {t('setup.models.asModel', { name: leaf.match.name! })}</span>
+                                          )}
+                                        </span>
+                                        {ownConnection && (
+                                          <span
+                                            data-model-connection={leaf.key}
+                                            title={t('setup.models.ownConnection')}
+                                            className={`inline-flex max-w-[16rem] items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                                              connectionProblem
+                                                ? 'border-fw-warning-border bg-fw-warning-surface text-fw-warning'
+                                                : 'border-fw-border bg-fw-surface-sunken text-fw-text'
+                                            }`}
+                                          >
+                                            {connectionProblem ? (
+                                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                                            ) : conn?.baseUrl ? (
+                                              <Plug className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
+                                            ) : (
+                                              <KeyRound className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
+                                            )}
+                                            <span className="truncate">
+                                              {conn?.baseUrl
+                                                ? extractHostDisplay((effectiveCurrent && leaf.baseUrl) || conn.baseUrl)
+                                                : t('setup.models.ownKey')}
+                                            </span>
+                                          </span>
                                         )}
                                       </div>
                                     </td>

@@ -12,14 +12,21 @@ import {
   type EffectivePricing,
   type EffectiveProvider,
   type KnownModelRow,
+  type ModelConnectionFields,
+  type ModelConnectionPatch,
+  type RawProviderInfo,
 } from '../setupModels'
 import { ModelMarkTile } from './BrandMarks'
+import ModelConnectionRow from './ModelConnectionRow'
 import { modelInlineFieldClass, sameJsonValue, ModelDialog, SourcePill, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
 interface ModelSheetProps {
   leaf: EffectiveModelLeaf
   provider: Extract<EffectiveProvider, { kind: 'concrete' }> | null
+  rawProvider?: RawProviderInfo
+  /** Connection fields the model object declares in YAML. */
+  connection?: ModelConnectionFields
   asOf: string
   knownModels: readonly KnownModelRow[]
   editability?: EditabilityInfo
@@ -27,6 +34,7 @@ interface ModelSheetProps {
   effectiveCurrent?: boolean
   onSetField: (field: string, value: unknown) => void
   onRemoveField: (field: string) => void
+  onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
   onOpenYaml: () => void
   onClose: () => void
 }
@@ -48,6 +56,8 @@ type EditableField =
 export default function ModelSheet({
   leaf,
   provider,
+  rawProvider,
+  connection,
   asOf,
   knownModels,
   editability,
@@ -55,6 +65,7 @@ export default function ModelSheet({
   effectiveCurrent = true,
   onSetField,
   onRemoveField,
+  onApplyConnection,
   onOpenYaml,
   onClose,
 }: ModelSheetProps) {
@@ -803,6 +814,25 @@ export default function ModelSheet({
             </div>
             <div className={actionCellClass}>{renderAction('upstreamModelId')}</div>
           </div>
+
+          {/* Connection */}
+          <ModelConnectionRow
+            leaf={leaf}
+            provider={provider}
+            rawProvider={rawProvider}
+            connection={connection}
+            canMutate={canMutate && !isFieldSharedLocked('baseUrl') && !isFieldSharedLocked('apiKey')}
+            locked={editable && (isFieldSharedLocked('baseUrl') || isFieldSharedLocked('apiKey'))}
+            effectiveCurrent={effectiveCurrent}
+            rowClass={rowClass}
+            fromCellClass={fromCellClass}
+            actionCellClass={actionCellClass}
+            onApply={onApplyConnection}
+            onOpenYaml={() => {
+              onClose()
+              onOpenYaml()
+            }}
+          />
 
           {/* History reasoning field (Chat Completions) */}
           {showHistoryReasoning && (
