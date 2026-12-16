@@ -10,30 +10,20 @@ internal static class PlatformModelCatalog
     {
         if (value is not JsonObject root || root["providers"] is not JsonObject { Count: > 0 })
             throw new InvalidDataException("platformModels requires a nonempty providers object.");
+        if (root.ContainsKey("apiKey"))
+            throw new InvalidDataException("platformModels forbids inline apiKey; use apiKeyFile on providers or models.");
         var budget = TenantLimits.ReadUsd(root["defaultWeeklyBudgetUsd"], "platformModels.defaultWeeklyBudgetUsd");
         var document = root.DeepClone().AsObject();
         foreach (var (name, raw) in document["providers"]!.AsObject())
         {
-            if (raw is not JsonObject provider || provider.ContainsKey("apiKey") ||
-                HostModels.Text(provider, "apiKeyFile") is not { } file || !Path.IsPathFullyQualified(file))
-                throw new InvalidDataException($"Platform provider {name} requires an absolute apiKeyFile and no inline apiKey.");
-            try
-            {
-                var key = File.ReadAllText(file).Trim();
-                if (key.Length == 0) throw new InvalidDataException($"Empty platform key file: {file}.");
-                provider.Remove("apiKeyFile");
-                provider["apiKey"] = key;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                throw new InvalidDataException($"Cannot read platform key file: {file}.");
-            }
+            if (raw is not JsonObject provider)
+                throw new InvalidDataException($"Platform provider {name} must be an object.");
+            LoadKey(provider, $"Platform provider {name}");
             // Deployment prices are mandatory even for known models. Never fill a missing
             // tariff from the built-in table or apply a tenant's list-price policy.
             provider["listPrices"] = false;
             foreach (var model in HostModels.Members(provider).OfType<JsonObject>())
-                if (model.ContainsKey("apiKey") || model.ContainsKey("apiKeyFile"))
-                    throw new InvalidDataException($"Platform keys belong in {name}.apiKeyFile.");
+                LoadKey(model, $"Platform model {name}/{HostModels.Text(model, "id")}");
         }
         var parsed = HostModels.Parse(document, new());
         foreach (var leaf in parsed.Options)
@@ -45,6 +35,8 @@ internal static class PlatformModelCatalog
                 );
             if (leaf.ProviderType is not ("openai" or "openai-responses"))
                 throw new InvalidDataException($"Platform model {leaf.Key} requires OpenAI Responses HTTP.");
+            if (leaf.Token.Length == 0)
+                throw new InvalidDataException($"Platform model {leaf.Key} requires apiKeyFile on the model or its provider.");
             if (leaf.Configuration["pricing"] is not JsonObject prices)
                 throw new InvalidDataException($"Platform model {leaf.Key} requires pricing.");
             foreach (var band in new[] { prices, prices["longContext"] as JsonObject })
@@ -73,5 +65,27 @@ internal static class PlatformModelCatalog
             parsed = HostModels.Parse(document, new());
         }
         return new(parsed, budget);
+    }
+
+    private static void LoadKey(JsonObject scope, string label)
+    {
+        if (scope.ContainsKey("apiKey"))
+            throw new InvalidDataException($"{label} forbids inline apiKey; use apiKeyFile.");
+        if (!scope.ContainsKey("apiKeyFile"))
+            return;
+        if (HostModels.Text(scope, "apiKeyFile") is not { } file || !Path.IsPathFullyQualified(file))
+            throw new InvalidDataException($"{label} requires an absolute apiKeyFile.");
+        try
+        {
+            var key = File.ReadAllText(file).Trim();
+            if (key.Length == 0)
+                throw new InvalidDataException($"{label} has an empty apiKeyFile: {file}.");
+            scope.Remove("apiKeyFile");
+            scope["apiKey"] = key;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new InvalidDataException($"{label} cannot read apiKeyFile: {file}.");
+        }
     }
 }

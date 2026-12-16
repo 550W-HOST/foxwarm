@@ -326,7 +326,7 @@ public sealed class SetupModelsRoutesTests
         var explicitKey = "sk-explicit-provider-key-112233";
         var observed = new List<(string RequestLine, string? Auth)>();
         await using var legacyPeer = new ScriptedResponsesSequenceServer(
-            4,
+            6,
             (_, stream, request) =>
             {
                 request.Headers.TryGetValue("authorization", out var auth);
@@ -356,12 +356,13 @@ public sealed class SetupModelsRoutesTests
             }
         );
 
-        string? changedPeerAuth = null;
+        var changedPeerAuth = new List<string?>();
         await using var changedPeer = new ScriptedResponsesSequenceServer(
-            1,
+            2,
             (_, stream, request) =>
             {
-                request.Headers.TryGetValue("authorization", out changedPeerAuth);
+                request.Headers.TryGetValue("authorization", out var auth);
+                changedPeerAuth.Add(auth);
                 var listBody = new JsonObject
                 {
                     ["data"] = new JsonArray(new JsonObject { ["id"] = "other-model" }),
@@ -383,12 +384,15 @@ public sealed class SetupModelsRoutesTests
             + "    providerType: openai-completions\n"
             + $"    baseUrl: {legacyBaseUrl}\n"
             + "    models:\n"
+            + $"      - {{id: changed, baseUrl: '{changedPeer.BaseUri}', apiKey: '{explicitKey}'}}\n"
             + "      - legacy-model\n"
             + "  legacy-url:\n"
             + "    providerType: openai-completions\n"
             + $"    apiKey: {explicitKey}\n"
             + "    models:\n"
-            + "      - legacy-model\n";
+            + "      - legacy-model\n"
+            + $"  mixed:\n    providerType: openai-completions\n    baseUrl: '{changedPeer.BaseUri}'\n"
+            + $"    models: [base, {{id: local, baseUrl: '{legacyBaseUrl}', upstreamModelId: vendor/wire}}]\n";
 
         using var temp = new TempDirectory();
         var (host, client, _) = await StartHostAsync(
@@ -464,6 +468,27 @@ public sealed class SetupModelsRoutesTests
             }
         );
         Assert.Equal(HttpStatusCode.OK, changedRes.StatusCode);
-        Assert.DoesNotContain(appKey, changedPeerAuth ?? "", StringComparison.Ordinal);
+        Assert.Null(Assert.Single(changedPeerAuth));
+
+        // A leaf probe matches the saved local ID, independent of its upstream name. A
+        // provider-default endpoint cannot claim a sibling's inherited app key.
+        var probe = new
+        {
+            providerKey = "mixed", providerType = "openai-completions",
+            modelId = "local", baseUrl = legacyBaseUrl,
+        };
+        (await client.PostAsJsonAsync("/api/setup/models/list", probe)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/setup/models/test", new
+        {
+            probe.providerKey, probe.providerType, probe.modelId, probe.baseUrl, model = "vendor/wire",
+        })).EnsureSuccessStatusCode();
+        Assert.Equal("Bearer " + appKey, observed[4].Auth);
+        Assert.Equal("Bearer " + appKey, observed[5].Auth);
+        Assert.Equal("vendor/wire", (string?)JsonNode.Parse((await legacyPeer.RequestAt(5)).Body)!["model"]);
+        (await client.PostAsJsonAsync("/api/setup/models/list", probe with
+        {
+            baseUrl = changedPeer.BaseUri.ToString(),
+        })).EnsureSuccessStatusCode();
+        Assert.Null(changedPeerAuth[1]);
     }
 }

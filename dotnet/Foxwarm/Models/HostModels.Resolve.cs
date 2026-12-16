@@ -1,16 +1,65 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Secrets;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
 internal sealed partial class HostModels
 {
+    internal sealed record Connection(
+        string Type,
+        string BaseUrl,
+        string Token,
+        KnownServiceRow? Service,
+        JsonObject Headers,
+        List<string> MissingSecrets
+    );
+
+    // Select each field before looking up secrets. A missing overridden credential must
+    // neither disable a sibling nor fall through to a different key.
+    private static Connection ResolveConnection(
+        JsonObject provider,
+        JsonObject? model,
+        string type,
+        KnownServiceRow? declaredService,
+        JsonObject llm,
+        KnownModels known,
+        Func<string, string?>? lookupSecret
+    )
+    {
+        var family = type == "anthropic" ? "anthropic" : "openai";
+        var url = model is null ? null : Text(model, "baseUrl")?.Trim();
+        var service = url is null ? declaredService : null;
+        url ??= service?.ResolveBaseUrl(type)
+            ?? Text(provider, "baseUrl")
+            ?? Text(llm, family + "BaseUrl")
+            ?? (family == "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1");
+        var token = (model is null ? null : Text(model, "apiKey"))
+            ?? Text(provider, "apiKey")
+            ?? Text(llm, family + "ApiKey")
+            ?? "";
+        var headers = Map(provider["extraHeaders"], "extraHeaders");
+        foreach (var pair in Map(model?["extraHeaders"], "extraHeaders"))
+            headers[pair.Key] = pair.Value?.DeepClone();
+        var missing = new List<string>();
+        if (lookupSecret is not null)
+        {
+            if (SecretReferences.Contains(token))
+                token = SecretReferences.Resolve(token, lookupSecret, missing);
+            foreach (var (name, value) in headers.ToArray())
+                if (SessionWait.Text(value) is { } text && SecretReferences.Contains(text))
+                    headers[name] = SecretReferences.Resolve(text, lookupSecret, missing);
+        }
+        return new(type, url, token, service ?? known.MatchServiceByBaseUrl(url), headers, missing);
+    }
+
     private static ConcreteHostModel Build(
         RawLeafSpec spec,
         KnownModelMatch match,
         KnownModels known,
         JsonObject defaults,
-        JsonObject llm
+        JsonObject llm,
+        Func<string, string?>? lookupSecret = null
     )
     {
         var providerKey = spec.ProviderKey;
@@ -22,6 +71,7 @@ internal sealed partial class HostModels
         var key = spec.Key;
 
         var config = (JsonObject)provider.DeepClone();
+        config.Remove("models");
         config["providerType"] = type;
         config["model"] = id;
         if (spec.UpstreamModelId is not null)
@@ -31,30 +81,26 @@ internal sealed partial class HostModels
         if (spec.SameModelAs is not null)
             config["sameModelAs"] = spec.SameModelAs;
 
-        var family =
-            type == "anthropic" ? "anthropic"
-            : type is "openai" or "openai-responses" or "openai-ws" or "openai-completions"
-                ? "openai"
-            : null;
-        var url =
-            spec.DeclaredService?.ResolveBaseUrl(type)
-            ?? Text(provider, "baseUrl")
-            ?? (family is null ? null : Text(llm, family + "BaseUrl"))
-            ?? (
-                family == "anthropic" ? "https://api.anthropic.com"
-                : family == "openai" ? "https://api.openai.com/v1"
-                : null
-            );
-        var token =
-            Text(provider, "apiKey")
-            ?? (family is null ? null : Text(llm, family + "ApiKey"))
-            ?? "";
-        config["baseUrl"] = url;
-        config["apiKey"] = token;
         if (model is not null)
+        {
             ValidateDefaults(model, "Model " + key);
-
-        var endpointService = spec.DeclaredService ?? known.MatchServiceByBaseUrl(url);
+            if (model.ContainsKey("baseUrl"))
+            {
+                AppConfigurationRules.HttpUrl(model["baseUrl"], $"Model {key}.baseUrl");
+                config.Remove("service");
+            }
+            if (model.ContainsKey("apiKeyFile"))
+                throw new InvalidDataException($"Model {key} requires apiKey instead of deployment-only apiKeyFile.");
+            if (model.ContainsKey("apiKey") && string.IsNullOrWhiteSpace(Text(model, "apiKey")))
+                throw new InvalidDataException($"Model {key}.apiKey must be a nonempty string.");
+        }
+        var connection = ResolveConnection(
+            provider, model, type, spec.DeclaredService, llm, known, lookupSecret
+        );
+        config["baseUrl"] = connection.BaseUrl;
+        config["apiKey"] = connection.Token;
+        config["extraHeaders"] = connection.Headers;
+        var endpointService = connection.Service;
         var builtin = match.Settings;
         var builtinSource = match.SettingsSource;
         var fields = new Dictionary<string, ResolvedFieldProvenance>(StringComparer.Ordinal);
@@ -162,7 +208,19 @@ internal sealed partial class HostModels
             FallbackSource: imgFmtPick.FallbackSource
         );
 
-        config["textRedaction"] = TextRedactionOptions.Resolve(defaults, provider, model);
+        var detector = TextRedactionOptions.Resolve(defaults, provider, model);
+        if (
+            lookupSecret is not null
+            && detector["enabled"]?.GetValue<bool>() == true
+            && Text(detector, "apiKey") is { } detectorKey
+            && SecretReferences.Contains(detectorKey)
+        )
+            detector["apiKey"] = SecretReferences.Resolve(
+                detectorKey,
+                lookupSecret,
+                connection.MissingSecrets
+            );
+        config["textRedaction"] = detector;
 
         // imageInput
         var builtinImageNode =
@@ -461,10 +519,6 @@ internal sealed partial class HostModels
             );
         }
 
-        var headers = Map(provider["extraHeaders"], "extraHeaders");
-        foreach (var pair in Map(model?["extraHeaders"], "extraHeaders"))
-            headers[pair.Key] = pair.Value?.DeepClone();
-        config["extraHeaders"] = headers;
         config["extraFields"] = Merge(
             Map(provider["extraFields"], "extraFields"),
             Map(model?["extraFields"], "extraFields")
@@ -489,8 +543,8 @@ internal sealed partial class HostModels
             providerKey,
             id,
             type,
-            url,
-            token,
+            connection.BaseUrl,
+            connection.Token,
             context,
             effortAllowed,
             effortDefault,
@@ -498,6 +552,7 @@ internal sealed partial class HostModels
             []
         )
         {
+            MissingSecrets = connection.MissingSecrets,
             DisplayName = match.Model?.Name,
             Resolution = resolution,
             WsSettings = wsSettings.Overlay(model, type),

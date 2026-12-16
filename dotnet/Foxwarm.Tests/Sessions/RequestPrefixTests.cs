@@ -236,6 +236,51 @@ public sealed partial class RequestPrefixTests
         );
     }
 
+    [Fact]
+    public async Task Switching_endpoints_within_a_provider_keeps_WebSocket_continuations_on_their_own_leaf()
+    {
+        using var temp = new TempDirectory();
+        await using var first = await WsPeer.StartAsync();
+        await using var second = await WsPeer.StartAsync();
+        await using var manager = await CreateManager(temp.Path, first.Uri, websocket: true);
+        await manager.Models.ConfigurationOwner!.SaveAsync(new JsonObject
+        {
+            ["yaml"] = $$"""
+                default: synthetic/wire
+                providers:
+                  synthetic:
+                    providerType: openai-ws
+                    baseUrl: '{{first.Uri}}'
+                    apiKey: first-key
+                    models:
+                      - wire
+                      - id: second
+                        upstreamModelId: wire
+                        baseUrl: '{{second.Uri}}'
+                        apiKey: second-key
+                """,
+        });
+        var owner = await manager.CreateNamedAsync("main", "switch", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await Turn(owner);
+        await Turn(owner);
+        await owner.UpdateSettingsAsync(new JsonObject { ["model"] = "synthetic/second" }, false);
+        await Turn(owner);
+        await Turn(owner);
+
+        Assert.Equal("Bearer first-key", Assert.Single(first.Headers)["Authorization"]);
+        Assert.Equal("Bearer second-key", Assert.Single(second.Headers)["Authorization"]);
+        foreach (var peer in new[] { first, second })
+        {
+            Assert.Equal(2, peer.Requests.Count);
+            Assert.Equal("wire", (string?)peer.Requests[0]["model"]);
+            Assert.Null(peer.Requests[0]["previous_response_id"]);
+            Assert.Equal("response-1", (string?)peer.Requests[1]["previous_response_id"]);
+        }
+        Assert.Equal((string?)first.Requests[0]["prompt_cache_key"], (string?)second.Requests[0]["prompt_cache_key"]);
+        Assert.True(second.Requests[0]["input"]!.AsArray().Count > first.Requests[0]["input"]!.AsArray().Count);
+    }
+
     private static async Task<SessionManager> CreateManager(
         string root,
         Uri uri,

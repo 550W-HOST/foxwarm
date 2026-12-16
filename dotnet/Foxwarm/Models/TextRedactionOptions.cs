@@ -209,44 +209,4 @@ internal sealed record TextRedactionOptions(
                 : [],
         };
     }
-
-    // Whether a leaf of this provider sends the detector key configured in models defaults.
-    // A missing referenced defaults key then fails only those providers.
-    internal static bool UsesDefaultApiKey(JsonObject? defaults, JsonObject provider)
-    {
-        if (
-            defaults?["textRedaction"] is not JsonObject inherited
-            || !inherited.ContainsKey("apiKey")
-        )
-            return false;
-        if (provider["textRedaction"] is JsonObject own && own.ContainsKey("apiKey"))
-            return false;
-        JsonNode?[] listed;
-        try
-        {
-            listed = HostModels.Members(provider);
-        }
-        catch (InvalidDataException)
-        {
-            // Catalog parsing reports invalid model lists.
-            return false;
-        }
-        JsonObject?[] members =
-            listed.Length > 0 ? listed.Select(member => member as JsonObject).ToArray() : [null];
-        foreach (var model in members)
-        {
-            if (model?["textRedaction"] is JsonObject leaf && leaf.ContainsKey("apiKey"))
-                continue;
-            try
-            {
-                if (FromResolved(Resolve(defaults, provider, model)) is not null)
-                    return true;
-            }
-            catch (InvalidDataException)
-            {
-                // Catalog parsing reports invalid settings.
-            }
-        }
-        return false;
-    }
 }

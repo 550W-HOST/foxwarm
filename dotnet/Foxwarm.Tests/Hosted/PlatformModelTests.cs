@@ -112,6 +112,7 @@ public sealed class PlatformModelTests
         Assert.Contains(key, Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(yaml)).Message);
         File.WriteAllText(key, "platform-key");
         foreach (var (candidate, error) in new[] {
+            (yaml.Replace("platformModels:", "platformModels:\n  apiKey: inline"), "apiKeyFile"),
             (yaml.Replace("apiKeyFile:", "apiKey:"), "apiKeyFile"),
             (yaml.Replace(", pricing: {cached: 1, input: 2, output: 3, cacheWrite: 2.5, cacheWrite12h: 5}", ""), "pricing"),
             (yaml.Replace(", cacheWrite12h: 5", ""), "shared/chat requires cacheWrite"),
@@ -128,6 +129,38 @@ public sealed class PlatformModelTests
             (yaml.Replace("cacheWrite12h: 5", "cacheWrite12h: 5, imageGeneration: {model: img, textInput: 5}"), "cachedTextInput"),
             (yaml.Replace("cacheWrite12h: 5", "cacheWrite12h: 5, webSearchPerCall: -0.1"), "webSearchPerCall"),
         }) Assert.Contains(error, Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(candidate)).Message);
+    }
+
+    [Fact]
+    public void ModelKeyFilesCanReplaceProviderDefaultsButEveryLeafNeedsAValidKey()
+    {
+        using var temp = new TempDirectory();
+        var file = Path.Combine(temp.Path, "model-key");
+        var empty = Path.Combine(temp.Path, "empty");
+        File.WriteAllText(file, "  fixture-token\n");
+        File.WriteAllText(empty, " \n");
+        var yaml = Definition(file).Replace($"apiKeyFile: {file}", "").Replace("baseUrl: https://upstream.example/v1", "");
+        string With(string settings) => yaml.Replace("id: chat,", $"id: chat, {settings},");
+        var valid = With($"baseUrl: 'https://relay.example/v1', apiKeyFile: '{file}'");
+        var model = DeploymentConfiguration.Parse(valid).Platform!.Catalog.Resolve("shared/chat");
+        Assert.Equal("fixture-token", model.Token);
+        Assert.Equal("https://relay.example/v1", model.BaseUrl);
+        Assert.DoesNotContain(file, model.Configuration.ToJsonString());
+        foreach (var (input, reason) in new[]
+        {
+            (yaml, "requires apiKeyFile"),
+            (With("apiKey: inline"), "inline apiKey"),
+            (With("apiKeyFile: relative"), "absolute apiKeyFile"),
+            (With($"apiKeyFile: '{empty}'"), "empty apiKeyFile"),
+            (With($"apiKeyFile: '{file}.missing'"), "cannot read apiKeyFile"),
+            (valid.Replace("https://relay.example/v1", "relative"), "baseUrl"),
+            (Definition(file).Replace("id: chat,", "id: chat, apiKeyFile: null,"), "absolute apiKeyFile"),
+        })
+        {
+            var error = Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(input));
+            Assert.Contains("shared/chat", error.Message);
+            Assert.Contains(reason, error.Message);
+        }
     }
 
     [Fact]

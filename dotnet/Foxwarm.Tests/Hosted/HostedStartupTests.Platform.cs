@@ -49,6 +49,17 @@ public sealed partial class HostedStartupTests
                 """);
             await LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes("data: " + response.ToJsonString() + "\n\n"));
         });
+        var relayKey = Path.Combine(temp.Path, "relay-key");
+        await File.WriteAllTextAsync(relayKey, "relay-fixture-key\n");
+        await using var relay = new ScriptedResponsesSequenceServer(1, (_, stream, request) =>
+        {
+            Assert.Equal("Bearer relay-fixture-key", request.Headers["Authorization"]);
+            Assert.Equal("vendor/other", (string?)JsonNode.Parse(request.Body)!["model"]);
+            const string completed = """
+                data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":1},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"relay-answer"}]}]}}
+                """;
+            return LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(completed + "\n\n"));
+        });
         var extra = $$"""
             egress: {allow: {hosted: [127.0.0.1]} }
             platformModels:
@@ -63,7 +74,11 @@ public sealed partial class HostedStartupTests
                   imageGeneration: {model: fixture-image}
                   models:
                     - {id: chat, pricing: {{prices}} }
-                    - {id: other, pricing: {{prices}} }
+                    - id: other
+                      upstreamModelId: vendor/other
+                      baseUrl: {{relay.BaseUri}}
+                      apiKeyFile: {{relayKey}}
+                      pricing: {{prices.Replace("input: 2", "input: 5")}}
             """;
         var deployment = DeploymentConfiguration.Parse("health: {port: 3081}\nblobs: {backend: postgres}\n" + extra);
         IStorageContext? storage = null;
@@ -100,6 +115,10 @@ public sealed partial class HostedStartupTests
             Assert.Empty(effective["models"]!.AsArray());
             Assert.DoesNotContain(upstream.BaseUri.ToString(), effective.ToJsonString());
             Assert.DoesNotContain("platform-fixture-key", effective.ToJsonString());
+            var picker = await client.GetStringAsync("api/models");
+            foreach (var projection in new[] { status.ToJsonString(), setup.ToJsonString(), effective.ToJsonString(), picker })
+                foreach (var hidden in new[] { relay.BaseUri.ToString(), "relay-fixture-key", relayKey, "vendor/other" })
+                    Assert.DoesNotContain(hidden, projection);
             Assert.Null(await database.ScalarAsync("SELECT text FROM config_documents WHERE name='models'"));
             Assert.NotNull(await database.ScalarAsync("SELECT text FROM config_documents WHERE name='config'"));
             (await client.PostAsJsonAsync("api/setup/config", new { yaml = "sessionAutoTitle: false" })).EnsureSuccessStatusCode();
@@ -126,9 +145,15 @@ public sealed partial class HostedStartupTests
             status = (await Status())!;
             Assert.Equal(initialEnd, status["periodStart"]!.GetValue<DateTimeOffset>());
             Assert.Equal(0m, (decimal)status["spentUsd"]!);
-            await Turn("New week", "paid-answer-1");
-            Assert.Equal(2, upstream.RequestCount);
-            Assert.Equal(expectedCost, (decimal)(await Status())!["spentUsd"]!);
+            (await client.PostAsJsonAsync("api/sessions/budget/model", new { model = "shared/other" })).EnsureSuccessStatusCode();
+            await Turn("New week", "relay-answer");
+            Assert.Equal(1, upstream.RequestCount);
+            Assert.Equal(1, relay.RequestCount);
+            Assert.Equal(.000053m, (decimal)(await Status())!["spentUsd"]!);
+            await budget.FlushAsync();
+            // Only the runtime clock advanced. The operator projection uses the database's current week.
+            Assert.Equal(.000053m, await database.ScalarAsync(
+                "SELECT spent_usd FROM tenant_platform_spend WHERE period_start=$1", initialEnd));
         }
         finally
         {

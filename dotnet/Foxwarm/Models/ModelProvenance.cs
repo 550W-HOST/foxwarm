@@ -86,8 +86,7 @@ internal static class ModelEffectivePreview
         JsonObject rawRoot,
         HostModels catalog,
         KnownModels? knownModels = null,
-        JsonObject? resolvedRoot = null,
-        JsonObject? resolvedApp = null,
+        JsonObject? app = null,
         bool includeRedundant = true
     )
     {
@@ -116,10 +115,7 @@ internal static class ModelEffectivePreview
             }
             if (rawEntry is not JsonObject providerObj)
                 continue;
-            var resolvedProviderLeaves = concreteLeaves
-                .Values.Where(leaf => leaf.ProviderKey == providerKey)
-                .ToArray();
-            if (resolvedProviderLeaves.Length == 0 && catalog.Contains(providerKey))
+            if (!catalog.ProviderConnections.TryGetValue(providerKey, out var connection))
             {
                 var virt = catalog.Resolve(providerKey);
                 providersJson[providerKey] = new JsonObject
@@ -132,31 +128,24 @@ internal static class ModelEffectivePreview
                 };
                 continue;
             }
-            var sample = resolvedProviderLeaves.FirstOrDefault();
-            if (sample is null)
-                continue;
-            var info = sample.Resolution;
-            var missing = catalog.MissingSecrets.TryGetValue(providerKey, out var missingList)
-                ? missingList
-                : [];
-            var endpointService = info?.EndpointService;
+            var endpointService = connection.Service;
             providersJson[providerKey] = new JsonObject
             {
                 ["kind"] = "concrete",
                 ["service"] = endpointService?.Id,
-                ["serviceDeclared"] = info?.DeclaredServiceId,
-                ["providerType"] = sample.ProviderType,
-                ["baseUrl"] = SanitizeDisplayUrl(sample.BaseUrl),
+                ["serviceDeclared"] = HostModels.Text(providerObj, "service")?.Trim(),
+                ["providerType"] = connection.Type,
+                ["baseUrl"] = SanitizeDisplayUrl(connection.BaseUrl),
                 ["supports"] = new JsonArray(
                     (endpointService?.Supports ?? [])
                         .Select(s => (JsonNode?)JsonValue.Create(s))
                         .ToArray()
                 ),
-                ["requiresKey"] = known.RequiresKeyForBaseUrl(sample.BaseUrl),
-                ["hasKey"] = sample.Token.Trim().Length > 0,
-                ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(sample.Token),
+                ["requiresKey"] = known.RequiresKeyForBaseUrl(connection.BaseUrl),
+                ["hasKey"] = connection.Token.Trim().Length > 0,
+                ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(connection.Token),
                 ["missingSecrets"] = new JsonArray(
-                    missing.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
+                    connection.MissingSecrets.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
                 ),
             };
 
@@ -164,7 +153,7 @@ internal static class ModelEffectivePreview
             if (members.Length == 0)
             {
                 if (concreteLeaves.TryGetValue(providerKey, out var leaf))
-                    modelsJson.Add(LeafJson(leaf));
+                    modelsJson.Add(LeafJson(leaf, known));
             }
             else
             {
@@ -176,7 +165,7 @@ internal static class ModelEffectivePreview
                         : HostModels.Text(item, "id")?.Trim() ?? "";
                     var key = providerKey + "/" + id;
                     if (concreteLeaves.TryGetValue(key, out var leaf))
-                        modelsJson.Add(LeafJson(leaf));
+                        modelsJson.Add(LeafJson(leaf, known));
                 }
             }
         }
@@ -200,8 +189,8 @@ internal static class ModelEffectivePreview
 
         var (redundant, pricingNotes) = includeRedundant
             ? CollectSafeRedundant(
-                resolvedRoot ?? rawRoot,
-                resolvedApp ?? new JsonObject(),
+                rawRoot,
+                app ?? new JsonObject(),
                 concreteLeaves,
                 known
             )
@@ -235,7 +224,7 @@ internal static class ModelEffectivePreview
         return null;
     }
 
-    private static JsonObject LeafJson(ConcreteHostModel leaf)
+    private static JsonObject LeafJson(ConcreteHostModel leaf, KnownModels known)
     {
         var info = leaf.Resolution;
         var fieldsJson = new JsonObject();
@@ -248,6 +237,14 @@ internal static class ModelEffectivePreview
             ["providerKey"] = leaf.ProviderKey,
             ["modelId"] = leaf.ModelId,
             ["upstreamModelId"] = leaf.UpstreamModelId,
+            ["baseUrl"] = SanitizeDisplayUrl(leaf.BaseUrl),
+            ["service"] = info?.EndpointService?.Id,
+            ["requiresKey"] = known.RequiresKeyForBaseUrl(leaf.BaseUrl),
+            ["hasKey"] = leaf.Token.Trim().Length > 0,
+            ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(leaf.Token),
+            ["missingSecrets"] = new JsonArray(
+                leaf.MissingSecrets.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
+            ),
             ["displayName"] = leaf.DisplayName,
             ["match"] = (info?.Match ?? KnownModelMatch.None).ToJson(),
             ["fields"] = fieldsJson,

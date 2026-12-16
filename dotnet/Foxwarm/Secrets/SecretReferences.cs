@@ -42,10 +42,14 @@ internal sealed class SecretSinks
     internal static SecretSinks Models { get; } =
         new(
             ("providers.*.apiKey", SecretSinkKind.Credential),
+            ("providers.*.models.[].apiKey", SecretSinkKind.Credential),
+            ("providers.*.model.[].apiKey", SecretSinkKind.Credential),
             ("providers.*.extraHeaders.*", SecretSinkKind.Header),
             ("providers.*.models.[].extraHeaders.*", SecretSinkKind.Header),
             ("providers.*.model.[].extraHeaders.*", SecretSinkKind.Header),
             ("models.*.apiKey", SecretSinkKind.Credential),
+            ("models.*.models.[].apiKey", SecretSinkKind.Credential),
+            ("models.*.model.[].apiKey", SecretSinkKind.Credential),
             ("models.*.extraHeaders.*", SecretSinkKind.Header),
             ("models.*.models.[].extraHeaders.*", SecretSinkKind.Header),
             ("models.*.model.[].extraHeaders.*", SecretSinkKind.Header),

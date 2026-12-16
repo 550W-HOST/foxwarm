@@ -38,6 +38,15 @@ internal sealed record ConcreteHostModel(
     internal ModelResolutionInfo? Resolution { get; init; }
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
     internal bool IsPlatform { get; init; }
+    internal IReadOnlyList<string> MissingSecrets { get; init; } = [];
+
+    internal void RequireSecrets()
+    {
+        if (MissingSecrets.Count > 0)
+            throw new ModelPreparationException(
+                Foxwarm.Secrets.SecretUnavailableException.For("Model " + Key, MissingSecrets).Message
+            );
+    }
 
     internal bool AllowsIdleCompaction(string sessionId)
     {
@@ -122,23 +131,10 @@ internal sealed partial class HostModels
     internal double CompactThresholdFraction { get; private init; } = .85;
     internal double MemoryWarningThresholdFraction { get; private init; } = .15;
 
-    // Secret names referenced by a provider (or its legacy llm fallback key) that had no
-    // stored value when this catalog was resolved. Requests to those providers fail closed.
-    internal IReadOnlyDictionary<string, IReadOnlyList<string>> MissingSecrets { get; set; } =
-        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-
-    internal void RequireSecrets(ConcreteHostModel leaf)
-    {
-        if (!leaf.IsPlatform && MissingSecrets.TryGetValue(leaf.ProviderKey, out var names) && names.Count > 0)
-            throw new ModelPreparationException(
-                Foxwarm
-                    .Secrets.SecretUnavailableException.For(
-                        "Model provider " + leaf.ProviderKey,
-                        names
-                    )
-                    .Message
-            );
-    }
+    // Setup probes the provider default separately from its models. Platform connections
+    // are never copied into this tenant-facing lookup.
+    internal IReadOnlyDictionary<string, Connection> ProviderConnections { get; private init; } =
+        new Dictionary<string, Connection>(StringComparer.Ordinal);
 
     internal HostModels(ModelConfiguration owner)
     {
@@ -346,10 +342,19 @@ internal sealed partial class HostModels
         JsonObject root,
         JsonObject app,
         KnownModels? knownModels = null,
-        HostModels? platform = null
+        HostModels? platform = null,
+        Func<string, string?>? lookupSecret = null
     )
     {
         var known = knownModels ?? KnownModels.Default;
+        // Resolve a shared provider credential once for the whole captured catalog.
+        if (lookupSecret is { } lookup)
+        {
+            var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+            lookupSecret = name => values.TryGetValue(name, out var value)
+                ? value
+                : values[name] = lookup(name);
+        }
         Foxwarm.Secrets.SecretReferences.Validate(
             root,
             Foxwarm.Secrets.SecretSinks.Models,
@@ -367,6 +372,7 @@ internal sealed partial class HostModels
         var platformProviders = platform?.Options.Select(leaf => leaf.ProviderKey).ToHashSet(StringComparer.Ordinal);
         var virtuals = new List<(string Key, JsonObject Config)>();
         var aliases = new List<(string Key, string Target)>();
+        var connections = new Dictionary<string, Connection>(StringComparer.Ordinal);
         var rawLeaves = new List<RawLeafSpec>();
         var rawLeavesByKey = new Dictionary<string, RawLeafSpec>(StringComparer.Ordinal);
         var llm = app["llm"] as JsonObject ?? new JsonObject();
@@ -429,6 +435,9 @@ internal sealed partial class HostModels
             var wsSettings = (
                 type == "openai-ws" ? wsDefaults : ResponsesWsSettings.Default
             ).Overlay(provider, type);
+            connections[providerKey] = ResolveConnection(
+                provider, null, type, declaredService, llm, known, lookupSecret
+            );
             var members = Members(provider);
             if (members.Length > 0 && provider.ContainsKey("pricing"))
                 throw new InvalidDataException(
@@ -555,7 +564,7 @@ internal sealed partial class HostModels
         {
             var visiting = new HashSet<string>(StringComparer.Ordinal) { spec.Key };
             var match = ResolveKnownMatch(spec, visiting);
-            var leaf = Build(spec, match, known, defaults, llm);
+            var leaf = Build(spec, match, known, defaults, llm, lookupSecret);
             models[spec.Key] = leaf;
             // The bare provider key of a single-model provider stays a lookup alias; the
             // provider-qualified key is the one listed and reported.
@@ -673,6 +682,7 @@ internal sealed partial class HostModels
             : ordered.FirstOrDefault() ?? requested ?? "";
         return new HostModels(selected, models, ordered, aliasKeys)
         {
+            ProviderConnections = connections,
             KnownLabels = TextRedactionKnownLabels.FromDefaults(defaults),
             defaultRetryIntervals = ReadRetryIntervals(defaults),
             PresentationContextLimit = PositiveSetting(

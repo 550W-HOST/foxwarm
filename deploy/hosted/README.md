@@ -132,6 +132,27 @@ A 404 for the tenant does not certify permanent erasure: a PUT accepted earlier 
 
 The mounted YAML holds deployment settings such as `url`, `bot.httpHost`, `bot.httpPort`, `bot.enableWebUI`, `health.port`, `mesh.port`, `blobs` (required: `backend: s3` with its connection, or `backend: postgres`), `asrService`, `nodeProviders`, `journal.retentionDays`, `egress`, `platformModels` and `platformVector`. Tenant settings are stored in the database and edited through Setup in the WebUI. A replica refuses a tenant setting in this file, naming it. The file is read at start, so a change takes effect through a rolling restart. The keys and the split are described in [hosted configuration](../../docs/code-index/units/hosted-config.md).
 
+To offer [platform models](../../docs/code-index/units/hosted-platform-models.md) under one provider name, set the protocol and default connection on the provider. Each model can override `baseUrl` and `apiKeyFile` independently. A URL-only override sends the inherited credential and headers to the new endpoint. Mount each key at an absolute path readable by the runtime. Inline `apiKey` is refused. If every model specifies its own key file, omit the provider's `apiKeyFile`.
+
+```yaml
+platformModels:
+  default: shared/chat
+  defaultWeeklyBudgetUsd: 5
+  providers:
+    shared:
+      providerType: openai-responses
+      baseUrl: https://primary.example/v1
+      apiKeyFile: /run/secrets/primary
+      models:
+        - id: chat
+          pricing: {cached: 1, input: 2, output: 4, cacheWrite: 2, cacheWrite12h: 2}
+        - id: fast
+          upstreamModelId: vendor/fast
+          baseUrl: https://relay.example/v1
+          apiKeyFile: /run/secrets/relay
+          pricing: {cached: 0.1, input: 1, output: 2, cacheWrite: 1, cacheWrite12h: 1}
+```
+
 To provide semantic history and memory search, set `platformVector.baseUrl` to an OpenAI-compatible base URL serving `qwen3-embedding:0.6b` with 1024 dimensions. If the server requires authentication, set `platformVector.apiKeyFile` to the absolute path of its mounted bearer key. A tenant without its own `vector` setting indexes its existing Archive on its next activation. These requests use deployment egress and do not consume the tenant's model budget. A private embedding service does not need an `egress.allow.hosted` exception; if a deployment deny rule covers it, use `egress.allow.operator` for its host.
 
 ### Agent transfers

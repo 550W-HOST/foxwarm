@@ -46,6 +46,7 @@ internal static class SetupProviderRequests
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
             "providerKey",
+            "modelId",
             "service",
             "providerType",
             "baseUrl",
@@ -56,6 +57,7 @@ internal static class SetupProviderRequests
             throw Invalid("Provider connection contains an unknown field.");
         var result = new JsonObject();
         AddOptionalString(result, input, "providerKey", MaxProviderTypeLength);
+        AddOptionalString(result, input, "modelId", MaxModelIdLength);
         AddOptionalString(result, input, "service", MaxProviderTypeLength);
         AddOptionalString(result, input, "baseUrl", MaxBaseUrlLength);
         AddOptionalString(result, input, "apiKey", MaxApiKeyLength);
@@ -101,7 +103,7 @@ internal static class SetupProviderRequests
         JsonObject provider,
         JsonObject app,
         string providerKey,
-        string modelId,
+        string? localModelId,
         Foxwarm.Secrets.InstanceSecrets? secrets = null,
         HostModels? savedCatalog = null
     )
@@ -116,15 +118,10 @@ internal static class SetupProviderRequests
             cleanProvider,
             app,
             providerKey,
-            savedCatalog
+            savedCatalog,
+            localModelId
         );
-        var effectiveApp = allowAppFallback ? (JsonObject)app.DeepClone() : StripAppLlmConnectionDefaults(app);
-        if (secrets is not null)
-        {
-            cleanProvider = ResolveTransientSecrets(cleanProvider, secrets);
-            if (allowAppFallback)
-                effectiveApp = ResolveTransientAppLlmSecrets(cleanProvider, effectiveApp, secrets);
-        }
+        var effectiveApp = allowAppFallback ? app : StripAppLlmConnectionDefaults(app);
         var providerType = HostModels.Text(cleanProvider, "providerType") ?? "openai-completions";
         if (!IsSupportedProviderType(providerType))
             throw new SetupProviderRequestException(
@@ -137,12 +134,27 @@ internal static class SetupProviderRequests
             ["default"] = providerKey.Length == 0 ? "setup" : providerKey,
             ["providers"] = new JsonObject { [providerKey] = cleanProvider },
         };
-        var catalog = HostModels.Parse(root, effectiveApp);
-        var key =
-            cleanProvider["models"] is JsonArray models && models.Count > 1
-                ? providerKey + "/" + modelId
-                : providerKey;
-        return catalog.Resolve(key);
+        string? Lookup(string name)
+        {
+            try { return secrets?.Lookup(name); }
+            catch (Foxwarm.Secrets.SecretStoreLockedException) { return null; }
+        }
+        ConcreteHostModel leaf;
+        try
+        {
+            leaf = HostModels.Parse(root, effectiveApp, lookupSecret: Lookup).Resolve(providerKey);
+        }
+        catch (InvalidDataException error)
+        {
+            throw Invalid(error.Message);
+        }
+        if (leaf.MissingSecrets.Count > 0)
+            throw new SetupProviderRequestException(
+                "secret-unavailable",
+                Foxwarm.Secrets.SecretUnavailableException.For("This provider", leaf.MissingSecrets).Message,
+                400
+            );
+        return leaf;
     }
 
     private static string? ProtocolFamily(string? providerType) =>
@@ -155,16 +167,24 @@ internal static class SetupProviderRequests
         JsonObject provider,
         JsonObject app,
         string providerKey,
-        HostModels? savedCatalog
+        HostModels? savedCatalog,
+        string? localModelId
     )
     {
-        if (string.IsNullOrWhiteSpace(providerKey) || savedCatalog is null)
+        if (string.IsNullOrWhiteSpace(providerKey) || savedCatalog is null
+            || !savedCatalog.ProviderConnections.TryGetValue(providerKey, out var saved))
             return false;
-        var savedLeaf = savedCatalog.All.FirstOrDefault(leaf =>
-            !leaf.IsPlatform && string.Equals(leaf.ProviderKey, providerKey, StringComparison.Ordinal)
-        );
-        if (savedLeaf is null)
-            return false;
+        var savedUrl = saved.BaseUrl;
+        if (localModelId is not null)
+        {
+            var key = providerKey + "/" + localModelId;
+            if (!savedCatalog.Contains(key))
+                return false;
+            var leaf = savedCatalog.Resolve(key);
+            if (leaf.IsPlatform || leaf.ProviderKey != providerKey || leaf.ModelId != localModelId)
+                return false;
+            savedUrl = leaf.BaseUrl;
+        }
         var serviceId = HostModels.Text(provider, "service");
         var serviceRow = serviceId is not null ? KnownModels.Default.FindService(serviceId) : null;
         var reqType =
@@ -172,7 +192,7 @@ internal static class SetupProviderRequests
             ?? serviceRow?.ProviderType
             ?? "openai-completions";
         var reqFamily = ProtocolFamily(reqType);
-        var savedFamily = ProtocolFamily(savedLeaf.ProviderType);
+        var savedFamily = ProtocolFamily(saved.Type);
         if (reqFamily is null || reqFamily != savedFamily)
             return false;
         var llm = app["llm"] as JsonObject;
@@ -185,7 +205,7 @@ internal static class SetupProviderRequests
                     ? "https://api.anthropic.com"
                     : "https://api.openai.com/v1"
             );
-        return EndpointsMatch(candidateUrl, savedLeaf.BaseUrl);
+        return EndpointsMatch(candidateUrl, savedUrl);
     }
 
     private static bool EndpointsMatch(string? left, string? right)
@@ -208,61 +228,6 @@ internal static class SetupProviderRequests
             && string.Equals(a.Fragment, b.Fragment, StringComparison.Ordinal);
     }
 
-    private static JsonObject ResolveTransientAppLlmSecrets(
-        JsonObject provider,
-        JsonObject app,
-        Foxwarm.Secrets.InstanceSecrets secrets
-    )
-    {
-        if (HostModels.Text(provider, "apiKey") is not null || app["llm"] is not JsonObject llm)
-            return app;
-        var reqType = HostModels.Text(provider, "providerType") ?? "openai-completions";
-        var family = ProtocolFamily(reqType);
-        if (family is null)
-            return app;
-        var keyField = family + "ApiKey";
-        if (HostModels.Text(llm, keyField) is not { } rawValue)
-            return app;
-        var missing = new List<string>();
-        try
-        {
-            var resolved = secrets.Resolve(
-                new JsonObject
-                {
-                    ["llm"] = new JsonObject { [keyField] = rawValue },
-                },
-                Foxwarm.Secrets.SecretSinks.App,
-                "Configuration",
-                missing
-            );
-            if (missing.Count == 0)
-            {
-                var clone = (JsonObject)app.DeepClone();
-                ((JsonObject)clone["llm"]!)[keyField] = resolved["llm"]![keyField]?.DeepClone();
-                return clone;
-            }
-        }
-        catch (Foxwarm.Secrets.SecretStoreLockedException)
-        {
-            missing.AddRange(
-                Foxwarm.Secrets.SecretReferences.ReferencedNames(
-                    new JsonObject { [keyField] = rawValue }
-                )
-            );
-        }
-        catch (InvalidDataException error)
-        {
-            throw Invalid(error.Message);
-        }
-        throw new SetupProviderRequestException(
-            "secret-unavailable",
-            Foxwarm
-                .Secrets.SecretUnavailableException.For("This provider", missing.Distinct())
-                .Message,
-            400
-        );
-    }
-
     private static JsonObject StripAppLlmConnectionDefaults(JsonObject app)
     {
         if (app["llm"] is not JsonObject llm)
@@ -276,44 +241,6 @@ internal static class SetupProviderRequests
             clonedLlm.Remove("anthropicBaseUrl");
         }
         return clone;
-    }
-
-    // Setup drafts may use ${secret:NAME} in the same fields as the saved configuration.
-    private static JsonObject ResolveTransientSecrets(
-        JsonObject provider,
-        Foxwarm.Secrets.InstanceSecrets secrets
-    )
-    {
-        var missing = new List<string>();
-        try
-        {
-            var wrapped = secrets.Resolve(
-                new JsonObject
-                {
-                    ["providers"] = new JsonObject { ["setup"] = provider.DeepClone() },
-                },
-                Foxwarm.Secrets.SecretSinks.Models,
-                "Model settings",
-                missing
-            );
-            if (missing.Count == 0)
-                return (JsonObject)wrapped["providers"]!["setup"]!.DeepClone();
-        }
-        catch (Foxwarm.Secrets.SecretStoreLockedException)
-        {
-            missing.AddRange(Foxwarm.Secrets.SecretReferences.ReferencedNames(provider));
-        }
-        catch (InvalidDataException error)
-        {
-            throw Invalid(error.Message);
-        }
-        throw new SetupProviderRequestException(
-            "secret-unavailable",
-            Foxwarm
-                .Secrets.SecretUnavailableException.For("This provider", missing.Distinct())
-                .Message,
-            400
-        );
     }
 
     internal static Uri ResolveListEndpoint(ConcreteHostModel model)

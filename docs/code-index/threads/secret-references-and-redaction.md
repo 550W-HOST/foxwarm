@@ -12,11 +12,11 @@ Masking is accident protection for known values and their common encodings. It d
 
 ## References and failure
 
-`SecretSinks` declares where references are allowed: provider `apiKey` and `extraHeaders` values (and the legacy `models.*` layout); `textRedaction.apiKey` in models `defaults`, providers and model entries (`models` or the singular `model` list, which also applies to model-level `extraHeaders`), sent only as the text-detection service's Bearer credential; `llm.*ApiKey`, `asrService.key`, `otlp.headers` values and channel credential fields; MCP `token`, `headers`, `env`, `args`, `url` and `oauth.clientSecret`. A reference anywhere else is a validation error.
+`SecretSinks` declares where references are allowed: provider and model `apiKey` and `extraHeaders` values (and the legacy `models.*` layout); `textRedaction.apiKey` in models `defaults`, providers and model entries (`models` or the singular `model` list, which also applies to model-level `extraHeaders`), sent only as the text-detection service's Bearer credential; `llm.*ApiKey`, `asrService.key`, `otlp.headers` values and channel credential fields; MCP `token`, `headers`, `env`, `args`, `url` and `oauth.clientSecret`. A reference anywhere else is a validation error.
 
 A missing or unavailable value fails only the consumer that uses it:
 
-- A model provider with a missing name, including one inheriting a referenced legacy `llm` key, fails with `ModelPreparationException` before any provider contact. Other providers stay usable.
+- A concrete leaf with a missing name, including one inheriting a referenced provider or legacy `llm` key, fails with `ModelPreparationException` before provider contact. [Connection overrides](../units/model-configuration.md#d-config-model-connection) are applied first, so a sibling with its own usable key can still run.
 - Channels, MCP servers and the ASR proxy report a safe message that names the secret and points to Setup.
 - A locked store is handled the same way. The store is locked when the key file is missing, unreadable or foreign, or when `state/secrets.json` cannot be read, is malformed or was written by a newer version. Main startup, literal-key providers and ASR registration do not fail, and nothing overwrites a store it cannot read. Restoring the key or the store file takes effect without a restart; a catalog resolved while locked is rebuilt on the next request.
 
@@ -56,7 +56,7 @@ Reasoning is never rewritten: thinking parts, provider reasoning metadata and le
 
 | Consumer | Destination | Fields carrying the secret |
 | --- | --- | --- |
-| Model provider, per concrete leaf as the catalog resolves it | provider protocol (`providerType`) and effective base URL: own `baseUrl`, else `llm.<family>BaseUrl`, else the built-in family endpoint | effective `apiKey` (own, else `llm.<family>ApiKey`) and merged `extraHeaders` values |
+| Model provider, per concrete leaf as the catalog resolves it | provider protocol (`providerType`) and effective base URL: model `baseUrl`, else provider `baseUrl` or `service`, else `llm.<family>BaseUrl`, else the built-in family endpoint | effective `apiKey` (model, else provider, else `llm.<family>ApiKey`) and merged `extraHeaders` values |
 | Text-redaction detector, per leaf | resolved `textRedaction.endpoint` | resolved `textRedaction.apiKey` |
 | OTLP trace exporter | `otlp.endpoint` | `otlp.headers` values |
 | ASR proxy | `asrService.url` | `asrService.key` |

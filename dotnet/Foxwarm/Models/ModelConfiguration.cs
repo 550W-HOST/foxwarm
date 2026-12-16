@@ -310,11 +310,9 @@ internal sealed partial class ModelConfiguration
     {
         var document = ConfigurationYaml.Parse(raw, "models config");
         Platform?.RemoveCollisions(document, install);
-        var (root, resolvedApp, missing) = ResolveModelSecrets(document);
-        var next = HostModels.Parse(root, resolvedApp, platform: Platform?.Catalog);
+        var next = HostModels.Parse(document, app, platform: Platform?.Catalog, lookupSecret: LookupModelSecret);
         next.LogPricingWarnings();
         next.PlatformBudget = PlatformBudget;
-        next.MissingSecrets = missing;
         return next;
     }
 
@@ -326,18 +324,13 @@ internal sealed partial class ModelConfiguration
     {
         var rawRoot = ConfigurationYaml.Parse(raw, "models config");
         Platform?.RemoveCollisions(rawRoot, install: true);
-        JsonObject resolvedRoot;
-        JsonObject resolvedApp;
         HostModels catalog;
         using (gate.Enter())
         {
             var savedLocked = resolvedWhileLocked;
             try
             {
-                IReadOnlyDictionary<string, IReadOnlyList<string>> missing;
-                (resolvedRoot, resolvedApp, missing) = ResolveModelSecrets(rawRoot);
-                catalog = HostModels.Parse(resolvedRoot, resolvedApp, platform: Platform?.Catalog);
-                catalog.MissingSecrets = missing;
+                catalog = HostModels.Parse(rawRoot, app, platform: Platform?.Catalog, lookupSecret: LookupModelSecret);
             }
             finally
             {
@@ -347,8 +340,7 @@ internal sealed partial class ModelConfiguration
         return ModelEffectivePreview.Build(
             rawRoot,
             catalog,
-            resolvedRoot: resolvedRoot,
-            resolvedApp: resolvedApp,
+            app: app,
             includeRedundant: includeRedundant
         );
     }
@@ -499,8 +491,6 @@ internal sealed partial class ModelConfiguration
             // Entries without connection settings of their own.
             var virtualModel = type is "session-hash" or "failover" or "alias";
             var secret = SessionWait.Text(config["apiKey"]) ?? "";
-            if (!virtualModel && ModelApiKeys.IsPlaceholder(secret))
-                placeholder.Add((System.Text.Json.Nodes.JsonNode?)(key));
             var members =
                 config["models"] as JsonArray
                 ?? config["model"] as JsonArray
@@ -509,6 +499,11 @@ internal sealed partial class ModelConfiguration
                         ? new JsonArray(config["model"]!.DeepClone())
                         : new JsonArray()
                 );
+            if (!virtualModel && (members.Count == 0
+                ? ModelApiKeys.IsPlaceholder(secret)
+                : members.Any(member => ModelApiKeys.IsPlaceholder(
+                    member is JsonObject item ? HostModels.Text(item, "apiKey") ?? secret : secret))))
+                placeholder.Add(key);
             var draftEntry = new JsonObject
             {
                 ["id"] = key,

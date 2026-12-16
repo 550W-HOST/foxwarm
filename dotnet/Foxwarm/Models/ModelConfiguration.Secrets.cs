@@ -122,104 +122,16 @@ internal sealed partial class ModelConfiguration
 
     private bool resolvedWhileLocked;
 
-    // Resolves sink references for one catalog generation. Missing names are recorded per
-    // provider (including a legacy llm fallback key the provider would use), so only the
-    // affected providers fail; the rest of the catalog stays usable.
-    private (
-        JsonObject Root,
-        JsonObject App,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> Missing
-    ) ResolveModelSecrets(JsonObject root)
+    private string? LookupModelSecret(string name)
     {
-        SecretReferences.Validate(root, SecretSinks.Models, "Models configuration");
-        string? Lookup(string name)
+        try
         {
-            try
-            {
-                return Secrets.Lookup(name);
-            }
-            catch (SecretStoreLockedException)
-            {
-                resolvedWhileLocked = true;
-                return null;
-            }
+            return Secrets.Lookup(name);
         }
-        var resolvedApp = app;
-        var fallback = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        if (app["llm"] is JsonObject llm)
-            foreach (var family in new[] { "openai", "anthropic" })
-                if (
-                    SessionWait.Text(llm[family + "ApiKey"]) is string text
-                    && SecretReferences.Contains(text)
-                )
-                {
-                    if (ReferenceEquals(resolvedApp, app))
-                        resolvedApp = (JsonObject)app.DeepClone();
-                    var names = new List<string>();
-                    resolvedApp["llm"]![family + "ApiKey"] = SecretReferences.Resolve(
-                        text,
-                        Lookup,
-                        names
-                    );
-                    fallback[family] = names;
-                }
-        var missing = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        var resolved = (JsonObject)root.DeepClone();
-        // Defaults feed every provider; a missing defaults key fails only the providers whose
-        // enabled text redaction sends it.
-        var rawDefaults = root["defaults"] as JsonObject;
-        var defaultsMissing = new List<string>();
-        if (rawDefaults is not null)
-            resolved["defaults"] = SecretReferences.Resolve(
-                new JsonObject { ["defaults"] = rawDefaults.DeepClone() },
-                SecretSinks.Models,
-                "Models configuration",
-                Lookup,
-                defaultsMissing
-            )["defaults"]!.DeepClone();
-        var mapName = resolved["providers"] is not null ? "providers" : "models";
-        if (resolved[mapName] is JsonObject providers)
-            foreach (var key in providers.Select(pair => pair.Key).ToArray())
-            {
-                if (providers[key] is not JsonObject provider)
-                    continue;
-                var names = new List<string>();
-                var wrapped = new JsonObject
-                {
-                    [mapName] = new JsonObject { [key] = provider.DeepClone() },
-                };
-                var result = SecretReferences.Resolve(
-                    wrapped,
-                    SecretSinks.Models,
-                    "Models configuration",
-                    Lookup,
-                    names
-                );
-                providers[key] = result[mapName]![key]!.DeepClone();
-                var type =
-                    HostModels.Text(provider, "providerType")
-                    ?? HostModels.Text(provider, "provider")
-                    ?? KnownModels.Default.FindService(HostModels.Text(provider, "service"))?.ProviderType
-                    ?? "openai-completions";
-                var family =
-                    type == "anthropic" ? "anthropic"
-                    : type is "openai" or "openai-responses" or "openai-ws" or "openai-completions"
-                        ? "openai"
-                    : null;
-                if (
-                    HostModels.Text(provider, "apiKey") is null
-                    && family is not null
-                    && fallback.TryGetValue(family, out var inherited)
-                )
-                    names.AddRange(inherited.Where(name => !names.Contains(name)));
-                if (
-                    defaultsMissing.Count > 0
-                    && TextRedactionOptions.UsesDefaultApiKey(rawDefaults, provider)
-                )
-                    names.AddRange(defaultsMissing.Where(name => !names.Contains(name)));
-                if (names.Count > 0)
-                    missing[key] = names;
-            }
-        return (resolved, resolvedApp, missing);
+        catch (SecretStoreLockedException)
+        {
+            resolvedWhileLocked = true;
+            return null;
+        }
     }
 }

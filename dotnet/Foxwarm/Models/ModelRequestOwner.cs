@@ -322,7 +322,7 @@ internal sealed class ModelRequestOwner(
                     scope == ModelRequestScope.Canonical && journalPurpose == "normal-turn"
                         ? threads.Begin(leaf, sessionId, cacheKey)
                         : null;
-                catalog.RequireSecrets(leaf);
+                leaf.RequireSecrets();
                 var effort =
                     rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
                         ? rawEffort

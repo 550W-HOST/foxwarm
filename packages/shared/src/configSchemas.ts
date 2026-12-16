@@ -328,10 +328,12 @@ const modelItem = {
     {
       type: 'object',
       required: ['id'],
-      not: { anyOf: ['sameProviderAs', 'service', 'listPrices'].map((field) => ({ required: [field] })) },
+      not: { anyOf: ['sameProviderAs', 'service', 'listPrices', 'apiKeyFile'].map((field) => ({ required: [field] })) },
       additionalProperties: true,
       properties: {
         id: { type: 'string', minLength: 1, description: 'Internal model identifier used for selection and history attribution.' },
+        baseUrl: { type: 'string', pattern: '^https?://', description: 'Override the API base URL for this model. The provider protocol, key and headers still apply unless the key or headers are overridden.' },
+        apiKey: { type: 'string', pattern: '\\S', description: 'Override the provider credential for this model. Accepts a ${secret:NAME} reference.' },
         upstreamModelId: { type: 'string', pattern: '\\S', description: 'Optional model identifier sent to the upstream provider. Omitted uses id; internal selection and history keep id.' },
         knownAs: { type: 'string', pattern: '\\S', description: 'Optional built-in model ID to borrow default limits, capabilities and list prices from.' },
         sameModelAs: { type: 'string', pattern: '\\S', description: 'Compatible native history model: a whole local model ID or provider/model key. Takes precedence over sameProviderAs; keeps model settings and attribution separate.' },

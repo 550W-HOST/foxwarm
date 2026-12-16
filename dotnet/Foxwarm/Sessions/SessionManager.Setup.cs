@@ -65,12 +65,14 @@ internal sealed partial class SessionManager
             );
         var provider = (JsonObject)connection.DeepClone();
         provider.Remove("providerKey");
-        provider["models"] = new JsonArray("__provider_model_list__");
+        provider.Remove("modelId");
+        var localId = HostModels.Text(connection, "modelId");
+        provider["models"] = new JsonArray(localId ?? "__provider_model_list__");
         var model = SetupProviderRequests.ResolveTransientModel(
             provider,
             models.ConfigurationOwner?.AppConfiguration ?? new JsonObject(),
             explicitProviderKey.Length > 0 ? explicitProviderKey : "provider-model-list",
-            "__provider_model_list__",
+            localId,
             secrets,
             explicitProviderKey.Length > 0 ? models.Capture() : null
         );
@@ -103,11 +105,14 @@ internal sealed partial class SessionManager
         if (modelIds.Length == 0)
             throw new InvalidDataException("At least one model id is required.");
         var testModel = TextOrDefault(input["testModel"], modelIds[0]);
+        var localId = HostModels.Text(input, "modelId")?.Trim();
         var provider = new JsonObject
         {
             ["providerType"] = providerType,
             ["apiKey"] = apiKey,
-            ["models"] = new JsonArray((JsonNode?)JsonValue.Create(testModel)),
+            ["models"] = new JsonArray(localId is null
+                ? (JsonNode?)JsonValue.Create(testModel)
+                : new JsonObject { ["id"] = localId, ["upstreamModelId"] = testModel }),
         };
         if (serviceId.Length > 0)
         {
@@ -125,7 +130,7 @@ internal sealed partial class SessionManager
             provider,
             models.ConfigurationOwner?.AppConfiguration ?? new JsonObject(),
             providerKey,
-            testModel,
+            localId,
             secrets,
             explicitProviderKey.Length > 0 ? models.Capture() : null
         );

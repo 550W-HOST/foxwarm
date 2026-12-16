@@ -34,6 +34,85 @@ public sealed class ModelConfigurationFormTests
         Assert.Contains(catalog.Options, model => model.Key == selected.Key);
     }
 
+    [Fact]
+    public async Task Leaf_connections_survive_structured_save_and_resolve_only_effective_credentials()
+    {
+        using var temp = new TempDirectory();
+        var config = KeyedConfiguration(temp);
+        config.Secrets.Store.Set("relay", "synthetic-relay-token");
+        const string yaml = """
+            providers:
+              mixed:
+                service: openai
+                apiKey: ${secret:provider}
+                models:
+                  - id: first
+                    upstreamModelId: gpt-6.2-sol
+                    baseUrl: https://relay.example/v1
+                    apiKey: ${secret:relay}
+                    contextLimit: 200000
+                  - id: key-only
+                    apiKey: own-key
+                  - id: url-only
+                    baseUrl: https://other.example/v1
+                  - id: missing
+                    apiKey: ${secret:missing-key}
+              alias: mixed/first
+            """;
+        // A missing key blocks only the leaves using it, with no fallback to the app key.
+        File.WriteAllText(config.ActivePath, yaml);
+        var preview = config.PreviewEffective(yaml);
+        var moved = yaml.Replace("https://relay.example/v1", "https://other-relay.example/v1");
+        Assert.Equal(["relay"], Foxwarm.Secrets.SecretConfigurationChanges.ForConfiguration(config, "models", moved));
+        var provider = preview["providers"]!["mixed"]!;
+        Assert.Equal("openai", (string?)provider["service"]);
+        Assert.Equal("https://api.openai.com/v1", (string?)provider["baseUrl"]);
+        Assert.Equal("provider", (string?)Assert.Single(provider["missingSecrets"]!.AsArray()));
+        var first = preview["models"]![0]!;
+        Assert.Null(first["service"]);
+        Assert.Equal("https://relay.example/v1", (string?)first["baseUrl"]);
+        Assert.True((bool)first["hasKey"]!);
+        Assert.Empty(first["missingSecrets"]!.AsArray());
+        Assert.DoesNotContain("synthetic-relay-token", preview.ToJsonString());
+        Assert.DoesNotContain("own-key", preview.ToJsonString());
+        Assert.DoesNotContain(preview["redundant"]!.AsArray(), row => (string?)row!["field"] is "baseUrl" or "apiKey");
+        await config.SaveAsync(new JsonObject { ["providers"] = config.Diagnostics()["providers"]!.DeepClone() });
+        var catalog = config.Capture();
+        var relay = catalog.Resolve("alias");
+        relay.RequireSecrets();
+        Assert.Equal("synthetic-relay-token", relay.Token);
+        Assert.Null(relay.Resolution!.EndpointService);
+        Assert.Equal("https://relay.example/v1", relay.BaseUrl);
+        Assert.Equal("openai", catalog.Resolve("mixed/key-only").Resolution!.EndpointService!.Id);
+        Assert.Equal("own-key", catalog.Resolve("mixed/key-only").Token);
+        foreach (var (id, missing) in new[] { ("url-only", "provider"), ("missing", "missing-key") })
+        {
+            var leaf = catalog.Resolve("mixed/" + id);
+            Assert.Empty(leaf.Token);
+            Assert.Contains(missing, Assert.Throws<ModelPreparationException>(leaf.RequireSecrets).Message);
+        }
+        config.Secrets.Store.Set("provider", "synthetic-provider-token");
+        Assert.Equal("synthetic-provider-token", config.Capture().Resolve("mixed/url-only").Token);
+        var saved = File.ReadAllText(config.ActivePath);
+        Assert.Contains("${secret:relay}", saved);
+        Assert.DoesNotContain("synthetic-relay-token", saved);
+    }
+
+    [Theory]
+    [InlineData("apiKey: null")]
+    [InlineData("apiKey: false")]
+    [InlineData("apiKey: ' '")]
+    [InlineData("apiKeyFile: example-key")]
+    [InlineData("baseUrl: null")]
+    [InlineData("baseUrl: 'not-a-url'")]
+    [InlineData("baseUrl: '${secret:url}'")]
+    public void Invalid_model_connections_do_not_silently_inherit_provider_credentials(string setting)
+    {
+        var root = ConfigurationYaml.Parse(
+            $"providers:\n  p: {{apiKey: provider-key, models: [{{id: m, {setting}}}]}}", "models");
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(root, new()));
+    }
+
     [Theory]
     [InlineData("session-hash")]
     [InlineData("failover")]
