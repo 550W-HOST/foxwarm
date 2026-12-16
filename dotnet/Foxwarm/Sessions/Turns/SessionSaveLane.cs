@@ -265,6 +265,41 @@ public sealed partial class SessionSaveLane
             "exec-completion:" + execId
         );
 
+    // Roll the history and its membership in the same staged save and hot publication as the
+    // append. A slide changes storage only; existing history versions and seqs remain valid.
+    private (SessionSnapshot Snapshot, Action<SessionState> Publish) PrepareHistory(
+        SessionSnapshot snapshot,
+        Action<SessionState> publish,
+        int committed
+    )
+    {
+        if (
+            snapshot.History.Count < AcpHistory.RollAt
+            || store is not ISessionAuthority authority
+            || !ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+        )
+            return (snapshot, publish);
+        var submitted = entry.WithState(state =>
+            SessionWait.Number(state.AuthorityEnvelope["externalRuntime"]?["submittedThroughSeq"])
+            ?? 0
+        );
+        var rolled = AcpHistory.Roll(snapshot, authority.Archive, committed, submitted);
+        if (ReferenceEquals(snapshot, rolled))
+            return (snapshot, publish);
+        return (
+            rolled,
+            state =>
+            {
+                publish(state);
+                state.History.Reset(rolled.History);
+                state.Meta["messageCount"] = rolled.History.Count;
+                AcpHistory.Publish(rolled.AuthorityEnvelope, state);
+                if (rolled.AuthorityEnvelope["vectorIndexPosition"] is { } position)
+                    state.AuthorityEnvelope["vectorIndexPosition"] = position.DeepClone();
+            }
+        );
+    }
+
     private Task CommitCanonicalAppendCoreAsync(
         Func<SessionState, CanonicalAppendPreparation> prepare,
         CancellationToken cancellationToken = default
@@ -280,6 +315,7 @@ public sealed partial class SessionSaveLane
                 operation.AppendedMessages,
                 operation.Publish
             );
+            (redacted, publish) = PrepareHistory(redacted, publish, before.Count);
             var prepared = await PrepareGoalAsync(redacted, publish).ConfigureAwait(false);
             operation = operation with
             {
@@ -413,7 +449,9 @@ public sealed partial class SessionSaveLane
         EnqueueOperationAsync(async () =>
         {
             var snapshot = entry.SnapshotForPersistence();
-            var prepared = await PrepareGoalAsync(snapshot, _ => { }).ConfigureAwait(false);
+            var history = PrepareHistory(snapshot, _ => { }, snapshot.History.Count);
+            var prepared = await PrepareGoalAsync(history.Snapshot, history.Publish)
+                .ConfigureAwait(false);
             try
             {
                 await store
@@ -422,10 +460,10 @@ public sealed partial class SessionSaveLane
             }
             catch (AuthorityCommittedException)
             {
-                prepared.Publish(entry.State);
+                entry.WithState(prepared.Publish);
                 throw;
             }
-            prepared.Publish(entry.State);
+            entry.WithState(prepared.Publish);
         });
 
     private Task EnqueueOperationAsync(Func<Task> operation)

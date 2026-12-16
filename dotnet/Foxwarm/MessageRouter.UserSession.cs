@@ -462,9 +462,10 @@ internal sealed partial class MessageRouter
     {
         var owner = await command.TargetAsync();
         var cleared = await owner.Entry.SaveLane.ClearReasoningAsync();
+        var external = owner.Entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope));
         if (cleared.Messages == 0)
         {
-            await command.Reply("No reasoning found in active history.");
+            await command.Reply(external ? "No reasoning found in this conversation." : "No reasoning found in active history.");
             return;
         }
         var dropped =
@@ -472,7 +473,7 @@ internal sealed partial class MessageRouter
                 ? $", {cleared.Dropped} reasoning-only message(s) dropped"
                 : "";
         await command.Reply(
-            $"✅ Cleared reasoning from {cleared.Messages} message(s) ({cleared.Items} item(s) removed{dropped}). Active history: {cleared.Remaining} message(s). Archive is unchanged."
+            $"✅ Cleared reasoning from {cleared.Messages} message(s) ({cleared.Items} item(s) removed{dropped}). {(external ? "Conversation" : "Active history")}: {cleared.Remaining} message(s). Archive is unchanged."
         );
     }
 

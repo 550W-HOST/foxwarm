@@ -11,16 +11,29 @@ public sealed partial class SessionSaveLane
             {
                 using var admission = entry.AdmitMutation();
                 var before = entry.Snapshot();
-                var deleted = (int)Math.Min(Math.Abs((long)count), before.History.Count);
+                var prefix = AcpHistory.Read(before.AuthorityEnvelope);
+                var requested = Math.Min(
+                    Math.Abs((long)count),
+                    prefix.Count + before.History.Count
+                );
+                var cold = (int)(
+                    count > 0
+                        ? Math.Min(requested, prefix.Count)
+                        : Math.Max(0, requested - before.History.Count)
+                );
+                if (cold > 0)
+                    prefix.Delete(((ISessionAuthority)store).Archive, cold, newest: count < 0);
+                var deleted = (int)requested - cold;
                 var history = SessionHistory.FromMessages(
                     count > 0
                         ? before.History.Skip(deleted)
                         : before.History.Take(before.History.Count - deleted)
                 );
-                result = (deleted, history.Count);
+                result = (deleted + cold, history.Count + prefix.Count);
                 if (count == 0)
                     return;
                 var envelope = (JsonObject)before.AuthorityEnvelope.DeepClone();
+                prefix.Write(envelope);
                 envelope.Remove("indexingState");
                 if (SessionWait.Number(envelope["vectorIndexPosition"]) is double position)
                     envelope["vectorIndexPosition"] =
@@ -45,6 +58,7 @@ public sealed partial class SessionSaveLane
                         before.NextMessageSeq,
                         before.NextMessageSeq
                     );
+                    AcpHistory.Publish(envelope, state);
                     state.AuthorityEnvelope.Remove("indexingState");
                     if (envelope["vectorIndexPosition"] is { } position)
                         state.AuthorityEnvelope["vectorIndexPosition"] = position.DeepClone();

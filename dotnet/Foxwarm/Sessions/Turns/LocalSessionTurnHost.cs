@@ -766,7 +766,7 @@ public sealed partial class LocalSessionTurnHost
     )
     {
         var rawMessages = new List<JsonObject>();
-        var historyEmpty = state.History.Count == 0;
+        var historyEmpty = state.History.Count == 0 && !state.AuthorityEnvelope.ContainsKey(AcpHistory.Key);
         var committedAnyInput = false;
         updateLastMessageTime = false;
         foreach (var item in selectedItems)

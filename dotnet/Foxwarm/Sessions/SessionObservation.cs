@@ -21,6 +21,11 @@ internal sealed partial class SessionOwner
         Entry.WithState(state =>
         {
             var total = state.History.Count;
+            // Raw indices move when ACP retires a prefix. Its first sequence only advances;
+            // append-only Chat readers still use the ordinary semantic rewrite version.
+            var indexVersion = state.HistoryVersion;
+            if (ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
+                indexVersion += (total == 0 ? state.NextMessageSeq : state.History[0].Sequence ?? 1) - 1;
             static int? Integer(JsonObject args, string name, int min, int max)
             {
                 if (!args.ContainsKey(name))
@@ -63,13 +68,13 @@ internal sealed partial class SessionOwner
                     throw new InvalidDataException(
                         "historyVersion must be a nonnegative safe integer."
                     );
-                if ((start.HasValue || before.HasValue) && version != state.HistoryVersion)
+                if ((start.HasValue || before.HasValue) && version != indexVersion)
                     return new SessionViewPage(
                         0,
                         0,
                         total,
                         count,
-                        state.HistoryVersion,
+                        indexVersion,
                         RuntimeSnapshot(Metadata()),
                         [],
                         Stale: true
@@ -100,7 +105,7 @@ internal sealed partial class SessionOwner
                 end,
                 total,
                 count,
-                state.HistoryVersion,
+                indexVersion,
                 RuntimeSnapshot(Metadata()),
                 rows.ToArray()
             );

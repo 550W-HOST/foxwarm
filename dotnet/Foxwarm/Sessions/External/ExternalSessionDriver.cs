@@ -137,6 +137,11 @@ internal abstract class ExternalSessionDriver(
         )
             Snapshot = owner.Entry.Snapshot();
         var inputParts = await InputAsync(token);
+        // A long run only needs the submitted sequence and instruction snapshot from here.
+        Snapshot = Snapshot with
+        {
+            History = SessionHistory.Empty,
+        };
         Checkpoint["submittedThroughSeq"] ??= 0;
         Checkpoint["status"] = "running";
         await SaveCheckpointAsync();
@@ -262,11 +267,8 @@ internal abstract class ExternalSessionDriver(
     {
         var frontier = SessionWait.Number(Checkpoint["submittedThroughSeq"]) ?? 0;
         var messages = Snapshot
-            .History.Materialize()
-            .Where(row =>
-                (SessionWait.Number(row["__meta"]?["seq"]) ?? 0) > frontier
-                && SessionWait.Text(row["role"]) == "user"
-            )
+            .History.Where(row => row.Sequence > frontier && row.Role == "user")
+            .Select(row => row.ToJson())
             .ToArray();
         var inputParts = new List<JsonObject>();
         var notices = 0;

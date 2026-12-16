@@ -195,6 +195,11 @@ internal static partial class ExternalRuntimeState
                 );
             return;
         }
+        if (
+            root.ContainsKey(AcpHistory.Key)
+            && AcpHistory.Read(root, SessionWait.Number(root["nextMessageSeq"])).Count == 0
+        )
+            root.Remove(AcpHistory.Key);
         if (root["externalRuntime"] is not JsonObject checkpoint)
             throw SessionAuthorityErrors.Invalid(
                 "External runtime Session requires externalRuntime."
