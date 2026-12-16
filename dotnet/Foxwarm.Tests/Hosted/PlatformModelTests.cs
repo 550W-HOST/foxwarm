@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels.WebUi;
 using Foxwarm.Hosted;
 using Foxwarm.Models;
 using Foxwarm.Storage;
@@ -44,7 +45,9 @@ public sealed class PlatformModelTests
         using var temp = new TempDirectory();
         var key = Path.Combine(temp.Path, "mounted-key");
         await File.WriteAllTextAsync(key, "deployment-test-token");
-        var deployment = DeploymentConfiguration.Parse(Definition(key));
+        var deployment = DeploymentConfiguration.Parse(Definition(key)
+            .Replace("https://upstream.example/v1", "https://api.openai.com/v1")
+            .Replace("id: chat,", "id: chat, upstreamModelId: operator-private-id,"));
         var paths = HostPaths.ForDataRoot(temp.Path);
         var docs = new FileConfigDocuments(paths);
         var sources = new ConfigurationSources(docs, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)) { Platform = deployment.Platform };
@@ -63,7 +66,7 @@ public sealed class PlatformModelTests
             """;
         var preview = config.PreviewEffective(candidate);
         Assert.Equal("mixed", (string?)preview["defaultKey"]);
-        Assert.DoesNotContain("upstream.example", preview.ToJsonString());
+        Assert.DoesNotContain("api.openai.com", preview.ToJsonString());
         Assert.DoesNotContain("deployment-test-token", preview.ToJsonString());
         Assert.Equal("mine/own", (string?)Assert.Single(preview["models"]!.AsArray())!["key"]);
         await config.SaveAsync(new() { ["yaml"] = candidate });
@@ -72,12 +75,23 @@ public sealed class PlatformModelTests
         Assert.Equal(["shared/chat", "mine/own"], catalog.Resolve("mixed").Targets);
         var leaf = catalog.Resolve("shortcut");
         Assert.True(leaf.IsPlatform);
+        Assert.Equal("openai", leaf.Resolution?.EndpointService?.Id);
+        Assert.Equal("operator-private-id", leaf.UpstreamModelId);
+        var options = WebUiContract.Models(catalog)["models"]!.AsArray();
+        Assert.DoesNotContain("operator-private-id", options.ToJsonString());
+        Assert.DoesNotContain("deployment-test-token", options.ToJsonString());
+        foreach (var name in new[] { "shared/chat", "shortcut", "mixed" })
+        {
+            var option = options.Single(item => (string?)item!["key"] == name)!;
+            Assert.Null(option["service"]);
+            Assert.Null(option["upstreamModelId"]);
+        }
         Assert.Equal("deployment-test-token", leaf.Token);
         Assert.Equal(200000, leaf.ContextLimit);
         Assert.False(catalog.Resolve("mine").IsPlatform);
         Assert.Equal(1234, catalog.Resolve("mine").ContextLimit);
         Assert.Equal(candidate, (string?)config.Diagnostics()["rawYaml"]);
-        Assert.DoesNotContain("upstream.example", config.Diagnostics().ToJsonString());
+        Assert.DoesNotContain("api.openai.com", config.Diagnostics().ToJsonString());
         foreach (var name in new[] { "shared", "shared/chat" })
         {
             var collision = "providers:\n  " + name + ": {providerType: openai, apiKey: own-key, model: other}\n";

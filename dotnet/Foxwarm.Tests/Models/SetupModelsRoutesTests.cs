@@ -206,6 +206,9 @@ public sealed class SetupModelsRoutesTests
             .Select(n => n!.AsObject())
             .Single(m => m["key"]!.GetValue<string>() == $"main/{sampleRow.Id}");
         Assert.Equal(sampleRow.Name, knownApiModel["displayName"]!.GetValue<string>());
+        Assert.Equal(sampleService.Id, (string?)knownApiModel["service"]);
+        Assert.Null(knownApiModel["upstreamModelId"]);
+        Assert.DoesNotContain(secretValue, catalogModels.ToJsonString());
         var unknownApiModel = catalogModels
             .Select(n => n!.AsObject())
             .Single(m => m["key"]!.GetValue<string>() == "main/unlisted-custom-model");
@@ -214,6 +217,7 @@ public sealed class SetupModelsRoutesTests
         // 6. Scoped identity cannot reach Setup routes.
         using var scopedClient = new HttpClient { BaseAddress = client.BaseAddress };
         scopedClient.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-scoped-token");
+        Assert.Equal(HttpStatusCode.Forbidden, (await scopedClient.GetAsync("/api/models")).StatusCode);
         Assert.Equal(
             HttpStatusCode.Forbidden,
             (await scopedClient.GetAsync("/api/setup/models/services")).StatusCode

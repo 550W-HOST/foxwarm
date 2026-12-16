@@ -20,6 +20,8 @@ Session creation accepts the creation-only `runtime` selector. Hot and snapshot 
 
 ## Contract and side effects
 
+`WebUiContract.Models` supplies administrator `GET /api/models` and the Models save receipt. `modelId` remains the configured ID used for selection display. For the [Chat picker](./webui-chat-composer.md#d-composer-model-option-identity), only tenant-owned concrete entries can also carry the built-in endpoint `service` and a differing `upstreamModelId`, as in Setup's effective preview. [Platform entries](./hosted-platform-models.md), aliases and virtual routes omit both fields. The list never includes connection URLs or credentials.
+
 When Agent membership or user input admission encounters a [transfer freeze](./agent-export.md#d-agent-export), the WebUI returns HTTP 409 with `code: "agent_frozen"` and `error`, including for Session creation, child creation, forks, questions and messages. Already saved message attachments remain in `savedFiles`.
 
 Ordinary Session creation and Agent-main creation place the newly committed root first in the sidebar. Session IDs supplied to the HTTP creation route are not trimmed into a different identity; invalid new leaves fail before allocation. Explicit reserved-ID creation reports a conflict rather than creating a replacement lifetime. Agent creation checks an archived main identity before creating its directory, and the WebUI does not offer a non-inheritable Agent as an inheritance source.

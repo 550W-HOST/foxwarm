@@ -367,7 +367,7 @@ internal static class WebUiContract
                 config
                     .Options.Select(model =>
                     {
-                        return (JsonNode?)
+                        var option =
                             new JsonObject
                             {
                                 ["key"] = model.Key,
@@ -404,6 +404,16 @@ internal static class WebUiContract
                                         ? model.Configuration["cooldownMs"]?.DeepClone()
                                         : null,
                             };
+                        // Platform connections belong to the operator. Aliases inherit their
+                        // target's resolution but are not connections of their own.
+                        if (!model.IsPlatform && !model.IsVirtual && model.ProviderType != "alias")
+                        {
+                            if (model.Resolution?.EndpointService is { } service)
+                                option["service"] = service.Id;
+                            if (model.UpstreamModelId != model.ModelId)
+                                option["upstreamModelId"] = model.UpstreamModelId;
+                        }
+                        return (JsonNode?)option;
                     })
                     .ToArray()
             ),

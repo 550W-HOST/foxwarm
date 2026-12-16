@@ -5,7 +5,7 @@ import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Hourglass, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
+import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Globe, Hourglass, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
@@ -22,6 +22,7 @@ import {
 } from './chatShared'
 import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
 import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
+import { ModelFamilyMark, ServiceMark } from './BrandMarks'
 import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineComposerEditor'
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
@@ -52,7 +53,9 @@ export type ModelOption = {
   isDefault?: boolean
   contextLimit?: number | null
   providerKey?: string | null
+  service?: string
   modelId?: string | null
+  upstreamModelId?: string
   providerType?: string | null
   isVirtual?: boolean
   targets?: string[]
@@ -276,6 +279,16 @@ function EffortRangeControl({
 }
 
 type ModelSelectorScope = 'current' | 'child'
+
+function modelOptionMark(option: ModelOption, options: ModelOption[]) {
+  if (option.isVirtual || option.providerType === 'alias') {
+    const targets = option.targets
+    const leaf = targets?.length === 1 && options.find(candidate => candidate.key === targets[0])
+    if (!leaf) return <GitBranch aria-hidden="true" className="h-4 w-4 shrink-0 text-fw-text-muted" />
+    option = leaf
+  }
+  return <ModelFamilyMark modelId={option.upstreamModelId || option.modelId} />
+}
 
 function ModelSelector({
   compact,
@@ -546,6 +559,7 @@ function ModelSelector({
 
   const renderOptionRow = (params: {
     optionKey: string | null
+    icon: ReactNode
     label: string
     selected: boolean
     title: string
@@ -566,6 +580,7 @@ function ModelSelector({
       data-model-option-selected={params.selected ? 'true' : 'false'}
       className={`flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors focus-visible:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-60 ${params.selected ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30 dark:text-fw-accent' : 'text-fw-text-strong hover:bg-fw-hover dark:hover:bg-fw-hover'}`}
     >
+      {params.icon}
       <span className="min-w-0 flex-1 truncate">{params.label}</span>
       {params.resolvedTarget && (
         <span className="max-w-[45%] shrink-0 truncate text-[11px] text-fw-text-muted" data-model-option-target="true" title={params.resolvedTarget}>{params.resolvedTarget}</span>
@@ -576,16 +591,20 @@ function ModelSelector({
 
   const renderModelGroups = (selectedKey: string | null, onSelect: (key: string) => void, matchingOptions: ModelOption[]) => {
     const optionGroups = groupModelOptionsByProvider(matchingOptions)
-    return (
-    optionGroups.length === 0
-      ? <div className="px-3 py-3 text-xs text-fw-text-muted">{t('composer.model.noMatches')}</div>
-      : optionGroups.map(group => (
+    if (!optionGroups.length) return <div className="px-3 py-3 text-xs text-fw-text-muted">{t('composer.model.noMatches')}</div>
+    return optionGroups.map(group => {
+      const service = group.options[0].service
+      return (
         <div key={group.provider || '__unscoped__'} data-model-option-group={group.provider || ''}>
           {group.provider && (
-            <div className="px-3 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">{group.provider}</div>
+            <div className="flex items-center gap-2 px-3 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">
+              <ServiceMark size="inline" serviceId={group.options.every(option => option.service === service) ? service : null} />
+              <span className="truncate" title={group.provider}>{group.provider}</span>
+            </div>
           )}
           {group.options.map(option => renderOptionRow({
             optionKey: option.key,
+            icon: modelOptionMark(option, options),
             label: resolveModelDisplayName(option.key, [option]),
             selected: selectedKey === option.key,
             title: option.key,
@@ -593,9 +612,8 @@ function ModelSelector({
             onSelect: () => onSelect(option.key),
           }))}
         </div>
-      ))
-  )
-
+      )
+    })
   }
 
   const renderEffortControl = (scope: ModelSelectorScope) => {
@@ -696,6 +714,7 @@ function ModelSelector({
                   <div className="min-h-0 flex-1 overflow-y-auto" data-model-selector-scroll="true">
                     {isCurrent && renderOptionRow({
                       optionKey: null,
+                      icon: <Globe aria-hidden="true" className="h-4 w-4 shrink-0" />,
                       label: t('composer.model.useGlobalDefault'),
                       selected: currentIsDefault,
                       title: t('composer.model.globalDefault', { model: currentDefaultTargetName }),
@@ -704,6 +723,7 @@ function ModelSelector({
                     })}
                     {!isCurrent && renderOptionRow({
                       optionKey: null,
+                      icon: <Link2 aria-hidden="true" className="h-4 w-4 shrink-0" />,
                       label: t('composer.effort.followSession'),
                       selected: childFollows,
                       title: t('composer.model.followSession', { model: currentDisplayName }),

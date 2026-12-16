@@ -102,7 +102,7 @@ Config-save feedback preserves the .NET `reload.available: false` restart notice
 - `ProviderSettingsDialog` — surgical provider-level settings modal (`service`/protocol/baseUrl, API key + secret storage, provider limits, `listPrices`, remove provider).
 - `AddProviderDialog` — service tile picker, smart paste detector (API key prefix, URL, curl command), `/setup/models/list` model checklist with recommended pre-ticked, YAML preview and default secret storage; shared between the Overview modal and inline first-run flow.
 - `brandMarks.ts` — bundled mark artwork, `serviceMarkId` (built-in service ID only) and `modelFamilyMarkId` (model ID prefix, then vendor segment).
-- `BrandMarks.tsx` — `ServiceMark`, `ModelFamilyMark` and `ModelMarkTile`; renders marks inline with per-instance gradient ids and the neutral fallbacks.
+- `BrandMarks.tsx` — `ServiceMark`, `ModelFamilyMark` and `ModelMarkTile`; renders marks inline with per-instance gradient ids and the neutral fallbacks. The [Chat picker](./webui-chat-composer.md#d-composer-model-option-identity) also uses the family mark and an unboxed service mark.
 - `setupModels.ts` — `yaml` document-tree surgical editors (`addProviderToYaml`, `setModelFieldInYaml`, `removeModelFieldInYaml`, `applyRedundantCleanupInYaml`, `updateProviderSettingsInYaml`, `setDefaultModelInYaml`, `setAliasInYaml`), `inspectModelsYaml`, `parsePastedInput`, and formatting/masking helpers.
 - `loadStatus` — refreshes diagnostics, services catalog and hydrates raw editor text.
 - `SetupLoadState` — the loading spinner or load error with Retry that stands in for a panel before its first successful load.

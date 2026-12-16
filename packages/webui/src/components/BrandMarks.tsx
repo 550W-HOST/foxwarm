@@ -19,13 +19,16 @@ function BrandGlyph({ mark, className }: { mark: BrandMarkId; className: string 
   )
 }
 
-function MarkTile({ size, children, ...data }: { size: 'sm' | 'md'; children: ReactNode; [key: `data-${string}`]: string }) {
+type MarkSize = 'inline' | 'sm' | 'md'
+
+function MarkTile({ size, children, ...data }: { size: MarkSize; children: ReactNode; [key: `data-${string}`]: string }) {
   const dim = size === 'sm' ? 'h-6 w-6 rounded-md' : 'h-8 w-8 rounded-lg'
+  const tile = size === 'inline' ? 'h-4 w-4' : `border border-fw-border bg-fw-surface-sunken ${dim}`
   return (
     <span
       {...data}
       aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center border border-fw-border bg-fw-surface-sunken ${dim}`}
+      className={`inline-flex shrink-0 items-center justify-center ${tile}`}
     >
       {children}
     </span>
@@ -33,14 +36,14 @@ function MarkTile({ size, children, ...data }: { size: 'sm' | 'md'; children: Re
 }
 
 /** The connection's built-in service; custom endpoints show a neutral server. */
-export function ServiceMark({ serviceId, size = 'md' }: { serviceId?: string | null; size?: 'sm' | 'md' }) {
+export function ServiceMark({ serviceId, size = 'md' }: { serviceId?: string | null; size?: MarkSize }) {
   const mark = serviceMarkId(serviceId)
   return (
     <MarkTile size={size} data-service-mark={mark ?? 'generic'}>
       {mark ? (
-        <BrandGlyph mark={mark} className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-[18px] w-[18px]'} />
+        <BrandGlyph mark={mark} className={size === 'md' ? 'h-[18px] w-[18px]' : 'h-3.5 w-3.5'} />
       ) : (
-        <Server className={`${size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} text-fw-text-muted`} strokeWidth={1.75} />
+        <Server className={`${size === 'md' ? 'h-4 w-4' : 'h-3.5 w-3.5'} text-fw-text-muted`} strokeWidth={1.75} />
       )}
     </MarkTile>
   )
