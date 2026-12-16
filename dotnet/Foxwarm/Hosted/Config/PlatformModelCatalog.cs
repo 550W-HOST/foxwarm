@@ -38,6 +38,11 @@ internal static class PlatformModelCatalog
         var parsed = HostModels.Parse(document, new());
         foreach (var leaf in parsed.Options)
         {
+            // Every configured rate must be understood before charging a tenant's budget.
+            if (leaf.Resolution?.IgnoredPricingFields is { Count: > 0 } fields)
+                throw new InvalidDataException(
+                    $"Platform model {leaf.Key} has unknown pricing fields: {string.Join(", ", fields)}."
+                );
             if (leaf.ProviderType is not ("openai" or "openai-responses"))
                 throw new InvalidDataException($"Platform model {leaf.Key} requires OpenAI Responses HTTP.");
             if (leaf.Configuration["pricing"] is not JsonObject prices)
@@ -67,7 +72,6 @@ internal static class PlatformModelCatalog
             document["default"] = matches[0].Key;
             parsed = HostModels.Parse(document, new());
         }
-        parsed.LogPricingWarnings();
         return new(parsed, budget);
     }
 }

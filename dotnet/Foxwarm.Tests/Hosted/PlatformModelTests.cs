@@ -102,6 +102,8 @@ public sealed class PlatformModelTests
             (yaml.Replace(", pricing: {cached: 1, input: 2, output: 3, cacheWrite: 2.5, cacheWrite12h: 5}", ""), "pricing"),
             (yaml.Replace(", cacheWrite12h: 5", ""), "shared/chat requires cacheWrite"),
             (yaml.Replace("input: 2, ", ""), "pricing.input"),
+            (yaml.Replace("cacheWrite12h: 5", "cacheWrite12h: 5, future: 1"), "pricing.future"),
+            (yaml.Replace("cacheWrite12h: 5", "cacheWrite12h: 5, longContext: {above: 10, cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 5, extra: 1}"), "pricing.longContext.extra"),
             (yaml.Replace("default: chat", "default: absent"), "platformModels.default"),
             (yaml.Replace("0.15", "-1"), "defaultWeeklyBudgetUsd"),
             (yaml.Replace("apiKeyFile:", "imageGeneration: true\n      apiKeyFile:"), "imageGeneration"),
