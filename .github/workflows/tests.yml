@@ -313,130 +313,43 @@ jobs:
           include-hidden-files: false
           retention-days: 7
 
-  hosted-containers:
-    needs: code-resources
-    name: Hosted image, Compose drills, render checks and Helm on kind
+  hosted-changes:
+    name: Select hosted container checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      FOXWARM_HOSTED_IMAGE: foxwarm-hosted:ci
-      FOXWARM_MASTER_IMAGE: foxwarm-master:ci
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24.21.0
-      - name: Install helm, kubeconform, kind and kubectl
-        run: |
-          set -eu
-          tools="$RUNNER_TEMP/tools"
-          mkdir -p "$tools"
-          cd "$tools"
-          curl -fsSLo helm.tgz https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz
-          echo '896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea  helm.tgz' | sha256sum -c -
-          tar -xzf helm.tgz --strip-components=1 linux-amd64/helm
-          curl -fsSLo kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
-          echo '9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tgz' | sha256sum -c -
-          tar -xzf kubeconform.tgz kubeconform
-          curl -fsSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
-          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | sha256sum -c -
-          curl -fsSLo kubectl https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl
-          echo '9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c  kubectl' | sha256sum -c -
-          chmod +x kind kubectl
-          echo "$tools" >> "$GITHUB_PATH"
-      - name: Show container tooling
-        run: |
-          docker version --format 'docker {{.Server.Version}}'
-          docker compose version
-          helm version --short
-          kubeconform -v
-          kind version
-          kubectl version --client
-      - name: Download the matching Code workbench package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: code-resources
-          path: ${{ runner.temp }}/code
-      - name: Build the hosted image
-        id: image
-        run: |
-          docker build --progress=plain --target hosted --build-context "code=$RUNNER_TEMP/code" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$FOXWARM_HOSTED_IMAGE" .
-          docker image inspect -f '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$FOXWARM_HOSTED_IMAGE" | tee "$RUNNER_TEMP/hosted-image.txt"
-          docker image ls "$FOXWARM_HOSTED_IMAGE" --format 'size {{.Size}}'
-      - name: Qualify hosted decoder confinement and recovery from worker faults
-        timeout-minutes: 2
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/decoder-qualification"
-          docker build --target hosted-decoder-build -t foxwarm-decoder-builder:ci .
-          docker run --rm -v "$RUNNER_TEMP/decoder-qualification:/qual" foxwarm-decoder-builder:ci \
-            dotnet publish dotnet/scripts/ImageDecoderQualification -c Release -r linux-x64 -o /qual
-          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
-            -v "$RUNNER_TEMP/decoder-qualification:/qual:ro" --entrypoint /qual/ImageDecoderQualification \
-            "$FOXWARM_HOSTED_IMAGE" /app/Foxwarm.ImageDecoder
-      - name: Build and check the master host image
-        run: |
-          docker build --progress=plain --target master-host --build-context "code=$RUNNER_TEMP/code" -t "$FOXWARM_MASTER_IMAGE" .
-          docker run --rm --read-only --entrypoint sh "$FOXWARM_MASTER_IMAGE" -ec '
-            test "$(id -u)" = 1000
-            git --version; python3 --version; chromium --version
-            test -s /app/packages/vscode-web/assets/foxwarm.assets'
-      - name: Check the hosted image
-        run: |
-          set -eu
-          docker inspect -f 'user={{.Config.User}} entrypoint={{json .Config.Entrypoint}} healthcheck={{json .Config.Healthcheck.Test}}' "$FOXWARM_HOSTED_IMAGE"
-          docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$FOXWARM_HOSTED_IMAGE" | grep -x 'FOXWARM_MODE=hosted'
-          test "$(docker inspect -f '{{.Config.User}}' "$FOXWARM_HOSTED_IMAGE")" = 1000:1000
-          test "$(docker inspect -f '{{index .Config.Entrypoint 0}}' "$FOXWARM_HOSTED_IMAGE")" = /usr/bin/tini
-          docker run --rm --read-only --entrypoint sh "$FOXWARM_HOSTED_IMAGE" -c '
-            set -eu
-            test "$(id -u)" = 1000
-            test -x /app/Foxwarm && test ! -e /app/Foxwarm.dll
-            for tool in chromium git python3 python node dotnet curl; do
-              if command -v "$tool" >/dev/null; then echo "unexpected tool: $tool"; exit 1; fi
-            done
-            test -s /etc/ssl/certs/ca-certificates.crt && test -d /usr/share/zoneinfo
-            test -s /app/packages/vscode-web/assets/foxwarm.assets'
-          docker run --rm --entrypoint dpkg-query "$FOXWARM_HOSTED_IMAGE" -W -f '${Package} ${Version}\n' | tee "$RUNNER_TEMP/hosted-packages.txt"
-      - name: Render checks
-        run: deploy/hosted/check-render.sh
-      - name: Compose drills
-        run: node deploy/hosted/drills/run.mjs --env compose --drills smoke,partition,rolling,fence,import,master --report "$RUNNER_TEMP/hosted-drills.json"
-      - name: Guarded public HTTPS with the stock NativeAOT image trust store
-        run: |
-          if ! node deploy/hosted/drills/run.mjs --env compose --drills public-tls --report "$RUNNER_TEMP/hosted-public-tls.json"; then
-            # Diagnostic only: separate an upstream outage, DNS or public chain problem
-            # on this runner from a failed packaged-client check. Never substitute a pass.
-            curl --noproxy '*' --max-time 10 -sS -o /dev/null -w 'runner HTTPS status %{http_code}, TLS verify %{ssl_verify_result}\n' https://api.github.com/models || true
-            exit 1
-          fi
-      - name: Guarded HTTPS with an incomplete chain in the NativeAOT image
-        run: node deploy/hosted/drills/run.mjs --env compose --drills chain-tls --report "$RUNNER_TEMP/hosted-chain-tls.json"
-      # The chart on Kubernetes: hook order, probes and a takeover.
-      - name: Helm chart on kind
-        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
-        timeout-minutes: 15
+      - id: paths
         env:
-          KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
-        run: node deploy/hosted/kind/check.mjs --report "$RUNNER_TEMP/hosted-kind.json"
-      - name: Upload drill report
-        if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: hosted-drills
-          path: |
-            ${{ runner.temp }}/hosted-drills.json
-            ${{ runner.temp }}/hosted-kind.json
-            ${{ runner.temp }}/hosted-public-tls.json
-            ${{ runner.temp }}/hosted-chain-tls.json
-            ${{ runner.temp }}/hosted-packages.txt
-            ${{ runner.temp }}/hosted-image.txt
-          if-no-files-found: ignore
-          retention-days: 7
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Check the entire push, or the PR branch since its merge base. Run on
+          # dispatch, new branches or an unavailable base (e.g. a force push).
+          run=true
+          if [ -n "$PR_BASE" ]; then
+            range="$PR_BASE...$PR_HEAD"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$GITHUB_SHA"
+          fi
+          if [ -n "${range:-}" ] && git diff --quiet --no-renames "$range" -- \
+            dotnet/Foxwarm/Hosted deploy Dockerfile docker scripts/test/acquire-hosted-fixtures.sh; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  hosted-containers:
+    needs: [code-resources, hosted-changes]
+    if: needs.hosted-changes.outputs.run == 'true'
+    uses: ./.github/workflows/hosted-containers.yml
+    with:
+      revision: ${{ github.sha }}
 
   hosted-mixed:
     needs: code-resources
@@ -462,13 +375,22 @@ jobs:
         with:
           name: code-resources
           path: ${{ runner.temp }}/code
-      - name: Build the exact compatible revisions
+      - name: Check for distinct product revisions
+        id: delta
         run: |
           set -eu
-          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$BASELINE" != "$CANDIDATE" ]]
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$BASELINE" "$CANDIDATE"
           git diff --name-status "$BASELINE" "$CANDIDATE" -- dotnet/Foxwarm Dockerfile > "$RUNNER_TEMP/hosted-product-delta.txt"
-          test -s "$RUNNER_TEMP/hosted-product-delta.txt"
+          if [ -s "$RUNNER_TEMP/hosted-product-delta.txt" ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped mixed rollout: no Main or Dockerfile changes between these revisions.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build the exact compatible revisions
+        if: steps.delta.outputs.changed == 'true'
+        run: |
+          set -eu
           build() {
             git worktree add --detach "$RUNNER_TEMP/product" "$1"
             docker build --target hosted --build-context "code=$RUNNER_TEMP/code" --label "org.opencontainers.image.revision=$1" -t "$2" "$RUNNER_TEMP/product"
@@ -477,6 +399,7 @@ jobs:
           build "$BASELINE" "$FOXWARM_HOSTED_IMAGE"
           build "$CANDIDATE" "$FOXWARM_HOSTED_NEXT_IMAGE"
       - name: Serve and forward tenant-specific histories across the rollout
+        if: steps.delta.outputs.changed == 'true'
         run: node deploy/hosted/drills/run.mjs --env compose --drills mixed --report "$RUNNER_TEMP/hosted-mixed.json"
       - name: Upload mixed-version evidence
         if: ${{ always() }}

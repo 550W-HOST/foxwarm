@@ -49,6 +49,13 @@ jobs:
   code-resources:
     uses: ./.github/workflows/code-resources.yml
 
+  hosted-containers:
+    needs: code-resources
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/hosted-containers.yml
+    with:
+      revision: ${{ github.sha }}
+
   native-cli:
     name: Build and qualify standalone Native AOT CLI packages
     needs: plan
@@ -889,7 +896,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, windows, image, macos, macos-desktop, checksums]
+    needs: [linux, windows, image, macos, macos-desktop, checksums, hosted-containers]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
