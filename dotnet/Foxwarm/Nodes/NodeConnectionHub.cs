@@ -18,6 +18,7 @@ internal sealed partial class NodeConnectionHub : IDisposable
     private readonly ConcurrentDictionary<string, Invocation> calls = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource shutdown = new();
     private readonly Timer expiry;
+    private readonly PendingWriteRefs pendingWrites;
     internal ApprovedNodeRegistry Registry { get; }
     internal event Action? Changed;
 
@@ -49,9 +50,10 @@ internal sealed partial class NodeConnectionHub : IDisposable
         Action<JsonNode?>? PathMetadata
     );
 
-    internal NodeConnectionHub(string root)
+    internal NodeConnectionHub(string root, PendingWriteRefs? pendingWrites = null)
     {
         Registry = new(root);
+        this.pendingWrites = pendingWrites ?? new();
         ExecClaims = new(root);
         ExternalExec = new(ExecClaims);
         Registry.Expired += id => RejectSocket(id, "Pairing request expired after 1 hour");

@@ -57,6 +57,14 @@ internal sealed partial class NodeConnectionHub
                     ? Detail == $"Persistent exec `{id}` already exists."
                     : Code == "PERSISTENT_EXEC_ID_COLLISION"
             );
+
+        internal NodeToolException WithDetailSuffix(string suffix)
+        {
+            var error = new JsonObject { ["message"] = (Detail ?? "") + suffix };
+            if (Code is not null)
+                error["code"] = Code;
+            return new NodeToolException(error, Started);
+        }
     }
 
     internal async Task<JsonNode?> ExecuteAsync(
@@ -133,6 +141,19 @@ internal sealed partial class NodeConnectionHub
                 }
             }
         }
+        if (tool == "write")
+            return await ExecuteWriteAsync(
+                connection,
+                args,
+                sessionId,
+                agent,
+                currentNode,
+                cwd,
+                programmatic,
+                token,
+                owner,
+                pathMetadata
+            );
         if (tool != "exec")
             return await ExecuteOnceAsync(
                 connection,
