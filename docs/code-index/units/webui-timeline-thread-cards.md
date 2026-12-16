@@ -11,8 +11,8 @@ Owns the thread-card family used by the chat timeline for CTX-BLOCK, Reasoning, 
 
 - `ContextBlockCard` — renders CTX-BLOCK model messages as tool/reasoning-style thread cards with local expand/collapse state and the read-only WebUI archive expansion endpoint. Where Chat provides `ReviewBlockContext` (the administrator WebUI), the header has a review action for the Session's own blocks that hands `B#<id>` to the Session's [review bar](./webui-proposals.md)
 - `useThreadCardOverflowFade(axis, enabled)` — observes one clipped thread-card content surface and exposes a tone-independent text mask only while measured overflow is present
-- `ModelThreadCard` — shared Reasoning/Web Search thread-card chrome and expand/collapse interaction; optional header information follows the shrinkable preview. Reasoning token information stays fixed at the trailing edge even when expanded; WebSearch without information is unchanged. `headerEnd` (also on `ReasoningCard`, `WebSearchCard` and `ContextBlockCard`) ends the header line after that information; the timeline puts a request's inline usage badge there.
-- `ReasoningTokenBadge` — compact accessible Brain/token information shared by a tool or assistant-text recipient of an empty reasoning run; shows one icon and the sum of known assigned values for display only, without estimating or changing usage.
+- `ModelThreadCard` — shared Reasoning/Web Search thread-card chrome and expand/collapse interaction. Optional `headerInfo` and `headerEnd` form one non-shrinking, right-aligned group after the shrinkable preview. The timeline puts a request's inline usage badge in `headerEnd` (also on `ReasoningCard`, `WebSearchCard` and `ContextBlockCard`).
+- `ReasoningTokenLabel` — compact accessible Brain icon and token count shared by Reasoning headers and `ReasoningTokenBadge`. The latter sums known values handed to a tool or assistant-text recipient for display only and keeps the icon for an unknown sum.
 - `useThreadCardHeightTransition(expanded)` — one-shot measured height interpolation on local toggles; delegates viewport follow to Chat
 - `WebSearchCard` — narrow renderer for persisted OpenAI Responses search/open-page activity; safe deduplicated `action.sources` stay in their own expanded card under **Search sources**, separately from sentence citations. See [hosted-search citation integrity](../threads/web-search-citations.md#d-hosted-search-citation-integrity).
 - `getContextBlockMetaFromMessage(message)` — pure helper that prefers structured `__meta.contextBlock` metadata and falls back to parsing legacy CTX-BLOCK text only when needed
@@ -22,7 +22,7 @@ Owns the thread-card family used by the chat timeline for CTX-BLOCK, Reasoning, 
 | Function | Lines (approx) | Description |
 |----------|----------------|-------------|
 | `ModelThreadCard` | `ModelThreadCard.tsx` | Shared completed/processing thread-card chrome for Reasoning and Web Search. |
-| `ReasoningTokenBadge` | `ReasoningTokenBadge.tsx` | Renders one icon and at most one known-value sum per recipient without disclosure or usage ownership. |
+| `ReasoningTokenLabel` / `ReasoningTokenBadge` | `ReasoningTokenBadge.tsx` | Render shared icon/count information and aggregate empty-run handoffs per recipient. |
 | `useThreadCardHeightTransition` | `useThreadCardHeightTransition.ts` | Pins the existing card and its local in-flow parent slot before the toggle, measures the natural target without reducing the scroll range, then interpolates pixels and restores auto. |
 | `getWebSearchAction` | `webSearchAction.ts` | Narrows persisted hosted items to proven search or HTTP(S) open-page display actions. |
 | `WebSearchCard` | `WebSearchCard.tsx` | Renders a normalized hosted action with the shared completed model-thread grammar. |
@@ -54,6 +54,8 @@ Owns the thread-card family used by the chat timeline for CTX-BLOCK, Reasoning, 
 - Persisted OpenAI Responses `web_search_call` metadata-only parts render at their exact position among model parts. Recognized `search` and `open_page` actions use the same completed neutral thread-card grammar as Reasoning, while URL citation annotations remain the separate Sources surface attached to final assistant text. Unknown hosted output items stay invisible in rendered mode and remain available through the existing whole-message JSON inspector.
 
 ## Design Decisions
+
+- [2026-12-17] In both collapsed and expanded Reasoning headers, keep the type tag on the left and show a known reasoning-token count with the same small Brain icon as an empty-run handoff. The count sits immediately before the request usage badge or at the right edge when the badge is absent. Without a count the card adds no trailing Brain icon. [Usage placement and mobile visibility](./webui-timeline-usage-timing.md#design-decisions).
 
 ### D-webui-thread-card-color-allocation
 

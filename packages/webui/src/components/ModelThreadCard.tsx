@@ -99,8 +99,12 @@ const ModelThreadCard = ({
             {preview}
           </span>
         )}
-        {headerInfo}
-        {headerEnd && <span className={`flex shrink-0 items-center ${headerInfo || expanded ? 'ml-auto' : ''}`}>{headerEnd}</span>}
+        {(headerInfo || headerEnd) && (
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {headerInfo}
+            {headerEnd}
+          </span>
+        )}
       </div>
       {expanded && children}
     </div>

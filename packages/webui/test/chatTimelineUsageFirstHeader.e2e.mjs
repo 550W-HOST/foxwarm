@@ -28,7 +28,7 @@ before(async () => {
     import { setLocalePreference } from './src/i18n'
     const params = new URLSearchParams(location.search)
     initializeThemeRuntime()
-    setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
+    setThemeSelection({ themeId: 'foxwarm.default', colorMode: params.has('dark') ? 'dark' : 'light' })
     let seq = 0
     const at = () => 1765000020000 + seq * 1000
     const row = (role, parts, meta = {}) => { seq++; return { role, parts, __meta: { seq, timestamp: at(), ...meta } } }
@@ -82,7 +82,7 @@ before(async () => {
       }) }
     }
     window.WebSocket = Socket
-    setLocalePreference('en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/usage" canonicalSessionId="fixture/usage" sessionDisplayName="Usage" timelineView={params.get('view') || 'detailed'} fullWidth />))
+    setLocalePreference('en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/usage" canonicalSessionId="fixture/usage" sessionDisplayName="Usage" timelineView={params.get('view') || 'detailed'} showUsageBadge={!params.has('noUsage')} fullWidth />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-usage-first-header-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -156,6 +156,30 @@ const assertInline = hosts => {
   }
 }
 
+async function assertReasoningHeader(text, { expanded = false, usage = true, count = '512 tokens' } = {}) {
+  const metrics = await page.$$eval('[data-model-thread-card="reasoning"]', (cards, text) => {
+    const header = cards.find(card => card.textContent.includes(text)).querySelector('.foxwarm-reasoning-header')
+    const badge = header.querySelector('[data-usage-badge]')
+    const tokens = header.querySelector('[data-reasoning-tokens]')
+    // The type tag on the left has its own Brain icon even without a count.
+    const icon = header.querySelector('.lucide-brain:not(.foxwarm-reasoning-tag *)')
+    return {
+      expanded: !header.querySelector('.foxwarm-reasoning-preview'),
+      usage: !!badge,
+      count: tokens?.textContent ?? null,
+      icon: !!icon && icon.getBoundingClientRect().width > 0,
+      gap: badge && tokens && badge.getBoundingClientRect().left - tokens.getBoundingClientRect().right,
+      right: header.getBoundingClientRect().right - (badge || tokens).getBoundingClientRect().right,
+    }
+  }, text)
+  assert.equal(metrics.expanded, expanded)
+  assert.equal(metrics.usage, usage)
+  assert.equal(metrics.count, count)
+  assert.ok(metrics.right >= 0 && metrics.right < 12, JSON.stringify(metrics))
+  if (usage && count) assert.ok(metrics.gap > 0 && metrics.gap < 12, JSON.stringify(metrics))
+  assert.equal(metrics.icon, !!count)
+}
+
 const DETAILED = [
   'reasoning:REASONED-BATCH',
   'tool:npm run build:a',
@@ -166,7 +190,7 @@ const DETAILED = [
 ]
 
 test('Detailed: the badge ends the first shown reasoning header, else the first call header', async () => {
-  await mount('detailed')
+  await mount('detailed', 1200, 1400, '&dark=1')
   const hosts = await badgeHosts()
   assert.deepEqual(summary(hosts), DETAILED)
   assertInline(hosts)
@@ -177,6 +201,7 @@ test('Detailed: the badge ends the first shown reasoning header, else the first 
   })
   // The hidden reasoning's tokens moved to the first call, next to the usage badge.
   assert.equal(await page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-header-toggle', headers => headers.find(header => header.textContent.includes('git status --short'))?.querySelector('[data-reasoning-handoff]')?.textContent), '64 tokens')
+  await assertReasoningHeader('REASONED-BATCH')
   await shot('detailed-1200')
 
   // The badge on a reasoning header opens its panel without opening the reasoning card.
@@ -193,13 +218,18 @@ test('Detailed: the badge ends the first shown reasoning header, else the first 
   // Expanding a reasoning card keeps the badge at the end of its header line.
   await page.evaluate(() => [...document.querySelectorAll('[data-model-thread-card="reasoning"]')].find(card => card.textContent.includes('REASONED-BATCH')).click())
   await wait(400)
-  const expanded = await page.$$eval('[data-model-thread-card="reasoning"]', cards => {
-    const card = cards.find(item => item.textContent.includes('REASONED-BATCH'))
-    const header = card.querySelector('.foxwarm-reasoning-header'), badge = card.querySelector('[data-usage-badge]')
-    return { last: header.lastElementChild.contains(badge), right: header.getBoundingClientRect().right - badge.getBoundingClientRect().right }
-  })
-  assert.ok(expanded.last && expanded.right >= 0 && expanded.right < 12, JSON.stringify(expanded))
+  assertInline(await badgeHosts())
+  await assertReasoningHeader('REASONED-BATCH', { expanded: true })
   await shot('detailed-reasoning-expanded-1200')
+})
+
+test('narrow desktop: reasoning tokens stay at the right with or without request usage', async () => {
+  for (const usage of [true, false]) {
+    await mount('detailed', 768, 1400, usage ? '' : '&noUsage=1')
+    await assertReasoningHeader('REASONED-BATCH', { usage })
+    await page.click('.foxwarm-reasoning-header')
+    await assertReasoningHeader('REASONED-BATCH', { usage, expanded: true })
+  }
 })
 
 const toggleGroup = async index => {
@@ -259,6 +289,7 @@ test('a segmented Responses request opens on its first segment\'s reasoning and 
   const hosts = await badgeHosts()
   assert.deepEqual(summary(hosts).slice(-3), ['row:PLAIN-REPLY', 'reasoning:SEG-THINKING', 'row:SEG-REPLY'])
   assertInline(hosts)
+  await assertReasoningHeader('SEG-THINKING', { count: null })
   // The badge is the suffix's: its usage, API duration and Seq.
   const badge = await page.evaluateHandle(() => [...document.querySelectorAll('[data-model-thread-card="reasoning"]')].find(card => card.textContent.includes('SEG-THINKING')).querySelector('[data-usage-badge]'))
   assert.match(await badge.evaluate(element => element.textContent), /8s/)
