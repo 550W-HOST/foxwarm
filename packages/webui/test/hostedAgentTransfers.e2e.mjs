@@ -23,12 +23,18 @@ import { sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { buildMainPackage } from './agentTransferSource.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { chooseSelectOption } from './selectDriver.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
 const missing = !process.env.FOXWARM_TEST_PG_PREFIX || !process.env.FOXWARM_TEST_VERSITYGW ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.' : false
 const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
-const en = await catalog('agentTransfers'), zh = await catalog('agentTransfers', 'zh-CN')
+/** The shared transfer copy and the import area, as one catalog per language. */
+async function messagesFor(locale) {
+  const shared = await catalog('agentTransfers', locale), imported = await catalog('agentTransferImport', locale)
+  return { text: (key, params) => (key.startsWith('agentTransferImport.') ? imported : shared).text(key, params) }
+}
+const en = await messagesFor('en'), zh = await messagesFor('zh-CN')
 const timersEn = await catalog('systemTimers')
 
 let root, env, browser, page, origin, token, exported, sourcePackage, source
@@ -131,8 +137,10 @@ async function returnedBusy() {
   const started = Date.now()
   await page.waitForSelector('[data-transfer-not-started="busy"]', { timeout: 120_000 })
   findings.returnedAfterMs = Date.now() - started
-  assert.equal(await text('[data-transfer-not-started] p'), en.text('agentTransfers.job.notStartedBusy'))
+  assert.equal(await text('[data-transfer-not-started] p'), en.text('agentTransferImport.job.notStartedBusy'))
   assert.match(await text('[data-transfer-busy]'), /evals\/runner/)
+  // The destination's busy Sessions, with the import's own advice rather than the export's.
+  assert.equal(await text('[data-transfer-busy] p'), en.text('agentTransferImport.job.busy'))
   assert.equal(await page.$eval('[data-transfer-reviewed]', input => input.checked), false)
   assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true)
   const returned = await latestJob()
@@ -186,7 +194,7 @@ async function confirmImport(name, label, { displayName, expectDisplayName, take
   if (firstRequest) assert.notEqual(confirmations[0]?.requestId, firstRequest)
   const availability = await stop()
   findings[label] = { confirmToCompleteMs: done, ...availability, reconnectingShown: await Promise.race([reconnecting, sleep(100).then(() => false)]), preparing: await Promise.race([preparing, sleep(100).then(() => ({ seen: false }))]) }
-  assert.equal(await text('[data-transfer-imported] p'), en.text('agentTransfers.job.imported', { agent: name }))
+  assert.equal(await text('[data-transfer-imported] p'), en.text('agentTransferImport.job.imported', { agent: name }))
   const final = (await api('GET', `/api/agent-transfers/${job.id}`)).body
   assert.equal(final.state, 'complete', JSON.stringify(final))
   return final
@@ -242,7 +250,9 @@ after(async () => {
 
 test('Migrate export: the file on disk has the job\'s digest, Range resumes it, and the freeze holds until Unfreeze', { skip: missing, timeout: 300_000 }, async () => {
   await openTransfers()
-  await page.select('#agent-transfer-export-agent', 'evals')
+  // The shared Select: a drawn list with a mouse, the system picker on a touch screen.
+  if (await (await page.waitForSelector('#agent-transfer-export-agent')).evaluate(element => element.tagName === 'SELECT')) await page.select('#agent-transfer-export-agent', 'evals')
+  else await chooseSelectOption(page, '#agent-transfer-export-agent', 'evals')
   await page.click('[data-transfer-mode="migrate"] input')
   await page.click('[data-transfer-export-submit]')
   await waitState('ready')
@@ -375,7 +385,7 @@ test('main from another installation: an upload cut off by a reload resumes with
   await page.waitForSelector('[data-transfer-conflict="name_required"]')
   assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true)
   assert.match(await text('[data-transfer-detail-kind="secret"]'), /field-api-token/)
-  assert.match(await text('[data-transfer-report]'), new RegExp(en.text('agentTransfers.report.timersPaused').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  assert.match(await text('[data-transfer-report]'), new RegExp(en.text('agentTransferImport.report.timersPaused').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   findings.mainPreview = (await api('GET', `/api/agent-transfers/${job.id}`)).body.report
   await shoot('hosted-import-main-preview-desktop-en')
   if (screenshots) {
