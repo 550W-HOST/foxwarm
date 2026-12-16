@@ -6,22 +6,9 @@ Files: packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/
 
 Manages a multi-pane workbench UI with tabbed panels, tab and whole-pane drag-and-drop, direction-aware pane collapse, resizable split layouts, and persistent state. Provides the layout tree structure, tab management store, and rendering components for a VS Code-style tabbed shell. [Workbench and Chat](../behaviors/workbench-and-chat.md) owns action/resource consequences; this unit retains layout algorithms, persistence normalization, gestures and source/test navigation.
 
-## Key Exports
+## Public surface
 
-- `WorkbenchLayout` — recursive component rendering split/pane layout tree with resizable panels
-- `WorkbenchPane` — layout chrome with tab bar, collapsed/empty drop zones, toolbar controls, and an empty content slot
-- Shared slot geometry and tab-owned contents are documented in [Workbench content hosts](./webui-workbench-content.md).
-- `WorkbenchTabErrorBoundary` — leaf boundary that contains one tab's render failure and offers explicit Retry/Close actions
-- `WorkbenchTabs` — single-row sortable inset editor tabs with the shared tab menu
-- `WorkbenchTabRevealRequest` — transient App navigation intent for revealing a tab, including an already-selected tab
-- `WorkbenchStatusBar` — desktop icon/count footer for running Sessions, loaded waiting Sessions, active and open tasks (`N active · M open`), online/total Nodes, installation token usage for today or this month, focused-Chat cumulative usage, and the `Terminal panel` toggle
-- `WorkbenchTabHeaderProvider`, `WorkbenchTabClose`, `WorkbenchTabIcon`, `WorkbenchPaneControls` — pane-owned sole-tab controls, tab drag handle, and pane toolbar for content headers
-- `WorkbenchPaneToolbar`, `WorkbenchPaneMergeTarget`, `measurePaneRects` — Collapse/Expand and the pane menu ([Pane actions](#d-workbench-pane-actions)), shared by strips, collapsed chrome and sole-tab headers
-- `WorkbenchPaneDragArea`, `WorkbenchHeaderDragArea`, `isWorkbenchPaneDragBlankTarget` — shared existing-DND activation restricted to actual empty header/chrome containers
-- `useWorkbenchTabMenu` — existing Keep/copy/popout/close actions shared by strips and header icons
-- `useWorkbenchStore` — Zustand store with all workbench state and actions
-- `WorkbenchTab`, `WorkbenchLayoutNode`, `WorkbenchPaneNode`, `WorkbenchSplitNode`, `WorkbenchPersistedState`, `WorkbenchDropTarget` — core types, including `chat`, `terminal`, `vscode`, `agents`, `search`, `logs`, `tasks`, `nodes`, and `setup` tab records
-- `createPaneNode`, `createSplitNode`, `createWorkbenchId`, `findPaneNode`, `findPaneContainingTab`, `getPaneIds`, `getPaneNodes`, `getFlattenedTabIds`, `mapLayoutTree`, `removePaneFromLayout`, `replacePaneWithSplit`, `findAdjacentPanes`, `getPaneLayoutRects`, `normalizePersistedWorkbenchState`, `normalizeRecentIds`, `findPaneBelow` — layout tree utilities
+`useWorkbenchStore` owns tab and layout state. The persisted tree uses `WorkbenchLayoutNode`, `WorkbenchPaneNode`, `WorkbenchSplitNode`, `WorkbenchTab` and `WorkbenchPersistedState`; `WorkbenchDropTarget` describes a drop, and `WorkbenchTabRevealRequest` can request another reveal of the already-selected tab. For shared slot geometry and tab-owned content see [Workbench content hosts](./webui-workbench-content.md). For the pane menu and merge targets see [Pane actions](#d-workbench-pane-actions).
 
 ## Function Index
 

@@ -5,7 +5,7 @@ Secondary files: `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/F
 
 ## Purpose
 
-Domain code reaches persistent state through storage interfaces instead of data-root paths, so a database-backed implementation can be added without changing domain logic. `IStorageContext` holds one runtime's stores. `FileStorageContext` is file mode: the files and SQLite databases under one data directory, implemented by the existing store classes. The context holds the Session authority backend, the Archive, the identity ledger, the Session catalog, the Task rows, the [proposal store](./proposals.md#store), the model request journal, ToolScript run records, the state documents, the instance credentials and the image and artifact blob stores. Agent memory reads go through an Agent file store built from the Agent catalog.
+Domain code reaches persistent state through storage interfaces instead of data-root paths, so a database-backed implementation can be added without changing domain logic. `IStorageContext` holds one runtime's stores. `FileStorageContext` is file mode: the files and SQLite databases under one data directory, implemented by the existing store classes. The runtime selects [capabilities](./hosted-capabilities.md#d-capability-profile) separately at construction; file mode uses `RuntimeCapabilities.File`. The context holds the Session authority backend, the Archive, the identity ledger, the Session catalog, the Task rows, the [proposal store](./proposals.md#store), the model request journal, ToolScript run records, the state documents, the instance credentials and the image and artifact blob stores. Agent memory reads go through an Agent file store built from the Agent catalog.
 
 ## D-storage-seams
 
@@ -172,10 +172,6 @@ Deferred to the P2 Agent store and `$fw_agentdir` work [2026-11-26]:
 ### Activity index
 
 The [activity index](./activity-index.md) keeps opening the Archive SQLite file for its derived tables [2026-11-26]. It gets its own rebuildable interface together with the Vector boundary in P3.
-
-### Capability profiles
-
-A runtime without a `master` Node (every hosted installation) needs a capability profile fixed when the runtime is built. It decides whether Main-local file tools and exec, stdio MCP servers, executable Node Providers and the Claude Code runtime exist. Default tool declarations must stay byte-identical for an unchanged profile ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)). File mode has nothing that reads a profile yet, so none exists; it arrives with the first runtime that has no `master`.
 
 ## Tests
 
