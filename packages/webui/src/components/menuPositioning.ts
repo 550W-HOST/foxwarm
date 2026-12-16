@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+
+/** A retained surface can leave the document while its overlays still portal to the body. */
+export const OverlayOwnerVisible = createContext(true)
 
 export type HorizontalViewportBounds = {
   left: number
@@ -165,8 +168,12 @@ export function useMenuDismissal({
 }) {
   // Owners pass a new closure every render; the listeners call the latest one
   // without subscribing again.
+  const ownerVisible = useContext(OverlayOwnerVisible)
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
+  useLayoutEffect(() => {
+    if (open && !ownerVisible) dismissRef.current()
+  }, [open, ownerVisible])
   useEffect(() => {
     if (!open) return
     const dismiss = () => dismissRef.current()

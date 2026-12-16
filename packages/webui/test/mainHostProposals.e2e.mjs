@@ -136,7 +136,12 @@ try {
   const byRule = prefix => open.find(item => item.rule.startsWith(prefix)).id
   const [build, split, note] = [byRule('Build the site'), byRule('Split code'), byRule('Add a link check')]
   await click('[data-proposal-status="open"]')
+  await page.waitForSelector('[data-proposal-run-filter]', { hidden: true })
+  await click('[data-sidebar-nav="management"]')
+  await page.waitForSelector('[data-system-overview]', { visible: true })
+  await click('[data-sidebar-nav="proposals"]')
   await page.waitForSelector(`[data-proposal-group="harbor"] [data-proposal-row="${build}"]`)
+  assert.equal(await page.$('[data-proposal-run-filter]'), null, 'returning does not replay the completed review jump')
   await page.waitForSelector(`[data-proposal-group="harbor-docs"] [data-proposal-row="${split}"]`)
   // Code spans in a rule show as inline code, without their backticks.
   const ruleCode = sel => page.$eval(sel, node => ({ text: node.textContent, code: [...node.querySelectorAll('code.proposals-inline-code')].map(code => [code.textContent, getComputedStyle(code).backgroundColor]) }))

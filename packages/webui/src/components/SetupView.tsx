@@ -138,6 +138,11 @@ const DEFAULT_CONFIG_YAML = `# Foxwarm settings.
 #     allowAllUsers: false
 `
 
+function configEditorText(config: SetupStatus['config'] | undefined) {
+  const yaml = config?.rawYaml ?? config?.channelsYaml
+  return yaml?.trim() ? yaml : DEFAULT_CONFIG_YAML
+}
+
 function StatusPill({ ok, label }: { ok: boolean; label: string }) {
   return (
     <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${ok ? 'bg-fw-success-surface text-fw-success dark:bg-fw-success-surface-strong/40 dark:text-fw-success' : 'bg-fw-warning-surface text-fw-warning dark:bg-fw-warning-surface-strong/40 dark:text-fw-warning'}`}>
@@ -330,11 +335,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         setSavedModelsYaml(rawModelsYamlRef.current)
       }
       if (hydrateConfig && configRevisionRef.current === expectedConfigRevision) {
-        if (typeof data?.config?.rawYaml === 'string') {
-          updateConfigYaml(data.config.rawYaml.trim() ? data.config.rawYaml : DEFAULT_CONFIG_YAML)
-        } else if (typeof data?.config?.channelsYaml === 'string') {
-          updateConfigYaml(data.config.channelsYaml.trim() ? data.config.channelsYaml : DEFAULT_CONFIG_YAML)
-        }
+        updateConfigYaml(configEditorText(data.config))
       }
     } catch (err) {
       if (loadGeneration === loadGenerationRef.current) setError(err instanceof Error ? err.message : String(err))
@@ -562,8 +563,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         ? `${t('management.channels.weixin.connected', { user: data.userId || t('management.channels.weixin.user') })} ${channelSavedMessage}`
         : t('management.channels.weixin.pending'))
       if (data.connected) {
-        const saved = status?.config?.rawYaml ?? status?.config?.channelsYaml
-        await loadStatus({ hydrateModels: false, hydrateConfig: configYamlRef.current === saved })
+        // An untouched template for an empty file can take the saved channel too.
+        await loadStatus({ hydrateModels: false, hydrateConfig: configYamlRef.current === configEditorText(status?.config) })
         onSetupChanged?.()
       }
     } catch (err) {
@@ -574,11 +575,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   }
 
   const effectivePreview = effectiveState?.data ?? null
-  const isEffectiveCurrent =
-    effectiveState !== null &&
-    effectiveState.yaml === rawModelsYaml &&
-    !effectiveLoading &&
-    !effectiveError
+  const effectiveMatchesYaml = effectiveState?.yaml === rawModelsYaml && !effectiveError
+  const isEffectiveCurrent = effectiveMatchesYaml && !effectiveLoading
 
   const catalogServices = servicesCatalog?.services ?? []
   const catalogKnownModels = servicesCatalog?.models ?? []
@@ -848,9 +846,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         />
       )}
 
-      {addModelsProviderKey && isEffectiveCurrent && modelsOutline.ok && modelsOutline.providers[addModelsProviderKey] && effectivePreview?.providers[addModelsProviderKey]?.kind === 'concrete' && (
+      {/* Returning to Models rechecks the same YAML. Keep the draft and disable Add until it settles. */}
+      {addModelsProviderKey && effectiveMatchesYaml && modelsOutline.ok && modelsOutline.providers[addModelsProviderKey] && effectivePreview?.providers[addModelsProviderKey]?.kind === 'concrete' && (
         <AddProviderDialog
           mode="modal"
+          busy={effectiveLoading}
           services={catalogServices}
           knownModels={catalogKnownModels}
           allEntryKeys={allEntryKeys}

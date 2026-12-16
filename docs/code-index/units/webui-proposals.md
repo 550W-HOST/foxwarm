@@ -21,7 +21,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 | `useProposalChanges` / `useProposalRead` | Reread (debounced) on the realtime `proposals-changed` notice and on reconnect; latest request wins |
 | `useProposalSummary` / `useOpenProposalCount` / `refreshProposalSummary` | One shared installation-wide summary (open count, Sessions with a running review) for the navigation entries and every review bar: read with the first subscriber, reread on `proposals-changed` and reconnect; reads are numbered so a bar can wait for one issued after its own start or cancel |
 | `requestSessionReview` / `useSessionReviewRequests` | Hand a review request to a Session's review bar, kept until the bar mounts |
-| `openProposals` / `OPEN_PROPOSALS_EVENT` | Ask App to open the view on a run's proposals, one proposal or an Agent's settings |
+| `openProposals` / `OPEN_PROPOSALS_EVENT` | Ask App to open the view on a run's proposals, one proposal or an Agent's settings. The view consumes the jump once, so reopening the section does not reapply it |
 | `ProposalsView` | Status tabs (Open with count, Accepted, Rejected, Stale), Agent filter, a run filter, groups by target Agent with each Agent's review state and a Turn on action, empty states that say when review is off and offer to turn it on |
 | `ProposalDetailPanel` | Rule, reason, file, the Agents the change reaches, source, changes with three lines of current-file context, evidence that opens the source Session at the cited message or block start, decisions, and the actions |
 | `AgentReviewPanel` | Review and weekly fact-promotion switches, Agent family, run now / cancel, recent runs with status, Session and produced proposals |

@@ -8,7 +8,7 @@ import AgentReviewPanel from './AgentReviewPanel'
 import { ProposalChip, ProposalText, PROPOSAL_STATUSES, proposalKindLabel, proposalStatusLabel } from './proposalLabels'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
-import { proposalsApi, useProposalRead, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
+import { proposalsApi, useProposalRead, type OpenProposalsDetail, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
 import './TasksView.css'
 import './ProposalsView.css'
 
@@ -16,12 +16,8 @@ type StatusFilter = typeof PROPOSAL_STATUSES[number]
 type Panel = { kind: 'proposal'; id: string } | { kind: 'agent'; agent: string } | null
 
 /** A request to show proposals: one proposal, the proposals of a run, or an Agent's settings. */
-export interface ProposalFocusRequest {
-  proposalId?: string
-  ids?: string[]
-  agent?: string
-  settings?: boolean
-  nonce: number
+export interface ProposalFocusRequest extends OpenProposalsDetail {
+  onHandled: () => void
 }
 
 /**
@@ -63,6 +59,7 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
     if (focus.proposalId) setPanel({ kind: 'proposal', id: focus.proposalId })
     else if (focus.settings && focus.agent) setPanel({ kind: 'agent', agent: focus.agent })
     else if (focus.ids?.length === 1) setPanel({ kind: 'proposal', id: focus.ids[0] })
+    focus.onHandled()
   }, [focus])
 
   const agents = list?.agents ?? []

@@ -1293,7 +1293,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<OpenProposalsDetail>).detail || {}
-      setProposalFocus(current => ({ ...detail, nonce: (current?.nonce || 0) + 1 }))
+      const request: ProposalFocusRequest = {
+        ...detail,
+        onHandled: () => setProposalFocus(current => current === request ? null : current),
+      }
+      setProposalFocus(request)
       openProposalsTabRef.current()
     }
     window.addEventListener(OPEN_PROPOSALS_EVENT, open)

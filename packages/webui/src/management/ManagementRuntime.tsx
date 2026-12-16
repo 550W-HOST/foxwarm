@@ -1,6 +1,8 @@
 import { Suspense, createContext, lazy, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { RETAINED_SECTIONS, SYSTEM_SECTION_IDS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
+import { MANAGEMENT_TAB_ID, RETAINED_SECTIONS, SYSTEM_SECTION_IDS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
+import type { WorkbenchTab } from '../workbench/types'
+import { OverlayOwnerVisible } from '../components/menuPositioning'
 import type { SystemViewProps } from '../components/SystemView'
 import type { SetupViewProps } from '../components/SetupView'
 import type { TaskFocusRequest } from '../components/TasksView'
@@ -52,7 +54,7 @@ export function ManagementSectionActions({ children }: { children: ReactNode }) 
 
 interface ManagementRuntimeProps {
   /** Workbench tabs outlive their visible hosts, e.g. when their pane is collapsed. */
-  tabsById?: Readonly<Record<string, unknown>>
+  tabsById?: Readonly<Record<string, WorkbenchTab>>
   navigate: (section: ManagementSection) => void
   system?: Omit<SystemViewProps, 'targets' | 'navigate' | 'onOpenSetupAuthorization'>
   setup: Omit<SetupViewProps, 'targets' | 'navigate'>
@@ -89,9 +91,15 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
     containers.set(section, { element, owner: id, phone })
     shown.set(section, host)
   }
+  const center = tabsById?.[MANAGEMENT_TAB_ID]
   for (const [section, item] of previous.current) {
-    if (!shown.has(section) && RETAINED_SECTIONS.has(section) && (hosts.has(item.owner) || tabsById?.[item.owner])) {
+    if (shown.has(section) || !RETAINED_SECTIONS.has(section)) continue
+    if (hosts.has(item.owner) || tabsById?.[item.owner]) {
       containers.set(section, item)
+    } else if (center?.type === 'agents' && center.section === section) {
+      // Move back removed the detached tab. A newly mounted center owns the section
+      // immediately, even before its slot ref has registered.
+      containers.set(section, { ...item, owner: center.id })
     }
   }
   useLayoutEffect(() => {
@@ -121,7 +129,7 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
       render: content => createPortal(
         <HeaderActions.Provider value={host?.actions || null}>
           <WorkbenchTabErrorBoundary tabId={section} tabTitle={section}>
-            {content}
+            <OverlayOwnerVisible.Provider value={!!host}>{content}</OverlayOwnerVisible.Provider>
           </WorkbenchTabErrorBoundary>
         </HeaderActions.Provider>, element, section),
     }

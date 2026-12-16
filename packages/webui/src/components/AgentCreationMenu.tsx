@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { OverlayOwnerVisible } from './menuPositioning'
 import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
 import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
@@ -49,6 +50,7 @@ export default function AgentCreationMenu({
   optionsTriggerClassName,
 }: AgentCreationMenuProps) {
   const { t, rich } = useI18n()
+  const visible = useContext(OverlayOwnerVisible)
   const [mode, setMode] = useState<CreationMode | null>(null)
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
@@ -79,17 +81,17 @@ export default function AgentCreationMenu({
     : agents[0]?.id || ''
 
   useEffect(() => {
-    if (!mode) return
+    if (!mode || !visible) return
     const timer = window.setTimeout(() => {
       if (mode === 'agent') agentIdInputRef.current?.focus()
       else if (agents.length > 0) createButtonRef.current?.focus()
       else newAgentButtonRef.current?.focus()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [mode])
+  }, [mode, visible])
 
   useEffect(() => {
-    if (!mode) return
+    if (!mode || !visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loading) return
       if (mode === 'agent') {
@@ -102,7 +104,7 @@ export default function AgentCreationMenu({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [mode, loading])
+  }, [mode, loading, visible])
 
   // Node names for the start location and the agent settings; read once per opening.
   const open = mode !== null
@@ -280,7 +282,7 @@ export default function AgentCreationMenu({
         </button>
       )}
 
-      {mode && createPortal(
+      {mode && visible && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-fw-overlay/40 p-4" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closeDialog()
         }}>

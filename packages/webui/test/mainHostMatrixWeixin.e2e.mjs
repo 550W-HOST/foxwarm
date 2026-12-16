@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
@@ -64,6 +64,58 @@ const peer = createServer(async (request, response) => {
 })
 peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
 const address = `http://127.0.0.1:${peer.address().port}`
+// A new installation can connect Weixin before it has ever written app settings.
+async function checkFirstChannelConfig() {
+  const fresh = await createHostFixture('weixin-first-config')
+  const path = join(fresh.data, 'state/config.yaml')
+  try {
+    await fresh.start()
+    await fresh.save({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: address, models: ['wire'] } } })
+    await fresh.api('POST', '/api/webui/settings', { mode: 'full' })
+    // The disposable listener needed a port at boot; the on-disk document can now be absent.
+    await rm(path)
+    assert.equal((await fresh.api('GET', '/api/setup/status')).body.config.rawYaml, '')
+    const page = await fresh.openApp()
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      // With no saved endpoint, direct the real login routes to this fixture's QR peer.
+      if (request.url().includes('/api/setup/weixin/login/')) {
+        return void request.continue({ postData: JSON.stringify({ ...JSON.parse(request.postData()), baseUrl: address }) })
+      }
+      void request.continue()
+    })
+    const editor = '#setup-panel-config [role="textbox"]'
+    const connect = async () => {
+      await chooseManagementSection(page, 'channels')
+      await page.waitForSelector('[data-setup-weixin]')
+      const start = page.waitForResponse(response => response.url().endsWith('/api/setup/weixin/login/start'))
+      await page.click('[data-setup-weixin] button:first-child')
+      assert.equal((await start).status(), 200)
+      await page.waitForSelector('[data-setup-weixin] button:nth-child(2):enabled')
+      const installed = page.waitForResponse(response => response.url().endsWith('/api/setup/status'))
+      await page.click('[data-setup-weixin] button:nth-child(2)')
+      assert.match((await (await installed).json()).config.rawYaml, /confirmed-fixture/)
+      await page.click('[data-setup-edit-config]')
+      await page.waitForSelector(editor, { visible: true })
+    }
+    await page.click('[data-sidebar-nav="management"]')
+    await connect()
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('confirmed-fixture'), {}, editor)
+    await page.focus(editor)
+    await page.keyboard.down('Control'); await page.keyboard.press('Home'); await page.keyboard.up('Control')
+    await page.keyboard.sendCharacter('# my local draft\n')
+    await connect()
+    assert.match(await page.$eval(editor, node => node.textContent), /my local draft/)
+    const saved = page.waitForResponse(response => response.url().endsWith('/api/setup/config') && response.request().method() === 'POST')
+    await page.focus(editor)
+    await page.keyboard.down('Control'); await page.keyboard.press('s'); await page.keyboard.up('Control')
+    assert.equal((await saved).status(), 200)
+    const raw = await readFile(path, 'utf8')
+    assert.match(raw, /my local draft/)
+    assert.match(raw, /confirmed-fixture/)
+  } finally { await fresh.cleanup() }
+}
+
 const configPath = join(host.data, 'state/config.yaml')
 const config = { url: host.origin + '/nested/chat', bot: { httpPort: host.port }, llm: { maxOutput: 713 },
   channels: { webui: {}, 'matrix-a': { type: 'matrix', homeserver: address, accessToken: 'matrix-a', botUserId: '@bot:fixture', allowedUsers: ['@sender:fixture'] }, 'matrix-b': { type: 'matrix', homeserver: address, accessToken: 'matrix-b', botUserId: '@bot-b:fixture', allowedUsers: ['@sender:fixture'] }, weixin: { type: 'weixin', baseUrl: address, routeTag: 'fixture-route', loginBotType: '7', longPollTimeoutMs: 100, allowedUsers: ['retained-user'], custom: 'preserved' } },
@@ -128,6 +180,7 @@ try {
   assert(!sent('confirmed-fixture').some(call => text(call) === 'must fail after process restart'))
   assert.equal(errors.length, 0, errors.join('\n'))
   await host.stop()
+  await checkFirstChannelConfig()
   console.log(JSON.stringify({ qualified: 'original Setup QR, authenticated prefixed routes, Matrix/Weixin ingress and automatic output, send-only/direct native delivery, generated image, reload-all and fresh-process context loss', modelRequests: models.length, protocolCalls: calls.length, liveAccounts: false }))
 } catch (error) { console.error(host.output); throw error }
 finally { await host.cleanup(); peer.closeAllConnections(); await new Promise(done => peer.close(done)) }

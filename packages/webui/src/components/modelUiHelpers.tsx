@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react'
+import { useContext, useEffect, type ReactNode } from 'react'
+import { OverlayOwnerVisible } from './menuPositioning'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n/react'
 import type { FieldSource } from '../setupModels'
@@ -14,15 +15,17 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   'aria-labelledby': string
   [key: `data-${string}`]: string | boolean
 }) {
+  const visible = useContext(OverlayOwnerVisible)
   useEffect(() => {
-    if (!onClose) return
+    if (!visible || !onClose) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  }, [onClose, visible])
 
+  if (!visible) return null
   return createPortal(
     <div
       {...attributes}

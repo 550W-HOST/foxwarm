@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, NEW_SESSION_DIALOG_TRIGGER, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const shots = process.env.FOXWARM_MANAGEMENT_SHOTS
@@ -15,6 +15,99 @@ providers:
     apiKey: synthetic-key
     models: [model-a]
 `
+
+test('Management: moving back into an unmounted center keeps drafts, and hidden surfaces release their overlays', async () => {
+  const fixture = await createHostFixture('management-owner')
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    await page.setViewport({ width: 1440, height: 940 })
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const hidden = selector => page.waitForSelector(selector, { hidden: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const choose = section => chooseManagementSection(page, section)
+    const center = '[data-management-center="center"]'
+    const detached = '[data-management-center="detached"]'
+    const close = id => click(`[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`)
+    const split = () => click('[data-management-open-beside]')
+    const back = () => click('[data-management-move-back]')
+    const search = '[data-history-search-view]'
+    const go = id => page.evaluate(id => { location.hash = 'tab/' + id }, id)
+    await click('[data-sidebar-nav="management"]')
+    await choose('config')
+    const yaml = '#setup-panel-config [role="textbox"]'
+    await visible(yaml)
+    await page.focus(yaml)
+    await page.keyboard.sendCharacter('# unsaved settings\n')
+    await page.$eval(yaml, editor => { window.configEditor = editor })
+    for (const action of ['close', 'collapse']) {
+      await split()
+      await visible(`${detached} ${yaml}`)
+      if (action === 'close') await close('system:agents')
+      else await click(`${center} [data-workbench-pane-collapse]`)
+      await hidden(center)
+      await back()
+      await visible(`${center} ${yaml}`)
+      assert.ok(await page.$eval(yaml, editor => editor === window.configEditor && editor.textContent.includes('unsaved settings')), action)
+    }
+
+    // A background center has no body slot either. Explicitly closing the owner still releases the form.
+    await go('system:search'); await visible(search)
+    await go('system:agents'); await visible(center)
+    await choose('mcp')
+    const name = '[data-mcp-field="name"]'
+    await click('[data-mcp-add]')
+    await page.type(name, 'pending-connection')
+    await split()
+    await visible(`${detached} ${name}`)
+    await go('system:search'); await visible(search); await hidden(center)
+    await back()
+    await visible(`${center} ${name}`)
+    assert.equal(await page.$eval(name, node => node.value), 'pending-connection')
+    await split(); await visible(`${detached} ${name}`)
+    await close('manage:mcp'); await hidden(detached)
+    await choose('mcp'); await visible('[data-mcp-add]')
+    assert.equal(await page.$(name), null)
+
+    // Leave a dialog using browser history. Escape in Search belongs to Search alone.
+    await go('system:search'); await visible(search)
+    await click('[data-sidebar-nav="management"]')
+    await choose('models')
+    await click('[data-add-provider-btn]')
+    const provider = '[data-add-provider-search]'
+    await page.type(provider, 'provider-draft')
+    await page.goBack(); await visible(search)
+    assert.equal(await page.$('[data-add-provider-dialog]'), null)
+    await page.keyboard.press('Escape')
+    await page.goForward(); await visible(provider)
+    assert.equal(await page.$eval(provider, node => node.value), 'provider-draft')
+    await page.keyboard.press('Escape'); await hidden(provider)
+    // Returning also refreshes the effective preview. The existing-provider form keeps its edits.
+    await click('[data-provider-add-models="local"]:enabled')
+    await visible('[data-add-model-filter]')
+    await page.type('[data-add-model-filter]', 'draft-model')
+    await page.goBack(); await visible(search)
+    const preview = page.waitForResponse(response => response.url().endsWith('/api/setup/models/effective'))
+    await page.goForward(); await preview
+    await visible('[data-provider-add-models="local"]:enabled')
+    assert.equal(await page.$eval('[data-add-model-filter]', node => node.value), 'draft-model')
+    await page.keyboard.press('Escape'); await hidden('[data-add-provider-dialog]')
+    await page.focus('[data-overview-default-model]')
+    await page.keyboard.press('ArrowDown'); await visible('[data-select-list]')
+    await page.goBack(); await visible(search)
+    await hidden('[data-select-list]')
+    await page.goForward(); await visible(center)
+    await choose('agents')
+    await click(`[data-management-section-content="agents"] ${NEW_SESSION_DIALOG_TRIGGER}`)
+    await visible('#creation-dialog-title')
+    await page.goBack(); await visible(search)
+    assert.equal(await page.$('#creation-dialog-title'), null)
+    await page.goForward(); await visible('#creation-dialog-title')
+  } finally { await fixture.cleanup() }
+})
 
 test('Management: desktop, narrow picker, split and restored sections, direct links and phone home', { timeout: 150_000 }, async () => {
   const errors = [], requests = []
