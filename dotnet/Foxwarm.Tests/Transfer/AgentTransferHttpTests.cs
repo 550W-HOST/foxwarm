@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.Transfer;
+using Microsoft.AspNetCore.Builder;
 using static Foxwarm.Tests.StandaloneTransferTests;
 
 namespace Foxwarm.Tests;
@@ -128,6 +130,17 @@ public sealed class AgentTransferHttpTests
             var job = await Finish(client, start);
             Assert.Equal(frozen, await Frozen(client, "previous"));
             var id = Endpoint + "/" + job["id"];
+            var listing = await Job(await client.GetAsync(Endpoint), HttpStatusCode.OK);
+            Assert.Equal((string?)job["id"], (string?)listing["occupiedJobId"]);
+            var listed = Assert.Single(listing["jobs"]!.AsArray())!.AsObject();
+            Assert.Equal((string?)job["id"], (string?)listed["id"]);
+            Assert.False(listed.ContainsKey("report"));
+            Assert.False(listed.ContainsKey("requestId"));
+            if (!OperatingSystem.IsWindows())
+                Assert.Equal(
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                    File.GetUnixFileMode(Path.Combine(root, "state", "agent-transfers"))
+                );
             var details = await Job(await client.GetAsync(id + "/report"), HttpStatusCode.OK);
             Assert.Contains(
                 details["items"]!.AsArray(),
@@ -329,6 +342,83 @@ public sealed class AgentTransferHttpTests
         Assert.Equal(HttpStatusCode.Forbidden, refusal.StatusCode);
         Assert.Null(refusal.Content.Headers.ContentRange);
         Assert.Null(refusal.Content.Headers.ContentDisposition);
+        using var anonymous = new HttpClient { BaseAddress = client.BaseAddress };
+        using var resume = new HttpRequestMessage(HttpMethod.Get, url);
+        resume.Headers.Range = new(1 << 20, null);
+        resume.Headers.IfRange = new(full.Headers.ETag!);
+        using var unauthenticated = await anonymous.SendAsync(resume);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Null(unauthenticated.Content.Headers.ContentRange);
+        Assert.Null(unauthenticated.Content.Headers.ContentDisposition);
+    }
+
+    [Theory]
+    [InlineData("disconnect")]
+    [InlineData("delete")]
+    [InlineData("shutdown")]
+    public async Task Stalled_download_exits_the_HTTP_handler_when_cancelled(string reason)
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        File.WriteAllBytes(Path.Combine(root, "agents", "previous", "large"), new byte[16 << 20]);
+        var config = new ModelConfiguration(HostPaths.ForDataRoot(root, environment: _ => null));
+        var settings = (await HttpServerSettings.CaptureAsync(config, root)) with
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+        };
+        await using var host = await MainHost.CreateAsync([], config, settings);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.App.Use(
+            async (ctx, next) =>
+            {
+                try
+                {
+                    await next();
+                }
+                finally
+                {
+                    if (
+                        ctx.Request.Path.Value?.EndsWith("/content", StringComparison.Ordinal)
+                        == true
+                    )
+                        finished.TrySetResult();
+                }
+            }
+        );
+        await host.StartAsync();
+        using var client = Client(host);
+        var job = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request()))
+        );
+        var id = Endpoint + "/" + job["id"];
+        using var response = await client.GetAsync(
+            id + "/content",
+            HttpCompletionOption.ResponseHeadersRead
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(finished.Task.IsCompleted);
+        if (reason == "disconnect")
+            response.Dispose();
+        else if (reason == "delete")
+            await Job(await client.DeleteAsync(id));
+        else
+            host.Lifetime.StopApplication();
+        // Keep the response unread until the server has exited the blocked write.
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (reason != "disconnect")
+        {
+            using var stream = await response.Content.ReadAsStreamAsync();
+            await Assert.ThrowsAnyAsync<IOException>(() => stream.CopyToAsync(Stream.Null));
+        }
+        if (reason == "shutdown")
+            return;
+        using var head = await client.SendAsync(new(HttpMethod.Head, id + "/content"));
+        Assert.Equal(
+            reason == "delete" ? HttpStatusCode.Conflict : HttpStatusCode.OK,
+            head.StatusCode
+        );
     }
 
     [Theory]

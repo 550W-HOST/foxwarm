@@ -24,4 +24,4 @@ Reopen the sealed bytes with `VerifyExportAsync`, including the total digest, in
 
 ## Evidence
 
-`AgentTransferHttpTests` uses the real administrator and scoped HTTP paths, checks backup, migration, busy, failure, recovery and retry, and converts a downloaded package before opening it in another installation.
+`AgentTransferHttpTests` uses the real administrator and scoped HTTP paths, checks backup, migration, busy, failure, recovery and retry, and converts a downloaded package before opening it in another installation. Stalled responses exercise disconnect, discard and shutdown in Kestrel. Every resume requires administrator credentials, even with a matching ETag.
