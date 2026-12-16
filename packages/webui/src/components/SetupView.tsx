@@ -191,7 +191,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const { t } = useI18n()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
-  const modelsOwner = targets.find(target => target.section === 'models')?.owner
+  const modelsOwner = forced ? 'first-run' : targets.find(target => target.section === 'models')?.owner
   const configActive = isActive('config')
   const authorizationActive = isActive('authorization')
   const [modelsEditorFocusRequest, setModelsEditorFocusRequest] = useState(0)
@@ -280,10 +280,10 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   useEffect(() => {
     // A neighboring settings section can keep this shared owner mounted after Models closes.
     // Return just this document to its saved text; switching or moving it keeps an owner.
-    if (!forced && !modelsOwner && savedModelsYaml !== null && hasUnsavedModels) {
+    if (!modelsOwner && savedModelsYaml !== null && hasUnsavedModels) {
       updateModelsYaml(savedModelsYaml)
     }
-  }, [forced, modelsOwner, savedModelsYaml, hasUnsavedModels])
+  }, [modelsOwner, savedModelsYaml, hasUnsavedModels])
 
   const updateConfigYaml = (nextValue: string) => {
     if (configYamlRef.current === nextValue) return

@@ -35,11 +35,24 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
       tabStrip: !!document.querySelector('[data-tab-id]'),
       setupRail: !!document.querySelector('[data-management-center]'),
     })), { sidebar: false, startConversation: false, newSession: false, tabStrip: false, setupRail: false })
+    const dialogs = []
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss() })
     await openModelsYaml(page)
     const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
-    await page.waitForSelector(editor); await page.focus(editor)
+    await page.waitForSelector(editor, { visible: true })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    assert.deepEqual(dialogs, [], 'opening the untouched example does not arm an unload prompt')
+    await openModelsYaml(page)
+    await page.waitForSelector(editor, { visible: true }); await page.focus(editor)
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
     await page.keyboard.sendCharacter(raw)
+    await page.waitForSelector('[data-models-unsaved]')
+    for (const leave of [() => location.reload(), () => { location.href = 'about:blank' }]) {
+      await page.evaluate(leave)
+      await until(() => dialogs.length > 0, 'first-run YAML asks before unloading', 5000)
+      assert.deepEqual(dialogs.splice(0), ['beforeunload'])
+      assert.match(await page.$eval(editor, node => node.textContent), /local\/wire/)
+    }
     await clickSaveModels(page)
     await until(async () => (await readFile(fixture.modelPath, 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === raw, 'first-run Models saved')
     // The mode choice creates the welcome; until then there is no Session.
@@ -72,6 +85,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
 
     // A Session that already has a conversation opens at the latest message as before.
     await page.reload({ waitUntil: 'networkidle0' })
+    assert.deepEqual(dialogs, [], 'saving and continuing releases the unload prompt')
     await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
     await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.textContent.includes('Call me Ming.'), { timeout: 15_000 })
     await until(async () => (await viewport(page)).distanceFromBottom <= 2, 'existing conversation opens at the bottom')
