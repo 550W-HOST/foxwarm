@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Images;
-using Foxwarm.Sessions;
 using Foxwarm.Transfer;
 using SkiaSharp;
 using static Foxwarm.Tests.PortablePackageTests;
@@ -26,25 +25,19 @@ public sealed partial class TransferInspectionTests
             ["role"] = "user",
             ["parts"] = new JsonArray(new JsonObject { ["inlineDataRef"] = reference }),
         };
-        async IAsyncEnumerable<PortableEntry> Rows()
-        {
-            await foreach (
-                var entry in Entries([
-                    Agent,
-                    Member("work"),
-                    Authority("work", 1),
-                    new PortableHistory("work", 0, message),
-                ])
-            )
-                yield return entry;
-            using var stream = new MemoryStream(bytes);
-            yield return new(media, stream);
-        }
-        using var package = new MemoryStream();
-        await PortablePackage.WriteAsync(package, Header, Rows());
-        package.Position = 0;
-        await PortablePackage.VerifyExportAsync(package, store.Decoder);
-        await Inspect(package.ToArray());
+        var package = Encode(
+            [
+                Agent,
+                Member("work"),
+                Authority("work", 1),
+                new PortableHistory("work", 0, message),
+                media,
+            ],
+            null,
+            bytes
+        );
+        await PortablePackage.VerifyExportAsync(new MemoryStream(package), store.Decoder);
+        await Inspect(package);
 
         static byte[] GrayPng()
         {
@@ -78,104 +71,9 @@ public sealed partial class TransferInspectionTests
     }
 
     [Fact]
-    public async Task A_converted_Session_can_leave_both_Agents_without_reserving_the_other_namespace()
-    {
-        var from = new TransferReport();
-        var ledger = new Dictionary<string, string> { ["research"] = "writer/main" };
-        Assert.Empty(TransferSelection.Reservations("main", ledger, from));
-        Assert.Equal("writer/main", from.DroppedIdentities["research"]);
-        var remaining = await Inspect(
-            await Encode([Agent, Member("other"), Authority("other"), .. from.Preview])
-        );
-        Assert.Equal("writer/main", remaining.Report.DroppedIdentities["research"]);
-        Assert.DoesNotContain("research", remaining.Identity.Map.Keys);
-
-        var report = new TransferReport();
-        ledger.Add("writer/old", "writer/main");
-        var selected = TransferSelection.Reservations("writer", ledger, report);
-        var row = Parse(
-            """
-            {"id":"writer/main","agent":"writer","aliases":["research","writer/old"],
-             "sessionStateVersion":1,"busy":false,"queue":[],"history":[],"nextMessageSeq":2,"nextBlockId":2}
-            """
-        );
-        var member = TransferSelection.Member("writer", row, report)!;
-        var source = await TransferSelection.ReadAuthorityAsync(
-            StreamOf(row),
-            "writer/main",
-            "writer",
-            report
-        );
-        Assert.Equal(["writer/old"], member.Aliases);
-        Assert.Equal("writer/old", (string?)Assert.Single(source["aliases"]!.AsArray()));
-        Assert.Single(report.DroppedIdentities);
-        var history = new TransferHistory(report);
-        // A move rewrites session_id but retains agent on the older physical Archive rows.
-        var original = ArchiveMessageRecord.FromStored(
-            "writer/main",
-            "main",
-            1,
-            1,
-            "user",
-            """{"role":"user","parts":[{"text":"Originally research"}]}"""
-        );
-        var message = TransferSelection.Message(original, history);
-        var block = TransferSelection.Block(
-            new(
-                "writer/main",
-                "main",
-                1,
-                1,
-                "message",
-                1,
-                1,
-                null,
-                1,
-                1,
-                null,
-                null,
-                "Research summary",
-                null,
-                2
-            )
-        );
-        Assert.Equal("Originally research", (string?)message.Message["parts"]![0]!["text"]);
-        var encoded = await Encode(
-            [
-                Agent with
-                {
-                    Name = "writer",
-                },
-                member,
-                .. selected,
-                message,
-                block,
-                .. TransferSelection.Authority("writer/main", source, history, report),
-                .. report.Preview,
-            ],
-            Header with
-            {
-                Agent = "writer",
-            }
-        );
-        await PortablePackage.VerifyExportAsync(
-            new MemoryStream(encoded),
-            TenantImageDecoder.Local
-        );
-        var plan = await Inspect(encoded, Target with { Conflict = (_, id) => id == "research" });
-        Assert.Equal("writer/main", plan.Report.DroppedIdentities["research"]);
-        Assert.Equal("previous/main", plan.Identity.Local("writer/old"));
-        Assert.DoesNotContain("research", plan.Identity.Map.Keys);
-        Assert.Equal(
-            "previous/old",
-            (string?)Assert.Single(plan.Identity.Context("writer/main")["aliases"]!.AsArray())
-        );
-    }
-
-    [Fact]
     public async Task Reader_drops_unprojected_cross_namespace_aliases_and_edges_in_both_directions()
     {
-        var bytes = await Encode([
+        var bytes = Encode([
             Agent,
             Member("a", null, "writer/old", "former", "earlier"),
             new PortableReservation("earlier", "former"),
@@ -184,7 +82,7 @@ public sealed partial class TransferInspectionTests
             new PortableReservation("gone", "other/live"),
             Authority("a"),
         ]);
-        var plan = await Inspect(
+        var plan = await InspectTarget(
             bytes,
             Target with
             {
@@ -213,7 +111,7 @@ public sealed partial class TransferInspectionTests
                 Authority("Work"),
             ]
             : [Agent, Member("Work"), Member("work"), Authority("Work"), Authority("work")];
-        var package = await Encode(rows);
+        var package = Encode(rows);
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(package));
         Assert.Contains("Work", error.Message);
         Assert.Contains("work", error.Message);

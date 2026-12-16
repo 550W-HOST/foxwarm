@@ -7,7 +7,6 @@ using Foxwarm.Hosted.Transfer;
 using Foxwarm.Transfer;
 using static Foxwarm.Tests.AgentTransferHttpTests;
 using static Foxwarm.Tests.PortablePackageTests;
-using static Foxwarm.Tests.StandaloneTransferTests;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -29,7 +28,7 @@ public sealed partial class AgentTransferImportTests
         JsonObject commit;
         await using (var owner = await Start(harness))
         {
-            var package = await Encode([Agent with { DisplayName = source }]);
+            var package = await ExportAsync([Agent with { DisplayName = source }]);
             path = await Upload(owner.Client, package);
             var preview = await Plan(owner.Client, path, "previous");
             Assert.Equal(
@@ -109,7 +108,7 @@ public sealed partial class AgentTransferImportTests
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         var db = harness.Database;
         await using var owner = await Start(harness);
-        var bytes = await Encode(rows);
+        var bytes = await ExportAsync(rows);
         var path = await Upload(owner.Client, bytes);
         var bad = await Plan(owner.Client, path, "previous", "failed");
         Assert.Null(bad["planRevision"]);
@@ -146,7 +145,7 @@ public sealed partial class AgentTransferImportTests
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         await using var owner = await Start(harness);
-        var path = await Upload(owner.Client, await File.ReadAllBytesAsync(Golden));
+        var path = await Upload(owner.Client, await File.ReadAllBytesAsync(MainSample));
         var storage = (PostgresStorageContext)owner.Main.Sessions.Storage;
         var initial = await Plan(owner.Client, path, "previous");
         storage.Database.Write(tx =>
@@ -180,7 +179,7 @@ public sealed partial class AgentTransferImportTests
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         var db = harness.Database;
         string path;
-        var package = await Encode([
+        var package = await ExportAsync([
             Agent,
             .. Enumerable.Range(0, 101).Select(i => new PortableNotice("channel", $"channel-{i}")),
             .. Enumerable.Range(0, 120).Select(i => new PortableNotice("secret", $"key-{i}")),

@@ -37,7 +37,7 @@ internal sealed class PortableBounds
     internal PortableCount[] Inventory => counts.Values.OrderBy(item => item.Tag).ToArray();
 
     // Charge the declaration before allocating or reading even the JSON part of this frame.
-    internal void Admit(PortableTag tag, int json, int payload, long fileLimit)
+    internal void Admit(PortableTag tag, int json, int payload, long fileLimit = FileBytes)
     {
         var maxJson = tag is PortableTag.Header or PortableTag.Trailer ? Control : Frame;
         var maxPayload = tag switch

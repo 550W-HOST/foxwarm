@@ -5,7 +5,7 @@ using Foxwarm.Hosted;
 using Foxwarm.Hosted.Transfer;
 using Foxwarm.Transfer;
 using static Foxwarm.Tests.AgentTransferHttpTests;
-using static Foxwarm.Tests.StandaloneTransferTests;
+using static Foxwarm.Tests.PortablePackageTests;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -20,7 +20,7 @@ public sealed partial class AgentTransferImportTests
     )
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();
-        var bytes = await File.ReadAllBytesAsync(Golden);
+        var bytes = await File.ReadAllBytesAsync(MainSample);
         string path;
         JsonObject? preview = null;
         bool held = false;

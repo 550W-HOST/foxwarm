@@ -326,7 +326,7 @@ internal sealed partial class PgTransferStore
             if (stored > values.BlobBytes)
                 conflicts.Add(new("quota", "blobBytes", "quota_exceeded"));
         }
-        var report = TransferReports.Summary(plan);
+        var report = TransferReports.Preview(plan);
         if (plan.Metadata["displayName"] is { } displayName)
             report["sourceDisplayName"] = displayName.DeepClone();
         report["review"] = Review(stage, plan);

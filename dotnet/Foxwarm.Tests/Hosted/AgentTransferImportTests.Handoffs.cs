@@ -4,7 +4,7 @@ using Foxwarm.Hosted;
 using Foxwarm.Hosted.Operator;
 using Foxwarm.Transfer;
 using static Foxwarm.Tests.AgentTransferHttpTests;
-using static Foxwarm.Tests.StandaloneTransferTests;
+using static Foxwarm.Tests.PortablePackageTests;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -27,7 +27,7 @@ public sealed partial class AgentTransferImportTests
             )
         )
         {
-            path = await Upload(owner.Client, await File.ReadAllBytesAsync(Golden));
+            path = await Upload(owner.Client, await File.ReadAllBytesAsync(MainSample));
             var preview = await Plan(owner.Client, path, "previous");
             var commit = Confirm(preview);
             Assert.True(await TransferService.Worker.WaitAsync(TimeSpan.FromSeconds(10)));
@@ -104,7 +104,7 @@ public sealed partial class AgentTransferImportTests
         }
         await using (var owner = await Start(harness))
         {
-            path = await Upload(owner.Client, await File.ReadAllBytesAsync(Golden));
+            path = await Upload(owner.Client, await File.ReadAllBytesAsync(MainSample));
             var preview = await Plan(owner.Client, path, "previous");
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
             await AwaitHandoff(owner.Client, path);

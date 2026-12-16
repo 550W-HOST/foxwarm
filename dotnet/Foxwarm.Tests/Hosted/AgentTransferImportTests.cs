@@ -6,7 +6,7 @@ using Foxwarm.Hosted;
 using Foxwarm.Hosted.Transfer;
 using Foxwarm.Transfer;
 using static Foxwarm.Tests.AgentTransferHttpTests;
-using static Foxwarm.Tests.StandaloneTransferTests;
+using static Foxwarm.Tests.PortablePackageTests;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -116,7 +116,7 @@ public sealed partial class AgentTransferImportTests
     public async Task Resumes_seals_and_confirms_only_the_current_conflict_free_review()
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();
-        var bytes = await File.ReadAllBytesAsync(Golden);
+        var bytes = await File.ReadAllBytesAsync(MainSample);
         var request = Declare(bytes);
         string path;
         await using (var initial = await Start(harness))
@@ -189,7 +189,7 @@ public sealed partial class AgentTransferImportTests
         JsonObject commit;
         await using (var owner = await Start(harness))
         {
-            path = await Upload(owner.Client, await File.ReadAllBytesAsync(Golden));
+            path = await Upload(owner.Client, await File.ReadAllBytesAsync(MainSample));
             var job = await Plan(owner.Client, path, "previous");
             commit = Confirm(job);
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", commit));
@@ -255,7 +255,7 @@ public sealed partial class AgentTransferImportTests
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         await using var owner = await Start(harness);
-        var bytes = await File.ReadAllBytesAsync(Golden);
+        var bytes = await File.ReadAllBytesAsync(MainSample);
         bytes[^2] ^= 1;
         var path = await Upload(owner.Client, bytes);
         var job = await Plan(owner.Client, path, "previous", "failed");

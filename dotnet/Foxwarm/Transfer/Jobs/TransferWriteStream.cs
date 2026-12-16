@@ -116,7 +116,7 @@ internal sealed class TransferWriteStream(
             Bytes = length,
             Sha256 = Convert.ToHexStringLower(sha),
             Progress = new("ready", length, plan.Inventory.Counts.Sum(item => item.Count), length),
-            Report = TransferReports.Summary(plan, true),
+            Report = TransferReports.Preview(plan, true),
             UpdatedAt = TransferJob.Now,
             ExpiresAt = TransferJob.Now + (long)TransferJob.Availability.TotalMilliseconds,
         };

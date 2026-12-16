@@ -2,120 +2,89 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Foxwarm.Images;
 using Foxwarm.Transfer;
 
 namespace Foxwarm.Tests;
 
-public sealed class PortablePackageTests
+public sealed partial class PortablePackageTests
 {
     internal static readonly PortableHeader Header = new("1.0", "main", 4, 0, 1, []);
     internal static readonly PortableAgent Agent = new("main", "Notes", null, true, null);
-    internal static readonly TransferTarget Target = new("previous", (_, _) => false, _ => true);
-    private static string Golden =>
-        Path.Combine(AppContext.BaseDirectory, "Transfer", "Fixtures", "v1.fwagent");
+    internal static string Golden =>
+        Path.Combine(AppContext.BaseDirectory, "Transfer", "Fixtures", "export-v1.fwagent");
 
-    internal static async IAsyncEnumerable<PortableEntry> Entries(IEnumerable<IPortableRecord> rows)
-    {
-        await Task.CompletedTask;
-        foreach (var row in rows)
-            yield return new(row);
-    }
-
-    internal static async Task<byte[]> Encode(
+    // Frame small adversarial inputs directly. Use the declared length even when
+    // intentionally withholding a body, so admission runs before the first payload read.
+    internal static byte[] Encode(
         IEnumerable<IPortableRecord> rows,
-        PortableHeader? header = null
+        PortableHeader? header = null,
+        params byte[][] payloads
     )
     {
         using var output = new MemoryStream();
-        await PortablePackage.WriteAsync(output, header ?? Header, Entries(rows));
+        using var writer = new BinaryWriter(output);
+        writer.Write("FWAGENT\n\u0001\0\0\0"u8);
+        var counts = new SortedDictionary<PortableTag, PortableCount>();
+        var index = 0;
+        void Frame(IPortableRecord row)
+        {
+            var tag = Enum.GetValues<PortableTag>()
+                .Single(t => PortableJson.TypeFor(t).Type == row.GetType());
+            var json = JsonSerializer.SerializeToUtf8Bytes(row, PortableJson.TypeFor(tag));
+            var size = row switch
+            {
+                PortableFile f => f.Length,
+                PortableMedia m => m.Length,
+                _ => 0,
+            };
+            writer.Write((byte)tag);
+            writer.Write(json.Length);
+            writer.Write(size);
+            writer.Write(json);
+            if (size > 0 && index < payloads.Length)
+                writer.Write(payloads[index++]);
+            var prior = counts.GetValueOrDefault(tag) ?? new PortableCount(tag, 0, 0, 0);
+            counts[tag] = new(
+                tag,
+                prior.Count + 1,
+                prior.JsonBytes + json.Length,
+                prior.PayloadBytes + size
+            );
+        }
+        Frame(header ?? Header);
+        foreach (var row in rows)
+            Frame(row);
+        var digest = System.Security.Cryptography.SHA256.HashData(output.ToArray());
+        Frame(
+            new PortableTrailer(
+                output.Length,
+                counts.Values.ToArray(),
+                Convert.ToHexStringLower(digest)
+            )
+        );
         return output.ToArray();
     }
 
-    internal static Task<TransferPlan> Inspect(byte[] bytes, TransferTarget? target = null) =>
-        PortablePackage.InspectAsync(
-            new MemoryStream(bytes),
-            target ?? Target,
-            TenantImageDecoder.Local
-        );
-
-    private static async IAsyncEnumerable<PortableEntry> GoldenEntries()
-    {
-        var message = JsonNode
-            .Parse(
-                """{"role":"model","parts":[{"text":"Saved."}],"__meta":{"seq":1,"timestamp":1010}}"""
-            )!
-            .AsObject();
-        IPortableRecord[] rows =
-        [
-            Agent,
-            new PortableMember("work", "main", ["old"], null, "Work", false, true, "Saved."),
-            new PortableReservation("old", "work"),
-            new PortableBranch("work", null, 0, 0, 1000, 1000),
-            new PortableMessage("work", "main", 1, 1010, "model", message),
-            new PortableAuthority("work", "main", 1, 1, 1010, 2, 1, null, null, null, null),
-            new PortableHistory("work", 0, message),
-            new PortableTask(
-                "task_example",
-                "Continue work",
-                null,
-                "active",
-                null,
-                "session",
-                "old",
-                "work",
-                null,
-                null,
-                1010,
-                1020,
-                null,
-                null
-            ),
-            new PortableNote("task_example", 0, "user", null, "Carry this forward.", 1020),
-            new PortableTimer(
-                "clock",
-                "work",
-                "Review notes.",
-                1020,
-                2000,
-                null,
-                false,
-                null,
-                null,
-                null,
-                null
-            ),
-            new PortableDirectory("docs"),
-        ];
-        await foreach (var entry in Entries(rows))
-            yield return entry;
-        using var stream = new MemoryStream([0, 255, 13, 10]);
-        yield return new(new PortableFile("docs/raw", 4), stream);
-        yield return new(new PortableNotice("secret", "example"));
-    }
+    internal static Task<TransferPlan> Inspect(byte[] bytes, string? importAs = "previous") =>
+        PortablePackage.InspectAsync(new MemoryStream(bytes), importAs);
 
     [Fact]
-    public async Task Reads_an_independently_framed_v1_fixture_and_writes_the_same_bytes()
+    public async Task Reads_the_exporters_v1_fixture_with_and_without_renaming()
     {
         var golden = await File.ReadAllBytesAsync(Golden);
-        var plan = await Inspect(golden);
-        Assert.Equal("previous/work", plan.Identity.Local("old"));
-        Assert.Equal("previous/old", plan.Identity.Map["old"]);
+        var plan = await Inspect(golden, null);
+        Assert.Equal("previous/work", plan.Identity.Local("previous/old"));
+        Assert.Equal("previous/old", plan.Identity.Map["previous/old"]);
         Assert.Equal(0, plan.RequiredReader);
-        Assert.Contains(
-            plan.Report.Preview,
-            item => item == new PortableNotice("secret", "example")
+        Assert.Equal(golden.Length, plan.Inventory.Bytes);
+        Assert.Equal(
+            2,
+            plan.Inventory.Counts.Single(row => row.Tag == PortableTag.Authority).Count
         );
-        using var output = new MemoryStream();
-        var inventory = await PortablePackage.WriteAsync(output, Header, GoldenEntries());
-        Assert.Equal(golden, output.ToArray());
-        Assert.Equal(inventory.Counts, plan.Inventory.Counts);
-        Assert.Equal(golden.Length, inventory.Bytes);
-        Assert.Equal(inventory.PrefixSha256, plan.Inventory.PrefixSha256);
-        output.Position = 0;
-        var source = await PortablePackage.VerifyExportAsync(output, TenantImageDecoder.Local);
-        Assert.Equal("work", source.Identity.Local("old"));
-        Assert.Equal("main", source.Identity.Destination);
+        Assert.Equal(1, plan.Report.Totals["node"]);
+        var renamed = await Inspect(golden, "restored");
+        Assert.Equal("restored/work", renamed.Identity.Local("previous/old"));
+        Assert.Equal("restored/additional", renamed.Identity.Local("previous/additional"));
     }
 
     [Fact]
@@ -150,12 +119,7 @@ public sealed class PortablePackageTests
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            PortablePackage.InspectAsync(
-                new MemoryStream(golden),
-                Target,
-                TenantImageDecoder.Local,
-                cancel.Token
-            )
+            PortablePackage.InspectAsync(new MemoryStream(golden), "restored", cancel.Token)
         );
     }
 
@@ -181,7 +145,7 @@ public sealed class PortablePackageTests
     [Fact]
     public async Task Rejects_bad_declarations_before_body_reads_and_malformed_DTOs_before_trailer()
     {
-        var bytes = await File.ReadAllBytesAsync(Golden);
+        var bytes = Encode([Agent]);
         foreach (var offset in new[] { 13, 17 })
         {
             var prefix = bytes[..21];
@@ -236,7 +200,7 @@ public sealed class PortablePackageTests
             }
         )
         {
-            var package = await Encode([Agent], unsupported);
+            var package = Encode([Agent], unsupported);
             await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(package));
         }
     }
@@ -274,14 +238,10 @@ public sealed class PortablePackageTests
     {
         var kind = (PortableTag)tag;
         var bounds = new PortableBounds();
-        bounds.Admit(kind, json, binary, long.MaxValue);
+        bounds.Admit(kind, json, binary);
         if (binary == 0)
-            Assert.Throws<InvalidDataException>(() =>
-                bounds.Admit(kind, json + 1, binary, long.MaxValue)
-            );
-        Assert.Throws<InvalidDataException>(() =>
-            bounds.Admit(kind, json, binary + 1, long.MaxValue)
-        );
+            Assert.Throws<InvalidDataException>(() => bounds.Admit(kind, json + 1, binary));
+        Assert.Throws<InvalidDataException>(() => bounds.Admit(kind, json, binary + 1));
     }
 
     [Theory]
@@ -292,7 +252,7 @@ public sealed class PortablePackageTests
     public void Aggregate_record_limits_are_inclusive(int tag, int count)
     {
         var bounds = new PortableBounds();
-        void Admit() => bounds.Admit((PortableTag)tag, 2, 0, long.MaxValue);
+        void Admit() => bounds.Admit((PortableTag)tag, 2, 0);
         for (var i = 0; i < count; ++i)
             Admit();
         Assert.Throws<InvalidDataException>(Admit);
@@ -303,23 +263,22 @@ public sealed class PortablePackageTests
     {
         var bounds = new PortableBounds();
         for (var i = 0; i < 127; ++i)
-            bounds.Admit(PortableTag.Notice, 2097152, 0, 0);
+            bounds.Admit(PortableTag.Notice, 2097152, 0);
         Assert.Throws<InvalidDataException>(() =>
         {
-            bounds.Admit(PortableTag.Notice, 2097151, 0, 0);
-            bounds.Admit(PortableTag.Notice, 2, 0, 0);
+            bounds.Admit(PortableTag.Notice, 2097151, 0);
+            bounds.Admit(PortableTag.Notice, 2, 0);
         });
         bounds = new PortableBounds();
         for (var i = 0; i < 128; ++i)
-            bounds.Admit(PortableTag.Notice, 2097152, 0, 0);
+            bounds.Admit(PortableTag.Notice, 2097152, 0);
         Assert.Equal(268435456, Assert.Single(bounds.Inventory).JsonBytes);
         foreach (var excess in new[] { 0, 1 })
         {
             bounds = new PortableBounds();
             for (var i = 0; i < 7; ++i)
-                bounds.Admit(PortableTag.File, 2, 67108864, long.MaxValue);
-            void Last() =>
-                bounds.Admit(PortableTag.File, 2, 67108864 - 12 - 8 * 11 + excess, long.MaxValue);
+                bounds.Admit(PortableTag.File, 2, 67108864);
+            void Last() => bounds.Admit(PortableTag.File, 2, 67108864 - 12 - 8 * 11 + excess);
             if (excess == 0)
             {
                 Last();

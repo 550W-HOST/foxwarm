@@ -5,7 +5,7 @@ using Foxwarm.Hosted.Postgres;
 using Foxwarm.Hosted.Transfer;
 using Npgsql;
 using static Foxwarm.Tests.AgentTransferHttpTests;
-using static Foxwarm.Tests.StandaloneTransferTests;
+using static Foxwarm.Tests.PortablePackageTests;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -24,7 +24,7 @@ public sealed partial class AgentTransferImportTests
         string path;
         await using (var owner = await Start(harness))
         {
-            path = await Upload(owner.Client, await File.ReadAllBytesAsync(Golden));
+            path = await Upload(owner.Client, await File.ReadAllBytesAsync(MainSample));
             var preview = await Plan(owner.Client, path, "previous");
             await Job(await owner.Client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
             await AwaitHandoff(owner.Client, path);

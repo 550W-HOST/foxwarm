@@ -8,7 +8,7 @@ using Foxwarm.Hosted.Transfer;
 using Foxwarm.Transfer;
 using Npgsql;
 using static Foxwarm.Tests.AgentTransferHttpTests;
-using static Foxwarm.Tests.StandaloneTransferTests;
+using static Foxwarm.Tests.PortablePackageTests;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -31,7 +31,7 @@ public sealed partial class AgentTransferImportTests
             var client = owner.Client;
             var sessions = owner.Main.Sessions;
             await sessions.CreateNamedAsync("main", "retained", null, null);
-            path = await Upload(client, await File.ReadAllBytesAsync(Golden));
+            path = await Upload(client, await File.ReadAllBytesAsync(MainSample));
             var preview = await Plan(client, path, "previous");
             if (failure == "before-confirmation")
                 await sessions.CreateAgentAsync("previous", false);
@@ -164,7 +164,7 @@ public sealed partial class AgentTransferImportTests
                 HostedRuntimeHarness.Host(PostgresServer.Tenant),
                 login
             );
-            path = await Upload(client, await File.ReadAllBytesAsync(Golden));
+            path = await Upload(client, await File.ReadAllBytesAsync(MainSample));
             var preview = await Plan(client, path, "previous");
             await Job(await client.PostAsJsonAsync(path + "/commit", Confirm(preview)));
             await AwaitHandoff(client, path);

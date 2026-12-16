@@ -71,7 +71,7 @@ public sealed class AgentTransferHttpTests
     internal static async Task<string> Install(TempDirectory temp)
     {
         var root = Path.Combine(temp.Path, "source");
-        await StandaloneTransfer.ConvertAsync(Golden, root, "previous");
+        await StandaloneTransfer.ConvertAsync(PortablePackageTests.MainSample, root, "previous");
         await File.WriteAllTextAsync(
             Path.Combine(root, "state", "config.yaml"),
             "access:\n  identities: {alice: {token: synthetic-alice, surfaces: {webui: {sessions: [previous/work]}}}}\n"

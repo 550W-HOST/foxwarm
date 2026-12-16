@@ -38,14 +38,6 @@ public sealed class TransferAdmissionTests
     [Fact]
     public async Task Refuses_aliasing_missing_parents_and_file_directory_collisions()
     {
-        async IAsyncEnumerable<PortableEntry> EntriesFor(string badPath)
-        {
-            await Task.CompletedTask;
-            yield return new(Agent);
-            yield return new(new PortableDirectory("docs"));
-            yield return new(new PortableFile("docs/data", 0), Stream.Null);
-            yield return new(new PortableDirectory(badPath));
-        }
         foreach (
             var path in new[]
             {
@@ -59,9 +51,13 @@ public sealed class TransferAdmissionTests
             }
         )
         {
-            using var stream = new MemoryStream();
-            await PortablePackage.WriteAsync(stream, Header, EntriesFor(path));
-            await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(stream.ToArray()));
+            var bytes = Encode([
+                Agent,
+                new PortableDirectory("docs"),
+                new PortableFile("docs/data", 0),
+                new PortableDirectory(path),
+            ]);
+            await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(bytes));
         }
         var report = new TransferReport();
         Assert.False(TransferSelection.IncludeFile("main", "binary", true, true, 1, report));
@@ -158,6 +154,9 @@ public sealed class TransferAdmissionTests
         int limit
     )
     {
+        var bad = Encode([Agent, new PortableMedia("original", mime, limit + 1)]);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(bad));
+        Assert.Null(error.InnerException);
         async IAsyncEnumerable<PortableEntry> Rows(int length)
         {
             await Task.CompletedTask;
@@ -257,7 +256,7 @@ public sealed class TransferAdmissionTests
         Assert.Null(result["fullPath"]);
         Assert.Null(result["webuiDownload"]);
         Assert.Equal(2, report.Totals["fileDelivery"]);
-        var bytes = await Encode([
+        var bytes = Encode([
             Agent,
             new PortableMember("a", "main", [], null, null, false, false, null),
             new PortableAuthority("a", "main", 1, 1, 0, 1, 1, null, null, null, null),
@@ -267,7 +266,7 @@ public sealed class TransferAdmissionTests
     }
 
     [Fact]
-    public async Task Refuses_pending_moves_and_restrictions_that_cannot_survive_import_as()
+    public void Refuses_pending_moves_and_restrictions_that_cannot_survive_import_as()
     {
         var report = new TransferReport();
         Assert.Throws<InvalidDataException>(() =>
@@ -286,10 +285,28 @@ public sealed class TransferAdmissionTests
         Assert.Throws<InvalidDataException>(() =>
             TransferSelection.Agent("writer", new() { ["isolated"] = true }, [], false, report)
         );
+    }
+
+    [Fact]
+    public async Task Local_rules_require_an_unchanged_name_and_contained_Agent_roots()
+    {
+        var escaping = JsonNode
+            .Parse(
+                """[{"action":"allow","tool":"read","path":{"allWithin":"${agent.dir}/../other"}}]"""
+            )!
+            .AsArray();
+        var invalid = Encode(
+            [Agent with { Name = "writer", Rules = escaping }],
+            Header with
+            {
+                Agent = "writer",
+            }
+        );
+        await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(invalid, null));
         var rules = JsonNode
             .Parse("""[{"id":"hold","action":"deny","match":{"tool":"exec"}}]""")!
             .AsArray();
-        var package = await Encode(
+        var package = Encode(
             [Agent with { Name = "writer", Rules = rules }],
             Header with
             {
@@ -297,12 +314,21 @@ public sealed class TransferAdmissionTests
             }
         );
         await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(package));
-        var plan = await Inspect(package, Target with { ImportAs = null });
+        var plan = await Inspect(package, null);
         Assert.True(JsonNode.DeepEquals(rules, plan.Metadata["rules"]));
     }
 
     [Fact]
-    public async Task Payloads_are_read_in_bounded_chunks_and_honor_lower_destination_limits()
+    public async Task Payloads_are_read_in_bounded_chunks_from_a_forward_only_stream()
+    {
+        var bytes = new byte[256 * 1024];
+        bytes[0] = 0xff;
+        var encoded = Encode([Agent, new PortableFile("opaque", bytes.Length)], null, bytes);
+        await PortablePackage.InspectAsync(new ChunkedStream(encoded), "previous");
+    }
+
+    [Fact]
+    public async Task Export_streams_payloads_and_import_honors_lower_destination_limits()
     {
         var bytes = new byte[256 * 1024];
         bytes[0] = 0xff;
@@ -325,7 +351,7 @@ public sealed class TransferAdmissionTests
             TenantImageDecoder.Local
         );
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            Inspect(encoded, Target with { FileLimit = bytes.Length - 1 })
+            InspectTarget(encoded, Target with { FileLimit = bytes.Length - 1 })
         );
     }
 

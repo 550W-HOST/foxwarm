@@ -1,7 +1,5 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
-using Foxwarm.Images;
 using Foxwarm.Sessions;
 using Foxwarm.Transfer;
 using static Foxwarm.Tests.PortablePackageTests;
@@ -65,55 +63,18 @@ public sealed partial class TransferInspectionTests
 
     private static JsonObject Parse(string text) => JsonNode.Parse(text)!.AsObject();
 
-    private static MemoryStream StreamOf(JsonObject row) =>
-        new(Encoding.UTF8.GetBytes(row.ToJsonText()));
-
     private static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     [Fact]
-    public async Task Source_projection_and_round_trip_preserve_internal_lineage_and_drop_live_state()
+    public async Task Restores_internal_lineage_and_drops_source_model_settings()
     {
-        var report = new TransferReport();
-        var agent = TransferSelection.Agent(
-            "main",
-            Parse(
-                """
-                {"displayName":"Writer","description":"Drafts","createdBy":"creator","inherit":"library",
-                 "inheritable":false,"defaultNode":"source","transferFreeze":{"startedAt":1}}
-                """
-            ),
-            [new()],
-            false,
-            report
+        var agent = new PortableAgent("main", "Writer", "Drafts", false, null);
+        var member = Member("research", "other/root", "old");
+        var authority = Authority("research", 2, 3, 2) with { Model = "unavailable" };
+        var input = Parse("""{"role":"user","parts":[{"text":"Quoted main/old and research"}]}""");
+        var reply = Parse(
+            """{"role":"model","parts":[{"text":"Reply"}],"__meta":{"seq":2,"timestamp":1000}}"""
         );
-        var catalog = Parse(
-            """
-            {"id":"research","agent":"main","aliases":["old"],"archived":true,"pinned":true,
-             "displayName":"Research","lastReplyExcerpt":"Reply","parentSessionId":"other/root"}
-            """
-        );
-        var member = TransferSelection.Member("main", catalog, report)!;
-        Assert.True(member.Archived && member.Pinned);
-        Assert.Equal("Reply", member.LastReplyExcerpt);
-        Assert.Null(TransferSelection.Member("other", catalog, report));
-        var raw = Parse(
-            """
-            {"sessionStateVersion":1,"agent":"main","id":"research","busy":false,"queue":[],
-             "promptCacheKey":"old-cache","persistentMemorySnapshot":"old prompt","stats":{"totalInputTokens":12},
-             "currentNode":"source","cwd":"work","model":"unavailable","historyVersion":18,
-             "meta":{"lastMessageTime":1000,"messageCount":2},"nextMessageSeq":3,"nextBlockId":2,
-             "history":[{"role":"user","parts":[{"text":"Quoted main/old and research"}]},
-             {"role":"model","parts":[{"text":"Reply"}],"__meta":{"seq":2,"timestamp":1000}}]}
-            """
-        );
-        var source = await TransferSelection.ReadAuthorityAsync(
-            StreamOf(raw),
-            "research",
-            "main",
-            report
-        );
-        var history = new TransferHistory(report);
-        var authority = TransferSelection.Authority("research", source, history, report).ToArray();
         var preserved = new ArchiveBlockRecord(
             "research",
             "main",
@@ -155,7 +116,9 @@ public sealed partial class TransferInspectionTests
             new PortableBranch("child", "old", 2, 1, 1000, 1000),
             archive,
             Block("research", 1),
-            .. authority,
+            authority,
+            new PortableHistory("research", 0, input),
+            new PortableHistory("research", 1, reply),
             Authority("child", 1, 3, 2),
             new PortableHistory("child", 0, preserved),
             Work,
@@ -164,10 +127,9 @@ public sealed partial class TransferInspectionTests
             Timer,
             new PortableDirectory("docs"),
             new PortableDirectory("docs/empty"),
-            .. report.Preview,
         ];
-        var bytes = await Encode(package);
-        var plan = await Inspect(bytes, Target with { HasModel = _ => false });
+        var bytes = Encode(package);
+        var plan = await Inspect(bytes);
         Assert.Equal(1, plan.RequiredReader);
         Assert.False((bool)plan.Metadata["inheritable"]!);
         Assert.Null(plan.Metadata["inherit"]);
@@ -181,11 +143,11 @@ public sealed partial class TransferInspectionTests
             "previous/research",
             (string?)plan.Identity.Context("child")["parentSessionId"]
         );
-        Assert.Contains(plan.Report.Preview, x => x.Kind == "detachedParent");
-        Assert.Contains(plan.Report.Preview, x => x.Kind == "modelFallback");
+        Assert.Equal(1, plan.Report.Totals["detachedParent"]);
+        Assert.Equal(1, plan.Report.Totals["modelFallback"]);
         var restored = TransferSelection.Restore(
-            (PortableAuthority)authority[0],
-            source["history"]!.DeepClone().AsArray(),
+            authority,
+            new JsonArray(input, reply),
             plan.Identity
         );
         var snapshot = SessionAuthorityCodec.FromAuthority(restored, "previous/research");
@@ -220,24 +182,9 @@ public sealed partial class TransferInspectionTests
     }
 
     [Fact]
-    public async Task A_main_export_must_be_rebasable_before_it_can_be_offered_for_download()
+    public async Task Main_requires_explicit_rename_and_a_named_Agent_can_keep_its_IDs()
     {
-        var bytes = await Encode([
-            Agent,
-            Member("x"),
-            Member("main/x"),
-            Authority("x"),
-            Authority("main/x"),
-        ]);
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            PortablePackage.VerifyExportAsync(new MemoryStream(bytes), TenantImageDecoder.Local)
-        );
-    }
-
-    [Fact]
-    public async Task Rebase_is_explicit_and_every_identity_key_is_checked_for_collision()
-    {
-        var bytes = await Encode([
+        var bytes = Encode([
             Agent,
             Member("research", null, "old"),
             Member("child"),
@@ -250,24 +197,9 @@ public sealed partial class TransferInspectionTests
         foreach (
             var name in new string?[] { null, "main", "MAIN", "bad/name", new string('x', 129) }
         )
-            await Assert.ThrowsAsync<InvalidDataException>(() =>
-                Inspect(bytes, Target with { ImportAs = name })
-            );
-        await Inspect(bytes, Target with { ImportAs = new string('x', 128) });
-        foreach (
-            var blocked in new[]
-            {
-                (TransferKey.Agent, "previous"),
-                (TransferKey.Session, "previous/old"),
-                (TransferKey.Session, "previous/child"),
-                (TransferKey.Task, "work"),
-                (TransferKey.Timer, "clock"),
-            }
-        )
-            await Assert.ThrowsAsync<InvalidDataException>(() =>
-                Inspect(bytes, Target with { Conflict = (kind, id) => (kind, id) == blocked })
-            );
-        var named = await Encode(
+            await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(bytes, name));
+        await Inspect(bytes, new string('x', 128));
+        var named = Encode(
             [
                 Agent with
                 {
@@ -287,7 +219,7 @@ public sealed partial class TransferInspectionTests
                 Agent = "writer",
             }
         );
-        var plan = await Inspect(named, Target with { ImportAs = null });
+        var plan = await Inspect(named, null);
         Assert.Equal("writer/work", plan.Identity.Map["writer/work"]);
     }
 
@@ -347,57 +279,19 @@ public sealed partial class TransferInspectionTests
         ];
         foreach (var rows in bad)
         {
-            var bytes = await Encode([Agent, .. rows]);
+            var bytes = Encode([Agent, .. rows]);
             await Assert.ThrowsAsync<InvalidDataException>(() => Inspect(bytes));
         }
     }
 
     [Fact]
-    public void Bound_parent_depth_and_omit_cross_agent_work_without_changing_attribution()
+    public void Parent_depth_is_bounded()
     {
         string? Parent(string id) => id == "1" ? null : (int.Parse(id) - 1).ToString();
         TransferIdentity.ValidateParents(["128"], Parent);
         Assert.Throws<InvalidDataException>(() =>
             TransferIdentity.ValidateParents(["129"], Parent)
         );
-        var report = new TransferReport();
-        var identity = new TransferIdentity("main", null, report);
-        identity.Add(Member("research", null, "old"));
-        identity.Add(Member("child"));
-        identity.Add(new PortableReservation("old", "research"));
-        identity.Seal();
-        Assert.True(TransferSelection.IncludeTask(Work, [null, "old"], identity, report));
-        Assert.False(TransferSelection.IncludeTask(Work, ["external/work"], identity, report));
-        Assert.False(
-            TransferSelection.IncludeTask(
-                Work with
-                {
-                    OwnerSessionId = "unknown",
-                },
-                [],
-                identity,
-                report
-            )
-        );
-        Assert.Null(
-            TransferSelection
-                .DetachParent(Work with { ParentTaskId = "missing" }, new HashSet<string>(), report)
-                .ParentTaskId
-        );
-        var clock = Parse(
-            """{"id":"clock","sessionId":"old","createdAt":1,"at":200,"message":"Read","currentNode":"old","recentRuns":[{}]}"""
-        );
-        var timer = TransferSelection.Timer(clock, identity, report)!;
-        var restored = TransferSelection.Restore(timer, identity);
-        Assert.True((bool?)restored["paused"]);
-        Assert.Null(restored["recentRuns"]);
-        Assert.Null(restored["currentNode"]);
-        foreach (var excluded in new[] { "waitTimeoutId", "script" })
-        {
-            clock[excluded] = "excluded";
-            Assert.Null(TransferSelection.Timer(clock, identity, report));
-            clock.Remove(excluded);
-        }
     }
 
     [Fact]
@@ -423,30 +317,23 @@ public sealed partial class TransferInspectionTests
             "mimeType":"audio/wav","sizeBytes":{{wav.Length}},"durationMs":1000} }]}
             """
         );
-        async IAsyncEnumerable<PortableEntry> Rows(bool omit, bool extra)
+        Task<TransferPlan> Read(bool omit = false, bool extra = false)
         {
-            await foreach (
-                var entry in Entries([
-                    Agent,
-                    Member("a"),
-                    new PortableMessage("a", "main", 1, 1, "user", old),
-                    new PortableMessage("a", "main", 2, 2, "model", visible),
-                    Authority("a", 1, 3),
-                    new PortableHistory("a", 0, visible),
-                ])
-            )
-                yield return entry;
+            List<IPortableRecord> rows =
+            [
+                Agent,
+                Member("a"),
+                new PortableMessage("a", "main", 1, 1, "user", old),
+                new PortableMessage("a", "main", 2, 2, "model", visible),
+                Authority("a", 1, 3),
+                new PortableHistory("a", 0, visible),
+            ];
             if (!omit)
-                yield return new(audio, new MemoryStream(wav));
-            yield return new(image, new MemoryStream(png));
+                rows.Add(audio);
+            rows.Add(image);
             if (extra)
-                yield return new(image, new MemoryStream(png));
-        }
-        async Task<TransferPlan> Read(bool omit = false, bool extra = false)
-        {
-            using var stream = new MemoryStream();
-            await PortablePackage.WriteAsync(stream, Header, Rows(omit, extra));
-            return await Inspect(stream.ToArray());
+                rows.Add(image);
+            return Inspect(Encode(rows, null, omit ? [png] : [wav, png, png]));
         }
         var plan = await Read();
         Assert.Equal(2, plan.Inventory.Counts.Single(row => row.Tag == PortableTag.Media).Count);

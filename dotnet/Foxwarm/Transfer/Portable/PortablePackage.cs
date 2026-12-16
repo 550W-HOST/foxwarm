@@ -48,7 +48,7 @@ internal static class PortablePackage
             if (tag != PortableTag.Trailer)
                 observe?.Invoke(tag, json);
             var length = PayloadLength(record);
-            bounds.Admit(tag, json.Length, length, PortableBounds.FileBytes);
+            bounds.Admit(tag, json.Length, length);
             bounds.ChargeAuthority(tag, json.Length, PortableBounds.CheckJson(json.Span));
             prefix[0] = (byte)tag;
             BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(1), json.Length);
@@ -111,6 +111,23 @@ internal static class PortablePackage
         CancellationToken token = default,
         Action<PortableNotice>? observe = null
     ) => ReadAsync(input, null, decoder, token, observe: observe);
+
+    // A fresh installation has no reserved identities or configured models.
+    internal static Task<TransferPlan> InspectAsync(
+        Stream input,
+        string? importAs,
+        CancellationToken token = default,
+        ITransferStage? stage = null,
+        Action<PortableNotice>? observe = null
+    ) =>
+        ReadAsync(
+            input,
+            new(importAs, (_, _) => false, _ => false),
+            TenantImageDecoder.Local,
+            token,
+            stage,
+            observe
+        );
 
     internal static Task<TransferPlan> InspectAsync(
         Stream input,
@@ -218,8 +235,7 @@ internal static class PortablePackage
             await inspection.AcceptAsync(tag, record);
             if (record is PortableMedia media)
             {
-                // Ordinary media admission requires one bounded original. No other payload
-                // or Session is retained here, and the caller must choose the decoder.
+                // Ordinary media admission requires one bounded original at a time.
                 var original = new byte[length];
                 await input.ReadExactlyAsync(original, token);
                 hash.AppendData(original);

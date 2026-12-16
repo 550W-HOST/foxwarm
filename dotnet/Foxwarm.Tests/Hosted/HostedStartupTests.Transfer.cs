@@ -222,7 +222,7 @@ public sealed partial class HostedStartupTests
                     ? await UploadReference(client, package)
                     : await Upload(
                         client,
-                        await File.ReadAllBytesAsync(StandaloneTransferTests.Golden)
+                        await File.ReadAllBytesAsync(PortablePackageTests.MainSample)
                     );
                 var preview = await Plan(client, path, "previous");
                 Assert.True(preview["planRevision"] != null, preview.ToJsonString());

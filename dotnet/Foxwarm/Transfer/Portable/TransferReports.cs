@@ -40,7 +40,23 @@ internal static class TransferReports
         return detail;
     }
 
-    internal static JsonObject Summary(TransferPlan plan, bool exporting = false)
+    internal static JsonObject Preview(TransferPlan plan, bool exporting = false)
+    {
+        var summary = Summary(plan);
+        var details = new JsonArray(plan.Report.Preview.Select(Detail).ToArray());
+        if (plan.Identity.Renamed)
+            foreach (var (name, target) in plan.Identity.Map.Take(100 - details.Count))
+                details.Add(Detail(new("remap", name, target)));
+        summary["details"] = details;
+        if (exporting)
+        {
+            summary["importAs"] = null;
+            summary["requiresName"] = plan.Identity.Source == "main";
+        }
+        return summary;
+    }
+
+    internal static JsonObject Summary(TransferPlan plan)
     {
         var inventory = new JsonArray();
         foreach (var item in plan.Inventory.Counts)
@@ -56,15 +72,8 @@ internal static class TransferReports
         var totals = new JsonObject();
         foreach (var (key, count) in plan.Report.Totals)
             totals[key] = count;
-        var details = new JsonArray(plan.Report.Preview.Select(Detail).ToArray());
-        var countAll = plan.Report.Totals.Values.Sum();
         if (plan.Identity.Renamed)
-        {
             totals["remap"] = plan.Identity.Map.Count;
-            countAll += plan.Identity.Map.Count;
-            foreach (var (name, target) in plan.Identity.Map.Take(100 - details.Count))
-                details.Add(Detail(new("remap", name, target)));
-        }
         return new JsonObject
         {
             ["inventory"] = inventory,
@@ -72,13 +81,14 @@ internal static class TransferReports
                 TransferReport.ExcludedStores.Select(name => (JsonNode?)name).ToArray()
             ),
             ["totals"] = totals,
-            ["details"] = details,
-            ["detailCount"] = countAll,
+            ["detailCount"] =
+                plan.Report.Totals.Values.Sum()
+                + (plan.Identity.Renamed ? plan.Identity.Map.Count : 0),
             ["conflicts"] = new JsonArray(),
             ["conflictCount"] = 0,
             ["sourceAgent"] = plan.Identity.Source,
-            ["importAs"] = exporting ? null : plan.Identity.Destination,
-            ["requiresName"] = exporting && plan.Identity.Source == "main",
+            ["importAs"] = plan.Identity.Destination,
+            ["requiresName"] = false,
             ["renamed"] = plan.Identity.Renamed,
         };
     }

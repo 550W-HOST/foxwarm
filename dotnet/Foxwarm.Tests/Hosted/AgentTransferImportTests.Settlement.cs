@@ -7,7 +7,6 @@ using Foxwarm.Transfer;
 using Npgsql;
 using static Foxwarm.Tests.AgentTransferHttpTests;
 using static Foxwarm.Tests.PortablePackageTests;
-using static Foxwarm.Tests.StandaloneTransferTests;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -96,7 +95,7 @@ public sealed partial class AgentTransferImportTests
                 await Until(() => !sessions.HasDrainWork);
                 var chat = await sessions.RequiredAsync("chat");
                 var inbox = await sessions.RequiredAsync("inbox");
-                path = await Upload(client, await File.ReadAllBytesAsync(Golden));
+                path = await Upload(client, await File.ReadAllBytesAsync(MainSample));
                 var preview = await Plan(client, path, "previous");
                 var approved = Confirm(preview);
                 Task<object?> Stage() =>
@@ -239,7 +238,7 @@ public sealed partial class AgentTransferImportTests
         {
             var client = owner.Client;
             await harness.InstallModelsAsync(owner);
-            var package = await Encode([
+            var package = await ExportAsync([
                 Agent,
                 new PortableMember("work", "main", [], null, "Work", false, true, null),
                 new PortableBranch("work", null, 0, 0, 1000, 1000),
@@ -332,7 +331,7 @@ public sealed partial class AgentTransferImportTests
         await using var owner = await Start(harness);
         var client = owner.Client;
         var ids = Enumerable.Range(0, 105).Select(i => $"work-{i:D3}").ToArray();
-        var body = await Encode([
+        var body = await ExportAsync([
             Agent,
             .. ids.Select(id => new PortableMember(id, "main", [], null, null, false, false, null)),
             .. ids.Select(id => new PortableBranch(id, null, 0, 0, 1000, 1000)),
@@ -398,7 +397,7 @@ public sealed partial class AgentTransferImportTests
         string path;
         try
         {
-            path = await Upload(owner.Client, await File.ReadAllBytesAsync(Golden));
+            path = await Upload(owner.Client, await File.ReadAllBytesAsync(MainSample));
             var plan = await Plan(owner.Client, path, "previous");
             await DuringPreparation(
                 harness.Database,
