@@ -23,7 +23,8 @@ internal sealed partial class AgentMemory(
     // The hosted tenant profile the runtime builds prompts for, recorded beside each persisted
     // snapshot (persistentMemoryProfile); null in file mode, which records none.
     string? profile = null,
-    Func<bool>? simpleMode = null
+    Func<bool>? simpleMode = null,
+    string? operatorPrompt = null
 )
 {
     internal const string ProfileKey = "persistentMemoryProfile";
@@ -97,6 +98,16 @@ internal sealed partial class AgentMemory(
         var source = FrameworkReplacement() is { } replacement
             ? await files.ReadTextAsync(replacement.Agent, replacement.Path, cancellationToken)
             : File.Exists(frameworkTemplatePath) ? await File.ReadAllTextAsync(frameworkTemplatePath, cancellationToken) : null;
+        return PreviewSource(source, modelId);
+    }
+
+    internal bool HasOperatorPrompt => operatorPrompt is not null;
+
+    internal (string Text, bool ModelDependent)? OperatorPrompt(string modelId) =>
+        PreviewSource(operatorPrompt, modelId);
+
+    private (string Text, bool ModelDependent)? PreviewSource(string? source, string modelId)
+    {
         if (source is null) return null;
         var text = FilterSource(source, modelId, ConditionalMemory.FoxwarmRuntime);
         // Model conditions are `<foxwarm-if model-id="...">` blocks; runtime-only blocks are not.
@@ -159,6 +170,9 @@ internal sealed partial class AgentMemory(
             if (SimpleModeApplies(agentName, topLevel) && SimpleModeSectionPath() is { } simplePath)
                 AppendBlock(blocks, "framework", "inherited", simplePath,
                     FilterSource(await File.ReadAllTextAsync(simplePath, cancellationToken), concreteModelId, runtime));
+            if (operatorPrompt is not null)
+                AppendBlock(blocks, "framework", "inherited", null,
+                    FilterSource(operatorPrompt, concreteModelId, runtime));
             if (files.FileExists(null, FrameworkPrompt.LocalFileName))
                 AppendBlock(
                     blocks,
@@ -291,12 +305,12 @@ internal sealed partial class AgentMemory(
         StringBuilder output,
         string agent,
         string ownership,
-        string path,
+        string? path,
         string body
     )
     {
         output.Append("\n<memory_file agent=").Append(agent).Append("; ownership=").Append(ownership);
-        if (masterNode)
+        if (masterNode && path is not null)
             output.Append("; path=").Append(path);
         output.Append(">\n").Append(body).Append("\n</memory_file>");
     }

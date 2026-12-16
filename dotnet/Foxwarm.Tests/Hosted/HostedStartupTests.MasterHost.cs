@@ -28,11 +28,14 @@ public sealed partial class HostedStartupTests
         await File.WriteAllTextAsync(Path.Combine(folder.FullName, "MEMORY.md"), "volume memory");
         for (var boot = 0; boot < 2; boot++)
         {
-            var replica = await StartHostedAsync(database, files, role: ReplicaRoles.MasterHost);
+            var replica = await StartHostedAsync(database, files, role: ReplicaRoles.MasterHost,
+                deploymentExtra: $"operatorPrompt: Shared addition {boot}\n");
             try
             {
                 await replica.Activation.WaitAsync(TimeSpan.FromSeconds(60));
                 var sessions = ((MainHostRuntime)Assert.Single(replica.Runtimes)).Host.Sessions;
+                var view = await sessions.FrameworkPromptViewAsync(default);
+                Assert.Equal($"Shared addition {boot}", (string?)view["operatorPrompt"]!["text"]);
                 Assert.Contains("ops", sessions.Agents());
                 Assert.DoesNotContain("other", sessions.Agents());
                 Assert.Equal(Path.Combine(root, "ops"), sessions.AgentDirectory("ops"));

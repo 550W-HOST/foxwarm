@@ -263,7 +263,7 @@ public sealed class HostedCapabilityProfileTests
     )
     {
         await using var f = await Fixture.Create(
-            masterNode ? RuntimeCapabilities.File : RuntimeCapabilities.Hosted,
+            masterNode ? RuntimeCapabilities.File : RuntimeCapabilities.Hosted with { OperatorPrompt = "Added instructions" },
             createOwner: false
         );
         var id = await f.Manager.EnsureFirstRunSessionAsync(language, simple);

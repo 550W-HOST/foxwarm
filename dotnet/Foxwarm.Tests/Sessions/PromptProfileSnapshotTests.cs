@@ -44,7 +44,7 @@ public sealed class PromptProfileSnapshotTests
         internal readonly SessionOwner Owner;
         internal readonly List<string> Bodies = [];
 
-        internal Runtime(string root, bool masterNode, string? profile, bool restore)
+        internal Runtime(string root, bool masterNode, string? profile, bool restore, string? operatorText = null)
         {
             var store = new PersistentSessionAuthorityStore(root, "s");
             var options = new ResponsesClientOptions(new Uri("http://localhost"), "wire", "a/wire", "", "", 50);
@@ -58,7 +58,8 @@ public sealed class PromptProfileSnapshotTests
                 agents,
                 new Skills(agents, Bundled, masterNode),
                 masterNode: masterNode,
-                profile: profile
+                profile: profile,
+                operatorPrompt: operatorText
             );
             var chat = new SessionChatService(requests, options, Owner, models, memory, (_, _) => { });
             Owner.Registry = new SessionRegistry(store, chat);
@@ -136,6 +137,30 @@ public sealed class PromptProfileSnapshotTests
             Assert.DoesNotContain("foxwarm-maintenance", back);
             Assert.DoesNotContain("agent_folder", back);
             Assert.Equal(p1, back);
+        }
+    }
+
+    [Fact]
+    public async Task A_same_profile_restart_reuses_the_operator_layer_and_shared_catalog_until_recomposition()
+    {
+        using var temp = new TempDirectory();
+        string first;
+        using (var runtime = new Runtime(temp.Path, false, "hosted", false, "EARLY-LAYER"))
+        {
+            first = await runtime.TurnAsync("original");
+            Assert.Contains("EARLY-LAYER", first);
+            RunnableSkillTests.WriteSkill(Path.Combine(temp.Path, "work", "agents", "@skills"),
+                "new-guide", "", entry: null);
+            Assert.Equal(first, await runtime.TurnAsync("same runtime"));
+        }
+        using (var runtime = new Runtime(temp.Path, false, "hosted", true, "LATER-LAYER"))
+            Assert.Equal(first, await runtime.TurnAsync("same profile"));
+        using (var runtime = new Runtime(temp.Path, true, "operator", true, "LATER-LAYER"))
+        {
+            var changed = await runtime.TurnAsync("new profile");
+            Assert.DoesNotContain("EARLY-LAYER", changed);
+            Assert.Contains("LATER-LAYER", changed);
+            Assert.Contains("<name>new-guide</name>", changed);
         }
     }
 

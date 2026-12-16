@@ -290,6 +290,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             files: AgentStore,
             masterNode: Capabilities.MasterNode,
             profile: memoryProfile,
+            operatorPrompt: Capabilities.OperatorPrompt,
             simpleMode: () => WebUiMode.Read(ConfigDocuments) == WebUiMode.Simple
         );
         executor = new LocalExecManager(

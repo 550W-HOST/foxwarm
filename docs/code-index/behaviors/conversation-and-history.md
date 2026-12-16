@@ -44,7 +44,8 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 
 - The bundled `templates/agents/00_SYSTEM.md` is the live base, read at snapshot build and never copied into the installation.
 - [2026-12-09] While the WebUI mode is simple, the default Agent's top-level Sessions also get the bundled `templates/agents/simple-mode.md` right after the base, as part of the stable snapshot ([D-webui-simple-mode](../units/webui-simple-mode.md#d-webui-simple-mode)).
-- Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after the base for every Agent with the same raw-content and conditional treatment.
+- [2026-12-17, user decision] A hosted deployment can add [operator instructions](../units/hosted-config.md#operator-prompt) after the base and applicable simple-mode section. They precede tenant additions for every Agent on either hosted profile. Each source is filtered independently. The operator block has no file path, even with a master Node.
+- Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after those framework layers for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
 
 [2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.

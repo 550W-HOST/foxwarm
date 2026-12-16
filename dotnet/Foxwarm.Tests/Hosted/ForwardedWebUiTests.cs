@@ -80,6 +80,12 @@ public sealed class ForwardedWebUiTests
         using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         if (!terminalOnly)
         {
+            using var viewer = Public(edge, "operator", scoped);
+            foreach (var inspector in new[] { "framework-prompt", "skills", "skills/global?name=webui-markers" })
+            {
+                using var refused = await viewer.GetAsync("api/agents/main/" + inspector);
+                Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            }
             using var realtime = Socket("operator", scoped);
             await realtime.ConnectAsync(new Uri($"ws://127.0.0.1:{edge.FrontPort}/api/webui/stream"), bound.Token);
             Assert.Equal("connected", (await Frame(realtime, bound.Token))["type"]!.ToString());

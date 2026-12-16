@@ -134,7 +134,9 @@ public sealed partial class HostedStartupTests
             files,
             built => storage = built,
             fileStores,
-            "egress: {allow: {hosted: [127.0.0.1]}}\n"
+            "egress: {allow: {hosted: [127.0.0.1]}}\n" +
+            "operatorPrompt: |-\n  Deployment guidance\n  <foxwarm-if model-id=\"local/*\">\n  Matching model\n  </foxwarm-if>\n" +
+            "  <foxwarm-if master-node=\"true\">\n  Other profile\n  </foxwarm-if>\n"
         );
         await replica.Activation.WaitAsync(TimeSpan.FromSeconds(60));
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false })
@@ -151,6 +153,21 @@ public sealed partial class HostedStartupTests
             $"default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: {model.BaseUri}\n    models: [wire]\n";
         var saved = await client.PostAsJsonAsync("api/setup/models", new { yaml = models });
         Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+
+        var registry = await client.GetFromJsonAsync<JsonObject>("api/agents");
+        Assert.True((bool)registry!["prompt"]!["operatorPrompt"]!);
+        Assert.DoesNotContain("Deployment guidance", registry.ToJsonString());
+        var preview = await client.GetFromJsonAsync<JsonObject>("api/agents/main/framework-prompt");
+        var addition = preview!["operatorPrompt"]!;
+        Assert.True((bool)addition["modelDependent"]!);
+        Assert.Equal("Deployment guidance\nMatching model", ((string)addition["text"]!).TrimEnd());
+        Assert.DoesNotContain("Deployment guidance", (string?)preview["text"]);
+        var catalog = await client.GetFromJsonAsync<JsonObject>("api/agents/main/skills");
+        Assert.DoesNotContain(catalog!["skills"]!.AsArray(), row => (string?)row!["name"] == "web-search");
+        var global = await client.GetFromJsonAsync<JsonObject>("api/agents/main/skills/global?name=webui-markers");
+        Assert.DoesNotContain("<foxwarm-if master-node", (string)global!["text"]!);
+        using (var hidden = await client.GetAsync("api/agents/main/skills/global?name=web-search"))
+            Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
 
         // No Main-local terminals: the registry lists only Node terminals (none here), and Code
         // has no master roots or YAML associations.
@@ -197,6 +214,9 @@ public sealed partial class HostedStartupTests
         Assert.False(Directory.Exists(files.Agents));
         // The prompt the model received names no Main-local path.
         var request = (await model.RequestAt(0)).Body;
+        Assert.Contains("Deployment guidance", request);
+        Assert.Contains("Matching model", request);
+        Assert.DoesNotContain("Other profile", request);
         Assert.DoesNotContain(files.Agents, request);
         Assert.DoesNotContain(files.Scratch, request);
 

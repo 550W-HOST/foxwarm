@@ -9,6 +9,24 @@ namespace Foxwarm.Tests.Hosted;
 
 public sealed class DeploymentConfigurationTests
 {
+    [Fact]
+    public void Operator_prompt_is_bounded_deployment_text_outside_tenant_settings()
+    {
+        const string prefix = "url: 'https://{slug}.example.test'\nhealth: {port: 3081}\nblobs: {backend: postgres}\n";
+        var deployment = DeploymentConfiguration.Parse(prefix + "operatorPrompt: |-\n  Common guidance\n  Literal {slug}\n");
+        Assert.Equal("Common guidance\nLiteral {slug}", deployment.ForTenant("example").OperatorPrompt);
+        Assert.False(deployment.Root.ContainsKey("operatorPrompt"));
+        Assert.Null(DeploymentConfiguration.Parse(prefix).OperatorPrompt);
+        Assert.Null(DeploymentConfiguration.Parse(prefix + "operatorPrompt: '   '").OperatorPrompt);
+        var limit = new string('é', 8192);
+        Assert.Equal(limit, DeploymentConfiguration.Parse(prefix + "operatorPrompt: " + limit).OperatorPrompt);
+        foreach (var invalid in new[] { limit + "x", "false", "null", "{}", "[]", "\"zero\\0byte\"" })
+            Assert.Contains("operatorPrompt", Assert.Throws<HostedBootstrapException>(() =>
+                DeploymentConfiguration.Parse(prefix + "operatorPrompt: " + invalid)).Message);
+        foreach (var profile in new[] { TenantProfile.Hosted, TenantProfile.Operator })
+            Assert.Contains("operatorPrompt", TenantRefusal("operatorPrompt: override", profile));
+    }
+
     [Theory]
     [InlineData("", true)]
     [InlineData("agentTransfers: {}", true)]

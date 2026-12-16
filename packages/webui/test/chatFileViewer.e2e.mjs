@@ -134,7 +134,7 @@ before(async () => {
         if (window.__fixture.holdSign) await new Promise(resolve => { window.__fixture.releaseSign = resolve })
         return Response.json({ url: '/download?signed=1&path=' + encodeURIComponent(JSON.parse(init.body).path) })
       }
-      if (url.pathname.endsWith('/framework-prompt')) return Response.json({ text: '# Framework prompt\\n\\nYou are **helpful**.', modelDependent: false, model: null, defaultModel: null })
+      if (url.pathname.endsWith('/framework-prompt')) return Response.json({ text: '# Framework prompt\\n\\nYou are **helpful**.', modelDependent: false, model: 'local/wire', defaultModel: 'local/wire', operatorPrompt: { text: '# Service instructions', modelDependent: true } })
       if (url.pathname.endsWith('/debug-file')) return Response.json({ resolvedPath: '/data/fixture.json', payload: { note: 'debug payload' } })
       return Response.json(url.pathname.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.pathname.includes('/models') ? { models: [] }
@@ -156,7 +156,7 @@ before(async () => {
     // The language from the page's lang parameter (stored before the bundle runs).
     initializeLocale().then(() => createRoot(document.getElementById('root')).render(<>
       <div style={{ height: '100%' }}><Chat historyMode="active" sessionId="fixture/files" canonicalSessionId="fixture/files" sessionDisplayName="Files" timelineView="detailed" onOpenCodeFile={onOpenCodeFile} /></div>
-      <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} installation={null} onOpen={() => {}} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
+      <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} installation={{path:'/agents/00_SYSTEM.local.md', exists:true, hasOperatorPrompt:true}} onOpen={() => {}} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
     </>))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-file-viewer-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent', loader: { '.ttf': 'dataurl' } })
@@ -629,6 +629,13 @@ test('System › Agents and Debug info use the shared viewer', async () => {
   assert.equal(await page.$eval('[data-file-viewer-rendered] h1', element => element.textContent), 'Framework prompt')
   await page.click('[data-file-viewer-copy]')
   await page.waitForFunction(() => window.__fixture.copied.some(text => text.includes('You are **helpful**')))
+  await closeViewer()
+
+  assert.deepEqual(await page.$$eval('[data-prompt-layer]', items => items.map(item => item.dataset.promptLayer)), ['framework', 'operator', 'installation', 'memory:fixture'])
+  await page.click('[data-prompt-operator-view]')
+  await page.waitForSelector('[data-framework-prompt-model="local/wire"]')
+  await page.waitForSelector('[data-file-viewer-rendered] h1')
+  assert.equal(await page.$eval('[data-file-viewer-rendered] h1', element => element.textContent), 'Service instructions')
   await closeViewer()
 
   await page.click('[aria-label="Open session options"]')

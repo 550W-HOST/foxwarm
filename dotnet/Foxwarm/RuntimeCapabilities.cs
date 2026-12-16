@@ -59,6 +59,9 @@ internal sealed record RuntimeCapabilities(
     /// <summary>Hosted deployments can pause new Agent transfers and retries.</summary>
     internal bool AgentTransferAdmissions { get; init; } = true;
 
+    /// <summary>Deployment-wide framework addition for both hosted profiles.</summary>
+    internal string? OperatorPrompt { get; init; }
+
     internal Nodes.TenantProviders? Providers { get; init; }
 
     internal static RuntimeCapabilities File { get; } =

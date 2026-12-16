@@ -30,6 +30,7 @@ internal sealed record DeploymentConfiguration(
     internal PlatformModels? Platform { get; init; }
     internal PlatformVectorSettings? PlatformVector { get; init; }
     internal bool AgentTransferAdmissions { get; init; } = true;
+    internal string? OperatorPrompt { get; init; }
     internal JsonObject DefaultLimits { get; init; } = new();
     internal JsonObject DefaultGrants { get; init; } = new();
 
@@ -114,6 +115,7 @@ internal sealed record DeploymentConfiguration(
             var accountsOrigin = root.ContainsKey("accounts") ? Accounts.AccountSite.Read(root).Origin : null;
             root.Remove("accounts");
             var transferAdmissions = ReadTransferAdmissions(root);
+            var operatorPrompt = ReadOperatorPrompt(root);
             // A template is valid when its expansion is: the placeholder stands for a DNS label.
             var validated = root;
             if (SessionWait.Text(root["url"]) is { } url && url.Contains(SlugPlaceholder, StringComparison.Ordinal))
@@ -139,6 +141,7 @@ internal sealed record DeploymentConfiguration(
                 PlatformVector = platformVector,
                 AccountsOrigin = accountsOrigin,
                 AgentTransferAdmissions = transferAdmissions,
+                OperatorPrompt = operatorPrompt,
             };
             if (root["operator"] is JsonObject op && op.TryGetPropertyValue("tenantDefaults", out var rawDefaults))
             {
@@ -157,6 +160,15 @@ internal sealed record DeploymentConfiguration(
         {
             throw new HostedBootstrapException("Deployment configuration: " + error.Message);
         }
+    }
+
+    private static string? ReadOperatorPrompt(JsonObject root)
+    {
+        if (!root.Remove("operatorPrompt", out var value))
+            return null;
+        if (SessionWait.Text(value) is not { } text || text.Contains('\0') || Encoding.UTF8.GetByteCount(text) > 16 * 1024)
+            throw new InvalidDataException("`operatorPrompt` must be a string of at most 16 KiB in UTF-8 without NUL characters.");
+        return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
     private static bool ReadTransferAdmissions(JsonObject root)

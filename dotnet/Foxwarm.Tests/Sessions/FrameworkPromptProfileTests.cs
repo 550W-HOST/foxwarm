@@ -111,6 +111,53 @@ public sealed class FrameworkPromptProfileTests
     }
 
     [Fact]
+    public async Task The_operator_layer_follows_simple_mode_and_precedes_installation_and_Agent_text()
+    {
+        using var temp = new TempDirectory();
+        var work = Path.Combine(temp.Path, "work");
+        var agents = new AgentCatalog(Path.Combine(temp.Path, "data"), work);
+        Directory.CreateDirectory(agents.AgentRoot);
+        Directory.CreateDirectory(agents.MemoryDirectory("main"));
+        await File.WriteAllTextAsync(Path.Combine(agents.MemoryDirectory("main"), "MEMORY.md"), "OWN");
+        await File.WriteAllTextAsync(agents.FrameworkLocalPath, "INSTALLATION");
+        var template = Path.Combine(temp.Path, "base.md");
+        await File.WriteAllTextAsync(template, "BUNDLED");
+        await File.WriteAllTextAsync(Path.Combine(temp.Path, AgentMemory.SimpleModeFileName), "SIMPLE");
+        const string addition = """
+            DEPLOYMENT
+            <foxwarm-if model-id="local/*">
+            LOCAL-MODEL
+            </foxwarm-if>
+            <foxwarm-if runtime="claude-code">
+            EXTERNAL
+            </foxwarm-if>
+            """;
+        var memory = new AgentMemory(agents, new Skills(agents, Path.Combine(temp.Path, "skills")),
+            template, simpleMode: () => true, operatorPrompt: addition);
+        var snapshot = await memory.BuildAsync("main", "main", "local/model", topLevel: true);
+        Assert.Contains("<memory_file agent=framework; ownership=inherited>\nDEPLOYMENT\nLOCAL-MODEL", snapshot);
+        Assert.DoesNotContain("EXTERNAL", snapshot);
+        var previous = -1;
+        foreach (var layer in new[] { "BUNDLED", "SIMPLE", "DEPLOYMENT", "INSTALLATION", "OWN" })
+        {
+            var index = snapshot.IndexOf(layer, StringComparison.Ordinal);
+            Assert.True(index > previous, snapshot);
+            previous = index;
+        }
+        await File.WriteAllTextAsync(agents.FrameworkSystemPath, "REPLACEMENT");
+        var child = await memory.BuildAsync("main", "child", "other/model", externalRuntime: ExternalRuntimeState.ClaudeCode);
+        Assert.Contains("REPLACEMENT", child);
+        Assert.DoesNotContain("BUNDLED", child);
+        Assert.DoesNotContain("SIMPLE", child);
+        Assert.Contains("DEPLOYMENT", child);
+        Assert.DoesNotContain("LOCAL-MODEL", child);
+        Assert.Contains("EXTERNAL", child);
+        var selected = await memory.BuildAsync("main", "main", "local/model", selection: [], topLevel: true);
+        Assert.DoesNotContain("DEPLOYMENT", selected);
+        Assert.DoesNotContain("INSTALLATION", selected);
+    }
+
+    [Fact]
     public async Task Without_a_master_Node_the_prompt_names_no_Main_local_paths()
     {
         using var temp = new TempDirectory();

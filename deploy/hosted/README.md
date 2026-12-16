@@ -157,6 +157,17 @@ To provide semantic history and memory search, set `platformVector.baseUrl` to a
 
 ### Agent transfers
 
+To add instructions to every tenant's default system prompt, set `operatorPrompt` in `deployment.yaml` (Helm: `deployment.operatorPrompt`). For example:
+
+```yaml
+operatorPrompt: |-
+  When users ask about this service, direct them to the support page.
+```
+
+Use text suitable for all tenants and their model providers. Tenant administrators can read it in Agents → Prompt. The string can contain up to 16 KiB of UTF-8 text, with the same conditional blocks as the framework prompt. It follows the base and any simple-mode section and precedes the tenant's `00_SYSTEM.local.md` additions. A custom selection of prompt files replaces all these layers.
+
+Upgrade readers before adding the setting. Roll the replicas to change it. New snapshots use the current runtime's text; active Sessions pick it up at their usual snapshot refresh. The deployment YAML stays outside tenant exports, while existing Session snapshots and history can retain the rendered text.
+
 By default, administrators can start Agent imports and exports. To pause new jobs and retries, set this in `deployment.yaml` and roll the replicas:
 
 ```yaml

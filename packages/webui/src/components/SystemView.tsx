@@ -237,7 +237,7 @@ export default function SystemView({
       const nextAgents = Array.isArray(payload.agents) ? payload.agents as AgentRegistryEntry[] : []
       setAgentRegistry(nextAgents)
       setAgentFiles(payload.prompt?.agentFiles === true)
-      setInstallationPrompt(payload.prompt?.installation || null)
+      setInstallationPrompt(payload.prompt?.installation ? { ...payload.prompt.installation, hasOperatorPrompt: payload.prompt.operatorPrompt === true } : null)
       setSelectedRegistryAgentId(previous => previous && nextAgents.some(agent => agent.id === previous) ? previous : nextAgents.find(agent => agent.id === 'main')?.id || nextAgents[0]?.id || null)
       setAgentRegistryError('')
     } catch (error) {

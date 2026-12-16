@@ -9,6 +9,10 @@
 # Reserve the operator service's hostname on the tenant listener.
 operator: {url: 'http://operator.localhost:3003', port: 3003}
 
+# Optional instructions for all tenants and their model providers, up to 16 KiB UTF-8.
+# operatorPrompt: |-
+#   When asked about the service, point users to the support page.
+
 bot:
   # The public listener of each replica; the proxy connects to it.
   httpHost: 0.0.0.0

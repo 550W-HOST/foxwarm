@@ -329,6 +329,7 @@ internal static class HostedEntry
                 {
                     Limits = limits,
                     AgentTransferAdmissions = deployment.AgentTransferAdmissions,
+                    OperatorPrompt = deployment.OperatorPrompt,
                 },
                 jsonStdoutLog: true,
                 logTenant: bootstrap.Tenant,

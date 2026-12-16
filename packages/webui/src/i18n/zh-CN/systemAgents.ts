@@ -59,6 +59,8 @@ const zh: Translation<typeof en> = {
   'systemAgents.prompt.view': '查看提示词',
   'systemAgents.prompt.builtIn': '内置',
   'systemAgents.prompt.frameworkSubtitle': '随当前 Foxwarm 版本提供',
+  'systemAgents.prompt.operator': '运营方提示词',
+  'systemAgents.prompt.readOnly': '只读',
   'systemAgents.prompt.viewFramework': '查看',
   'systemAgents.prompt.installation': '实例附加内容',
   'systemAgents.prompt.everyAgent': '所有 Agent',

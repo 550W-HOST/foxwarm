@@ -12,7 +12,7 @@ Files: `dotnet/Foxwarm/Skills.cs`, `dotnet/Foxwarm/SkillRuns.cs`, `dotnet/Foxwar
 
 The directory `@skills` beside `00_SYSTEM.local.md` cannot be an Agent name. Its [store owner](./hosted-agent-store.md#d-agent-store-consumers) is the installation. Physical layouts use the configured Agents root; `paths.skillsDir` still selects the global root. A missing directory contributes nothing. Shared manifests and their paths must be unlinked. Whole-installation backups and [hosted import](./hosted-import.md#d-hosted-agent-folder-import) carry the directory; single-Agent transfers exclude it. Older readers skip the directory, so use an updated importer for installations with shared skills.
 
-`SessionManager.AgentSkillsAsync` provides an [administrator inspection view](./dotnet-webui-agents-setup.md#skill-inspection). It lists shadowed definitions and reports policy visibility instead of hiding rows. `GlobalManifestAsync` previews a cataloged global document even when an installation definition wins; it applies the same conditions as a load.
+Sessions can [propose changes to shared files](./proposals.md#shared-skill-proposals) for an administrator to decide. `SessionManager.AgentSkillsAsync` provides an [administrator inspection view](./dotnet-webui-agents-setup.md#skill-inspection). It lists shadowed definitions and reports policy visibility instead of hiding rows. `GlobalManifestAsync` previews a cataloged global document even when an installation definition wins; it applies the same conditions as a load.
 
 ## Runnable skills
 

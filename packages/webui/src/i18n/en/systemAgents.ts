@@ -58,6 +58,8 @@ export default {
   'systemAgents.prompt.view': 'View prompt',
   'systemAgents.prompt.builtIn': 'Built in',
   'systemAgents.prompt.frameworkSubtitle': 'Part of this Foxwarm version',
+  'systemAgents.prompt.operator': 'Service operator instructions',
+  'systemAgents.prompt.readOnly': 'Read only',
   'systemAgents.prompt.viewFramework': 'View',
   'systemAgents.prompt.installation': 'Installation additions',
   'systemAgents.prompt.everyAgent': 'Every agent',

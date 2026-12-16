@@ -53,6 +53,7 @@ internal static class AppConfigurationSplit
         "nodeProviders",
         "blobs",
         "agentTransfers",
+        "operatorPrompt",
         "journal.retentionDays",
         "health",
         "mesh",

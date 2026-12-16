@@ -14,8 +14,8 @@ import type { CodeFolderTarget } from '../../../shared/src/codeFileTarget'
 
 export type OpenInCode = (workspace: CodeFolderTarget, filePath?: string) => void
 
-/** The installation's prompt additions file, from `GET /api/agents` `prompt.installation`. */
-export type InstallationPrompt = { path: string; exists: boolean } | null
+/** The installation's additions file and whether a read-only operator layer precedes it. */
+export type InstallationPrompt = { path: string; exists: boolean; hasOperatorPrompt: boolean } | null
 
 export function installationLocation(path: string, agentFiles: boolean): { workspace: CodeFolderTarget; path: string } {
   return agentFiles ? { workspace: { agentFiles: true, path: '/' }, path: '/00_SYSTEM.local.md' }
@@ -96,10 +96,11 @@ function FileLinks({ manifest, onOpen }: { manifest?: { memoryRoot: string; file
   )
 }
 
-type FrameworkPrompt = { text: string | null; modelDependent: boolean; model: string | null; defaultModel: string | null }
+type PromptText = { text: string | null; modelDependent: boolean }
+type FrameworkPrompt = PromptText & { model: string | null; defaultModel: string | null; operatorPrompt?: PromptText }
 
 /** Read-only view of the framework prompt text that currently applies to the Agent's new Sessions. */
-export function FrameworkPromptDialog({ agentId, onClose }: { agentId: string; onClose: () => void }) {
+export function FrameworkPromptDialog({ agentId, operator, onClose }: { agentId: string; operator: boolean; onClose: () => void }) {
   const { t, rich } = useI18n()
   const [prompt, setPrompt] = useState<FrameworkPrompt | null>(null)
   const [error, setError] = useState('')
@@ -112,11 +113,12 @@ export function FrameworkPromptDialog({ agentId, onClose }: { agentId: string; o
     }).catch(cause => { if (live) setError(cause instanceof Error ? cause.message : String(cause)) })
     return () => { live = false }
   }, [agentId])
+  const layer = operator ? prompt?.operatorPrompt : prompt
   const status = error ? <p role="alert" className="shrink-0 px-4 py-2 text-xs text-fw-danger">{error}</p>
-    : prompt && prompt.text === null ? <p className="shrink-0 px-4 py-2 text-xs text-fw-text-muted">{t('systemAgents.framework.none')}</p>
-    : prompt?.modelDependent ? <p data-framework-prompt-model={prompt.model || ''} className="shrink-0 border-b border-fw-border-muted px-4 py-2 text-xs text-fw-text-muted">{rich('systemAgents.framework.modelDependent', { model: <span className="font-mono text-fw-text-strong">{prompt.model || prompt.defaultModel || t('systemAgents.framework.noModel')}</span> })}</p>
+    : prompt && layer?.text == null ? <p className="shrink-0 px-4 py-2 text-xs text-fw-text-muted">{t('systemAgents.framework.none')}</p>
+    : prompt && layer?.modelDependent ? <p data-framework-prompt-model={prompt.model || ''} className="shrink-0 border-b border-fw-border-muted px-4 py-2 text-xs text-fw-text-muted">{rich('systemAgents.framework.modelDependent', { model: <span className="font-mono text-fw-text-strong">{prompt.model || prompt.defaultModel || t('systemAgents.framework.noModel')}</span> })}</p>
     : null
-  return <FileViewerDialog title={t('systemAgents.framework.title')} content={{ kind: 'text', text: prompt?.text || '', language: 'markdown', loading: !prompt && !error }} status={status} onClose={onClose} />
+  return <FileViewerDialog title={operator ? t('systemAgents.prompt.operator') : t('systemAgents.framework.title')} content={{ kind: 'text', text: layer?.text || '', language: 'markdown', loading: !prompt && !error }} status={status} onClose={onClose} />
 }
 
 /** The order an Agent's system prompt is built in. Files open in Code. */
@@ -132,7 +134,7 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
   const chain = agent.inheritanceChain?.length ? agent.inheritanceChain : [agent.id]
   const manifests = useMemoryManifests(chain)
   const inherited = chain.filter(id => id !== agent.id)
-  const [frameworkOpen, setFrameworkOpen] = useState(false)
+  const [preview, setPreview] = useState<'framework' | 'operator' | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
   const openInstallation = () => {
@@ -153,7 +155,9 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
     <>
       <ol className="space-y-4" data-prompt-layers>
         <LayerRow name="framework" index={++index} title={t('systemAgents.framework.title')} badge={pill(t('systemAgents.prompt.builtIn'), 'muted')} subtitle={t('systemAgents.prompt.frameworkSubtitle')}
-          actions={<button type="button" data-prompt-framework-view className={linkButton} onClick={() => setFrameworkOpen(true)}><BookOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.viewFramework')}</button>} />
+          actions={<button type="button" data-prompt-framework-view className={linkButton} onClick={() => setPreview('framework')}><BookOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.viewFramework')}</button>} />
+        {installation?.hasOperatorPrompt && <LayerRow name="operator" index={++index} title={t('systemAgents.prompt.operator')} badge={pill(t('systemAgents.prompt.readOnly'), 'muted')}
+          actions={<button type="button" data-prompt-operator-view className={linkButton} onClick={() => setPreview('operator')}><BookOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.viewFramework')}</button>} />}
         <LayerRow name="installation" index={++index} title={t('systemAgents.prompt.installation')} badge={pill(t('systemAgents.prompt.everyAgent'), 'neutral')}
           subtitle={<span className="font-mono text-[11px]">agents/00_SYSTEM.local.md</span>}
           actions={installation ? installation.exists
@@ -179,7 +183,7 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
           <FileLinks manifest={manifests[agent.id]} onOpen={(root, file) => openMemory(agent.id, root, file)} />
         </LayerRow>
       </ol>
-      {frameworkOpen ? <FrameworkPromptDialog agentId={agent.id} onClose={() => setFrameworkOpen(false)} /> : null}
+      {preview && <FrameworkPromptDialog agentId={agent.id} operator={preview === 'operator'} onClose={() => setPreview(null)} />}
     </>
   )
 }

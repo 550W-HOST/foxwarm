@@ -202,11 +202,12 @@ internal sealed partial class SessionManager
         }
     }
 
-    /// <summary>The installation additions file every Agent's prompt includes after the framework prompt.</summary>
+    /// <summary>The additions to the framework prompt. Only the installation layer has a file.</summary>
     internal JsonObject PromptSources() =>
         new()
         {
             ["installation"] = memory.InstallationPromptSource(),
+            ["operatorPrompt"] = memory.HasOperatorPrompt,
             ["agentFiles"] = AgentStore is not null,
         };
 
@@ -235,13 +236,20 @@ internal sealed partial class SessionManager
             modelKey = concrete.IsVirtual ? null : concrete.Key;
         }
         var view = await memory.FrameworkPromptAsync(modelKey ?? "", token);
-        return new JsonObject
+        var result = new JsonObject
         {
             ["text"] = view?.Text,
             ["modelDependent"] = view?.ModelDependent ?? false,
             ["model"] = modelKey,
             ["defaultModel"] = defaultKey,
         };
+        if (memory.OperatorPrompt(modelKey ?? "") is { } addition)
+            result["operatorPrompt"] = new JsonObject
+            {
+                ["text"] = addition.Text,
+                ["modelDependent"] = addition.ModelDependent,
+            };
+        return result;
     }
 
     internal object[] AgentRegistry()
