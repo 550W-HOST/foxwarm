@@ -90,7 +90,8 @@ async function qrImage(value: string) {
   return qrcode.toDataURL(text, { margin: 2, width: 256 })
 }
 
-function WeixinLogin({ id, editId, saving, check, inherited, replacing }: {
+function WeixinLogin({ id, editId, saving, check, clearCheckError, inherited, replacing }: {
+  clearCheckError: () => void
   id: string; inherited: boolean; replacing: boolean; editId?: (id: string) => string; saving: boolean; check: (key: string) => Promise<ChannelReceipt | undefined>
 }) {
   const { t } = useI18n()
@@ -114,7 +115,7 @@ function WeixinLogin({ id, editId, saving, check, inherited, replacing }: {
       .catch(err => { if (current) setError(err.message) })
     return () => { current = false }
   }, [id, attempt, t])
-  const refresh = () => { setCode(null); retry(n => n + 1) }
+  const refresh = () => { clearCheckError(); setCode(null); retry(n => n + 1) }
   const wait = async () => {
     if (!code || saving) return
     const data = await check(code.key)
@@ -203,7 +204,8 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
   }, [guard, needsStore, store])
 
   const name = type ? t(channelNames[type]) : ''
-  const titleName = locale === 'zh-CN' && /^[a-z]/i.test(name) ? ` ${name}` : name
+  const withLeadingSpace = (text: string) => locale === 'zh-CN' && /^[a-z]/i.test(text) ? ` ${text}` : text
+  const titleName = withLeadingSpace(name)
   const title = discard ? t('management.channels.discardTitle') : kind === 'pick' ? t('management.channels.add')
     : kind === 'qr' ? t(row?.configured ? 'management.channels.weixin.reconnect' : 'management.channels.weixin.title')
     : kind === 'toggle' ? t(disabled ? 'management.channels.enableTitle' : 'management.channels.disableTitle', { name: titleName })
@@ -247,7 +249,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
           continue
         }
       }
-      return setError(t('management.channels.required', { field: t(labels[key]) }))
+      return setError(t('management.channels.required', { field: withLeadingSpace(t(labels[key])) }))
     }
     void run(async () => {
       for (const key of required) {
@@ -287,7 +289,10 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
         <button className="channel-button danger" onClick={() => discard === 'back' ? open({ kind: 'pick' }) : close()}>{t('management.channels.discard')}</button></footer>
     </> : guard && !touched ? <>
       <div className="body">{t(guard)}</div>
-      <footer>{cancel}<button className="channel-button primary" onClick={() => { close(); openFile() }}>{t('management.channels.openFile')}</button></footer>
+      <footer>{guard === 'management.channels.changed'
+        ? <button className="channel-button primary" onClick={close}>{t('common.close')}</button>
+        : <>{cancel}<button className="channel-button primary" onClick={() => { close(); openFile() }}>{t('management.channels.openFile')}</button></>}
+      </footer>
     </> : !type ? <div className="chooser">{adapters.map(key => <button key={key} data-channel-pick={key} onClick={() => open({ kind: key === 'weixin' ? 'qr' : 'form', type: key })}>
       <ChannelMark kind={key} /><span className="flex-1"><strong>{t(channelNames[key])}</strong>
         <small>{t(key === 'wework' && !callback ? 'management.channels.weworkHostedHint' : advice[key])}</small></span><ChevronRight size={17} className="text-fw-text-muted" />
@@ -298,7 +303,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
         {saving ? t('management.config.saving') : t(disabled ? 'management.channels.enable' : 'management.channels.disable')}</button></footer>
     </> : needsStore && !store ? <div className="body">{error ? cancel : t('common.loading')}</div>
       : kind === 'qr' ? store?.locked ? <div className="body"><Warning>{t('management.channels.locked')}</Warning></div>
-      : <WeixinLogin id={id} saving={saving} replacing={!!row?.configured} inherited={id !== type && sharedAccess.includes(type)} editId={instance ? undefined : next => {
+      : <WeixinLogin id={id} saving={saving} clearCheckError={() => setError('')} replacing={!!row?.configured} inherited={id !== type && sharedAccess.includes(type)} editId={instance ? undefined : next => {
         const problem = idProblem(next, channels)
         if (!problem) setId(next)
         return problem

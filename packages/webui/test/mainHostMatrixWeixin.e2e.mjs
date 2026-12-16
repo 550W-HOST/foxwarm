@@ -13,7 +13,7 @@ const host = await createHostFixture('matrix-weixin', options)
 options.cwd = host.root
 options.publicRoot = host.origin + '/nested/chat/'
 const calls = [], models = [], errors = [], matrix = [], weixin = []
-let serial = 0, qrPoll = 0
+let serial = 0, qrPoll = 0, loginExpired = false
 const jpeg = await sharp({ create: { width: 3, height: 2, channels: 3, background: '#2060c0' } }).jpeg().toBuffer()
 const png = await sharp({ create: { width: 3, height: 2, channels: 3, background: '#2060c0' } }).png().toBuffer()
 const peer = createServer(async (request, response) => {
@@ -53,12 +53,17 @@ const peer = createServer(async (request, response) => {
     if (url.pathname.includes('/typing/')) return json({})
     if (url.pathname.endsWith('/upload')) return json({ content_uri: 'mxc://fixture/generated' })
     if (url.pathname.endsWith('/getupdates')) {
+      if (loginExpired) return json({ ret: -14 })
       const timer = setTimeout(() => { const msgs = weixin.splice(0); if (!response.destroyed) json({ ret: 0, get_updates_buf: 'wx-' + (++serial), msgs }) }, 40)
       response.on('close', () => clearTimeout(timer)); return
     }
     if (url.pathname.endsWith('/sendmessage')) return json({ ret: 0 })
     if (url.pathname.endsWith('/get_bot_qrcode')) return json({ qrcode: 'synthetic-qr', qrcode_img_content: 'data:image/png;base64,' + png.toString('base64') })
-    if (url.pathname.endsWith('/get_qrcode_status')) return json(++qrPoll === 1 ? { status: 'expired' } : qrPoll === 2 ? { status: 'scaned' } : { status: 'confirmed', bot_token: 'confirmed-fixture', ilink_user_id: 'owner', baseurl: address })
+    if (url.pathname.endsWith('/get_qrcode_status')) {
+      qrPoll++
+      if (qrPoll === 1) { response.writeHead(503); response.end('{}'); return }
+      return json(qrPoll === 2 ? { status: 'expired' } : qrPoll === 3 ? { status: 'scaned' } : { status: 'confirmed', bot_token: 'confirmed-fixture', ilink_user_id: 'owner', baseurl: address })
+    }
     response.writeHead(404); response.end('{}')
   } catch (error) { errors.push(error.stack); response.destroy() }
 })
@@ -166,6 +171,11 @@ try {
   await page.waitForSelector('[data-setup-weixin] img')
   assert((await page.$eval('[data-setup-weixin] img', image => image.src)).startsWith('data:image/png;base64,'))
   await page.click('[data-channel-check]')
+  await page.waitForSelector('[data-channel-dialog="qr"] [role="alert"]')
+  await page.click('[data-channel-dialog="qr"] footer button')
+  await page.waitForSelector('[data-channel-check]:enabled')
+  assert.equal(await page.$('[data-channel-dialog="qr"] [role="alert"]'), null)
+  await page.click('[data-channel-check]')
   await page.waitForSelector('[data-channel-check]', { hidden: true })
   assert.equal(JSON.parse(await readFile(configPath, 'utf8')).channels.weixin.token, undefined)
   await page.click('[data-channel-dialog="qr"] footer button')
@@ -198,7 +208,11 @@ try {
   assert(history.body.messages.some(row => row.parts.some(part => part.inlineDataRef)))
   assert(models.some(body => JSON.stringify(body.input).includes('channelInstanceId=') && JSON.stringify(body.input).includes('matrix-a')))
   assert(models.some(body => body.input.some(row => row.type === 'function_call_output')))
-  assert.equal((await api('GET', '/api/setup/status')).status, 200)
+  loginExpired = true
+  await until(async () => (await api('GET', '/api/setup/status')).body.channels.some(row => row.channelId === 'weixin' && row.running && row.lastError), 'expired Weixin login on registered transport')
+  await page.click('[data-setup-refresh]')
+  await page.waitForSelector('[data-setup-channel="weixin"] [data-channel-action="qr"]')
+  loginExpired = false
   await host.stop(); await host.start()
   assert.equal((await api('POST', route + '/message', { text: 'missing-context' })).status, 202)
   await until(async () => { const result = await api('GET', route + '/history'); return result.body.messages.some(row => row.parts.some(part => part.text === 'missing-context reported')) && result.body }, 'fresh Main missing context')

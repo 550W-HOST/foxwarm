@@ -222,7 +222,7 @@ const zh: Translation<typeof en> = {
   'management.channels.weixin.again': '重新登录',
   'management.channels.weixin.reconnect': '重新登录微信',
   'management.channels.weixin.replace': '重新登录将替换已保存的令牌。',
-  'management.channels.weixin.confirm': '确认登录后会启用此渠道，将微信返回的用户 ID 加入允许名单，并重启所有已启用的外部渠道。',
+  'management.channels.weixin.confirm': '确认登录后会启用此渠道，将微信返回的用户 ID 加入允许列表，并重启所有已启用的外部渠道。',
   'management.channels.weixin.newCode': '更换二维码',
   'management.channels.weixin.pending': '还没收到确认。请在微信内确认后再检查。',
   'management.channels.weixin.expired': '二维码已过期',

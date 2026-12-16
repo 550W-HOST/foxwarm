@@ -63,9 +63,9 @@ function ChannelRow({ row, node, callback, multiple, openFile, open }: {
   const Icon = disabled ? PauseCircle : broken ? CircleAlert : needs ? TriangleAlert : running ? CircleCheck : PauseCircle
   const tone = disabled ? 'text-fw-text-muted' : broken ? 'text-fw-danger' : problem ? 'text-fw-warning' : 'text-fw-success'
   const showId = !builtin && (multiple || id !== name && id !== type && !(type === 'qqbot' && id === 'qq'))
-  const signIn = login && (needs || (broken && !!row.missingSecrets?.length))
+  const signIn = login && (needs || broken)
   const primary = signIn ? 'qr' : disabled && !needs ? 'toggle' : 'form'
-  const actionLabel = signIn ? t('management.channels.weixin.signIn') : needs ? t('management.channels.setUp')
+  const actionLabel = signIn ? t(needs ? 'management.channels.weixin.signIn' : 'management.channels.weixin.again') : needs ? t('management.channels.setUp')
     : disabled ? t('management.channels.enable') : problem ? t('management.channels.review') : t('management.channels.edit')
   const entries: ContextMenuEntry[] = []
   if (open && editable) {

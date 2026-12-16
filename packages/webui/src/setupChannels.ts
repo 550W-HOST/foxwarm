@@ -122,7 +122,9 @@ export function editableInstance(row: ChannelStatus, node: unknown, callback: bo
     if (active.length > 1 || (active[0] === 'callback' && !callback)) return null
     method = active[0] ?? 'socket'
     if (socket) {
-      if (!directMap(socket) || socket.get('enabled') === false) return null
+      // The adapter only starts an explicitly enabled socket. The form cannot
+      // represent the socket's own switch independently of the channel switch.
+      if (!directMap(socket) || socket.get('enabled') !== true) return null
       source = socket
     }
   }
@@ -132,14 +134,24 @@ export function editableInstance(row: ChannelStatus, node: unknown, callback: bo
     const field = source.get(key, true)
     if (!field) continue
     if (!isScalar(field) || field.anchor || field.type === 'BLOCK_FOLDED' || field.type === 'BLOCK_LITERAL') return null
-    const text = String(field.value ?? '')
-    if (text.trim()) values[key] = credentials.has(key) ? secretNameFromReference(text) ?? 'literal:' : text
+    if (field.value == null) continue
+    // Keep the same scalar types as Main. Coercing a numeric ID here can drop
+    // leading zeros and makes an incompatible value look complete on save.
+    if (key === 'listenPort') {
+      if (typeof field.value !== 'number' || !Number.isInteger(field.value) || field.value < 1 || field.value > 65535) return null
+      values[key] = String(field.value)
+    } else {
+      if (typeof field.value !== 'string') return null
+      if (field.value.trim()) values[key] = credentials.has(key) ? secretNameFromReference(field.value) ?? 'literal:' : field.value
+    }
   }
+  const missing = required.filter(key => !values[key])
+  if (!row.configured && adapter !== 'weixin' && !missing.length) return null
   return {
     id, type: adapter, method, values, users: existing, mention: node.get('requireMention') !== false,
     allowAll: node.get('allowAllUsers') === true,
     otherAccess: !!(node.get('guestAgent') || node.get('mainAttachUser')),
-    missing: required.filter(key => !values[key]),
+    missing,
   }
 }
 

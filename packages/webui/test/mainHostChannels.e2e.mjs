@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { parse } from 'yaml'
 import { catalog } from './i18nCatalog.mjs'
-import { createHostFixture, chooseManagementSection, sleep } from './mainHostFixture.mjs'
+import { createHostFixture, chooseManagementSection, sleep, until } from './mainHostFixture.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -19,6 +19,97 @@ const fixtureChannel = `  qq:
     clientSecret: 'original-literal' # owned by the file
     custom: { untouched: yes }
 `
+
+test('channel setup sends incompatible fields to the file editor and can complete a missing credential', async () => {
+  const host = await createHostFixture('channel-fields')
+  const path = join(host.data, 'state/config.yaml')
+  const read = () => readFile(path, 'utf8')
+  const invalid = {
+    numeric: '{type: qqbot, appId: 00123, clientSecret: fixture}',
+    quotedPort: '{type: wework, listenPort: "8080", listenPath: /callback, token: t, encodingAESKey: k}',
+    zeroPort: '{type: wework, listenPort: 0, listenPath: /callback, token: t, encodingAESKey: k}',
+    implicitSocket: '{type: wework, aibot: {websocket: {botId: bot, secret: fixture}}}',
+    offSocket: '{type: wework, aibot: {websocket: {enabled: false, botId: bot, secret: fixture}}}',
+  }
+  try {
+    const rows = Object.entries(invalid).map(([id, value]) => `  ${id}: ${value}`).join('\n')
+    await writeFile(path, (await read()) + `channels:\n${rows}\n  partial: {type: qqbot, enabled: false, appId: '00123'}\n`)
+    await host.start()
+    await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
+    await host.api('POST', '/api/webui/settings', { mode: 'full' })
+    const status = async () => (await host.api('GET', '/api/setup/status')).body.channels
+    assert.ok((await status()).filter(row => row.managed).every(row => !row.configured))
+    const page = await host.openApp()
+    await page.click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'channels')
+    await page.waitForSelector(action('partial', 'form'))
+    const editable = await page.$$eval('[data-setup-channel] [data-channel-action="form"]', buttons => buttons.map(button => button.closest('[data-setup-channel]').dataset.setupChannel))
+    assert.deepEqual(editable, ['partial'])
+    await page.click(`${channel('numeric')} button`)
+    await page.waitForSelector(yaml, { visible: true })
+    assert.match(await page.$eval(yaml, node => node.textContent), /appId: 00123/)
+    await chooseManagementSection(page, 'channels')
+    await page.click(action('partial', 'form'))
+    await page.waitForSelector('#channel-clientSecret')
+    assert.equal(await page.$eval('#channel-appId', input => input.value), '00123')
+    await page.type('#channel-clientSecret', 'synthetic-qq-credential')
+    await page.click('[data-channel-save]')
+    await page.waitForSelector('[data-channel-saved="partial"]')
+    const row = (await status()).find(row => row.channelId === 'partial')
+    assert.ok(row.configured && !row.enabled)
+    assert.ok((await read()).includes(rows))
+  } finally { await host.cleanup() }
+})
+
+test('a later Models reload cannot manufacture a Config draft after saving a channel in a split', async () => {
+  const host = await createHostFixture('channel-split')
+  try {
+    const path = join(host.data, 'state/config.yaml')
+    await writeFile(path, (await readFile(path, 'utf8')) + 'channels:\n  office: {type: wework, webhookUrl: "https://example.invalid/hook"}\n')
+    await host.start()
+    await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
+    await host.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await host.openApp()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 1620, height: 900 })
+    const click = async selector => { await page.waitForSelector(selector, { visible: true }); await page.click(selector) }
+    await click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    await click('[data-models-view="yaml"]')
+    await chooseManagementSection(page, 'channels')
+    await click('[data-management-open-beside]')
+    await page.waitForSelector('[data-management-center="detached"] [data-setup-channels]')
+    const models = '#setup-panel-models [role="textbox"]'
+    await click(models)
+    await page.keyboard.down('Control'); await page.keyboard.press('Home'); await page.keyboard.up('Control')
+    await page.keyboard.sendCharacter('# edited in the adjacent pane\n')
+    let saveModels, channelReload
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (request.url().endsWith('/api/setup/models') && request.method() === 'POST') saveModels = request
+      else if (saveModels && !channelReload && request.url().endsWith('/api/setup/status')) channelReload = request
+      else void request.continue()
+    })
+    const save = '[data-models-save-bar] button:enabled'
+    await click(save)
+    await until(() => saveModels, 'pending Models save')
+    await click(action('office', 'more'))
+    await click('[data-context-menu-key="disable"]')
+    await click('[data-channel-confirm]')
+    await until(() => channelReload, 'channel installed, status pending')
+    await saveModels.continue()
+    await page.waitForSelector(save)
+    await channelReload.continue()
+    await page.waitForSelector('[data-channel-saved="office"]')
+    await page.waitForSelector(action('office', 'toggle'))
+    await click('[data-channel-add]')
+    assert.ok(await page.$('[data-channel-pick]'), 'a clean Config still allows adding channels')
+    await page.keyboard.press('Escape')
+    await click('[data-setup-edit-config]')
+    await page.waitForSelector(yaml, { visible: true })
+    assert.equal(parse(await page.$eval(yaml, node => node.innerText)).channels.office.enabled, false)
+  } finally { await host.cleanup() }
+})
 
 test('visual channel setup shares the installed app document, keeps credentials private and protects neighboring drafts', { timeout: 100_000 }, async () => {
   const errors = [], saves = [], createdSecrets = []

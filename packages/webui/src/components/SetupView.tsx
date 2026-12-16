@@ -218,7 +218,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       void loadStatus({
         clearSaveResults: section !== 'channels',
         hydrateModels: !status || section === 'models',
-        hydrateConfig: !status || section === 'config' || (section === 'channels' && configYamlRef.current === configEditorText(status.config)),
+        hydrateConfig: !status || section === 'config',
       })
     } else {
       setPanelRefresh(current => ({ ...current, [section]: (current[section] || 0) + 1 }))
@@ -243,6 +243,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
   const rawModelsYamlRef = useRef(rawModelsYaml)
   const configYamlRef = useRef(configYaml)
+  const configDirty = !!status && configYaml !== configEditorText(status.config)
+  const configDirtyRef = useRef(configDirty)
   const modelsRevisionRef = useRef(0)
   const configRevisionRef = useRef(0)
   const modelsSaveGenerationRef = useRef(0)
@@ -253,6 +255,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
 
   rawModelsYamlRef.current = rawModelsYaml
   configYamlRef.current = configYaml
+  configDirtyRef.current = configDirty
   const modelsOutline = useMemo(() => inspectModelsYaml(rawModelsYaml), [rawModelsYaml])
   const hasUnsavedModels = savedModelsYaml !== null && rawModelsYaml !== savedModelsYaml
 
@@ -343,7 +346,10 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         setSavedModelsYaml(yaml)
         if (!inspectModelsYaml(yaml).ok) setModelsView('yaml')
       }
-      if (hydrateConfig && configRevisionRef.current === expectedConfigRevision) {
+      // Any winning status request advances the shared config baseline, including
+      // a Models reload that overtook a channel save or QR confirmation. Keep a
+      // clean editor in sync, but only an explicit file reload can replace a draft.
+      if ((hydrateConfig || !configDirtyRef.current) && configRevisionRef.current === expectedConfigRevision) {
         updateConfigYaml(configEditorText(data.config))
       }
     } catch (err) {
@@ -915,7 +921,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const channels = !status ? loadState : <>
     {statusError}
     <ChannelsPanel channels={status.channels} sharedAccess={status.sharedChannelAccess} rawYaml={status.config.rawYaml ?? ''}
-      dirty={configYaml !== configEditorText(status.config)} saving={savingConfig} save={saveChannel}
+      dirty={configDirty} saving={savingConfig} save={saveChannel}
       callback={status.capabilities?.weworkCallback === true}
       unavailable={status.capabilities?.managedChannels === false
         ? status.capabilities.externalChannelMessage || t('management.channels.unavailable') : undefined}
