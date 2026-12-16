@@ -15,7 +15,7 @@ Governing decisions: a user must be able to connect providers, inspect effective
 
 ## API contract
 
-All requests append to `API_BASE_PATH` and use normal authenticated WebUI routes:
+All requests append to `API_BASE_PATH` and use normal authenticated WebUI routes. The administrator-only Agent transfers section follows the [Agent transfer API](./agent-transfer.md#administrator-http-contract), including discovery, progress and recovery; its browser side is [WebUI Agent transfers](./webui-agent-transfers.md).
 
 | Method/path | Use |
 |---|---|
@@ -35,6 +35,8 @@ All requests append to `API_BASE_PATH` and use normal authenticated WebUI routes
 | `POST /setup/authorization` | Install `{ yaml, revision }` as the complete policy; `409 { code: "policy_changed" }` when `revision` no longer names the active file. Contract: [tool authorization](./tool-authorization.md#setup-editor) |
 | `POST /setup/weixin/login/start` | Start or replace a QR login session |
 | `POST /setup/weixin/login/wait` | Check one login session; on success update channel config and reload |
+
+An eighth tab, **Agent transfers** (`AgentTransfersPanel.tsx`), comes last, only when `/setup/status` carries `capabilities.agentTransfers` and never in first-run Setup; it joins arrow-key navigation only when shown, mounts on first open and then stays mounted. See [WebUI Agent transfers](./webui-agent-transfers.md).
 
 The Secrets tab (`SecretsPanel.tsx`) uses the `/setup/secrets` routes owned by the [secrets unit](./dotnet-secrets.md#setup); they never return stored values. It loads its own data when shown, and the Setup header (or mobile menu) Refresh action reloads it as well as `/setup/status`; the panel has no separate refresh control.
 
@@ -154,7 +156,7 @@ Models save success/errors belong beside or immediately below the Models Save bu
 
 ### D-setup-tab-layout
 
-[2026-09-03, updated 2026-10-14 and 2026-11-27] Setup uses accessible tabs in this order: `Appearance`, `Models`, `Config`, `Authorization`, `MCP`, `Secrets` and `Notifications`. [2026-11-27, user decision] **MCP**, after Authorization, manages outbound MCP servers (list, add, edit, enable/disable, delete, connection status, OAuth sign-in entry); OAuth grant listing and revocation are not part of it. [2026-11-27, user request] **Authorization**, after Config, edits the complete global tool authorization policy in the schema-aware YAML editor; it is unrelated to the removed MCP OAuth **Authorizations** entry, whose administrator API Setup does not request. Agent-local rule layers, an explanation/probe UI and any hosted operator ceiling are not part of this tab. MCP OAuth capability and account ownership remain in [outbound MCP OAuth](./dotnet-mcp-oauth.md). Appearance is the initial default; [2026-11-03] forced first-run Setup starts on Models because adding a model is its only purpose. Completion/attention status is shown on the configuration tabs. Only the active panel is visible, while every editor instance remains mounted to preserve editor lifecycle and document state. Weixin login is the final section of Config. Model-focus requests always activate Models before focusing its editor, including the Code-embedded Setup surface. Appearance owns theme-family/theme-file management and the server-backed browser name/icon section; see [D-webui-theme-controls](./webui-theme-system.md#d-webui-theme-controls) and [D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement).
+[2026-09-03, updated 2026-10-14 and 2026-11-27] Setup uses accessible tabs in this order: `Appearance`, `Models`, `Config`, `Authorization`, `MCP`, `Secrets` and `Notifications`. [2026-11-27, user decision] **MCP**, after Authorization, manages outbound MCP servers (list, add, edit, enable/disable, delete, connection status, OAuth sign-in entry); OAuth grant listing and revocation are not part of it. [2026-11-27, user request] **Authorization**, after Config, edits the complete global tool authorization policy in the schema-aware YAML editor; it is unrelated to the removed MCP OAuth **Authorizations** entry, whose administrator API Setup does not request. Agent-local rule layers, an explanation/probe UI and any hosted operator ceiling are not part of this tab. MCP OAuth capability and account ownership remain in [outbound MCP OAuth](./dotnet-mcp-oauth.md). A conditional tab follows Notifications: **Agent transfers** (when the [transfer capability](./agent-transfer.md#administrator-http-contract) is present; [2026-12-16, user decision on self-service transfer: Setup › Agent transfers]). Appearance is the initial default; [2026-11-03] forced first-run Setup starts on Models because adding a model is its only purpose. Completion/attention status is shown on the configuration tabs. Only the active panel is visible, while every editor instance remains mounted to preserve editor lifecycle and document state. Weixin login is the final section of Config. Model-focus requests always activate Models before focusing its editor, including the Code-embedded Setup surface. Appearance owns theme-family/theme-file management and the server-backed browser name/icon section; see [D-webui-theme-controls](./webui-theme-system.md#d-webui-theme-controls) and [D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement).
 
 ## Canonical ownership
 

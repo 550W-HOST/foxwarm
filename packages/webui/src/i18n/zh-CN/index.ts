@@ -1,6 +1,7 @@
 // The Simplified Chinese catalog, loaded on demand when the UI language is zh-CN. Missing keys
 // fall back to English; `npm run check:i18n` reports them.
 import agentCreation from './agentCreation'
+import agentTransfers from './agentTransfers'
 import approvals from './approvals'
 import boot from './boot'
 import chat from './chat'
@@ -44,6 +45,6 @@ import workbench from './workbench'
 import type { EnglishCatalog } from '../en'
 import type { Translation } from '../types'
 
-const zhCN: Translation<EnglishCatalog> = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
+const zhCN: Translation<EnglishCatalog> = { ...agentCreation, ...agentTransfers, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
 
 export default zhCN

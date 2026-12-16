@@ -47,6 +47,8 @@ export type AgentSummary = {
   inheritable?: boolean
   defaultNode?: string | null
   defaultCwd?: string | null
+  /** Frozen for an Agent transfer: its Sessions don't start new work until it is unfrozen. */
+  frozenForTransfer?: boolean
 }
 
 /** Mutable Agent settings as sent to the Agent API; null clears a setting. */

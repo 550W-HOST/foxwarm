@@ -1,6 +1,7 @@
 // The English catalog, bundled with the app. Each area file holds the keys of one extracted UI
 // area, all starting with `<area>.`; the zh-CN directory mirrors these files.
 import agentCreation from './agentCreation'
+import agentTransfers from './agentTransfers'
 import approvals from './approvals'
 import boot from './boot'
 import chat from './chat'
@@ -43,7 +44,7 @@ import turnRail from './turnRail'
 import workbench from './workbench'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
+const en = { ...agentCreation, ...agentTransfers, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

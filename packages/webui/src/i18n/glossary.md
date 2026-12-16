@@ -120,6 +120,10 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Per-message effort | 按消息设置推理强度 | Accepted, 2026-12-15 (model configuration) |
 | CTX-BLOCK, JSON, Markdown | unchanged | Identifiers and format names |
 | Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |
+| Agent transfer (Setup tab; also a transfer job) / Export | Agent 迁移 / 导出 | Coordinator decision, 2026-12-16; "迁移" as in the existing "已冻结以便迁移" |
+| Migrate / Backup (export types) | 迁出 / 备份 | Coordinator decision, 2026-12-16; 迁出 keeps the export type apart from the tab |
+| Freeze / frozen / Unfreeze (an Agent, for a transfer) | 冻结 / 已冻结 / 解冻 | Proposed; matches the existing System › Agents row |
+| Paused / Resume (Simple mode conversations during a transfer) | 已暂停 / 恢复 | Proposed |
 
 ## Style
 

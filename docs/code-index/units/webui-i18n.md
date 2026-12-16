@@ -75,6 +75,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `sequence` | The Session sequence view |
 | `workbench` | Tabs, panes, the tab menu, the terminal create menu, the workbench status bar, drag announcements and the Node target labels |
 | `sessionSelector`, `editor` | The Session picker used in forms; the shared code editor |
+| `agentTransfers` | [Setup › Agent transfers](./webui-agent-transfers.md): export, progress and the export's report, frozen Agents and Unfreeze (also used by System › Agents, the session list and New session), and the backend's refusals |
 | `boot` | The startup and recovery screen and the reload confirmation |
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
 | `simple` | [Simple mode](./webui-simple-mode.md): the first-run mode choice, the header and its menu, progress cards, the read-only view, the mode switch in the UI settings menu. Copy for non-technical users without Session, Agent, Node or Task wording |

@@ -3,7 +3,8 @@ import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb } from 'lucide-react'
+import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
+import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
 import MobilePageHeader from './MobilePageHeader'
@@ -490,7 +491,16 @@ function DraggableSessionRow({
 export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const agentName = (agent: string) => agentNames.get(agent) || agent
+  const frozenAgents = useMemo(() => new Set((agents || []).filter(agent => agent.frozenForTransfer).map(agent => agent.id)), [agents])
+  const unfreeze = useUnfreezeAgent()
   const { t, rich } = useI18n()
+  // Unfreeze runs from the group menu, which has closed by the time it fails.
+  const { error: unfreezeError, clearError: clearUnfreezeError } = unfreeze
+  useEffect(() => {
+    if (!unfreezeError) return
+    window.alert(unfreezeError.message)
+    clearUnfreezeError()
+  }, [unfreezeError, clearUnfreezeError])
   const { active } = useDndContext()
   const [compact, toggleCompact] = useSessionListCompact()
   const [detailedFields, toggleDetailedField] = useSessionListDetailedFields()
@@ -1075,7 +1085,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       if (!response.ok) {
         const error = await response.json()
         console.error('[FORK] Error response:', error)
-        alert(t('sessionList.error.fork', { error: error.error }))
+        // A fork races a freeze for transfer: explain it, and read the Agents again.
+        if (error.code === 'agent_frozen') notifyAgentsChanged()
+        alert(t('sessionList.error.fork', { error: error.code === 'agent_frozen' ? t('agentCreation.frozen') : error.error }))
       } else {
         const result = await response.json()
         console.log('[FORK] Success, new session:', result.newSessionId)
@@ -1236,15 +1248,21 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     title={group.online ? t('common.online') : t('common.offline')}
                     className={`h-2 w-2 shrink-0 rounded-full ${group.online ? 'bg-fw-success' : 'bg-fw-text-muted/50'}`}
                   />
+                ) : frozenAgents.has(group.key) ? (
+                  <Snowflake role="img" data-session-group-frozen aria-label={t('systemAgents.row.frozenForTransfer')} className="h-3 w-3 shrink-0 text-fw-info">
+                    <title>{t('systemAgents.row.frozenForTransfer')}</title>
+                  </Snowflake>
                 ) : undefined}
                 actions={agentGroup && onRequestSession ? (
                   <button
                     type="button"
                     onClick={() => onRequestSession({ agent: group.key })}
+                    // A frozen Agent takes no new Sessions; the tooltip says why.
+                    disabled={frozenAgents.has(group.key)}
                     aria-label={t('sessionList.group.newSession', { agent: label })}
-                    title={t('sessionList.group.newSession', { agent: label })}
+                    title={frozenAgents.has(group.key) ? t('agentCreation.frozen') : t('sessionList.group.newSession', { agent: label })}
                     data-session-group-create={group.key}
-                    className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100"
+                    className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
@@ -1541,6 +1559,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         key: 'fork',
         icon: <GitFork size={14} />,
         label: t('sessionList.menu.fork'),
+        // A fork is a new Session of the same Agent, which a frozen Agent refuses.
+        disabled: frozenAgents.has(session?.agent || 'main'),
+        title: frozenAgents.has(session?.agent || 'main') ? t('agentCreation.frozen') : undefined,
         onSelect: () => { void forkSession(contextMenu.sessionId) },
       },
       {
@@ -1765,8 +1786,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <ContextMenu
         open={!!groupMenu}
         entries={groupMenu ? [
-          ...(onRequestSession ? [{ key: 'new-session', icon: <Plus size={14} />, label: t('sidebar.newSession'), onSelect: () => { onRequestSession({ agent: groupMenu.agent }) } }] : []),
+          ...(onRequestSession ? [{ key: 'new-session', icon: <Plus size={14} />, label: t('sidebar.newSession'), disabled: frozenAgents.has(groupMenu.agent), onSelect: () => { onRequestSession({ agent: groupMenu.agent }) } }] : []),
           ...(onOpenAgentSettings ? [{ key: 'agent-settings', icon: <Settings size={14} />, label: t('sessionList.group.agentSettings'), onSelect: () => { onOpenAgentSettings(groupMenu.agent) } }] : []),
+          // A frozen Agent: why New session is unavailable, and the way out.
+          ...(frozenAgents.has(groupMenu.agent) ? [
+            { key: 'frozen-separator', type: 'separator' as const },
+            { key: 'frozen', type: 'note' as const, label: t('agentCreation.frozen') },
+            { key: 'unfreeze', icon: <Snowflake size={14} />, label: t('agentTransfers.unfreeze'), onSelect: () => { void unfreeze.unfreeze(groupMenu.agent, agentName(groupMenu.agent)) } },
+          ] : []),
         ] : []}
         point={groupMenu ? { x: groupMenu.x, y: groupMenu.y } : null}
         preferredPlacement="point"

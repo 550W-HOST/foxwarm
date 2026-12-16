@@ -11,7 +11,7 @@ A collection of small, reusable React UI components and utility functions for th
 
 - `MobilePageHeader` — Transparent progressive-blur mobile heading with positive-height parent-local measurement; an optional `leading` slot (System's Back action) precedes the title.
 - `ContentHeader` — Page/section header with icon, title, optional back button and actions; its sole-tab Workbench close/icon controls and empty-header pane drag entry are owned by [Single-tab headers](./webui-workbench.md#single-tab-headers)
-- `ContextMenu` — Portal-based positioned context menu with keyboard/click-outside dismissal, section headers, separators and checked radio/toggle items
+- `ContextMenu` — Portal-based positioned context menu with keyboard/click-outside dismissal, section headers, separators, notes (a short sentence explaining nearby items, such as why one is disabled) and checked radio/toggle items
 - `CollapsedSidebar` — Fixed-width collapsed sidebar rail: expand, stacked Setup gear/settings dropdown, System/Tasks/Search icons, then New session and root-session avatar buttons
 - `AgentCreationMenu` — Shared Agents `+` control and single new-session/new-agent modal flow, including Agent tags plus inline validation/loading/error states
 - `agentCreation` helpers — Client validation and request-body helpers that omit an empty session ID so the backend generates the existing random name

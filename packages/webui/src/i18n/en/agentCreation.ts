@@ -10,6 +10,7 @@ export default {
   'agentCreation.agent': 'Agent',
   'agentCreation.chooseAgent': 'Choose an agent',
   'agentCreation.noAgents': 'No agents yet. Create one to start a session.',
+  'agentCreation.frozen': 'This Agent is frozen for transfer, so its sessions don’t start new work.',
   'agentCreation.startsOn': 'Starts on {node}',
   'agentCreation.moreOptions': 'More options',
   'agentCreation.sessionId': 'Session ID',

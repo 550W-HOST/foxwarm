@@ -15,7 +15,8 @@ import { applyModelStreamEvent, applyModelStreamSnapshot, reconcileCommittedMode
 import { isSessionRuntimeActive, type SessionRuntimeState } from '../sessionRuntimeState'
 import { shouldAppendOptimisticMessage } from '../utils/chatOptimistic'
 import { buildReferencedAttachmentParts } from '../attachmentRefs'
-import { postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { MessageSendError, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
 import { SESSION_STATE_UNAVAILABLE, webUiRealtime } from '../realtime'
 import {
@@ -1275,6 +1276,10 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       }
     } catch (e) {
       console.error('Failed to send message:', e)
+      // The Agent was frozen for a transfer after this page last read it: say so, and read the
+      // Agents again so the composer shows the frozen state with Unfreeze.
+      const frozen = e instanceof MessageSendError && e.code === 'agent_frozen'
+      if (frozen) notifyAgentsChanged()
       pendingSentMessageIdsRef.current.delete(clientMessageId)
       acceptedLocalQueueRef.current.delete(clientMessageId)
       setLocalQueuedSends(prev => prev.filter(message => getClientMessageId(message) !== clientMessageId))
@@ -1293,7 +1298,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
               message.__meta?.optimistic
               && getClientMessageId(message) === clientMessageId
             )),
-            createLocalSessionNotice(t('chat.send.notConfirmed'), t('chat.send.draftKept'), e instanceof Error ? e.message : t('chat.send.failed')),
+            frozen
+              ? createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))
+              : createLocalSessionNotice(t('chat.send.notConfirmed'), t('chat.send.draftKept'), e instanceof Error ? e.message : t('chat.send.failed')),
           ]
       })
       setLoading(false)

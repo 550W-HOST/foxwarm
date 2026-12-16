@@ -22,6 +22,7 @@ import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
+import { AGENTS_CHANGED_EVENT } from '../agentTransfers'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
 import { BoundedReplayRevisionMismatch, createEpochRows, filterPresentationPathForAgent, mergeDeltaRows, mergeForcedPresentationPath, mergeHttpRows, pruneEpochRows, replayAtomicWindows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from '../boundedSessionReplay'
 import { webUiRealtime } from '../realtime'
@@ -278,6 +279,13 @@ export default function SystemView({
       setAgentRegistryError(error instanceof Error ? error.message : String(error))
     }
   }, [])
+
+  // A transfer or Unfreeze elsewhere changes an Agent's frozen state, or adds an Agent.
+  useEffect(() => {
+    const onChanged = () => { void loadAgentRegistry() }
+    window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(AGENTS_CHANGED_EVENT, onChanged)
+  }, [loadAgentRegistry])
 
   useEffect(() => {
     void loadAgentRegistry()
