@@ -12,6 +12,7 @@ import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { t as translate } from '../i18n/core'
 import { formatJson } from '../jsonFormat'
+import { frontMatterAsCode } from '../markdownFrontMatter'
 
 /** Text beyond this many bytes is not loaded; the viewer shows the beginning and offers the download. */
 export const TEXT_PREVIEW_BYTES = 1024 * 1024
@@ -423,7 +424,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         <div data-file-viewer-content className="flex min-h-0 flex-1 flex-col">
           {loaded.state === 'text' && kind === 'markdown' && markdownMode === 'rendered' ? (
             <div data-file-viewer-rendered className="min-h-0 flex-1 overflow-auto px-4 py-3 sm:px-6">
-              <div className="mx-auto max-w-3xl"><MessageMarkdownSurface><MarkdownContent text={shownText} citations={false} linkBase={markdownLinks?.base} onCodeLink={markdownLinks?.activate} /></MessageMarkdownSurface></div>
+              <div className="mx-auto max-w-3xl"><MessageMarkdownSurface><MarkdownContent text={frontMatterAsCode(shownText)} citations={false} linkBase={markdownLinks?.base} onCodeLink={markdownLinks?.activate} /></MessageMarkdownSurface></div>
             </div>
           ) : showEditor && (shownText || content.kind === 'file') ? (
             <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}
