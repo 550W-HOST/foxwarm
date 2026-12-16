@@ -1,5 +1,5 @@
-// The report of an export or import: what the file contains, what stays behind and why, what to
-// check afterwards, and (for an import preview) the conflicts. Names from the file are plain text.
+// The report of an export: what the file contains, what stays behind and why, and what to check
+// afterwards. Names from the file are plain text.
 import { useEffect, useState } from 'react'
 import { describeError, formatBytes, transfersApi, type TransferDetail, type TransferJob } from '../agentTransfers'
 import { useI18n } from '../i18n/react'
@@ -18,13 +18,11 @@ const INVENTORY: ReadonlyArray<readonly [string, PlainMessageKey]> = [
 const DETAIL_LABELS: Record<string, PlainMessageKey> = {
   secret: 'agentTransfers.detail.secret',
   droppedIdentity: 'agentTransfers.detail.droppedIdentity',
-  remap: 'agentTransfers.detail.remap',
   inherit: 'agentTransfers.detail.inherit',
   createdBy: 'agentTransfers.detail.createdBy',
   node: 'agentTransfers.detail.node',
   defaultNode: 'agentTransfers.detail.defaultNode',
   model: 'agentTransfers.detail.model',
-  modelFallback: 'agentTransfers.detail.modelFallback',
   channel: 'agentTransfers.detail.channel',
   globalRules: 'agentTransfers.detail.globalRules',
   excludedFile: 'agentTransfers.detail.excludedFile',
@@ -58,71 +56,30 @@ const STORE_LABELS: Record<string, PlainMessageKey> = {
   indexes: 'agentTransfers.store.indexes',
 }
 
-const CONFLICT_LABELS: Record<string, PlainMessageKey> = {
-  name_required: 'agentTransfers.conflict.nameRequired',
-  invalid_agent: 'agentTransfers.conflict.invalidAgent',
-  agent_conflict: 'agentTransfers.conflict.agent',
-  session_conflict: 'agentTransfers.conflict.session',
-  task_conflict: 'agentTransfers.conflict.task',
-  timer_conflict: 'agentTransfers.conflict.timer',
-  reference_conflict: 'agentTransfers.conflict.reference',
-  policy_conflict: 'agentTransfers.conflict.policy',
-  quota_exceeded: 'agentTransfers.conflict.quota',
-}
-
 /** Names shown per kind before "and N more". */
 const PREVIEW_NAMES = 12
 
-export const headingClass = 'text-sm font-semibold text-fw-text-strong'
-
-/** The names of the secrets the file leaves out, from the report's preview. */
-export const omittedSecrets = (job: TransferJob) => (job.report?.details || []).filter(detail => detail.kind === 'secret').map(detail => detail.name)
-
-/** The plan's conflicts, shown with Import as because the name decides most of them. */
-export function TransferConflicts({ job }: { job: TransferJob }) {
-  const { t } = useI18n()
-  const report = job.report
-  if (!report?.conflicts.length) return null
-  return <section data-transfer-conflicts className="rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2.5">
-    <h4 className="text-sm font-semibold text-fw-danger">{t('agentTransfers.report.conflicts')}</h4>
-    <p className="mt-0.5 text-xs text-fw-danger">{t('agentTransfers.report.conflictsHint')}</p>
-    <ul className="mt-2 flex flex-col gap-1.5 text-sm text-fw-text-strong">
-      {report.conflicts.map((conflict, index) => <li key={`${conflict.code}:${conflict.name ?? ''}:${index}`} data-transfer-conflict={conflict.code} className="flex flex-wrap items-baseline gap-x-2">
-        <span>{CONFLICT_LABELS[conflict.code] ? t(CONFLICT_LABELS[conflict.code]) : conflict.error}</span>
-        {conflict.name && <span className="break-all font-mono text-xs text-fw-text">{conflict.name}</span>}
-      </li>)}
-    </ul>
-    {report.conflictCount > report.conflicts.length && <p className="mt-2 text-xs text-fw-danger">{t('agentTransfers.report.conflictsMore', { count: report.conflictCount - report.conflicts.length })}</p>}
-  </section>
-}
-
-/** Whether a rename follows Import as: `<source>/x → <name>/x` (a `main` Session without a prefix keeps its ID as `x`). */
-const followsImportAs = (item: TransferDetail, source: string, name: string) => {
-  const rest = item.name.startsWith(`${source}/`) ? item.name.slice(source.length + 1) : item.name
-  return item.targetSessionId === `${name}/${rest}`
-}
+const headingClass = 'text-sm font-semibold text-fw-text-strong'
 
 type GroupProps = {
   kind: string
   items: TransferDetail[]
   total: number
   hint?: string
-  /** Starts with no names shown, when the summary line above already says what they are. */
-  summarized: boolean
   expanded: boolean
   loading: boolean
   onToggle: () => void
 }
 
-function DetailGroup({ kind, items, total, hint, summarized, expanded, loading, onToggle }: GroupProps) {
+function DetailGroup({ kind, items, total, hint, expanded, loading, onToggle }: GroupProps) {
   const { t } = useI18n()
   const label = DETAIL_LABELS[kind] ? t(DETAIL_LABELS[kind]) : kind
-  const shown = expanded ? items : summarized ? [] : items.slice(0, PREVIEW_NAMES)
+  const shown = expanded ? items : items.slice(0, PREVIEW_NAMES)
   const remaining = Math.max(0, total - shown.length)
   // One expander per list, labelled with that list's own count; Show less once it is open.
   const toggle = expanded
-    ? total > PREVIEW_NAMES || summarized ? t('agentTransfers.report.showLess') : null
-    : remaining > 0 ? shown.length === 0 ? t('agentTransfers.report.showAll', { count: formatCount(total) }) : t('agentTransfers.report.showMore', { count: formatCount(remaining) }) : null
+    ? total > PREVIEW_NAMES ? t('agentTransfers.report.showLess') : null
+    : remaining > 0 ? t('agentTransfers.report.showMore', { count: formatCount(remaining) }) : null
   return <div data-transfer-detail-kind={kind} className="py-2 first:pt-0 last:pb-0">
     <div className="flex items-baseline gap-2 text-sm">
       <span className="font-medium text-fw-text-strong">{label}</span>
@@ -149,7 +106,7 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [loadingKind, setLoadingKind] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  useEffect(() => { setAllDetails(null); setExpanded(new Set()); setLoadError(null) }, [job.id, job.planRevision, job.attempt])
+  useEffect(() => { setAllDetails(null); setExpanded(new Set()); setLoadError(null) }, [job.id, job.attempt])
   if (!report) return null
 
   const toggle = async (kind: string, loaded: number, total: number) => {
@@ -159,10 +116,11 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
       setLoadError(null)
       try {
         const items: TransferDetail[] = []
-        for (let offset: number | null = 0; offset !== null && items.length < 20_000;) {
+        // Every page, however long the report; stop only if the server stops advancing.
+        for (let offset: number | null = 0; offset !== null;) {
           const page = await transfersApi.report(job.id, offset)
-          items.push(...page.items)
-          offset = page.nextOffset
+          for (const item of page.items) items.push(item)
+          offset = page.nextOffset !== null && page.nextOffset > offset ? page.nextOffset : null
         }
         setAllDetails(items)
       } catch (error) {
@@ -177,24 +135,23 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
 
   const details = allDetails ?? report.details
   const byKind = new Map<string, TransferDetail[]>()
-  for (const detail of details) byKind.set(detail.kind, [...(byKind.get(detail.kind) || []), detail])
+  for (const detail of details) {
+    const list = byKind.get(detail.kind)
+    if (list) list.push(detail)
+    else byKind.set(detail.kind, [detail])
+  }
   const totalOf = (kind: string) => Math.max(report.totals?.[kind] ?? 0, byKind.get(kind)?.length ?? 0)
   const kinds = [...new Set([...Object.keys(report.totals || {}).filter(kind => totalOf(kind) > 0), ...byKind.keys()])]
   const leftOut = LEFT_OUT.filter(kind => kinds.includes(kind))
   const toCheck = kinds.filter(kind => !LEFT_OUT.includes(kind))
   const count = (kind: string) => report.inventory.filter(row => row.kind === kind).reduce((total, row) => total + row.count, 0)
-  const timers = count('timer')
   const stores = report.excludedStores.map(store => STORE_LABELS[store] ? t(STORE_LABELS[store]) : store)
-  // Renames that all follow Import as are summarized by the line beside Import as; only exceptions need reading.
-  const importAs = report.importAs || job.importAs
-  const summarized = (kind: string) => kind === 'remap' && report.renamed && !!importAs
-    && (byKind.get(kind) || []).every(item => followsImportAs(item, report.sourceAgent, importAs))
   const group = (kind: string) => {
     const items = byKind.get(kind) || []
     const total = totalOf(kind)
-    return <DetailGroup key={kind} kind={kind} items={items} total={total} summarized={summarized(kind)} expanded={expanded.has(kind)} loading={loadingKind === kind}
+    return <DetailGroup key={kind} kind={kind} items={items} total={total} expanded={expanded.has(kind)} loading={loadingKind === kind}
       onToggle={() => void toggle(kind, items.length, total)}
-      hint={kind === 'secret' ? t(job.operation === 'import' ? 'agentTransfers.report.secretsImport' : 'agentTransfers.report.secretsExport') : undefined} />
+      hint={kind === 'secret' ? t('agentTransfers.report.secretsExport') : undefined} />
   }
 
   return <div className="flex flex-col gap-4" data-transfer-report>
@@ -206,9 +163,7 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
           <dd className="text-sm font-medium tabular-nums text-fw-text-strong">{formatCount(count(kind))}</dd>
         </div>)}
       </dl>
-      <p className="mt-2 text-xs text-fw-text-muted">
-        {[job.bytes ? t('agentTransfers.report.size', { size: formatBytes(job.bytes) }) : '', job.operation === 'import' && timers > 0 ? t('agentTransfers.report.timersPaused') : ''].filter(Boolean).join(' · ')}
-      </p>
+      {!!job.bytes && <p className="mt-2 text-xs text-fw-text-muted">{t('agentTransfers.report.size', { size: formatBytes(job.bytes) })}</p>}
     </section>
 
     <section data-transfer-left-out>

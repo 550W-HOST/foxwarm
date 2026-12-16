@@ -1,4 +1,5 @@
 import { externalCostEstimate, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
+import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
@@ -313,6 +314,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const searchHistoryDraftRef = useRef('')
   const searchHighlightName = `foxwarm-chat-search-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const parentSessionId = sessionRecord?.parentSessionId || null
+  // The frozen state and its Unfreeze follow the Agent that owns the Session now, not an old
+  // link's prefix: the loaded record, else an alias the caller already resolved.
+  const ownerAgent = sessionRecord ? sessionRecord.agent || sessionAgent(sessionRecord.id) : canonicalSessionId && canonicalSessionId !== sessionId ? sessionAgent(canonicalSessionId) : null
   const headerParent = parentSessionId ? {
     id: parentSessionId,
     label: resolveSessionName?.(parentSessionId) || parentSessionId,
@@ -2391,6 +2395,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       </div>
 
       {!readOnly && <ChatComposer
+        ownerAgent={ownerAgent}
         simple={surface === 'simple'}
         compactModelSelector={compactModelSelector}
         sessionId={sessionId}

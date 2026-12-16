@@ -16,7 +16,7 @@ Create reserves the job before queueing worker work. The request does not own th
 
 `SessionManager.ExportPortableAsync` shares the existing [Agent export](./agent-export.md) lane and persistent admission gate with unfreeze. It waits for current membership operations, inputs, processors, compactions and accepted saves, without opening cold owners. An explicit Backup retry may resume and release its own interrupted freeze, identified by the persisted job ID. A different Backup must wait for unfreeze. Migrate claims ownership on entry, including when the Agent was already frozen. Release resumes queued work through the normal registry trigger. Migration and job state have separate lifetimes.
 
-`TransferSource` emits a stable logical selection. Check raw authority bindings before `SessionAuthorityReader.Normalize` can overlay them. Reject ACP, busy or stopping Sessions, queued work and pending identity moves. Refuse restricted creator ancestry, legacy isolation and scripted policy. Exclude spill, temporary attachments and approvals. Report dropped inheritance, creator and Node references. An unset Node can select `master` in file mode.
+`TransferSource` emits a stable logical selection. Check raw authority bindings before `SessionAuthorityReader.Normalize` can overlay them. Reject external runtimes (including archived Sessions), busy or stopping Sessions, queued work and pending identity moves. A partial [wait for all Sessions](./session-save-lane-wait.md) holds received input in `meta.wait.waitAll.deferredQueue` outside the ordinary queue. A nonempty deferred queue blocks export with `busy`; a wait with no pending reports can close with `closedWait`. Refuse restricted creator ancestry, legacy isolation and scripted policy. Exclude spill, temporary attachments and approvals. Report dropped inheritance, creator and Node references. An unset Node can select `master` in file mode.
 
 Select the committed ledger before projecting catalog aliases. Omit terminal self-rows and local aliases whose proof crossed the Agent boundary, even after a move back. Archive ownership follows the physical Session key after a move; both stores retain the prior Agent column on older rows. Read one Session at a time and strip replay handles even from nested `compaction.planner.messages` histories.
 
@@ -28,7 +28,7 @@ After writing, repeat selection. PostgreSQL uses one [read-only repeatable-read 
 
 ## Retention and cleanup
 
-`FileTransferStore` puts job receipts and private attempt directories under `state/agent-transfers`. Startup, periodic and demand-driven cleanup remove abandoned or expired content. The compact receipt expires separately.
+`FileTransferStore` puts job receipts and private attempt directories under `state/agent-transfers` in the resolved data root. Startup, periodic and demand-driven cleanup remove abandoned or expired content. The compact receipt expires separately.
 
 In PostgreSQL, `agent_transfer_jobs`, `agent_transfer_parts` and `agent_transfer_details` are fenced tenant relations with forced RLS. The operator can see the narrow `operator_transfers` reservation and cleanup queue. A trigger charges new attempts under a shared transaction lock and shrinks to the sealed length on success. Cleanup debt occupies the job slot and keeps the outstanding charge. Part identity includes tenant, job, attempt and index. A fenced row reserves the slot before S3 conditional creation and a second write acknowledges it. PostgreSQL-backed deployments store bytes directly in the row.
 

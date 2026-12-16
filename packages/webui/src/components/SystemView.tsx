@@ -685,7 +685,10 @@ export default function SystemView({
         onTabChange={setAgentTab}
         detailRequest={agentDetailRequest}
         toolbar={agentToolbar}
-        onCreateSession={agentId => { void createSessionFromRegistry(agentId) }}
+        onCreateSession={agentId => {
+          // A freeze made elsewhere can still refuse it; say so rather than fail silently.
+          createSessionFromRegistry(agentId).catch(error => window.alert(error instanceof Error && error.message ? error.message : t('system.agents.error.createSession')))
+        }}
         onInspectSession={showSession}
         onOpenSession={onSelectSession}
         onShowAgentSessions={showAgentSessions}

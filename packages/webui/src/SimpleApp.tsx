@@ -137,6 +137,21 @@ export default function SimpleApp() {
     finally { setCreating(false) }
   }, [openTopic, t])
 
+  // A topic that couldn't start while conversations were paused starts once they resume, but only
+  // after the first topic request found none and its own start isn't in flight: a quick Resume
+  // while that request still loads leaves the start to it, so only one topic is made.
+  const wasPaused = useRef(paused)
+  const noTopicFound = useRef(false)
+  const startOnResume = useRef(false)
+  useEffect(() => {
+    if (wasPaused.current && !paused) startOnResume.current = true
+    wasPaused.current = paused
+    if (topicId) { startOnResume.current = false; return }
+    if (paused || creating || !noTopicFound.current || !startOnResume.current) return
+    startOnResume.current = false
+    void newTopic()
+  }, [paused, topicId, creating, newTopic])
+
   // Open the remembered topic, otherwise the newest; an installation without one starts one.
   useEffect(() => {
     let active = true
@@ -144,7 +159,7 @@ export default function SimpleApp() {
       if (!active) return
       const chosen = chooseTopic(topics, loadStoredTopic())
       if (chosen) { openTopic(chosen); setTopicName(topics.find(topic => topic.id === chosen)?.displayName || null) }
-      else void newTopic()
+      else { noTopicFound.current = true; void newTopic() }
     }).catch(() => { if (active) setStartError(t('simple.menu.topicsFailed')) })
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -969,6 +969,11 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
               ? effectivePreview.providers[providerSettingsKey].providerType
               : undefined
           }
+          effectiveServiceId={
+            effectivePreview?.providers[providerSettingsKey]?.kind === 'concrete'
+              ? effectivePreview.providers[providerSettingsKey].service
+              : undefined
+          }
           services={catalogServices}
           catalogLoaded={servicesCatalogLoaded}
           onApply={(patch: ProviderSettingsPatch, fallbackNotice?: string) => {

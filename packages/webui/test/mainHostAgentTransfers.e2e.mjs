@@ -2,19 +2,25 @@
 // Agent transfers exports an Agent (Migrate and Backup), the browser downloads the package to disk
 // byte for byte, ranged reads resume it, a running Session makes the export busy, an expired
 // export is retried, and Discard and Unfreeze work. A frozen Agent shows its state in Setup,
-// System › Agents, the session list, New session, the chat composer and Simple mode.
-// Import is the backend's next step; its UI is covered by setupAgentTransfers.e2e.mjs.
+// System › Agents, the session list, New session, the chat composer and Simple mode. A Backup the
+// browser downloaded converts with `foxwarm agent convert` into a new installation that boots with
+// the Agent's Sessions and history. Regressions: a stale failed card or Cancel never removes a
+// newer attempt, busy and other Session lists, an old link after a cross-Agent move, popup and embedded
+// roots, System's New session, report paging, and Simple mode starting one topic after Resume.
 // AGENT_TRANSFERS_SCREENSHOT_DIR=<dir> writes screenshots of those surfaces in English and Chinese.
 import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { responsesHistory } from './ctlModelCalls.mjs'
+import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
 const host = await createHostFixture('agent-transfers', { env: {} })
 const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
@@ -82,8 +88,7 @@ async function openTransfers() {
   await page.waitForSelector('#agent-transfer-export-agent')
 }
 async function startExport(agent, mode) {
-  await page.waitForFunction(() => !document.querySelector('[data-transfer-export-submit]')?.disabled || document.querySelector('#agent-transfer-export-agent'))
-  await page.select('#agent-transfer-export-agent', agent)
+  await chooseSelectOption(page, '#agent-transfer-export-agent', agent)
   await page.click(`[data-transfer-mode="${mode}"] input`)
   await page.waitForFunction(() => !document.querySelector('[data-transfer-export-submit]').disabled)
   await page.click('[data-transfer-export-submit]')
@@ -96,16 +101,18 @@ async function discard() {
   await Promise.race([question, sleep(1000)])
   await until(async () => (await host.api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'transfer slot freed')
   // The page offers Export again (the form may have been reset by a visit elsewhere).
-  await page.select('#agent-transfer-export-agent', 'evals')
+  await chooseSelectOption(page, '#agent-transfer-export-agent', 'evals')
   await page.waitForFunction(() => !document.querySelector('[data-transfer-export-submit]')?.disabled)
 }
-/** Clicks Download and returns the saved file's bytes. */
-async function download() {
+/** Clicks Download and returns the path of the file the browser saved. */
+async function downloadFile() {
   const before = new Set(completed.keys())
   await page.click('[data-transfer-download]')
   const guid = await until(() => [...completed.keys()].find(key => !before.has(key)), 'download completed')
-  return readFile(join(downloads, guid))
+  return join(downloads, guid)
 }
+/** Clicks Download and returns the saved file's bytes. */
+const download = async () => readFile(await downloadFile())
 /** The package as the server stored it: its parts in order. */
 async function storedPackage(job) {
   const folder = join(host.data, 'state/agent-transfers', job.id, String(job.attempt))
@@ -118,6 +125,31 @@ async function openSession(id) {
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
   await page.waitForSelector(`[data-chat-session-id="${id}"] [data-composer-action]`)
 }
+/** Frees the transfer slot, as Discard would. */
+async function freeSlot() {
+  const occupied = (await host.api('GET', '/api/agent-transfers')).body.occupiedJobId
+  if (occupied) await host.api('DELETE', `/api/agent-transfers/${occupied}`)
+  await until(async () => (await host.api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'transfer slot free')
+}
+/** Freezes an Agent as another administrator would: a Migrate export, left ready. */
+async function freezeElsewhere(agent) {
+  await freeSlot()
+  const started = await host.api('POST', '/api/agent-transfers', { requestId: crypto.randomUUID(), operation: 'export', mode: 'migrate', agent })
+  assert.equal(started.status, 202, JSON.stringify(started.body))
+  await until(async () => (await host.api('GET', `/api/agent-transfers/${started.body.id}`)).body.state === 'ready', `${agent} export ready`)
+  return started.body
+}
+/** Moves a job's expiry into the past, as 24 hours would. */
+async function expire(job) {
+  const metadata = join(host.data, 'state/agent-transfers', job.id + '.json')
+  const record = JSON.parse(await readFile(metadata, 'utf8'))
+  record.expiresAt = Date.now() - 1000
+  await writeFile(metadata + '.tmp', JSON.stringify(record))
+  await rename(metadata + '.tmp', metadata)
+}
+const jobState = async id => (await host.api('GET', `/api/agent-transfers/${id}`)).body
+const mainTopics = async () => (await host.api('GET', '/api/sessions')).body.sessions.filter(session => (session.agent || 'main') === 'main' && !session.parentSessionId)
+const listed = (target, selector) => target.$$eval(selector, items => items.map(item => item.textContent))
 async function sendFromComposer(id, message) {
   const root = `[data-chat-session-id="${id}"]`
   await page.click(`${root} [contenteditable="true"]`)
@@ -156,16 +188,18 @@ after(async () => {
   try { if (page) await host.stop() } finally { provider.close(); await host.cleanup() }
 })
 
-test('the server offers export only in file mode', async () => {
+test('the server offers export only, and Setup shows the export form', async () => {
+  assert.deepEqual((await host.api('GET', '/api/setup/status')).body.capabilities?.agentTransfers, { export: true, import: false, admissions: true })
   for (const locale of screenshots ? ['en', 'zh-CN'] : ['en']) {
     if (locale !== 'en') await setLocale(locale)
     await openTransfers()
-    await page.waitForSelector('[data-transfer-import-unavailable]')
-    assert.equal(await text('[data-transfer-import-unavailable]'), (locale === 'en' ? en : zh).text('agentTransfers.import.unavailable'))
-    assert.equal(await page.$('[data-transfer-import-choose]'), null)
-    assert.equal(await page.$('[data-transfer-import-file]'), null)
-    assert.ok(await page.$('#agent-transfer-export-agent option[value="evals"]'))
-    await shoot(`app-real-file-mode-import-unavailable-desktop-${locale}`)
+    assert.equal(await text('[data-agent-transfers] h2'), (locale === 'en' ? en : zh).text('agentTransfers.title'))
+    assert.equal(await text('[data-agent-transfers] h2 + p'), (locale === 'en' ? en : zh).text('agentTransfers.subtitle'))
+    assert.ok((await readSelectOptions(page, '#agent-transfer-export-agent')).some(option => option.value === 'evals'))
+    assert.equal(await page.$('[data-transfer-import]'), null)
+    // The first screen as it opens, then the whole panel.
+    if (screenshots) await page.screenshot({ path: join(screenshots, `app-real-open-desktop-${locale}.png`) })
+    await shoot(`app-real-start-desktop-${locale}`)
   }
   if (screenshots) await setLocale(null)
   assert.deepEqual(errors, [])
@@ -216,9 +250,18 @@ test('Migrate: the downloaded file is the server package byte for byte, ranged r
   // A new full download works too.
   assert.ok((await download()).equals(stored))
 
-  // Setup lists the frozen Agent.
+  // Setup lists the frozen Agent; the downloaded file still holds the slot until it is discarded or expires.
   await page.waitForSelector('[data-transfer-frozen-agent="evals"]')
+  assert.equal(await text('[data-transfer-occupied="ready"]'), en.text('agentTransfers.occupiedReady'))
   await shoot('app-real-migrate-ready-desktop-en')
+  if (screenshots) {
+    await setLocale('zh-CN')
+    await openTransfers()
+    await page.waitForSelector('[data-transfer-download]')
+    assert.equal(await text('[data-transfer-occupied="ready"]'), zh.text('agentTransfers.occupiedReady'))
+    await shoot('app-real-migrate-ready-desktop-zh-CN')
+    await setLocale(null)
+  }
   // System › Agents.
   await page.evaluate(() => { location.hash = 'agents' })
   await page.waitForSelector('[data-system-tab="agents"]')
@@ -239,6 +282,7 @@ test('Migrate: the downloaded file is the server package byte for byte, ranged r
     await page.click(`.foxwarm-sidebar-frame button[aria-haspopup="dialog"][aria-label="${sidebar[locale].text('sidebar.newSession')}"]`)
     await page.click('[data-creation-agent="evals"]')
     await page.waitForSelector('[data-creation-agent-frozen-notice]')
+    assert.ok((await text('[data-creation-agent-frozen-notice]')).includes(agentCreation[locale].text('agentCreation.frozen')))
     assert.equal(await page.$eval('form[role="dialog"] button[type="submit"]', button => button.disabled), true)
     await shoot(`app-new-session-frozen-desktop-${locale}`)
     await page.keyboard.press('Escape')
@@ -293,6 +337,43 @@ test('Backup releases the freeze on its own, and the Agent\'s Sessions start wor
   assert.deepEqual(errors, [])
 })
 
+test('a Backup the browser downloaded converts into a new installation that boots with the Agent\'s Sessions and history', async () => {
+  await openTransfers()
+  await startExport('evals', 'backup')
+  await waitState('ready')
+  const file = await downloadFile()
+  const converted = await createHostFixture('agent-transfer-converted')
+  try {
+    // The converter publishes a new directory, so the fixture's own data directory makes way for it.
+    await rm(converted.data, { recursive: true, force: true })
+    const native = process.env.FOXWARM_TEST_MAIN_EXECUTABLE
+    const [command, prefix] = native ? [native, []] : [join(process.env.DOTNET_ROOT, 'dotnet'), [resolve('dotnet/Foxwarm/bin/Debug/net10.0/Foxwarm.dll')]]
+    const { stdout } = await promisify(execFile)(command, [...prefix, 'agent', 'convert', '--input', file, '--out', converted.data])
+    assert.match(stdout, /Converted Agent evals\./)
+    // The converter leaves config and token to the installer; this installation listens on the fixture's port.
+    await writeFile(join(converted.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: converted.port }, channels: { webui: {} }, sessionAutoTitle: false, vector: false }))
+    await writeFile(join(converted.data, 'state/token'), converted.token)
+    await converted.start()
+    const agents = (await converted.api('GET', '/api/agents')).body.agents
+    assert.deepEqual(agents.find(agent => agent.id === 'evals')?.frozenForTransfer, false)
+    assert.equal(agents.find(agent => agent.id === 'evals')?.displayName, 'Evaluations')
+    const sessions = (await converted.api('GET', '/api/sessions')).body.sessions.map(session => session.id)
+    assert.ok(sessions.includes('evals/runner'), JSON.stringify(sessions))
+    const history = JSON.stringify((await converted.api('GET', '/api/sessions/' + encodeURIComponent('evals/runner') + '/history')).body)
+    assert.ok(history.includes('M-first') && history.includes('Echo M-first'), 'the Session arrives with its history')
+    await converted.stop()
+  } catch (error) {
+    await converted.retainDiagnostics()
+    throw error
+  } finally {
+    await converted.cleanup()
+  }
+
+  await page.waitForSelector('[data-transfer-download]')
+  await discard()
+  assert.deepEqual(errors, [])
+})
+
 test('a running Session makes the export busy and is named; Retry succeeds once it settles', async () => {
   holding = Promise.withResolvers()
   assert.equal((await host.api('POST', '/api/sessions/' + encodeURIComponent('evals/runner') + '/message', { text: 'M-hold' })).status, 202)
@@ -304,6 +385,7 @@ test('a running Session makes the export busy and is named; Retry succeeds once 
   await page.waitForSelector('[data-transfer-job] [data-transfer-busy]')
   assert.deepEqual(await page.$$eval('[data-transfer-job] [data-transfer-busy] li', items => items.map(item => item.textContent)), ['evals/runner'])
   assert.equal(await text('[data-transfer-failure] p'), en.text('agentTransfers.error.busy'))
+  assert.equal(await text('[data-transfer-job] [data-transfer-busy] p'), en.text('agentTransfers.job.busy'))
   await shoot('app-real-export-busy-desktop-en')
   releaseHold()
   await until(async () => JSON.stringify((await host.api('GET', '/api/sessions/' + encodeURIComponent('evals/runner') + '/history')).body).includes('Echo M-hold'), 'held turn finished')
@@ -328,19 +410,16 @@ test('an expired export no longer downloads; Retry makes a new file, and Discard
   await startExport('evals', 'migrate')
   await waitState('ready')
   const job = await latestJob()
-  // Move the job's expiry into the past, as 24 hours would.
-  const metadata = join(host.data, 'state/agent-transfers', job.id + '.json')
-  const record = JSON.parse(await readFile(metadata, 'utf8'))
-  record.expiresAt = Date.now() - 1000
-  await writeFile(metadata + '.tmp', JSON.stringify(record))
-  await rename(metadata + '.tmp', metadata)
+  await expire(job)
   await page.reload({ waitUntil: 'networkidle0' })
   await openTransfers()
   await waitState('expired')
   assert.equal(await page.$('[data-transfer-download]'), null)
   assert.equal((await host.api('GET', `/api/agent-transfers/${job.id}/content`)).status, 410)
   await page.waitForSelector('[data-transfer-retry]')
-  assert.ok(await page.$('[data-transfer-discard]'))
+  // An expired card only leaves this page; nothing is left to discard on the server.
+  assert.ok(await page.$('[data-transfer-dismiss]'))
+  assert.equal(await page.$('[data-transfer-discard]'), null)
   assert.ok(await page.$('[data-transfer-unfreeze="evals"]'))
   await shoot('app-real-export-expired-desktop-en')
 
@@ -372,6 +451,234 @@ test('a message sent after the Agent was frozen elsewhere says why, keeps the dr
   assert.ok(!chat.includes('Echo M-raced'))
   assert.ok((await text('[data-chat-session-id="evals/runner"] [contenteditable]')).includes('M-raced'), 'the draft is kept')
   await shoot('app-chat-send-raced-freeze-desktop-en')
+  assert.deepEqual(errors, [])
+})
+
+test('queued input makes the export busy, with advice for running and queued work; a stale failed card never removes the newer file', async () => {
+  const route = '/api/sessions/' + encodeURIComponent('evals/runner')
+  const queued = await host.api('POST', route + '/message', { text: 'M-queued', clientMessageId: 'transfer-queued-1', delivery: 'no-wake' })
+  assert.ok(queued.status === 200 || queued.status === 202, JSON.stringify(queued))
+  await openTransfers()
+  await startExport('evals', 'migrate')
+  // The Session is idle; its queued message can't enter while the Agent is frozen.
+  await waitState('failed')
+  assert.equal(await text('[data-transfer-failure] p'), en.text('agentTransfers.error.busy'))
+  assert.equal(await text('[data-transfer-job] [data-transfer-busy] p'), en.text('agentTransfers.job.busy'))
+  assert.deepEqual(await listed(page, '[data-transfer-job] [data-transfer-busy] li'), ['evals/runner'])
+  await shoot('app-real-export-queued-desktop-en')
+
+  // Another administrator removes the queued message and retries: attempt 2 of the same job is ready.
+  const failed = await latestJob()
+  assert.equal((await host.api('DELETE', route + '/queue/transfer-queued-1')).status, 200)
+  assert.equal((await host.api('POST', `/api/agent-transfers/${failed.id}/retry`, { attempt: 1 })).status, 202)
+  await until(async () => (await host.api('GET', `/api/agent-transfers/${failed.id}`)).body.state === 'ready', 'attempt 2 ready')
+  // This page still shows attempt 1 as failed. Dismissing it sends nothing and shows the new file.
+  assert.equal(await page.$('[data-transfer-discard]'), null)
+  const deletes = []
+  const watch = request => { if (request.method() === 'DELETE') deletes.push(request.url()) }
+  page.on('request', watch)
+  try {
+    await page.click('[data-transfer-dismiss]')
+    await waitState('ready')
+  } finally { page.off('request', watch) }
+  assert.deepEqual(deletes, [])
+  const current = (await host.api('GET', `/api/agent-transfers/${failed.id}`)).body
+  assert.deepEqual([current.state, current.attempt], ['ready', 2])
+  assert.equal((await host.api('GET', `/api/agent-transfers/${failed.id}/content`)).status, 200)
+  await discard()
+  assert.deepEqual(errors, [])
+})
+
+test('an old Cancel confirmation over a job retried meanwhile cancels nothing and shows the newer attempt', async () => {
+  holding = Promise.withResolvers()
+  assert.equal((await host.api('POST', '/api/sessions/' + encodeURIComponent('evals/runner') + '/message', { text: 'M-hold' })).status, 202)
+  await holding.promise
+  await openTransfers()
+  await startExport('evals', 'migrate')
+  // The export waits for the running turn, so the card offers Cancel.
+  await page.waitForSelector('[data-transfer-cancel]')
+  const job = await latestJob()
+  assert.equal(job.attempt, 1)
+  const deletes = []
+  const watch = request => { if (request.method() === 'DELETE') deletes.push(request.url()) }
+  page.on('request', watch)
+  try {
+    const answered = new Promise((resolve, reject) => page.once('dialog', async dialog => {
+      try {
+        // While the question is open, attempt 1 finishes and expires, and another client retries it.
+        releaseHold()
+        await until(async () => (await jobState(job.id)).state === 'ready', 'attempt 1 ready')
+        await expire(job)
+        await until(async () => (await jobState(job.id)).state === 'expired', 'attempt 1 expired')
+        assert.equal((await host.api('POST', `/api/agent-transfers/${job.id}/retry`, { attempt: 1 })).status, 202)
+        await until(async () => { const current = await jobState(job.id); return current.attempt === 2 && current.state === 'ready' }, 'attempt 2 ready')
+        resolve(dialog.message())
+        await dialog.accept()
+      } catch (error) { reject(error); await dialog.dismiss() }
+    }))
+    await page.click('[data-transfer-cancel]')
+    assert.equal(await answered, en.text('agentTransfers.job.cancelExportConfirm'))
+    // The card shows the job as it is now instead of cancelling it.
+    await waitState('ready')
+    assert.ok((await text('[data-transfer-job] header p')).includes(en.text('agentTransfers.job.attempt', { attempt: 2 })))
+  } finally { page.off('request', watch) }
+  assert.deepEqual(deletes, [])
+  const current = await jobState(job.id)
+  assert.deepEqual([current.state, current.attempt], ['ready', 2])
+  assert.equal((await host.api('GET', `/api/agent-transfers/${job.id}/content`)).status, 200)
+  await discard()
+  assert.deepEqual(errors, [])
+})
+
+test('a name collision lists its Sessions under a neutral heading, without advice to wait or stop', async () => {
+  for (const id of ['MyWork', 'mywork']) assert.equal((await host.api('POST', '/api/sessions', { agentId: 'evals', sessionId: id })).status, 200)
+  try {
+    // The page learns that the previous test's freeze is gone (Backup needs an unfrozen Agent).
+    await page.reload({ waitUntil: 'networkidle0' })
+    await openTransfers()
+    await startExport('evals', 'backup')
+    await waitState('failed')
+    await page.waitForSelector('[data-transfer-job] [data-transfer-sessions]')
+    assert.equal(await text('[data-transfer-failure] p'), en.text('agentTransfers.error.unsupportedAgent'))
+    assert.equal(await text('[data-transfer-job] [data-transfer-sessions] p'), en.text('agentTransfers.job.sessionsInvolved'))
+    assert.deepEqual((await listed(page, '[data-transfer-job] [data-transfer-sessions] li')).sort(), ['evals/MyWork', 'evals/mywork'])
+    assert.equal(await page.$('[data-transfer-busy]'), null, 'no advice to wait or stop')
+    await shoot('app-real-export-collision-desktop-en')
+  } finally {
+    for (const id of ['evals/MyWork', 'evals/mywork']) await host.api('DELETE', '/api/sessions/' + encodeURIComponent(id))
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('an old link to a Session moved to another Agent shows and unfreezes the Agent that owns it now', async () => {
+  assert.equal((await host.api('POST', '/api/agents', { agentId: 'team' })).status, 201)
+  assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'old' })).status, 200)
+  assert.equal((await host.api('POST', '/api/sessions/old/message', { text: '/session move --new-agent-name team --new-session-id moved' })).status, 200)
+  await until(async () => (await host.api('GET', '/api/sessions')).body.sessions.some(session => session.id === 'team/moved'), 'Session moved')
+
+  // Only main is frozen: the old ID's prefix, not the owner.
+  await freezeElsewhere('main')
+  await page.reload({ waitUntil: 'networkidle0' })
+  await openSession('old')
+  await page.waitForFunction(() => document.querySelector('[data-chat-session-id="old"] [contenteditable]')?.getAttribute('contenteditable') === 'true')
+  assert.equal(await page.$('[data-chat-session-id="old"] [data-composer-frozen]'), null)
+
+  // Only team is frozen: the composer is locked, and Unfreeze names team.
+  await freeSlot()
+  assert.equal((await host.api('POST', '/api/agents/main/unfreeze')).status, 200)
+  await freezeElsewhere('team')
+  await page.reload({ waitUntil: 'networkidle0' })
+  await openSession('old')
+  await page.waitForSelector('[data-chat-session-id="old"] [data-composer-frozen] [data-frozen-agent-unfreeze="team"]')
+  const question = confirmNext(true)
+  await page.click('[data-chat-session-id="old"] [data-frozen-agent-unfreeze="team"]')
+  await question
+  await page.waitForFunction(() => !document.querySelector('[data-chat-session-id="old"] [data-composer-frozen]'))
+  assert.equal(await frozenOnServer('team'), false)
+  assert.equal(await frozenOnServer('main'), false)
+  assert.deepEqual(errors, [])
+})
+
+test('a chat popup, the embedded chat and the embedded sidebar show the freeze and follow an Unfreeze', async () => {
+  await freezeElsewhere('evals')
+  const opened = []
+  const open = async url => {
+    const target = await page.browser().newPage()
+    opened.push(target)
+    target.on('pageerror', error => errors.push(error.message))
+    await target.setViewport({ width: 1100, height: 760 })
+    await target.goto(host.origin + url, { waitUntil: 'networkidle0' })
+    return target
+  }
+  try {
+    const session = encodeURIComponent('evals/runner')
+    const chat = await open(`/?foxwarmEmbed=chat&foxwarmEmbedNonce=transfer-embed-chat-0001&sessionId=${session}`)
+    await chat.waitForSelector('[data-composer-frozen] [data-frozen-agent-unfreeze="evals"]', { timeout: 20000 })
+    const sidebarPage = await open('/?foxwarmEmbed=sidebar&foxwarmEmbedNonce=transfer-embed-side-0001')
+    await sidebarPage.waitForSelector('[data-session-group-create="evals"]', { timeout: 20000 })
+    await sidebarPage.waitForFunction(() => document.querySelector('[data-session-group-create="evals"]').disabled)
+
+    // Unfreeze from the sidebar's group menu: the sidebar reads the Agents again.
+    const header = await sidebarPage.$('[data-session-group="evals"] [data-session-section-header]')
+    const box = await header.boundingBox()
+    await sidebarPage.mouse.click(box.x + 20, box.y + box.height / 2, { button: 'right' })
+    await sidebarPage.waitForSelector('[data-context-menu-key="unfreeze"]')
+    const asked = new Promise(resolve => sidebarPage.once('dialog', dialog => { resolve(dialog.message()); void dialog.accept() }))
+    await sidebarPage.click('[data-context-menu-key="unfreeze"]')
+    await asked
+    await until(async () => !(await frozenOnServer('evals')), 'unfrozen')
+    await sidebarPage.waitForFunction(() => !document.querySelector('[data-session-group-create="evals"]').disabled)
+    // The embedded chat is another document: it reads again when it gets focus.
+    await chat.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await chat.waitForFunction(() => !document.querySelector('[data-composer-frozen]') && document.querySelector('[data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true')
+
+    // A chat popup opened while frozen, unfrozen from its own composer.
+    await freezeElsewhere('evals')
+    const popup = await open(`/?foxwarmPopup=chat&foxwarmPopupVersion=1&sessionId=${session}`)
+    await popup.waitForSelector('[data-composer-frozen] [data-frozen-agent-unfreeze="evals"]', { timeout: 20000 })
+    assert.equal(await popup.$eval('[data-chat-session-id] [contenteditable]', editor => editor.getAttribute('contenteditable')), 'false')
+    const confirmed = new Promise(resolve => popup.once('dialog', dialog => { resolve(dialog.message()); void dialog.accept() }))
+    await popup.click('[data-frozen-agent-unfreeze="evals"]')
+    await confirmed
+    await popup.waitForFunction(() => !document.querySelector('[data-composer-frozen]') && document.querySelector('[data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true')
+    assert.equal(await frozenOnServer('evals'), false)
+  } finally {
+    for (const target of opened) await target.close()
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('System › Agents offers no new Session in a frozen Agent, and a creation that races a freeze says why', async () => {
+  await freezeElsewhere('evals')
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.evaluate(() => { location.hash = 'agents' })
+  await page.waitForSelector('[data-system-tab="agents"]')
+  await page.click('[data-system-tab="agents"]')
+  await page.click('[data-architecture-agent-id="evals"]')
+  await page.waitForFunction(() => document.querySelector('[data-agent-new-session]')?.disabled === true)
+  assert.equal(await page.$eval('[data-agent-new-session]', button => button.title), agentCreation.en.text('agentCreation.frozen'))
+  assert.equal(await page.$eval('[data-agent-row-new-session="evals"]', button => button.disabled), true)
+  assert.equal(await page.$eval('[data-agent-row-new-session="main"]', button => button.disabled), false)
+
+  // This page saw the Agent unfrozen; another administrator freezes it again before New session.
+  await freeSlot()
+  assert.equal((await host.api('POST', '/api/agents/evals/unfreeze')).status, 200)
+  await page.evaluate(() => window.dispatchEvent(new Event('foxwarm:agents-changed')))
+  await page.waitForFunction(() => document.querySelector('[data-agent-new-session]')?.disabled === false)
+  await freezeElsewhere('evals')
+  const sessionsBefore = (await host.api('GET', '/api/sessions')).body.sessions.length
+  const alerted = confirmNext(true)
+  await page.click('[data-agent-new-session]')
+  assert.equal(await alerted, agentCreation.en.text('agentCreation.frozen'))
+  await page.waitForFunction(() => document.querySelector('[data-agent-new-session]')?.disabled === true)
+  assert.equal((await host.api('GET', '/api/sessions')).body.sessions.length, sessionsBefore)
+  assert.deepEqual(errors, [], 'no unhandled rejection')
+})
+
+test('the report lists every excluded file, past its first page', async () => {
+  // Links aren't exported; each one is a notice in the report.
+  const folder = join(host.data, 'agents/evals/links')
+  await mkdir(folder, { recursive: true })
+  for (let index = 0; index < 130; index++) await symlink('/etc/hostname', join(folder, `link-${String(index).padStart(3, '0')}`))
+  try {
+    await openTransfers()
+    await startExport('evals', 'backup')
+    await waitState('ready')
+    await page.waitForSelector('[data-transfer-detail-toggle="excludedFile"]')
+    const offsets = []
+    const watch = request => { const url = new URL(request.url()); if (url.pathname.endsWith('/report')) offsets.push(Number(url.searchParams.get('offset'))) }
+    page.on('request', watch)
+    try {
+      await page.click('[data-transfer-detail-toggle="excludedFile"]')
+      await page.waitForFunction(() => document.querySelectorAll('[data-transfer-detail-kind="excludedFile"] li').length === 130)
+    } finally { page.off('request', watch) }
+    assert.deepEqual(offsets, [0, 100])
+    const names = await listed(page, '[data-transfer-detail-kind="excludedFile"] li')
+    assert.ok(names.some(name => name.includes('link-129')), names.slice(-3).join(', '))
+    await discard()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
   assert.deepEqual(errors, [])
 })
 
@@ -411,6 +718,78 @@ test('Simple mode pauses conversations while main is frozen by a Migrate export,
     const job = await latestJob()
     assert.equal((await host.api('DELETE', `/api/agent-transfers/${job.id}`)).status, 202)
     await until(async () => (await host.api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'slot freed')
+  }
+  assert.deepEqual(errors, [])
+})
+test('Simple mode without a topic starts one once Resume unfreezes main', async () => {
+  // Main has no topic, and this browser remembers none.
+  for (const session of await mainTopics()) assert.equal((await host.api('DELETE', '/api/sessions/' + encodeURIComponent(session.id))).status, 200, session.id)
+  await freezeElsewhere('main')
+  assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
+  await page.setViewport({ width: 1280, height: 860 })
+  await page.evaluate(() => localStorage.removeItem('foxwarm_simple_topic_v1'))
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForSelector('[data-simple-app] [data-simple-paused]', { timeout: 15000 })
+  assert.equal(await page.$('[data-simple-app] [data-chat-session-id]'), null, 'no topic could start while paused')
+
+  const question = confirmNext(true)
+  await page.click('[data-simple-resume]')
+  await question
+  await page.waitForFunction(() => document.querySelector('[data-simple-app] [data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true', { timeout: 15000 })
+  assert.equal(await page.$('[data-simple-app] [role="alert"]'), null, 'the start error is gone')
+  const started = await mainTopics()
+  assert.equal(started.length, 1)
+  assert.equal(await page.$eval('[data-simple-app] [data-chat-session-id]', element => element.getAttribute('data-chat-session-id')), started[0].id)
+  assert.deepEqual(errors, [])
+})
+test('a quick Resume while the first topic request is still loading starts exactly one topic', { timeout: 90_000 }, async () => {
+  for (const session of await mainTopics()) assert.equal((await host.api('DELETE', '/api/sessions/' + encodeURIComponent(session.id))).status, 200, session.id)
+  await freezeElsewhere('main')
+  assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
+  await page.evaluate(() => localStorage.removeItem('foxwarm_simple_topic_v1'))
+  // The server answers the first topic request now (no topic yet); the page gets it only later.
+  let deliver
+  const delivered = new Promise(resolve => { deliver = resolve })
+  let held = false, responded = Promise.resolve()
+  const intercept = async request => {
+    if (!held && new URL(request.url()).pathname.endsWith('/session-list/topics')) {
+      held = true
+      responded = (async () => {
+        const url = new URL(request.url())
+        const answer = await host.api('GET', url.pathname + url.search)
+        await delivered
+        await request.respond({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) })
+      })()
+      return
+    }
+    await request.continue()
+  }
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('[data-simple-app] [data-simple-paused]', { timeout: 15000 })
+    await until(() => held, 'topic request held')
+    // The boot splash leaves on its own timer once the page has mounted.
+    await page.waitForFunction(() => !document.querySelector('[data-fox-splash]'), { timeout: 15000 })
+    const question = confirmNext(true)
+    await page.click('[data-simple-resume]')
+    await question
+    await page.waitForFunction(() => !document.querySelector('[data-simple-paused]'))
+    assert.equal(await frozenOnServer('main'), false)
+    await sleep(500)
+    assert.equal((await mainTopics()).length, 0, 'Resume leaves the start to the loading request')
+    deliver()
+    await page.waitForFunction(() => document.querySelector('[data-simple-app] [data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true', { timeout: 15000 })
+    await sleep(1000)
+    const started = await mainTopics()
+    assert.equal(started.length, 1, JSON.stringify(started.map(session => session.id)))
+    assert.equal(await page.$eval('[data-simple-app] [data-chat-session-id]', element => element.getAttribute('data-chat-session-id')), started[0].id)
+  } finally {
+    deliver()
+    await responded.catch(() => {})
+    page.off('request', intercept)
+    await page.setRequestInterception(false)
   }
   assert.deepEqual(errors, [])
 })

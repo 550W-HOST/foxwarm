@@ -8,6 +8,7 @@ import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } fr
 import { readEmbeddedSessionLink } from './embeddedWebUi'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { useChatPreferences } from './chatPreferences'
+import { useFrozenAgentsSource } from './agentTransfers'
 import { useTheme } from './theme/useTheme'
 import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
 import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
@@ -33,6 +34,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   const masterOffered = useMasterNodeOffered()
   // The Search view's Agent scope lists the Agents.
   const [agents, setAgents] = useState<AgentSummary[]>([])
+  // A chat window shows its Agent's freeze like the main page.
+  useFrozenAgentsSource(target.kind === 'chat')
   useEffect(() => {
     if (target.kind !== 'search') return
     const controller = new AbortController()

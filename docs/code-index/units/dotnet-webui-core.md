@@ -8,6 +8,8 @@ Registers the .NET WebUI route surface and defines shared request/response/event
 
 ## Stable methods and callers
 
+[WebUI Agent exports](./agent-transfer-export.md) register administrator-only jobs and resumable downloads. Setup publishes `capabilities.agentTransfers`; the Agent list owns frozen state.
+
 Session creation accepts the creation-only `runtime` selector. Hot and snapshot Session DTOs share the [external runtime presentation](./session-claude-runtime.md), showing the observed CLI model/source, source-labeled usage estimate and Continue capability rather than a Foxwarm model default.
 
 `POST /api/sessions/{id}/retry-now` (`{ waitId }`) asks the exact owner to end the named retry backoff ([Retry now](../threads/session-runtime-presentation.md#d-session-retry-now)) and answers `{ retried }`; with Session Stop's route resolution, administrator only.
@@ -18,7 +20,7 @@ Session creation accepts the creation-only `runtime` selector. Hot and snapshot 
 
 ## Contract and side effects
 
-When Agent membership or user input admission hits a [transfer freeze](./agent-transfer-export.md#snapshot), the WebUI returns HTTP 409 with `code: "agent_frozen"` and `error`, including for Session creation, child creation, forks, questions and messages. Already saved message attachments remain in `savedFiles`.
+When Agent membership or user input admission encounters a [transfer freeze](./agent-export.md#d-agent-export), the WebUI returns HTTP 409 with `code: "agent_frozen"` and `error`, including for Session creation, child creation, forks, questions and messages. Already saved message attachments remain in `savedFiles`.
 
 Ordinary Session creation and Agent-main creation place the newly committed root first in the sidebar. Session IDs supplied to the HTTP creation route are not trimmed into a different identity; invalid new leaves fail before allocation. Explicit reserved-ID creation reports a conflict rather than creating a replacement lifetime. Agent creation checks an archived main identity before creating its directory, and the WebUI does not offer a non-inheritable Agent as an inheritance source.
 

@@ -1,15 +1,13 @@
 // Setup › Agent transfers and the frozen state in System › Agents, against a fixture backend that
 // follows the administrator transfer contract (agentTransferFixture.mjs): both export modes, the
-// download to disk, busy refusals, discard and Unfreeze after expiry; the resumable upload with
-// retries and a resume after reload, the preview with conflicts and Import as, confirmation through
-// the restart; a denied principal, the capability absent, file mode and paused admissions.
+// download to disk, busy refusals, discard and Unfreeze after expiry; a denied principal, the
+// capability absent and paused admissions.
 // The main flows run in English on a desktop and in Chinese on a phone. AGENT_TRANSFERS_SCREENSHOT_DIR
 // runs every combination and collects screenshots of every state.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +16,7 @@ import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { createTransferBackend } from './agentTransferFixture.mjs'
+import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -26,7 +25,6 @@ const assetsDirectory = new URL('../dist/assets/', import.meta.url)
 const screenshotDir = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
 const en = await catalog('agentTransfers'), zh = await catalog('agentTransfers', 'zh-CN')
 const agentsEn = await catalog('systemAgents')
-const PART = 1_048_576
 /** [locale, catalog, phone] combinations of the main flows. */
 const layouts = screenshotDir
   ? [['en', en, false], ['en', en, true], ['zh-CN', zh, false], ['zh-CN', zh, true]]
@@ -145,22 +143,18 @@ async function shot(page, name) {
 const confirmNext = (page, accept) => new Promise(resolve => page.once('dialog', dialog => { resolve(dialog.message()); void (accept ? dialog.accept() : dialog.dismiss()) }))
 const noHorizontalScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
+/** Chooses an Agent in the export form: the drawn list with a mouse, the system picker on a touch screen. */
+async function chooseAgent(page, agent) {
+  const native = await (await page.waitForSelector('#agent-transfer-export-agent')).evaluate(element => element.tagName === 'SELECT')
+  if (native) await page.select('#agent-transfer-export-agent', agent)
+  else await chooseSelectOption(page, '#agent-transfer-export-agent', agent)
+}
+
 async function startExport(page, agent, mode) {
-  await page.waitForSelector('#agent-transfer-export-agent')
-  await page.select('#agent-transfer-export-agent', agent)
+  await chooseAgent(page, agent)
   await page.click(`[data-transfer-mode="${mode}"] input`)
   await page.click('[data-transfer-export-submit]')
 }
-
-/** A file of `size` bytes with content that differs per seed. */
-async function scratchFile(name, size, seed = 1) {
-  const bytes = Buffer.alloc(size)
-  for (let index = 0; index < size; index += 1) bytes[index] = (index * 13 + seed * 101 + (index >> 11)) & 0xff
-  const path = join(scratch, name)
-  await writeFile(path, bytes)
-  return { path, bytes }
-}
-const partHashes = (bytes) => [...Array(Math.ceil(bytes.length / PART)).keys()].map(index => createHash('sha256').update(bytes.subarray(index * PART, (index + 1) * PART)).digest('hex'))
 
 test('without the capability there is no tab and no transfer request; a denied principal sees why', async () => {
   backend = createTransferBackend()
@@ -196,7 +190,19 @@ test('Migrate export: credentials warning first, progress, a ready file download
         assert.equal(await text(page, '[data-transfer-credentials] p'), messages.text('agentTransfers.export.credentialsTitle'))
         assert.match(await text(page, '[data-transfer-credentials]'), new RegExp(messages.text('agentTransfers.export.credentialsBody').slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
         assert.ok(await page.$('[data-transfer-frozen-agent="archive"]'), 'an Agent frozen by an earlier transfer is listed')
+        assert.equal(await page.$('[data-transfer-import]'), null, 'export only')
         assert.equal(await page.$eval('[data-transfer-export-submit]', button => button.disabled), true)
+        // The shared Select: a drawn list with a mouse, the system picker over the same trigger on a touch screen.
+        const frozenLabel = messages.text('agentTransfers.export.frozenOption', { name: 'archive' })
+        if (mobile) {
+          await page.waitForSelector('[data-select-mode="native"] select#agent-transfer-export-agent')
+          assert.deepEqual(await page.$$eval('#agent-transfer-export-agent option', options => options.map(option => option.textContent)).then(labels => labels.slice(-1)), [frozenLabel])
+        } else {
+          assert.equal(await page.$eval('#agent-transfer-export-agent', element => element.tagName), 'BUTTON')
+          const options = await readSelectOptions(page, '#agent-transfer-export-agent')
+          assert.deepEqual(options.map(option => option.value), ['', 'main', 'research', 'worker', 'archive'])
+          assert.equal(options.at(-1).label, frozenLabel)
+        }
         assert.ok(await noHorizontalScroll(page))
         await shot(page, `transfers-start-${suffix}`)
         await startExport(page, 'research', 'migrate')
@@ -210,6 +216,8 @@ test('Migrate export: credentials warning first, progress, a ready file download
         assert.ok(await page.$('[data-transfer-detail-kind="secret"]'))
         assert.ok(await page.$('[data-transfer-detail-kind="droppedIdentity"]'))
         assert.equal(await page.$eval('[data-transfer-export-submit]', button => button.disabled), true, 'one transfer at a time')
+        // A ready file holds the slot even after it is downloaded.
+        assert.equal(await text(page, '[data-transfer-occupied="ready"]'), messages.text('agentTransfers.occupiedReady'))
         assert.ok(await noHorizontalScroll(page))
         await shot(page, `transfers-export-ready-${suffix}`)
       } finally { await page.close() }
@@ -257,8 +265,7 @@ test('Backup export unfreezes once ready, and a frozen Agent cannot be backed up
   for (const [locale, messages] of screenshotDir ? [['en', en], ['zh-CN', zh]] : [['en', en]]) {
     const page = await open({ locale })
     try {
-      await page.waitForSelector('#agent-transfer-export-agent')
-      await page.select('#agent-transfer-export-agent', 'archive')
+      await chooseAgent(page, 'archive')
       await page.click('[data-transfer-mode="backup"] input')
       await waitText(page, '[data-transfer-backup-frozen]', messages.text('agentTransfers.export.backupFrozen'))
       assert.equal(await page.$eval('[data-transfer-export-submit]', button => button.disabled), true)
@@ -290,6 +297,7 @@ test('a synchronous busy refusal names the Sessions; an expired Migrate export k
       await startExport(page, 'main', 'migrate')
       await page.waitForSelector('[data-transfer-export-error] [data-transfer-busy]')
       assert.equal(await text(page, '[data-transfer-export-error] p'), messages.text('agentTransfers.error.busy'))
+      assert.equal(await text(page, '[data-transfer-export-error] [data-transfer-busy] p'), messages.text('agentTransfers.job.busy'))
       await shot(page, `transfers-export-refused-desktop-${locale}`)
 
       await startExport(page, 'research', 'migrate')
@@ -300,206 +308,55 @@ test('a synchronous busy refusal names the Sessions; an expired Migrate export k
       await waitState(page, 'expired')
       assert.equal(await text(page, '[data-transfer-job] [data-transfer-actions]').then(value => value.length > 0), true)
       assert.ok(await page.$('[data-transfer-retry]'))
-      assert.ok(await page.$('[data-transfer-discard]'))
+      assert.ok(await page.$('[data-transfer-dismiss]'))
+      assert.equal(await page.$('[data-transfer-discard]'), null, 'nothing left to discard')
       assert.ok(await page.$('[data-transfer-unfreeze="research"]'))
       assert.equal(await page.$('[data-transfer-download]'), null)
       await shot(page, `transfers-export-expired-desktop-${locale}`)
 
-      backend.state.capability = { export: true, import: true, admissions: false }
+      backend.state.capability = { export: true, import: false, admissions: false }
       await page.reload()
       await waitText(page, '[data-transfer-admissions-closed]', messages.text('agentTransfers.admissionsClosed'))
       assert.equal(await page.$('[data-transfer-retry]'), null, 'no retries while admissions are closed')
       assert.ok(await page.$('[data-transfer-unfreeze="research"]'), 'Unfreeze stays available')
-      assert.equal(await page.$eval('[data-transfer-import-choose]', button => button.disabled), true)
+      assert.ok(await page.$('[data-transfer-dismiss]'), 'Dismiss stays available')
       await shot(page, `transfers-admissions-closed-desktop-${locale}`)
     } finally { await page.close() }
   }
 })
 
-test('file mode offers export only', async () => {
-  for (const [locale, messages] of [['en', en], ['zh-CN', zh]]) {
-    backend = createTransferBackend()
-    backend.state.capability = { export: true, import: false, admissions: true }
-    const page = await open({ locale, fresh: false })
-    try {
-      await waitText(page, '[data-transfer-import-unavailable]', messages.text('agentTransfers.import.unavailable'))
-      assert.equal(await page.$('[data-transfer-import-choose]'), null)
-      assert.ok(await page.$('[data-transfer-export-submit]'))
-      await shot(page, `transfers-file-mode-desktop-${locale}`)
-    } finally { await page.close() }
-  }
-})
-
-test('import: parts retried after 503 and 429 with Retry-After, the preview with conflicts, Import as, review and confirmation through the restart', async () => {
-  for (const [locale, messages, mobile] of layouts) {
-      const page = await open({ locale, mobile })
-      const suffix = `${mobile ? 'mobile' : 'desktop'}-${locale}`
-      try {
-        const { path, bytes } = await scratchFile(`main-${locale}-${mobile}.fwagent`, 3 * PART + PART / 2)
-        backend.state.failParts = { 1: [{ status: 503, retryAfter: 1 }], 2: [{ status: 429, code: 'capacity', retryAfter: 1 }] }
-        await page.waitForSelector('[data-transfer-import-file]')
-        await (await page.$('[data-transfer-import-file]')).uploadFile(path)
-        await page.waitForSelector('[data-transfer-upload-waiting]', { timeout: 15000 })
-        await shot(page, `transfers-import-uploading-${suffix}`)
-        await waitState(page, 'preview')
-        const job = backend.state.jobs[0]
-        assert.deepEqual(job.partSha256, partHashes(bytes))
-        const sent = backend.state.parts.filter(part => part.job === job.id)
-        assert.deepEqual(sent.map(part => part.index), [0, 1, 1, 2, 2, 3], 'one request at a time, each failure retried')
-
-        // `main` needs a new name: the preview is blocked until one is chosen.
-        await page.waitForSelector('[data-transfer-conflict="name_required"]')
-        assert.equal(await text(page, '[data-transfer-preview] [id$="-name-hint"]'), messages.text('agentTransfers.preview.mainNeedsName'))
-        assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true)
-        assert.ok(await page.$('[data-transfer-detail-kind="futureKind"]'), 'an unfamiliar kind shows as text')
-        assert.match(await text(page, '[data-transfer-left-out] > p'), /futureStore/)
-        await shot(page, `transfers-import-preview-name-required-${suffix}`)
-
-        // A collision with an existing Agent.
-        await page.type('[data-transfer-import-as]', 'research')
-        await page.click('[data-transfer-check-name]')
-        await page.waitForSelector('[data-transfer-conflict="agent_conflict"]', { timeout: 15000 })
-        assert.equal(await page.$eval('[data-transfer-import-as]', input => input.value), 'research')
-        await shot(page, `transfers-import-preview-conflict-${suffix}`)
-
-        // A free name: conflict-free, renamed, review required.
-        await page.$eval('[data-transfer-import-as]', input => input.select())
-        await page.keyboard.press('Backspace')
-        await page.type('[data-transfer-import-as]', 'previous')
-        await page.click('[data-transfer-check-name]')
-        await page.waitForSelector('[data-transfer-renamed]', { timeout: 15000 })
-        assert.equal(await page.$('[data-transfer-conflicts]'), null)
-        assert.equal(await text(page, '[data-transfer-renamed]'), messages.text('agentTransfers.preview.renamed', { source: 'main', agent: 'previous' }))
-        // The package's display name is used here already, so the suggestion adds the new ID.
-        assert.equal(await page.$eval('[data-transfer-display-name]', input => input.value), 'Research desk (previous)')
-        assert.equal(await text(page, '[data-transfer-display-taken]'), messages.text('agentTransfers.preview.displayNameTaken'))
-        assert.match(await text(page, '[data-transfer-review-memory]'), /memory\/MEMORY\.md/)
-        assert.match(await text(page, '[data-transfer-review-rules]'), /^\D*3\D*$/)
-        assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true, 'Import waits for the review')
-        // Renames that all follow Import as start collapsed, with one expander for the list's own total.
-        assert.equal(await page.$$eval('[data-transfer-detail-kind="remap"] li', items => items.length), 0)
-        assert.equal(await text(page, '[data-transfer-detail-toggle="remap"]'), messages.text('agentTransfers.report.showAll', { count: 124 }))
-        // The exception keeps its names visible.
-        assert.equal(await page.$$eval('[data-transfer-detail-kind="droppedIdentity"] li', items => items.length), 1)
-        await page.click('[data-transfer-detail-toggle="remap"]')
-        await page.waitForFunction(() => document.querySelectorAll('[data-transfer-detail-kind="remap"] li').length === 124)
-        assert.equal(await text(page, '[data-transfer-detail-toggle="remap"]'), messages.text('agentTransfers.report.showLess'))
-        await page.click('[data-transfer-detail-toggle="remap"]')
-        await page.waitForFunction(() => document.querySelectorAll('[data-transfer-detail-kind="remap"] li').length === 0)
-        await page.click('[data-transfer-reviewed]')
-        assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), false)
-        assert.ok(await noHorizontalScroll(page))
-        await shot(page, `transfers-import-preview-ready-${suffix}`)
-
-        // Transfers are busy: the preview stays, with the review kept, and Import can be sent again.
-        backend.state.commitCapacity = 1
-        await page.click('[data-transfer-commit]')
-        await waitText(page, '[data-transfer-preview] p[role=alert]', messages.text('agentTransfers.error.capacity'))
-        await page.waitForFunction(() => document.querySelector('[data-transfer-commit]')?.disabled === false)
-        assert.equal(await page.$eval('[data-transfer-reviewed]', input => input.checked), true)
-        assert.equal(await page.$eval('[data-transfer-import-as]', input => input.value), 'previous')
-        await shot(page, `transfers-import-capacity-${suffix}`)
-
-        // Work running here refuses the confirmation at once; the preview stays as it is.
-        backend.state.commitBusy = ['research/review']
-        await page.click('[data-transfer-commit]')
-        await waitText(page, '[data-transfer-preview] p[role=alert]', messages.text('agentTransfers.job.notStartedBusy'))
-        assert.match(await text(page, '[data-transfer-commit-busy]'), /research\/review/)
-        await page.waitForFunction(() => document.querySelector('[data-transfer-commit]')?.disabled === false)
-
-        // Accepted, but work here doesn't settle: the import comes back as a fresh preview to review again.
-        backend.state.commitReturns = [{ code: 'busy', sessionIds: ['research/review'] }]
-        await page.click('[data-transfer-commit]')
-        await page.waitForSelector('[data-transfer-not-started="busy"]', { timeout: 15000 })
-        assert.equal(await text(page, '[data-transfer-not-started] p'), messages.text('agentTransfers.job.notStartedBusy'))
-        assert.match(await text(page, '[data-transfer-busy]'), /research\/review/)
-        assert.equal(await page.$eval('[data-transfer-reviewed]', input => input.checked), false)
-        assert.equal(await page.$eval('[data-transfer-commit]', button => button.disabled), true)
-        assert.equal(await page.$eval('[data-transfer-display-name]', input => input.value), 'Research desk (previous)')
-        await shot(page, `transfers-import-returned-busy-${suffix}`)
-        await page.click('[data-transfer-reviewed]')
-
-        backend.state.outage = 3
-        await page.click('[data-transfer-commit]')
-        await page.waitForSelector('[data-transfer-reconnecting]', { timeout: 15000 })
-        await shot(page, `transfers-import-applying-${suffix}`)
-        await waitState(page, 'complete')
-        assert.equal(await text(page, '[data-transfer-imported] p'), messages.text('agentTransfers.job.imported', { agent: 'previous' }))
-        // The secrets to add again, from the completed receipt; no report body after the import.
-        assert.match(await text(page, '[data-transfer-imported]'), /OPENAI_API_KEY/)
-        assert.equal(await page.$('[data-transfer-report]'), null)
-        assert.ok(backend.state.agents.some(agent => agent.id === 'previous'))
-        const commits = backend.state.requests.filter(request => request.path.endsWith('/commit'))
-        // The refused confirmation and the accepted one are the same request; after the new review, a new one.
-        assert.equal(commits.length, 4)
-        assert.equal(commits[1].body, commits[0].body)
-        assert.equal(commits[2].body, commits[0].body)
-        assert.notEqual(JSON.parse(commits[3].body).requestId, JSON.parse(commits[2].body).requestId)
-        assert.equal(JSON.parse(commits[3].body).planRevision, `${JSON.parse(commits[2].body).planRevision}-again`)
-        assert.deepEqual(Object.keys(JSON.parse(commits[0].body)).sort(), ['displayName', 'planRevision', 'requestId', 'reviewed'])
-        assert.equal(JSON.parse(commits[3].body).displayName, 'Research desk (previous)')
-        assert.equal(backend.state.agents.find(agent => agent.id === 'previous').displayName, 'Research desk (previous)')
-        await shot(page, `transfers-import-complete-${suffix}`)
-      } finally { await page.close() }
-    }
-})
-
-test('an interrupted upload resumes after reload with only the missing parts; another file sends nothing', async () => {
-  for (const [locale, messages] of screenshotDir ? [['en', en], ['zh-CN', zh]] : [['en', en]]) {
-    const page = await open({ locale })
-    try {
-      const { path } = await scratchFile('resume.fwagent', 3 * PART + 1234, 7)
-      const { path: other } = await scratchFile('other.fwagent', 3 * PART + 1234, 8)
-      backend.state.holdPart = 2
-      await page.waitForSelector('[data-transfer-import-file]')
-      await (await page.$('[data-transfer-import-file]')).uploadFile(path)
-      while (!backend.state.heldPart) await sleep(20)
-      const job = backend.state.jobs[0]
-      // Reload while part 2 is in flight; the server never acknowledges it.
-      await page.reload()
-      await page.waitForSelector('[data-transfer-upload="waiting"]', { timeout: 15000 })
-      assert.equal(await text(page, '[data-transfer-upload="waiting"] p'), messages.text('agentTransfers.upload.resume', { name: 'resume.fwagent', size: '3 MB' }))
-      await shot(page, `transfers-import-interrupted-desktop-${locale}`)
-      const before = backend.state.parts.length
-
-      // A different file is refused before any part is sent.
-      await (await page.$('[data-transfer-file-again]')).uploadFile(other)
-      await page.waitForSelector('[data-transfer-upload="mismatch"]', { timeout: 15000 })
-      assert.equal(backend.state.parts.length, before)
-      await shot(page, `transfers-import-mismatch-desktop-${locale}`)
-
-      await (await page.$('[data-transfer-file-again]')).uploadFile(path)
-      await waitState(page, 'preview')
-      const resumed = backend.state.parts.slice(before).filter(part => part.job === job.id).map(part => part.index)
-      assert.deepEqual(resumed, [2, 3], 'only the missing parts are sent again')
-    } finally {
-      backend.releasePart()
-      await page.close()
-    }
-  }
-})
-
-test('validation, a refused file, preparing and applying, and cleanup after a cancel', async () => {
-  const size = 3 * PART + PART / 2
+test('waiting for running work, a failure with the server\'s detail, and cleanup after a cancel', async () => {
   const cases = [
-    ['import-validating', { operation: 'import', state: 'validating', bytes: size, cancellable: true, progress: { phase: 'checking', bytes: 2 * PART, totalBytes: size, records: 0 } }, async (page) => {
-      await page.waitForSelector('[data-transfer-progress="checking"]')
+    ['export-settling', { operation: 'export', agent: 'research', mode: 'migrate', state: 'exporting', cancellable: true, progress: { phase: 'settling', bytes: 0, records: 0 } }, async (page, messages) => {
+      await page.waitForSelector('[data-transfer-progress="settling"]')
+      assert.match(await text(page, '[data-transfer-progress="settling"]'), new RegExp(messages.text('agentTransfers.phase.settling')))
       assert.ok(await page.$('[data-transfer-cancel]'))
+      assert.equal(await page.$('[data-transfer-unfreeze]'), null, 'no Unfreeze during the snapshot')
+      assert.equal(await text(page, '[data-transfer-occupied="working"]'), messages.text('agentTransfers.occupied'))
     }],
-    ['import-failed', { operation: 'import', state: 'failed', bytes: size, error: { code: 'unsupported_agent', error: 'Sessions that use an external runtime: helper/claude.' } }, async (page, messages) => {
+    ['export-failed', { operation: 'export', agent: 'worker', mode: 'backup', state: 'failed', error: { code: 'unsupported_agent', error: 'Sessions that use an external runtime: worker/claude.' } }, async (page, messages) => {
       await waitText(page, '[data-transfer-failure] p', messages.text('agentTransfers.error.unsupportedAgent'))
-      assert.equal(await text(page, '[data-transfer-failure] p + p'), 'Sessions that use an external runtime: helper/claude.')
-      assert.ok(await page.$('[data-transfer-discard]'))
-      assert.equal(await page.$('[data-transfer-retry]'), null)
+      assert.equal(await text(page, '[data-transfer-failure] p + p'), 'Sessions that use an external runtime: worker/claude.')
+      assert.ok(await page.$('[data-transfer-retry]'), 'a failed attempt is retryable')
+      assert.ok(await page.$('[data-transfer-dismiss]'))
+      assert.equal(await page.$('[data-transfer-discard]'), null)
+      // After the screenshot: Dismiss only leaves this page.
+      return async () => {
+        const before = backend.state.requests.length
+        await page.click('[data-transfer-dismiss]')
+        await page.waitForFunction(() => !document.querySelector('[data-transfer-failure]'))
+        assert.equal(backend.state.requests.slice(before).some(request => request.method === 'DELETE'), false)
+      }
     }],
-    ['import-preparing', { operation: 'import', state: 'confirmed', agent: 'main', importAs: 'previous', bytes: size, progress: { phase: 'preparing', bytes: 0, records: 0 } }, async (page, messages) => {
-      await page.waitForSelector('[data-transfer-progress="preparing"]')
-      assert.match(await text(page, '[data-transfer-progress="preparing"]'), new RegExp(messages.text('agentTransfers.phase.preparing')))
-      assert.equal(await page.$('[data-transfer-restart-note]'), null, 'no restart while the files are prepared')
-      assert.equal(await page.$('[data-transfer-actions]'), null, 'nothing to do while the import is confirmed')
+    ['export-collision', { operation: 'export', agent: 'research', mode: 'migrate', state: 'failed', error: { code: 'invalid_package', error: 'Two Sessions would get the same name.', sessionIds: ['research/MyWork', 'research/mywork'] } }, async (page, messages) => {
+      await waitText(page, '[data-transfer-sessions] p', messages.text('agentTransfers.job.sessionsInvolved'))
+      assert.deepEqual(await page.$$eval('[data-transfer-sessions] li', items => items.map(item => item.textContent)), ['research/MyWork', 'research/mywork'])
+      assert.equal(await page.$('[data-transfer-busy]'), null, 'no advice to wait or stop')
     }],
-    ['import-applying', { operation: 'import', state: 'applying', agent: 'main', importAs: 'previous', bytes: size, progress: { phase: 'publishing', bytes: 0, records: 21_000 } }, async (page, messages) => {
-      await waitText(page, '[data-transfer-restart-note]', messages.text('agentTransfers.job.applying'))
+    ['export-cancelled', { operation: 'export', agent: 'research', mode: 'backup', state: 'cancelled' }, async page => {
+      await page.waitForSelector('[data-transfer-export-again]')
+      assert.equal(await page.$('[data-transfer-retry]'), null, 'a cancelled export is exported again')
+      assert.equal(await page.$('[data-transfer-dismiss]'), null)
     }],
     ['export-cleanup', { operation: 'export', agent: 'research', mode: 'migrate', state: 'cancelled', cleanupPending: true }, async (page, messages) => {
       await waitText(page, '[data-transfer-cleanup]', messages.text('agentTransfers.job.cleanup'))
@@ -513,8 +370,9 @@ test('validation, a refused file, preparing and applying, and cleanup after a ca
       const page = await open({ locale, fresh: false })
       try {
         await page.waitForSelector('[data-transfer-job]')
-        await check(page, messages)
+        const after = await check(page, messages)
         await shot(page, `transfers-${name}-desktop-${locale}`)
+        await after?.()
       } finally { await page.close() }
     }
 })

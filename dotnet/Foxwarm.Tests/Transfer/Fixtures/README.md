@@ -1,4 +1,8 @@
-# Portable Agent compatibility fixture
+# Portable Agent compatibility fixtures
+
+`v1.fwagent` is an independently framed sample for `main` with one Session,
+an alias, Archive and active history, a Task and note, a paused timer, a
+binary file and a notice. The writer test compares against its complete bytes.
 
 `export-v1.fwagent` is the unmodified output of a development build of the
 portable exporter in Backup mode. Its header records the build's `writer`

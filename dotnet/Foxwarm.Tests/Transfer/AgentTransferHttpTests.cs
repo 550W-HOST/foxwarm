@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.Transfer;
+using Microsoft.AspNetCore.Builder;
 using static Foxwarm.Tests.StandaloneTransferTests;
 
 namespace Foxwarm.Tests;
@@ -118,6 +120,7 @@ public sealed class AgentTransferHttpTests
             var status = await client.GetFromJsonAsync<JsonObject>("api/setup/status");
             Assert.True((bool)status!["capabilities"]!["agentTransfers"]!["export"]!);
             Assert.True((bool)status["capabilities"]!["agentTransfers"]!["admissions"]!);
+            Assert.False((bool)status["capabilities"]!["agentTransfers"]!["import"]!);
             var request = Request(mode: mode);
             Assert.Equal(
                 HttpStatusCode.Forbidden,
@@ -127,6 +130,17 @@ public sealed class AgentTransferHttpTests
             var job = await Finish(client, start);
             Assert.Equal(frozen, await Frozen(client, "previous"));
             var id = Endpoint + "/" + job["id"];
+            var listing = await Job(await client.GetAsync(Endpoint), HttpStatusCode.OK);
+            Assert.Equal((string?)job["id"], (string?)listing["occupiedJobId"]);
+            var listed = Assert.Single(listing["jobs"]!.AsArray())!.AsObject();
+            Assert.Equal((string?)job["id"], (string?)listed["id"]);
+            Assert.False(listed.ContainsKey("report"));
+            Assert.False(listed.ContainsKey("requestId"));
+            if (!OperatingSystem.IsWindows())
+                Assert.Equal(
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                    File.GetUnixFileMode(Path.Combine(root, "state", "agent-transfers"))
+                );
             var details = await Job(await client.GetAsync(id + "/report"), HttpStatusCode.OK);
             Assert.Contains(
                 details["items"]!.AsArray(),
@@ -262,6 +276,143 @@ public sealed class AgentTransferHttpTests
     }
 
     [Fact]
+    public async Task Wait_all_can_close_only_before_the_first_report_arrives()
+    {
+        using var temp = new TempDirectory();
+        await using var host = await Boot(await Install(temp));
+        using var client = Client(host);
+        var manager = host.Sessions;
+        var waiter = await manager.CreateNamedAsync("previous", "waiter", null, null);
+        var first = await manager.CreateNamedAsync("main", "first", null, null);
+        var second = await manager.CreateNamedAsync("main", "second", null, null);
+        await manager.DeclareWaitAsync(
+            waiter,
+            new JsonObject
+            {
+                ["waitAllSessions"] = new JsonArray(first.Id, second.Id),
+                ["wakeIfNoActivityAfterSeconds"] = 3600,
+            }
+        );
+        var backup = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request()))
+        );
+        Assert.Contains(
+            backup["report"]!["details"]!.AsArray(),
+            item => (string?)item!["kind"] == "closedWait" && (string?)item["name"] == waiter.Id
+        );
+        await Job(await client.DeleteAsync(Endpoint + "/" + backup["id"]));
+        Assert.True(
+            await waiter.Entry.SaveLane.AdmitAsync(
+                new(
+                    QueueItemType.Intersession,
+                    [new JsonObject { ["text"] = "early report" }],
+                    SourceSessionId: first.Id
+                ),
+                SaveKind.Strict
+            )
+        );
+        var snapshot = waiter.Entry.Snapshot();
+        Assert.Empty(snapshot.Queue);
+        var deferred = snapshot.Meta["wait"]!["waitAll"]!["deferredQueue"]!.AsArray();
+        Assert.Single(deferred);
+        var failed = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate"))),
+            "failed"
+        );
+        Assert.Equal("busy", (string?)failed["error"]!["code"]);
+        Assert.Equal(waiter.Id, (string?)Assert.Single(failed["error"]!["sessionIds"]!.AsArray()));
+        Assert.DoesNotContain("early report", failed.ToJsonString());
+        Assert.True(
+            JsonNode.DeepEquals(
+                deferred,
+                waiter.Entry.Snapshot().Meta["wait"]!["waitAll"]!["deferredQueue"]
+            )
+        );
+        Assert.True(await Frozen(client, "previous"));
+    }
+
+    [Theory]
+    [InlineData("external", "external runtime")]
+    [InlineData("oversized", "16 MiB")]
+    [InlineData("record", "2 MiB")]
+    [InlineData("unfinished", "tool call")]
+    [InlineData("inline", "inline media")]
+    [InlineData("stopping", "unfinished work")]
+    public async Task Export_reports_only_a_safe_reason_and_the_affected_Session(
+        string problem,
+        string reason
+    )
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        var id = "previous/work";
+        if (problem == "external")
+        {
+            var session = await host.Sessions.CreateNamedAsync(
+                "previous",
+                "external",
+                null,
+                null,
+                runtime: "claude-code"
+            );
+            id = session.Id;
+            await Job(
+                await client.PostAsJsonAsync(
+                    "api/sessions/" + Uri.EscapeDataString(id) + "/archive",
+                    new { archived = true }
+                ),
+                HttpStatusCode.OK
+            );
+        }
+        else
+        {
+            var path = Path.Combine(root, "state", "sessions", id + ".json");
+            var raw = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            switch (problem)
+            {
+                case "oversized":
+                    raw["persistentMemorySnapshot"] = new string('a', PortableBounds.Authority);
+                    break;
+                case "record":
+                    raw["history"]![0]!["parts"]![0]!["text"] = new string(
+                        'a',
+                        PortableBounds.Frame
+                    );
+                    break;
+                case "unfinished":
+                    raw["history"]![0]!["parts"]![0] = JsonNode.Parse(
+                        """{"functionCall":{"id":"c","name":"private-call","args":{}}}"""
+                    );
+                    break;
+                case "inline":
+                    raw["history"]![0]!["parts"]![0] = JsonNode.Parse(
+                        """{"inlineData":{"mimeType":"image/png","data":"private-media"}}"""
+                    );
+                    break;
+                case "stopping":
+                    raw["stopping"] = true;
+                    break;
+            }
+            File.WriteAllText(path, raw.ToJsonString());
+        }
+        var job = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request())),
+            "failed"
+        );
+        var error = job["error"]!;
+        Assert.Equal(problem == "stopping" ? "busy" : "invalid_package", (string?)error["code"]);
+        Assert.Contains(reason, (string?)error["error"], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(id, (string?)Assert.Single(error["sessionIds"]!.AsArray()));
+        Assert.DoesNotContain("private-", error.ToJsonString());
+        Assert.False(await Frozen(client, "previous"));
+    }
+
+    [Fact]
     public async Task Four_parallel_ranges_share_the_download_and_a_fifth_replaces_only_the_oldest()
     {
         using var temp = new TempDirectory();
@@ -328,6 +479,83 @@ public sealed class AgentTransferHttpTests
         Assert.Equal(HttpStatusCode.Forbidden, refusal.StatusCode);
         Assert.Null(refusal.Content.Headers.ContentRange);
         Assert.Null(refusal.Content.Headers.ContentDisposition);
+        using var anonymous = new HttpClient { BaseAddress = client.BaseAddress };
+        using var resume = new HttpRequestMessage(HttpMethod.Get, url);
+        resume.Headers.Range = new(1 << 20, null);
+        resume.Headers.IfRange = new(full.Headers.ETag!);
+        using var unauthenticated = await anonymous.SendAsync(resume);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Null(unauthenticated.Content.Headers.ContentRange);
+        Assert.Null(unauthenticated.Content.Headers.ContentDisposition);
+    }
+
+    [Theory]
+    [InlineData("disconnect")]
+    [InlineData("delete")]
+    [InlineData("shutdown")]
+    public async Task Stalled_download_exits_the_HTTP_handler_when_cancelled(string reason)
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        File.WriteAllBytes(Path.Combine(root, "agents", "previous", "large"), new byte[16 << 20]);
+        var config = new ModelConfiguration(HostPaths.ForDataRoot(root, environment: _ => null));
+        var settings = (await HttpServerSettings.CaptureAsync(config, root)) with
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+        };
+        await using var host = await MainHost.CreateAsync([], config, settings);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.App.Use(
+            async (ctx, next) =>
+            {
+                try
+                {
+                    await next();
+                }
+                finally
+                {
+                    if (
+                        ctx.Request.Path.Value?.EndsWith("/content", StringComparison.Ordinal)
+                        == true
+                    )
+                        finished.TrySetResult();
+                }
+            }
+        );
+        await host.StartAsync();
+        using var client = Client(host);
+        var job = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request()))
+        );
+        var id = Endpoint + "/" + job["id"];
+        using var response = await client.GetAsync(
+            id + "/content",
+            HttpCompletionOption.ResponseHeadersRead
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(finished.Task.IsCompleted);
+        if (reason == "disconnect")
+            response.Dispose();
+        else if (reason == "delete")
+            await Job(await client.DeleteAsync(id));
+        else
+            host.Lifetime.StopApplication();
+        // Keep the response unread until the server has exited the blocked write.
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (reason != "disconnect")
+        {
+            using var stream = await response.Content.ReadAsStreamAsync();
+            await Assert.ThrowsAnyAsync<IOException>(() => stream.CopyToAsync(Stream.Null));
+        }
+        if (reason == "shutdown")
+            return;
+        using var head = await client.SendAsync(new(HttpMethod.Head, id + "/content"));
+        Assert.Equal(
+            reason == "delete" ? HttpStatusCode.Conflict : HttpStatusCode.OK,
+            head.StatusCode
+        );
     }
 
     [Theory]

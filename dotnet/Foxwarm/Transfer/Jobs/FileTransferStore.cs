@@ -11,7 +11,11 @@ internal sealed class FileTransferStore : TransferStore
 
     internal FileTransferStore(string dataRoot)
     {
-        root = Path.Combine(dataRoot, "state", "agent-transfers");
+        root = Path.Combine(
+            Foxwarm.Tools.AuthorizationPaths.CanonicalPotential(dataRoot),
+            "state",
+            "agent-transfers"
+        );
         if (new DirectoryInfo(root).LinkTarget != null)
             throw new IOException("Invalid transfer directory.");
         if (!Directory.Exists(root))

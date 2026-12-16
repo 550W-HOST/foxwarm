@@ -37,7 +37,13 @@ internal sealed class PortableBounds
     internal PortableCount[] Inventory => counts.Values.OrderBy(item => item.Tag).ToArray();
 
     // Charge the declaration before allocating or reading even the JSON part of this frame.
-    internal void Admit(PortableTag tag, int json, int payload, long fileLimit = FileBytes)
+    internal void Admit(
+        PortableTag tag,
+        int json,
+        int payload,
+        long fileLimit = FileBytes,
+        string? sessionId = null
+    )
     {
         var maxJson = tag is PortableTag.Header or PortableTag.Trailer ? Control : Frame;
         var maxPayload = tag switch
@@ -46,6 +52,8 @@ internal sealed class PortableBounds
             PortableTag.Media => AudioBytes,
             _ => 0,
         };
+        if (sessionId is not null && json > maxJson)
+            throw SessionRefusal.RecordLimit(sessionId);
         if (json is < 2 || json > maxJson || payload < 0 || payload > maxPayload)
             throw new InvalidDataException("Invalid Agent package frame length.");
         Length += PortablePackage.FrameLength + json + payload;
@@ -70,7 +78,7 @@ internal sealed class PortableBounds
         );
     }
 
-    internal void ChargeAuthority(PortableTag tag, int bytes, int tokens)
+    internal void ChargeAuthority(PortableTag tag, int bytes, int tokens, string? sessionId = null)
     {
         if (tag == PortableTag.Authority)
             sessionBytes = sessionTokens = 0;
@@ -78,7 +86,9 @@ internal sealed class PortableBounds
             tag is PortableTag.Authority or PortableTag.History
             && ((sessionBytes += bytes) > Authority || (sessionTokens += tokens) > AuthorityTokens)
         )
-            throw new InvalidDataException("Active Session authority exceeds a transfer limit.");
+            throw sessionId is null
+                ? new InvalidDataException("Active Session authority exceeds a transfer limit.")
+                : SessionRefusal.StateLimit(sessionId);
     }
 
     internal static void CheckProjectedAuthority(JsonObject root)
@@ -86,6 +96,7 @@ internal sealed class PortableBounds
         // Rebasing can expand aliases; normalizing an idle envelope adds fields. Charge the
         // destination value as well as the frames, without a second Session-sized buffer.
         var bounds = new PortableBounds();
+        var id = (string)root["id"]!;
         var envelope = new JsonObject();
         foreach (var (key, value) in root)
             envelope[key] = key == "history" ? new JsonArray() : value?.DeepClone();
@@ -100,7 +111,8 @@ internal sealed class PortableBounds
             bounds.ChargeAuthority(
                 tag,
                 buffer.WrittenCount + separator,
-                CheckJson(buffer.WrittenSpan, AuthorityTokens)
+                CheckJson(buffer.WrittenSpan, AuthorityTokens, id),
+                id
             );
         }
         Charge(PortableTag.Authority, envelope, 0);
@@ -115,7 +127,11 @@ internal sealed class PortableBounds
     // Validate even open JSON data (history, facts and declarative policy) before a DOM or
     // typed object exists. Decode escapes to reject unpaired surrogates, and validate
     // ordinary strings directly on their UTF-8 span without a second copy of the text.
-    internal static int CheckJson(ReadOnlySpan<byte> json, int limit = Tokens)
+    internal static int CheckJson(
+        ReadOnlySpan<byte> json,
+        int limit = Tokens,
+        string? sessionId = null
+    )
     {
         var reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = Depth });
         var objects = new Stack<HashSet<string>>();
@@ -123,7 +139,10 @@ internal sealed class PortableBounds
         while (reader.Read())
         {
             if (++tokens > limit)
-                throw new InvalidDataException("Agent package JSON token limit exceeded.");
+                throw sessionId is null
+                    ? new InvalidDataException("Agent package JSON token limit exceeded.")
+                : limit == AuthorityTokens ? SessionRefusal.StateLimit(sessionId)
+                : SessionRefusal.RecordLimit(sessionId);
             switch (reader.TokenType)
             {
                 case JsonTokenType.StartObject:

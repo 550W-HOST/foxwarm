@@ -17,7 +17,7 @@ internal sealed class TransferHistory(TransferReport report)
 
     // The caller gives up its detached JSON row. Do not rewrite prose, call arguments,
     // usage or sender attribution. In particular a literal in add_secret remains history.
-    internal JsonObject Project(JsonObject message)
+    internal JsonObject Project(JsonObject message, string? sessionId = null)
     {
         SessionAuthorityDocument.ValidateMessage(message, null, "portable history");
         // Archive validation and request projection both read text; the latter also
@@ -27,7 +27,7 @@ internal sealed class TransferHistory(TransferReport report)
                 part["text"] = text;
         ArchiveMessageRecord.ValidateArchiveShape(message, 0);
         ProjectMessage(message);
-        Visit(message);
+        Visit(message, sessionId);
         _ = ImageTransport.Project(message);
         return message;
     }
@@ -140,18 +140,20 @@ internal sealed class TransferHistory(TransferReport report)
             InertReceipts(child);
     }
 
-    private void Visit(JsonNode? node)
+    private void Visit(JsonNode? node, string? sessionId)
     {
         if (node is JsonArray array)
         {
             foreach (var child in array)
-                Visit(child);
+                Visit(child, sessionId);
             return;
         }
         if (node is not JsonObject obj)
             return;
         if (obj["inlineData"] is not null || obj["inlineDataItems"] is not null)
-            throw new InvalidDataException("Inline media must be externalized before transfer.");
+            throw sessionId is null
+                ? new InvalidDataException("Inline media must be externalized before transfer.")
+                : SessionRefusal.InlineMedia(sessionId);
         foreach (var (key, child) in obj)
         {
             if (key is "inlineDataRef" or "audioRef")
@@ -161,7 +163,7 @@ internal sealed class TransferHistory(TransferReport report)
                 Reference(reference, key == "audioRef");
             }
             else
-                Visit(child);
+                Visit(child, sessionId);
         }
     }
 
@@ -284,7 +286,7 @@ internal sealed class TransferHistory(TransferReport report)
             }
         }
         if (pending.Count > 0)
-            throw new InvalidDataException("Settle incomplete tool calls before transfer.");
+            throw SessionRefusal.UnfinishedCall((string)root["id"]!);
         var prepared = ConcreteRequestHistory.PrepareRequest(
             rows,
             SessionWait.Text(root["model"]) ?? ""

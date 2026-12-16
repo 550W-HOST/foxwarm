@@ -1,5 +1,5 @@
-// Agent transfers: the client side of the administrator transfer API (`./api/agent-transfers`),
-// its capability, and the Agent registry refresh and Unfreeze shared by the surfaces that list
+// Agent transfers: the client side of the administrator transfer API (`./api/agent-transfers`) for
+// exports, its capability, and the frozen-Agent state and Unfreeze shared by the surfaces that list
 // Agents. Contract: docs/code-index/units/agent-transfer.md#administrator-http-contract.
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
@@ -7,41 +7,28 @@ import { t } from './i18n/core'
 import { formatCount } from './i18n/format'
 import type { PlainMessageKey } from './i18n/core'
 
-export const PART_SIZE = 1_048_576
-
 export type TransferCapability = { export: boolean; import: boolean; admissions: boolean }
 
-export type TransferState = 'queued' | 'exporting' | 'ready' | 'receiving' | 'validating' | 'preview'
-  | 'confirmed' | 'applying' | 'complete' | 'failed' | 'cancelled' | 'expired'
+export type TransferState = 'queued' | 'exporting' | 'ready' | 'failed' | 'cancelled' | 'expired'
 
 export type TransferDetail = { kind: string; name: string; targetSessionId?: string | null }
-export type TransferConflict = { code: string; name?: string | null; error: string }
-export type TransferReview = { memory: string[]; skills: string[]; memoryCount: number; skillCount: number; localRules: number }
 
+/** What a file contains and leaves out; the fields an export's report uses. */
 export type TransferReport = {
   inventory: Array<{ kind: string; count: number; jsonBytes: number; payloadBytes: number }>
   excludedStores: string[]
   totals: Record<string, number>
   details: TransferDetail[]
   detailCount: number
-  conflicts: TransferConflict[]
-  conflictCount: number
   sourceAgent: string
-  /** The package Agent's display name; absent when it has none. */
-  sourceDisplayName?: string | null
-  importAs?: string | null
-  requiresName: boolean
-  renamed: boolean
-  review?: TransferReview | null
 }
 
 export type TransferJob = {
   id: string
-  operation: 'export' | 'import'
+  operation: 'export'
   attempt: number
   agent?: string | null
   mode?: 'migrate' | 'backup' | null
-  importAs?: string | null
   state: TransferState
   createdAt: number
   updatedAt: number
@@ -53,18 +40,14 @@ export type TransferJob = {
   error?: { code: string; error: string; sessionIds?: string[] | null } | null
   bytes?: number | null
   sha256?: string | null
-  partSha256?: string[] | null
-  missingParts?: number[] | null
-  planRevision?: string | null
   report?: TransferReport | null
 }
 
 export type TransferList = { jobs: TransferJob[]; nextOffset: number | null; occupiedJobId: string | null }
 
 /** States in which the server is still working on the job, so its page polls it. */
-const WORKING: ReadonlySet<TransferState> = new Set(['queued', 'exporting', 'receiving', 'validating', 'confirmed', 'applying'])
+const WORKING: ReadonlySet<TransferState> = new Set(['queued', 'exporting'])
 export const isWorking = (job: TransferJob) => WORKING.has(job.state) || job.cleanupPending
-export const isTerminal = (job: TransferJob) => job.state === 'failed' || job.state === 'cancelled' || job.state === 'expired' || job.state === 'complete'
 
 /** Setup's `capabilities.agentTransfers`; null when absent, which hides every transfer control. */
 export function parseTransferCapability(capabilities: unknown): TransferCapability | null {
@@ -105,6 +88,34 @@ export function useFrozenRecheck(active: boolean) {
     if (!active) return
     const timer = window.setInterval(notifyAgentsChanged, 30_000)
     return () => window.clearInterval(timer)
+  }, [active])
+}
+
+/**
+ * The frozen state for an administrator page without the main Agent list (a popup window, the
+ * embedded chat): reads `GET ./api/agents` now, whenever Agent lists are asked to read again (an
+ * Unfreeze, a refused send, the 30-second recheck) and when the window regains focus, since
+ * another document (the embedded sidebar) can unfreeze. Scoped identities never mount it.
+ */
+export function useFrozenAgentsSource(active: boolean) {
+  useEffect(() => {
+    if (!active) return
+    let controller: AbortController | null = null
+    const read = () => {
+      controller?.abort()
+      const current = controller = new AbortController()
+      void fetch(`${API_BASE_PATH}/agents`, { signal: current.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => { if (Array.isArray(data?.agents)) publishFrozenAgents(data.agents) }, () => {})
+    }
+    read()
+    window.addEventListener(AGENTS_CHANGED_EVENT, read)
+    window.addEventListener('focus', read)
+    return () => {
+      controller?.abort()
+      window.removeEventListener(AGENTS_CHANGED_EVENT, read)
+      window.removeEventListener('focus', read)
+    }
   }, [active])
 }
 
@@ -172,17 +183,10 @@ export const transfersApi = {
   get: (id: string) => call<TransferJob>(jobPath(id)),
   createExport: (body: { requestId: string; agent: string; mode: 'migrate' | 'backup' }) =>
     call<TransferJob>(TRANSFERS, json('POST', { ...body, operation: 'export' })),
-  createImport: (body: { requestId: string; bytes: number; partSha256: string[] }) =>
-    call<TransferJob>(TRANSFERS, json('POST', { ...body, operation: 'import' })),
   report: (id: string, offset: number, limit = 100) =>
     call<{ items: TransferDetail[]; nextOffset: number | null; total: number }>(`${jobPath(id)}/report?offset=${offset}&limit=${limit}`),
   remove: (id: string) => call<TransferJob>(jobPath(id), { method: 'DELETE' }),
   retry: (id: string, attempt: number) => call<TransferJob>(`${jobPath(id)}/retry`, json('POST', { attempt })),
-  plan: (id: string, importAs?: string) => call<TransferJob>(`${jobPath(id)}/plan`, json('POST', importAs ? { importAs } : {})),
-  commit: (id: string, body: { requestId: string; planRevision: string; displayName: string }) =>
-    call<TransferJob>(`${jobPath(id)}/commit`, json('POST', { ...body, reviewed: true })),
-  putPart: (id: string, index: number, part: Blob, signal?: AbortSignal) =>
-    call<null>(`${jobPath(id)}/parts/${index}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: part, signal }),
   unfreeze: (agent: string) => call<{ agent: string; frozenForTransfer: false }>(`${API_BASE_PATH}/agents/${encodeURIComponent(agent)}/unfreeze`, { method: 'POST' }),
 }
 
@@ -232,24 +236,16 @@ export async function withRetry<T>(send: () => Promise<T>, options: { signal?: A
 // The backend's codes as product copy. Codes without an entry show the server's text.
 const ERRORS: Record<string, PlainMessageKey> = {
   invalid_request: 'agentTransfers.error.invalidRequest',
-  invalid_agent: 'agentTransfers.error.invalidAgent',
-  invalid_part: 'agentTransfers.error.invalidPart',
   not_found: 'agentTransfers.error.notFound',
   job_occupied: 'agentTransfers.error.occupied',
   request_conflict: 'agentTransfers.error.requestConflict',
   invalid_state: 'agentTransfers.error.invalidState',
   agent_frozen: 'agentTransfers.error.agentFrozen',
   busy: 'agentTransfers.error.busy',
-  part_conflict: 'agentTransfers.error.partConflict',
-  missing_parts: 'agentTransfers.error.missingParts',
-  stale_plan: 'agentTransfers.error.stalePlan',
-  plan_blocked: 'agentTransfers.error.planBlocked',
   expired: 'agentTransfers.error.expired',
-  too_large: 'agentTransfers.error.tooLarge',
-  invalid_package: 'agentTransfers.error.invalidPackage',
-  unsupported_version: 'agentTransfers.error.unsupportedVersion',
+  too_large: 'agentTransfers.error.exportTooLarge',
   unsupported_agent: 'agentTransfers.error.unsupportedAgent',
-  digest_mismatch: 'agentTransfers.error.damaged',
+  invalid_package: 'agentTransfers.error.unsupportedAgent',
   capacity: 'agentTransfers.error.capacity',
   admissions_closed: 'agentTransfers.error.admissionsClosed',
   unavailable: 'agentTransfers.error.unavailable',
@@ -257,13 +253,11 @@ const ERRORS: Record<string, PlainMessageKey> = {
   interrupted: 'agentTransfers.error.interrupted',
   timeout: 'agentTransfers.error.timeout',
   verification_failed: 'agentTransfers.error.verificationFailed',
-  quota_exceeded: 'agentTransfers.error.quota',
-  publication_failed: 'agentTransfers.error.publicationFailed',
   internal_error: 'agentTransfers.error.internal',
 }
 
-/** Codes whose server text names something the copy can't (the unsupported feature, the version). */
-const SHOW_SERVER_TEXT = new Set(['unsupported_agent', 'unsupported_version', 'invalid_package'])
+/** Codes whose server text names something the copy can't (the limit, the unsupported feature). */
+const SHOW_SERVER_TEXT = new Set(['too_large', 'unsupported_agent', 'invalid_package'])
 
 /** A failure as one or two lines of copy: the product message, and the server's own text where it adds detail. */
 export function describeFailure(failure: { code?: string; status?: number; serverText?: string }): { message: string; detail?: string } {

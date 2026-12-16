@@ -101,6 +101,21 @@ providers:
     await page.waitForSelector('[data-model-row="official/custom-unlisted-preview"]')
     await page.waitForSelector('[data-also-in-file]')
 
+    // Provider marks follow the connection's built-in service; model marks follow the model ID prefix.
+    const marks = await page.evaluate((modelId) => {
+      const mark = (selector, name) => document.querySelector(selector)?.getAttribute(name)
+      return {
+        official: mark('[data-provider-row="official"] [data-service-mark]', 'data-service-mark'),
+        undeclared: mark('[data-provider-row="undeclared"] [data-service-mark]', 'data-service-mark'),
+        known: mark(`[data-model-row="official/${modelId}"] [data-model-mark]`, 'data-model-mark'),
+        unlisted: mark('[data-model-row="official/custom-unlisted-preview"] [data-model-mark]', 'data-model-mark'),
+      }
+    }, sampleModel.id)
+    assert.ok(marks.official && marks.official !== 'generic', `built-in service mark: ${marks.official}`)
+    assert.equal(marks.undeclared, 'generic', 'a custom endpoint shows the neutral server mark')
+    assert.ok(marks.known && marks.known !== 'generic', `known model family mark: ${marks.known}`)
+    assert.equal(marks.unlisted, 'generic', 'an unrecognized model ID shows the neutral mark')
+
     // Open Model Sheet for known model, edit pricing base rate, verify longContext is preserved.
     await page.click(`[data-model-row="official/${sampleModel.id}"]`)
     await page.waitForSelector(`[data-model-sheet="official/${sampleModel.id}"]`)
@@ -568,6 +583,88 @@ test('First run masks pasted key, preserves draft across YAML round trip and ign
     assert(savedYaml.includes(`service: ${prefixService.id}`), 'first-run wrote minimal service shorthand')
     assert(savedYaml.includes('${secret:'), 'first-run stored pasted key as secret')
     assert(!savedYaml.includes(fakeKey), 'first-run did not write raw key into models.yaml')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('A direct official endpoint without service: shows its resolved mark in Provider settings and saves no service', async () => {
+  const fixture = await createHostFixture('setup-models-direct-mark')
+  try {
+    await fixture.start()
+    const services = (await fixture.api('GET', '/api/setup/models/services')).body.services
+    const openai = services.find((s) => s.id === 'openai')
+    assert(openai, 'built-in openai service exists')
+    const directYaml = `default: direct/gpt-direct-test
+providers:
+  direct:
+    providerType: ${openai.providerType}
+    baseUrl: ${openai.baseUrl}
+    apiKey: synthetic-direct-key-123456
+    models:
+      - gpt-direct-test
+`
+    await writeFile(fixture.modelPath, directYaml)
+    const seedRes = await fixture.api('POST', '/api/setup/models', { yaml: directYaml })
+    assert.equal(seedRes.status, 200)
+
+    const page = await fixture.openApp()
+    await waitForWebUiReady(page)
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await page.waitForSelector('#setup-tab-models', { visible: true })
+    await page.click('#setup-tab-models')
+    await page.waitForSelector('[data-provider-row="direct"] [data-service-mark="openai"]')
+    // A lone provider starts expanded.
+    if ((await page.$eval('[data-provider-row="direct"] > button', (b) => b.getAttribute('aria-expanded'))) !== 'true') {
+      await page.click('[data-provider-row="direct"] > button')
+    }
+    await page.waitForSelector('[data-provider-settings="direct"]', { visible: true })
+
+    const dialog = '[data-provider-settings-dialog="direct"]'
+    const setUrl = (value) => page.$eval(`${dialog} input[type="url"]`, (input, next) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }, value)
+    const cancel = async () => {
+      await page.$eval(`${dialog} button[aria-label="Cancel"]`, (b) => b.click())
+      await until(async () => !(await page.$(dialog)), 'provider dialog closed')
+    }
+
+    // The dialog keeps the source form (no service, editable URL) and shows the mark Overview shows.
+    await page.click('[data-provider-settings="direct"]')
+    await page.waitForSelector(`${dialog} [data-service-mark="openai"]`, { visible: true })
+    assert(await page.$(`${dialog} input[type="url"]`), 'the URL field stays for an undeclared service')
+    await setUrl('https://relay.example.net/v1')
+    await page.waitForSelector(`${dialog} [data-service-mark="generic"]`)
+    await setUrl(openai.baseUrl)
+    await page.waitForSelector(`${dialog} [data-service-mark="openai"]`)
+    await cancel()
+
+    // Applying an unrelated change writes no service and keeps the explicit connection.
+    await page.click('[data-provider-settings="direct"]')
+    await page.waitForSelector(`${dialog} [data-service-mark="openai"]`, { visible: true })
+    await page.$eval(`${dialog} input[type="number"]`, (input) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '250000')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.$eval(`${dialog} button[type="submit"]`, (b) => b.click())
+    await until(async () => !(await page.$(dialog)), 'provider dialog applied')
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models')
+      btn?.click()
+    })
+    await until(async () => {
+      const fb = await page.$('[data-save-feedback="models"]')
+      return fb && (await fb.evaluate((n) => n.textContent || '')).includes('Models saved')
+    }, 'models saved feedback shown')
+
+    const saved = await readFile(fixture.modelPath, 'utf8')
+    assert(saved.includes('contextLimit: 250000'), 'the edited field is saved')
+    assert.equal(saved.replace(/^ *contextLimit: 250000\n/m, ''), directYaml, 'nothing else changes, and no service is declared')
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error

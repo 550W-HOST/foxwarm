@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
@@ -141,6 +143,47 @@ public sealed class AgentExportTests
                 },
             }.ToJsonString()
         );
+
+    [Fact]
+    public async Task WebUI_reports_a_transfer_freeze_as_a_conflict_until_unfreeze()
+    {
+        using var temp = new TempDirectory();
+        var root = Path.Combine(temp.Path, "source");
+        await using var host = await Host(root);
+        var manager = host.Sessions;
+        await manager.CreateAgentAsync("writer", true);
+        await manager.ExportAgentAsync(
+            "writer",
+            Path.Combine(temp.Path, "copy"),
+            false,
+            TimeSpan.FromSeconds(5),
+            default
+        );
+        using var client = new HttpClient { BaseAddress = new Uri(host.App.Urls.Single()) };
+        client.DefaultRequestHeaders.Authorization = new(
+            "Bearer",
+            File.ReadAllText(Path.Combine(root, "state", "token")).Trim()
+        );
+        const string sessions = "api/sessions";
+        var path = sessions + "/" + Uri.EscapeDataString("writer/main");
+        async Task Conflict(string route, object body)
+        {
+            using var response = await client.PostAsJsonAsync(route, body);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<JsonObject>();
+            Assert.Equal("agent_frozen", (string?)result!["code"]);
+            Assert.False(string.IsNullOrWhiteSpace((string?)result["error"]));
+        }
+        var create = new { agentId = "writer", sessionId = "new-session" };
+        await Conflict(sessions, create);
+        await Conflict(path + "/children", new { suffix = "child" });
+        await Conflict(path + "/fork", new { suffix = "fork" });
+        await Conflict(path + "/message", new { text = "unavailable" });
+        await Conflict(path + "/message", new { text = "/fork" });
+        await manager.UnfreezeAgentAsync("writer", default);
+        using var resumed = await client.PostAsJsonAsync(sessions, create);
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+    }
 
     [Fact]
     public async Task One_agent_export_boots_and_the_source_remains_frozen_across_restart()

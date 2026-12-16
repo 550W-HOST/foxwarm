@@ -13,7 +13,8 @@ import {
   type EffectiveProvider,
   type KnownModelRow,
 } from '../setupModels'
-import { modelInlineFieldClass, sameJsonValue, ModelDialog, ServiceAvatar, SourcePill, useModelFormatters } from './modelUiHelpers'
+import { ModelMarkTile } from './BrandMarks'
+import { modelInlineFieldClass, sameJsonValue, ModelDialog, SourcePill, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
 interface ModelSheetProps {
@@ -459,7 +460,7 @@ export default function ModelSheet({
       <div className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
-          <ServiceAvatar serviceId={provider?.service} label={provider?.service || leaf.providerKey} size="md" />
+          <ModelMarkTile modelId={leaf.upstreamModelId || leaf.modelId} />
           <div className="min-w-0 flex-1">
             <h3 id="model-sheet-title" className="truncate text-base font-semibold text-fw-text-strong">
               {leaf.displayName || leaf.modelId}
