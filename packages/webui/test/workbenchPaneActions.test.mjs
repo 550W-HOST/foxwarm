@@ -1,0 +1,133 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+
+async function loadTypeScriptModule(relativePath) {
+  const result = await build({
+    entryPoints: [new URL(relativePath, import.meta.url).pathname],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    write: false,
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
+}
+
+const pane = (id, tabIds = [`${id}-tab`], extra = {}) => ({ id, kind: 'pane', tabIds, activeTabId: tabIds[0] || null, collapsed: false, ...extra })
+const split = (id, direction, children, sizes) => ({ id, kind: 'split', direction, sizes: sizes || children.map(() => 100 / children.length), children })
+const neighbors = (utils, root, id, measured) => utils.findAdjacentPanes(root, id, measured).map(({ paneId, edge }) => `${edge}:${paneId}`)
+
+test('adjacent panes follow the split tree and list several neighbors along one edge in screen order', async () => {
+  const utils = await loadTypeScriptModule('../src/workbench/utils.ts')
+  // A | B
+  //   | C
+  const nested = split('root', 'row', [pane('a'), split('right', 'column', [pane('b'), pane('c')])])
+  assert.deepEqual(neighbors(utils, nested, 'a'), ['right:b', 'right:c'])
+  assert.deepEqual(neighbors(utils, nested, 'b'), ['left:a', 'bottom:c'])
+  assert.deepEqual(neighbors(utils, nested, 'c'), ['left:a', 'top:b'])
+
+  // A splits twice to the right: the inner split has the same direction.
+  const sameDirection = split('root', 'row', [pane('a'), split('inner', 'row', [pane('b'), pane('c')])])
+  assert.deepEqual(neighbors(utils, sameDirection, 'a'), ['right:b'])
+  assert.deepEqual(neighbors(utils, sameDirection, 'b'), ['left:a', 'right:c'])
+  assert.deepEqual(neighbors(utils, sameDirection, 'c'), ['left:b'])
+
+  assert.deepEqual(neighbors(utils, pane('alone'), 'alone'), [])
+  assert.deepEqual(neighbors(utils, nested, 'missing'), [])
+})
+
+test('adjacent panes across a grid are only those that overlap the shared edge', async () => {
+  const utils = await loadTypeScriptModule('../src/workbench/utils.ts')
+  // A  | B
+  // C | D      (the lower divider sits further left)
+  const grid = split('root', 'column', [
+    split('upper', 'row', [pane('a'), pane('b')], [50, 50]),
+    split('lower', 'row', [pane('c'), pane('d')], [30, 70]),
+  ])
+  assert.deepEqual(neighbors(utils, grid, 'a'), ['right:b', 'bottom:c', 'bottom:d'])
+  assert.deepEqual(neighbors(utils, grid, 'b'), ['left:a', 'bottom:d'])
+  assert.deepEqual(neighbors(utils, grid, 'c'), ['right:d', 'top:a'])
+  assert.deepEqual(neighbors(utils, grid, 'd'), ['left:c', 'top:a', 'top:b'])
+
+  // Aligned dividers: panes that meet only at a corner aren't neighbors.
+  const aligned = split('root', 'column', [
+    split('upper', 'row', [pane('a'), pane('b')], [50, 50]),
+    split('lower', 'row', [pane('c'), pane('d')], [50, 50]),
+  ])
+  assert.deepEqual(neighbors(utils, aligned, 'a'), ['right:b', 'bottom:c'])
+  assert.deepEqual(neighbors(utils, aligned, 'd'), ['left:c', 'top:b'])
+
+  // Rendered boxes win when they cover every pane: here A is a collapsed 48px rail, so it no longer
+  // reaches D, and the stored sizes alone would say it does.
+  const measured = new Map([
+    ['a', { left: 0, top: 0, right: 48, bottom: 300 }],
+    ['b', { left: 54, top: 0, right: 1000, bottom: 300 }],
+    ['c', { left: 0, top: 306, right: 300, bottom: 600 }],
+    ['d', { left: 306, top: 306, right: 1000, bottom: 600 }],
+  ])
+  assert.deepEqual(neighbors(utils, grid, 'a', measured), ['right:b', 'bottom:c'])
+  assert.deepEqual(neighbors(utils, grid, 'b', measured), ['left:a', 'bottom:c', 'bottom:d'])
+  // Boxes that miss a pane fall back to the stored sizes.
+  measured.delete('d')
+  assert.deepEqual(neighbors(utils, grid, 'a', measured), ['right:b', 'bottom:c', 'bottom:d'])
+})
+
+test('a removed pane gives its share to the neighbor that receives its tabs', async () => {
+  const { removePaneFromLayout } = await loadTypeScriptModule('../src/workbench/utils.ts')
+  const row = split('root', 'row', [pane('a'), pane('b'), pane('c')], [30, 40, 30])
+  assert.deepEqual(removePaneFromLayout(row, 'b', 'c').node.sizes, [30, 70])
+  assert.deepEqual(removePaneFromLayout(row, 'b', 'a').node.sizes, [70, 30])
+  assert.deepEqual(removePaneFromLayout(row, 'b').node.sizes, [30, 30])
+  // A receiver inside the neighboring subtree grows that subtree.
+  const nested = split('root', 'row', [pane('a'), pane('b'), split('right', 'column', [pane('c'), pane('d')])], [30, 40, 30])
+  assert.deepEqual(removePaneFromLayout(nested, 'b', 'd').node.sizes, [30, 70])
+  // A receiver reached through another split leaves the removed share to the pane's own siblings.
+  const across = split('root', 'column', [pane('top'), split('lower', 'row', [pane('a'), pane('b'), pane('c')], [30, 40, 30])])
+  assert.deepEqual(removePaneFromLayout(across, 'b', 'top').node.children[1].sizes, [30, 30])
+})
+
+test('merging a pane moves its tabs in order behind the destination\'s and shows the tab it showed', async () => {
+  const storage = new Map()
+  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }
+  const { useWorkbenchStore } = await loadTypeScriptModule('../src/workbench/store.ts')
+  const tab = (id, extra = {}) => ({ id, type: 'chat', sessionId: id, title: id, ...extra })
+  const tabsById = Object.fromEntries(['a1', 'a2', 'b1', 'b2', 'b3', 'c1'].map(id => [id, tab(id, id === 'b3' ? { preview: true } : {})]))
+  useWorkbenchStore.setState({
+    tabsById,
+    root: split('root', 'row', [
+      pane('left', ['a1', 'a2'], { activeTabId: 'a2', recentTabIds: ['a2', 'a1'], collapsed: true }),
+      pane('middle', ['b1', 'b2', 'b3'], { activeTabId: 'b2', recentTabIds: ['b2', 'b3', 'b1'] }),
+      pane('right', ['c1']),
+    ], [20, 50, 30]),
+    focusedPaneId: 'middle',
+    recentPaneIds: ['middle', 'right', 'left'],
+  })
+
+  useWorkbenchStore.getState().mergePaneInto('middle', 'left')
+  let state = useWorkbenchStore.getState()
+  assert.deepEqual(state.root.children.map(child => child.id), ['left', 'right'])
+  assert.deepEqual(state.root.sizes, [70, 30], 'the destination takes the merged pane\'s space')
+  const left = state.root.children[0]
+  assert.deepEqual(left.tabIds, ['a1', 'a2', 'b1', 'b2', 'b3'])
+  assert.equal(left.activeTabId, 'b2')
+  assert.equal(left.collapsed, false, 'a collapsed destination opens to show the merged tabs')
+  assert.deepEqual(left.recentTabIds, ['b2', 'a2', 'b3', 'b1', 'a1'])
+  assert.equal(state.focusedPaneId, 'left')
+  assert.deepEqual(state.recentPaneIds, ['left', 'right'])
+  assert.equal(state.tabsById, tabsById, 'tab records, including preview flags, are untouched')
+
+  // Closing the merged-in tab returns to what the destination showed before.
+  useWorkbenchStore.getState().removeTab('b2')
+  assert.equal(useWorkbenchStore.getState().root.children[0].activeTabId, 'a2')
+
+  // Merging the last two panes leaves one pane; a pane can't merge into itself or a missing pane.
+  useWorkbenchStore.getState().mergePaneInto('right', 'right')
+  useWorkbenchStore.getState().mergePaneInto('right', 'gone')
+  assert.equal(useWorkbenchStore.getState().root.kind, 'split')
+  useWorkbenchStore.getState().mergePaneInto('right', 'left')
+  state = useWorkbenchStore.getState()
+  assert.equal(state.root.kind, 'pane')
+  assert.deepEqual(state.root.tabIds, ['a1', 'a2', 'b1', 'b3', 'c1'])
+  assert.equal(state.root.activeTabId, 'c1')
+})

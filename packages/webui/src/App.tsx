@@ -18,7 +18,7 @@ import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, 
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
 import WorkbenchStatusBar from './components/WorkbenchStatusBar'
-import WorkbenchPane, { type WorkbenchPaneProps } from './components/WorkbenchPane'
+import WorkbenchPane, { measurePaneRects, type WorkbenchPaneProps } from './components/WorkbenchPane'
 import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
@@ -34,7 +34,7 @@ import { useWorkbenchStore } from './workbench/store'
 import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import type { SystemSection } from './components/SystemView'
 import type { UsagePeriod } from './usageOverview'
-import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
+import { createWorkbenchId, findAdjacentPanes, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
 import { makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileTarget, type CodeTarget, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { getNodeTargetAvailability, MASTER_NODE_TARGET, missingNodeTarget, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
@@ -551,7 +551,7 @@ function App() {
   const reorderTabs = useWorkbenchStore((state) => state.reorderTabs)
   const splitPaneWithTab = useWorkbenchStore((state) => state.splitPaneWithTab)
   const splitPaneWithNewTab = useWorkbenchStore((state) => state.splitPaneWithNewTab)
-  const closePane = useWorkbenchStore((state) => state.closePane)
+  const mergePaneInto = useWorkbenchStore((state) => state.mergePaneInto)
   const setPaneCollapsed = useWorkbenchStore((state) => state.setPaneCollapsed)
   const updateSplitSizes = useWorkbenchStore((state) => state.updateSplitSizes)
 
@@ -2023,7 +2023,6 @@ function App() {
       .map((tabId) => tabsById[tabId])
       .filter((tab): tab is WorkbenchTab => !!tab)
     const activeTab = pane.activeTabId ? (tabsById[pane.activeTabId] || null) : null
-    const otherPaneIds = paneIds.filter((id) => id !== paneId)
 
     const handleFocus = (targetPaneId: string) => {
       focusPane(targetPaneId)
@@ -2041,18 +2040,12 @@ function App() {
       }
     }
 
-    const handleClosePane = () => {
-      if (otherPaneIds.length === 0) return
-      if (pane.tabIds.length > 0) {
-        pane.tabIds.forEach((tabId, index) => {
-          moveTabToPane(tabId, otherPaneIds[0], { activate: index === pane.tabIds.length - 1 })
-        })
-      }
-      closePane(paneId)
-      const nextActive = findPaneNode(useWorkbenchStore.getState().root, otherPaneIds[0])?.activeTabId
-      if (nextActive) {
-        navigateToTab(nextActive)
-      }
+    // Merging only rearranges tabs: no tab or resource closes, and the destination shows the tab
+    // the merged pane showed.
+    const handleMergePane = (targetPaneId: string) => {
+      mergePaneInto(paneId, targetPaneId)
+      const nextActive = findPaneNode(useWorkbenchStore.getState().root, targetPaneId)?.activeTabId
+      if (nextActive) navigateToTab(nextActive)
     }
 
     return {
@@ -2067,7 +2060,7 @@ function App() {
       dragEnabled: !isMobile,
       showPaneControls: !isMobile,
       hideTabStrip: isMobile || paneTabs.length === 1 && paneTabs[0].type !== 'vscode' && !windowFramed,
-      canClosePane: paneIds.length > 1,
+      multiPane: paneIds.length > 1,
       onFocusPane: handleFocus,
       onSetCollapsed: (targetPaneId, collapsed) => {
         setPaneCollapsed(targetPaneId, collapsed)
@@ -2089,9 +2082,14 @@ function App() {
       onCloseAllTabs: () => { void closePaneTabsByPredicate(paneId, () => true) },
       onSplitRight: () => handleSplit('right'),
       onSplitDown: () => handleSplit('bottom'),
-      onClosePane: paneTabs.length > 0 && paneTabs.every(tab => tab.type === 'terminal')
-        ? () => { setPaneCollapsed(paneId, true); void closePaneTabsByPredicate(paneId, () => true) }
-        : handleClosePane,
+      getMergeTargets: () => {
+        const state = useWorkbenchStore.getState()
+        return findAdjacentPanes(state.root, paneId, measurePaneRects()).map(({ paneId: targetPaneId, edge }) => {
+          const shownTabId = findPaneNode(state.root, targetPaneId)?.activeTabId
+          return { paneId: targetPaneId, edge, title: (shownTabId && state.tabsById[shownTabId]?.title) || '' }
+        })
+      },
+      onMergePane: handleMergePane,
       contentSlot: activeTab
         ? <WorkbenchContentSlot paneId={paneId} soleTab={paneTabs.length === 1 && activeTab.type !== 'vscode'} tabType={activeTab.type} />
         : (

@@ -1,11 +1,25 @@
-import type { ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useDndContext, useDroppable } from '@dnd-kit/core'
-import { Columns2, Minus, PanelLeftOpen, PanelTopOpen, Rows2, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns2, Minus, MoreHorizontal, PanelLeftOpen, PanelTopOpen, Rows2, X } from 'lucide-react'
 import WorkbenchTabs, { type WorkbenchTabRevealRequest } from './WorkbenchTabs'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
-import type { WorkbenchTab } from '../workbench/types'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import type { WorkbenchPaneEdge, WorkbenchPaneRect, WorkbenchTab } from '../workbench/types'
 import { useI18n } from '../i18n/react'
 import { isHistoryButton } from '../workbenchShortcuts'
+
+/** A pane that this pane can merge into: it shares `edge`, and `title` names the tab it shows. */
+export type WorkbenchPaneMergeTarget = { paneId: string; edge: WorkbenchPaneEdge; title: string }
+
+/** The rendered box of every pane, for telling which panes actually touch. */
+export function measurePaneRects(): Map<string, WorkbenchPaneRect> {
+  const rects = new Map<string, WorkbenchPaneRect>()
+  document.querySelectorAll<HTMLElement>('[data-pane-id]').forEach((element) => {
+    const box = element.getBoundingClientRect()
+    if (element.dataset.paneId) rects.set(element.dataset.paneId, { left: box.left, top: box.top, right: box.right, bottom: box.bottom })
+  })
+  return rects
+}
 
 export interface WorkbenchPaneProps {
   paneId: string
@@ -19,7 +33,8 @@ export interface WorkbenchPaneProps {
   dragEnabled?: boolean
   showPaneControls?: boolean
   hideTabStrip?: boolean
-  canClosePane: boolean
+  /** The workbench has more than one pane. */
+  multiPane: boolean
   contentSlot: ReactNode
   onFocusPane: (paneId: string) => void
   onSetCollapsed: (paneId: string, collapsed: boolean) => void
@@ -32,7 +47,9 @@ export interface WorkbenchPaneProps {
   onCloseAllTabs: () => void
   onSplitRight: () => void
   onSplitDown: () => void
-  onClosePane: () => void
+  /** Read when the pane menu opens, so that it reflects the layout on screen. */
+  getMergeTargets: () => WorkbenchPaneMergeTarget[]
+  onMergePane: (targetPaneId: string) => void
 }
 
 const toolbarButtonClass = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-fw-border bg-fw-surface text-fw-text transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 dark:border-fw-border dark:bg-fw-surface dark:text-fw-text dark:hover:bg-fw-hover'
@@ -55,25 +72,109 @@ function ToolbarButton({ title, disabled, onClick, children, collapseMarker }: {
   )
 }
 
-export function WorkbenchPaneToolbar({
-  paneId,
-  collapsed,
-  verticalRail,
-  canClosePane,
-  onSetCollapsed,
-  onClosePane,
-}: {
+const MERGE_ITEMS = {
+  left: { label: 'workbench.pane.mergeLeft', named: 'workbench.pane.mergeLeftNamed', Icon: ArrowLeftToLine },
+  right: { label: 'workbench.pane.mergeRight', named: 'workbench.pane.mergeRightNamed', Icon: ArrowRightToLine },
+  top: { label: 'workbench.pane.mergeUp', named: 'workbench.pane.mergeUpNamed', Icon: ArrowUpToLine },
+  bottom: { label: 'workbench.pane.mergeDown', named: 'workbench.pane.mergeDownNamed', Icon: ArrowDownToLine },
+} as const
+
+export type WorkbenchPaneToolbarProps = {
   paneId: string
   collapsed: boolean
   verticalRail: boolean
-  canClosePane: boolean
+  multiPane: boolean
+  tabCount: number
   onSetCollapsed: (paneId: string, collapsed: boolean) => void
-  onClosePane: () => void
-}) {
+  getMergeTargets: () => WorkbenchPaneMergeTarget[]
+  onMergePane: (targetPaneId: string) => void
+  onCloseAllTabs: () => void
+}
+
+/**
+ * The pane's own actions, apart from the tabs' Close: merging its tabs into a neighboring pane,
+ * which only rearranges them, and closing all of its tabs, which closes each one.
+ */
+function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, onCloseAllTabs }: Omit<WorkbenchPaneToolbarProps, 'paneId' | 'collapsed' | 'verticalRail' | 'onSetCollapsed'>) {
+  const { t } = useI18n()
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; keyboard: boolean; targets: WorkbenchPaneMergeTarget[] } | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const entries = useMemo<ContextMenuEntry[]>(() => {
+    if (!menu) return []
+    const result: ContextMenuEntry[] = menu.targets.map((target) => {
+      const item = MERGE_ITEMS[target.edge]
+      // Several panes along one edge are told apart by the tab each one shows, in their order on screen.
+      const named = !!target.title && menu.targets.filter((other) => other.edge === target.edge).length > 1
+      const label = named ? t(item.named, { title: target.title }) : t(item.label)
+      return {
+        key: `merge:${target.paneId}`,
+        label: <span className="block max-w-[18rem] truncate">{label}</span>,
+        title: named ? label : undefined,
+        icon: <item.Icon className="h-4 w-4" />,
+        onSelect: () => onMergePane(target.paneId),
+      }
+    })
+    if (tabCount > 1) {
+      if (result.length) result.push({ key: 'separator-close', type: 'separator' })
+      result.push({
+        key: 'close-tabs',
+        label: t('workbench.pane.closeTabs', { count: tabCount }),
+        icon: <X className="h-4 w-4" />,
+        onSelect: onCloseAllTabs,
+      })
+    }
+    return result
+  }, [menu, onCloseAllTabs, onMergePane, t, tabCount])
+
+  // Every pane of a split has a neighbor; a lone pane offers only closing several tabs.
+  if (!multiPane && tabCount < 2) return null
+  const open = (anchor: HTMLElement, keyboard: boolean) => setMenu({ anchor, keyboard, targets: multiPane ? getMergeTargets() : [] })
+  const title = t('workbench.pane.actions')
+  // The menu renders in a portal but its events still pass through the pane in React; they must not
+  // focus the pane or start a pane drag before an item acts.
+  const stop = (event: SyntheticEvent) => event.stopPropagation()
+  return (
+    <span className="contents" onPointerDown={stop} onMouseDown={stop}>
+      <button
+        ref={buttonRef}
+        type="button"
+        data-workbench-pane-actions
+        className={`${toolbarButtonClass} ${menu ? 'bg-fw-hover text-fw-text-strong' : ''}`}
+        title={title}
+        aria-label={title}
+        aria-haspopup="menu"
+        aria-expanded={!!menu}
+        // A keyboard-activated click has no pointer position (detail 0).
+        onClick={(event) => { if (menu) setMenu(null); else open(event.currentTarget, event.detail === 0) }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' || menu) return
+          event.preventDefault()
+          open(event.currentTarget, true)
+        }}
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </button>
+      <ContextMenu
+        open={!!menu}
+        anchor={menu?.anchor}
+        preferredPlacement="bottom-end"
+        focusOnOpen={menu?.keyboard}
+        entries={entries}
+        onClose={() => {
+          const keyboard = menu?.keyboard
+          setMenu(null)
+          if (keyboard && buttonRef.current?.isConnected) buttonRef.current.focus({ preventScroll: true })
+        }}
+      />
+    </span>
+  )
+}
+
+export function WorkbenchPaneToolbar({ paneId, collapsed, verticalRail, multiPane, onSetCollapsed, ...menu }: WorkbenchPaneToolbarProps) {
   const { t } = useI18n()
   return (
     <>
-      {(canClosePane || collapsed) && (
+      {(multiPane || collapsed) && (
         <ToolbarButton
           title={collapsed ? t('workbench.pane.expand') : t('workbench.pane.collapse')}
           collapseMarker={paneId}
@@ -84,11 +185,7 @@ export function WorkbenchPaneToolbar({
             : <Minus className="h-4 w-4" />}
         </ToolbarButton>
       )}
-      {canClosePane && (
-        <ToolbarButton title={t('workbench.pane.close')} onClick={onClosePane}>
-          <X className="h-4 w-4" />
-        </ToolbarButton>
-      )}
+      <PaneActionsMenu multiPane={multiPane} {...menu} />
     </>
   )
 }
@@ -135,7 +232,7 @@ export default function WorkbenchPane({
   dragEnabled = true,
   showPaneControls = true,
   hideTabStrip = false,
-  canClosePane,
+  multiPane,
   contentSlot,
   onFocusPane,
   onSetCollapsed,
@@ -148,7 +245,8 @@ export default function WorkbenchPane({
   onCloseAllTabs,
   onSplitRight,
   onSplitDown,
-  onClosePane,
+  getMergeTargets,
+  onMergePane,
 }: WorkbenchPaneProps) {
   const { t } = useI18n()
   const verticalRail = collapseDirection === 'row'
@@ -160,16 +258,19 @@ export default function WorkbenchPane({
       paneId={paneId}
       collapsed={collapsed}
       verticalRail={verticalRail}
-      canClosePane={canClosePane}
+      multiPane={multiPane}
+      tabCount={tabs.length}
       onSetCollapsed={onSetCollapsed}
-      onClosePane={onClosePane}
+      getMergeTargets={getMergeTargets}
+      onMergePane={onMergePane}
+      onCloseAllTabs={onCloseAllTabs}
     />
   )
 
   return (
     <WorkbenchPaneDragArea
       paneId={paneId}
-      enabled={collapsed && canClosePane && dragEnabled}
+      enabled={collapsed && multiPane && dragEnabled}
       data-pane-id={paneId}
       data-workbench-focused={focused || undefined}
       data-workbench-collapsed-pane={collapsed ? 'true' : undefined}
@@ -218,7 +319,7 @@ export default function WorkbenchPane({
               revealRequest={revealRequest}
               focused={focused}
               dragEnabled={dragEnabled}
-              paneDragEnabled={canClosePane && dragEnabled}
+              paneDragEnabled={multiPane && dragEnabled}
               toolbar={(
                 <>
                   {showPaneControls && tabs.length !== 1 && (

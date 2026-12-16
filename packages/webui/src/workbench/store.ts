@@ -71,7 +71,7 @@ export type WorkbenchStoreState = WorkbenchPersistedState & {
   splitPaneWithNewTab: (sourcePaneId: string, tab: WorkbenchTab, edge: 'left' | 'right' | 'top' | 'bottom', sizes?: [number, number]) => string | null
   dockTabToPaneEdge: (tabId: string, targetPaneId: string, edge: 'left' | 'right' | 'top' | 'bottom', sizes?: [number, number]) => string | null
   movePaneToEdge: (sourcePaneId: string, targetPaneId: string, edge: 'left' | 'right' | 'top' | 'bottom') => void
-  closePane: (paneId: string) => void
+  mergePaneInto: (sourcePaneId: string, targetPaneId: string) => void
   updateSplitSizes: (splitId: string, sizes: number[]) => void
   reconcileTabs: (updater: (tabsById: Record<string, WorkbenchTab>, root: WorkbenchLayoutNode) => { tabsById: Record<string, WorkbenchTab>; root: WorkbenchLayoutNode }) => void
 }
@@ -533,22 +533,34 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()(persist((set) => 
     })
   },
 
-  closePane: (paneId) => {
-    set((state) => {
-      const pane = findPaneNode(state.root, paneId)
-      if (!pane) return state
+  // Layout only: tab records, preview flags and their contents stay as they are.
+  mergePaneInto: (sourcePaneId, targetPaneId) => {
+    if (sourcePaneId === targetPaneId) return
 
-      const tabIdsToRemove = new Set(pane.tabIds)
-      const nextTabsById = Object.fromEntries(Object.entries(state.tabsById).filter(([tabId]) => !tabIdsToRemove.has(tabId)))
-      const nextRoot = removePaneFromLayout(state.root, paneId).node
-      const nextPaneIds = getPaneIds(nextRoot)
-      const focusedPaneId = selectFocusedPaneAfterRemoval(state.focusedPaneId, state.recentPaneIds, nextPaneIds)
+    set((state) => {
+      const source = findPaneNode(state.root, sourcePaneId)
+      const target = findPaneNode(state.root, targetPaneId)
+      if (!source || !target) return state
+
+      // The source's tabs follow the destination's in their order, and the tab the source showed
+      // stays in view. Closing it returns to what the destination showed before.
+      const tabIds = [...target.tabIds, ...source.tabIds.filter((tabId) => !target.tabIds.includes(tabId))]
+      const activeTabId = source.activeTabId || target.activeTabId
+      const recentTabIds = normalizeRecentIds([
+        ...(target.activeTabId ? [target.activeTabId] : []),
+        ...(source.recentTabIds || []),
+        ...(target.recentTabIds || []),
+      ], activeTabId, tabIds)
+      const merged = mapLayoutTree(state.root, (node) => {
+        if (node.kind !== 'pane' || node.id !== targetPaneId) return node
+        return { ...node, tabIds, activeTabId, recentTabIds, collapsed: false }
+      })
+      const nextRoot = removePaneFromLayout(merged, sourcePaneId, targetPaneId).node
 
       return {
-        tabsById: nextTabsById,
         root: nextRoot,
-        focusedPaneId,
-        recentPaneIds: normalizeRecentIds(state.recentPaneIds, focusedPaneId, nextPaneIds),
+        focusedPaneId: targetPaneId,
+        recentPaneIds: recordRecentPaneIds(state.recentPaneIds, state.focusedPaneId, targetPaneId, getPaneIds(nextRoot)),
       }
     })
   },

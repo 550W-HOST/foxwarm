@@ -1,6 +1,6 @@
 import { codeTabId } from '../vscodeWeb'
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity'
-import type { WorkbenchLayoutNode, WorkbenchPaneNode, WorkbenchPersistedState, WorkbenchSplitNode, WorkbenchTab } from './types'
+import type { WorkbenchLayoutNode, WorkbenchPaneEdge, WorkbenchPaneNode, WorkbenchPaneRect, WorkbenchPersistedState, WorkbenchSplitNode, WorkbenchTab } from './types'
 
 const DEFAULT_SPLIT_SIZES: [number, number] = [50, 50]
 
@@ -153,6 +153,88 @@ export function findPaneBelow(node: WorkbenchLayoutNode, paneId: string): Workbe
   return null
 }
 
+/** Each pane's box in the unit square, divided by the stored split sizes. */
+export function getPaneLayoutRects(
+  node: WorkbenchLayoutNode,
+  rect: WorkbenchPaneRect = { left: 0, top: 0, right: 1, bottom: 1 },
+  result: Map<string, WorkbenchPaneRect> = new Map(),
+): Map<string, WorkbenchPaneRect> {
+  if (isPaneNode(node)) {
+    result.set(node.id, rect)
+    return result
+  }
+  const shares = node.children.map((_child, index) => Math.max(0, Number(node.sizes[index]) || 0))
+  const total = shares.reduce((sum, share) => sum + share, 0)
+  let offset = 0
+  node.children.forEach((child, index) => {
+    const start = offset
+    offset += total > 0 ? shares[index] / total : 1 / node.children.length
+    getPaneLayoutRects(child, node.direction === 'row'
+      ? { ...rect, left: rect.left + (rect.right - rect.left) * start, right: rect.left + (rect.right - rect.left) * offset }
+      : { ...rect, top: rect.top + (rect.bottom - rect.top) * start, bottom: rect.top + (rect.bottom - rect.top) * offset }, result)
+  })
+  return result
+}
+
+const EDGE_SPLIT_DIRECTION: Record<WorkbenchPaneEdge, 'row' | 'column'> = { left: 'row', right: 'row', top: 'column', bottom: 'column' }
+const OPPOSITE_EDGE: Record<WorkbenchPaneEdge, WorkbenchPaneEdge> = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' }
+
+/** The panes of a subtree that lie along one of its edges. */
+function getPanesAlongEdge(node: WorkbenchLayoutNode, edge: WorkbenchPaneEdge): WorkbenchPaneNode[] {
+  if (isPaneNode(node)) return [node]
+  if (node.direction !== EDGE_SPLIT_DIRECTION[edge]) return node.children.flatMap((child) => getPanesAlongEdge(child, edge))
+  const child = edge === 'left' || edge === 'top' ? node.children[0] : node.children[node.children.length - 1]
+  return child ? getPanesAlongEdge(child, edge) : []
+}
+
+/**
+ * The panes that share an edge with `paneId`, edge by edge (left, right, top, bottom) and in order
+ * along that edge (top to bottom, left to right). The split tree decides which panes face the edge;
+ * their boxes decide which of them overlap it. `measured` boxes, such as the rendered panes, are used
+ * when they cover every pane, since collapsed panes don't take their stored share.
+ */
+export function findAdjacentPanes(
+  root: WorkbenchLayoutNode,
+  paneId: string,
+  measured?: ReadonlyMap<string, WorkbenchPaneRect>,
+): Array<{ paneId: string; edge: WorkbenchPaneEdge }> {
+  const path = findPanePath(root, paneId)
+  if (!path) return []
+  const paneIds = getPaneIds(root)
+  const useMeasured = !!measured && paneIds.every((id) => measured.has(id))
+  const rects = useMeasured ? measured : getPaneLayoutRects(root)
+  // Rendered boxes are pixels with a resize gutter between neighbors; the unit square is exact.
+  const minimumOverlap = useMeasured ? 1 : 1e-6
+  const source = rects.get(paneId)
+  if (!source) return []
+
+  const result: Array<{ paneId: string; edge: WorkbenchPaneEdge }> = []
+  for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
+    const before = edge === 'left' || edge === 'top'
+    let neighbor: WorkbenchLayoutNode | null = null
+    for (let index = path.length - 1; index >= 0 && !neighbor; index -= 1) {
+      const { split, childIndex } = path[index]
+      if (split.direction !== EDGE_SPLIT_DIRECTION[edge]) continue
+      neighbor = split.children[before ? childIndex - 1 : childIndex + 1] || null
+    }
+    if (!neighbor) continue
+
+    const across = edge === 'left' || edge === 'right'
+      ? (rect: WorkbenchPaneRect) => [rect.top, rect.bottom] as const
+      : (rect: WorkbenchPaneRect) => [rect.left, rect.right] as const
+    const [sourceStart, sourceEnd] = across(source)
+    const facing = getPanesAlongEdge(neighbor, OPPOSITE_EDGE[edge]).flatMap((pane) => {
+      const rect = rects.get(pane.id)
+      if (!rect) return []
+      const [start, end] = across(rect)
+      return Math.min(end, sourceEnd) - Math.max(start, sourceStart) >= minimumOverlap ? [{ paneId: pane.id, start }] : []
+    })
+    facing.sort((a, b) => a.start - b.start)
+    facing.forEach((pane) => result.push({ paneId: pane.paneId, edge }))
+  }
+  return result
+}
+
 export function mapLayoutTree(node: WorkbenchLayoutNode, updater: (node: WorkbenchLayoutNode) => WorkbenchLayoutNode): WorkbenchLayoutNode {
   const nextNode = isSplitNode(node)
     ? updater({
@@ -200,22 +282,28 @@ type RemovePaneResult = {
   removed: boolean
 }
 
-export function removePaneFromLayout(node: WorkbenchLayoutNode, paneId: string): RemovePaneResult {
+/**
+ * Removes a pane and collapses the splits it leaves with one child. When `receiverPaneId` lies in
+ * the removed pane's direct neighbor within the same split, that neighbor takes the removed share.
+ */
+export function removePaneFromLayout(node: WorkbenchLayoutNode, paneId: string, receiverPaneId?: string): RemovePaneResult {
   if (isPaneNode(node)) {
     return { node, removed: false }
   }
 
   let removed = false
+  let removedShare: { index: number; size: number } | null = null
   const nextChildren: WorkbenchLayoutNode[] = []
   const nextSizes: number[] = []
 
   node.children.forEach((child, index) => {
     if (isPaneNode(child) && child.id === paneId) {
       removed = true
+      removedShare = { index: nextChildren.length, size: node.sizes[index] ?? 1 }
       return
     }
 
-    const result = removePaneFromLayout(child, paneId)
+    const result = removePaneFromLayout(child, paneId, receiverPaneId)
     removed = removed || result.removed
     nextChildren.push(result.node)
     nextSizes.push(node.sizes[index] ?? 1)
@@ -223,6 +311,13 @@ export function removePaneFromLayout(node: WorkbenchLayoutNode, paneId: string):
 
   if (!removed) {
     return { node, removed: false }
+  }
+
+  const share = removedShare as { index: number; size: number } | null
+  if (share && receiverPaneId) {
+    const receiverIndex = [share.index - 1, share.index]
+      .find((index) => index >= 0 && index < nextChildren.length && !!findPaneNode(nextChildren[index], receiverPaneId))
+    if (receiverIndex !== undefined) nextSizes[receiverIndex] += share.size
   }
 
   if (nextChildren.length === 0) {

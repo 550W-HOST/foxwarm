@@ -113,20 +113,22 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
       onSelect: () => onCloseTab(contextMenuTab.id),
     })
 
-    entries.push({ key: 'separator-bulk-close', type: 'separator' })
-    entries.push({
-      key: 'close-others',
-      label: t('workbench.menu.closeOthers'),
-      icon: <X className="h-4 w-4" />,
-      disabled: tabs.length <= 1,
-      onSelect: () => onCloseOtherTabs(contextMenuTab.id),
-    })
-    entries.push({
-      key: 'close-all',
-      label: t('workbench.menu.closeAll'),
-      icon: <X className="h-4 w-4" />,
-      onSelect: onCloseAllTabs,
-    })
+    // With one tab in the pane, Close already says it all.
+    if (tabs.length > 1) {
+      entries.push({ key: 'separator-bulk-close', type: 'separator' })
+      entries.push({
+        key: 'close-others',
+        label: t('workbench.menu.closeOthers'),
+        icon: <X className="h-4 w-4" />,
+        onSelect: () => onCloseOtherTabs(contextMenuTab.id),
+      })
+      entries.push({
+        key: 'close-all',
+        label: t('workbench.menu.closeAll'),
+        icon: <X className="h-4 w-4" />,
+        onSelect: onCloseAllTabs,
+      })
+    }
 
     return entries
   }, [canMoveTabToNewWindow, contextMenuTab, onCloseAllTabs, onCloseOtherTabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, tabs.length, t])
