@@ -2583,7 +2583,7 @@ html[data-foxwarm-theme] .collapsed-session-tile {
 }
 
 .theme-manager { container: foxwarm-theme-manager / inline-size; }
-.theme-choice-columns { display: grid; gap: 20px; }
+.theme-choice-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 @container foxwarm-theme-manager (min-width: 640px) {
   .theme-choice-paired { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

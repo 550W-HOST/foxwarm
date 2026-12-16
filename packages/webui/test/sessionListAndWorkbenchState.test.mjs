@@ -122,6 +122,25 @@ test('workbench normalization preserves positions and selection of old pages as 
   assert.deepEqual(normalizePersistedWorkbenchState(nodesOnly), nodesOnly)
 })
 
+test('saved General locations reopen as one Appearance section', async () => {
+  const { normalizePersistedWorkbenchState } = await loadTypeScriptModule('../src/workbench/utils.ts')
+  const normalize = (...tabs) => normalizePersistedWorkbenchState({
+    version: 4, tabsById: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    root: { id: 'pane', kind: 'pane', tabIds: tabs.map(tab => tab.id), activeTabId: tabs[0].id },
+    focusedPaneId: 'pane',
+  })
+  const center = { id: 'system:agents', type: 'agents', title: 'Management', section: 'general' }
+  const general = { id: 'manage:general', type: 'manage', title: 'General', section: 'general' }
+  const appearance = { id: 'manage:appearance', type: 'manage', title: 'Appearance', section: 'appearance' }
+  assert.equal(normalize(center).tabsById[center.id].section, 'appearance')
+  const migrated = normalize(general)
+  assert.equal(migrated.root.activeTabId, appearance.id)
+  assert.equal(migrated.tabsById[appearance.id].section, 'appearance')
+  assert.deepEqual(normalizePersistedWorkbenchState(migrated), migrated)
+  assert.deepEqual(normalize(general, appearance).root.tabIds, [appearance.id])
+  assert.equal(normalize(center, appearance).tabsById[center.id].section, 'overview')
+})
+
 test('overlapping global session refreshes cannot let an older response hide a new child', async () => {
   const {
     applyLatestSessionListRequest,

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, FileCode2, RefreshCw, XCircle } from 'lucide-react'
 import { confirmDiscardModels, protectModelsDraft } from '../management/modelsDraft'
-import { ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
+import { AppearanceSearch, ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, managementAvailability, type ManagementAvailability } from '../management/offered'
 import type { ManagementSection, SetupSectionId } from '../management/sections'
 import { API_BASE_PATH } from '../config'
@@ -43,7 +43,8 @@ import NotificationSettings from './NotificationSettings'
 import SecretsPanel from './SecretsPanel'
 import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
-import WebUiBrandingSettings, { type WebUiBrandingSettingsValue } from './WebUiBrandingSettings'
+import WebUiBrandingSettings from './WebUiBrandingSettings'
+import type { WebUiBranding } from '../webUiBranding'
 import PlatformModelsSection from './PlatformModelsSection'
 import SetupLoadState from './SetupLoadState'
 import MembersPanel from './MembersPanel'
@@ -109,9 +110,8 @@ export interface SetupViewProps {
   showBrand?: boolean
   focusModelsRequest?: number
   onFocusModelsRequestHandled?: (request: number) => void
-  webUiSettings?: WebUiBrandingSettingsValue
-  onInstanceNameChange?: (name: string) => Promise<void> | void
-  onTabIconChange?: (tabIcon: string) => Promise<void> | void
+  webUiSettings?: WebUiBranding
+  onBrandingSaved?: (value: WebUiBranding) => void
 }
 
 const DEFAULT_MODELS_YAML = defaultModelsYaml()
@@ -183,15 +183,29 @@ function normalizeWeixinQrPayload(value: string): { imageSrc: string | null; raw
 
 /**
  * The settings sections of the Management center (Models, Channels, MCP, Tool authorization,
- * Secrets, General, Members, Agent transfers, Config file, Appearance, Notifications), and the first-run
+ * Secrets, Members, Agent transfers, Config file, Appearance, Notifications), and the first-run
  * Models step. One instance owns `/setup/status`, the Models and config YAML drafts and their
  * saves, and renders each requested section; a section mounts its panel when first requested.
  */
-export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onInstanceNameChange, onTabIconChange }: SetupViewProps) {
+export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved }: SetupViewProps) {
   const { t } = useI18n()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
   const modelsOwner = forced ? 'first-run' : targets.find(target => target.section === 'models')?.owner
+  const appearanceActive = isActive('appearance')
+  const [appearanceFocus, setAppearanceFocus] = useContext(AppearanceSearch)
+  useEffect(() => {
+    if (!appearanceActive || !appearanceFocus) return
+    const selector = {
+      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon',
+      theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
+    }[appearanceFocus]
+    const field = document.querySelector<HTMLElement>(`#setup-panel-appearance ${selector}`)
+    if (!field) return
+    field.scrollIntoView({ block: 'center' })
+    field.focus({ preventScroll: true })
+    setAppearanceFocus(null)
+  }, [appearanceActive, appearanceFocus, setAppearanceFocus, webUiSettings])
   const configActive = isActive('config')
   const authorizationActive = isActive('authorization')
   const [modelsEditorFocusRequest, setModelsEditorFocusRequest] = useState(0)
@@ -1062,22 +1076,18 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           <ManagementSectionActions>{transferCapability && refreshAction('transfers')}</ManagementSectionActions>
           <div className="mx-auto w-full max-w-5xl">{transferCapability ? <AgentTransfersPanel active={isActive('transfers')} capability={transferCapability} refreshRequest={panelRefresh.transfers || 0} /> : status ? <p className="text-sm text-fw-text-muted">{t('management.transfers.unavailable')}</p> : loadState}</div>
         </section>
-      case 'general':
-        return <section id="setup-panel-general" data-setup-section="general" className={sectionClass}>
-          <div className="mx-auto w-full max-w-5xl">
-            {webUiSettings && onInstanceNameChange && onTabIconChange
-              ? <WebUiBrandingSettings value={webUiSettings} onInstanceNameChange={onInstanceNameChange} onTabIconChange={onTabIconChange} />
-              : <SetupLoadState error={null} onRetry={() => {}} />}
-          </div>
-        </section>
       case 'notifications':
         return <section id="setup-panel-notifications" data-setup-section="notifications" className={sectionClass}><div className="mx-auto w-full max-w-5xl"><NotificationSettings /></div></section>
       case 'appearance':
         return <section id="setup-panel-appearance" data-setup-section="appearance" className={sectionClass}>
-          <div className="mx-auto w-full max-w-5xl">
-            <ThemeManager />
-            <FoxLoaderPreview />
-            <LanguageSettings />
+          <div className="mx-auto w-full max-w-3xl space-y-7">
+            {webUiSettings && onBrandingSaved && <WebUiBrandingSettings value={webUiSettings} onSaved={onBrandingSaved} />}
+            {appearanceActive && <section>
+              <h2 className="mb-3 text-base font-semibold text-fw-text-strong">{t('appearance.thisDevice')}</h2>
+              <LanguageSettings />
+              <ThemeManager />
+              <FoxLoaderPreview />
+            </section>}
           </div>
         </section>
     }

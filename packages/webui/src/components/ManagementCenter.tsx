@@ -7,20 +7,20 @@ import MobilePageHeader from './MobilePageHeader'
 import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n/core'
 import { sectionLabel, SECTION_TEXT, MANAGEMENT_GROUPS, type ManagementSection } from '../management/sections'
-import { useManagementHost } from '../management/ManagementRuntime'
+import { AppearanceSearch, useManagementHost, type AppearanceTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, useOfferedSections, type ManagementAvailability } from '../management/offered'
 
 /** Settings inside sections that search also finds. */
-const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSection; keywords?: string }> = [
+const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSection; keywords?: string; focus?: AppearanceTarget }> = [
   { label: 'management.anchor.defaultModel', section: 'models', keywords: 'default' },
   { label: 'management.anchor.aliases', section: 'models', keywords: 'alias' },
   { label: 'management.anchor.advisor', section: 'models', keywords: 'advisor' },
   { label: 'management.anchor.addProvider', section: 'models', keywords: 'provider' },
   { label: 'management.anchor.modelsYaml', section: 'models', keywords: 'yaml' },
-  { label: 'management.anchor.language', section: 'appearance', keywords: 'language' },
-  { label: 'management.anchor.theme', section: 'appearance', keywords: 'theme dark' },
-  { label: 'management.anchor.instanceName', section: 'general', keywords: 'name' },
-  { label: 'management.anchor.tabIcon', section: 'general', keywords: 'icon favicon' },
+  { label: 'management.anchor.language', section: 'appearance', keywords: 'language', focus: 'language' },
+  { label: 'management.anchor.theme', section: 'appearance', keywords: 'theme dark', focus: 'theme' },
+  { label: 'management.anchor.instanceName', section: 'appearance', keywords: 'name general', focus: 'instanceName' },
+  { label: 'management.anchor.tabIcon', section: 'appearance', keywords: 'icon favicon', focus: 'tabIcon' },
   { label: 'management.anchor.weixin', section: 'channels', keywords: 'weixin wechat qr' },
   { label: 'management.anchor.oauth', section: 'mcp', keywords: 'oauth' },
   { label: 'management.anchor.agentRules', section: 'agents', keywords: 'rules' },
@@ -60,7 +60,7 @@ function writeStored(key: string, value: string | null) {
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value) } catch { /* storage unavailable */ }
 }
 
-type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey }
+type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: AppearanceTarget }
 
 function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean) {
   const { t, locale } = useI18n()
@@ -80,7 +80,10 @@ function useNavSearch(query: string, sections: readonly ManagementSection[], ava
       if (anchor.label === 'management.anchor.exportAgent' && !availability?.transfers?.export) continue
       if (anchor.label === 'management.anchor.importAgent' && !availability?.transfers?.import) continue
       if (anchor.label === 'management.anchor.platform' && !platform) continue
-      if (offered.has(anchor.section) && matches([t(anchor.label), anchor.keywords || ''])) rows.push({ key: `anchor:${anchor.label}`, section: anchor.section, label: anchor.label })
+      const synonyms = anchor.focus === 'instanceName' ? t('management.keywords.identity') : ''
+      if (offered.has(anchor.section) && matches([t(anchor.label), anchor.keywords || '', synonyms])) {
+        rows.push({ key: `anchor:${anchor.label}`, section: anchor.section, label: anchor.label, focus: anchor.focus })
+      }
     }
     return rows
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -109,7 +112,7 @@ function NavList({ section, sections, rows, highlighted, onSelect, badges, elsew
   sections: readonly ManagementSection[]
   rows: NavRow[] | null
   highlighted: number
-  onSelect: (section: ManagementSection) => void
+  onSelect: (row: NavRow) => void
   badges: ManagementBadges
   elsewhere: ReadonlySet<ManagementSection>
   variant: 'column' | 'popover' | 'phone'
@@ -125,7 +128,7 @@ function NavList({ section, sections, rows, highlighted, onSelect, badges, elsew
     const hint = rows ? (row.label ? t(sectionLabel(row.section)) : groupLabel(row.section) ? t(groupLabel(row.section)!) : null) : null
     const label = row.label ? t(row.label) : t(sectionLabel(row.section))
     if (phone) return <button key={row.key} type="button" data-management-nav={row.label ? undefined : row.section} data-management-nav-anchor={row.label ? row.section : undefined}
-      onClick={() => onSelect(row.section)} className="flex min-h-11 w-full items-center gap-3 border-t border-fw-border-muted px-3.5 py-1.5 text-left first:border-t-0 active:bg-fw-hover">
+      onClick={() => onSelect(row)} className="flex min-h-11 w-full items-center gap-3 border-t border-fw-border-muted px-3.5 py-1.5 text-left first:border-t-0 active:bg-fw-hover">
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-fw-surface-sunken text-fw-text"><Icon className="h-4 w-4" /></span>
       <span className="min-w-0 flex-1 truncate text-[15px] text-fw-text-strong">{label}</span>
       {hint && <span className="shrink-0 text-[13px] text-fw-text-muted">{hint}</span>}
@@ -133,7 +136,7 @@ function NavList({ section, sections, rows, highlighted, onSelect, badges, elsew
       <ChevronRight className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
     </button>
     return <button key={row.key} type="button" data-management-nav={row.label ? undefined : row.section} data-management-nav-anchor={row.label ? row.section : undefined}
-      aria-current={current ? 'page' : undefined} data-highlighted={index >= 0 && index === highlighted || undefined} onClick={() => onSelect(row.section)}
+      aria-current={current ? 'page' : undefined} data-highlighted={index >= 0 && index === highlighted || undefined} onClick={() => onSelect(row)}
       className={`group flex h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] ${current ? 'bg-fw-accent-surface font-medium text-fw-accent' : index >= 0 && index === highlighted ? 'bg-fw-hover text-fw-text-strong' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}>
       <Icon className={`h-4 w-4 shrink-0 ${current ? '' : 'text-fw-text-muted group-hover:text-fw-text'}`} aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -269,10 +272,12 @@ export default function ManagementCenter({
     if (rows) rootRef.current?.querySelector('[data-highlighted]')?.scrollIntoView({ block: 'nearest' })
   }, [rows, highlighted])
 
-  const select = (next: ManagementSection) => {
+  const [, setAppearanceFocus] = useContext(AppearanceSearch)
+  const select = (row: NavRow) => {
     setSwitcherOpen(false)
     setQuery('')
-    onSelect(next)
+    setAppearanceFocus(row.focus ?? null)
+    onSelect(row.section)
   }
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
@@ -282,7 +287,7 @@ export default function ManagementCenter({
       setHighlighted(index => rows.length ? (index + (event.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length : 0)
     } else if (event.key === 'Enter' && rows[highlighted]) {
       event.preventDefault()
-      select(rows[highlighted].section)
+      select(rows[highlighted])
     } else if (event.key === 'Escape') {
       event.preventDefault()
       if (query) setQuery(''); else setSwitcherOpen(false)

@@ -26,7 +26,7 @@ import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
 import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents } from './agentTransfers'
-import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
+import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
@@ -92,18 +92,6 @@ const SIDEBAR_WIDTH_STORAGE_KEY = 'foxwarm_sidebar_width_v1'
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'foxwarm_sidebar_collapsed_v1'
 const FOXWARM_TOKEN_KEY = 'foxwarm_token'
 const TERMINAL_REGISTRY_POLL_MS = 30_000
-const CUSTOM_FAVICON_LINK_ID = 'foxwarm-custom-favicon'
-
-type OriginalFaviconLink = {
-  link: HTMLLinkElement
-  rel: string
-  href: string | null
-  type: string | null
-  sizes: string | null
-}
-
-let originalFaviconLinks: OriginalFaviconLink[] | null = null
-
 const SetupView = lazy(() => import('./components/SetupView'))
 const TerminalView = lazy(() => import('./components/TerminalView'))
 
@@ -184,35 +172,6 @@ function formatSessionMoveError(details: ApiErrorDetails): string {
   }
 }
 
-function escapeSvgText(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
-}
-
-function buildSvgFaviconDataUrl(label: string): string | null {
-  const trimmed = label.trim()
-  if (!trimmed) return null
-
-  try {
-    const glyphCount = Array.from(trimmed).length
-    const fontSize = glyphCount <= 1 ? 92 : glyphCount <= 2 ? 76 : glyphCount <= 4 ? 54 : 38
-    const svg = [
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">',
-      '<rect width="128" height="128" fill="transparent"/>',
-      `<text x="64" y="68" text-anchor="middle" dominant-baseline="middle" font-size="${fontSize}" font-family="Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif">${escapeSvgText(trimmed)}</text>`,
-      '</svg>',
-    ].join('')
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
-  } catch (error) {
-    console.warn('Failed to build custom favicon', error)
-    return null
-  }
-}
-
 // A whole-pane drag starts from a wide header, so the compact overlay is centred on the pointer.
 const snapCenterToPointer: Modifier = ({ activatorEvent, draggingNodeRect, transform }) => {
   const pointer = activatorEvent ? getEventCoordinates(activatorEvent) : null
@@ -222,66 +181,6 @@ const snapCenterToPointer: Modifier = ({ activatorEvent, draggingNodeRect, trans
     x: transform.x + pointer.x - draggingNodeRect.left - draggingNodeRect.width / 2,
     y: transform.y + pointer.y - draggingNodeRect.top - draggingNodeRect.height / 2,
   }
-}
-
-function applyCustomTabIcon(tabIcon: string) {
-  const trimmed = tabIcon.trim()
-  const customLink = document.getElementById(CUSTOM_FAVICON_LINK_ID)
-
-  if (!trimmed) {
-    customLink?.remove()
-    originalFaviconLinks?.forEach((item) => {
-      item.link.rel = item.rel
-      if (item.href === null) item.link.removeAttribute('href')
-      else item.link.href = item.href
-      if (item.type === null) item.link.removeAttribute('type')
-      else item.link.type = item.type
-      if (item.sizes === null) item.link.removeAttribute('sizes')
-      else item.link.setAttribute('sizes', item.sizes)
-    })
-    originalFaviconLinks = null
-    return
-  }
-
-  const href = buildSvgFaviconDataUrl(trimmed)
-  if (!href) {
-    customLink?.remove()
-    return
-  }
-
-  if (!originalFaviconLinks) {
-    originalFaviconLinks = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]'))
-      .filter((link) => link.id !== CUSTOM_FAVICON_LINK_ID)
-      .map((link) => ({
-        link,
-        rel: link.rel,
-        href: link.getAttribute('href'),
-        type: link.getAttribute('type'),
-        sizes: link.getAttribute('sizes'),
-      }))
-  }
-
-  const link = customLink instanceof HTMLLinkElement ? customLink : document.createElement('link')
-  link.id = CUSTOM_FAVICON_LINK_ID
-  link.rel = 'icon'
-  link.type = 'image/svg+xml'
-  link.sizes = 'any'
-  link.href = href
-
-  if (!link.parentNode) {
-    document.head.appendChild(link)
-  }
-
-  // Some browsers keep using the first eligible favicon link instead of a new
-  // one appended later, especially when the document already has multiple PNG
-  // and SVG favicon candidates. Point every ordinary favicon candidate at the
-  // same generated icon so the tab updates consistently.
-  originalFaviconLinks.forEach((item) => {
-    item.link.rel = 'icon'
-    item.link.type = 'image/svg+xml'
-    item.link.setAttribute('sizes', 'any')
-    item.link.href = href
-  })
 }
 
 function LazyViewFallback({ label = 'Loading…' }: { label?: string }) {
@@ -979,8 +878,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }, [activeTerminals, allTabs, updateTab])
 
   useEffect(() => {
-    const trimmedInstanceName = webUiSettings.instanceName.trim()
-    const baseTitle = trimmedInstanceName ? `${trimmedInstanceName} · Foxwarm` : 'Foxwarm'
+    const baseTitle = webUiTitle(webUiSettings.instanceName)
     document.title = busyCount > 0 ? `[${busyCount} busy] ${baseTitle}` : baseTitle
   }, [busyCount, webUiSettings.instanceName])
 
@@ -2414,8 +2312,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 onAvailability: setAvailability, onMcpFailures: setMcpFailures, onSetupChanged: () => { void fetchSetupStatus() }, onModelsSaved: handleModelsSaved,
                 focusModelsRequest, onFocusModelsRequestHandled: handleFocusModelsRequestHandled,
                 webUiSettings: webUiSettingsLoaded ? webUiSettings : undefined,
-                onInstanceNameChange: value => saveWebUiBrandingField('instanceName', value, setWebUiSettings),
-                onTabIconChange: value => saveWebUiBrandingField('tabIcon', value, setWebUiSettings),
+                onBrandingSaved: setWebUiSettings,
               }}>
               {content}
               {renderStableContent()}

@@ -9,7 +9,7 @@ export const MANAGEMENT_SECTIONS = [
   'channels', 'mcp', 'timers', 'webhooks',
   'usage', 'activity', 'logs',
   'authorization', 'secrets',
-  'general', 'members', 'transfers', 'config',
+  'members', 'transfers', 'config',
   'appearance', 'notifications',
 ] as const
 
@@ -22,7 +22,7 @@ export const MANAGEMENT_GROUPS: ReadonlyArray<{ id: string; label: PlainMessageK
   { id: 'connections', label: 'management.group.connections', sections: ['channels', 'mcp', 'timers', 'webhooks'] },
   { id: 'monitoring', label: 'management.group.monitoring', sections: ['usage', 'activity', 'logs'] },
   { id: 'security', label: 'management.group.security', sections: ['authorization', 'secrets'] },
-  { id: 'instance', label: 'management.group.instance', sections: ['general', 'members', 'transfers', 'config'] },
+  { id: 'instance', label: 'management.group.instance', sections: ['members', 'transfers', 'config'] },
   { id: 'preferences', label: 'management.group.preferences', sections: ['appearance', 'notifications'] },
 ]
 
@@ -43,7 +43,6 @@ export const SECTION_TEXT = {
   logs: { label: 'management.section.logs', description: 'management.description.logs', keywords: 'management.keywords.logs' },
   authorization: { label: 'management.section.authorization', description: 'management.description.authorization', keywords: 'management.keywords.authorization' },
   secrets: { label: 'management.section.secrets', description: 'management.description.secrets', keywords: 'management.keywords.secrets' },
-  general: { label: 'management.section.general', description: 'management.description.general', keywords: 'management.keywords.general' },
   members: { label: 'members.tab', description: 'management.description.members', keywords: 'management.keywords.members' },
   transfers: { label: 'agentTransfers.tab', description: 'management.description.transfers', keywords: 'management.keywords.transfers' },
   config: { label: 'management.section.config', description: 'management.description.config', keywords: 'management.keywords.config' },
@@ -55,16 +54,18 @@ export const sectionLabel = (section: ManagementSection) => SECTION_TEXT[section
 
 export const SYSTEM_SECTION_IDS = ['overview', 'sessions', 'agents', 'nodes', 'timers', 'webhooks', 'usage', 'activity'] as const
 export type SystemSectionId = typeof SYSTEM_SECTION_IDS[number]
-export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'authorization', 'secrets', 'general', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const
+export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'authorization', 'secrets', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const
 export type SetupSectionId = typeof SETUP_SECTION_IDS[number]
 
 /**
  * Mount these on first visit; the last tab to show them retains their edits or ongoing jobs.
  */
-export const RETAINED_SECTIONS: ReadonlySet<ManagementSection> = new Set(['agents', 'models', 'config', 'authorization', 'mcp', 'secrets', 'members', 'transfers', 'tasks', 'general', 'channels'])
+export const RETAINED_SECTIONS: ReadonlySet<ManagementSection> = new Set(['agents', 'models', 'config', 'authorization', 'mcp', 'secrets', 'members', 'transfers', 'tasks', 'appearance', 'channels'])
 
-export function isManagementSection(value: unknown): value is ManagementSection {
-  return typeof value === 'string' && (MANAGEMENT_SECTIONS as readonly string[]).includes(value)
+/** General was merged into Appearance. Only persisted layouts and links can still name it. */
+export function readManagementSection(value: unknown): ManagementSection | null {
+  if (value === 'general') return 'appearance'
+  return MANAGEMENT_SECTIONS.find(section => section === value) ?? null
 }
 
 /** The Management center's tab; it kept the System tab's ID, so saved layouts and links still open it. */
@@ -74,8 +75,7 @@ export const DETACHED_TAB_PREFIX = 'manage:'
 export const detachedTabId = (section: ManagementSection) => `${DETACHED_TAB_PREFIX}${section}`
 export function detachedTabSection(tabId: string): ManagementSection | null {
   if (!tabId.startsWith(DETACHED_TAB_PREFIX)) return null
-  const section = tabId.slice(DETACHED_TAB_PREFIX.length)
-  return isManagementSection(section) ? section : null
+  return readManagementSection(tabId.slice(DETACHED_TAB_PREFIX.length))
 }
 
 /** A new center must never share a section with an existing detached tab. */

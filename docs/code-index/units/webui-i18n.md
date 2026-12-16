@@ -49,6 +49,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | --- | --- |
 | `sidebar` | Brand row controls, navigation row, collapsed rail, the global settings split button and its menu, the New session triggers, the mobile home tabs and tools menu |
 | `management` | Management Center navigation, groups, settings search, badges, section actions and channel status |
+| `appearance` | Management › Appearance: shared instance identity and device controls for themes and loading animations |
 | `nodes` | The Nodes popover, Node status badges, launch tooltips and availability reasons (shared with Management › Nodes), the running-terminal list and the kill confirmation |
 | `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs and alerts, `Show N more`, empty states, the question hint |
 | `sessionRow` | Normal and Detailed row content, question labels |

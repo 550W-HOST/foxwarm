@@ -171,7 +171,8 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     await click('[data-task-details-close]')
     await click('[aria-label="Open appearance settings"]')
     await visible('[data-setup-section="appearance"]')
-    assert.equal(await page.$('[data-setup-section="general"]'), null)
+    assert.equal(await page.$('[data-management-nav="general"]'), null)
+    await visible('#webui-instance-name')
     await page.type('[data-management-search]', 'weixin')
     await visible('[data-management-nav-anchor="channels"]')
     await page.keyboard.press('Enter')
@@ -249,7 +250,7 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     await hash('tab/system:tasks')
     await until(async () => await currentHash() === '#tab/manage:tasks', 'legacy task link reveals the saved detached location')
     await click('[data-management-move-back]')
-    for (const [link, target] of [['tab/system:setup', 'appearance'], ['tab/system:nodes', 'nodes'], ['tab/system:logs', 'logs'], ['tab/system:proposals', 'proposals'], ['tab/system:tasks', 'tasks'], ['webhooks', 'webhooks']]) {
+    for (const [link, target] of [['tab/system:setup', 'appearance'], ['tab/system:nodes', 'nodes'], ['tab/manage:general', 'appearance'], ['tab/system:logs', 'logs'], ['tab/system:proposals', 'proposals'], ['tab/system:tasks', 'tasks'], ['webhooks', 'webhooks']]) {
       await hash(link)
       await visible(section(target))
     }
@@ -299,15 +300,15 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
       await page.goto(`${fixture.origin}/${query}`, { waitUntil: 'domcontentloaded' })
       await waitForWebUiReady(page)
     }
-    for (const [kind, target] of Object.entries({ agents: 'overview', setup: 'appearance', tasks: 'tasks', nodes: 'nodes', 'manage&section=config': 'config' })) {
+    for (const [kind, target] of Object.entries({ agents: 'overview', setup: 'appearance', tasks: 'tasks', nodes: 'nodes', 'manage&section=general': 'appearance', 'manage&section=config': 'config' })) {
       await open(`?foxwarmPopupVersion=1&foxwarmPopup=${kind}`)
       await visible(section(target))
+      if (target === 'appearance') await visible('#webui-instance-name')
       assert.equal(await page.$('[data-sidebar-nav]'), null)
     }
     const nonce = 'abcdefghijklmnopqrstuv'
     await open(`?foxwarmEmbed=setup&foxwarmEmbedNonce=${nonce}`)
     await visible('[data-setup-section="appearance"]')
-    await choose('general')
     await visible('#webui-instance-name')
     assert.equal(await page.$('[data-management-nav="tasks"]'), null)
     await page.evaluate(nonce => window.postMessage({ channel: 'foxwarm-webui-host', version: 1, nonce, type: 'focus-models' }, location.origin), nonce)
@@ -317,6 +318,8 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     await click('[data-simple-menu-trigger]')
     await click('[data-simple-menu-models]')
     await visible('[data-simple-setup] [data-models-view]')
+    await choose('appearance')
+    await visible('[data-simple-setup] #webui-tab-icon')
     assert.equal(await page.$('[data-management-nav="overview"]'), null)
     await click('[data-simple-setup-close]')
     assert.deepEqual(errors, [])

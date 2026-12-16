@@ -1,4 +1,4 @@
-import { isManagementSection, type ManagementSection } from './management/sections'
+import { readManagementSection, type ManagementSection } from './management/sections'
 
 export const FOXWARM_POPUP_VERSION = 1
 
@@ -28,8 +28,8 @@ export function parseFoxwarmPopupTarget(search: string): FoxwarmPopupTarget | nu
 
   const kind = params.get('foxwarmPopup')
   if (kind === 'manage') {
-    const section = params.get('section')
-    return isManagementSection(section) ? { kind, section } : null
+    const section = readManagementSection(params.get('section'))
+    return section ? { kind, section } : null
   }
   if (kind === 'agents') return { kind: 'agents' }
   if (kind === 'nodes') return { kind: 'nodes' }

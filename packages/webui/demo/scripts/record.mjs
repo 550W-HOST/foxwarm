@@ -99,7 +99,7 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
     const order = [...crawlFirst, ...ids.filter(id => !crawlFirst.includes(id))]
     for (const id of order) await visit(`#tab/chat:${id}`)
     await visit('#tab/system:search')
-    for (const section of ['overview', 'sessions', 'tasks', 'proposals', 'agents', 'nodes', 'models', 'channels', 'mcp', 'timers', 'webhooks', 'usage', 'activity', 'logs', 'authorization', 'secrets', 'general', 'config', 'appearance', 'notifications']) {
+    for (const section of ['overview', 'sessions', 'tasks', 'proposals', 'agents', 'nodes', 'models', 'channels', 'mcp', 'timers', 'webhooks', 'usage', 'activity', 'logs', 'authorization', 'secrets', 'config', 'appearance', 'notifications']) {
       await visit(`#tab/manage:${section}`)
     }
   } finally {

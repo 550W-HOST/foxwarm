@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { API_BASE_PATH } from '../config'
-import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from '../webUiBranding'
+import { normalizeWebUiBranding, type WebUiBranding } from '../webUiBranding'
 import { useMobileChatViewport } from '../chatPreferences'
 import ManagementCenter from '../components/ManagementCenter'
 import type { SetupViewProps } from '../components/SetupView'
@@ -12,7 +12,7 @@ import type { ManagementSection } from './sections'
 export default function StandaloneManagement({ initialSection, onSelectSession, ...setup }: {
   initialSection: ManagementSection
   onSelectSession?: (id: string) => void
-} & Pick<SetupViewProps, 'focusModelsRequest' | 'onFocusModelsRequestHandled' | 'webUiSettings' | 'onInstanceNameChange' | 'onTabIconChange'>) {
+} & Pick<SetupViewProps, 'focusModelsRequest' | 'onFocusModelsRequestHandled' | 'webUiSettings' | 'onBrandingSaved'>) {
   const [section, setSection] = useState<ManagementSection | null>(initialSection)
   const [availability, setAvailability] = useState<ManagementAvailability>()
   const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
@@ -33,17 +33,16 @@ export default function StandaloneManagement({ initialSection, onSelectSession, 
     return () => controller.abort()
   }, [])
   useEffect(() => {
-    if (setup.onInstanceNameChange || section !== 'general' || loaded) return
+    if (setup.onBrandingSaved || section !== 'appearance' || loaded) return
     const controller = new AbortController()
     void fetch(`${API_BASE_PATH}/webui/settings`, { signal: controller.signal }).then(response => response.ok ? response.json() : null)
       .then(data => { if (data) { setSettings(normalizeWebUiBranding(data.settings)); setLoaded(true) } }).catch(() => {})
     return () => controller.abort()
-  }, [section, loaded, setup.onInstanceNameChange])
+  }, [section, loaded, setup.onBrandingSaved])
   return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession } : undefined}
     setup={{
       webUiSettings: loaded ? settings : undefined,
-      onInstanceNameChange: value => saveWebUiBrandingField('instanceName', value, setSettings),
-      onTabIconChange: value => saveWebUiBrandingField('tabIcon', value, setSettings),
+      onBrandingSaved: setSettings,
       ...setup, onAvailability: setAvailability,
     }}>
     <ManagementCenter hostId="standalone" variant={phone ? 'phone' : 'standalone'} section={section}

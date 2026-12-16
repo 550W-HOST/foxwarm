@@ -29,6 +29,9 @@ interface ManagementHost {
 type Register = (id: string, host: ManagementHost | null) => void
 const Registration = createContext<Register | null>(null)
 
+export type AppearanceTarget = 'instanceName' | 'tabIcon' | 'theme' | 'language'
+export const AppearanceSearch = createContext<[AppearanceTarget | null, (target: AppearanceTarget | null) => void]>([null, () => {}])
+
 /** A tab or phone page lends the section its body and header slots for as long as it shows it. */
 export function useManagementHost(id: string, host: ManagementHost) {
   const register = useContext(Registration)!
@@ -72,6 +75,7 @@ interface ManagementRuntimeProps {
  */
 export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus }: ManagementRuntimeProps) {
   const { t } = useI18n()
+  const appearanceSearch = useState<AppearanceTarget | null>(null)
   const [hosts, setHosts] = useState<Map<string, ManagementHost>>(() => new Map())
   const register = useCallback<Register>((id, host) => {
     setHosts(previous => {
@@ -101,8 +105,8 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
       // Move back removed the detached tab. A newly mounted center owns the section
       // immediately, even before its slot ref has registered.
       containers.set(section, { ...item, owner: center.id })
-    } else if (section === 'models' && item.owner === 'mobile:manage') {
-      // Widening the viewport removes the phone home, not its model draft.
+    } else if ((section === 'models' || section === 'appearance') && item.owner === 'mobile:manage') {
+      // Widening the viewport removes the phone home, not its drafts.
       containers.set(section, item)
     }
   }
@@ -150,9 +154,11 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
   }
   const tasks = containers.has('tasks') ? target('tasks') : null
   return <Registration.Provider value={register}><ManagementWebhooks.Provider value={webhooks}><ManagementOffers.Provider value={offers}>
-    {children}
-    {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => navigate('authorization')} />)}
-    {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
+    <AppearanceSearch.Provider value={appearanceSearch}>
+      {children}
+      {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => navigate('authorization')} />)}
+      {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
+    </AppearanceSearch.Provider>
     {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} /></Suspense>)}
     {containers.has('proposals') && target('proposals').render(<Suspense fallback={loading}><ProposalsView phone={shown.get('proposals')?.phone} onOpenSession={system?.onSelectSession} focus={proposalFocus} /></Suspense>)}
     {containers.has('logs') && target('logs').render(<Suspense fallback={loading}><LogsView /></Suspense>)}

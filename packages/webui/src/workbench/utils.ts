@@ -1,6 +1,6 @@
 import { codeTabId, codeTitle } from '../vscodeWeb'
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity'
-import { LEGACY_TAB_TYPES, MANAGEMENT_TAB_ID, availableCenterSection, detachedTabId, detachedTabSection, isManagementSection } from '../management/sections'
+import { LEGACY_TAB_TYPES, MANAGEMENT_TAB_ID, availableCenterSection, detachedTabId, detachedTabSection, readManagementSection } from '../management/sections'
 import type { WorkbenchLayoutNode, WorkbenchPaneEdge, WorkbenchPaneNode, WorkbenchPaneRect, WorkbenchPersistedState, WorkbenchSplitNode, WorkbenchTab } from './types'
 
 const DEFAULT_SPLIT_SIZES: [number, number] = [50, 50]
@@ -444,7 +444,7 @@ export function sanitizeTabsById(tabsById: Record<string, WorkbenchTab>, root: W
     // current single-row tab model.
     const { pinned: _legacyPinned, ...sanitizedTab } = tab as WorkbenchTab & { pinned?: unknown }
     if (sanitizedTab.type === 'agents') {
-      const section = isManagementSection(sanitizedTab.section) ? sanitizedTab.section : undefined
+      const section = readManagementSection(sanitizedTab.section)
       return [[tabId, { id: sanitizedTab.id, type: 'agents', title: MANAGEMENT_TAB_TITLE, ...(section ? { section } : {}) } as WorkbenchTab]]
     }
     if (sanitizedTab.type === 'manage') {
@@ -482,11 +482,13 @@ function renameLayoutTab(node: WorkbenchLayoutNode, from: string, to: string): W
  * The former Nodes, Setup, Tasks, Logs and Proposals pages are sections of the Management
  * center. In layout order, the first saved one becomes the Management center tab in its place
  * when there is none yet; each other one becomes that section's own tab in its place, or is
- * dropped when that tab exists already.
+ * dropped when that tab exists already. The former General section was itself a detachable
+ * tab; only its section changes, even in layouts where the center has already been closed.
  */
 function migrateLegacyManagementTabs(state: WorkbenchPersistedState): WorkbenchPersistedState {
   const legacyType = (tabId: string) => {
     const type = (state.tabsById[tabId] as { type?: unknown } | undefined)?.type
+    if (type === 'manage' && tabId === 'manage:general') return 'appearance'
     return typeof type === 'string' && Object.hasOwn(LEGACY_TAB_TYPES, type) ? LEGACY_TAB_TYPES[type] : null
   }
   const order = getFlattenedTabIds(state.root)
@@ -499,8 +501,9 @@ function migrateLegacyManagementTabs(state: WorkbenchPersistedState): WorkbenchP
     const section = legacyType(tabId)!
     delete tabsById[tabId]
     if (!referenced.has(tabId)) continue
-    const hasCenter = Object.entries(tabsById).some(([id, tab]) => tab.type === 'agents' && referenced.has(id))
-    const nextId = hasCenter ? detachedTabId(section) : MANAGEMENT_TAB_ID
+    const detached = state.tabsById[tabId].type === 'manage'
+      || Object.entries(tabsById).some(([id, tab]) => tab.type === 'agents' && referenced.has(id))
+    const nextId = detached ? detachedTabId(section) : MANAGEMENT_TAB_ID
     if (referenced.has(nextId)) {
       root = filterLayoutToValidTabs(root, new Set([...referenced].filter(id => id !== tabId))) || root
       referenced.delete(tabId)
@@ -509,7 +512,7 @@ function migrateLegacyManagementTabs(state: WorkbenchPersistedState): WorkbenchP
     referenced.delete(tabId)
     referenced.add(nextId)
     root = renameLayoutTab(root, tabId, nextId)
-    tabsById[nextId] = hasCenter
+    tabsById[nextId] = detached
       ? { id: nextId, type: 'manage', title: MANAGEMENT_TAB_TITLE, section }
       : { id: nextId, type: 'agents', title: MANAGEMENT_TAB_TITLE, section }
   }

@@ -14,7 +14,7 @@ import { useChatPreferences, useMobileChatViewport } from './chatPreferences'
 import { useTheme } from './theme/useTheme'
 import { useI18n } from './i18n/react'
 import { API_BASE_PATH } from './config'
-import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
+import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
 import { confirmDiscardModels } from './management/modelsDraft'
 import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
@@ -181,9 +181,9 @@ export default function SimpleApp() {
   const rootName = subtree?.root?.displayName?.trim() || topicName?.trim() || ''
   const title = rootName || t('simple.header.untitled')
   useEffect(() => {
-    const instance = branding.instanceName.trim()
-    document.title = instance ? `${instance} · Foxwarm` : 'Foxwarm'
+    document.title = webUiTitle(branding.instanceName)
   }, [branding.instanceName])
+  useEffect(() => { applyCustomTabIcon(branding.tabIcon) }, [branding.tabIcon])
 
   // A card's view follows the card: it closes when that work leaves the topic.
   const child = openChild ? subtree?.sessions.find(session => session.id === openChild.id) ?? openChild : null
@@ -299,8 +299,7 @@ export default function SimpleApp() {
           <div className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
               <StandaloneManagement initialSection="models" webUiSettings={brandingLoaded ? branding : undefined}
-                onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setBranding)}
-                onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setBranding)} />
+                onBrandingSaved={setBranding} />
             </Suspense>
           </div>
         </div>
