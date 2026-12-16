@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { responsesHistory } from './ctlModelCalls.mjs'
+import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
 const host = await createHostFixture('agent-transfers', { env: {} })
 const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
@@ -85,8 +86,7 @@ async function openTransfers() {
   await page.waitForSelector('#agent-transfer-export-agent')
 }
 async function startExport(agent, mode) {
-  await page.waitForFunction(() => !document.querySelector('[data-transfer-export-submit]')?.disabled || document.querySelector('#agent-transfer-export-agent'))
-  await page.select('#agent-transfer-export-agent', agent)
+  await chooseSelectOption(page, '#agent-transfer-export-agent', agent)
   await page.click(`[data-transfer-mode="${mode}"] input`)
   await page.waitForFunction(() => !document.querySelector('[data-transfer-export-submit]').disabled)
   await page.click('[data-transfer-export-submit]')
@@ -99,7 +99,7 @@ async function discard() {
   await Promise.race([question, sleep(1000)])
   await until(async () => (await host.api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'transfer slot freed')
   // The page offers Export again (the form may have been reset by a visit elsewhere).
-  await page.select('#agent-transfer-export-agent', 'evals')
+  await chooseSelectOption(page, '#agent-transfer-export-agent', 'evals')
   await page.waitForFunction(() => !document.querySelector('[data-transfer-export-submit]')?.disabled)
 }
 /** Clicks Download and returns the path of the file the browser saved. */
@@ -167,8 +167,11 @@ test('the server offers export only, and Setup shows the export form', async () 
     if (locale !== 'en') await setLocale(locale)
     await openTransfers()
     assert.equal(await text('[data-agent-transfers] h2'), (locale === 'en' ? en : zh).text('agentTransfers.title'))
-    assert.ok(await page.$('#agent-transfer-export-agent option[value="evals"]'))
+    assert.equal(await text('[data-agent-transfers] h2 + p'), (locale === 'en' ? en : zh).text('agentTransfers.subtitle'))
+    assert.ok((await readSelectOptions(page, '#agent-transfer-export-agent')).some(option => option.value === 'evals'))
     assert.equal(await page.$('[data-transfer-import]'), null)
+    // The first screen as it opens, then the whole panel.
+    if (screenshots) await page.screenshot({ path: join(screenshots, `app-real-open-desktop-${locale}.png`) })
     await shoot(`app-real-start-desktop-${locale}`)
   }
   if (screenshots) await setLocale(null)
@@ -220,9 +223,18 @@ test('Migrate: the downloaded file is the server package byte for byte, ranged r
   // A new full download works too.
   assert.ok((await download()).equals(stored))
 
-  // Setup lists the frozen Agent.
+  // Setup lists the frozen Agent; the downloaded file still holds the slot until it is discarded or expires.
   await page.waitForSelector('[data-transfer-frozen-agent="evals"]')
+  assert.equal(await text('[data-transfer-occupied="ready"]'), en.text('agentTransfers.occupiedReady'))
   await shoot('app-real-migrate-ready-desktop-en')
+  if (screenshots) {
+    await setLocale('zh-CN')
+    await openTransfers()
+    await page.waitForSelector('[data-transfer-download]')
+    assert.equal(await text('[data-transfer-occupied="ready"]'), zh.text('agentTransfers.occupiedReady'))
+    await shoot('app-real-migrate-ready-desktop-zh-CN')
+    await setLocale(null)
+  }
   // System › Agents.
   await page.evaluate(() => { location.hash = 'agents' })
   await page.waitForSelector('[data-system-tab="agents"]')
@@ -243,6 +255,7 @@ test('Migrate: the downloaded file is the server package byte for byte, ranged r
     await page.click(`.foxwarm-sidebar-frame button[aria-haspopup="dialog"][aria-label="${sidebar[locale].text('sidebar.newSession')}"]`)
     await page.click('[data-creation-agent="evals"]')
     await page.waitForSelector('[data-creation-agent-frozen-notice]')
+    assert.ok((await text('[data-creation-agent-frozen-notice]')).includes(agentCreation[locale].text('agentCreation.frozen')))
     assert.equal(await page.$eval('form[role="dialog"] button[type="submit"]', button => button.disabled), true)
     await shoot(`app-new-session-frozen-desktop-${locale}`)
     await page.keyboard.press('Escape')

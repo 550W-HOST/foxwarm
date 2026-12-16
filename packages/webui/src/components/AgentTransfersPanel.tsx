@@ -11,6 +11,7 @@ import {
 import { useI18n } from '../i18n/react'
 import { formatRelativeTime } from '../i18n/format'
 import AgentTransferJob, { StatePill, agentLabel, primaryButtonClass, secondaryButtonClass, type TransferAgent } from './AgentTransferJob'
+import Select from './Select'
 
 const headingClass = 'text-base font-semibold text-fw-text-strong'
 const sectionClass = 'border-t border-fw-border pt-5 dark:border-fw-border-muted'
@@ -136,6 +137,9 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
   }, [focus, showJob])
 
   const occupied = !!list?.occupiedJobId
+  // A ready file keeps the slot after it is downloaded, until it is discarded or expires.
+  const occupying = list?.occupiedJobId ? (focus?.id === list.occupiedJobId ? focus : jobs.find(job => job.id === list.occupiedJobId)) : null
+  const occupiedByFile = occupying?.state === 'ready' && !occupying.cleanupPending
   const canStart = capability.admissions && !occupied
   const selected = agents.find(agent => agent.id === exportAgent)
   const backupBlocked = exportMode === 'backup' && !!selected?.frozenForTransfer
@@ -214,14 +218,12 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
       {!capability.export ? <p className="mt-2 text-sm text-fw-text-muted" data-transfer-export-unavailable>{t('agentTransfers.export.unavailable')}</p> : <form className="mt-4 flex flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); void startExport() }}>
         <div className="max-w-md">
           <label className="block text-sm font-medium text-fw-text-strong" htmlFor="agent-transfer-export-agent">{t('agentTransfers.export.agent')}</label>
-          <select id="agent-transfer-export-agent" className={`${inputClass} mt-1`} value={exportAgent} disabled={exporting || agents.length === 0}
-            onChange={event => { setExportAgent(event.target.value); setExportError(null) }}>
-            <option value="">{t('agentTransfers.export.chooseAgent')}</option>
-            {agents.map(agent => {
+          <Select id="agent-transfer-export-agent" className={`${inputClass} mt-1`} value={exportAgent} disabled={exporting || agents.length === 0}
+            onChange={value => { setExportAgent(value); setExportError(null) }}
+            options={[{ value: '', label: t('agentTransfers.export.chooseAgent') }, ...agents.map(agent => {
               const label = agent.displayName?.trim() && agent.displayName.trim() !== agent.id ? `${agent.displayName.trim()} (${agent.id})` : agent.id
-              return <option key={agent.id} value={agent.id}>{agent.frozenForTransfer ? t('agentTransfers.export.frozenOption', { name: label }) : label}</option>
-            })}
-          </select>
+              return { value: agent.id, label: agent.frozenForTransfer ? t('agentTransfers.export.frozenOption', { name: label }) : label }
+            })]} />
           {agents.length === 0 && <p className="mt-1 text-xs text-fw-text-muted">{t('agentTransfers.export.noAgents')}</p>}
         </div>
         <fieldset disabled={exporting}>
@@ -250,7 +252,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
           <button type="submit" data-transfer-export-submit className={primaryButtonClass} disabled={!canStart || !exportAgent || exporting || backupBlocked}>
             {exporting ? t('agentTransfers.export.submitting') : t('agentTransfers.export.submit')}
           </button>
-          {occupied && capability.admissions && <span className="text-xs text-fw-text-muted">{t('agentTransfers.occupied')}</span>}
+          {occupied && capability.admissions && <span className="text-xs text-fw-text-muted" data-transfer-occupied={occupiedByFile ? 'ready' : 'working'}>{t(occupiedByFile ? 'agentTransfers.occupiedReady' : 'agentTransfers.occupied')}</span>}
         </div>
         {exportError && <div role="alert" data-transfer-export-error className={alertClass}>
           <p>{exportError.message}</p>

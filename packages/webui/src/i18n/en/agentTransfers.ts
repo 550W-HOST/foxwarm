@@ -3,13 +3,14 @@
 export default {
   'agentTransfers.tab': 'Agent transfers',
   'agentTransfers.title': 'Agent transfers',
-  'agentTransfers.subtitle': 'Export an Agent with its sessions, files and history to a file.',
+  'agentTransfers.subtitle': 'Export an Agent’s sessions, history and files in a .fwagent package.',
   'agentTransfers.loading': 'Loading transfers…',
   'agentTransfers.loadFailed': 'Transfers couldn’t be loaded.',
   'agentTransfers.retryLoad': 'Try again',
   'agentTransfers.forbidden': 'Only administrators can manage Agent transfers.',
   'agentTransfers.admissionsClosed': 'New transfers are paused right now. You can still download, discard and unfreeze.',
   'agentTransfers.occupied': 'Finish or discard the current transfer to start another.',
+  'agentTransfers.occupiedReady': 'To export again, download and discard the previous file or wait for it to expire.',
 
   'agentTransfers.export.title': 'Export an Agent',
   'agentTransfers.export.agent': 'Agent',

@@ -4,13 +4,14 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'agentTransfers.tab': 'Agent 迁移',
   'agentTransfers.title': 'Agent 迁移',
-  'agentTransfers.subtitle': '将 Agent 连同它的会话、文件和历史导出为文件。',
+  'agentTransfers.subtitle': '将 Agent 的会话、历史和文件打包为 .fwagent 文件。',
   'agentTransfers.loading': '正在加载迁移记录…',
   'agentTransfers.loadFailed': '无法加载迁移记录。',
   'agentTransfers.retryLoad': '重试',
   'agentTransfers.forbidden': '只有管理员可以管理 Agent 迁移。',
   'agentTransfers.admissionsClosed': '目前暂停发起新的迁移。你仍可以下载、丢弃和解冻。',
   'agentTransfers.occupied': '请先完成或丢弃当前的迁移，再发起新的迁移。',
+  'agentTransfers.occupiedReady': '要再次导出，请先下载并丢弃上一个导出文件，或等它过期。',
 
   'agentTransfers.export.title': '导出 Agent',
   'agentTransfers.export.agent': 'Agent',

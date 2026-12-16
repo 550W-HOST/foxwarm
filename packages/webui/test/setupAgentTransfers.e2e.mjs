@@ -16,6 +16,7 @@ import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { createTransferBackend } from './agentTransferFixture.mjs'
+import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -142,9 +143,15 @@ async function shot(page, name) {
 const confirmNext = (page, accept) => new Promise(resolve => page.once('dialog', dialog => { resolve(dialog.message()); void (accept ? dialog.accept() : dialog.dismiss()) }))
 const noHorizontalScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
+/** Chooses an Agent in the export form: the drawn list with a mouse, the system picker on a touch screen. */
+async function chooseAgent(page, agent) {
+  const native = await (await page.waitForSelector('#agent-transfer-export-agent')).evaluate(element => element.tagName === 'SELECT')
+  if (native) await page.select('#agent-transfer-export-agent', agent)
+  else await chooseSelectOption(page, '#agent-transfer-export-agent', agent)
+}
+
 async function startExport(page, agent, mode) {
-  await page.waitForSelector('#agent-transfer-export-agent')
-  await page.select('#agent-transfer-export-agent', agent)
+  await chooseAgent(page, agent)
   await page.click(`[data-transfer-mode="${mode}"] input`)
   await page.click('[data-transfer-export-submit]')
 }
@@ -185,6 +192,17 @@ test('Migrate export: credentials warning first, progress, a ready file download
         assert.ok(await page.$('[data-transfer-frozen-agent="archive"]'), 'an Agent frozen by an earlier transfer is listed')
         assert.equal(await page.$('[data-transfer-import]'), null, 'export only')
         assert.equal(await page.$eval('[data-transfer-export-submit]', button => button.disabled), true)
+        // The shared Select: a drawn list with a mouse, the system picker over the same trigger on a touch screen.
+        const frozenLabel = messages.text('agentTransfers.export.frozenOption', { name: 'archive' })
+        if (mobile) {
+          await page.waitForSelector('[data-select-mode="native"] select#agent-transfer-export-agent')
+          assert.deepEqual(await page.$$eval('#agent-transfer-export-agent option', options => options.map(option => option.textContent)).then(labels => labels.slice(-1)), [frozenLabel])
+        } else {
+          assert.equal(await page.$eval('#agent-transfer-export-agent', element => element.tagName), 'BUTTON')
+          const options = await readSelectOptions(page, '#agent-transfer-export-agent')
+          assert.deepEqual(options.map(option => option.value), ['', 'main', 'research', 'worker', 'archive'])
+          assert.equal(options.at(-1).label, frozenLabel)
+        }
         assert.ok(await noHorizontalScroll(page))
         await shot(page, `transfers-start-${suffix}`)
         await startExport(page, 'research', 'migrate')
@@ -198,6 +216,8 @@ test('Migrate export: credentials warning first, progress, a ready file download
         assert.ok(await page.$('[data-transfer-detail-kind="secret"]'))
         assert.ok(await page.$('[data-transfer-detail-kind="droppedIdentity"]'))
         assert.equal(await page.$eval('[data-transfer-export-submit]', button => button.disabled), true, 'one transfer at a time')
+        // A ready file holds the slot even after it is downloaded.
+        assert.equal(await text(page, '[data-transfer-occupied="ready"]'), messages.text('agentTransfers.occupiedReady'))
         assert.ok(await noHorizontalScroll(page))
         await shot(page, `transfers-export-ready-${suffix}`)
       } finally { await page.close() }
@@ -245,8 +265,7 @@ test('Backup export unfreezes once ready, and a frozen Agent cannot be backed up
   for (const [locale, messages] of screenshotDir ? [['en', en], ['zh-CN', zh]] : [['en', en]]) {
     const page = await open({ locale })
     try {
-      await page.waitForSelector('#agent-transfer-export-agent')
-      await page.select('#agent-transfer-export-agent', 'archive')
+      await chooseAgent(page, 'archive')
       await page.click('[data-transfer-mode="backup"] input')
       await waitText(page, '[data-transfer-backup-frozen]', messages.text('agentTransfers.export.backupFrozen'))
       assert.equal(await page.$eval('[data-transfer-export-submit]', button => button.disabled), true)
@@ -311,6 +330,7 @@ test('waiting for running work, a failure with the server\'s detail, and cleanup
       assert.match(await text(page, '[data-transfer-progress="settling"]'), new RegExp(messages.text('agentTransfers.phase.settling')))
       assert.ok(await page.$('[data-transfer-cancel]'))
       assert.equal(await page.$('[data-transfer-unfreeze]'), null, 'no Unfreeze during the snapshot')
+      assert.equal(await text(page, '[data-transfer-occupied="working"]'), messages.text('agentTransfers.occupied'))
     }],
     ['export-failed', { operation: 'export', agent: 'worker', mode: 'backup', state: 'failed', error: { code: 'unsupported_agent', error: 'Sessions that use an external runtime: worker/claude.' } }, async (page, messages) => {
       await waitText(page, '[data-transfer-failure] p', messages.text('agentTransfers.error.unsupportedAgent'))
