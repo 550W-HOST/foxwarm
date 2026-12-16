@@ -1,0 +1,187 @@
+---
+// One device drawing as SVG content, centered on (0, 0), for use inside an <svg>. The drawings share the
+// gradients in ArtDefs.astro and take every color from CSS, so they follow the page theme. They are
+// decorative; text beside or under them names each device.
+// Platform marks follow platformMarks.ts: Tux and the Android robot where their licenses allow it, neutral
+// glyphs (an app window, the command key) for Windows and macOS.
+import { platformMarks } from '../platformMarks';
+
+export type DeviceKind =
+  | 'laptop' | 'phone' | 'chat' | 'hook' | 'server'
+  | 'linux' | 'windows' | 'mac' | 'android' | 'browser' | 'nas' | 'container' | 'provider'
+  | 'pi' | 'router' | 'oldpc';
+interface Props { kind: DeviceKind }
+const { kind } = Astro.props;
+---
+{kind === 'laptop' && (
+  <g class="dv dv-laptop">
+    <ellipse class="d-shadow" cx="0" cy="49" rx="104" ry="8" />
+    <rect class="d-shell" x="-77" y="-67" width="154" height="104" rx="9" />
+    <rect class="d-screen" x="-70" y="-60" width="140" height="90" rx="3.5" />
+    <g class="d-ui">
+      <rect class="d-line" x="-64" y="-54" width="30" height="78" rx="2.5" />
+      <rect class="d-line" x="-26" y="-50" width="58" height="7" rx="3.5" />
+      <rect class="d-line" x="-26" y="-38" width="86" height="7" rx="3.5" />
+      <rect class="d-accent" x="12" y="-22" width="48" height="12" rx="5" />
+      <rect class="d-line" x="-26" y="-4" width="74" height="7" rx="3.5" />
+      <rect class="d-line" x="-26" y="8" width="52" height="7" rx="3.5" />
+    </g>
+    <path class="d-base" d="M-98 37h196l-10 11h-176z" />
+    <rect class="d-notch" x="-15" y="37" width="30" height="3.5" rx="1.75" />
+  </g>
+)}
+{kind === 'phone' && (
+  <g class="dv dv-phone">
+    <ellipse class="d-shadow" cx="0" cy="46" rx="30" ry="5" />
+    <rect class="d-shell" x="-23" y="-42" width="46" height="84" rx="9" />
+    <rect class="d-screen" x="-19.5" y="-37.5" width="39" height="75" rx="5.5" />
+    <rect class="d-cam" x="-6" y="-34.5" width="12" height="3.5" rx="1.75" />
+    <rect class="d-line" x="-15" y="-24" width="22" height="7" rx="3.5" />
+    <rect class="d-accent" x="-5" y="-12" width="20" height="7" rx="3.5" />
+    <rect class="d-line" x="-15" y="0" width="26" height="7" rx="3.5" />
+    <rect class="d-line" x="-15" y="12" width="16" height="7" rx="3.5" />
+  </g>
+)}
+{kind === 'chat' && (
+  <g class="dv dv-chat">
+    <ellipse class="d-shadow" cx="0" cy="34" rx="34" ry="5" />
+    <rect class="d-shell" x="-29" y="-29" width="58" height="58" rx="15" />
+    <path class="d-bubble" d="M-17-15h20a6 6 0 0 1 6 6v8a6 6 0 0 1-6 6h-11l-7 6v-6h-2a6 6 0 0 1-6-6v-8a6 6 0 0 1 6-6z" />
+    <path class="d-bubble-alt" d="M7 1h10a6 6 0 0 1 6 6v6a6 6 0 0 1-6 6h-1v5l-6-5h-3a6 6 0 0 1-6-6v-6a6 6 0 0 1 6-6z" />
+    <circle class="d-dot" cx="-11" cy="-5" r="1.8" /><circle class="d-dot" cx="-4" cy="-5" r="1.8" /><circle class="d-dot" cx="3" cy="-5" r="1.8" />
+  </g>
+)}
+{kind === 'hook' && (
+  <g class="dv dv-hook">
+    <ellipse class="d-shadow" cx="0" cy="34" rx="34" ry="5" />
+    <rect class="d-shell" x="-29" y="-29" width="58" height="58" rx="15" />
+    <g class="d-ink">
+      <circle cx="0" cy="-11" r="5" />
+      <circle cx="-11" cy="9" r="5" />
+      <circle cx="11" cy="9" r="5" />
+      <path d="M-2.5-6.5-8.5 4M2.5-6.5 8.5 4M-6 9h12" />
+    </g>
+  </g>
+)}
+{kind === 'server' && (
+  <g class="dv dv-server">
+    <ellipse class="d-shadow" cx="0" cy="70" rx="118" ry="9" />
+    <rect class="d-shell" x="-98" y="-62" width="196" height="124" rx="13" />
+    <rect class="d-panel" x="-88" y="-52" width="176" height="86" rx="7" />
+    <g class="d-bays">
+      <rect class="d-bay" x="-78" y="-42" width="156" height="28" rx="4" />
+      <rect class="d-bay" x="-78" y="-6" width="156" height="28" rx="4" />
+    </g>
+    <circle class="d-led on" cx="-82" cy="48" r="3.2" />
+    <circle class="d-led" cx="-71" cy="48" r="3.2" />
+    <path class="d-vent" d="M-48 48h128" />
+  </g>
+)}
+{kind === 'linux' && (
+  <g class="dv dv-linux">
+    <ellipse class="d-shadow" cx="0" cy="34" rx="52" ry="5" />
+    <rect class="d-shell" x="-44" y="-28" width="88" height="26" rx="4.5" />
+    <rect class="d-shell" x="-44" y="2" width="88" height="26" rx="4.5" />
+    <circle class="d-led on" cx="-35" cy="-15" r="2.4" />
+    <circle class="d-led on" cx="-35" cy="15" r="2.4" />
+    <path class="d-vent" d="M-26-15h38M-26 15h38" />
+    <g class="d-mark" transform="translate(21 -24) scale(.68)" set:html={platformMarks.linux} />
+  </g>
+)}
+{kind === 'windows' && (
+  <g class="dv dv-windows">
+    <ellipse class="d-shadow" cx="0" cy="40" rx="44" ry="5" />
+    <path class="d-base" d="M-8 23h16l4 12H-12z" />
+    <rect class="d-base" x="-22" y="34" width="44" height="4" rx="2" />
+    <rect class="d-shell" x="-46" y="-36" width="92" height="61" rx="5" />
+    <rect class="d-screen" x="-41" y="-31" width="82" height="49" rx="2.5" />
+    <g class="d-mark" transform="translate(-12 -20) scale(1)" set:html={platformMarks.windows} />
+  </g>
+)}
+{kind === 'mac' && (
+  <g class="dv dv-mac">
+    <ellipse class="d-shadow" cx="0" cy="20" rx="54" ry="5" />
+    <rect class="d-shell" x="-46" y="-15" width="92" height="30" rx="9" />
+    <path class="d-lip" d="M-40 9h80" />
+    <circle class="d-led on" cx="36" cy="2" r="1.9" />
+    <g class="d-mark" transform="translate(-8 -9) scale(.66)" set:html={platformMarks.macos} />
+  </g>
+)}
+{kind === 'android' && (
+  <g class="dv dv-android">
+    <ellipse class="d-shadow" cx="0" cy="40" rx="28" ry="4.5" />
+    <rect class="d-shell" x="-22" y="-37" width="44" height="74" rx="8.5" />
+    <rect class="d-screen" x="-18" y="-32" width="36" height="64" rx="4.5" />
+    <rect class="d-cam" x="-5" y="-30" width="10" height="3" rx="1.5" />
+    <g class="d-mark d-android" transform="translate(-10 -12) scale(.84)" set:html={platformMarks.android} />
+  </g>
+)}
+{kind === 'browser' && (
+  <g class="dv dv-browser">
+    <ellipse class="d-shadow" cx="0" cy="36" rx="52" ry="5" />
+    <rect class="d-shell" x="-46" y="-31" width="92" height="62" rx="6" />
+    <rect class="d-tab" x="-38" y="-27" width="30" height="10" rx="2.5" />
+    <circle class="d-dot" cx="-1" cy="-22" r="1.6" /><circle class="d-dot" cx="5" cy="-22" r="1.6" />
+    <rect class="d-screen" x="-42" y="-16" width="84" height="43" rx="2.5" />
+    <rect class="d-line" x="-35" y="-9" width="46" height="6" rx="3" />
+    <rect class="d-line" x="-35" y="1" width="62" height="6" rx="3" />
+    <rect class="d-accent" x="-35" y="13" width="24" height="7" rx="3.5" />
+  </g>
+)}
+{kind === 'nas' && (
+  <g class="dv dv-nas">
+    <ellipse class="d-shadow" cx="0" cy="28" rx="54" ry="5" />
+    <rect class="d-shell" x="-46" y="-26" width="38" height="50" rx="5" />
+    <rect class="d-bay" x="-41" y="-20" width="28" height="9" rx="2" />
+    <rect class="d-bay" x="-41" y="-7" width="28" height="9" rx="2" />
+    <circle class="d-led on" cx="-36" cy="15" r="2" />
+    <circle class="d-led" cx="-29" cy="15" r="2" />
+    <path class="d-antenna" d="M5 4 1-20M39 4l4-24" />
+    <rect class="d-shell" x="-2" y="3" width="48" height="21" rx="4.5" />
+    <circle class="d-led on" cx="7" cy="13.5" r="1.8" /><circle class="d-led on" cx="14" cy="13.5" r="1.8" /><circle class="d-led" cx="21" cy="13.5" r="1.8" />
+  </g>
+)}
+{kind === 'container' && (
+  <g class="dv dv-container">
+    <ellipse class="d-shadow" cx="0" cy="35" rx="34" ry="5" />
+    <path class="d-shell" d="M0-31 27-15.5v31L0 31l-27-15.5v-31z" />
+    <path class="d-face" d="M0 0 27-15.5v31L0 31z" />
+    <path class="d-edge" d="M-27-15.5 0 0l27-15.5M0 0v31" />
+  </g>
+)}
+{kind === 'provider' && (
+  <g class="dv dv-provider">
+    <ellipse class="d-shadow" cx="0" cy="34" rx="52" ry="5" />
+    <rect class="d-shell d-ghost" x="-40" y="-26" width="44" height="34" rx="5" />
+    <rect class="d-shell" x="-22" y="-14" width="44" height="34" rx="5" />
+    <rect class="d-shell d-ghost" x="4" y="-2" width="44" height="34" rx="5" />
+    <path class="d-plus" d="M0-3v10M-5 2h10" />
+  </g>
+)}
+{kind === 'pi' && (
+  <g class="dv dv-pi">
+    <ellipse class="d-shadow" cx="0" cy="22" rx="40" ry="4" />
+    <rect class="d-board" x="-34" y="-18" width="68" height="36" rx="4" />
+    <rect class="d-chip" x="-10" y="-8" width="16" height="16" rx="2" />
+    <path class="d-pins" d="M-28-14h50" />
+    <rect class="d-shell" x="16" y="-4" width="14" height="14" rx="2" />
+  </g>
+)}
+{kind === 'router' && (
+  <g class="dv dv-router">
+    <ellipse class="d-shadow" cx="0" cy="16" rx="44" ry="4" />
+    <path class="d-antenna" d="M-24-4-29-30M24-4l5-26" />
+    <rect class="d-shell" x="-38" y="-6" width="76" height="18" rx="5" />
+    <circle class="d-led on" cx="-26" cy="3" r="1.8" /><circle class="d-led on" cx="-19" cy="3" r="1.8" /><circle class="d-led" cx="-12" cy="3" r="1.8" />
+  </g>
+)}
+{kind === 'oldpc' && (
+  <g class="dv dv-oldpc">
+    <ellipse class="d-shadow" cx="0" cy="30" rx="34" ry="4" />
+    <rect class="d-shell" x="-22" y="-28" width="44" height="56" rx="4" />
+    <rect class="d-bay" x="-16" y="-21" width="32" height="6" rx="1.5" />
+    <rect class="d-bay" x="-16" y="-11" width="32" height="6" rx="1.5" />
+    <circle class="d-led on" cx="12" cy="18" r="2" />
+    <path class="d-vent" d="M-14 6h20M-14 12h20" />
+  </g>
+)}

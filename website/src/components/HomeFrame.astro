@@ -1,0 +1,52 @@
+---
+import '@fontsource-variable/ibm-plex-sans/wght.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '../styles/home.css';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import ThemeInit from './ThemeInit.astro';
+import { strings, siteUrl, type Lang } from '../i18n/home';
+import heroLight from '../assets/screens/hero-light.png';
+
+interface Props { lang: Lang; meta?: { title: string; description: string; ogTitle?: string }; class?: string }
+const { lang, class: className } = Astro.props;
+const t = strings[lang];
+const meta = Astro.props.meta ?? t.meta;
+const other: Lang = lang === 'en' ? 'zh' : 'en';
+---
+<!doctype html>
+<html class={className} lang={t.htmlLang} data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{meta.title}</title>
+    <meta name="description" content={meta.description} />
+    <meta name="theme-color" content="#ffffff" />
+    <meta property="og:title" content={meta.ogTitle ?? meta.title} />
+    <meta property="og:description" content={meta.description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={siteUrl + t.path} />
+    <meta property="og:image" content={siteUrl + heroLight.src} />
+    <meta property="og:locale" content={lang === 'en' ? 'en_US' : 'zh_CN'} />
+    <link rel="canonical" href={siteUrl + t.path} />
+    <link rel="alternate" hreflang="en" href={siteUrl + strings.en.path} />
+    <link rel="alternate" hreflang="zh-CN" href={siteUrl + strings.zh.path} />
+    <link rel="alternate" hreflang="x-default" href={siteUrl + strings.en.path} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32x32.png" sizes="32x32" />
+    <ThemeInit />
+  </head>
+  <body>
+    <SiteHeader lang={lang} path={strings[lang].path} languageHref={strings[other].path}>
+      <slot name="navigation" />
+    </SiteHeader>
+
+    <main id="main">
+      <slot />
+      <span class="visually-hidden" role="status" data-copy-status data-copied={t.install.copied}></span>
+    </main>
+
+    <SiteFooter lang={lang} languageHref={strings[other].path} />
+  </body>
+</html>

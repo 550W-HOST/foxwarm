@@ -1,0 +1,69 @@
+---
+import type { LandingStrings } from '../../i18n/landing.zh';
+
+interface Props { t: LandingStrings['reach'] }
+const { t } = Astro.props;
+// Wires meet each row halfway up, regardless of the number of choices on either side.
+const sides = [
+  { name: 'entry', title: t.ask, rows: t.entries },
+  { name: 'target', title: t.run, rows: t.targets }
+];
+const active = sides.flatMap(({ name, rows }) => rows.map(({ id }) =>
+  `.rx:has(#${name}-${id}:checked) [data-choice="${name}-${id}"]{--wire:var(--brand);--flow:1;--show:inline}`
+)).join('\n');
+---
+<div class="rx">
+  <style is:inline set:html={active}></style>
+  <div class="rx-map">
+    {sides.map(({ name, title, rows }) => (
+      <fieldset class={`rx-side rx-${name}`}>
+        <legend>{title}</legend>
+        <div class="rx-list" style={`--rows:${rows.length}`}>
+          {rows.map(({ id, name: label }, i) => (
+            <label class="rx-item">
+              <input type="radio" name={name} id={`${name}-${id}`} checked={i === 0} />
+              <span class="rx-dot" aria-hidden="true"></span>{label}
+            </label>
+          ))}
+        </div>
+        <svg class="rx-wires" viewBox="0 0 120 400" preserveAspectRatio="none" aria-hidden="true">
+          {rows.map(({ id }, i) => {
+            const y = (i + .5) * 400 / rows.length;
+            const d = `M0 ${y} C60 ${y} 60 ${180 + y/10} 120 ${180 + y/10}`;
+            return <g data-choice={`${name}-${id}`}>
+              <path class="rx-wire" d={d} />
+              <path class="rx-flow" d={d} pathLength="100" />
+            </g>;
+          })}
+        </svg>
+      </fieldset>
+    ))}
+    <div class="rx-core">
+      <p class="rx-core-name"><img src="/favicon.svg" width="44" height="44" alt="" />Foxwarm</p>
+      <ul>{t.coreItems.map((item) => <li>{item}</li>)}</ul>
+      <p class="rx-core-foot">{t.coreFoot}</p>
+    </div>
+  </div>
+  <div class="rx-story" aria-live="polite" aria-atomic="true">
+    <div>
+      <small>{t.example} · {t.entries.map((row) => <span data-choice={`entry-${row.id}`}>{row.via}</span>)}</small>
+      <p>{t.targets.map((row) => <q data-choice={`target-${row.id}`}>{row.say}</q>)}</p>
+    </div>
+    <p>{t.targets.map((row) => <span data-choice={`target-${row.id}`}>{row.result}</span>)}</p>
+  </div>
+  <div class="rx-presets" hidden>
+    {t.presets.map((preset) => <button type="button" data-entry={preset.entry} data-target={preset.target}>{preset.name} →</button>)}
+  </div>
+</div>
+<script>
+  const presets = document.querySelector<HTMLElement>('.rx-presets')!;
+  presets.hidden = false;
+  for (const button of presets.querySelectorAll('button')) {
+    button.addEventListener('click', () => {
+      for (const name of ['entry', 'target']) {
+        const option = document.getElementById(`${name}-${button.dataset[name]}`) as HTMLInputElement;
+        option.checked = true;
+      }
+    });
+  }
+</script>

@@ -17,7 +17,7 @@ const { idPrefix, label, tabs, copy, title, class: className } = Astro.props;
     {title && <span class="command-title" aria-hidden="true">{title}</span>}
   </div>
   {tabs.map((tab, index) => (
-    <div class="command-panel" role="tabpanel" id={`${idPrefix}-panel-${tab.id}`} aria-labelledby={`${idPrefix}-tab-${tab.id}`} hidden={index !== 0}>
+    <div class="command-panel" role="tabpanel" data-label={tab.label} id={`${idPrefix}-panel-${tab.id}`} aria-labelledby={`${idPrefix}-tab-${tab.id}`} hidden={index !== 0}>
       <Command command={tab.command} prompt={tab.prompt} copy={copy} wrap />
     </div>
   ))}

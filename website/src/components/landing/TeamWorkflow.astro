@@ -1,0 +1,85 @@
+---
+import type { LandingStrings } from '../../i18n/landing.zh';
+import Icon from '../Icon.astro';
+
+interface Props { t: LandingStrings['team'] }
+const { t } = Astro.props;
+const last = Math.max(...t.rows.map(row => row.done));
+---
+<div class="project">
+  <div class="project-bar">
+    <span class="project-badge">{t.badge}</span>
+    <strong>{t.windowTitle}</strong>
+    <div class="transport" hidden>
+      <button type="button" data-play={t.play} data-pause={t.pause} data-replay={t.replay}></button>
+      <input type="range" min="0" max={last} value={last} aria-label={t.progress} />
+    </div>
+  </div>
+  <div class="project-request"><span>{t.requestFrom}</span><q>{t.request}</q></div>
+  <div class="project-work">
+    <fieldset class="project-rows">
+      <legend class="visually-hidden">{t.pickLabel}</legend>
+      {t.rows.map((row, i) => (
+        <label class="project-row" data-start={row.start} data-done={row.done} data-status="done">
+          <input type="radio" name="session" checked={i === 0} />
+          <span class="project-state" aria-hidden="true"><Icon name="check" /></span>
+          <span><strong>{row.name}</strong><small>{row.where}</small></span>
+          {Object.entries(t.status).map(([key, text]) => <small class={`is-${key}`}>{text}</small>)}
+        </label>
+      ))}
+    </fieldset>
+    <div class="project-records">
+      {t.rows.map((row, index) => (
+        <article class="project-record">
+          <style is:inline set:html={`.project-work:has(.project-row:nth-of-type(${index+1}) input:checked) .project-record:nth-of-type(${index+1}){display:block}`} />
+          <h3><img src="/favicon.svg" width="23" height="23" alt="" />{row.name}</h3>
+          <p data-until={row.start} hidden>{t.status.wait}</p>
+          <ol>{row.log.map(({ at, text }, n) => (
+            <li data-at={at}><span>{`0${n+1}`}</span>{text}</li>
+          ))}</ol>
+          {row.id === 'lead' && <aside class="steer" data-at="3">
+            <Icon name="phone" /><small>{t.steer.from}</small>{t.steer.text}
+          </aside>}
+        </article>
+      ))}
+    </div>
+  </div>
+  <div class="project-summary" data-at={last}>
+    {t.summary.items.map(item => <span><Icon name="check" />{item}</span>)}
+    <strong>{t.summary.title}</strong>
+  </div>
+</div>
+<script>
+  // Render the completed project statically. Only the timeline advances; the reader owns the selected Session.
+  const project = document.querySelector<HTMLElement>('.project')!;
+  const transport = project.querySelector<HTMLElement>('.transport')!;
+  const toggle = transport.querySelector('button')!;
+  const scrub = transport.querySelector('input')!;
+  const last = Number(scrub.max);
+  let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let visible = false;
+  let timer: number;
+  function show(step: number) {
+    window.clearTimeout(timer);
+    scrub.value = String(step);
+    for (const row of project.querySelectorAll<HTMLElement>('[data-start]')) {
+      row.dataset.status = step >= Number(row.dataset.done) ? 'done' : step >= Number(row.dataset.start) ? 'run' : 'wait';
+    }
+    for (const entry of project.querySelectorAll<HTMLElement>('[data-at]')) entry.hidden = step < Number(entry.dataset.at);
+    for (const note of project.querySelectorAll<HTMLElement>('[data-until]')) note.hidden = step >= Number(note.dataset.until);
+    if (step === last) playing = false;
+    toggle.textContent = (playing ? toggle.dataset.pause : step === last ? toggle.dataset.replay : toggle.dataset.play)!;
+    if (playing && visible) timer = window.setTimeout(() => show(step + 1), 1900);
+  }
+  toggle.addEventListener('click', () => {
+    playing = !playing;
+    show(Number(scrub.value) === last ? 0 : Number(scrub.value));
+  });
+  scrub.addEventListener('input', () => { playing = false; show(Number(scrub.value)); });
+  transport.hidden = false;
+  show(playing ? 0 : last);
+  new IntersectionObserver(([entry]) => {
+    visible = entry.intersectionRatio >= .25;
+    show(Number(scrub.value));
+  }, { threshold: .25 }).observe(project);
+</script>

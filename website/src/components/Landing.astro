@@ -1,0 +1,159 @@
+---
+import HomeFrame from './HomeFrame.astro';
+import Downloads from './Downloads.astro';
+import DownloadSchematic from './DownloadSchematic.astro';
+import Screenshot from './Screenshot.astro';
+import Icon from './Icon.astro';
+import ArtDefs from './landing/ArtDefs.astro';
+import ScaleTopology from './landing/ScaleTopology.astro';
+import ReachMatrix from './landing/ReachMatrix.astro';
+import TeamWorkflow from './landing/TeamWorkflow.astro';
+import DeviceShelf from './landing/DeviceShelf.astro';
+import RulesDemo from './landing/RulesDemo.astro';
+import { demoSession, docsPath, githubUrl, featureDemoSessions, heroDemoSession, type Lang } from '../i18n/home';
+import type { LandingStrings } from '../i18n/landing.zh';
+import teamLight from '../assets/screens/team-light.png';
+import teamDark from '../assets/screens/team-dark.png';
+import memoryLight from '../assets/screens/memory-light.png';
+import memoryDark from '../assets/screens/memory-dark.png';
+import '../styles/landing.css';
+import '../styles/topology.css';
+import '../styles/stories.css';
+
+interface Props { lang: Lang; t: LandingStrings }
+const { lang, t } = Astro.props;
+const { hero, reach, team, devices, rules, capabilities, download, close } = t;
+const { real } = team;
+const { memory } = capabilities;
+const { cloud } = download;
+const guides = [download.desktop, download.server, download.cloudName, download.android];
+const anchors = ['desktop', 'server', 'cloud', 'android'];
+const demos = { team: demoSession(featureDemoSessions.team!), memory: demoSession(featureDemoSessions.memory!) };
+const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
+---
+<HomeFrame lang={lang} meta={t.meta} class="landing">
+  <div slot="navigation" class="section-nav">
+    <a href="#features">{t.nav.features}</a>
+    <a href="#collaboration">{t.nav.collaboration}</a>
+    <a href="#devices">{t.nav.devices}</a>
+    <a href="#permissions">{t.nav.permissions}</a>
+  </div>
+  <ArtDefs />
+  <section class="launch" aria-labelledby="hero-title">
+    <div class="container launch-grid">
+      <div class="launch-copy">
+        <p class="eyebrow"><span class="spark" aria-hidden="true"></span>{hero.eyebrow}</p>
+        <h1 id="hero-title">{hero.title[0]}<br />{hero.title[1]}<em>{hero.title[2]}</em></h1>
+        <p class="intro">{hero.lede}</p>
+        <div class="launch-actions" id="install">
+          <a class="cta primary" href="#download-desktop"><Icon name="download" />{hero.actions.desktop}</a>
+          <a class="cta" href="#download-server"><Icon name="server" />{hero.actions.server}</a>
+          <a class="demo-cta" href={demoSession(heroDemoSession)}>{hero.actions.demo} ↗</a>
+        </div>
+        <ul class="launch-facts">{hero.facts.map(fact => <li><Icon name="check" />{fact}</li>)}</ul>
+        <p class="demo-disclosure">{hero.demoNote}</p>
+      </div>
+      <ScaleTopology t={t.scale} />
+    </div>
+  </section>
+  <div class="works-with">
+    <dl class="container">
+      {t.strip.map(group => <div><dt>{group.label}</dt><dd>{group.items.map(item => <span>{item}</span>)}</dd></div>)}
+    </dl>
+  </div>
+  <section class="chapter container" id="features" aria-labelledby="reach-title">
+    <p class="kicker"><span>02</span>{reach.eyebrow}</p>
+    <h2 id="reach-title">{reach.title}</h2>
+    <p class="deck">{reach.lede}</p>
+    <ReachMatrix t={reach} />
+  </section>
+  <section class="chapter collaboration" id="collaboration" aria-labelledby="team-title">
+    <div class="container">
+      <p class="kicker"><span>03</span>{team.eyebrow}</p>
+      <h2 id="team-title">{team.title}</h2>
+      <p class="deck">{team.lede}</p>
+      <TeamWorkflow t={team} />
+      <div class="recording">
+        <div>
+          <p class="minor">{real.eyebrow}</p>
+          <h3>{real.title}</h3>
+          <p>{real.body}</p>
+          <a class="more" href={demos.team}>{real.link} ↗</a>
+        </div>
+        <figure>
+          <a href={demos.team} aria-label={real.link}>
+            <Screenshot light={teamLight} dark={teamDark} alt={real.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1200px) 720px, (min-width: 900px) 58vw, 100vw" />
+          </a>
+          <figcaption>{real.caption}</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+  <section class="chapter container" id="devices" aria-labelledby="devices-title">
+    <p class="kicker"><span>04</span>{devices.eyebrow}</p>
+    <h2 id="devices-title">{devices.title}</h2>
+    <p class="deck">{devices.lede}</p>
+    <DeviceShelf t={devices} />
+    <a class="more runner" href={demoSession(featureDemoSessions.hands!)}>{devices.demo} ↗</a>
+  </section>
+  <section class="chapter container" id="permissions" aria-labelledby="rules-title">
+    <p class="kicker"><span>05</span>{rules.eyebrow}</p>
+    <h2 id="rules-title">{rules.title}</h2>
+    <p class="deck">{rules.lede}</p>
+    <RulesDemo t={rules} />
+  </section>
+  <section class="chapter capabilities" aria-labelledby="platform-title">
+    <div class="container">
+      <p class="kicker"><span>06</span>{capabilities.eyebrow}</p>
+      <h2 id="platform-title">{capabilities.title}</h2>
+      <div class="bento">
+        <div class="memory-tile">
+          <h3>{memory.title}</h3>
+          <p>{memory.body}</p>
+          <div class="memory-links"><a class="more" href={memory.docs.href}>{memory.docs.label} →</a><a class="more" href={demos.memory}>{memory.demo} ↗</a></div>
+          <a href={demos.memory} aria-label={memory.demo}><Screenshot light={memoryLight} dark={memoryDark} alt={memory.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1100px) 530px, 100vw" /></a>
+        </div>
+        {capabilities.items.map((item,i) => (
+          <a class="tile" href={item.href}>
+            <Icon name={glyphs[i]} />
+            <h3>{item.title} <span aria-hidden="true">↗</span></h3>
+            <p>{item.body}</p>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+  <Downloads lang={lang}>
+    <header slot="heading">
+      <p class="kicker"><span>07</span>{download.eyebrow}</p>
+      <h2 id="download-title">{download.title}</h2>
+      <nav class="anchor-list" aria-label={download.eyebrow}>
+        {guides.map((guide, index) => <a href={`#download-${anchors[index]}`}>{guide} ↓</a>)}
+      </nav>
+    </header>
+    <div class="download-row" id="download-cloud">
+      <div class="download-kind">
+        <DownloadSchematic kind="cloud" />
+        <h3>{cloud.title}</h3>
+        <p>{cloud.body}</p>
+      </div>
+      <div class="download-option">
+        <p class="download-name">{cloud.name}</p>
+        <p>{cloud.note}</p>
+        <ul>{cloud.items.map(item => <li>{item}</li>)}</ul>
+        <a class="more" href={cloud.link.href}>{cloud.link.label} ↗</a>
+      </div>
+    </div>
+  </Downloads>
+  <section class="closing" aria-labelledby="closing-title">
+    <div class="container">
+      <h2 id="closing-title">{close.title}<br />{close.sub}</h2>
+      <ol class="steps">{close.steps.map(step => <li><h3>{step.title}</h3><p>{step.body}</p></li>)}</ol>
+      <div class="launch-actions">
+        <a class="cta primary" href="#download"><Icon name="download" />{close.actions.download}</a>
+        <a class="cta" href={docsPath(lang,'quick-start/')}>{close.actions.docs} →</a>
+        <a class="demo-cta" href={githubUrl}>{close.actions.github} ↗</a>
+      </div>
+    </div>
+  </section>
+</HomeFrame>

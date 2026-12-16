@@ -47,7 +47,7 @@ export const zh: HomeStrings = {
     current: '本机',
     desktop: {
       title: '桌面版',
-      body: '在 Windows 电脑或 Mac 上以应用窗口运行 Foxwarm：上手最快，但只有这台电脑能连接它。',
+      body: '在 Windows 或 Mac 上直接运行。本地实例只接受本机连接；桌面应用也能打开你部署的远程实例。',
       windows: {
         name: 'Windows',
         detail: 'x64',
@@ -198,5 +198,5 @@ export const zh: HomeStrings = {
     ],
     guide: '完整安装指南'
   },
-  footer: { tagline: '自托管的 AI Agent，MIT 协议开源。', docs: '文档', download: '下载', blog: '博客', github: 'GitHub', license: '许可证' }
+  footer: { tagline: '开源 AI Agent 平台，MIT 许可。', docs: '文档', download: '下载', blog: '博客', github: 'GitHub', license: '许可证' }
 };

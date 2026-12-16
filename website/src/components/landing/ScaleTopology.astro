@@ -1,0 +1,397 @@
+---
+// The hero illustration: one Foxwarm drawn at three scales (one computer, a server with devices around it,
+// and a multi-tenant platform). The scale switch is a radio group, so it works without scripting: CSS reads
+// the checked radio with :has() and moves every element to its place for that state. Devices keep their
+// identity across states and glide between positions; connection lines and the data pulses on them belong
+// to one state and fade in once the devices have settled. A narrower layout with fewer, larger devices takes
+// over through a container query when the stage is small.
+import DeviceArt, { type DeviceKind } from './DeviceArt.astro';
+import type { LandingStrings } from '../../i18n/landing.zh';
+
+interface Props { t: LandingStrings['scale'] }
+const { t } = Astro.props;
+const a = t.art;
+
+type State = 'solo' | 'multi' | 'cloud';
+type Layout = 'w' | 'n';
+const stateIds: State[] = ['solo', 'multi', 'cloud'];
+
+// Local extents of each drawing around its center, before scaling: top, bottom, left, right.
+const box = {
+  laptop: [-67, 48, -77, 77], phone: [-42, 42, -23, 23], chat: [-29, 29, -29, 29], hook: [-29, 29, -29, 29],
+  server: [-62, 62, -98, 98], core: [-37, 37, -85, 85],
+  model: [-17, 17, -54, 54], skills: [-17, 17, -54, 54], files: [-17, 17, -54, 54], cmds: [-17, 17, -54, 54],
+  platform: [-160, 150, -270, 270],
+  linux: [-28, 28, -44, 44], windows: [-36, 38, -46, 46], mac: [-15, 15, -46, 46], android: [-37, 37, -22, 22],
+  browser: [-31, 31, -46, 46], nas: [-26, 24, -46, 46]
+} as const;
+type El = keyof typeof box;
+
+// [x, y, scale, opacity = 1, label opacity = 1, transition delay in seconds = 0]
+type Pos = [number, number, number, number?, number?, number?];
+type Frame = Record<El, Pos>;
+const hide = (x: number, y: number, s: number, d = 0): Pos => [x, y, s, 0, 0, d];
+
+const layouts: Record<Layout, Record<State, Frame>> = {
+  w: {
+    solo: {
+      laptop: [300, 335, 1.96], core: [300, 305, 1.48], model: [300, 104, 1.12, 1, 1, .15],
+      files: [63, 266, 1, 1, 1, .25], cmds: [537, 266, 1, 1, 1, .3],
+      phone: hide(226, 120, .5), chat: hide(372, 120, .6), hook: hide(512, 120, .6), server: hide(300, 300, .7),
+      skills: hide(140, 292, .6), platform: hide(300, 300, .4),
+      linux: hide(120, 440, .6), windows: hide(190, 450, .6), mac: hide(258, 456, .6), android: hide(344, 456, .6),
+      browser: hide(410, 450, .6), nas: hide(480, 440, .6)
+    },
+    multi: {
+      laptop: [88, 92, .5, 1, 1, .05], phone: [226, 84, .7, 1, 1, .12], chat: [372, 86, .9, 1, 1, .18], hook: [512, 86, .9, 1, 1, .24],
+      server: [300, 292, 1.14], core: [300, 282, 1.08], model: [525, 292, 1, 1, 1, .2], skills: [75, 292, 1, 1, 1, .2],
+      files: hide(220, 292, .5), cmds: hide(380, 292, .5), platform: hide(300, 300, .36),
+      linux: [58, 478, .86, 1, 1, .3], windows: [162, 490, .86, 1, 1, .36], mac: [258, 500, .86, 1, 1, .42],
+      android: [344, 496, .86, 1, 1, .48], browser: [440, 490, .86, 1, 1, .54], nas: [542, 478, .86, 1, 1, .6]
+    },
+    cloud: {
+      platform: [300, 300, 1, 1, 1, .1], core: [138, 168, .62, 1, 1, .1],
+      laptop: [125, 58, .4, 1, 0], phone: [300, 54, .58, 1, 0], chat: [475, 58, .74, 1, 0], hook: hide(560, 60, .6),
+      server: hide(300, 300, 1.35), model: hide(420, 300, .6), skills: hide(180, 300, .6), files: hide(200, 300, .5), cmds: hide(400, 300, .5),
+      linux: [125, 520, .76, 1, 1, .3], browser: [300, 525, .76, 1, 1, .36], windows: [475, 520, .76, 1, 1, .42],
+      mac: hide(240, 560, .5), android: hide(360, 560, .5), nas: hide(560, 560, .5)
+    }
+  },
+  n: {
+    solo: {
+      laptop: [300, 334, 2], core: [300, 304, 1.55], model: [300, 108, 1.5, 1, 1, .15],
+      files: hide(150, 300, .8), cmds: hide(450, 300, .8),
+      phone: hide(300, 120, .6), chat: hide(490, 120, .7), hook: hide(540, 120, .7), server: hide(300, 318, .8),
+      skills: hide(300, 318, .6), platform: hide(300, 300, .4),
+      linux: hide(130, 470, .7), windows: hide(250, 470, .7), mac: hide(300, 470, .7), android: hide(350, 470, .7),
+      browser: hide(400, 470, .7), nas: hide(470, 470, .7)
+    },
+    multi: {
+      laptop: [110, 92, .78, 1, 1, .05], phone: [300, 84, 1, 1, 1, .12], chat: [490, 88, 1.25, 1, 1, .18], hook: hide(540, 88, .8),
+      server: [300, 296, 1.46], core: [300, 282, 1.4], model: hide(480, 318, .6), skills: hide(120, 318, .6),
+      files: hide(220, 318, .5), cmds: hide(380, 318, .5), platform: hide(300, 318, .36),
+      linux: [82, 500, 1.1, 1, 1, .3], windows: [226, 508, 1.1, 1, 1, .38], android: [374, 506, 1.1, 1, 1, .46], nas: [518, 500, 1.1, 1, 1, .54],
+      mac: hide(300, 520, .6), browser: hide(300, 520, .6)
+    },
+    cloud: {
+      platform: [300, 300, 1, 1, 1, .1], core: [300, 172, .8, 1, 1, .1],
+      laptop: [125, 60, .55, 1, 0], phone: [300, 56, .75, 1, 0], chat: [475, 60, .95, 1, 0], hook: hide(560, 60, .6),
+      server: hide(300, 300, 1.35), model: hide(420, 300, .6), skills: hide(180, 300, .6), files: hide(200, 300, .5), cmds: hide(400, 300, .5),
+      linux: [125, 514, .94, 1, 1, .3], browser: [300, 514, .94, 1, 1, .36], windows: [475, 514, .94, 1, 1, .42],
+      mac: hide(240, 560, .5), android: hide(360, 560, .5), nas: hide(560, 560, .5)
+    }
+  }
+};
+
+// A point on an element's edge in the given frame. `side` is top, bottom, left or right; `along` moves it
+// along that edge in the element's own units.
+type Ref = [El, 't' | 'b' | 'l' | 'r', number?];
+function point(frame: Frame, [el, side, along = 0]: Ref): [number, number] {
+  const [x, y, s] = frame[el];
+  const [top, bottom, left, right] = box[el];
+  const local = side === 't' ? [along, top] : side === 'b' ? [along, bottom] : side === 'l' ? [left, along] : [right, along];
+  return [Math.round((x + local[0] * s) * 10) / 10, Math.round((y + local[1] * s) * 10) / 10];
+}
+function curve(p: [number, number], q: [number, number], horizontal: boolean) {
+  if (horizontal) {
+    const mx = (p[0] + q[0]) / 2;
+    return `M${p[0]} ${p[1]}C${mx} ${p[1]} ${mx} ${q[1]} ${q[0]} ${q[1]}`;
+  }
+  const my = (p[1] + q[1]) / 2;
+  return `M${p[0]} ${p[1]}C${p[0]} ${my} ${q[0]} ${my} ${q[0]} ${q[1]}`;
+}
+
+// A wire between two element edges. `out` pulses travel from `from` to `to`, `back` pulses the other way;
+// numbers are start times within the state's cycle.
+type Wire = { from: Ref; to: Ref; h?: boolean; out?: number[]; back?: number[] };
+// Cycle length of each state's pulse loop, in seconds. Each pulse travels for a fifth of it.
+const cycle: Record<State, number> = { solo: 6, multi: 7, cloud: 6 };
+
+const fan = (from: Ref, targets: { el: El; at: number; out?: number[]; back?: number[] }[], side: 't' | 'b'): Wire[] =>
+  targets.map(({ el, at, out, back }) => ({ from: [from[0], from[1], at], to: [el, side], out, back }));
+
+const wires: Record<Layout, Record<State, Wire[]>> = {
+  w: {
+    solo: [
+      { from: ['laptop', 't'], to: ['model', 'b'], out: [0], back: [1.4] },
+      { from: ['files', 'r'], to: ['laptop', 'l', -20], h: true, out: [3] },
+      { from: ['laptop', 'r', -20], to: ['cmds', 'l'], h: true, out: [4.1] }
+    ],
+    multi: [
+      ...fan(['server', 't'], [
+        { el: 'laptop', at: -60 }, { el: 'phone', at: -22, back: [0], out: [5.5] }, { el: 'chat', at: 22 }, { el: 'hook', at: 60 }
+      ], 'b').map((w) => ({ from: w.to, to: w.from, out: w.back, back: w.out })),
+      ...fan(['server', 'b'], [
+        { el: 'linux', at: -70, out: [1.5], back: [4.1] }, { el: 'windows', at: -42, out: [1.5], back: [4.1] }, { el: 'mac', at: -14 },
+        { el: 'android', at: 14 }, { el: 'browser', at: 42 }, { el: 'nas', at: 70 }
+      ], 't'),
+      { from: ['skills', 'r'], to: ['server', 'l'], h: true },
+      { from: ['server', 'r'], to: ['model', 'l'], h: true, out: [2.6], back: [3.3] }
+    ],
+    cloud: [
+      { from: ['laptop', 'b'], to: ['platform', 't', -175], out: [0] },
+      { from: ['phone', 'b'], to: ['platform', 't', 0], out: [.8] },
+      { from: ['chat', 'b'], to: ['platform', 't', 175], out: [1.6] },
+      { from: ['platform', 'b', -175], to: ['linux', 't'], out: [2.6] },
+      { from: ['platform', 'b', 0], to: ['browser', 't'], out: [3.4] },
+      { from: ['platform', 'b', 175], to: ['windows', 't'], out: [4.2] }
+    ]
+  },
+  n: {
+    solo: [
+      { from: ['laptop', 't'], to: ['model', 'b'], out: [0], back: [1.4] }
+    ],
+    multi: [
+      { from: ['laptop', 'b'], to: ['server', 't', -50] },
+      { from: ['phone', 'b'], to: ['server', 't', 0], out: [0], back: [5.5] },
+      { from: ['chat', 'b'], to: ['server', 't', 50] },
+      ...fan(['server', 'b'], [
+        { el: 'linux', at: -54, out: [1.5], back: [4.1] }, { el: 'windows', at: -18, out: [1.5], back: [4.1] },
+        { el: 'android', at: 18 }, { el: 'nas', at: 54 }
+      ], 't')
+    ],
+    cloud: [
+      { from: ['laptop', 'b'], to: ['platform', 't', -175], out: [0] },
+      { from: ['phone', 'b'], to: ['platform', 't', 0], out: [.8] },
+      { from: ['chat', 'b'], to: ['platform', 't', 175], out: [1.6] },
+      { from: ['platform', 'b', -175], to: ['linux', 't'], out: [2.6] },
+      { from: ['platform', 'b', 0], to: ['browser', 't'], out: [3.4] },
+      { from: ['platform', 'b', 175], to: ['windows', 't'], out: [4.2] }
+    ]
+  }
+};
+
+type Pulse = { d: string; delay: number };
+const lineGroups = (['w', 'n'] as Layout[]).flatMap((layout) => stateIds.map((state) => {
+  const frame = layouts[layout][state];
+  const paths: string[] = [];
+  const ports: [number, number][] = [];
+  const pulses: Pulse[] = [];
+  for (const wire of wires[layout][state]) {
+    const p = point(frame, wire.from);
+    const q = point(frame, wire.to);
+    const d = curve(p, q, !!wire.h);
+    paths.push(d);
+    ports.push(p, q);
+    for (const delay of wire.out ?? []) pulses.push({ d, delay });
+    for (const delay of wire.back ?? []) pulses.push({ d: curve(q, p, !!wire.h), delay });
+  }
+  return { layout, state, paths, ports, pulses, cycle: cycle[state] };
+}));
+
+// Position rules for every element in every state. The radio's :checked state selects the frame; the
+// narrow layout overrides it inside a container query. Elements with no :has() support stay in the first state.
+const decl = ([x, y, s, o = 1, lo = 1, d = 0]: Pos) => `--x:${x};--y:${y};--s:${s};--o:${o};--lo:${lo};--d:${d}s`;
+const rules = (layout: Layout, withState: boolean) => stateIds.flatMap((state) =>
+  (Object.keys(box) as El[]).map((el) =>
+    `${withState ? `.tp:has(#tp-${state}:checked) ` : ''}.tp-el[data-el="${el}"]{${decl(layouts[layout][state][el])}}`
+  )
+);
+const positionCss = [
+  ...rules('w', false).slice(0, Object.keys(box).length),
+  ...rules('w', true),
+  `@container tp (max-width: 479px){${rules('n', true).join('')}}`,
+  // Glows: the nodes that receive work in the multi-device loop, and the phone that sends and receives it.
+  `.tp:has(#tp-multi:checked) :is([data-el="linux"],[data-el="windows"]) .tp-glow{animation:tp-work ${cycle.multi}s linear infinite}`,
+  `.tp:has(#tp-multi:checked) [data-el="phone"] .tp-glow{animation:tp-ping ${cycle.multi}s linear infinite}`
+].join('\n');
+
+const label = (text: string, bottom: number) => ({ text, bottom });
+const els: { el: El; kind?: DeviceKind; label?: { text: string; bottom: number } }[] = [
+  { el: 'laptop', kind: 'laptop', label: label(a.laptop, 50) },
+  { el: 'phone', kind: 'phone', label: label(a.phone, 46) },
+  { el: 'chat', kind: 'chat', label: label(a.chat, 35) },
+  { el: 'hook', kind: 'hook', label: label(a.webhook, 35) },
+  { el: 'linux', kind: 'linux', label: label(a.linux, 34) },
+  { el: 'windows', kind: 'windows', label: label(a.windows, 40) },
+  { el: 'mac', kind: 'mac', label: label(a.mac, 22) },
+  { el: 'android', kind: 'android', label: label(a.android, 40) },
+  { el: 'browser', kind: 'browser', label: label(a.browser, 36) },
+  { el: 'nas', kind: 'nas', label: label(a.nas, 30) }
+];
+const pills: { el: El; text: string; icon: string }[] = [
+  { el: 'model', text: a.model, icon: 'M-36-7l1.9 5.1L-29-0l-5.1 1.9L-36 7l-1.9-5.1L-43 0l5.1-1.9z' },
+  { el: 'skills', text: a.skills, icon: 'M-41-5h4a2.5 2.5 0 1 1 5 0h4v4a2.5 2.5 0 1 0 0 5v4h-13z' },
+  { el: 'files', text: a.files, icon: 'M-40-7h6l4 4v10h-10zM-34-7v4h4' },
+  { el: 'cmds', text: a.commands, icon: 'm-41-4 4 4-4 4M-35 5h6' }
+];
+const spaceX = [-175, 0, 175];
+---
+<div class="tp" data-scale>
+  <style is:inline set:html={positionCss}></style>
+  <div class="tp-stage">
+    <svg class="tp-svg" viewBox="0 0 600 600" aria-hidden="true" focusable="false">
+      {lineGroups.map((group) => (
+        <g class="tp-lines" data-state={group.state} data-layout={group.layout} style={`--T:${group.cycle}s`}>
+          {group.paths.map((d) => <path class="tp-wire" d={d} />)}
+          {group.ports.map(([x, y]) => <circle class="tp-port" cx={x} cy={y} r="2.6" />)}
+          {group.pulses.map(({ d, delay }) => (
+            <g class="tp-pulse">
+              <path class="tp-pulse-halo" d={d} pathLength="100" style={`animation-delay:${delay + .75}s`} />
+              <path class="tp-pulse-dot" d={d} pathLength="100" style={`animation-delay:${delay + .75}s`} />
+            </g>
+          ))}
+        </g>
+      ))}
+
+      <g class="tp-el" data-el="platform">
+        <rect class="pf-frame" x="-270" y="-160" width="540" height="310" rx="24" />
+        <path class="pf-rule" d="M-270-102H270" />
+        <g class="pf-w">
+          {a.platformChips.map((chip, index) => (
+            <g transform={`translate(${-4 + index * 96} -131)`}>
+              <rect class="pf-chip" x="-44" y="-13" width="88" height="26" rx="13" />
+              <text class="pf-chip-text" text-anchor="middle" dominant-baseline="central">{chip}</text>
+            </g>
+          ))}
+        </g>
+        {a.spaces.map((space, index) => (
+          <g transform={`translate(${spaceX[index]} -17)`}>
+            <rect class="pf-space" x="-80" y="-74" width="160" height="148" rx="14" />
+            <text class="pf-space-name" y="-48" text-anchor="middle">{space.name}</text>
+            <text class="pf-space-host pf-w" y="-29" text-anchor="middle">{space.host}</text>
+            <g class="pf-agents">
+              {[-30, 0, 30].map((x) => (
+                <g transform={`translate(${x} 4)`}>
+                  <circle class="pf-agent" r="13" />
+                  <image href="/favicon.svg" x="-8" y="-8" width="16" height="16" />
+                </g>
+              ))}
+            </g>
+            <text class="pf-budget-label pf-w" x="-60" y="38">{a.budget}</text>
+            <rect class="pf-bar" x="-60" y="47" width="120" height="6" rx="3" />
+            <rect class="pf-bar-fill" x="-60" y="47" width={Math.round(120 * space.budget)} height="6" rx="3" />
+          </g>
+        ))}
+        {a.storage.map((store, index) => (
+          <g transform={`translate(${index === 0 ? -92 : 92} 107)`}>
+            <rect class="pf-store" x="-74" y="-16" width="148" height="32" rx="9" />
+            <path class="pf-store-icon" d="M-56-6c0-2.2 4-4 9-4s9 1.8 9 4v12c0 2.2-4 4-9 4s-9-1.8-9-4zM-56-6c0 2.2 4 4 9 4s9-1.8 9-4M-56 0c0 2.2 4 4 9 4s9-1.8 9-4" />
+            <text class="pf-store-text" x="10" text-anchor="middle" dominant-baseline="central">{store}</text>
+          </g>
+        ))}
+      </g>
+
+      <g class="tp-el" data-el="server"><DeviceArt kind="server" /><g class="tp-lbl" style="--b:67"><text dominant-baseline="hanging" text-anchor="middle">{a.server}</text></g></g>
+
+      {pills.map(({ el, text, icon }) => (
+        <g class="tp-el" data-el={el}>
+          <g class="tp-pill">
+            <rect class="p-pill" x="-54" y="-17" width="108" height="34" rx="17" />
+            <path class="p-icon" d={icon} />
+            <text class="p-text" x="10" text-anchor="middle" dominant-baseline="central">{text}</text>
+          </g>
+        </g>
+      ))}
+
+      {els.map(({ el, kind, label }) => (
+        <g class="tp-el" data-el={el}>
+          <circle class="tp-glow" r="62" />
+          {kind && <DeviceArt kind={kind} />}
+          {label && <g class="tp-lbl" style={`--b:${label.bottom}`}><text dominant-baseline="hanging" text-anchor="middle">{label.text}</text></g>}
+        </g>
+      ))}
+
+      <g class="tp-el" data-el="core">
+        <g class="tp-core">
+          <rect class="c-card" x="-85" y="-37" width="170" height="74" rx="14" />
+          <image href="/favicon.svg" class="core-fox" x="-75" y="-30" width="39" height="39" />
+          <text class="c-name" x="-32" y="-12" dominant-baseline="central">Foxwarm</text>
+          <circle class="c-live" cx="68" cy="-20" r="3.6" />
+          <g class="c-chips">
+            {a.coreChips.map((chip, index) => (
+              <g transform={`translate(${-44 + index * 44} 18)`}>
+                <rect class="c-chip" x="-20" y="-10" width="40" height="20" rx="10" />
+                <text class="c-chip-text" text-anchor="middle" dominant-baseline="central">{chip}</text>
+              </g>
+            ))}
+          </g>
+        </g>
+      </g>
+    </svg>
+    <button class="tp-motion" type="button" aria-pressed="false" data-pause={t.pause} data-play={t.play} hidden>
+      <svg class="tp-motion-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9" /></svg>
+      <svg class="tp-motion-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6L12.5 8z" /></svg>
+      <span class="visually-hidden">{t.pause}</span>
+    </button>
+  </div>
+
+  <fieldset class="tp-switch">
+    <legend class="visually-hidden">{t.label}</legend>
+    {t.states.map((state, index) => (
+      <label class="tp-opt">
+        <input type="radio" name="tp-scale" id={`tp-${state.id}`} value={state.id} checked={index === 0} />
+        <span class="tp-opt-icon" aria-hidden="true">
+          {state.id === 'solo' && <svg viewBox="0 0 24 24"><rect x="5" y="5.5" width="14" height="9.5" rx="1.5" /><path d="M3 18.5h18" /></svg>}
+          {state.id === 'multi' && <svg viewBox="0 0 24 24"><rect x="8.5" y="9" width="7" height="6" rx="1.2" /><circle cx="4.5" cy="4.5" r="1.8" /><circle cx="19.5" cy="4.5" r="1.8" /><circle cx="4.5" cy="19.5" r="1.8" /><circle cx="19.5" cy="19.5" r="1.8" /><path d="M6 6l2.8 3.2M18 6l-2.8 3.2M6 18l2.8-3.2M18 18l-2.8-3.2" /></svg>}
+          {state.id === 'cloud' && <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="M3 9h18" /><rect x="6" y="12" width="3.5" height="4.5" rx=".8" /><rect x="10.25" y="12" width="3.5" height="4.5" rx=".8" /><rect x="14.5" y="12" width="3.5" height="4.5" rx=".8" /></svg>}
+        </span>
+        <span class="tp-opt-name">{state.name}</span>
+        <span class="tp-progress" aria-hidden="true"></span>
+      </label>
+    ))}
+  </fieldset>
+
+  <div class="tp-captions" aria-live="polite">
+    {t.states.map((state) => (
+      <div class="tp-cap" data-cap={state.id}>
+        <p class="tp-cap-title">{state.title}</p>
+        <p class="tp-cap-body">{state.body}</p>
+        <p class="visually-hidden">{state.description}</p>
+      </div>
+    ))}
+  </div>
+</div>
+
+<script>
+  // Autoplay walks through the three scales while the stage is on screen, using the progress bar under the
+  // checked option as its clock: when the bar's animation ends, the next scale is checked. Any choice by the
+  // visitor ends autoplay. The pause button holds both the clock and the data pulses. Reduced motion skips
+  // autoplay and pulses entirely; without scripting the radios still switch the illustration.
+  const root = document.querySelector<HTMLElement>('[data-scale]');
+  if (root) {
+    const inputs = [...root.querySelectorAll<HTMLInputElement>('input[name="tp-scale"]')];
+    const captions = root.querySelector<HTMLElement>('.tp-captions');
+    const motion = root.querySelector<HTMLButtonElement>('.tp-motion');
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    let paused = false;
+    let offscreen = false;
+
+    const sync = () => {
+      root.toggleAttribute('data-paused', paused || offscreen);
+    };
+    const stopAuto = () => {
+      root.removeAttribute('data-auto');
+      captions?.setAttribute('aria-live', 'polite');
+    };
+
+    if (!reduced.matches) {
+      root.setAttribute('data-auto', '');
+      captions?.setAttribute('aria-live', 'off');
+      if (motion) {
+        motion.hidden = false;
+        const text = motion.querySelector('.visually-hidden');
+        motion.addEventListener('click', () => {
+          paused = !paused;
+          motion.setAttribute('aria-pressed', String(paused));
+          if (text) text.textContent = (paused ? motion.dataset.play : motion.dataset.pause) ?? '';
+          sync();
+        });
+      }
+      root.addEventListener('animationend', (event) => {
+        if (!(event.target instanceof HTMLElement) || !event.target.classList.contains('tp-progress')) return;
+        if (!root.hasAttribute('data-auto')) return;
+        const index = inputs.findIndex((input) => input.checked);
+        inputs[(index + 1) % inputs.length].checked = true;
+      });
+      new IntersectionObserver(([entry]) => {
+        offscreen = entry.intersectionRatio < .25;
+        sync();
+      }, { threshold: 0.25 }).observe(root);
+    }
+    for (const input of inputs) input.addEventListener('change', stopAuto);
+    // A pointer or key press on the switch is a choice even when it lands on the scale already shown.
+    root.querySelector('.tp-switch')?.addEventListener('pointerdown', stopAuto);
+    root.querySelector('.tp-switch')?.addEventListener('focusin', stopAuto);
+  }
+</script>
