@@ -77,12 +77,13 @@ public sealed class LogRotationTests
     {
         using var temp = new TempDirectory();
         var logs = Path.Combine(temp.Path, "state", "logs");
-        var exec = Path.Combine(temp.Path, "agent", ".temp", "exec");
-        var unrelated = Path.Combine(temp.Path, "unrelated");
+        var agents = new Sessions.AgentCatalog(temp.Path, Path.Combine(temp.Path, "agents"), canonicalLayout: true);
+        var exec = Path.Combine(agents.AgentRoot, "skills", ".temp", "exec");
+        var unrelated = Path.Combine(agents.AgentRoot, "@skills", ".temp", "exec");
         foreach (var root in new[] { logs, exec, unrelated })
             for (var day = 1; day <= 4; day++)
                 Directory.CreateDirectory(Path.Combine(root, $"2026-10-{day:00}"));
-        var owner = new LogRotation(logs, () => [exec]);
+        var owner = new LogRotation(logs, agents.ExecLogRoots);
         owner.Start();
         await owner.DisposeAsync(); // Drains the startup pass without waiting for the ten-hour timer.
         Assert.True(File.Exists(Path.Combine(logs, "archives", "2026-10-01.tar.gz")));

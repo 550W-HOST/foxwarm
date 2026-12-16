@@ -210,14 +210,8 @@ internal sealed partial class AgentCatalog
             yield break;
         if (!canonicalLayout)
             yield return Path.Combine(workspaceRoot, ".temp", "exec");
-        foreach (var path in Directory.EnumerateFileSystemEntries(agentRoot))
-            if (
-                (
-                    File.GetAttributes(path)
-                    & (FileAttributes.Directory | FileAttributes.ReparsePoint)
-                ) == FileAttributes.Directory
-            )
-                yield return Path.Combine(path, ".temp", "exec");
+        foreach (var agent in DirectoryMembers())
+            yield return Path.Combine(agentRoot, agent, ".temp", "exec");
     }
 
     public string AgentDirectory(string name)
