@@ -1,5 +1,6 @@
 // System › Agents: the Agent list, the inspector and its tabs (SystemAgents), the prompt and rule
-// layers (SystemAgentLayers; RuleList is also shown by Setup › Authorization).
+// layers (SystemAgentLayers; RuleList is also shown by Setup › Authorization) and the skills
+// (SystemAgentSkills).
 export default {
   'systemAgents.empty': 'No agents found.',
   'systemAgents.select': 'Select an agent',
@@ -26,6 +27,7 @@ export default {
 
   'systemAgents.tab.overview': 'Overview',
   'systemAgents.tab.prompt': 'Prompt',
+  'systemAgents.tab.skills': 'Skills',
   'systemAgents.tab.rules': 'Rules',
   'systemAgents.tab.settings': 'Settings',
 
@@ -78,6 +80,39 @@ export default {
   'systemAgents.framework.none': 'This installation has no framework prompt.',
   'systemAgents.framework.modelDependent': 'Parts of this prompt depend on the model. Shown for {model}, which new sessions of this agent use.',
   'systemAgents.framework.noModel': 'no model',
+
+  'systemAgents.skills.intro': 'A skill overrides any with the same name further down.',
+  'systemAgents.skills.new': 'New skill',
+  'systemAgents.skills.shared': 'Shared',
+  'systemAgents.skills.open': 'Open',
+  'systemAgents.skills.viewNamed': 'View {name}',
+  'systemAgents.skills.viewTitle': 'Built-in skill {name}',
+  'systemAgents.skills.runnable': 'Runnable',
+  'systemAgents.skills.loadOnly': 'Load only',
+  'systemAgents.skills.loadOnlyTitle': 'This agent’s rules let it load this skill but not run it.',
+  'systemAgents.skills.hidden': 'Hidden',
+  'systemAgents.skills.hiddenTitle': 'This agent’s rules don’t let it use this skill.',
+  'systemAgents.skills.overriddenOwn': 'Overridden by this agent',
+  'systemAgents.skills.overriddenAgent': 'Overridden by {agent}',
+  'systemAgents.skills.overriddenShared': 'Overridden by a shared skill',
+  'systemAgents.skills.emptyOwn': 'No skills of its own yet.',
+  'systemAgents.skills.emptyShared': 'No shared skills yet. Skills added here are available to every agent.',
+  'systemAgents.skills.new.name': 'Name',
+  'systemAgents.skills.new.nameHint': 'Letters, digits, hyphens and underscores.',
+  'systemAgents.skills.new.location': 'Create in',
+  'systemAgents.skills.new.ownHint': 'Available to this agent and agents that inherit from it.',
+  'systemAgents.skills.new.sharedHint': 'Available to every agent.',
+  'systemAgents.skills.new.overrides': 'Overrides the existing {name} for this agent.',
+  'systemAgents.skills.new.overridden': 'This agent keeps using the existing {name}.',
+  'systemAgents.skills.new.create': 'Create',
+  'systemAgents.skills.new.creating': 'Creating…',
+  'systemAgents.skills.new.required': 'Enter a name.',
+  'systemAgents.skills.new.invalid': 'Use letters, digits, hyphens and underscores.',
+  'systemAgents.skills.new.reserved': '“{name}” can’t be used as a skill name.',
+  'systemAgents.skills.new.exists': '{name} already exists here.',
+  'systemAgents.skills.template.description': 'Describe what this skill does and when to use it.',
+  'systemAgents.skills.error.load': "Couldn't load the skills ({status})",
+  'systemAgents.skills.error.view': "Couldn't load the skill ({status})",
 
   'systemAgents.rules.intro': 'A call must pass every layer. Each layer can only narrow what the layers above allow.',
   'systemAgents.rules.noCreators': "This agent's creators can't be determined, so all its tool calls are refused.",

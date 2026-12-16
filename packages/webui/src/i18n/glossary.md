@@ -53,6 +53,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Memory (an Agent's) | 记忆 | Website |
 | Prompt | 提示词 | Website |
 | Framework prompt / Installation additions | 框架提示词 / 实例附加内容 | Proposed |
+| Shared (skills available to every Agent) | 共享 / 共享技能 | Proposed |
+| Runnable / Load only / Hidden (a skill, under an Agent's rules) | 可运行 / 仅加载 / 已隐藏 | Proposed |
+| Override (a same-named skill), overridden by | 覆盖 / 被…覆盖 | Proposed |
 | Rule (tool authorization) | 规则 | Website |
 | Allowlist | 允许列表 | Website |
 | Token (a credential) / pairing token | 令牌 / 配对令牌 | Website |

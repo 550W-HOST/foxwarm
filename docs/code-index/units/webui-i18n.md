@@ -55,7 +55,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `sessionRow` | Normal and Detailed row content, question labels |
 | `runtimeStatus` | Runtime status labels (the rows' status text, also used by Chat) and the rows of Chat's runtime details popover |
 | `system` | System page frame, section tabs and subtitles, Sessions section (filters, rows, inspector, timeline switch), the token usage pie |
-| `systemAgents` | Management › Agents: rows, inspector tabs (Overview, Prompt, Rules, Settings), prompt and rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
+| `systemAgents` | Management › Agents: rows, inspector tabs (Overview, Prompt, Skills, Rules, Settings), prompt layers, skills and New skill, rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
 | `agentCreation` | New session / New agent dialog, its validation messages and the shared Agent settings fields |
 | `systemOverview` | Management › Overview: inputs, the Main server's Session rows and hubs, targets, the selected Session's trace, Latest and the counters |
 | `systemNodes` | Management › Nodes table, cards and row actions |

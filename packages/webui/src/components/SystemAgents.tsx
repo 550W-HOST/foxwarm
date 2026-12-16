@@ -1,5 +1,5 @@
 // System › Agents: the Agents as a creator tree, and an inspector with the Agent's Sessions,
-// prompt layers, rule layers and settings.
+// prompt layers, skills, rule layers and settings.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Bot, ChevronRight, ExternalLink, Lock, Plus, Save, Snowflake, Trash2 } from 'lucide-react'
 import { useUnfreezeAgent } from '../agentTransfers'
@@ -15,6 +15,7 @@ import type { MessageKey } from '../i18n/core'
 import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
 import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHeading, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionStateText, sessionShortName } from './SystemSessions'
+import { SkillLayers } from './SystemAgentSkills'
 
 export type AgentRegistryEntry = {
   frozenForTransfer?: boolean
@@ -54,8 +55,8 @@ export type AgentRegistryChanges = AgentSettingsChanges | { rules: unknown[] | {
 
 export type AgentMemoryFile = { path: string; absolutePath: string; size: number; modifiedAt: number }
 
-export type AgentTab = 'overview' | 'prompt' | 'rules' | 'settings'
-const AGENT_TABS = [['overview', 'systemAgents.tab.overview'], ['prompt', 'systemAgents.tab.prompt'], ['rules', 'systemAgents.tab.rules'], ['settings', 'systemAgents.tab.settings']] as const satisfies ReadonlyArray<readonly [AgentTab, MessageKey]>
+export type AgentTab = 'overview' | 'prompt' | 'skills' | 'rules' | 'settings'
+const AGENT_TABS = [['overview', 'systemAgents.tab.overview'], ['prompt', 'systemAgents.tab.prompt'], ['skills', 'systemAgents.tab.skills'], ['rules', 'systemAgents.tab.rules'], ['settings', 'systemAgents.tab.settings']] as const satisfies ReadonlyArray<readonly [AgentTab, MessageKey]>
 
 /** Creator-tree order: each Agent after its creator; `main` first, then by name. */
 export function creatorTreeOrder(agents: AgentRegistryEntry[]) {
@@ -321,6 +322,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
             </section>
           </div>
         ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} agentFiles={props.agentFiles} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
+          : tab === 'skills' ? <SkillLayers agentId={agent.id} onOpen={props.onOpenInCode} onShowAgent={showAgent} />
           : tab === 'rules' ? <RuleLayers agent={agent} agents={props.agents} onSave={rules => props.onSave(agent.id, { rules })} onShowAgent={showAgent} onOpenSetupAuthorization={props.onOpenSetupAuthorization} />
           : <AgentSettingsPanel agent={agent} agents={props.agents} nodes={props.nodes} installDefaultNode={props.installDefaultNode} onSave={props.onSave} onDelete={props.onDelete} />}
       </div>
