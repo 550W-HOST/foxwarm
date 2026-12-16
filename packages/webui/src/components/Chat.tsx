@@ -1,7 +1,7 @@
 import { externalCostEstimate, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
-import { CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
+import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -934,6 +934,19 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }, [loadArchivePage, showContinuousWindow])
 
+  const showNewerHistory = useCallback(() => {
+    const { start, count } = continuousWindowRangeRef.current
+    const loaded = currentHistoryRef.current.messages
+    const end = start + count
+    // Keep one page of overlap for the reader. Advance within loaded rows before asking
+    // for another page; its insertion may evict the previous window's starting key.
+    const first = loaded[Math.max(start, end - CONTINUOUS_HISTORY_PAGE_SIZE)]
+    if (end < loaded.length) showContinuousWindow(getMessageStableKey(first, 0))
+    else if (windowedHistory) void loadArchivePage('later', rows => {
+      if (rows.length) showContinuousWindow(getMessageStableKey(first ?? rows[0], 0))
+    })
+  }, [loadArchivePage, showContinuousWindow, windowedHistory])
+
   useEffect(() => {
     const handleScroll = () => {
       const container = messagesContainerRef.current
@@ -980,8 +993,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             void loadEarlierArchivePage()
           }
         } else if (laterContinuous) {
-          if (windowStart + windowCount >= messages.length) void loadArchivePage('later')
-          else showContinuousWindow(getMessageStableKey(messages[Math.min(messages.length - 1, windowStart + Math.max(100, windowCount - 100))], 0))
+          showNewerHistory()
         } else {
           // Active context is local: retain its existing native-event geometry priority.
           captureHistoryCommit()
@@ -1078,7 +1090,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadArchivePage, loadEarlierArchivePage, showContinuousWindow, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   const updateSessionModel = useCallback(async (model: string | null) => {
     setModelBusy(true)
@@ -1182,8 +1194,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       },
     }
   }, [webUiIdentityMode, persistentMemorySnapshot])
-  const snapshotSystemMessage = sourceMode === 'continuous' || windowedHistory && archivePage.hasEarlier ? null : persistentSnapshotMessage
-
   const { start: continuousWindowStart, end: continuousWindowEnd } = useMemo(() => {
     let start = continuousWindowKey === null ? Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
       : Math.max(0, messages.findIndex(message => getMessageStableKey(message, 0) === continuousWindowKey))
@@ -1200,6 +1210,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
     return { start, end }
   }, [continuousWindowKey, continuousProtectedRange, historyMode, messages])
+  const snapshotSystemMessage = sourceMode === 'continuous' || windowedHistory && (archivePage.hasEarlier || continuousWindowStart > 0) ? null : persistentSnapshotMessage
   continuousWindowRangeRef.current = { start: continuousWindowStart, count: continuousWindowEnd - continuousWindowStart }
   const visibleMessages = useMemo(() => {
     if (historyMode === 'continuous') return messages.slice(continuousWindowStart, continuousWindowEnd)
@@ -2340,7 +2351,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               </ThreadCardHeightContext.Provider>
             </div>
             </HistoryCommit>
-            {historyMode === 'continuous' && archivePage.hasLater && <button type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={() => { void loadArchivePage('later') }}>{t('chat.history.loadNewer')}</button>}
+            {historyMode === 'continuous' && (archivePage.hasLater || windowedHistory && continuousWindowEnd < messages.length) && (
+              <button type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={event => {
+                if (!windowedHistory) { void loadArchivePage('later'); return }
+                // A focused button can be activated again after the previous page pushed it
+                // offscreen. Protect the reader at this page edge, not the previous one.
+                event.currentTarget.scrollIntoView({ block: 'nearest' })
+                showNewerHistory()
+              }}>{t('chat.history.loadNewer')}</button>
+            )}
             {displayingLatest && <ProcessingStatus
               key={sessionId}
               sessionBusy={sessionBusy}

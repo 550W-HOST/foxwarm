@@ -9,7 +9,7 @@ import { chatOpen, openPalette, revealed, typeQuery } from './globalSearchHelper
 
 // Seed the pre-window shape through the same Session and Archive stores as a file installation.
 // No model or external agent is needed for a read, a cleanup command or a restart.
-async function seed(host) {
+async function seed(host, clearedLegacy = false) {
   await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({
     bot: { httpPort: host.port }, channels: { webui: {} }, acpRuntimes: { peer: { profile: 'antigravity', executable: process.execPath } },
   }))
@@ -23,22 +23,43 @@ async function seed(host) {
   const session = JSON.parse(await readFile(path, 'utf8'))
   const history = Array.from({ length: 1260 }, (_, index) => {
     const seq = index + 1
-    return { role: index % 40 === 0 ? 'user' : 'model', parts: [{ text: `entry-${String(seq).padStart(4, '0')}` }], __meta: { seq, timestamp: 1700000000000 + index * 1000 } }
+    return { role: index % 2 === 0 ? 'user' : 'model', parts: [{ text: `entry-${String(seq).padStart(4, '0')}` }], __meta: { seq, timestamp: 1700000000000 + index * 1000 } }
   })
-  session.history = history
-  session.meta.messageCount = history.length
+  session.history = clearedLegacy ? [] : history
+  session.persistentMemorySnapshot = 'History fixture snapshot'
+  session.meta.messageCount = session.history.length
   session.nextMessageSeq = history.length + 1
-  session.externalRuntime = { ...session.externalRuntime, status: 'complete', contextId: randomUUID(), cwd: host.work, submittedThroughSeq: 1241, lastUserSeq: 1241 }
+  if (clearedLegacy) {
+    session.runtime = 'claude-code'
+    session.externalRuntime = { status: 'new' }
+  } else {
+    session.externalRuntime = { ...session.externalRuntime, status: 'complete', contextId: randomUUID(), cwd: host.work, submittedThroughSeq: 1259, lastUserSeq: 1259 }
+  }
   await writeFile(path, JSON.stringify(session))
   execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', `
 import json, sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     db.executemany('insert into archive_messages(session_id,agent,seq,timestamp,role,message_json) values(?,?,?,?,?,?)',
         [(sys.argv[2],'main',m['__meta']['seq'],m['__meta']['timestamp'],m['role'],json.dumps(m)) for m in json.load(sys.stdin)])
-`, join(host.data, 'state/archive-store.sqlite'), sessionId], { input: JSON.stringify(history) })
+if sys.argv[3]:
+    with sqlite3.connect(sys.argv[3]) as db:
+        assert db.execute("update session_catalog set metadata_json=json_set(metadata_json,'$.runtime','claude-code','$.externalRuntime',json_object('status','new')) where session_id=?", (sys.argv[2],)).rowcount == 1
+`, join(host.data, 'state/archive-store.sqlite'), sessionId, clearedLegacy ? join(host.data, 'state/catalog.sqlite') : ''], { input: JSON.stringify(history) })
   await host.start()
   return { sessionId, path }
 }
+
+test('a cold legacy Claude turn index honors Clear before any history read', async () => {
+  const host = await createHostFixture('acp-legacy-turns')
+  try {
+    const { sessionId } = await seed(host, true)
+    const { status, body } = await host.api('GET', `/api/sessions/${sessionId}/history/turns`)
+    assert.equal(status, 200, body.error)
+    assert.equal(body.turns.length, 0)
+  } finally {
+    await host.cleanup()
+  }
+})
 
 test('ACP opens only nearby history, reveals older messages in every view and honors deletion across restart', async () => {
   const host = await createHostFixture('acp-history')
@@ -48,12 +69,14 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
     assert.equal(initial.status, 200, initial.body.error)
     assert.equal(initial.body.messages.length, 100)
     const page = await host.openApp()
-    const requests = [], errors = []
+    const requests = [], errors = [], turnRequests = [], pages = []
     page.on('pageerror', error => errors.push(error.message))
     const route = `/api/sessions/${encodeURIComponent(sessionId)}`
     page.on('request', request => {
       const url = new URL(request.url())
       if (url.pathname === route + '/history') requests.push(url.search)
+      if (url.pathname === route + '/history/turns') turnRequests.push(url.search)
+      if (url.pathname === route + '/history/continuous') pages.push(url.search)
     })
     const atTail = () => page.waitForFunction(() => document.querySelector('[data-chat-timeline=committed]')?.innerText.includes('entry-1260'))
     for (const view of ['conversation', 'grouped', 'detailed']) {
@@ -77,8 +100,64 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
       await page.waitForSelector('[data-global-search-row="reference"]')
       await page.keyboard.press('Enter')
       await revealed(page, sessionId, 'entry-0041')
-      await page.click('[data-chat-scroll-button="bottom"]')
-      await atTail()
+      const newer = '.foxwarm-chat-messages-content > button'
+      const mounted = text => page.$eval('[data-chat-timeline=committed]', (element, text) => element.innerText.includes(text), text)
+      if (view === 'detailed') {
+        await page.click(newer)
+        await until(() => mounted('entry-0241'), 'first newer page')
+        await page.click('[data-chat-scroll-button="top"]')
+        await page.waitForSelector('[data-system-message-kind="snapshot"]')
+        const loaded = pages.length
+        // Reuse loaded rows beyond the first 200, then inspect the top of that slice.
+        await page.click(newer)
+        await until(() => mounted('entry-0201'), 'past the first loaded window', 3000)
+        assert.equal(pages.length, loaded)
+        await page.$eval('.foxwarm-chat-messages', scroller => { scroller.scrollTop = 0 })
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+        assert.equal(await page.$('[data-system-message-kind="snapshot"]'), null)
+      }
+      if (view === 'conversation') {
+        // Activate the same button repeatedly, without the driver's implicit scroll on every click.
+        await page.$eval('.foxwarm-chat-messages', scroller => { scroller.scrollTop = scroller.scrollHeight })
+        for (let after = 141; after < 1260; after += 100) {
+          const expected = 'entry-' + String(Math.min(after + 100, 1260)).padStart(4, '0')
+          await page.$eval(newer, button => button.click())
+          await until(() => mounted(expected), `newer page through ${expected}`, 5000)
+          assert.equal(pages.at(-1), `?afterSeq=${after}`)
+        }
+        assert.equal(await page.$(newer), null)
+
+        await page.focus('.foxwarm-turn-rail-focus')
+        await page.keyboard.press('Home')
+        const expanded = '.foxwarm-turn-rail-focus[aria-label*="630"]'
+        await page.waitForSelector(expanded)
+        assert.ok(turnRequests.some(query => query.includes('beforeSeq=')))
+        const count = turnRequests.length
+        await page.evaluate(() => window.foxwarmTest.sendMessage('/session status'))
+        await page.waitForFunction(() => document.querySelector('[data-chat-timeline=committed]')?.innerText.includes('msg#1260'))
+        assert.equal(turnRequests.length, count)
+        assert.ok(await page.$(expanded))
+        // Hold the post while the browser owns the optimistic row. No agent is launched.
+        await page.setRequestInterception(true)
+        let held
+        const intercept = request => {
+          if (new URL(request.url()).pathname === route + '/message') held = request
+          else void request.continue()
+        }
+        page.on('request', intercept)
+        await page.type('[role="textbox"][aria-label="Message"]', 'pending rail check')
+        await page.click('button[aria-label="Send message"]')
+        await until(() => held, 'optimistic input post')
+        await page.waitForFunction(() => document.querySelector('[data-chat-timeline=committed]')?.innerText.includes('pending rail check'))
+        assert.equal(turnRequests.length, count)
+        assert.ok(await page.$(expanded))
+        await held.respond({ status: 409, body: '{}' })
+        await page.setRequestInterception(false)
+        page.off('request', intercept)
+      } else {
+        await page.click('[data-chat-scroll-button="bottom"]')
+        await atTail()
+      }
     }
     assert.ok(requests.filter(query => query === '?tail=100').length >= 3)
     assert.ok(requests.every(query => query.includes('tail=') || query.includes('afterSeq=')), JSON.stringify(requests))
@@ -91,7 +170,7 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
     assert.equal((await first()).__meta.seq, 1)
     await host.api('POST', route + '/message', { text: '/session delete-messages 41' })
     await until(async () => (await first())?.__meta.seq === 42, 'older rows deleted')
-    assert.equal((await host.api('GET', route + '/history/turns')).body.turns[0].seq, 81)
+    assert.equal((await host.api('GET', route + '/history/turns?limit=2000')).body.turns[0].seq, 43)
     assert.deepEqual(errors, [])
   } finally {
     await host.cleanup()

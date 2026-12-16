@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
+import { getLatestCommittedMessageSeq } from './chatHistoryState'
 import type { Message } from './components/chatShared'
 import { getConversationTurn, type ConversationTurn } from './conversationTurns'
 
@@ -39,8 +40,8 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
   const indexRef = useRef(index)
   indexRef.current = index
   // With a bounded live tail, refresh before the first live turns age out of that tail.
-  const latest = messages.at(-1)?.__meta?.seq ?? 0
-  const tailPage = windowVersion === undefined ? 0 : Math.floor(latest / 100)
+  // Temporary replies and optimistic rows do not move the committed page boundary.
+  const tailPage = windowVersion === undefined ? 0 : Math.floor(getLatestCommittedMessageSeq(messages) / 100)
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()

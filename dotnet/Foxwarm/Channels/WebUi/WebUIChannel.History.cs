@@ -274,8 +274,8 @@ internal sealed partial class WebUIChannel
                 var (canonicalId, external) = await runtime.Catalog.QueryAsync(() =>
                 {
                     var key = scoped?.Bind(routeId) ?? SessionCatalog.Text(runtime.Catalog.Resolve(routeId)["sessionId"]);
-                    var kind = key is null ? null : SessionCatalog.Text(runtime.Catalog.Get(key)?["runtime"]);
-                    return (key, ExternalRuntimeState.IsExternalKind(kind));
+                    var row = key is null ? null : runtime.Catalog.Get(key);
+                    return (key, row is not null && ExternalRuntimeState.IsExternal(ExternalRuntimeState.Current(row)));
                 });
                 if (canonicalId is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
