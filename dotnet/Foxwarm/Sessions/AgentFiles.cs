@@ -573,12 +573,16 @@ internal sealed class FileAgentFiles(AgentCatalog agents) : IAgentFileStore
     // component below it may be a symbolic link, so a write can't leave the directory.
     private string Resolve(string? agent, string path, bool lookup = false)
     {
+        // The link walk stops at the first missing parent; check new descendants too.
+        string[] segments = path.Length == 0 ? [] : path.Split('/');
+        if (OperatingSystem.IsWindows() && segments.Any(AgentFilePaths.InvalidWindowsComponent))
+            throw new AgentFilePathException(path, "a component is reserved or invalid on Windows");
         var root = Directory(agent);
         if (!System.IO.Directory.Exists(root) || IsLink(root))
             throw AgentFileErrors.NoAgent(agent);
         var current = root;
         var walked = "";
-        foreach (var segment in path.Length == 0 ? [] : path.Split('/'))
+        foreach (var segment in segments)
         {
             current = Path.Combine(current, segment);
             walked = walked.Length == 0 ? segment : walked + "/" + segment;

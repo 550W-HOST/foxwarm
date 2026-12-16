@@ -181,13 +181,7 @@ internal sealed class PortableBounds
 
     private static void WindowsComponent(string name)
     {
-        var stem = name.Split('.', 2)[0].TrimEnd(' ').ToUpperInvariant();
-        if (
-            name[^1] is '.' or ' '
-            || name.IndexOfAny([':', '<', '>', '"', '|', '?', '*']) >= 0
-            || stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
-            || stem.Length == 4 && stem[..3] is "COM" or "LPT" && "123456789¹²³".Contains(stem[3])
-        )
+        if (AgentFilePaths.InvalidWindowsComponent(name))
             throw new InvalidDataException("Non-portable Windows path component.");
     }
 

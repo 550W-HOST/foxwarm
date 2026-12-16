@@ -114,6 +114,34 @@ public sealed class HostedAgentFolderEdgeTests(ITestOutputHelper output)
         Assert.Contains("secret", SessionWait.Text(direct["output"]));
     }
 
+    [Fact]
+    public async Task Physical_folder_writes_and_copies_apply_Windows_name_rules_only_on_Windows()
+    {
+        await using var folders = await FoldersAsync();
+        var tools = await AgentAsync(folders, "names", "[]");
+        var root = folders.Manager.AgentDirectory("names");
+        var write = await folders.Call("ctl", AgentWrite("docs/aux.txt", "payload"), tools);
+        var copy = await folders.Call("copy_between_nodes", new()
+        {
+            ["sourceNode"] = "@agent",
+            ["sourcePath"] = "docs/a.md",
+            ["targetNode"] = "@agent",
+            ["targetPath"] = "new/alias./copy.md",
+        }, tools);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.NotNull(write.FailureMessage());
+            Assert.NotNull(copy.FailureMessage());
+            Assert.False(Directory.Exists(Path.Combine(root, "new")));
+            return;
+        }
+        Assert.Null(write.FailureMessage());
+        Assert.Null(copy.FailureMessage());
+        Assert.Equal("payload", await File.ReadAllTextAsync(Path.Combine(root, "docs", "aux.txt")));
+        Assert.Equal(await File.ReadAllTextAsync(Path.Combine(root, "docs", "a.md")),
+            await File.ReadAllTextAsync(Path.Combine(root, "new", "alias.", "copy.md")));
+    }
+
     // Finding 3: on master, policy sees an explicit `@agent` copy argument as master, and other
     // copy arguments as they are given.
     [Fact]

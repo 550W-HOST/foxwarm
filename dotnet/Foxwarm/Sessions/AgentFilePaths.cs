@@ -80,6 +80,17 @@ internal static class AgentFilePaths
         return null;
     }
 
+    // A store segment that would name a device, an alias or an invalid file on Windows.
+    // Applies to physical Windows folders and to packages that must travel there.
+    internal static bool InvalidWindowsComponent(string name)
+    {
+        var stem = name.Split('.', 2)[0].TrimEnd(' ').ToUpperInvariant();
+        return name[^1] is '.' or ' '
+            || name.IndexOfAny([':', '<', '>', '"', '|', '?', '*']) >= 0
+            || stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+            || stem.Length == 4 && stem[..3] is "COM" or "LPT" && "123456789¹²³".Contains(stem[3]);
+    }
+
     /// <summary>The parent of a valid non-root path; the root's children have the root ("").</summary>
     internal static string Parent(string path)
     {

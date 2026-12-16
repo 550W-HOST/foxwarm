@@ -106,7 +106,7 @@ The Node registry's write-stage hook is the registry's `WriteStage` test propert
 
 The write half (`WriteAsync` with a generation check, `DeleteAsync`, `RenameAsync`, `MakeDirectoryAsync`), its path rules and the hosted implementation are in [hosted Agent store](./hosted-agent-store.md). `IStorageContext.AgentFiles` is the store when the context holds the Agent files (`PostgresStorageContext`), and null in file mode, where `FileAgentFiles` is built from the `AgentCatalog` layout.
 
-**Precondition (Windows).** `FileAgentFiles` must not take ordinary Windows writes until it enforces native component restrictions (reserved device names and other native aliases): the shared validator accepts such components, and the adapter hands them to native file APIs. The SQL store treats them as literal names.
+**Windows Agent folders.** `FileAgentFiles.Resolve` checks every component of a confined path, including descendants of missing directories, before the filesystem walk. On Windows it rejects device names, trailing dots or spaces, alternate streams and other invalid Windows characters using the same component check as [portable Agent files](./agent-transfer.md). This covers [the `@agent` tools and both copy endpoints](./hosted-agent-store.md#d-agent-folder-endpoint). The shared store syntax still allows these literal names on other systems and in the SQL store.
 
 ## D-state-documents
 
