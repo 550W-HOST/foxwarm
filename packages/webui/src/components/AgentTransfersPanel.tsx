@@ -15,7 +15,7 @@ import AgentTransferJob, { SessionIdList, StatePill, agentLabel, primaryButtonCl
 import Select from './Select'
 import { clearUpload } from '../agentTransferUpload'
 import AgentTransferImportJob from './AgentTransferImportJob'
-import AgentTransferImportSection, { useImportHashing, usePreviewExpiry } from './AgentTransferImportSection'
+import AgentTransferImportSection, { failedUploadHolds, OCCUPIED_HINTS, useImportHashing, usePreviewExpiry } from './AgentTransferImportSection'
 
 const headingClass = 'text-base font-semibold text-fw-text-strong'
 const sectionClass = 'border-t border-fw-border pt-5 dark:border-fw-border-muted'
@@ -147,6 +147,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
   // A ready file keeps the slot after it is downloaded, until it is discarded or expires.
   const occupying = list?.occupiedJobId ? (focus?.id === list.occupiedJobId ? focus : jobs.find(job => job.id === list.occupiedJobId)) : null
   const occupiedByFile = occupying?.state === 'ready' && !occupying.cleanupPending
+  const occupiedHint = failedUploadHolds(occupying) ?? (occupiedByFile ? 'ready' : 'working')
   const canStart = capability.admissions && !occupied
   const selected = agents.find(agent => agent.id === exportAgent)
   const backupBlocked = exportMode === 'backup' && !!selected?.frozenForTransfer
@@ -262,7 +263,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
           <button type="submit" data-transfer-export-submit className={primaryButtonClass} disabled={!canStart || !exportAgent || exporting || backupBlocked}>
             {exporting ? t('agentTransfers.export.submitting') : t('agentTransfers.export.submit')}
           </button>
-          {occupied && capability.admissions && <span className="text-xs text-fw-text-muted" data-transfer-occupied={occupiedByFile ? 'ready' : 'working'}>{t(occupiedByFile ? 'agentTransfers.occupiedReady' : 'agentTransfers.occupied')}</span>}
+          {occupied && capability.admissions && <span className="text-xs text-fw-text-muted" data-transfer-occupied={occupiedHint}>{t(OCCUPIED_HINTS[occupiedHint])}</span>}
         </div>
         {exportError && <div role="alert" data-transfer-export-error className={alertClass}>
           <p>{exportError.message}</p>
@@ -273,7 +274,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
     </section>}
 
     {list && capability.import && <AgentTransferImportSection className={sectionClass} headingClass={headingClass} alertClass={alertClass} canStart={canStart}
-      occupied={occupied && (occupiedByFile ? 'ready' : 'working')} admissions={capability.admissions} onJob={showJob} />}
+      occupied={occupied && occupiedHint} admissions={capability.admissions} onJob={showJob} />}
 
     {frozenAgents.length > 0 && <section className={sectionClass} data-transfer-frozen>
       <h2 className={headingClass}>{t('agentTransfers.frozen.title')}</h2>

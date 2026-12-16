@@ -8,8 +8,8 @@ import { registryAgent } from './agentTransferFixture.mjs'
 
 const PART = 1_048_576
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
-/** Import states that hold the transfer slot. */
-const HOLDING = ['receiving', 'validating', 'preview', 'confirmed', 'applying']
+/** Import states that hold the transfer slot; a failed import keeps its upload until Retry, DELETE or expiry. */
+const HOLDING = ['receiving', 'validating', 'preview', 'confirmed', 'applying', 'failed']
 
 /** The import preview for the uploaded `main` Agent under `importAs`, against the destination's Agents. */
 function importReport(importAs, agents) {
@@ -115,9 +115,22 @@ export function withImport(backend) {
     }
     if (parts.length === 1 && request.method === 'DELETE') {
       if (['confirmed', 'applying', 'complete'].includes(job.state)) return refuse(response, 409, 'invalid_state')
-      // As the server: a failed or expired import has already released what it held.
-      if (job.state === 'expired' || job.state === 'failed') return json(response, 202, view(job))
-      touch(job, { state: 'cancelled', cancellable: false, retryable: false, steps: [], report: null, missingParts: null })
+      // As the server: an expired import has already released its upload; a failed one releases it now.
+      if (job.state === 'expired') return json(response, 202, view(job))
+      allDetails.delete(job.id)
+      touch(job, { state: 'cancelled', cancellable: false, retryable: false, steps: [], report: null, missingParts: null, partSha256: null })
+      return json(response, 202, view(job))
+    }
+    if (parts[1] === 'retry' && request.method === 'POST') {
+      const { attempt } = JSON.parse(body.toString() || '{}')
+      if (attempt !== job.attempt) return attempt === job.attempt - 1 ? json(response, 202, view(job)) : refuse(response, 409, 'request_conflict')
+      if (!job.retryable) return refuse(response, 409, 'invalid_state')
+      // The kept upload is checked again under the last name; the result needs a new confirmation.
+      const planned = importReport(job.importAs || undefined, state.agents)
+      const revision = `rev-${++sequence}`
+      touch(job, { attempt: job.attempt + 1, state: 'validating', retryable: false, cancellable: true, error: null, planRevision: null, report: null, progress: { phase: 'checking', bytes: 0, totalBytes: job.bytes, records: 0 } })
+      allDetails.set(job.id, planned.all)
+      job.steps = [() => ({ state: 'preview', planRevision: planned.report.conflictCount ? null : revision, report: planned.report, progress: { phase: 'preview', bytes: job.bytes, totalBytes: job.bytes, records: 0 } })]
       return json(response, 202, view(job))
     }
     if (parts[1] === 'parts' && request.method === 'PUT') {

@@ -349,15 +349,16 @@ test('validation, refused files with and without Sessions, preparing and applyin
       await page.waitForSelector('[data-transfer-progress="checking"]')
       assert.ok(await page.$('[data-transfer-cancel]'))
     }],
-    ['import-failed', { operation: 'import', state: 'failed', retryable: false, bytes: size, error: { code: 'unsupported_agent', error: 'Sessions that use an external runtime: helper/claude.' } }, async (page, messages) => {
+    // As the server reports a failed import: it keeps its upload, can be retried until it expires, and can be discarded.
+    ['import-failed', { operation: 'import', state: 'failed', retryable: true, cancellable: true, expiresAt: Date.now() + 3_600_000, bytes: size, error: { code: 'unsupported_agent', error: 'Sessions that use an external runtime: helper/claude.' } }, async (page, messages) => {
       await waitText(page, '[data-transfer-failure] p', messages.text('agentTransfers.error.unsupportedAgent'))
       assert.equal(await text(page, '[data-transfer-failure] p + p'), 'Sessions that use an external runtime: helper/claude.')
-      // A failed import only leaves this page; the server has already released what it held.
-      assert.ok(await page.$('[data-transfer-dismiss]'))
-      assert.equal(await page.$('[data-transfer-discard]'), null)
-      assert.equal(await page.$('[data-transfer-retry]'), null)
+      assert.ok(await page.$('[data-transfer-retry]'))
+      assert.equal(await text(page, '[data-transfer-discard]'), messages.text('agentTransferImport.job.discardUpload'))
+      assert.equal(await page.$('[data-transfer-dismiss]'), null)
+      assert.equal(await page.$('[data-transfer-cancel]'), null)
     }],
-    ['import-failed-sessions', { operation: 'import', state: 'failed', retryable: false, bytes: size, error: { code: 'invalid_package', error: 'A Session’s state is too large: main/huge.', sessionIds: ['main/huge'] } }, async (page, messages) => {
+    ['import-failed-sessions', { operation: 'import', state: 'failed', retryable: true, cancellable: true, expiresAt: Date.now() + 3_600_000, bytes: size, error: { code: 'invalid_package', error: 'A Session’s state is too large: main/huge.', sessionIds: ['main/huge'] } }, async (page, messages) => {
       await waitText(page, '[data-transfer-failure] p', messages.text('agentTransferImport.error.invalidPackage'))
       assert.equal(await text(page, '[data-transfer-failure] p + p'), 'A Session’s state is too large: main/huge.')
       // Sessions a refusal names without advice to wait or stop.
@@ -387,17 +388,63 @@ test('validation, refused files with and without Sessions, preparing and applyin
     }
 })
 
-test('stale import cards: Dismiss stays on this page, and an old Cancel acts only on the plan it showed while it can', async () => {
+test('a failed import holds the slot until its upload is discarded; a stale Discard over a retried attempt sends nothing', async () => {
+  for (const [locale, messages] of screenshotDir ? [['en', en], ['zh-CN', zh]] : [['en', en]]) {
+    backend = withImport(createTransferBackend())
+    const failed = backend.seed({ operation: 'import', state: 'failed', retryable: true, cancellable: true, bytes: PART, agent: 'main', importAs: 'previous', expiresAt: Date.now() + 3_600_000, error: { code: 'digest_mismatch', error: 'damaged' } })
+    const page = await open({ locale, fresh: false })
+    try {
+      // Both forms say how to free the slot.
+      await waitText(page, '[data-transfer-export] [data-transfer-occupied="failed-upload"]', messages.text('agentTransferImport.occupiedFailed'))
+      assert.equal(await text(page, '[data-transfer-import] [data-transfer-occupied="failed-upload"]'), messages.text('agentTransferImport.occupiedFailed'))
+      assert.equal(await page.$eval('[data-transfer-import-choose]', button => button.disabled), true)
+      assert.equal(await page.$eval('[data-transfer-export-submit]', button => button.disabled), true)
+      assert.ok(await page.$('[data-transfer-retry]'))
+      await shot(page, `transfers-import-failed-holds-desktop-${locale}`)
+
+      // Retried elsewhere while the question is open: the old Discard sends nothing and shows attempt 2.
+      const retried = new Promise((resolve, reject) => page.once('dialog', async dialog => {
+        try {
+          const response = await fetch(`${origin}/api/agent-transfers/${failed.id}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attempt: 1 }) })
+          assert.equal(response.status, 202)
+          resolve(dialog.message())
+          await dialog.accept()
+        } catch (error) { reject(error) }
+      }))
+      await page.click('[data-transfer-discard]')
+      assert.equal(await retried, messages.text('agentTransferImport.job.discardUploadConfirm'))
+      await page.waitForSelector('[data-transfer-preview]', { timeout: 15000 })
+      assert.ok((await text(page, '[data-transfer-job] header p')).includes(messages.text('agentTransfers.job.attempt', { attempt: 2 })))
+      assert.equal(deletes(), 0)
+
+      // Attempt 2 fails too; Discard upload releases it, and a new transfer can start.
+      backend.set(failed.id, { state: 'failed', retryable: true, cancellable: true, planRevision: null, report: null, error: { code: 'digest_mismatch', error: 'damaged' } })
+      await page.reload()
+      await page.waitForSelector('[data-transfer-discard]', { timeout: 15000 })
+      const question = confirmNext(page, true)
+      await page.click('[data-transfer-discard]')
+      await question
+      await page.waitForFunction(() => !document.querySelector('[data-transfer-job]'), { timeout: 15000 })
+      assert.equal(deletes(), 1)
+      assert.equal(backend.state.jobs.find(job => job.id === failed.id).state, 'cancelled')
+      await page.waitForFunction(() => document.querySelector('[data-transfer-import-choose]')?.disabled === false, { timeout: 15000 })
+      assert.equal(await page.$('[data-transfer-occupied]'), null)
+    } finally { await page.close() }
+  }
+})
+
+test('stale import cards: Dismiss on an expired import stays on this page, and an old Cancel acts only on the plan it showed while it can', async () => {
   backend = withImport(createTransferBackend())
-  const failed = backend.seed({ operation: 'import', state: 'failed', retryable: false, bytes: PART, error: { code: 'digest_mismatch', error: 'damaged' } })
+  const expired = backend.seed({ operation: 'import', state: 'expired', retryable: false, bytes: PART })
   let page = await open({ locale: 'en', fresh: false })
   try {
     await page.waitForSelector('[data-transfer-dismiss]')
+    assert.equal(await page.$('[data-transfer-discard]'), null)
     await page.click('[data-transfer-dismiss]')
     await page.waitForFunction(() => !document.querySelector('[data-transfer-job]'))
     assert.equal(deletes(), 0)
-    assert.equal(backend.state.jobs.find(job => job.id === failed.id).state, 'failed')
-    assert.ok(await page.$(`[data-transfer-history-job="${failed.id}"]`))
+    assert.equal(backend.state.jobs.find(job => job.id === expired.id).state, 'expired')
+    assert.ok(await page.$(`[data-transfer-history-job="${expired.id}"]`))
   } finally { await page.close() }
 
   backend = withImport(createTransferBackend())

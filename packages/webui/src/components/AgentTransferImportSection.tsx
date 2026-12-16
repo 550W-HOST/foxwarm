@@ -6,6 +6,7 @@ import { isWorking, transfersApi, type TransferJob } from '../agentTransfers'
 import { describeImportError } from '../agentTransferImport'
 import { startUpload, useUploadState } from '../agentTransferUpload'
 import { useI18n } from '../i18n/react'
+import type { PlainMessageKey } from '../i18n/core'
 import { secondaryButtonClass } from './AgentTransferJob'
 
 /** Whether this page is checking a newly chosen file, which holds the transfer slot until the import exists. */
@@ -25,13 +26,25 @@ export function usePreviewExpiry(focus: TransferJob | null, showJob: (job: Trans
   }, [focus, showJob])
 }
 
+/** What holds the slot, for the hints beside Export and Choose file. */
+export type OccupiedKind = 'ready' | 'working' | 'failed-upload'
+export const OCCUPIED_HINTS: Record<OccupiedKind, PlainMessageKey> = {
+  ready: 'agentTransfers.occupiedReady',
+  working: 'agentTransfers.occupied',
+  'failed-upload': 'agentTransferImport.occupiedFailed',
+}
+
+/** A failed import keeps its upload and the slot until it is retried, discarded or expires. */
+export const failedUploadHolds = (job: TransferJob | null | undefined): OccupiedKind | null =>
+  job?.operation === 'import' && job.state === 'failed' && !job.cleanupPending ? 'failed-upload' : null
+
 type SectionProps = {
   className: string
   headingClass: string
   alertClass: string
   canStart: boolean
-  /** Another transfer holds the slot; `ready` when it is an export file waiting to be downloaded or discarded. */
-  occupied: false | 'ready' | 'working'
+  /** Another transfer holds the slot, and what it is. */
+  occupied: false | OccupiedKind
   admissions: boolean
   onJob: (job: TransferJob) => void
 }
@@ -53,7 +66,7 @@ export default function AgentTransferImportSection({ className, headingClass, al
       onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) choose(file) }} />
     <div className="mt-4 flex flex-wrap items-center gap-3">
       <button type="button" data-transfer-import-choose className={secondaryButtonClass} disabled={!canStart} onClick={() => fileInput.current?.click()}>{t('agentTransferImport.choose')}</button>
-      {occupied && admissions && !hashingNew && <span className="text-xs text-fw-text-muted" data-transfer-occupied={occupied}>{t(occupied === 'ready' ? 'agentTransfers.occupiedReady' : 'agentTransfers.occupied')}</span>}
+      {occupied && admissions && !hashingNew && <span className="text-xs text-fw-text-muted" data-transfer-occupied={occupied}>{t(OCCUPIED_HINTS[occupied])}</span>}
     </div>
     {hashingNew && <p role="status" data-transfer-preparing className="mt-3 text-sm text-fw-text">{t('agentTransferImport.upload.preparing', { name: upload.fileName || '', percent: upload.bytes ? Math.floor(upload.hashed / upload.bytes * 100) : 0 })}</p>}
     {!upload.jobId && upload.phase === 'stopped' && <p role="alert" className={`${alertClass} mt-3`}>{describeImportError(upload.error).message}</p>}

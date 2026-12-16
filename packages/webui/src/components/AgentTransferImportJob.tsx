@@ -100,7 +100,18 @@ export default function AgentTransferImportJob({ job, agents, capability, reconn
       onJob(await transfersApi.remove(job.id))
     })
   }
-  // A failed or expired card only leaves this page; the server already released what it held.
+  // A failed import keeps its upload and the slot until Retry, Discard upload or expiry.
+  const discard = () => {
+    if (!window.confirm(t('agentTransferImport.job.discardUploadConfirm'))) return
+    void act(async () => {
+      // Discard only the failed attempt this card shows: a retry elsewhere may have moved it on.
+      const current = await transfersApi.get(job.id)
+      if (current.attempt !== job.attempt || (current.planRevision ?? null) !== (job.planRevision ?? null) || current.state !== 'failed') { onJob(current); return }
+      await transfersApi.remove(job.id)
+      onDiscarded()
+    })
+  }
+  // An expired import only leaves this page; the server released its upload and the slot on expiry.
   const dismiss = () => onDiscarded()
   const retry = () => void act(async () => onJob(await transfersApi.retry(job.id, job.attempt)))
 
@@ -125,8 +136,10 @@ export default function AgentTransferImportJob({ job, agents, capability, reconn
     actions.push(<FileButton key="choose" label={t('agentTransferImport.upload.chooseAgain')} onFile={file => void resumeUpload(job, file)} />)
   }
   if (job.retryable && terminal && admissions) actions.push(<button key="retry" type="button" data-transfer-retry disabled={busy} className={secondaryButtonClass} onClick={retry}>{t('agentTransfers.job.retry')}</button>)
-  if (job.cancellable) actions.push(<button key="cancel" type="button" data-transfer-cancel disabled={busy} className={secondaryButtonClass} onClick={cancel}>{t('agentTransferImport.job.cancel')}</button>)
-  if (job.state === 'failed' || job.state === 'expired') actions.push(
+  if (job.cancellable && job.state !== 'failed') actions.push(<button key="cancel" type="button" data-transfer-cancel disabled={busy} className={secondaryButtonClass} onClick={cancel}>{t('agentTransferImport.job.cancel')}</button>)
+  if (job.state === 'failed' && job.cancellable && !job.cleanupPending) actions.push(
+    <button key="discard" type="button" data-transfer-discard disabled={busy} className={secondaryButtonClass} onClick={discard}>{t('agentTransferImport.job.discardUpload')}</button>)
+  if (job.state === 'expired') actions.push(
     <button key="dismiss" type="button" data-transfer-dismiss disabled={busy} className={secondaryButtonClass} onClick={dismiss}>{t('agentTransfers.job.dismiss')}</button>)
 
   const report = job.report
