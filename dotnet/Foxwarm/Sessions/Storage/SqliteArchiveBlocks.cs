@@ -175,10 +175,10 @@ public sealed partial class SqliteArchiveMessageStore
         return hasFriction;
     }
 
-    private void ValidateBlock(ArchiveBlockRecord block, string? expectedIdentity = null)
+    internal static void ValidateBlock(ArchiveBlockRecord block, string expectedIdentity)
     {
         if (
-            block.SessionId != (expectedIdentity ?? sessionId)
+            block.SessionId != expectedIdentity
             || block.Agent.Length == 0
             || block.Id <= 0
             || block.Level <= 0
@@ -219,7 +219,7 @@ public sealed partial class SqliteArchiveMessageStore
 
     private PreparedBlock PrepareBlock(ArchiveBlockRecord block)
     {
-        ValidateBlock(block);
+        ValidateBlock(block, sessionId);
         var owned = block with
         {
             SourceBlockIds = block.SourceBlockIds?.DeepClone() as JsonArray,
