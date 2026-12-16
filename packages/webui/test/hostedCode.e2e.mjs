@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
-import { checkHostedAgentFiles, openPromptMemory, showAgentPrompt } from './codeAgentFiles.mjs'
+import { checkHostedAgentFiles, createSharedSkills, openPromptMemory, showAgentPrompt } from './codeAgentFiles.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
@@ -39,6 +39,7 @@ test('file-mode Prompt opens the memory file in the master workspace', { skip: !
     const read = page.waitForResponse(res => new URL(res.url()).pathname.endsWith('/fs/read-file') && new URL(res.url()).searchParams.get('path') === file)
     await openPromptMemory(page, false)
     assert((await read).ok())
+    await createSharedSkills(page, false)
   } finally { await fixture.cleanup() }
 })
 

@@ -33,6 +33,22 @@ export async function openPromptMemory(page, hosted) {
   return frame
 }
 
+export async function createSharedSkills(page, hosted) {
+  await showAgentPrompt(page)
+  const created = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/fs/create-directory') && url.searchParams.get(hosted ? 'agentFiles' : 'path')?.endsWith('/@skills')
+  })
+  await page.click('[data-shared-skills="create"]')
+  const response = await created
+  assert(response.ok(), await response.text())
+  const frame = await until(() => page.frames().find(frame => {
+    const url = new URL(frame.url() || 'about:blank')
+    return url.pathname.endsWith('/vscode-web/') && (hosted ? url.searchParams.has('agentFiles') : url.searchParams.get('nodeId') === 'master')
+  }), 'the shared skills workspace')
+  await frame.waitForFunction(() => [...document.querySelectorAll('.explorer-folders-view .monaco-list-row')].some(row => row.textContent.includes('@skills')), { timeout: 60_000 })
+}
+
 export async function checkHostedAgentFiles(page, api, env) {
   const marker = 'Remember the blue notebook.'
   // The authenticated filesystem protocol preserves bytes and store path spelling. Browser
@@ -121,7 +137,9 @@ export async function checkHostedAgentFiles(page, api, env) {
     }
     const stored = JSON.parse((await env.sql("SELECT text FROM state_documents WHERE name='code-workspaces'"))[0][0])
     assert(JSON.parse(stored.workspaces['@agent'].text).folders.some(folder => folder.uri === 'foxwarm://agent-files/main'))
+    await createSharedSkills(page, true)
     await showAgentPrompt(page)
+    await page.waitForSelector('[data-shared-skills="open"]')
     // Pause only the catalog and the target read. Code is still restoring workspace files
     // here; a page-wide interceptor would also take ownership of those in-flight requests.
     const origin = new URL(page.url()).origin

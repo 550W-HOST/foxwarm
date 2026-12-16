@@ -61,6 +61,7 @@ const zh: Translation<typeof en> = {
   'systemAgents.prompt.frameworkSubtitle': '随当前 Foxwarm 版本提供',
   'systemAgents.prompt.viewFramework': '查看',
   'systemAgents.prompt.installation': '实例附加内容',
+  'systemAgents.prompt.sharedSkills': '共享技能',
   'systemAgents.prompt.everyAgent': '所有 Agent',
   'systemAgents.prompt.openInCode': '在 Code 中打开',
   'systemAgents.prompt.creating': '正在创建…',

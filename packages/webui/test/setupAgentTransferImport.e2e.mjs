@@ -55,8 +55,8 @@ async function fixtureBundle() {
       const load = React.useCallback(() => fetch('/api/agents').then(response => response.json()).then(payload => setAgents(payload.agents)), [])
       React.useEffect(() => { void load(); window.addEventListener(AGENTS_CHANGED_EVENT, load); return () => window.removeEventListener(AGENTS_CHANGED_EVENT, load) }, [load])
       const noop = () => {}
-      return React.createElement(SystemAgents, { phone: innerWidth < 640, now: Date.now(), agents, error: '', sessions: [], nodes: [], installDefaultNode: null, agentFiles: false,
-        installationPrompt: null, selectedId: selected, onSelect: setSelected, tab, onTabChange: setTab, detailRequest: 0, toolbar: null, onCreateSession: noop,
+      return React.createElement(SystemAgents, { phone: innerWidth < 640, now: Date.now(), agents, error: '', sessions: [], nodes: [], installDefaultNode: null,
+        promptSources: null, selectedId: selected, onSelect: setSelected, tab, onTabChange: setTab, detailRequest: 0, toolbar: null, onCreateSession: noop,
         onInspectSession: noop, onOpenSession: noop, onShowAgentSessions: noop, onOpenInCode: noop, onCreateInstallationPrompt: async () => {}, onSave: async () => {}, onDelete: async () => {} })
     }
     const view = new URLSearchParams(location.search).get('view')

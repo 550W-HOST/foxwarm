@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Foxwarm.Code;
+using Foxwarm.Sessions;
 using Foxwarm.Storage;
 using Microsoft.AspNetCore.Http;
 using static Foxwarm.Tests.Hosted.HostedAgentStoreTests;
@@ -87,6 +88,36 @@ public sealed class HostedCodeWorkspaceTests
         var workspace = JsonNode.Parse(document.Read(CodeWorkspaceDocument.AgentFilesKey)!.Text)!;
         Assert.Equal(folder, (string?)workspace["folders"]![0]!["uri"]);
         Assert.Null(document.Read("master"));
+    }
+
+    [Fact]
+    public async Task Shared_skills_have_an_installation_folder_with_its_own_rename_boundary()
+    {
+        await using var f = await StoreFixture.Create(store: true);
+        await f.Manager.CreateAgentAsync("skills", createMainSession: false);
+        CodeAgentFiles At(string path) => CodeAgentFiles.Resolve(f.Store, path);
+        Task Rename(string path, string to) => At(path).MutateAsync("rename", new() { ["newPath"] = to }, default);
+        var folder = At("/@skills");
+        Assert.False((bool)f.Manager.PromptSources()["sharedSkills"]!["exists"]!);
+        await folder.MutateAsync("create-directory", new(), default);
+        Assert.True((bool)f.Manager.PromptSources()["sharedSkills"]!["exists"]!);
+        Assert.Contains(At("/").List()["entries"]!.AsArray(), entry => (string?)entry!["name"] == "@skills");
+        await At("/@skills/guide").MutateAsync("create-directory", new(), default);
+        var context = new DefaultHttpContext();
+        context.Request.Body = new MemoryStream("Shared guide"u8.ToArray());
+        await At("/@skills/guide/SKILL.md").WriteAsync(context, create: true, overwrite: false);
+        await Rename("/@skills/guide", "/@skills/help");
+        const string file = "/@skills/help/SKILL.md";
+        Assert.Equal("Shared guide", (await f.Manager.SkillCatalog.LoadAsync("help", "skills")).Content);
+        await Assert.ThrowsAsync<CodeServiceException>(() => Rename(file, "/skills/guide.md"));
+        await Assert.ThrowsAsync<CodeServiceException>(() => Rename(file, "/00_SYSTEM.local.md"));
+        await Assert.ThrowsAsync<CodeServiceException>(() => Rename("/00_SYSTEM.local.md", file));
+        await Assert.ThrowsAsync<CodeServiceException>(() => Rename(file, "/@skills"));
+        await Assert.ThrowsAsync<CodeServiceException>(() => folder.MutateAsync("delete", new() { ["recursive"] = true }, default));
+        Assert.Throws<AgentFilePathException>(() => At("/@skills/../main"));
+        Assert.Throws<FileNotFoundException>(() => At("/@skills-other/guide"));
+        await At("/@skills/help").MutateAsync("delete", new() { ["recursive"] = true }, default);
+        Assert.Empty(folder.List()["entries"]!.AsArray());
     }
 
     [Fact]

@@ -15,7 +15,7 @@ import SystemOverview from './SystemOverview'
 import type { ActivityFilters } from '../activity'
 import type { UsagePeriod } from '../usageOverview'
 import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type AgentTab } from './SystemAgents'
-import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
+import { installationLocation, type PromptSources, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { renderMetaBadge } from './SystemShared'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
@@ -125,8 +125,7 @@ export default function SystemView({
   // An Agent request applies once; a remount doesn't replay it.
   const pendingAgentRequest = agentRequest && agentRequest.nonce !== agentSelectionMemory.request ? agentRequest : null
   const [selectedRegistryAgentId, setSelectedRegistryAgentId] = useState<string | null>(pendingAgentRequest?.agent || agentSelectionMemory.agent || 'main')
-  const [agentFiles, setAgentFiles] = useState(false)
-  const [installationPrompt, setInstallationPrompt] = useState<InstallationPrompt>(null)
+  const [promptSources, setPromptSources] = useState<PromptSources | null>(null)
   const [agentTab, setAgentTab] = useState<AgentTab>(pendingAgentRequest ? 'settings' : agentSelectionMemory.tab)
   // Opening a file in Code replaces this tab's content; coming back restores the inspected Agent.
   useEffect(() => { agentSelectionMemory.agent = selectedRegistryAgentId; agentSelectionMemory.tab = agentTab }, [selectedRegistryAgentId, agentTab])
@@ -236,8 +235,7 @@ export default function SystemView({
       if (!response.ok) throw new Error(payload.error || t('common.requestFailed', { status: response.status }))
       const nextAgents = Array.isArray(payload.agents) ? payload.agents as AgentRegistryEntry[] : []
       setAgentRegistry(nextAgents)
-      setAgentFiles(payload.prompt?.agentFiles === true)
-      setInstallationPrompt(payload.prompt?.installation || null)
+      setPromptSources(payload.prompt || null)
       setSelectedRegistryAgentId(previous => previous && nextAgents.some(agent => agent.id === previous) ? previous : nextAgents.find(agent => agent.id === 'main')?.id || nextAgents[0]?.id || null)
       setAgentRegistryError('')
     } catch (error) {
@@ -501,8 +499,8 @@ export default function SystemView({
   }
   // Creates the empty installation additions file through Code's file route, then opens it.
   const createInstallationPrompt = async () => {
-    if (!installationPrompt) return
-    const target = installationLocation(installationPrompt.path, agentFiles)
+    if (!promptSources?.installation) return
+    const target = installationLocation(promptSources.installation.path, promptSources.agentFiles)
     const params = new URLSearchParams({ ...(target.workspace.agentFiles ? { agentFiles: target.path } : { nodeId: 'master', path: target.path }), create: 'true', overwrite: 'false' })
     const response = await fetch(`${API_BASE_PATH}/vscode-web/fs/write-file?${params}`, { method: 'PUT', body: new Uint8Array() })
     if (!response.ok) {
@@ -512,7 +510,7 @@ export default function SystemView({
     }
     // Both creation and FileExists establish the target. Opening it must not wait for a
     // second request to list the tenant's Agents.
-    setInstallationPrompt({ ...installationPrompt, exists: true })
+    setPromptSources({ ...promptSources, installation: { ...promptSources.installation, exists: true } })
     openAgentMemory(target.workspace, target.path)
   }
   const tabClass = (active: boolean, kind = 'foxwarm-system-tab') => `${kind} shrink-0 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
@@ -632,8 +630,7 @@ export default function SystemView({
         sessions={sessions}
         nodes={nodeTargets}
         installDefaultNode={agentDefaultNode}
-        agentFiles={agentFiles}
-        installationPrompt={installationPrompt}
+        promptSources={promptSources}
         selectedId={selectedRegistryAgentId}
         onSelect={setSelectedRegistryAgentId}
         tab={agentTab}

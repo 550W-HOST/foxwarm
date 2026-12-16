@@ -13,7 +13,7 @@ import { formatRelativeTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import type { MessageKey } from '../i18n/core'
 import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
-import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHeading, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
+import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHeading, type PromptSources, type OpenInCode } from './SystemAgentLayers'
 import { SessionStateText, sessionShortName } from './SystemSessions'
 
 export type AgentRegistryEntry = {
@@ -223,8 +223,7 @@ export type SystemAgentsProps = {
   sessions: Session[]
   nodes: WebUiNodeTarget[]
   installDefaultNode: string | null
-  agentFiles: boolean
-  installationPrompt: InstallationPrompt
+  promptSources: PromptSources | null
   selectedId: string | null
   onSelect: (agentId: string) => void
   tab: AgentTab
@@ -320,7 +319,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
               </p>
             </section>
           </div>
-        ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} agentFiles={props.agentFiles} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
+        ) : tab === 'prompt' ? <PromptLayers agent={agent} sources={props.promptSources} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
           : tab === 'rules' ? <RuleLayers agent={agent} agents={props.agents} onSave={rules => props.onSave(agent.id, { rules })} onShowAgent={showAgent} onOpenSetupAuthorization={props.onOpenSetupAuthorization} />
           : <AgentSettingsPanel agent={agent} agents={props.agents} nodes={props.nodes} installDefaultNode={props.installDefaultNode} onSave={props.onSave} onDelete={props.onDelete} />}
       </div>
