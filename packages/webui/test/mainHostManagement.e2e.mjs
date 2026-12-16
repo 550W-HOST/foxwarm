@@ -176,7 +176,8 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     await page.type('[data-management-search]', 'weixin')
     await visible('[data-management-nav-anchor="channels"]')
     await page.keyboard.press('Enter')
-    await visible('[data-setup-weixin]')
+    await visible('[data-channel-add]')
+    assert.equal(await page.$('[data-setup-weixin]'), null)
     const channelLabel = await page.$eval('[data-setup-channel="webui"]', node => node.innerText)
     assert.equal(channelLabel.match(/webui/gi)?.length, 1)
     assert.doesNotMatch(channelLabel, /Registered transport/)
@@ -278,7 +279,8 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     assert.equal(await inputValue(mcp), 'phone-draft')
     await click('[aria-label="Back to Management"]')
     await click('[data-management-nav="channels"]')
-    await visible('[data-setup-weixin]')
+    await visible('[data-channel-add]')
+    assert.equal(await page.$('[data-setup-weixin]'), null)
     await shot(page, 'phone-channels')
 
     // A task assignment in Chat leads back into the same phone page and opens that Task.

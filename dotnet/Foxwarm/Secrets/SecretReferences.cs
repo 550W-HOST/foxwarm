@@ -150,13 +150,18 @@ internal sealed class SecretSinks
 internal sealed class SecretUnavailableException(string message)
     : InvalidOperationException(message)
 {
-    internal static SecretUnavailableException For(string consumer, IEnumerable<string> names) =>
-        new(
+    internal IReadOnlyList<string> Names { get; private init; } = [];
+
+    internal static SecretUnavailableException For(string consumer, IEnumerable<string> names)
+    {
+        var missing = names.ToArray();
+        return new(
             consumer
                 + " references secret "
-                + string.Join(", ", names.Select(name => "`" + name + "`"))
+                + string.Join(", ", missing.Select(name => "`" + name + "`"))
                 + ", which is not available. Check Setup > Secrets."
-        );
+        ) { Names = missing };
+    }
 }
 
 internal static partial class SecretReferences

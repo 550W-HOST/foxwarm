@@ -37,6 +37,7 @@ internal sealed partial class WebUIChannel
                             ["models"] = models,
                             ["config"] = config,
                             ["channels"] = channels,
+                            ["sharedChannelAccess"] = JsonData.WebNode(sessions.ChannelAuthorization?.SharedTypes ?? []),
                             ["capabilities"] = new JsonObject
                             {
                                 ["agentTransfers"] = transfers?.Capabilities(),
@@ -87,6 +88,7 @@ internal sealed partial class WebUIChannel
                                         .ToArray()
                                 ),
                                 ["managedChannels"] = configuration.ManagedChannels is not null,
+                                ["weworkCallback"] = configuration.Profile is null,
                                 ["externalChannelMessage"] =
                                     "External channels are not running in this host.",
                             },
@@ -112,11 +114,23 @@ internal sealed partial class WebUIChannel
                     var input =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Setup config input must be an object.");
-                    var raw =
-                        input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
+                    string raw;
+                    JsonObject installation;
+                    if (input["channelId"] is not null)
+                    {
+                        if (SessionWait.Text(input["channelId"]) is not { Length: > 0 } id
+                            || input["changes"] is not JsonObject changes
+                            || SessionWait.Text(input["baseYaml"]) is not { } baseline)
+                            throw new InvalidDataException("Provide a channel ID, changes and the original configuration.");
+                        (raw, installation) = await configuration.SaveChannelAsync(baseline, id, changes);
+                    }
+                    else
+                    {
+                        raw = input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
                             ? text
                             : throw new InvalidDataException("Setup config yaml must be a string.");
-                    var installation = await configuration.SaveAppAsync(raw);
+                        installation = await configuration.SaveAppAsync(raw);
+                    }
                     installation["success"] = true;
                     installation["configPath"] = configuration.AppPath;
                     installation["rawYaml"] = raw;

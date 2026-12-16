@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Secrets;
 using Foxwarm.Channels;
 using Foxwarm.Sessions;
 
@@ -36,6 +38,8 @@ internal sealed partial class ModelConfiguration
                 ?? matches.FirstOrDefault()
                 ?? "weixin";
         var config = channels[id] as JsonObject;
+        if (input is not null)
+            CheckWeixinTarget(id, config);
         if (config is null && input is null)
         {
             var startup = (app["channels"] as JsonObject ?? new JsonObject())
@@ -69,10 +73,17 @@ internal sealed partial class ModelConfiguration
         );
     }
 
+    private static void CheckWeixinTarget(string id, JsonObject? config)
+    {
+        if (id is "webui" or "tui" || config is not null && Foxwarm.Channels.ManagedChannels.Type(id, config) != "weixin")
+            throw new InvalidDataException("This ID belongs to another channel. Choose a different Weixin channel ID.");
+    }
+
     internal Task<JsonObject> SaveWeixinLoginAsync(
         WeixinLoginSettings settings,
         WeixinLoginResult login,
-        bool setup
+        bool setup,
+        bool storeToken = false
     )
     {
         if (!login.Connected || string.IsNullOrEmpty(login.BotToken))
@@ -80,34 +91,40 @@ internal sealed partial class ModelConfiguration
         byte[] Candidate()
         {
             // Read and merge after earlier installers settle, not from the pre-network login snapshot.
-            var channels = CurrentChannels();
-            var previous = channels[settings.ChannelId] as JsonObject ?? new JsonObject();
-            var next = (JsonObject)previous.DeepClone();
-            if (string.IsNullOrEmpty(SessionWait.Text(next["type"])))
-            {
-                if (settings.ChannelId != "weixin")
-                    next["type"] = "weixin";
-                else
-                    next.Remove("type");
-            }
+            var document = new ChannelDocument(ReadCurrentAppRaw());
+            var previous = document.Channel(settings.ChannelId);
+            CheckWeixinTarget(settings.ChannelId, previous);
+            var next = new JsonObject();
+            if (previous is null)
+                next["type"] = "weixin";
             next["enabled"] = true;
             next["baseUrl"] = login.BaseUrl ?? settings.BaseUrl;
-            next["token"] = login.BotToken;
+            var secret = storeToken ? $"weixin-token-{Guid.NewGuid():N}" : null;
+            next["token"] = secret is null ? login.BotToken : SecretReferences.Format(secret);
             if (settings.RouteTag is { Length: > 0 })
                 next["routeTag"] = settings.RouteTag;
-            else
-                next.Remove("routeTag");
             if (setup && !string.IsNullOrEmpty(login.UserId))
                 next["allowedUsers"] = new JsonArray(
                     SessionWait
-                        .Strings(previous["allowedUsers"])
+                        .Strings(previous?["allowedUsers"])
                         .Append(login.UserId)
                         .Distinct(StringComparer.Ordinal)
                         .Select(value => (JsonNode?)JsonValue.Create(value))
                         .ToArray()
                 );
-            channels[settings.ChannelId] = next;
-            return BuildChannelsBytes(channels);
+            var raw = document.Update(settings.ChannelId, next);
+            if (secret is not null)
+            {
+                try
+                {
+                    Secrets.Store.Create(secret, login.BotToken, "Weixin: " + settings.ChannelId, ownerAgent: null);
+                }
+                catch (SecretStoreLockedException)
+                {
+                    throw new InvalidDataException("Unlock the secret store before signing in to Weixin.");
+                }
+            }
+            return Encoding.UTF8.GetBytes(raw);
         }
         return setup
             ? InstallAsync("config", _ => Task.FromResult(Candidate()))

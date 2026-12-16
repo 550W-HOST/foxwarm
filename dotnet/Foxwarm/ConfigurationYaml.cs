@@ -10,7 +10,10 @@ namespace Foxwarm;
 
 internal static class ConfigurationYaml
 {
-    internal static JsonObject Parse(string text, string label, int nodes = 100_000, int scalarBytes = 8 * 1024 * 1024, int depth = 64, int mergeWork = 100_000)
+    internal static JsonObject Parse(string text, string label, int nodes = 100_000, int scalarBytes = 8 * 1024 * 1024, int depth = 64, int mergeWork = 100_000) =>
+        Parse(text, label, out _, nodes, scalarBytes, depth, mergeWork);
+
+    internal static JsonObject Parse(string text, string label, out YamlNode? source, int nodes = 100_000, int scalarBytes = 8 * 1024 * 1024, int depth = 64, int mergeWork = 100_000)
     {
         try
         {
@@ -19,13 +22,8 @@ internal static class ConfigurationYaml
             var budget = new Expansion(nodes, scalarBytes, depth, mergeWork);
             if (stream.Documents.Count > 1)
                 throw new InvalidDataException(label + " must contain one YAML document.");
-            var root =
-                stream.Documents.Count == 0
-                    ? null
-                    : Convert(
-                        stream.Documents[0].RootNode,
-                        budget
-                    );
+            source = stream.Documents.Count == 0 ? null : stream.Documents[0].RootNode;
+            var root = source is null ? null : Convert(source, budget);
             return root is null
                 ? new JsonObject()
                 : root as JsonObject

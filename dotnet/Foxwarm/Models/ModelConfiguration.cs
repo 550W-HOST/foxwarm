@@ -373,50 +373,6 @@ internal sealed partial class ModelConfiguration
         return null;
     }
 
-    private static string ReplaceTopLevelSection(string raw, string key, string replacement)
-    {
-        var hasNewline = raw.EndsWith('\n');
-        var lines = raw.Split('\n').ToList();
-        if (hasNewline)
-            lines.RemoveAt(lines.Count - 1);
-        var start = lines.FindIndex(line =>
-        {
-            if (line.Length != line.TrimStart().Length)
-                return false;
-            var colon = line.IndexOf(':');
-            return colon >= 0 && line[..colon].Trim() == key;
-        });
-        if (start < 0)
-        {
-            var prefix = raw.TrimEnd();
-            return prefix.Length == 0 ? replacement + "\n" : prefix + "\n\n" + replacement + "\n";
-        }
-        var end = lines.Count;
-        for (var index = start + 1; index < lines.Count; index++)
-        {
-            if (
-                lines[index].Length > 0
-                && !char.IsWhiteSpace(lines[index][0])
-                && !lines[index].StartsWith('#')
-            )
-            {
-                end = index;
-                break;
-            }
-        }
-        // Keep trailing comments and spacing with the surrounding document, not old entries.
-        while (
-            end > start + 1
-            && (
-                string.IsNullOrWhiteSpace(lines[end - 1])
-                || lines[end - 1].TrimStart().StartsWith('#')
-            )
-        )
-            end--;
-        var next = lines.Take(start).Concat(replacement.Split('\n')).Concat(lines.Skip(end));
-        return string.Join('\n', next) + (hasNewline ? "\n" : "");
-    }
-
     // The operator's deployment settings in hosted mode; null in file mode.
     internal JsonObject? Deployment => (JsonObject?)deployment?.DeepClone();
 

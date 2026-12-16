@@ -61,7 +61,8 @@ internal sealed partial class MessageRouter
                     var result = await api.StartLoginAsync(
                         settings.BaseUrl,
                         settings.BotType,
-                        settings.RouteTag
+                        settings.RouteTag,
+                        channelId: settings.ChannelId
                     );
                     var key = SessionWait.Text(result["sessionKey"]);
                     await source.Reply(
@@ -87,7 +88,8 @@ internal sealed partial class MessageRouter
                     var login = await api.WaitLoginAsync(
                         sessionKey,
                         settings.BaseUrl,
-                        settings.RouteTag
+                        settings.RouteTag,
+                        channelId: settings.ChannelId
                     );
                     if (!login.Connected || string.IsNullOrEmpty(login.BotToken))
                     {

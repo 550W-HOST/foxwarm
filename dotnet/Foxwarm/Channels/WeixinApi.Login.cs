@@ -10,12 +10,13 @@ internal sealed record WeixinLoginResult(
     string Message,
     string? BotToken = null,
     string? UserId = null,
-    string? BaseUrl = null
+    string? BaseUrl = null,
+    bool Expired = false
 );
 
 internal sealed partial class WeixinApi
 {
-    private sealed record ActiveLogin(string QrCode, string QrUrl, DateTimeOffset StartedAt);
+    private sealed record ActiveLogin(string QrCode, string QrUrl, DateTimeOffset StartedAt, string? ChannelId);
 
     private readonly ConcurrentDictionary<string, ActiveLogin> logins = new(StringComparer.Ordinal);
 
@@ -26,7 +27,8 @@ internal sealed partial class WeixinApi
         string? botType = null,
         string? routeTag = null,
         string? sessionKey = null,
-        bool force = false
+        bool force = false,
+        string? channelId = null
     )
     {
         baseUrl = string.IsNullOrWhiteSpace(baseUrl) ? DefaultBaseUrl : baseUrl.Trim();
@@ -52,7 +54,7 @@ internal sealed partial class WeixinApi
         );
         var code = SessionWait.Text(qr["qrcode"]) ?? "";
         var url = SessionWait.Text(qr["qrcode_img_content"]) ?? "";
-        logins[sessionKey] = new(code, url, now());
+        logins[sessionKey] = new(code, url, now(), channelId);
         return new JsonObject
         {
             ["sessionKey"] = sessionKey,
@@ -66,16 +68,19 @@ internal sealed partial class WeixinApi
         string sessionKey,
         string? baseUrl = null,
         string? routeTag = null,
-        int timeoutMs = 60000
+        int timeoutMs = 60000,
+        string? channelId = null
     )
     {
         baseUrl = string.IsNullOrWhiteSpace(baseUrl) ? DefaultBaseUrl : baseUrl.Trim();
         if (!logins.TryGetValue(sessionKey, out var login))
-            return new(false, "当前没有进行中的登录，请先执行 /channel weixin-login。");
+            return new(false, "当前没有进行中的登录，请先执行 /channel weixin-login。", Expired: true);
+        if (login.ChannelId is not null && login.ChannelId != channelId)
+            throw new InvalidDataException("This QR code belongs to a different Weixin channel.");
         if (!Fresh(login))
         {
             logins.TryRemove(sessionKey, out _);
-            return new(false, "二维码已过期，请重新执行 /channel weixin-login。");
+            return new(false, "二维码已过期，请重新执行 /channel weixin-login。", Expired: true);
         }
         var deadline = now().AddMilliseconds(Math.Max(timeoutMs, 1000));
         while (now() < deadline)
@@ -105,7 +110,7 @@ internal sealed partial class WeixinApi
             if (SessionWait.Text(status["status"]) == "expired")
             {
                 logins.TryRemove(sessionKey, out _);
-                return new(false, "二维码已过期，请重新执行 /channel weixin-login。");
+                return new(false, "二维码已过期，请重新执行 /channel weixin-login。", Expired: true);
             }
             await DelayAsync(1000);
         }

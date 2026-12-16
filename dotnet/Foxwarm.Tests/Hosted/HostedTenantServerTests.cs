@@ -129,6 +129,40 @@ public sealed class HostedTenantServerTests
     }
 
     [Fact]
+    public async Task Channel_forms_edit_the_tenant_document_and_cannot_start_callback_listeners()
+    {
+        await using var harness = await HostedRuntimeHarness.CreateAsync();
+        await using var front = await TenantFront.StartAsync();
+        await using var tenant = await harness.StartAsync("alpha", front);
+        var http = tenant.Client;
+        var status = (await http.GetFromJsonAsync<JsonObject>("api/setup/status"))!;
+        Assert.False((bool)status["capabilities"]!["weworkCallback"]!);
+        var baseline = (string)status["config"]!["rawYaml"]!;
+        using var secret = await http.PutAsJsonAsync("api/setup/secrets/office", new { value = "https://example.invalid/hook", createOnly = true });
+        secret.EnsureSuccessStatusCode();
+        async Task<string> Save(string baseYaml, object changes)
+        {
+            using var saved = await http.PostAsJsonAsync("api/setup/config", new { baseYaml, channelId = "office", changes });
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+            var current = (await http.GetFromJsonAsync<JsonObject>("api/setup/status"))!;
+            var channel = current["channels"]!.AsArray().Single(row => (string?)row!["channelId"] == "office")!;
+            Assert.Equal((bool)channel["enabled"]!, (bool)channel["running"]!);
+            return (string)current["config"]!["rawYaml"]!;
+        }
+        var connected = await Save(baseline, new { type = "wework", webhookUrl = "${secret:office}" });
+        Assert.Contains("${secret:office}", connected);
+        var stopped = await Save(connected, new { enabled = false });
+        Assert.Contains("false", stopped);
+        using var refused = await http.PostAsJsonAsync("api/setup/config", new
+        {
+            baseYaml = stopped, channelId = "office", changes = new { listenPath = "/callback" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        var restarted = await Save(stopped, new { enabled = true });
+        Assert.DoesNotContain("listenPath", restarted);
+    }
+
+    [Fact]
     public async Task InboundMcpStreamsThroughTheFront()
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();

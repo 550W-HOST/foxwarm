@@ -55,6 +55,12 @@ internal sealed class ChannelAuthorizationOwner(
 {
     private readonly HashSet<string> startup = Capture(configuration);
 
+    // Setup can warn about grants shared with another instance without exposing sender IDs.
+    internal IEnumerable<string> SharedTypes => startup
+        .Select(rule => rule[..rule.IndexOf(':')])
+        .Where(ManagedChannels.Implemented)
+        .Distinct(StringComparer.Ordinal);
+
     private static HashSet<string> Capture(ModelConfiguration configuration)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);

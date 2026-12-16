@@ -1,5 +1,8 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, FileCode2, RefreshCw, XCircle } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
+import ChannelsPanel from './ChannelsPanel'
+import type { ChannelSave } from './ChannelDialog'
+import type { ChannelStatus } from '../setupChannels'
 import { confirmDiscardModels, protectModelsDraft } from '../management/modelsDraft'
 import { AppearanceSearch, ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, managementAvailability, type ManagementAvailability } from '../management/offered'
@@ -73,18 +76,12 @@ type SetupStatus = {
     channelsYaml: string
     channelCount: number
   }
-  channels: Array<{
-    channelId: string
-    type: string
-    running: boolean
-    configured: boolean
-    enabled: boolean
-    managed: boolean
-    lastError?: string
-  }>
+  channels: ChannelStatus[]
+  sharedChannelAccess: string[]
   capabilities?: {
     claudeCode?: { available: boolean } | null
     managedChannels?: boolean
+    weworkCallback?: boolean
     externalChannelMessage?: string
     /** Administrator Agent transfers; absent where the installation doesn't offer them. */
     agentTransfers?: unknown
@@ -144,15 +141,6 @@ function configEditorText(config: SetupStatus['config'] | undefined) {
   return yaml?.trim() ? yaml : DEFAULT_CONFIG_YAML
 }
 
-function StatusPill({ ok, label }: { ok: boolean; label: string }) {
-  return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${ok ? 'bg-fw-success-surface text-fw-success dark:bg-fw-success-surface-strong/40 dark:text-fw-success' : 'bg-fw-warning-surface text-fw-warning dark:bg-fw-warning-surface-strong/40 dark:text-fw-warning'}`}>
-      {ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-      {label}
-    </span>
-  )
-}
-
 type SaveResult = { kind: 'success' | 'error'; message: string }
 type ModelsView = 'overview' | 'yaml'
 
@@ -169,16 +157,6 @@ function SaveFeedback({ section, result }: { section: 'models' | 'config'; resul
       {result.message}
     </div>
   )
-}
-
-function normalizeWeixinQrPayload(value: string): { imageSrc: string | null; raw: string } {
-  const trimmed = value.trim()
-  if (!trimmed) return { imageSrc: null, raw: '' }
-  if (/^data:image\//i.test(trimmed)) return { imageSrc: trimmed, raw: trimmed }
-  if (/^[A-Za-z0-9+/=\s]+$/.test(trimmed) && trimmed.replace(/\s/g, '').length > 80) {
-    return { imageSrc: `data:image/png;base64,${trimmed.replace(/\s/g, '')}`, raw: trimmed }
-  }
-  return { imageSrc: null, raw: trimmed }
 }
 
 /**
@@ -236,7 +214,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const refreshSection = (section: SetupSectionId) => {
     if (section === 'models' && !confirmDiscardModels()) return
     if (section === 'models' || section === 'config' || section === 'channels') {
-      void loadStatus({ hydrateModels: !status || section === 'models', hydrateConfig: !status || section === 'config' })
+      if (savingConfigRef.current && section !== 'models') return
+      void loadStatus({
+        clearSaveResults: section !== 'channels',
+        hydrateModels: !status || section === 'models',
+        hydrateConfig: !status || section === 'config' || (section === 'channels' && configYamlRef.current === configEditorText(status.config)),
+      })
     } else {
       setPanelRefresh(current => ({ ...current, [section]: (current[section] || 0) + 1 }))
     }
@@ -256,10 +239,6 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [savingConfig, setSavingConfig] = useState(false)
   const [modelsSaveResult, setModelsSaveResult] = useState<SaveResult | null>(null)
   const [configSaveResult, setConfigSaveResult] = useState<SaveResult | null>(null)
-  const [weixinBusy, setWeixinBusy] = useState(false)
-  const [weixinSessionKey, setWeixinSessionKey] = useState('')
-  const [weixinQrSrc, setWeixinQrSrc] = useState('')
-  const [weixinMessage, setWeixinMessage] = useState<string | null>(null)
   const modelsSectionRef = useRef<HTMLElement | null>(null)
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
   const rawModelsYamlRef = useRef(rawModelsYaml)
@@ -352,6 +331,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       } else {
         setServicesCatalogLoaded(false)
       }
+      if (loadGeneration !== loadGenerationRef.current) return
       setStatus(data)
       if (hydrateModels && modelsRevisionRef.current === expectedModelsRevision) {
         const raw = data.models?.rawYaml
@@ -543,64 +523,24 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     else void saveConfig()
   }
 
-  const startWeixinLogin = async () => {
-    setWeixinBusy(true)
-    setWeixinMessage(null)
-    setError(null)
-    try {
-      const res = await fetch(`${API_BASE_PATH}/setup/weixin/login/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force: true }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to start Weixin login (${res.status})`)
-      setWeixinSessionKey(data.sessionKey || '')
-      const rawQr = data.qrcodeUrl || ''
-      const normalized = normalizeWeixinQrPayload(rawQr)
-      if (normalized.imageSrc) {
-        setWeixinQrSrc(normalized.imageSrc)
-      } else if (normalized.raw) {
-        const qrcode = await import('qrcode')
-        setWeixinQrSrc(await qrcode.toDataURL(normalized.raw, { margin: 1, width: 256 }))
-      } else {
-        setWeixinQrSrc('')
-      }
-      setWeixinMessage(t('management.channels.weixin.scan'))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setWeixinBusy(false)
+  const saveChannel: ChannelSave = async (baseline, write) => {
+    if (savingConfigRef.current || baseline !== status?.config.rawYaml || configYamlRef.current !== configEditorText(status.config)) {
+      throw new Error(t('management.channels.dirty'))
     }
-  }
-
-  const waitWeixinLogin = async () => {
-    if (!weixinSessionKey) return
-    setWeixinBusy(true)
-    setError(null)
+    savingConfigRef.current = true
+    setSavingConfig(true)
+    const revision = configRevisionRef.current
     try {
-      const res = await fetch(`${API_BASE_PATH}/setup/weixin/login/wait`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionKey: weixinSessionKey }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to check Weixin login (${res.status})`)
-      const channelSavedMessage = data.notApplied?.length
-        ? t('management.channels.weixin.savedPartly')
-        : t('management.channels.weixin.saved')
-      setWeixinMessage(data.connected
-        ? `${t('management.channels.weixin.connected', { user: data.userId || t('management.channels.weixin.user') })} ${channelSavedMessage}`
-        : t('management.channels.weixin.pending'))
-      if (data.connected) {
-        // An untouched template for an empty file can take the saved channel too.
-        await loadStatus({ hydrateModels: false, hydrateConfig: configYamlRef.current === configEditorText(status?.config) })
-        onSetupChanged?.()
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      const receipt = await write()
+      if (receipt.connected === false) return receipt
+      // A QR confirmation also installs config. Refresh the shared owner, never a
+      // newer file draft, and never hydrate a neighboring Models editor.
+      await loadStatus({ clearSaveResults: false, hydrateModels: false, expectedConfigRevision: revision })
+      onSetupChanged?.()
+      return receipt
     } finally {
-      setWeixinBusy(false)
+      savingConfigRef.current = false
+      setSavingConfig(false)
     }
   }
 
@@ -972,48 +912,15 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
 
   const loadState = <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />
   const statusError = status && error ? <div className="mb-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/30 dark:text-fw-danger">{error}</div> : null
-  const configLink = (
-    <button type="button" data-setup-edit-config aria-label={t('management.channels.editConfig')} title={t('management.channels.editConfig')} onClick={() => navigate?.('config')} className="inline-flex items-center gap-1.5 rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover">
-      <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" /><span className="management-action-label">{t('management.channels.editConfig')}</span>
-    </button>
-  )
-
-  const channels = !status ? loadState : <div className="space-y-6">
-    <ManagementSectionActions>{configLink}{refreshAction('channels')}</ManagementSectionActions>
+  const channels = !status ? loadState : <>
     {statusError}
-    {status.channels?.length > 0 ? (
-      <div data-setup-channels className="overflow-hidden rounded-lg border border-fw-border-muted">
-        {status.channels.map((channel) => (
-          <div key={channel.channelId} data-setup-channel={channel.channelId} className="border-t border-fw-border-muted px-3 py-2.5 text-sm first:border-t-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-fw-text-strong">{channel.channelId}</span>
-              {channel.type !== channel.channelId && <span className="text-fw-text-muted">{channel.type}</span>}
-              {channel.enabled ? <>
-                <StatusPill ok={channel.running} label={channel.running ? t('management.channels.running') : t('management.channels.stopped')} />
-                <StatusPill ok={channel.configured} label={channel.configured ? t('management.channels.configured') : t('management.channels.needsSetup')} />
-              </> : <span className="rounded-full bg-fw-surface-sunken px-2.5 py-1 text-xs font-medium text-fw-text-muted">{t('management.channels.disabled')}</span>}
-            </div>
-            {channel.lastError && <div className="mt-1 text-xs text-fw-danger dark:text-fw-danger">{channel.lastError}</div>}
-          </div>
-        ))}
-      </div>
-    ) : <p className="text-sm text-fw-text-muted">{t('management.channels.empty')}</p>}
-
-    {status.capabilities?.managedChannels === false ? (
-      <p className="border-t border-fw-border pt-5 text-sm text-fw-text dark:border-fw-border-muted">
-        {status.capabilities.externalChannelMessage || t('management.channels.unavailable')}
-      </p>
-    ) : <section data-setup-weixin className="border-t border-fw-border pt-5 dark:border-fw-border-muted">
-      <h2 className="font-medium text-fw-text-strong">{t('management.channels.weixin.title')}</h2>
-      <p className="mt-1 text-sm text-fw-text">{t('management.channels.weixin.text')}</p>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button disabled={weixinBusy} onClick={() => void startWeixinLogin()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{weixinBusy ? t('management.channels.weixin.working') : t('management.channels.weixin.start')}</button>
-        <button disabled={weixinBusy || !weixinSessionKey} onClick={() => void waitWeixinLogin()} className="rounded-lg border border-fw-border px-4 py-2 text-sm font-medium text-fw-text hover:bg-fw-hover disabled:opacity-60 dark:border-fw-border dark:text-fw-text-strong dark:hover:bg-fw-hover">{t('management.channels.weixin.check')}</button>
-      </div>
-      {weixinMessage && <div className="mt-3 text-sm text-fw-text">{weixinMessage}</div>}
-      {weixinQrSrc && <img src={weixinQrSrc} alt={t('management.channels.weixin.qr')} className="mt-4 h-56 w-56 rounded-lg border border-fw-border bg-fw-surface object-contain p-2 dark:border-fw-border" />}
-    </section>}
-  </div>
+    <ChannelsPanel channels={status.channels} sharedAccess={status.sharedChannelAccess} rawYaml={status.config.rawYaml ?? ''}
+      dirty={configYaml !== configEditorText(status.config)} saving={savingConfig} save={saveChannel}
+      callback={status.capabilities?.weworkCallback === true}
+      unavailable={status.capabilities?.managedChannels === false
+        ? status.capabilities.externalChannelMessage || t('management.channels.unavailable') : undefined}
+      openFile={() => navigate?.('config')} refresh={refreshAction('channels')} />
+  </>
 
   const config = !status ? loadState : <div className="foxwarm-setup-editor-section">
     <ManagementSectionActions>{refreshAction('config')}</ManagementSectionActions>
@@ -1046,7 +953,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           </footer>}
         </section>
       case 'channels':
-        return <section data-setup-section="channels" className={sectionClass}><div className="mx-auto w-full max-w-5xl">{channels}</div></section>
+        return <section data-setup-section="channels" className={sectionClass}>{channels}</section>
       case 'config':
         return <section id="setup-panel-config" data-setup-section="config" className={fillClass}>{config}</section>
       case 'authorization':

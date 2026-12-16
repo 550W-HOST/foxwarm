@@ -46,7 +46,7 @@ internal sealed class ManagedChannels(
         }
     }
 
-    private static bool Implemented(string type) =>
+    internal static bool Implemented(string type) =>
         type is "telegram" or "matrix" or "weixin" or "wework" or "qqbot";
 
     private readonly Dictionary<string, IManagedChannel> running = new(StringComparer.Ordinal);
@@ -59,7 +59,7 @@ internal sealed class ManagedChannels(
     private readonly HashSet<string> initialStarts = new(StringComparer.Ordinal);
 
     // Start/stop/reload failures: kept until the channel next starts successfully.
-    private readonly Dictionary<string, string> errors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Text, IReadOnlyList<string>? Missing)> errors = new(StringComparer.Ordinal);
 
     // Runtime failures of a running channel, one entry per failing path (latest last): an adapter
     // adds one with Fail and removes it with Recover once the same path succeeds again.
@@ -109,6 +109,7 @@ internal sealed class ManagedChannels(
                 var type = registered?.Type ?? Type(id, config);
                 var implemented = Implemented(type) && id is not ("webui" or "tui");
                 var enabled = config["enabled"]?.GetValue<bool>() != false;
+                var failure = errors.GetValueOrDefault(id);
                 var configured =
                     registered is not null || ModelConfiguration.IsConfigured(type, config);
                 result.Add(
@@ -131,8 +132,9 @@ internal sealed class ManagedChannels(
                                     ? "Registered transport"
                                     : "Adapter is not implemented on this server."
                         ),
+                        ["missingSecrets"] = JsonData.WebNode(failure.Missing),
                         ["lastError"] =
-                            errors.GetValueOrDefault(id)
+                            failure.Text
                             ?? (
                                 runtimeErrors.GetValueOrDefault(id) is { Count: > 0 } runtime
                                     ? runtime[^1].Text
@@ -550,7 +552,7 @@ internal sealed class ManagedChannels(
     {
         var text = ChannelFailure.Describe(error, "Channel " + stage);
         lock (gate)
-            errors[id] = text;
+            errors[id] = (text, (error as Foxwarm.Secrets.SecretUnavailableException)?.Names);
         Console.Error.WriteLine("Channel " + id + ": " + text + Detail(error));
     }
 

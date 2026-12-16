@@ -22,33 +22,6 @@ internal sealed partial class ModelConfiguration
     internal Task<JsonObject> SaveAppAsync(string raw) =>
         InstallAsync("config", _ => Task.FromResult(Encoding.UTF8.GetBytes(raw)));
 
-    private byte[] BuildChannelsBytes(JsonObject channels)
-    {
-        var currentRaw = ReadCurrentAppRaw();
-        var current = ConfigurationYaml.Parse(currentRaw, "app config");
-        AppConfigurationRules.Validate(current);
-        // JSON is valid YAML; retain a complete JSON root rather than appending YAML to it.
-        try
-        {
-            if (JsonNode.Parse(currentRaw) is JsonObject json)
-            {
-                json["channels"] = channels.DeepClone();
-                return Encoding.UTF8.GetBytes(json.ToJsonText(indented: true));
-            }
-        }
-        catch (System.Text.Json.JsonException) { }
-        var serialized = ChannelsYamlForObject(channels).TrimEnd();
-        var section =
-            serialized.Length == 0 || serialized == "{}"
-                ? "channels: {}"
-                : "channels:\n"
-                    + string.Join(
-                        "\n",
-                        serialized.Split('\n').Select(line => line.Length == 0 ? line : "  " + line)
-                    );
-        return Encoding.UTF8.GetBytes(ReplaceTopLevelSection(currentRaw, "channels", section));
-    }
-
     // Every candidate factory and section read runs after prior installations settle.
     internal async Task<JsonObject> InstallAsync(
         string target,

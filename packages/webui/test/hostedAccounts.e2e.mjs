@@ -23,6 +23,7 @@ import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mj
 import { freePort } from '../../../deploy/hosted/drills/net.mjs'
 import { until } from '../../../deploy/hosted/drills/util.mjs'
 import { chooseManagementSection } from './mainHostFixture.mjs'
+import { readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 
@@ -228,8 +229,17 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await page.click('[data-mode-choice-continue]')
     await page.waitForSelector('[data-mode-choice]', { hidden: true })
 
-    // Management › Members: the signed-in account, an invitation, and the last member kept.
+    // Tenant runtimes can use outbound WeCom transports but cannot open a listener.
     await page.click('[data-global-ui-settings-split] button')
+    await chooseManagementSection(page, 'channels')
+    await page.waitForSelector('[data-channel-add]')
+    await page.click('[data-channel-add]')
+    await page.click('[data-channel-pick="wework"]')
+    assert.deepEqual((await readSelectOptions(page, '#channel-method')).map(row => row.value), ['socket', 'hook'])
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-channel-dialog]', { hidden: true })
+
+    // Management › Members: the signed-in account, an invitation, and the last member kept.
     await chooseManagementSection(page, 'members')
     await page.waitForSelector(`[data-member="${session.accountId}"] [data-member-you]`, { timeout: 30000 })
     await page.type('#setup-member-value', 'Dev')
