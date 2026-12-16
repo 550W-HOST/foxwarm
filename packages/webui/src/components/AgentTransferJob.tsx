@@ -109,7 +109,13 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
   }
   const cancel = () => {
     if (!window.confirm(t('agentTransfers.job.cancelExportConfirm'))) return
-    void act(async () => onJob(await transfersApi.remove(job.id)))
+    void act(async () => {
+      // Cancel only the attempt this card shows, if it still can be: while the question was open,
+      // it may have finished, or failed and been retried into a new file.
+      const current = await transfersApi.get(job.id)
+      if (current.attempt !== job.attempt || !current.cancellable) { onJob(current); return }
+      onJob(await transfersApi.remove(job.id))
+    })
   }
   // A failed or expired card only leaves this page: a retry elsewhere may have made a new file
   // under the same job, which DELETE would remove.

@@ -4,9 +4,9 @@
 // export is retried, and Discard and Unfreeze work. A frozen Agent shows its state in Setup,
 // System › Agents, the session list, New session, the chat composer and Simple mode. A Backup the
 // browser downloaded converts with `foxwarm agent convert` into a new installation that boots with
-// the Agent's Sessions and history. Regressions: a stale failed card never deletes a newer
-// attempt, busy and other Session lists, an old link after a cross-Agent move, popup and embedded
-// roots, System's New session, report paging, and Simple mode starting a topic after Resume.
+// the Agent's Sessions and history. Regressions: a stale failed card or Cancel never removes a
+// newer attempt, busy and other Session lists, an old link after a cross-Agent move, popup and embedded
+// roots, System's New session, report paging, and Simple mode starting one topic after Resume.
 // AGENT_TRANSFERS_SCREENSHOT_DIR=<dir> writes screenshots of those surfaces in English and Chinese.
 import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -139,6 +139,16 @@ async function freezeElsewhere(agent) {
   await until(async () => (await host.api('GET', `/api/agent-transfers/${started.body.id}`)).body.state === 'ready', `${agent} export ready`)
   return started.body
 }
+/** Moves a job's expiry into the past, as 24 hours would. */
+async function expire(job) {
+  const metadata = join(host.data, 'state/agent-transfers', job.id + '.json')
+  const record = JSON.parse(await readFile(metadata, 'utf8'))
+  record.expiresAt = Date.now() - 1000
+  await writeFile(metadata + '.tmp', JSON.stringify(record))
+  await rename(metadata + '.tmp', metadata)
+}
+const jobState = async id => (await host.api('GET', `/api/agent-transfers/${id}`)).body
+const mainTopics = async () => (await host.api('GET', '/api/sessions')).body.sessions.filter(session => (session.agent || 'main') === 'main' && !session.parentSessionId)
 const listed = (target, selector) => target.$$eval(selector, items => items.map(item => item.textContent))
 async function sendFromComposer(id, message) {
   const root = `[data-chat-session-id="${id}"]`
@@ -400,12 +410,7 @@ test('an expired export no longer downloads; Retry makes a new file, and Discard
   await startExport('evals', 'migrate')
   await waitState('ready')
   const job = await latestJob()
-  // Move the job's expiry into the past, as 24 hours would.
-  const metadata = join(host.data, 'state/agent-transfers', job.id + '.json')
-  const record = JSON.parse(await readFile(metadata, 'utf8'))
-  record.expiresAt = Date.now() - 1000
-  await writeFile(metadata + '.tmp', JSON.stringify(record))
-  await rename(metadata + '.tmp', metadata)
+  await expire(job)
   await page.reload({ waitUntil: 'networkidle0' })
   await openTransfers()
   await waitState('expired')
@@ -480,6 +485,47 @@ test('queued input makes the export busy, with advice for running and queued wor
   const current = (await host.api('GET', `/api/agent-transfers/${failed.id}`)).body
   assert.deepEqual([current.state, current.attempt], ['ready', 2])
   assert.equal((await host.api('GET', `/api/agent-transfers/${failed.id}/content`)).status, 200)
+  await discard()
+  assert.deepEqual(errors, [])
+})
+
+test('an old Cancel confirmation over a job retried meanwhile cancels nothing and shows the newer attempt', async () => {
+  holding = Promise.withResolvers()
+  assert.equal((await host.api('POST', '/api/sessions/' + encodeURIComponent('evals/runner') + '/message', { text: 'M-hold' })).status, 202)
+  await holding.promise
+  await openTransfers()
+  await startExport('evals', 'migrate')
+  // The export waits for the running turn, so the card offers Cancel.
+  await page.waitForSelector('[data-transfer-cancel]')
+  const job = await latestJob()
+  assert.equal(job.attempt, 1)
+  const deletes = []
+  const watch = request => { if (request.method() === 'DELETE') deletes.push(request.url()) }
+  page.on('request', watch)
+  try {
+    const answered = new Promise((resolve, reject) => page.once('dialog', async dialog => {
+      try {
+        // While the question is open, attempt 1 finishes and expires, and another client retries it.
+        releaseHold()
+        await until(async () => (await jobState(job.id)).state === 'ready', 'attempt 1 ready')
+        await expire(job)
+        await until(async () => (await jobState(job.id)).state === 'expired', 'attempt 1 expired')
+        assert.equal((await host.api('POST', `/api/agent-transfers/${job.id}/retry`, { attempt: 1 })).status, 202)
+        await until(async () => { const current = await jobState(job.id); return current.attempt === 2 && current.state === 'ready' }, 'attempt 2 ready')
+        resolve(dialog.message())
+        await dialog.accept()
+      } catch (error) { reject(error); await dialog.dismiss() }
+    }))
+    await page.click('[data-transfer-cancel]')
+    assert.equal(await answered, en.text('agentTransfers.job.cancelExportConfirm'))
+    // The card shows the job as it is now instead of cancelling it.
+    await waitState('ready')
+    assert.ok((await text('[data-transfer-job] header p')).includes(en.text('agentTransfers.job.attempt', { attempt: 2 })))
+  } finally { page.off('request', watch) }
+  assert.deepEqual(deletes, [])
+  const current = await jobState(job.id)
+  assert.deepEqual([current.state, current.attempt], ['ready', 2])
+  assert.equal((await host.api('GET', `/api/agent-transfers/${job.id}/content`)).status, 200)
   await discard()
   assert.deepEqual(errors, [])
 })
@@ -677,8 +723,7 @@ test('Simple mode pauses conversations while main is frozen by a Migrate export,
 })
 test('Simple mode without a topic starts one once Resume unfreezes main', async () => {
   // Main has no topic, and this browser remembers none.
-  const topics = (await host.api('GET', '/api/sessions')).body.sessions.filter(session => (session.agent || 'main') === 'main' && !session.parentSessionId)
-  for (const session of topics) assert.equal((await host.api('DELETE', '/api/sessions/' + encodeURIComponent(session.id))).status, 200, session.id)
+  for (const session of await mainTopics()) assert.equal((await host.api('DELETE', '/api/sessions/' + encodeURIComponent(session.id))).status, 200, session.id)
   await freezeElsewhere('main')
   assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
   await page.setViewport({ width: 1280, height: 860 })
@@ -692,8 +737,59 @@ test('Simple mode without a topic starts one once Resume unfreezes main', async 
   await question
   await page.waitForFunction(() => document.querySelector('[data-simple-app] [data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true', { timeout: 15000 })
   assert.equal(await page.$('[data-simple-app] [role="alert"]'), null, 'the start error is gone')
-  const started = (await host.api('GET', '/api/sessions')).body.sessions.filter(session => (session.agent || 'main') === 'main' && !session.parentSessionId)
+  const started = await mainTopics()
   assert.equal(started.length, 1)
   assert.equal(await page.$eval('[data-simple-app] [data-chat-session-id]', element => element.getAttribute('data-chat-session-id')), started[0].id)
+  assert.deepEqual(errors, [])
+})
+test('a quick Resume while the first topic request is still loading starts exactly one topic', { timeout: 90_000 }, async () => {
+  for (const session of await mainTopics()) assert.equal((await host.api('DELETE', '/api/sessions/' + encodeURIComponent(session.id))).status, 200, session.id)
+  await freezeElsewhere('main')
+  assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
+  await page.evaluate(() => localStorage.removeItem('foxwarm_simple_topic_v1'))
+  // The server answers the first topic request now (no topic yet); the page gets it only later.
+  let deliver
+  const delivered = new Promise(resolve => { deliver = resolve })
+  let held = false, responded = Promise.resolve()
+  const intercept = async request => {
+    if (!held && new URL(request.url()).pathname.endsWith('/session-list/topics')) {
+      held = true
+      responded = (async () => {
+        const url = new URL(request.url())
+        const answer = await host.api('GET', url.pathname + url.search)
+        await delivered
+        await request.respond({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) })
+      })()
+      return
+    }
+    await request.continue()
+  }
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('[data-simple-app] [data-simple-paused]', { timeout: 15000 })
+    await until(() => held, 'topic request held')
+    // The boot splash leaves on its own timer once the page has mounted.
+    await page.waitForFunction(() => !document.querySelector('[data-fox-splash]'), { timeout: 15000 })
+    const question = confirmNext(true)
+    await page.click('[data-simple-resume]')
+    await question
+    await page.waitForFunction(() => !document.querySelector('[data-simple-paused]'))
+    assert.equal(await frozenOnServer('main'), false)
+    await sleep(500)
+    assert.equal((await mainTopics()).length, 0, 'Resume leaves the start to the loading request')
+    deliver()
+    await page.waitForFunction(() => document.querySelector('[data-simple-app] [data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true', { timeout: 15000 })
+    await sleep(1000)
+    const started = await mainTopics()
+    assert.equal(started.length, 1, JSON.stringify(started.map(session => session.id)))
+    assert.equal(await page.$eval('[data-simple-app] [data-chat-session-id]', element => element.getAttribute('data-chat-session-id')), started[0].id)
+  } finally {
+    deliver()
+    await responded.catch(() => {})
+    page.off('request', intercept)
+    await page.setRequestInterception(false)
+  }
   assert.deepEqual(errors, [])
 })
