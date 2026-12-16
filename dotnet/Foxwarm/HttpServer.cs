@@ -620,10 +620,14 @@ internal sealed class HttpServer
         var text = values.Count == 1 ? values[0] : null;
         bool Mismatch()
         {
-            if (hosted || !upgrade || configured is not null) return false;
-            if (Interlocked.Exchange(ref warnedUnconfiguredSocketOrigin, 1) == 0)
-                Console.Error.WriteLine("WebSocket origin checks need the public URL; set `url` to enable them.");
-            return true;
+            if (hosted || configured is not null) return false;
+            if (Interlocked.Exchange(ref warnedUnconfiguredOrigin, 1) == 0)
+                Console.Error.WriteLine(
+                    upgrade
+                        ? "WebSocket origin checks need the public URL; set `url` to enable them."
+                        : "Request origin refused. Behind a reverse proxy, set `url` to the public URL or forward Host or X-Forwarded-Host."
+                );
+            return upgrade;
         }
         if (!Uri.TryCreate(text, UriKind.Absolute, out var origin) || origin.Scheme is not ("http" or "https")) return Mismatch();
         // Preview content runs on its own hosts and must never act as the installation.
@@ -646,7 +650,7 @@ internal sealed class HttpServer
         return Mismatch();
     }
 
-    private static int warnedUnconfiguredSocketOrigin;
+    private static int warnedUnconfiguredOrigin;
 
     private static bool Authorized(HttpRequest request, Func<string, bool> matches, string? derived, out bool cookie)
     {
