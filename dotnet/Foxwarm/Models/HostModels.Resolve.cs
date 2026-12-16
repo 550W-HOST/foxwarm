@@ -435,9 +435,10 @@ internal sealed partial class HostModels
         var pricingScopeName = model is not null ? "model" : "provider";
         var appliedBuiltinPrice = ModelUsageCost.ApplyListPrices(builtin?.Pricing, spec.ListPrices);
         var rawBuiltinPrice = builtin?.Pricing?.DeepClone();
+        var ignoredPricingFields = new List<string>();
         if (pricingScope.ContainsKey("pricing"))
         {
-            var userPrices = ModelUsageCost.ValidatePrices(pricingScope["pricing"]);
+            var userPrices = ModelUsageCost.ValidatePrices(pricingScope["pricing"], ignoredPricingFields);
             config["pricing"] = userPrices;
             fields["pricing"] = new ResolvedFieldProvenance(
                 userPrices.DeepClone(),
@@ -491,7 +492,8 @@ internal sealed partial class HostModels
             spec.DeclaredService?.Id,
             fields,
             suggestions,
-            warnings
+            warnings,
+            ignoredPricingFields
         );
         return new ConcreteHostModel(
             key,

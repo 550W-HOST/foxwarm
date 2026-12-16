@@ -666,6 +666,16 @@ internal sealed partial class HostModels
         };
     }
 
+    // Report only when loading a catalog, never while previewing drafts or rebuilding leaves.
+    internal void LogPricingWarnings()
+    {
+        foreach (var (key, model) in Entries)
+            if (key == model.Key && !model.IsPlatform && model.Resolution?.IgnoredPricingFields is { Count: > 0 } fields)
+                Console.Error.WriteLine(
+                    $"Warning: model {key} ignores unknown pricing fields: {string.Join(", ", fields)}.".ReplaceLineEndings(" ")
+                );
+    }
+
     // Model entries of a concrete provider: `models`, or the singular `model` alias.
     internal static JsonNode?[] Members(JsonObject provider)
     {

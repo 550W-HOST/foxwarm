@@ -4,12 +4,96 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests.Models;
 
+[Collection("Process console")]
 public sealed class ModelPricingTests
 {
     private static readonly JsonObject Prices = JsonNode.Parse("""
         {"cached":1,"input":2,"output":4,"cacheWrite":3,"cacheWrite12h":6,
          "longContext":{"aboveInputTokens":100,"cached":2,"input":4,"output":6,"cacheWrite":5,"cacheWrite12h":8}}
         """)!.AsObject();
+
+    [Fact]
+    public void Newer_rates_are_ignored_with_one_warning_per_model_on_catalog_load()
+    {
+        using var temp = new TempDirectory();
+        var paths = HostPaths.ForDataRoot(temp.Path, environment: _ => null);
+        Directory.CreateDirectory(Path.GetDirectoryName(paths.ModelsPath)!);
+        const string yaml = """
+            providers:
+              relay:
+                models:
+                  - id: text
+                    pricing:
+                      cached: 1
+                      input: 2
+                      output: 3
+                      future: { rate: unknown-value }
+                      longContext: { above: 100, cached: 2, input: 4, output: 6, extra: -1 }
+              alias: relay/text
+              other:
+                imageGeneration: { model: image }
+                pricing:
+                  cached: 1
+                  input: 2
+                  output: 3
+                  imageGeneration: { model: image, textInput: 1, cachedTextInput: 1, imageInput: 1, cachedImageInput: 1, imageOutput: 2, newRate: null }
+            """;
+        File.WriteAllText(paths.ModelsPath, yaml);
+        var before = Console.Error;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetError(output);
+            var configuration = new ModelConfiguration(paths);
+            var catalog = configuration.Capture();
+            Assert.Same(catalog, configuration.Capture());
+            configuration.PreviewEffective(yaml);
+            var model = catalog.Resolve("alias");
+            var prices = model.Configuration["pricing"]!.AsObject();
+            Assert.False(prices.ContainsKey("future"));
+            Assert.False(prices["longContext"]!.AsObject().ContainsKey("extra"));
+            var usage = new JsonObject { ["cachedTokens"] = 0, ["inputTokens"] = 101, ["outputTokens"] = 1 };
+            Assert.Equal(410e-6, (double)ModelUsageCost.Complete(model, new ChatResult(null, usage))!["cost"]!, 12);
+        }
+        finally
+        {
+            Console.SetError(before);
+        }
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        var text = Assert.Single(lines, line => line.Contains("relay/text"));
+        Assert.Contains("pricing.future", text);
+        Assert.Contains("pricing.longContext.extra", text);
+        Assert.DoesNotContain("unknown-value", text);
+        Assert.Contains(lines, line => line.Contains("other") && line.Contains("pricing.imageGeneration.newRate"));
+    }
+
+    [Fact]
+    public void Setup_cleanup_keeps_future_rates_even_when_known_rates_equal_the_fallback()
+    {
+        var table = KnownModelsTests.CreateSyntheticTable();
+        var root = JsonNode.Parse("""
+            {"providers":{"beta":{"service":"beta-svc","models":[{"id":"synth-claude-5-5",
+              "pricing":{"input":4,"cached":0.2,"output":20,"future":1}}]}}}
+            """)!.AsObject();
+        var preview = ModelEffectivePreview.Build(root, HostModels.Parse(root, new(), table), table);
+        Assert.DoesNotContain(preview["redundant"]!.AsArray(), row => row!["field"]!.ToString() == "pricing");
+        Assert.Equal(1, (int)root["providers"]!["beta"]!["models"]![0]!["pricing"]!["future"]!);
+    }
+
+    [Theory]
+    [InlineData("input", "\"2\"")]
+    [InlineData("cacheWrite", "-1")]
+    [InlineData("webSearchPerCall", "false")]
+    [InlineData("longContext", "[]")]
+    [InlineData("imageGeneration", "true")]
+    public void Future_rates_do_not_relax_known_field_validation(string field, string value)
+    {
+        var prices = Prices.DeepClone().AsObject();
+        prices["future"] = 12;
+        prices[field] = JsonNode.Parse(value);
+        Assert.Throws<InvalidDataException>(() => ModelUsageCost.ValidatePrices(prices));
+    }
 
     [Theory]
     [InlineData(100, 20 + 40 * 2 + 30 * 3 + 10 * 6 + 8 * 4)]

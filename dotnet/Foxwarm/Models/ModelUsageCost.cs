@@ -11,13 +11,15 @@ internal sealed record ListPricesOptions(bool Enabled = true, double Scale = 1.0
 /// <summary>USD estimates from the captured concrete model and normalized, nonoverlapping tokens.</summary>
 internal static class ModelUsageCost
 {
-    internal static JsonObject ValidatePrices(JsonNode? node)
+    internal static JsonObject ValidatePrices(JsonNode? node, List<string>? ignored = null)
     {
-        if (node is not JsonObject prices)
+        if (node is not JsonObject source)
             throw new InvalidDataException(
                 "pricing must be a complete cached/input/output object."
             );
-        ValidateBand(prices, longBand: false);
+        // Keep future fields in the source document, out of the effective tariff.
+        var prices = (JsonObject)source.DeepClone();
+        ValidateBand(prices, longBand: false, ignored);
         if (prices.ContainsKey("webSearchPerCall") && Nonnegative(prices["webSearchPerCall"]) is null)
             throw new InvalidDataException("pricing.webSearchPerCall must be a finite nonnegative USD amount per call.");
         if (prices.ContainsKey("imageGeneration"))
@@ -27,20 +29,24 @@ internal static class ModelUsageCost
             foreach (var rate in HostedImageRates)
                 if (Nonnegative(image[rate]) is null)
                     throw new InvalidDataException($"pricing.imageGeneration.{rate} must be a finite nonnegative number.");
-            if (image.Any(p => p.Key != "model" && !HostedImageRates.Contains(p.Key)))
-                throw new InvalidDataException("Unknown pricing.imageGeneration field.");
+            foreach (var key in image.Select(p => p.Key).ToArray())
+                if (key != "model" && !HostedImageRates.Contains(key))
+                {
+                    ignored?.Add("pricing.imageGeneration." + key);
+                    image.Remove(key);
+                }
         }
         if (prices.ContainsKey("longContext"))
         {
             if (prices["longContext"] is not JsonObject band || band.ContainsKey("above") == band.ContainsKey("aboveInputTokens")
                 || Count(band["above"] ?? band["aboveInputTokens"]) is null or <= 0)
                 throw new InvalidDataException("pricing.longContext requires a positive integer above or aboveInputTokens.");
-            ValidateBand(band, longBand: true);
+            ValidateBand(band, longBand: true, ignored);
         }
-        return (JsonObject)prices.DeepClone();
+        return prices;
     }
 
-    private static void ValidateBand(JsonObject prices, bool longBand)
+    private static void ValidateBand(JsonObject prices, bool longBand, List<string>? ignored)
     {
         var path = longBand ? "pricing.longContext." : "pricing.";
         foreach (var key in new[] { "cached", "input", "output", "cacheWrite", "cacheWrite12h" })
@@ -49,11 +55,14 @@ internal static class ModelUsageCost
             if (Nonnegative(prices[key]) is null)
                 throw new InvalidDataException(path + key + " must be a finite nonnegative number.");
         }
-        foreach (var (key, _) in prices)
+        foreach (var key in prices.Select(p => p.Key).ToArray())
             if (key is not ("cached" or "input" or "output" or "cacheWrite" or "cacheWrite12h")
                 && !(longBand ? key is "above" or "aboveInputTokens" : key == "longContext")
                 && (longBand || key is not ("webSearchPerCall" or "imageGeneration")))
-                throw new InvalidDataException(path + key + " is not a pricing field.");
+            {
+                ignored?.Add(path + key);
+                prices.Remove(key);
+            }
     }
 
     internal static ListPricesOptions ValidateListPrices(JsonNode? node)

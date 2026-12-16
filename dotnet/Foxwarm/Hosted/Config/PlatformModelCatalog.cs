@@ -67,6 +67,7 @@ internal static class PlatformModelCatalog
             document["default"] = matches[0].Key;
             parsed = HostModels.Parse(document, new());
         }
+        parsed.LogPricingWarnings();
         return new(parsed, budget);
     }
 }

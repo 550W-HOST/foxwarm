@@ -46,7 +46,8 @@ internal sealed record ModelResolutionInfo(
     string? DeclaredServiceId,
     IReadOnlyDictionary<string, ResolvedFieldProvenance> Fields,
     IReadOnlyList<ModelSuggestion> Suggestions,
-    IReadOnlyList<string> Warnings
+    IReadOnlyList<string> Warnings,
+    IReadOnlyList<string> IgnoredPricingFields
 );
 
 internal static class ModelEffectivePreview
@@ -497,6 +498,9 @@ internal static class ModelEffectivePreview
         JsonArray pricingNotes
     )
     {
+        // A newer reader may use the fields omitted from this effective tariff.
+        if (field == "pricing" && getCurrent().Resolution?.IgnoredPricingFields.Count > 0)
+            return;
         if (!TryRemove(targetObject, targetKey, subKey, out var original))
             return;
 

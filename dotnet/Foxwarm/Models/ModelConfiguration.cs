@@ -313,6 +313,7 @@ internal sealed partial class ModelConfiguration
         Platform?.RemoveCollisions(document, install);
         var (root, resolvedApp, missing) = ResolveModelSecrets(document);
         var next = HostModels.Parse(root, resolvedApp, platform: Platform?.Catalog);
+        next.LogPricingWarnings();
         next.PlatformBudget = PlatformBudget;
         next.MissingSecrets = missing;
         return next;
