@@ -56,7 +56,7 @@ A reliable QQ mention is the native AT event or an ordinary group event with str
 
 ### Other adapters do not inherit QQ's trigger policy
 
-Telegram ignores bot-originated messages and normalizes commands addressed to its own bot username; it has no equivalent generic QQ group-context buffer. Matrix ignores its own messages, historical/pagination events and events predating adapter startup, and deduplicates admitted timeline events. Weixin accepts its supported inbound polling messages; WeWork admits supported callbacks/WebSocket messages with its own duplicate handling. Native platform subscription/privacy rules can further limit which events reach any adapter. Do not add a Router-wide mention or batching rule by inference. Source owners are [Telegram/Matrix/Weixin](../units/dotnet-external-channels.md) and [WeWork](../units/dotnet-wework.md).
+Telegram ignores bot-originated messages and normalizes commands addressed to its own bot username; it has no equivalent generic QQ group-context buffer. Matrix ignores its own messages and pagination backfill, and deduplicates admitted timeline events. It filters out pre-start events on initial sync and accepts offline timeline events when resuming from a [saved cursor](../units/hosted-channels-timers.md#channel-cursors). Weixin accepts its supported inbound polling messages; WeWork admits supported callbacks/WebSocket messages with its own duplicate handling. Native platform subscription/privacy rules can further limit which events reach any adapter. Do not add a Router-wide mention or batching rule by inference. Source owners are [Telegram/Matrix/Weixin](../units/dotnet-external-channels.md) and [WeWork](../units/dotnet-wework.md).
 
 ### Webhooks are inbound events, not Channels
 
