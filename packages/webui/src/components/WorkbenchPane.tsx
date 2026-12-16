@@ -175,6 +175,7 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
         anchor={menu?.anchor}
         preferredPlacement="bottom-end"
         focusOnOpen={menu?.keyboard}
+        trigger={menu?.anchor}
         entries={entries}
         onClose={() => {
           const keyboard = menu?.keyboard

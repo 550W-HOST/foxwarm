@@ -2040,9 +2040,19 @@ function App() {
       }
     }
 
+    const getMergeTargets = () => {
+      const state = useWorkbenchStore.getState()
+      return findAdjacentPanes(state.root, paneId, measurePaneRects()).map(({ paneId: targetPaneId, edge }) => {
+        const shownTabId = findPaneNode(state.root, targetPaneId)?.activeTabId
+        return { paneId: targetPaneId, edge, title: (shownTabId && state.tabsById[shownTabId]?.title) || '' }
+      })
+    }
+
     // Merging only rearranges tabs: no tab or resource closes, and the destination shows the tab
-    // the merged pane showed.
+    // the merged pane showed. A target that no longer touches this pane, because the layout changed
+    // while the menu was open, is left alone.
     const handleMergePane = (targetPaneId: string) => {
+      if (!getMergeTargets().some(target => target.paneId === targetPaneId)) return
       mergePaneInto(paneId, targetPaneId)
       const nextActive = findPaneNode(useWorkbenchStore.getState().root, targetPaneId)?.activeTabId
       if (nextActive) navigateToTab(nextActive)
@@ -2082,13 +2092,7 @@ function App() {
       onCloseAllTabs: () => { void closePaneTabsByPredicate(paneId, () => true) },
       onSplitRight: () => handleSplit('right'),
       onSplitDown: () => handleSplit('bottom'),
-      getMergeTargets: () => {
-        const state = useWorkbenchStore.getState()
-        return findAdjacentPanes(state.root, paneId, measurePaneRects()).map(({ paneId: targetPaneId, edge }) => {
-          const shownTabId = findPaneNode(state.root, targetPaneId)?.activeTabId
-          return { paneId: targetPaneId, edge, title: (shownTabId && state.tabsById[shownTabId]?.title) || '' }
-        })
-      },
+      getMergeTargets,
       onMergePane: handleMergePane,
       contentSlot: activeTab
         ? <WorkbenchContentSlot paneId={paneId} soleTab={paneTabs.length === 1 && activeTab.type !== 'vscode'} tabType={activeTab.type} />

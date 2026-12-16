@@ -221,6 +221,65 @@ try {
   assert.deepEqual(state.root.tabIds, [T.research, T.review, T.notes]); assert.equal(state.root.activeTabId, T.notes)
   assert.equal(await route(), '#tab/' + T.notes)
 
+  // ── A grid whose dividers don't line up: A|B 30/70 above C|D 65/35. Presses elsewhere close the
+  // menu, also on controls that stop their press (Collapse, another pane's ⋯), and a target that no
+  // longer touches the pane is neither listed nor merged into.
+  const grid = () => split('root', 'column', [
+    split('upper', 'row', [pane('a', [T.notes]), pane('b', [T.research, T.client])], [30, 70]),
+    split('lower', 'row', [pane('c', [T.review]), pane('d', [T.server])], [65, 35]),
+  ])
+  await seed(grid(), { focus: 'b', route: T.research })
+  const below = async (position, tabId) => en.text('workbench.pane.mergeAtNamed', { action: en.text('workbench.pane.mergeDown'), position: en.text(`workbench.pane.position.${position}`), title: await title(tabId) })
+  const bMenu = [
+    `merge:a|${en.text('workbench.pane.mergeLeft')}`,
+    `merge:c|${await below('left', T.review)}`,
+    `merge:d|${await below('right', T.server)}`,
+    '---',
+    `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
+  ]
+  assert.deepEqual(await openPaneMenu('b'), bMenu)
+  await shot('grid-pane-menu-en')
+  const menus = () => page.$$eval('[role="menu"]', nodes => nodes.length)
+  const expanded = paneId => page.$eval(actions(paneId), button => button.getAttribute('aria-expanded'))
+  const collapseButton = paneId => `[data-workbench-pane-collapse="${paneId}"]`
+  const cWidth = () => page.$eval('[data-pane-id="c"]', element => element.getBoundingClientRect().width)
+  // Collapse in another pane stops its press from reaching the page; the menu still closes.
+  await page.click(collapseButton('c'))
+  await page.waitForSelector('[role="menu"]', { hidden: true })
+  await page.waitForSelector('[data-pane-id="c"][data-workbench-collapsed-pane]')
+  await until(async () => await cWidth() < 60, 'collapsed C rail')
+  assert.deepEqual(await openPaneMenu('b'), [
+    `merge:a|${en.text('workbench.pane.mergeLeft')}`,
+    `merge:d|${en.text('workbench.pane.mergeDown')}`,
+    '---',
+    `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
+  ], 'the collapsed C no longer reaches under B')
+  // Another pane's ⋯ closes this menu as it opens its own.
+  await page.click(actions('d'))
+  await page.waitForFunction(() => document.querySelectorAll('[role="menu"]').length === 1 && !!document.querySelector('[role="menu"] [data-context-menu-key="merge:b"]'))
+  assert.deepEqual([await menus(), await expanded('b'), await expanded('d')], [1, 'false', 'true'])
+  // The same ⋯ closes its own menu.
+  await page.click(actions('d'))
+  await page.waitForSelector('[role="menu"]', { hidden: true })
+  assert.equal(await expanded('d'), 'false')
+  await page.click(actions('b'))
+  await page.waitForSelector('[role="menu"]', { visible: true })
+  await page.click(actions('b'))
+  await page.waitForSelector('[role="menu"]', { hidden: true })
+  assert.equal(await expanded('b'), 'false')
+  // A layout change without a press leaves the open menu as it was; choosing the target it lists
+  // after C stopped touching B merges nothing.
+  await page.click(collapseButton('c'))
+  await until(async () => await cWidth() > 200, 'expanded C')
+  assert.deepEqual(await openPaneMenu('b'), bMenu)
+  await page.$eval(collapseButton('c'), button => button.click())
+  await until(async () => await cWidth() < 60, 'C collapsed under the open menu')
+  assert.equal(await menus(), 1)
+  const before = JSON.stringify((await layout()).root)
+  await page.click('[role="menu"] [data-context-menu-key="merge:c"]')
+  await page.waitForSelector('[role="menu"]', { hidden: true })
+  assert.equal(JSON.stringify((await layout()).root), before, 'no merge into a pane that no longer touches B')
+
   // ── Chinese copy.
   // Three panes along one edge, two of them Terminals with the same title whose headers show
   // status, Node and PID rather than the title: their place on screen tells them apart.
