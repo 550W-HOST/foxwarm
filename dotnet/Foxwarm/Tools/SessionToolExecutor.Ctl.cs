@@ -30,7 +30,7 @@ internal sealed partial class SessionToolExecutor
         switch (CtlParser.Parse(args))
         {
             case CtlHelpRequest request:
-                return CtlHelp.Render(request, visible) is { } help
+                return CtlHelp.Render(request, visible, masterNode: registry.MasterNode) is { } help
                     ? new JsonObject { ["output"] = help }
                     : CtlFailure(CtlHelp.Unknown(request), visible);
             case CtlError error:
@@ -143,7 +143,7 @@ internal sealed partial class SessionToolExecutor
 
     private JsonObject CtlFailure(CtlError error, Func<CtlCommand, bool> visible)
     {
-        var message = CtlHelp.Error(error, visible);
+        var message = CtlHelp.Error(error, visible, masterNode: registry.MasterNode);
         if (Programmatic)
             throw new InvalidDataException(message);
         return ToolFailure.Result(message);

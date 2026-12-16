@@ -23,6 +23,29 @@ public sealed class CtlCommandTests
         Assert.IsType<CtlError>(CtlParser.Parse(Args(command, values)));
 
     [Fact]
+    public void Runtime_copy_applies_to_usage_without_changing_the_shared_command()
+    {
+        var (_, commands, _) = CtlRegistry.Load(
+            """
+            {"version":1,"nouns":[{"name":"sample","summary":"Sample"}],"commands":[{
+              "path":"sample read","ingress":["model"],"target":{"source":"builtin","name":"read"},
+              "summary":"Local","help":"Local details","params":[{"name":"path","type":"string","help":"Local file"}],
+              "withoutMaster":{"summary":"Stored","help":"Stored details","params":{"path":"Stored file"}}
+            }]}
+            """
+        );
+        var command = commands.Single().View("model");
+        var stored = CtlHelp.Command(command.ForRuntime(false));
+        Assert.Contains("Stored details", stored);
+        Assert.Contains("Stored file", stored);
+        Assert.DoesNotContain("Local", stored);
+        var local = CtlHelp.Command(command.ForRuntime(true));
+        Assert.Contains("Local details", local);
+        Assert.Contains("Local file", local);
+        Assert.DoesNotContain("Stored", local);
+    }
+
+    [Fact]
     public void Words_split_like_a_shell_without_expansion()
     {
         var target = Target(

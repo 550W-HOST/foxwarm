@@ -368,8 +368,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         definitions.Add(ArchiveRecallTool.Definition());
         foreach (var definition in ArchiveControlTools.Definitions())
             definitions.Add(definition?.DeepClone());
-        definitions.Add(ToolAuthorizationToolDefinition.Definition());
-        definitions.Add((JsonNode?)ToolAuthorizationToolDefinition.ExplainDefinition());
+        definitions.Add(ToolAuthorizationToolDefinition.Definition(Capabilities.MasterNode));
+        definitions.Add((JsonNode?)ToolAuthorizationToolDefinition.ExplainDefinition(Capabilities.MasterNode));
         foreach (var definition in SecretToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in FileDeliveryDefinitions.Definitions())
