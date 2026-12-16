@@ -147,6 +147,20 @@ test('a tenant with only platform models sees them read-only with this week’s 
   assert.equal(await page.$('[data-provider-row]'), null, 'the starter example is not a tenant provider')
   assert.ok(await page.$('[data-add-provider-btn]'))
   if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/setup-platform-models-en.png` })
+  // The shared catalog and the tenant editor use one scroller above the tenant Save action.
+  await page.setViewport({ width: 880, height: 440 })
+  await page.click('[data-models-view="yaml"]')
+  await page.waitForSelector('[data-editor-ready="true"]', { visible: true })
+  assert.ok(await page.evaluate(() => {
+    const scroller = document.querySelector('[data-models-scroll]')
+    const action = document.querySelector('[data-models-save-bar] button')
+    const catalog = document.querySelector('[data-platform-models]')
+    const editor = document.querySelector('[data-editor-ready="true"]')
+    const top = action.getBoundingClientRect().top
+    scroller.scrollTop = scroller.scrollHeight
+    return scroller.contains(catalog) && scroller.scrollTop > 0 && action.getBoundingClientRect().top === top
+      && editor.getBoundingClientRect().bottom <= top && action.getBoundingClientRect().bottom <= innerHeight
+  }))
   await page.close()
 })
 

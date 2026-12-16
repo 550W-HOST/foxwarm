@@ -2447,6 +2447,12 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   height: 100%;
   min-height: min-content;
 }
+/* Validation messages can include entire YAML lines. Keep the action and draft state in reach. */
+[data-models-save-bar] [data-save-feedback] {
+  max-height: clamp(2.5rem, 14cqh, 6rem);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 /* Keep the section picker inside a split pane, including short horizontal splits. */
 [data-management-center] { container: management / size; }
 [data-management-switcher-menu] { max-width: calc(100cqw - 112px); max-height: min(640px, calc(100cqh - 52px)); }

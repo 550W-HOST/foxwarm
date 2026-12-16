@@ -11,6 +11,7 @@ export default {
   'setup.models.saved': 'Models saved.',
   'setup.models.savedPlaceholders': 'Models saved. Replace the placeholder API key for {providers}.',
   'setup.models.unsaved': 'Unsaved changes',
+  'setup.models.discard': 'Discard unsaved changes to model settings?',
   'setup.models.parseErrorTitle': 'The YAML could not be parsed.',
   'setup.models.parseErrorHint': 'Fix the YAML syntax in the YAML view, then return to Overview.',
   'setup.models.openYaml': 'Edit in YAML',

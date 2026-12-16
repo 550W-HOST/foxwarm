@@ -5,6 +5,7 @@ import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
+import { confirmDiscardModels } from '../management/modelsDraft'
 import { accountLoginId, signOutAccount } from '../accountLogin'
 
 const COLOR_MODE_KEYS = {
@@ -184,12 +185,14 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
               </ReloadAppButton>
               {onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
               {modeSwitch && <button type="button" data-switch-simple-mode className={menuButtonClass} disabled={switching} onClick={async () => {
+                if (!confirmDiscardModels()) return
                 setSwitching(true)
                 setSwitchFailed(false)
                 try { await saveWebUiMode('simple') } catch { setSwitchFailed(true) } finally { setSwitching(false) }
               }}><span className="inline-flex items-center gap-2"><MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />{t('simple.menu.switchToSimple')}</span></button>}
               {switchFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
               {accountLogin && <button type="button" data-account-sign-out className={menuButtonClass} disabled={signingOut} onClick={async () => {
+                if (!confirmDiscardModels()) return
                 setSigningOut(true)
                 setSignOutFailed(false)
                 if (!await signOutAccount()) { setSignOutFailed(true); setSigningOut(false) }

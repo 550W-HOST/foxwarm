@@ -1,5 +1,6 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, FileCode2, RefreshCw, XCircle } from 'lucide-react'
+import { confirmDiscardModels, protectModelsDraft } from '../management/modelsDraft'
 import { ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, managementAvailability, type ManagementAvailability } from '../management/offered'
 import type { ManagementSection, SetupSectionId } from '../management/sections'
@@ -190,6 +191,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const { t } = useI18n()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
+  const modelsOwner = targets.find(target => target.section === 'models')?.owner
   const configActive = isActive('config')
   const authorizationActive = isActive('authorization')
   const [modelsEditorFocusRequest, setModelsEditorFocusRequest] = useState(0)
@@ -218,6 +220,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   // Refresh belongs to the section that owns the button. Other open files can have edits.
   const [panelRefresh, setPanelRefresh] = useState<Partial<Record<SetupSectionId, number>>>({})
   const refreshSection = (section: SetupSectionId) => {
+    if (section === 'models' && !confirmDiscardModels()) return
     if (section === 'models' || section === 'config' || section === 'channels') {
       void loadStatus({ hydrateModels: !status || section === 'models', hydrateConfig: !status || section === 'config' })
     } else {
@@ -225,7 +228,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
   }
   const refreshAction = (section: SetupSectionId) => (
-    <button type="button" data-setup-refresh onClick={() => refreshSection(section)} title={t('management.refresh')} aria-label={t('management.refresh')}
+    <button type="button" data-setup-refresh disabled={section === 'models' && savingModels} onClick={() => refreshSection(section)} title={t('management.refresh')} aria-label={t('management.refresh')}
       className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
       <RefreshCw className="h-4 w-4" />
     </button>
@@ -269,6 +272,18 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setRawModelsYaml(nextValue)
     setModelsSaveResult(null)
   }
+
+  useLayoutEffect(() => {
+    if (modelsOwner && hasUnsavedModels) return protectModelsDraft(modelsOwner)
+  }, [modelsOwner, hasUnsavedModels])
+
+  useEffect(() => {
+    // A neighboring settings section can keep this shared owner mounted after Models closes.
+    // Return just this document to its saved text; switching or moving it keeps an owner.
+    if (!forced && !modelsOwner && savedModelsYaml !== null && hasUnsavedModels) {
+      updateModelsYaml(savedModelsYaml)
+    }
+  }, [forced, modelsOwner, savedModelsYaml, hasUnsavedModels])
 
   const updateConfigYaml = (nextValue: string) => {
     if (configYamlRef.current === nextValue) return
@@ -324,15 +339,15 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         setServicesCatalogLoaded(false)
       }
       setStatus(data)
-      if (hydrateModels && modelsRevisionRef.current === expectedModelsRevision && typeof data?.models?.rawYaml === 'string' && data.models.rawYaml.trim()) {
-        updateModelsYaml(data.models.rawYaml)
-        setSavedModelsYaml(data.models.rawYaml)
-        if (!inspectModelsYaml(data.models.rawYaml).ok) setModelsView('yaml')
-      } else if (hydrateModels && modelsRevisionRef.current === expectedModelsRevision && !data?.models?.exists) {
-        // A tenant with platform models has already completed setup. Start its own
-        // catalog empty; the first added provider must not install a sample key.
-        if (!data.oobe && !forced) updateModelsYaml('providers: {}\n')
-        setSavedModelsYaml(rawModelsYamlRef.current)
+      if (hydrateModels && modelsRevisionRef.current === expectedModelsRevision) {
+        const raw = data.models?.rawYaml
+        // Platform-only tenants start an empty catalog. An empty installed file starts
+        // on the same template as before. Both need a baseline for the first edit.
+        const initial = !data.models?.exists && !data.oobe && !forced ? 'providers: {}\n' : DEFAULT_MODELS_YAML
+        const yaml = typeof raw === 'string' && raw.trim() ? raw : initial
+        updateModelsYaml(yaml)
+        setSavedModelsYaml(yaml)
+        if (!inspectModelsYaml(yaml).ok) setModelsView('yaml')
       }
       if (hydrateConfig && configRevisionRef.current === expectedConfigRevision) {
         updateConfigYaml(configEditorText(data.config))
@@ -434,8 +449,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       onModelsSaved?.(extraReceipt?.secretFallbackNotice ? { ...data, secretFallbackNotice: extraReceipt.secretFallbackNotice } : data)
       if (saveGeneration !== modelsSaveGenerationRef.current) return
       const submissionIsCurrent = modelsRevisionRef.current === submittedRevision && rawModelsYamlRef.current === submittedYaml
+      // The submitted text is now on disk even if typing continued while the save ran.
+      setSavedModelsYaml(submittedYaml)
       if (submissionIsCurrent) {
-        setSavedModelsYaml(submittedYaml)
         const placeholders = Array.isArray(data.models?.placeholderProviders) ? data.models.placeholderProviders.filter((item: unknown): item is string => typeof item === 'string') : []
         setModelsSaveResult({
           kind: 'success',
@@ -660,6 +676,26 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setAddProviderOpen(false)
   }
 
+  const modelsSave = (
+    <div className={forced ? 'mt-4 flex shrink-0 flex-wrap items-center gap-3' : `flex w-full items-center gap-3 ${modelsView === 'overview' ? 'mx-auto max-w-5xl' : ''}`}>
+      <button
+        disabled={savingModels}
+        onClick={() => void saveModels()}
+        className="shrink-0 rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60"
+      >
+        {savingModels ? t('setup.models.saving') : forced ? t('setup.models.saveAndContinue') : t('setup.models.save')}
+      </button>
+      <div className={forced ? 'contents' : 'min-w-0 flex-1'}>
+        {hasUnsavedModels && (!forced || !modelsSaveResult) && (
+          <span data-models-unsaved className="block text-xs font-medium text-fw-warning">
+            {t('setup.models.unsaved')}
+          </span>
+        )}
+        <SaveFeedback section="models" result={modelsSaveResult} />
+      </div>
+    </div>
+  )
+
   const modelsBody = (
     <div className={modelsView === 'yaml' && !forced ? 'foxwarm-setup-editor-section' : 'mx-auto flex w-full max-w-5xl flex-col'}>
       <div className={`flex shrink-0 flex-wrap items-start gap-3 ${forced ? 'justify-end' : 'justify-between'}`}>
@@ -788,23 +824,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         />
       </div>
 
-      {(!forced || modelsView === 'yaml') && (
-        <div className="mt-4 flex shrink-0 flex-wrap items-center gap-3">
-          <button
-            disabled={savingModels}
-            onClick={() => void saveModels()}
-            className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60"
-          >
-            {savingModels ? t('setup.models.saving') : forced ? t('setup.models.saveAndContinue') : t('setup.models.save')}
-          </button>
-          {hasUnsavedModels && !modelsSaveResult && (
-            <span data-models-unsaved className="text-xs font-medium text-fw-warning">
-              {t('setup.models.unsaved')}
-            </span>
-          )}
-          <SaveFeedback section="models" result={modelsSaveResult} />
-        </div>
-      )}
+      {forced && modelsView === 'yaml' && modelsSave}
 
       {/* Modals for Overview */}
       {selectedLeaf && (
@@ -1000,11 +1020,16 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const renderSection = (section: SetupSectionId) => {
     switch (section) {
       case 'models':
-        return <section ref={modelsSectionRef} id="setup-panel-models" data-setup-section="models" className={`${fillClass} scroll-mt-4`}>
-          {statusError}
-          {platform && <PlatformModelsSection usage={platform} />}
-          {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
-          {status ? modelsBody : loadState}
+        return <section ref={modelsSectionRef} id="setup-panel-models" data-setup-section="models" className="flex min-h-0 flex-1 flex-col">
+          <div data-models-scroll className={fillClass}>
+            {statusError}
+            {platform && <PlatformModelsSection usage={platform} />}
+            {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
+            {status ? modelsBody : loadState}
+          </div>
+          {status && <footer data-models-save-bar className="shrink-0 border-t border-fw-border-muted bg-fw-surface px-4 py-2.5 md:px-5">
+            {modelsSave}
+          </footer>}
         </section>
       case 'channels':
         return <section data-setup-section="channels" className={sectionClass}><div className="mx-auto w-full max-w-5xl">{channels}</div></section>

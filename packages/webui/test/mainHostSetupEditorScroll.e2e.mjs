@@ -2,7 +2,7 @@
 // CodeMirror scroller is the scroll container on both axes, the editor keeps the height its Setup
 // section gives it, the tab panel and the page stay put, Save stays in view at the end of the
 // document, and wheel scrolling over the editor moves the editor. A short window keeps the editor
-// minimum and the panel scrolls, as D-setup-editor-height describes.
+// minimum and the panel scrolls above the fixed Models footer, as D-setup-editor-height describes.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFile, mkdir, writeFile } from 'node:fs/promises'
@@ -34,8 +34,9 @@ async function openSection(page, section) {
 const measure = (page, section) => page.evaluate(({ label, save, panelId }) => {
   const editor = document.querySelector(`[aria-label="${label}"]`)
   const scroller = editor.querySelector('.cm-scroller')
-  const panel = document.getElementById(panelId)
-  const button = [...panel.querySelectorAll('button')].find(node => node.textContent.trim() === save)
+  const section = document.getElementById(panelId)
+  const panel = section.querySelector('[data-models-scroll]') ?? section
+  const button = [...section.querySelectorAll('button')].find(node => node.textContent.trim() === save)
   const rect = node => { const box = node.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height } }
   // Every ancestor of the editor, up to the document, that is scrolled.
   const scrolling = []
@@ -49,6 +50,7 @@ const measure = (page, section) => page.evaluate(({ label, save, panelId }) => {
     pageOverflow: document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight,
     editor: rect(editor),
     scroller: { ...rect(scroller), scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight, scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth },
+    section: rect(section),
     panel: { ...rect(panel), scrollTop: panel.scrollTop, scrollHeight: panel.scrollHeight, clientHeight: panel.clientHeight },
     save: rect(button),
     lastLine: lastLine ? rect(lastLine) : null,
@@ -71,7 +73,7 @@ async function checkSection(page, section, short) {
     // A normal window shows the whole editor section: the editor and Save inside the unscrolled
     // panel, including Config now that channel status has its own section.
     assert.deepEqual(start.scrolling, [], `${where}: no ancestor of the editor is scrolled`)
-    assert(inside(start.save, start.panel), `${where}: Save inside the panel ${JSON.stringify(start)}`)
+    assert(inside(start.save, start.section), `${where}: Save inside the panel ${JSON.stringify(start)}`)
     assert(start.panel.scrollHeight <= start.panel.clientHeight + 1, `${where}: panel does not overflow ${JSON.stringify(start.panel)}`)
   } else {
     // A short window keeps the editor minimum; the panel scrolls, the editor still doesn't grow.
@@ -102,23 +104,30 @@ async function checkSection(page, section, short) {
   assert(end.scroller.scrollWidth <= end.scroller.clientWidth + 1, `${where}: long line wraps ${JSON.stringify(end.scroller)}`)
   if (!short) {
     assert.deepEqual(end.scrolling, [], `${where}: no ancestor of the editor scrolled at the end`)
-    assert(inside(end.save, { top: 0, bottom: end.viewport.height }) && inside(end.save, end.panel), `${where}: Save visible at the end ${JSON.stringify(end)}`)
+    assert(inside(end.save, { top: 0, bottom: end.viewport.height }) && inside(end.save, end.section), `${where}: Save visible at the end ${JSON.stringify(end)}`)
   }
   if (shots) await page.screenshot({ path: join(shots, `setup-${section}-${short ? 'short' : 'normal'}.png`) })
 
   if (short) {
-    // Save is below the visible part of the panel; a wheel over the panel outside the editor (its
-    // left padding) scrolls the panel to it, and the editor keeps its minimum height.
+    // Scrolling the section outside the editor reveals the final line. Models keeps its Save
+    // action fixed; the other editors scroll to their Save buttons.
     const panelMax = end.panel.scrollHeight - end.panel.clientHeight
     const visiblePanel = state => ({ top: Math.max(state.panel.top, 0), bottom: Math.min(state.panel.bottom, state.viewport.height) })
-    assert(end.panel.scrollTop < panelMax - 1 && !inside(end.save, visiblePanel(end)), `${where}: Save needs the panel to scroll ${JSON.stringify(end)}`)
+    if (section === 'models') {
+      assert(inside(end.save, end.section) && end.save.top >= end.panel.bottom, `${where}: Models footer visible ${JSON.stringify(end)}`)
+    } else {
+      assert(end.panel.scrollTop < panelMax - 1 && !inside(end.save, visiblePanel(end)), `${where}: Save needs the panel to scroll ${JSON.stringify(end)}`)
+    }
     assert(end.panel.left + 8 < end.editor.left, `${where}: panel padding beside the editor ${JSON.stringify(end)}`)
     await page.mouse.move(end.panel.left + 8, (visiblePanel(end).top + visiblePanel(end).bottom) / 2)
     await page.mouse.wheel({ deltaY: 600 })
     await until(async () => (await measure(page, section)).panel.scrollTop >= panelMax - 1, `${where}: wheel outside the editor scrolls the panel`)
     const reached = await measure(page, section)
     assert.equal(reached.scroller.scrollTop, end.scroller.scrollTop, `${where}: wheel outside the editor leaves the editor`)
-    assert(inside(reached.save, visiblePanel(reached)), `${where}: Save inside the panel's visible box ${JSON.stringify(reached)}`)
+    if (section === 'models') {
+      assert.deepEqual(reached.save, start.save, `${where}: Save stays fixed throughout`)
+      assert(inside(reached.lastLine, visiblePanel(reached)), `${where}: last line above Save ${JSON.stringify(reached)}`)
+    } else assert(inside(reached.save, visiblePanel(reached)), `${where}: Save inside the panel's visible box ${JSON.stringify(reached)}`)
     assert(reached.editor.height >= 280 && reached.editor.height < 300, `${where}: editor keeps its minimum ${JSON.stringify(reached.editor)}`)
     assert.equal(Math.round(reached.editor.height), Math.round(end.editor.height), `${where}: editor height unchanged`)
     assert.equal(reached.pageScroll, 0, `${where}: page not scrolled`)

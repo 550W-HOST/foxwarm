@@ -571,7 +571,7 @@ export default function ModelsOverview({
                       ) : (
                         <div className="overflow-x-auto rounded-lg border border-fw-border bg-fw-surface">
                           <table className="w-full border-collapse text-left text-xs">
-                            <thead>
+                            <thead className="whitespace-nowrap">
                               <tr className="border-b border-fw-border bg-fw-surface-sunken/70 text-fw-text-muted">
                                 <th className="px-3 py-2 font-medium">{t('setup.models.col.model')}</th>
                                 <th className="px-3 py-2 font-medium">{t('setup.models.col.context')}</th>

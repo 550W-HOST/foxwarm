@@ -41,6 +41,7 @@ export function useManagementHost(id: string, host: ManagementHost) {
 
 export interface ManagementTarget<S extends ManagementSection> {
   section: S
+  owner: string
   active: boolean
   phone: boolean
   render: (content: ReactNode) => ReactNode
@@ -100,6 +101,9 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
       // Move back removed the detached tab. A newly mounted center owns the section
       // immediately, even before its slot ref has registered.
       containers.set(section, { ...item, owner: center.id })
+    } else if (section === 'models' && item.owner === 'mobile:manage') {
+      // Widening the viewport removes the phone home, not its model draft.
+      containers.set(section, item)
     }
   }
   useLayoutEffect(() => {
@@ -123,9 +127,9 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
 
   function target<S extends ManagementSection>(section: S): ManagementTarget<S> {
     const host = shown.get(section)
-    const { element, phone } = containers.get(section)!
+    const { element, owner, phone } = containers.get(section)!
     return {
-      section, active: !!host, phone,
+      section, owner, active: !!host, phone,
       render: content => createPortal(
         <HeaderActions.Provider value={host?.actions || null}>
           <WorkbenchTabErrorBoundary tabId={section} tabTitle={section}>

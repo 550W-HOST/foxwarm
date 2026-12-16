@@ -16,6 +16,7 @@ import { useI18n } from './i18n/react'
 import { API_BASE_PATH } from './config'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
+import { confirmDiscardModels } from './management/modelsDraft'
 import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
@@ -291,7 +292,7 @@ export default function SimpleApp() {
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
           <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
-            <button type="button" data-simple-setup-close onClick={() => setSetupNonce(0)} aria-label={t('common.close')} title={t('common.close')} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
+            <button type="button" data-simple-setup-close onClick={() => { if (confirmDiscardModels()) setSetupNonce(0) }} aria-label={t('common.close')} title={t('common.close')} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>

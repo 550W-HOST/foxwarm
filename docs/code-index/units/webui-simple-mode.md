@@ -15,7 +15,7 @@ A presentation mode for non-technical users: one conversation, with longer work 
 
 **User decisions.**
 - **Audience (Q1):** new installations (Desktop and self-hosted first runs) and new Cloud tenants can choose simple mode.
-- **Switching (Q2):** the user can switch between simple and full mode from the menu.
+- **Switching (Q2):** the user can switch between simple and full mode from the menu. Switching to simple mode or closing its settings overlay checks the [Models draft](./webui-setup-view.md#d-setup-save-feedback) before discarding it.
 - **Background work (Q3):** progress cards open a read-only view of the child's conversation.
 - **Topics (Q4):** a "new topic" action exists.
 

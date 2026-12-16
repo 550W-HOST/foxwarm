@@ -35,6 +35,7 @@ import { useWorkbenchStore } from './workbench/store'
 import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import ManagementCenter, { type ManagementBadges } from './components/ManagementCenter'
 import { ManagementRuntimeProvider } from './management/ManagementRuntime'
+import { confirmDiscardModels } from './management/modelsDraft'
 import { sectionLabel, LEGACY_TAB_SECTIONS, MANAGEMENT_TAB_ID, availableCenterSection, RETAINED_SECTIONS, detachedTabId, detachedTabSection, type ManagementSection } from './management/sections'
 import { managementAvailability, type ManagementAvailability } from './management/offered'
 import type { UsagePeriod } from './usageOverview'
@@ -1550,11 +1551,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     openTerminalTab({ terminalId: detached?.id, nodeId: statusTerminalTarget.nodeId, path: statusTerminalTarget.cwd, sourcePaneId: focusedPaneId || undefined, preferPanel: true })
   }
 
-  const closeWorkbenchTab = async (tabId: string, options?: { deferRoute?: boolean }) => {
+  const closeWorkbenchTab = async (tabId: string, options?: { bulkClose?: boolean }) => {
     const targetTab = tabsById[tabId] || null
     if (targetTab?.id === MANAGEMENT_TAB_ID && setupOobe) {
       return
     }
+    // Bulk closes check the whole set before closing the first tab.
+    if (!options?.bulkClose && !confirmDiscardModels([tabId])) return
 
     const stateBeforeClose = useWorkbenchStore.getState()
     const paneBeforeClose = findPaneContainingTab(stateBeforeClose.root, tabId)
@@ -1574,7 +1577,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
     removeTab(tabId)
 
-    if (options?.deferRoute) {
+    if (options?.bulkClose) {
       return
     }
 
@@ -1692,6 +1695,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       .filter((tab): tab is WorkbenchTab => !!tab)
       .filter(predicate)
 
+    if (!confirmDiscardModels(tabsToClose.map(tab => tab.id))) return
     tabsToClose.forEach((tab) => {
       if (tab.id !== MANAGEMENT_TAB_ID || !setupOobe) {
         closingRouteTabIdsRef.current.add(tab.id)
@@ -1700,7 +1704,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
     try {
       for (const tab of tabsToClose) {
-        await closeWorkbenchTab(tab.id, { deferRoute: true })
+        await closeWorkbenchTab(tab.id, { bulkClose: true })
       }
     } finally {
       const stateAfterClose = useWorkbenchStore.getState()

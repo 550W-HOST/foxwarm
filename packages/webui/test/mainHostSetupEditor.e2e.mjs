@@ -262,6 +262,8 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     // Dark theme: the editor follows the runtime theme.
     if (shots) {
       await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
+      // The last completion case left an unsaved Models draft.
+      page.once('dialog', dialog => { void dialog.accept() })
       await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
       await openSection(page, 'config')
       await setDocument(page, 'config', 'channels:\n  tg:\n    type: telegram\n    |')

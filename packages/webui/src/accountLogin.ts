@@ -2,6 +2,7 @@
 // The authenticated session payload names the account; this module keeps it for the WebUI.
 import { API_BASE_PATH } from './config'
 import { clearBrowserAuth } from './browserAuth'
+import { releaseModelsDraft } from './management/modelsDraft'
 
 let accountId: string | null = null
 
@@ -25,6 +26,8 @@ export async function signOutAccount(): Promise<boolean> {
     return false
   }
   clearBrowserAuth()
+  // Sign-out already asked before revoking access; don't prompt again on the redirect.
+  releaseModelsDraft()
   location.replace('login.html')
   return true
 }

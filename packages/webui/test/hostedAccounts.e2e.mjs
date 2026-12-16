@@ -171,7 +171,8 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     const dialogs = []
-    page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.accept() })
+    let cancelDialog = false
+    page.on('dialog', dialog => { dialogs.push(dialog.message()); void (cancelDialog ? dialog.dismiss() : dialog.accept()) })
     const view = name => page.waitForFunction(value => document.body.dataset.view === value, { timeout: 30000 }, name)
 
     // Account origin: sign in with GitHub, then apply for a space.
@@ -277,11 +278,27 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await mobile.evaluate(() => localStorage.removeItem('foxwarm_locale_v1')) // The profile is shared.
     await mobile.close()
 
-    // Sign-out revokes this browser's login before forgetting it.
+    // A cancelled discard must precede sign-out: the user can still save with this login.
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-models-view="yaml"]')
+    await page.click('[data-models-view="yaml"]')
+    const editor = '#setup-panel-models [role="textbox"]'
+    await page.waitForSelector(editor, { visible: true })
+    await page.focus(editor)
+    await page.keyboard.sendCharacter('# local edits\n')
+    await page.waitForSelector('[data-models-unsaved]')
     await page.click('[data-global-ui-settings-split] button[aria-haspopup]')
     await page.waitForSelector('[data-account-sign-out]')
     await shot(page, 'real-sign-out-desktop-en')
+    const before = dialogs.length
+    cancelDialog = true
+    await page.click('[data-account-sign-out]')
+    assert.equal(dialogs.length, before + 1)
+    assert.equal(await page.evaluate(async () => (await fetch('./api/auth/session')).status), 200)
+    assert.ok(await page.$('[data-models-unsaved]'))
+    cancelDialog = false
     await Promise.all([page.waitForNavigation(), page.click('[data-account-sign-out]')])
+    assert.equal(dialogs.length, before + 2, 'one discard prompt, no extra prompt on the redirect')
     await page.waitForFunction(() => document.body.dataset.methods === 'accounts', { timeout: 30000 })
     assert.equal(await loginCookie(), undefined)
     const revoked = await page.evaluate(async token => (await fetch('./api/auth/session', { headers: { authorization: 'Bearer ' + token }, credentials: 'omit' })).status, first.value)

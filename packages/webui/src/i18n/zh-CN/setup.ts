@@ -14,6 +14,7 @@ const setup: Translation<typeof en> = {
   'setup.models.saved': '模型设置已保存。',
   'setup.models.savedPlaceholders': '模型设置已保存。请替换 {providers} 的占位 API 密钥。',
   'setup.models.unsaved': '有未保存的更改',
+  'setup.models.discard': '模型设置尚未保存，要放弃修改吗？',
   'setup.models.parseErrorTitle': '无法解析这段 YAML。',
   'setup.models.parseErrorHint': '请先在 YAML 视图中修正语法，再返回概览。',
   'setup.models.openYaml': '在 YAML 中编辑',
