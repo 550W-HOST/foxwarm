@@ -67,7 +67,7 @@ Below, `T` is `./api/agent-transfers`, `J` is `T/{id}`. Create takes a fresh `re
 | `HEAD J/content`, `GET J/content` | Ready jobs only; see download contract below. |
 | `DELETE J` | 202 `Job`. Idempotently cancel active work or discard the package. Stops access immediately; cleanup may continue. The source Agent and any migration freeze survive. |
 | `POST J/retry` | 202 `Job`. Body `{attempt:number}` names a failed or expired attempt. A fresh snapshot of the same Agent and mode increments `attempt`. A repeated request for the preceding attempt returns the current job. |
-| `POST ./api/agents/{name}/unfreeze` | 200 `{agent:string,frozenForTransfer:false}`. Idempotent for an existing Agent. If a snapshot holds the Agent lane, wait or cancel it first. |
+| `POST ./api/agents/{name}/unfreeze` | 200 `{agent:string,frozenForTransfer:false}`. Idempotent for an existing Agent. An unknown Agent returns 400 `invalid_request`. If a snapshot holds the Agent lane, wait or cancel it first. |
 
 ### Job and report
 
@@ -102,4 +102,6 @@ type Detail = {kind:string; name:string; targetSessionId?:string}
 
 ### Failures
 
-Transfer errors use `{code,error,sessionIds?}`. Authentication and listener errors can have other bodies. Handle status first: 400 `invalid_request`, 401 missing or invalid credentials, 403 scoped identity, 404 `not_found`, 409 `job_occupied`, `request_conflict`, `invalid_state`, `agent_frozen` or `busy`, 410 `expired`, 413 `too_large`, 415 `unsupported_encoding`, 422 `unsupported_agent`, 503 `unavailable`. Job failures include `busy`, `invalid_package`, `source_changed`, `interrupted`, `timeout`, `verification_failed` and `internal_error`. Busy errors can identify Sessions; rely on `retryable` when reissuing a job.
+Transfer errors use `{code,error,sessionIds?}`. Authentication and listener errors can have other bodies. Handle status first: 400 `invalid_request`, 401 missing or invalid credentials, 403 scoped identity, 404 `not_found` for a missing job or export source, 409 `job_occupied`, `request_conflict`, `invalid_state`, `agent_frozen` or `busy`, 410 `expired`, 413 `too_large`, 415 `unsupported_encoding`, 422 `unsupported_agent`, 503 `unavailable`. Job failures include `busy`, `invalid_package`, `source_changed`, `interrupted`, `timeout`, `verification_failed` and `internal_error`. Rely on `retryable` when reissuing a job.
+
+`busy` can identify Sessions with unfinished work or unconsumed input. For unsupported external runtimes, excessive Session state or record size, incomplete tool calls and inline media, `invalid_package` gives a fixed reason and the affected Session ID in `sessionIds`. Keep validation exceptions and history out of job errors.

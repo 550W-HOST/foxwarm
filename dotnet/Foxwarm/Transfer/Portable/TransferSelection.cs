@@ -6,6 +6,44 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Transfer;
 
+// Only these fixed reasons and a catalog Session ID can leave the reader in a job error.
+internal sealed class SessionRefusal : Exception
+{
+    internal string Id { get; }
+    internal bool Busy { get; }
+
+    private SessionRefusal(string id, string reason, bool busy)
+        : base(reason)
+    {
+        Id = id;
+        Busy = busy;
+    }
+
+    private static InvalidDataException Reject(string id, string reason, bool busy = false) =>
+        new(reason, new SessionRefusal(id, reason, busy));
+
+    internal static InvalidDataException Unsettled(string id) =>
+        Reject(id, "The Session has unfinished work or pending input.", busy: true);
+
+    internal static InvalidDataException ExternalRuntime(string id) =>
+        Reject(id, "Sessions using an external runtime cannot be exported, even when archived.");
+
+    internal static InvalidDataException StateLimit(string id) =>
+        Reject(
+            id,
+            "The Session state exceeds the transfer limit of 16 MiB or 250,000 JSON tokens."
+        );
+
+    internal static InvalidDataException RecordLimit(string id) =>
+        Reject(id, "A Session record exceeds the export limit of 2 MiB or 100,000 JSON tokens.");
+
+    internal static InvalidDataException InlineMedia(string id) =>
+        Reject(id, "Session history contains inline media, which cannot be exported.");
+
+    internal static InvalidDataException UnfinishedCall(string id) =>
+        Reject(id, "Settle incomplete tool calls before transfer.");
+}
+
 // Source adapters supply the selected catalog rows, committed ledger and a settled read
 // of each store. These projections also define which fields can become destination state.
 internal static class TransferSelection
@@ -208,7 +246,7 @@ internal static class TransferSelection
             row.Seq,
             row.Timestamp,
             row.Role,
-            history.Project(row.Message)
+            history.Project(row.Message, row.SessionId)
         );
 
     internal static PortableBlock Block(ArchiveBlockRecord row) =>
@@ -247,11 +285,11 @@ internal static class TransferSelection
         while ((read = await input.ReadAsync(buffer, token)) != 0)
         {
             if (data.Length + read > PortableBounds.Authority)
-                throw new InvalidDataException("Source Session authority is too large.");
+                throw SessionRefusal.StateLimit(id);
             data.Write(buffer, 0, read);
         }
         var bytes = data.GetBuffer().AsMemory(0, (int)data.Length);
-        PortableBounds.CheckJson(bytes.Span, PortableBounds.AuthorityTokens);
+        PortableBounds.CheckJson(bytes.Span, PortableBounds.AuthorityTokens, id);
         var raw =
             JsonNode.Parse(bytes.Span) as JsonObject
             ?? throw new InvalidDataException("Invalid source Session authority.");
@@ -262,18 +300,26 @@ internal static class TransferSelection
         )
             throw new InvalidDataException("Source authority and catalog identity disagree.");
         if (
-            (int?)raw["sessionStateVersion"] != 1
-            || raw["externalRuntime"] is not null
+            raw["externalRuntime"] is not null
             || (string?)raw["runtime"] is not (null or "foxwarm")
+        )
+            throw SessionRefusal.ExternalRuntime(id);
+        if (
+            (int?)raw["sessionStateVersion"] != 1
+            || raw["history"] is not JsonArray
+            || raw["queue"] is not JsonArray queue
+            || raw["busy"] is null
         )
             throw new InvalidDataException($"Unsupported Session authority for {id}.");
         if (
-            raw["history"] is not JsonArray
-            || raw["queue"] is not JsonArray { Count: 0 }
-            || (bool?)raw["busy"] != false
+            queue.Count > 0
+            || (bool)raw["busy"]!
             || (bool?)raw["stopping"] == true
+            || raw["meta"] is JsonObject meta
+                && SessionWait.Current(meta)?["waitAll"] is JsonObject all
+                && all["deferredQueue"] is JsonArray { Count: > 0 }
         )
-            throw new InvalidDataException($"Settle the Session before export: {id}.");
+            throw SessionRefusal.Unsettled(id);
         var normalized = SessionAuthorityReader.Normalize(raw, id, agent);
         if (normalized["aliases"] is JsonArray aliases)
         {
@@ -318,7 +364,7 @@ internal static class TransferSelection
             (string?)source["childEffortDefault"]
         );
         for (var i = 0; i < messages.Count; ++i)
-            yield return new PortableHistory(id, i, history.Project(messages[i]!.AsObject()));
+            yield return new PortableHistory(id, i, history.Project(messages[i]!.AsObject(), id));
     }
 
     internal static JsonObject Restore(

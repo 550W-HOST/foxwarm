@@ -48,8 +48,20 @@ internal static class PortablePackage
             if (tag != PortableTag.Trailer)
                 observe?.Invoke(tag, json);
             var length = PayloadLength(record);
-            bounds.Admit(tag, json.Length, length);
-            bounds.ChargeAuthority(tag, json.Length, PortableBounds.CheckJson(json.Span));
+            var sessionId = record switch
+            {
+                PortableAuthority authority => authority.Id,
+                PortableHistory history => history.SessionId,
+                PortableMessage message => message.SessionId,
+                _ => null,
+            };
+            bounds.Admit(tag, json.Length, length, sessionId);
+            bounds.ChargeAuthority(
+                tag,
+                json.Length,
+                PortableBounds.CheckJson(json.Span, sessionId: sessionId),
+                sessionId
+            );
             prefix[0] = (byte)tag;
             BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(1), json.Length);
             BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(5), length);

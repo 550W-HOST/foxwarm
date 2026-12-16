@@ -294,6 +294,9 @@ internal sealed class TransferService : IAsyncDisposable
                 ),
                 InvalidDataException { InnerException: TransferIdentity.NameCollision conflict } =>
                     new TransferError(422, "invalid_package", conflict.Message, conflict.Ids),
+                InvalidDataException { InnerException: SessionRefusal refusal } => refusal.Busy
+                    ? new TransferError(409, "busy", refusal.Message, [refusal.Id])
+                    : new TransferError(422, "invalid_package", refusal.Message, [refusal.Id]),
                 InvalidDataException => new TransferError(
                     422,
                     "invalid_package",

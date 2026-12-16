@@ -276,6 +276,143 @@ public sealed class AgentTransferHttpTests
     }
 
     [Fact]
+    public async Task Wait_all_can_close_only_before_the_first_report_arrives()
+    {
+        using var temp = new TempDirectory();
+        await using var host = await Boot(await Install(temp));
+        using var client = Client(host);
+        var manager = host.Sessions;
+        var waiter = await manager.CreateNamedAsync("previous", "waiter", null, null);
+        var first = await manager.CreateNamedAsync("main", "first", null, null);
+        var second = await manager.CreateNamedAsync("main", "second", null, null);
+        await manager.DeclareWaitAsync(
+            waiter,
+            new JsonObject
+            {
+                ["waitAllSessions"] = new JsonArray(first.Id, second.Id),
+                ["wakeIfNoActivityAfterSeconds"] = 3600,
+            }
+        );
+        var backup = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request()))
+        );
+        Assert.Contains(
+            backup["report"]!["details"]!.AsArray(),
+            item => (string?)item!["kind"] == "closedWait" && (string?)item["name"] == waiter.Id
+        );
+        await Job(await client.DeleteAsync(Endpoint + "/" + backup["id"]));
+        Assert.True(
+            await waiter.Entry.SaveLane.AdmitAsync(
+                new(
+                    QueueItemType.Intersession,
+                    [new JsonObject { ["text"] = "early report" }],
+                    SourceSessionId: first.Id
+                ),
+                SaveKind.Strict
+            )
+        );
+        var snapshot = waiter.Entry.Snapshot();
+        Assert.Empty(snapshot.Queue);
+        var deferred = snapshot.Meta["wait"]!["waitAll"]!["deferredQueue"]!.AsArray();
+        Assert.Single(deferred);
+        var failed = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate"))),
+            "failed"
+        );
+        Assert.Equal("busy", (string?)failed["error"]!["code"]);
+        Assert.Equal(waiter.Id, (string?)Assert.Single(failed["error"]!["sessionIds"]!.AsArray()));
+        Assert.DoesNotContain("early report", failed.ToJsonString());
+        Assert.True(
+            JsonNode.DeepEquals(
+                deferred,
+                waiter.Entry.Snapshot().Meta["wait"]!["waitAll"]!["deferredQueue"]
+            )
+        );
+        Assert.True(await Frozen(client, "previous"));
+    }
+
+    [Theory]
+    [InlineData("external", "external runtime")]
+    [InlineData("oversized", "16 MiB")]
+    [InlineData("record", "2 MiB")]
+    [InlineData("unfinished", "tool call")]
+    [InlineData("inline", "inline media")]
+    [InlineData("stopping", "unfinished work")]
+    public async Task Export_reports_only_a_safe_reason_and_the_affected_Session(
+        string problem,
+        string reason
+    )
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        await using var host = await Boot(root);
+        using var client = Client(host);
+        var id = "previous/work";
+        if (problem == "external")
+        {
+            var session = await host.Sessions.CreateNamedAsync(
+                "previous",
+                "external",
+                null,
+                null,
+                runtime: "claude-code"
+            );
+            id = session.Id;
+            await Job(
+                await client.PostAsJsonAsync(
+                    "api/sessions/" + Uri.EscapeDataString(id) + "/archive",
+                    new { archived = true }
+                ),
+                HttpStatusCode.OK
+            );
+        }
+        else
+        {
+            var path = Path.Combine(root, "state", "sessions", id + ".json");
+            var raw = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            switch (problem)
+            {
+                case "oversized":
+                    raw["persistentMemorySnapshot"] = new string('a', PortableBounds.Authority);
+                    break;
+                case "record":
+                    raw["history"]![0]!["parts"]![0]!["text"] = new string(
+                        'a',
+                        PortableBounds.Frame
+                    );
+                    break;
+                case "unfinished":
+                    raw["history"]![0]!["parts"]![0] = JsonNode.Parse(
+                        """{"functionCall":{"id":"c","name":"private-call","args":{}}}"""
+                    );
+                    break;
+                case "inline":
+                    raw["history"]![0]!["parts"]![0] = JsonNode.Parse(
+                        """{"inlineData":{"mimeType":"image/png","data":"private-media"}}"""
+                    );
+                    break;
+                case "stopping":
+                    raw["stopping"] = true;
+                    break;
+            }
+            File.WriteAllText(path, raw.ToJsonString());
+        }
+        var job = await Finish(
+            client,
+            await Job(await client.PostAsJsonAsync(Endpoint, Request())),
+            "failed"
+        );
+        var error = job["error"]!;
+        Assert.Equal(problem == "stopping" ? "busy" : "invalid_package", (string?)error["code"]);
+        Assert.Contains(reason, (string?)error["error"], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(id, (string?)Assert.Single(error["sessionIds"]!.AsArray()));
+        Assert.DoesNotContain("private-", error.ToJsonString());
+        Assert.False(await Frozen(client, "previous"));
+    }
+
+    [Fact]
     public async Task Four_parallel_ranges_share_the_download_and_a_fifth_replaces_only_the_oldest()
     {
         using var temp = new TempDirectory();

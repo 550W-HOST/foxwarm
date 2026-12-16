@@ -12,7 +12,7 @@ Files: `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Transfers.cs`, `dotnet/Foxwar
 
 ## Snapshot and publication
 
-`FileTransferSource` emits a stable logical selection. Check raw authority bindings before `SessionAuthorityReader.Normalize` can overlay them. Reject ACP, busy or stopping Sessions, queued work and pending identity moves. Refuse restricted creator ancestry, legacy isolation and scripted policy. Exclude spill, temporary attachments and approvals. Report dropped inheritance, creator and Node references. An unset Node can select `master` in file mode.
+`FileTransferSource` emits a stable logical selection. Check raw authority bindings before `SessionAuthorityReader.Normalize` can overlay them. Reject external runtimes (including archived Sessions), busy or stopping Sessions, queued work and pending identity moves. A partial [wait for all Sessions](./session-save-lane-wait.md) holds received input in `meta.wait.waitAll.deferredQueue` outside the ordinary queue. A nonempty deferred queue blocks export with `busy`; a wait with no pending reports can close with `closedWait`. Refuse restricted creator ancestry, legacy isolation and scripted policy. Exclude spill, temporary attachments and approvals. Report dropped inheritance, creator and Node references. An unset Node can select `master` in file mode.
 
 Select the committed ledger before projecting catalog aliases. Omit terminal self-rows and local aliases whose proof crossed the Agent boundary, even after a move back. Archive ownership follows the physical Session key after a move; older rows can retain the prior Agent column. Read one Session at a time and strip replay handles even from nested `compaction.planner.messages` histories.
 
