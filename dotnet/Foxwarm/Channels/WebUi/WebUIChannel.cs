@@ -25,6 +25,14 @@ internal sealed partial class WebUIChannel(
         sessions.NodeProviders
     );
 
+    private static IResult FrozenConflict(AgentFrozenException error, IReadOnlyList<JsonObject>? saved = null)
+    {
+        var body = new JsonObject { ["error"] = error.Message, ["code"] = "agent_frozen" };
+        if (saved is { Count: > 0 })
+            body["savedFiles"] = JsonData.WebNode(saved);
+        return Results.Conflict(body);
+    }
+
     public void Register(WebApplication app)
     {
         realtime = new WebUiRealtime(runtime, logs);
@@ -55,6 +63,10 @@ internal sealed partial class WebUIChannel(
                 }
                 catch (OperationCanceledException)
                     when (context.RequestAborted.IsCancellationRequested) { }
+                catch (AgentFrozenException error) when (!context.Response.HasStarted)
+                {
+                    await FrozenConflict(error).ExecuteAsync(context);
+                }
                 catch (WebUiAccessException) when (!context.Response.HasStarted)
                 {
                     await Results
@@ -488,6 +500,10 @@ internal sealed partial class WebUIChannel(
                         },
                         statusCode: 403
                     );
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error, savedFiles);
                 }
                 catch (UploadPreparationException error)
                 {

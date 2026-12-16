@@ -171,7 +171,10 @@ internal sealed partial class MessageRouter
         }
         catch (Exception error)
         {
-            return Reply("error", "Could not apply Session control", error.Message, 409);
+            var result = Reply("error", "Could not apply Session control", error.Message, 409);
+            if (error is AgentFrozenException)
+                throw;
+            return result;
         }
     }
 

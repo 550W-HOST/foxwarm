@@ -84,7 +84,7 @@ internal sealed partial class MessageRouter
                     )
             );
         }
-        catch (Exception error)
+        catch (Exception error) when (!command.FromWebUi || error is not AgentFrozenException)
         {
             throw new UserCommandException("❌ Failed to create agent: " + error.Message);
         }

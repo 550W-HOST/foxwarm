@@ -18,6 +18,8 @@ Session creation accepts the creation-only `runtime` selector. Hot and snapshot 
 
 ## Contract and side effects
 
+When Agent membership or user input admission encounters a [transfer freeze](./agent-export.md#d-agent-export), the WebUI returns HTTP 409 with `code: "agent_frozen"` and `error`, including for Session creation, child creation, forks, questions and messages. Already saved message attachments remain in `savedFiles`.
+
 Ordinary Session creation and Agent-main creation place the newly committed root first in the sidebar. Session IDs supplied to the HTTP creation route are not trimmed into a different identity; invalid new leaves fail before allocation. Explicit reserved-ID creation reports a conflict rather than creating a replacement lifetime. Agent creation checks an archived main identity before creating its directory, and the WebUI does not offer a non-inheritable Agent as an inheritance source.
 
 The authenticated model-settings HTTP boundary normalizes trimmed model selections and case-insensitive trimmed effort selections before entering the existing strict settings owner. Empty/default/unset effort clears the raw setting; model selections also recognize clear. Child settings accept `childModelDefault`/`model` and `childEffortDefault`/`effort`, with canonical child fields taking precedence even when null. An explicit model takes precedence over `clear=true`. Unknown fields and invalid values retain validation errors; this does not loosen internal settings DTOs or model/runtime effort validation.
