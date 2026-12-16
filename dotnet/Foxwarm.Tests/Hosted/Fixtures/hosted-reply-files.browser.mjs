@@ -93,15 +93,16 @@ try {
   await page.keyboard.press('Escape')
   await page.waitForSelector('[data-file-viewer]', { hidden: true })
 
-  // Simulate a preview refused by the front. The signed download is independent of this read.
+  // Keep interception on through the download. Puppeteer marks new requests non-interceptable
+  // before setRequestInterception(false) resolves, while the listener can still receive them.
   await page.setRequestInterception(true)
-  const intercept = request => new URL(request.url()).pathname === '/api/agents/main/files'
-    ? request.respond({ status: 413 }) : request.continue()
-  page.on('request', intercept)
+  page.on('request', request => {
+    const url = new URL(request.url())
+    return url.pathname === '/api/agents/main/files' && !url.searchParams.has('signature')
+      ? request.respond({ status: 413 }) : request.continue()
+  })
   await page.click(`[data-reply-files] [aria-label="View ${input.download}"]`)
   await page.waitForFunction(() => document.querySelector('[data-file-viewer-fallback]')?.textContent.includes('too large to preview'))
-  await page.setRequestInterception(false)
-  page.off('request', intercept)
 
   // The native download is the browser's own request: its URL comes from the download event.
   const cdp = await browser.target().createCDPSession()
