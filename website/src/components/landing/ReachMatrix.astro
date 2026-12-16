@@ -3,6 +3,12 @@ import type { LandingStrings } from '../../i18n/landing.zh';
 
 interface Props { t: LandingStrings['reach'] }
 const { t } = Astro.props;
+const presets = [
+  { entry: 'wechat', target: 'linux' },
+  { entry: 'phone', target: 'windows' },
+  { entry: 'desktop', target: 'matrix' },
+  { entry: 'webhook', target: 'docker' }
+];
 // Wires meet each row halfway up, regardless of the number of choices on either side.
 const sides = [
   { name: 'entry', title: t.ask, rows: t.entries },
@@ -52,7 +58,7 @@ const active = sides.flatMap(({ name, rows }) => rows.map(({ id }) =>
     <p>{t.targets.map((row) => <span data-choice={`target-${row.id}`}>{row.result}</span>)}</p>
   </div>
   <div class="rx-presets" hidden>
-    {t.presets.map((preset) => <button type="button" data-entry={preset.entry} data-target={preset.target}>{preset.name} →</button>)}
+    {presets.map(({ entry, target }, i) => <button type="button" data-entry={entry} data-target={target}>{t.presets[i]} →</button>)}
   </div>
 </div>
 <script>

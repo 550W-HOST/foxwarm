@@ -5,9 +5,13 @@ import InstallCommands, { type InstallTab } from './InstallCommands.astro';
 import PlatformMark from './PlatformMark.astro';
 import DownloadSchematic from './DownloadSchematic.astro';
 import { strings, installCommands, downloadFiles, latestReleaseUrl, type Lang } from '../i18n/home';
+import type { LandingStrings } from '../i18n/landing.zh';
 
-interface Props { lang: Lang }
-const { lang } = Astro.props;
+interface Props { lang: Lang; download: LandingStrings['download'] }
+const { lang, download } = Astro.props;
+const { cloud } = download;
+const guides = [download.desktop, download.server, download.cloudName, download.android];
+const anchors = ['desktop', 'server', 'cloud', 'android'];
 const t = strings[lang];
 const installTabs: InstallTab[] = [
   { id: 'linux', label: t.install.tabs.linux, command: installCommands.linux, prompt: '$' },
@@ -21,7 +25,13 @@ const desktopDownloads = [
 ---
 <section class="downloads" id="download" aria-labelledby="download-title">
   <div class="container">
-    <slot name="heading"><h2 id="download-title">{d.title}</h2></slot>
+    <header>
+      <p class="kicker"><span>07</span>{download.eyebrow}</p>
+      <h2 id="download-title">{download.title}</h2>
+      <nav class="anchor-list" aria-label={download.eyebrow}>
+        {guides.map((guide, index) => <a href={`#download-${anchors[index]}`}>{guide} ↓</a>)}
+      </nav>
+    </header>
     <div class="download-row" id="download-desktop">
       <div class="download-kind">
         <DownloadSchematic kind="desktop" />
@@ -48,7 +58,7 @@ const desktopDownloads = [
       <div class="download-options download-options-wide">
         <div class="download-option">
           <p class="download-name"><span class="platform-marks"><PlatformMark name="linux" /><PlatformMark name="macos" /><PlatformMark name="windows" /></span>{d.server.installers.name}</p>
-          <InstallCommands idPrefix="server" label={d.server.installers.name} tabs={installTabs} copy={t.install.copy} />
+          <InstallCommands label={d.server.installers.name} tabs={installTabs} copy={t.install.copy} />
           <p class="download-note">{d.server.installers.note} <a href={d.server.installers.guide.href}>{d.server.installers.guide.label} →</a></p>
         </div>
         <div class="download-option">
@@ -59,7 +69,19 @@ const desktopDownloads = [
         <p class="download-more"><a href={d.server.packages.href}>{d.server.packages.label} →</a></p>
       </div>
     </div>
-    <slot />
+    <div class="download-row" id="download-cloud">
+      <div class="download-kind">
+        <DownloadSchematic kind="cloud" />
+        <h3>{cloud.title}</h3>
+        <p>{cloud.body}</p>
+      </div>
+      <div class="download-option">
+        <p class="download-name">{cloud.name}</p>
+        <p>{cloud.note}</p>
+        <ul>{cloud.items.map(item => <li>{item}</li>)}</ul>
+        <a class="more" href={cloud.link.href}>{cloud.link.label} ↗</a>
+      </div>
+    </div>
     <div class="download-row" id="download-android">
       <div class="download-kind">
         <DownloadSchematic kind="android" />

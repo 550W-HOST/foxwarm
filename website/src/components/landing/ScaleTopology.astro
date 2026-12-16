@@ -215,7 +215,11 @@ const pills: { el: El; text: string; icon: string }[] = [
   { el: 'files', text: a.files, icon: 'M-40-7h6l4 4v10h-10zM-34-7v4h4' },
   { el: 'cmds', text: a.commands, icon: 'm-41-4 4 4-4 4M-35 5h6' }
 ];
-const spaceX = [-175, 0, 175];
+const tenants = [
+  { x: -175, host: 'a.example.com', budget: 0.42 },
+  { x: 0, host: 'b.example.com', budget: 0.7 },
+  { x: 175, host: 'c.example.com', budget: 0.24 }
+];
 ---
 <div class="tp" data-scale>
   <style is:inline set:html={positionCss}></style>
@@ -245,10 +249,10 @@ const spaceX = [-175, 0, 175];
             </g>
           ))}
         </g>
-        {a.spaces.map((space, index) => (
-          <g transform={`translate(${spaceX[index]} -17)`}>
+        {tenants.map((space, index) => (
+          <g transform={`translate(${space.x} -17)`}>
             <rect class="pf-space" x="-80" y="-74" width="160" height="148" rx="14" />
-            <text class="pf-space-name" y="-48" text-anchor="middle">{space.name}</text>
+            <text class="pf-space-name" y="-48" text-anchor="middle">{a.spaces[index]}</text>
             <text class="pf-space-host pf-w" y="-29" text-anchor="middle">{space.host}</text>
             <g class="pf-agents">
               {[-30, 0, 30].map((x) => (

@@ -1,7 +1,6 @@
 ---
 import HomeFrame from './HomeFrame.astro';
 import Downloads from './Downloads.astro';
-import DownloadSchematic from './DownloadSchematic.astro';
 import Screenshot from './Screenshot.astro';
 import Icon from './Icon.astro';
 import ArtDefs from './landing/ArtDefs.astro';
@@ -10,8 +9,9 @@ import ReachMatrix from './landing/ReachMatrix.astro';
 import TeamWorkflow from './landing/TeamWorkflow.astro';
 import DeviceShelf from './landing/DeviceShelf.astro';
 import RulesDemo from './landing/RulesDemo.astro';
-import { demoSession, docsPath, githubUrl, featureDemoSessions, heroDemoSession, type Lang } from '../i18n/home';
-import type { LandingStrings } from '../i18n/landing.zh';
+import { demoLinks, docsPath, githubUrl, type Lang } from '../i18n/home';
+import { landingZh } from '../i18n/landing.zh';
+import { landingEn } from '../i18n/landing.en';
 import teamLight from '../assets/screens/team-light.png';
 import teamDark from '../assets/screens/team-dark.png';
 import memoryLight from '../assets/screens/memory-light.png';
@@ -20,18 +20,15 @@ import '../styles/landing.css';
 import '../styles/topology.css';
 import '../styles/stories.css';
 
-interface Props { lang: Lang; t: LandingStrings }
-const { lang, t } = Astro.props;
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = lang === 'en' ? landingEn : landingZh;
 const { hero, reach, team, devices, rules, capabilities, download, close } = t;
 const { real } = team;
 const { memory } = capabilities;
-const { cloud } = download;
-const guides = [download.desktop, download.server, download.cloudName, download.android];
-const anchors = ['desktop', 'server', 'cloud', 'android'];
-const demos = { team: demoSession(featureDemoSessions.team!), memory: demoSession(featureDemoSessions.memory!) };
 const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
 ---
-<HomeFrame lang={lang} meta={t.meta} class="landing">
+<HomeFrame lang={lang} meta={t.meta}>
   <div slot="navigation" class="section-nav">
     <a href="#features">{t.nav.features}</a>
     <a href="#collaboration">{t.nav.collaboration}</a>
@@ -48,7 +45,7 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
         <div class="launch-actions" id="install">
           <a class="cta primary" href="#download-desktop"><Icon name="download" />{hero.actions.desktop}</a>
           <a class="cta" href="#download-server"><Icon name="server" />{hero.actions.server}</a>
-          <a class="demo-cta" href={demoSession(heroDemoSession)}>{hero.actions.demo} ↗</a>
+          <a class="demo-cta" href={demoLinks.hero}>{hero.actions.demo} ↗</a>
         </div>
         <ul class="launch-facts">{hero.facts.map(fact => <li><Icon name="check" />{fact}</li>)}</ul>
         <p class="demo-disclosure">{hero.demoNote}</p>
@@ -78,10 +75,10 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
           <p class="minor">{real.eyebrow}</p>
           <h3>{real.title}</h3>
           <p>{real.body}</p>
-          <a class="more" href={demos.team}>{real.link} ↗</a>
+          <a class="more" href={demoLinks.team}>{real.link} ↗</a>
         </div>
         <figure>
-          <a href={demos.team} aria-label={real.link}>
+          <a href={demoLinks.team} aria-label={real.link}>
             <Screenshot light={teamLight} dark={teamDark} alt={real.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1200px) 720px, (min-width: 900px) 58vw, 100vw" />
           </a>
           <figcaption>{real.caption}</figcaption>
@@ -94,7 +91,7 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
     <h2 id="devices-title">{devices.title}</h2>
     <p class="deck">{devices.lede}</p>
     <DeviceShelf t={devices} />
-    <a class="more runner" href={demoSession(featureDemoSessions.hands!)}>{devices.demo} ↗</a>
+    <a class="more runner" href={demoLinks.devices}>{devices.demo} ↗</a>
   </section>
   <section class="chapter container" id="permissions" aria-labelledby="rules-title">
     <p class="kicker"><span>05</span>{rules.eyebrow}</p>
@@ -110,8 +107,8 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
         <div class="memory-tile">
           <h3>{memory.title}</h3>
           <p>{memory.body}</p>
-          <div class="memory-links"><a class="more" href={memory.docs.href}>{memory.docs.label} →</a><a class="more" href={demos.memory}>{memory.demo} ↗</a></div>
-          <a href={demos.memory} aria-label={memory.demo}><Screenshot light={memoryLight} dark={memoryDark} alt={memory.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1100px) 530px, 100vw" /></a>
+          <div class="memory-links"><a class="more" href={memory.docs.href}>{memory.docs.label} →</a><a class="more" href={demoLinks.memory}>{memory.demo} ↗</a></div>
+          <a href={demoLinks.memory} aria-label={memory.demo}><Screenshot light={memoryLight} dark={memoryDark} alt={memory.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1100px) 530px, 100vw" /></a>
         </div>
         {capabilities.items.map((item,i) => (
           <a class="tile" href={item.href}>
@@ -123,28 +120,7 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
       </div>
     </div>
   </section>
-  <Downloads lang={lang}>
-    <header slot="heading">
-      <p class="kicker"><span>07</span>{download.eyebrow}</p>
-      <h2 id="download-title">{download.title}</h2>
-      <nav class="anchor-list" aria-label={download.eyebrow}>
-        {guides.map((guide, index) => <a href={`#download-${anchors[index]}`}>{guide} ↓</a>)}
-      </nav>
-    </header>
-    <div class="download-row" id="download-cloud">
-      <div class="download-kind">
-        <DownloadSchematic kind="cloud" />
-        <h3>{cloud.title}</h3>
-        <p>{cloud.body}</p>
-      </div>
-      <div class="download-option">
-        <p class="download-name">{cloud.name}</p>
-        <p>{cloud.note}</p>
-        <ul>{cloud.items.map(item => <li>{item}</li>)}</ul>
-        <a class="more" href={cloud.link.href}>{cloud.link.label} ↗</a>
-      </div>
-    </div>
-  </Downloads>
+  <Downloads lang={lang} download={download} />
   <section class="closing" aria-labelledby="closing-title">
     <div class="container">
       <h2 id="closing-title">{close.title}<br />{close.sub}</h2>

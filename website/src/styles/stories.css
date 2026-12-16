@@ -97,6 +97,7 @@
 .tree .child-of-dev { margin-left: 66px; }
 .tree .tree-branch, .tree label { position: relative; }
 .tree .tree-branch::before, .tree label::before { content: ''; position: absolute; left: -17px; width: 12px; bottom: 50%; height: calc(100% + 9px); border: solid var(--line-strong); border-width: 0 0 1px 1px; pointer-events: none; }
+.tree .child-of-dev:first-of-type::before { height: calc(50% + 10px); }
 .tree .child-of-admin::before { height: 155px; }
 .policy-opt { margin-bottom: 8px; min-height: 46px; }
 .policy-opt code { display: block; color: var(--muted); font-size: .8rem; }
@@ -178,4 +179,11 @@
   .policy { padding: 14px; gap: 10px; }
   .policy-opt { padding: 6px 4px; }
   .shelf label { font-size: .76rem; }
+}
+@media (max-width: 385px) {
+  .project-bar .transport { flex: 1 0 100%; margin: 4px 0 0; gap: 12px; }
+  .transport input { flex: 1; }
+  .tree .child-of-dev { margin-left: 26px; }
+  .tree .tree-branch, .tree .child-of-admin { margin-left: 13px; }
+  .tree label::before, .tree .tree-branch::before { left: -8px; width: 5px; }
 }

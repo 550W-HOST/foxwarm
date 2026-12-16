@@ -9,21 +9,20 @@ import ThemeInit from './ThemeInit.astro';
 import { strings, siteUrl, type Lang } from '../i18n/home';
 import heroLight from '../assets/screens/hero-light.png';
 
-interface Props { lang: Lang; meta?: { title: string; description: string; ogTitle?: string }; class?: string }
-const { lang, class: className } = Astro.props;
+interface Props { lang: Lang; meta: { title: string; description: string } }
+const { lang, meta } = Astro.props;
 const t = strings[lang];
-const meta = Astro.props.meta ?? t.meta;
 const other: Lang = lang === 'en' ? 'zh' : 'en';
 ---
 <!doctype html>
-<html class={className} lang={t.htmlLang} data-theme="light">
+<html class="landing" lang={t.htmlLang} data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{meta.title}</title>
     <meta name="description" content={meta.description} />
     <meta name="theme-color" content="#ffffff" />
-    <meta property="og:title" content={meta.ogTitle ?? meta.title} />
+    <meta property="og:title" content={meta.title} />
     <meta property="og:description" content={meta.description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={siteUrl + t.path} />

@@ -41,31 +41,16 @@ export const installCommands = {
   ].join('\n')
 };
 
-export type FeatureVisual = 'memory' | 'hands' | 'team' | 'room';
-
 // The static WebUI demo replays recorded, fictional Sessions; `#session/<id>` opens one directly.
 export const demoUrl = '/demo/';
 export const demoSession = (sessionId: string) => `${demoUrl}#session/${encodeURIComponent(sessionId)}`;
-// The hero screenshot shows this Session.
-export const heroDemoSession = 'tidepool/fix-ci';
-// Recorded Sessions that show each feature. The channel example has no counterpart in the recording.
-export const featureDemoSessions: Partial<Record<FeatureVisual, string>> = {
-  memory: 'tidepool/support',
-  hands: 'tidepool/runner',
-  team: 'tidepool/proration-v2'
+export const demoLinks = {
+  hero: demoSession('tidepool/fix-ci'),
+  memory: demoSession('tidepool/support'),
+  devices: demoSession('tidepool/runner'),
+  team: demoSession('tidepool/proration-v2'),
+  automation: demoSession('gallery/automation')
 };
-
-export type Feature = {
-  id: FeatureVisual;
-  eyebrow: string;
-  title: string;
-  body: string;
-  points: string[];
-  link: { label: string; href: string };
-  image: { alt: string; detailAlt?: string };
-};
-
-export type TimelineRow = { time: string; place?: string; icon?: 'laptop' | 'server' | 'phone' | 'chat' | 'moon' | 'memory'; text: string; quote?: string; highlight?: boolean };
 
 type Link = { label: string; href: string };
 // One way to get Foxwarm: its name, platform detail, what to know before using it and the guide section with the steps.
@@ -73,37 +58,16 @@ export type DownloadOption = { name: string; detail?: string; note: string; guid
 // A desktop app with a second, smaller download beside its main one.
 export type DesktopDownloadOption = DownloadOption & { alternative: string };
 
-export type ChatMessage = { from: 'me' | 'member' | 'bot' | 'system'; name?: string; text: string; time?: string };
-
 export type HomeStrings = {
   htmlLang: string;
   path: string;
-  meta: { title: string; description: string; ogTitle: string };
-  nav: { features: string; install: string; docs: string; demo: string; blog: string; download: string; github: string; theme: string; language: string; languageLabel: string; languageMenu: string; skip: string };
-  hero: {
-    title: string;
-    lede: string;
-    timeline: {
-      label: string;
-      rows: TimelineRow[];
-      footer: string;
-      link: string;
-    };
-    // The next steps beside the install command: the demo, and the other downloads further down.
-    actions: { demo: string; more: string };
-    shotCaption: string;
-    screenshotAlt: string;
-    demo: { link: string; note: string };
-  };
-  featureDemo: string;
+  nav: { docs: string; demo: string; blog: string; download: string; github: string; theme: string; language: string; languageLabel: string; languageMenu: string; skip: string };
   install: {
-    title: string;
     tabs: { linux: string; windows: string };
     copy: string;
     copied: string;
   };
   downloads: {
-    title: string;
     download: string;
     current: string;
     desktop: { title: string; body: string; windows: DesktopDownloadOption; mac: DownloadOption };
@@ -113,10 +77,7 @@ export type HomeStrings = {
     // Required by the Android robot's license and Google's trademark rules, since the Android download shows the robot.
     attribution: string;
   };
-  strip: { label: string; items: string[] };
-  features: Feature[];
   diagram: {
-    label: string;
     brain: string;
     brainSub: string;
     brainItems: { text: string; key?: boolean }[];
@@ -126,10 +87,6 @@ export type HomeStrings = {
     wire: string;
     noKeys: string;
   };
-  advanced: { title: string; items: { title: string; body: string }[] };
-  room: { title: string; status: string; messages: ChatMessage[] };
-  extras: { eyebrow: string; title: string; items: { title: string; body: string }[] };
-  start: { eyebrow: string; title: string; lede: string; steps: { title: string; body: string }[]; guide: string };
   footer: { tagline: string; docs: string; download: string; blog: string; github: string; license: string };
 };
 

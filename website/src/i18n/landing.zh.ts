@@ -1,6 +1,6 @@
-import { githubUrl } from './home';
+import { demoLinks, docsPath, githubUrl } from './home';
 
-const docs = (page = '') => `/zh/docs/${page}`;
+const docs = (page: string) => docsPath('zh', page);
 
 export const landingZh = {
   meta: {
@@ -61,11 +61,7 @@ export const landingZh = {
       coreChips: ['Agent', '记忆', '规则'],
       platformChips: ['账户与邀请', '平台模型', '每周预算'],
       storage: ['PostgreSQL', '对象存储'],
-      spaces: [
-        { name: '空间 A', host: 'a.example.com', budget: 0.42 },
-        { name: '空间 B', host: 'b.example.com', budget: 0.7 },
-        { name: '空间 C', host: 'c.example.com', budget: 0.24 }
-      ],
+      spaces: ['空间 A', '空间 B', '空间 C'],
       budget: '本周预算'
     }
   },
@@ -103,12 +99,7 @@ export const landingZh = {
       { id: 'matrix', name: '三台构建机', say: '在 Linux、Windows 和 macOS 上各跑一遍测试。', result: 'Agent 开三个子会话，在三台机器上并行测试，最后汇总结果。' }
     ],
     example: '任务示例',
-    presets: [
-      { name: '远程查服务器', entry: 'wechat', target: 'linux' },
-      { name: '用手机操作电脑', entry: 'phone', target: 'windows' },
-      { name: '三端并行构建', entry: 'desktop', target: 'matrix' },
-      { name: '自动测试新版本', entry: 'webhook', target: 'docker' }
-    ]
+    presets: ['远程查服务器', '用手机操作电脑', '三端并行构建', '自动测试新版本']
   },
   team: {
     eyebrow: '多 Agent 协作',
@@ -125,79 +116,61 @@ export const landingZh = {
     replay: '重播',
     status: { wait: '等待中', run: '进行中', done: '已完成' },
     steer: { from: '你 · 手机', text: '顺便支持跟随系统主题。' },
-    rows: [
-      {
-        id: 'lead',
+    rows: {
+      lead: {
         name: '项目负责人',
         where: 'Foxwarm 服务器',
-        start: 0,
-        done: 6,
         log: [
-          { at: 0, text: '收到任务，拆成设计、实现、三平台测试和评审。' },
-          { at: 1, text: '开了两个子会话：界面设计、前端实现。' },
-          { at: 3, text: '收到手机上的新要求，转给了前端实现。' },
-          { at: 4, text: '实现完成，开始在 Windows 和 macOS 上测试。' },
-          { at: 5, text: '三个平台全部通过，交给评审 Agent。' },
-          { at: 6, text: '把总结发到了「项目群」。' }
+          '收到任务，拆成设计、实现、三平台测试和评审。',
+          '开了两个子会话：界面设计、前端实现。',
+          '收到手机上的新要求，转给了前端实现。',
+          '实现完成，开始在 Windows 和 macOS 上测试。',
+          '三个平台全部通过，交给评审 Agent。',
+          '把总结发到了「项目群」。'
         ]
       },
-      {
-        id: 'design',
+      design: {
         name: '界面设计',
         where: '浏览器',
-        start: 1,
-        done: 2,
         log: [
-          { at: 1, text: '在你共享的设计稿标签页里取色，整理深色配色。' },
-          { at: 2, text: '配色和组件样式已交给前端实现。' }
+          '在你共享的设计稿标签页里取色，整理深色配色。',
+          '配色和组件样式已交给前端实现。'
         ]
       },
-      {
-        id: 'frontend',
+      frontend: {
         name: '前端实现',
         where: 'Linux 容器',
-        start: 1,
-        done: 4,
         log: [
-          { at: 1, text: '开始实现深色主题。' },
-          { at: 3, text: '负责人转来新要求：跟随系统主题。' },
-          { at: 4, text: '实现完成，Linux 上的测试全部通过。' }
+          '开始实现深色主题。',
+          '负责人转来新要求：跟随系统主题。',
+          '实现完成，Linux 上的测试全部通过。'
         ]
       },
-      {
-        id: 'windows',
+      windows: {
         name: 'Windows 测试',
         where: 'Windows 电脑',
-        start: 4,
-        done: 5,
         log: [
-          { at: 4, text: '安装新构建，在应用里逐页切换主题。' },
-          { at: 5, text: '界面检查通过，附上了截图。' }
+          '安装新构建，在应用里逐页切换主题。',
+          '界面检查通过，附上了截图。'
         ]
       },
-      {
-        id: 'mac',
+      mac: {
         name: 'macOS 测试',
         where: 'Mac mini',
-        start: 4,
-        done: 5,
         log: [
-          { at: 4, text: '拉取分支，运行构建和单元测试。' },
-          { at: 5, text: 'macOS 上全部通过。' }
+          '拉取分支，运行构建和单元测试。',
+          'macOS 上全部通过。'
         ]
       },
-      {
-        id: 'review',
+      review: {
         name: '代码评审',
         where: '评审 Agent',
-        start: 5,
-        done: 6,
         log: [
-          { at: 5, text: '读取改动和三个平台的测试结果。' },
-          { at: 6, text: '评审通过，另提了一处对比度建议。' }
+          '读取改动和三个平台的测试结果。',
+          '评审通过，另提了一处对比度建议。'
         ]
       }
-    ],
+    },
     summary: {
       title: '已发到「项目群」',
       items: ['实现完成', 'Windows 通过', 'macOS 通过', 'Linux 通过', '评审通过']
@@ -276,7 +249,7 @@ export const landingZh = {
     },
     items: [
       { id: 'skills', href: docs('tools-skills-mcp/'), title: 'Skill 与 MCP', body: '把工作流程写成 Skill，需要时才加载。接入外部 MCP 工具，也可以把 Foxwarm 作为 MCP 服务开放给其他程序。' },
-      { id: 'toolscript', href: '/demo/#session/gallery%2Fautomation', title: 'ToolScript', body: '用一段小脚本串起多次工具调用，省去一来一回。' },
+      { id: 'toolscript', href: demoLinks.automation, title: 'ToolScript', body: '用一段小脚本串起多次工具调用，省去一来一回。' },
       { id: 'timers', href: docs('timers/'), title: '定时器与 Webhook', body: '按时检查和汇报；外部系统发来事件时，唤醒对应的会话。' },
       { id: 'models', href: docs('model-options/'), title: '模型随你选', body: 'OpenAI 兼容接口、Anthropic 和本地网关，不同 Agent、不同会话可以用不同模型。' },
       { id: 'code', href: docs('webui/'), title: 'Code 与终端', body: '把终端放在对话旁边，还可以启用基于 VS Code 的编辑器。' }

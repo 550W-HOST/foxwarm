@@ -28,6 +28,7 @@ html.landing[data-theme='dark'] {
 .landing .primary-nav, .section-nav { display: flex; align-items: center; gap: clamp(16px, 2.05vw, 30px); }
 .section-nav { border-right: 1px solid var(--line-strong); padding-right: clamp(16px, 2.05vw, 30px); }
 @media (max-width: 940px) { .section-nav { display: none; } }
+@media (max-width: 1130px) { .landing:lang(en) .section-nav { display: none; } }
 .landing .primary-nav a { color: var(--ink-soft); font-weight: 500; }
 .landing .primary-nav a:hover { color: var(--accent-strong); }
 .landing .theme-toggle { border-radius: 50%; width: 34px; height: 34px; background: var(--surface); }
@@ -50,6 +51,7 @@ html.landing[data-theme='dark'] {
 .eyebrow, .kicker, .minor { display: flex; align-items: center; gap: .72em; font-size: .96rem; font-weight: 600; color: var(--accent-strong); letter-spacing: .02em; }
 .spark { width: 9px; height: 9px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 5px var(--accent-soft); margin-left: 5px; }
 .landing main .launch h1 { margin: 20px 0 0 -.045em; font-size: clamp(2.8rem, 5.32vw, 4.65rem); line-height: 1.23; letter-spacing: -.045em; white-space: nowrap; }
+.landing:lang(en) main .launch h1 { font-size: min(4.7vw,4.12rem); line-height: 1.12; }
 .launch h1 em { color: var(--accent); font-style: normal; }
 .intro { max-width: 25em; margin-top: 23px; color: var(--ink-soft); font-size: clamp(1.06rem, 1.4vw, 1.21rem); line-height: 1.78; text-wrap: balance; }
 .launch-actions, .launch-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
@@ -99,8 +101,6 @@ html.landing[data-theme='dark'] {
 .tile:last-child { grid-column: span 2; }
 
 /* Installation and closing */
-.landing .downloads { margin-top: 0; scroll-margin-top: 0; }
-.landing .downloads h2 { padding-top: 0; border: 0; }
 .anchor-list { margin: 24px 0 40px; display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .anchor-list a { text-decoration: none; color: var(--accent-strong); font-size: .96rem; font-weight: 500; }
 .anchor-list a:hover { text-decoration: underline; }
@@ -123,11 +123,17 @@ html.landing[data-theme='dark'] {
 @media (min-width: 901px) and (max-width: 1030px) {
   .launch-copy .cta svg { display: none; }
 }
+@media (min-width: 901px) and (max-width: 1080px) {
+  .landing:lang(en) .launch-copy .cta svg { display: none; }
+}
 @media (max-width: 1160px) {
   .launch-actions { gap: 9px; }
   .cta { padding-inline: 14px; }
   .demo-cta { margin-inline: 2px; }
   .works-with dl { display: grid; grid-template-columns: 1fr 1fr; }
+}
+@media (min-width: 1161px) and (max-width: 1240px) {
+  .landing:lang(en) .works-with dl { display: grid; grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 980px) {
   .bento { grid-template-columns: 1fr 1fr; }
@@ -140,6 +146,7 @@ html.landing[data-theme='dark'] {
   .launch-copy :is(.eyebrow, .launch-actions, .launch-facts) { justify-content: center; }
   .intro { margin-inline: auto; max-width: 30em; }
   .landing main .launch h1 { font-size: min(9vw, 4.3rem); }
+  .landing:lang(en) main .launch h1 { font-size: min(9.45vw,4.22rem); }
 }
 @media (max-width: 720px) {
   .landing .container { width: calc(100% - 36px); }
@@ -174,9 +181,15 @@ html.landing[data-theme='dark'] {
   .launch-copy .demo-cta { font-size: .84rem; }
   .intro { text-wrap: pretty; max-width: 21em; }
 }
+@media (max-width: 390px) {
+  .landing:lang(en) .launch-copy .cta { padding-inline: 8px; }
+  .landing:lang(en) .launch-copy .demo-cta { margin-inline: 0; }
+}
 @media (max-width: 370px) {
   .launch-copy :is(.demo-cta,.cta) { font-size: .8rem; }
   .launch-copy .cta { padding-inline: 7px; }
+  .landing:lang(en) .launch-copy .cta { padding-inline: 6px; }
+  .landing:lang(en) .launch-copy .launch-actions { column-gap: 5px; }
 }
 @media (scripting: none) {
   .landing .theme-toggle, .landing .copy-button, .landing .command-head { display: none; }
