@@ -14,17 +14,123 @@ internal static class PortablePackage
     internal const int FrameLength = 9;
     private static ReadOnlySpan<byte> Magic => "FWAGENT\n\u0001\0\0\0"u8;
 
-    internal static async Task<TransferPlan> InspectAsync(
+    // A stream may be forward-only. The writer owns framing and counts, the producer owns
+    // source consistency. Reopen the sealed bytes through VerifyExportAsync before release.
+    internal static async Task<PortableInventory> WriteAsync(
+        Stream output,
+        PortableHeader header,
+        IAsyncEnumerable<PortableEntry> entries,
+        CancellationToken token = default,
+        Action<PortableTag, ReadOnlyMemory<byte>>? observe = null
+    )
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var bounds = new PortableBounds();
+        var prefix = new byte[FrameLength];
+        var buffer = new byte[64 * 1024];
+        var encoded = new System.Buffers.ArrayBufferWriter<byte>();
+
+        async ValueTask Write(ReadOnlyMemory<byte> bytes, bool hashed = true)
+        {
+            if (hashed)
+                hash.AppendData(bytes.Span);
+            await output.WriteAsync(bytes, token);
+        }
+
+        async ValueTask Frame(
+            IPortableRecord record,
+            Stream? stream = null,
+            byte[]? expectedDigest = null
+        )
+        {
+            var tag = PortableJson.Tag(record);
+            var json = Encode(encoded, tag, record);
+            if (tag != PortableTag.Trailer)
+                observe?.Invoke(tag, json);
+            var length = PayloadLength(record);
+            bounds.Admit(tag, json.Length, length);
+            bounds.ChargeAuthority(tag, json.Length, PortableBounds.CheckJson(json.Span));
+            prefix[0] = (byte)tag;
+            BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(1), json.Length);
+            BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(5), length);
+            await Write(prefix, tag != PortableTag.Trailer);
+            await Write(json, tag != PortableTag.Trailer);
+            if ((stream is not null) != (record is PortableFile or PortableMedia))
+                throw new InvalidDataException("Invalid Agent package payload source.");
+            if (stream is null)
+                return;
+            using var content = expectedDigest is not null
+                ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256)
+                : null;
+            while (length > 0)
+            {
+                var chunk = buffer.AsMemory(0, Math.Min(length, buffer.Length));
+                await stream.ReadExactlyAsync(chunk, token);
+                content?.AppendData(chunk.Span);
+                await Write(chunk);
+                length -= chunk.Length;
+            }
+            if (await stream.ReadAsync(buffer.AsMemory(0, 1), token) != 0)
+                throw new InvalidDataException("Agent package payload exceeds its declared size.");
+            if (
+                content != null
+                && !content.GetHashAndReset().AsSpan().SequenceEqual(expectedDigest)
+            )
+                throw new InvalidDataException("Source file changed during transfer.");
+        }
+
+        await Write(Magic.ToArray());
+        await Frame(header);
+        await foreach (var entry in entries.WithCancellation(token))
+        {
+            if (entry.Record is PortableHeader or PortableTrailer)
+                throw new InvalidDataException("Unexpected Agent package control frame.");
+            await Frame(entry.Record, entry.Payload, entry.ExpectedDigest);
+        }
+        var trailer = new PortableTrailer(bounds.Length, bounds.Inventory, Finish(hash));
+        await Frame(trailer);
+        return new(bounds.Length, trailer.Inventory, trailer.Sha256);
+    }
+
+    internal static ReadOnlyMemory<byte> Encode(
+        System.Buffers.ArrayBufferWriter<byte> buffer,
+        PortableTag tag,
+        IPortableRecord record
+    )
+    {
+        buffer.ResetWrittenCount();
+        using var writer = new Utf8JsonWriter(buffer);
+        JsonSerializer.Serialize(writer, record, PortableJson.TypeFor(tag));
+        writer.Flush();
+        return buffer.WrittenMemory;
+    }
+
+    internal static Task<TransferPlan> VerifyExportAsync(
+        Stream input,
+        CancellationToken token = default,
+        Action<PortableNotice>? observe = null
+    ) => ReadAsync(input, null, token, null, observe, exporting: true);
+
+    internal static Task<TransferPlan> InspectAsync(
         Stream input,
         string? importAs,
         CancellationToken token = default,
         ITransferStage? stage = null,
         Action<PortableNotice>? observe = null
+    ) => ReadAsync(input, importAs, token, stage, observe, exporting: false);
+
+    private static async Task<TransferPlan> ReadAsync(
+        Stream input,
+        string? importAs,
+        CancellationToken token,
+        ITransferStage? stage,
+        Action<PortableNotice>? observe,
+        bool exporting
     )
     {
         try
         {
-            return await ReadFramesAsync(input, importAs, token, stage, observe);
+            return await ReadFramesAsync(input, importAs, token, stage, observe, exporting);
         }
         catch (Exception error)
             when (error
@@ -49,7 +155,8 @@ internal static class PortablePackage
         string? importAs,
         CancellationToken token,
         ITransferStage? stage,
-        Action<PortableNotice>? observe
+        Action<PortableNotice>? observe,
+        bool exporting
     )
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -67,7 +174,7 @@ internal static class PortablePackage
             );
         }
         hash.AppendData(magic);
-        var inspection = new TransferInspection(importAs, stage, observe);
+        var inspection = new TransferInspection(importAs, stage, observe, exporting);
         var prefix = new byte[FrameLength];
         var buffer = new byte[64 * 1024];
         var frame = new System.Buffers.ArrayBufferWriter<byte>();

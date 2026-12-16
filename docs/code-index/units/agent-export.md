@@ -4,7 +4,7 @@ Files: `dotnet/Foxwarm/Sessions/SessionManager.AgentExport.cs`, `dotnet/Foxwarm/
 
 ## D-agent-export
 
-For an existing `.fwagent` package, use the [offline converter](./agent-transfer.md#offline-conversion). The direct export below has a different inventory, including owned secrets.
+For a `.fwagent` package, use the [WebUI export](./agent-transfer-export.md) and the [offline converter](./agent-transfer.md#offline-conversion). The direct export below has a different inventory, including owned secrets.
 
 **User decision (2026-12-09).** Move an Agent with its Session history using a standalone file installation. The export selects one Agent and all its catalog members, including children and aliases; the target has a new key and no source instance credentials. A normal first boot may create the built-in `main` Agent. An export neither changes what `main` means nor reassigns Session IDs or Node IDs. Deleting the source is a separate administrator action.
 

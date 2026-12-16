@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Timers;
@@ -5,8 +6,46 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Transfer;
 
+// Source adapters supply the selected catalog rows, committed ledger and a settled read
+// of each store. These projections also define which fields can become destination state.
 internal static class TransferSelection
 {
+    internal static PortableAgent Agent(
+        string name,
+        JsonObject row,
+        IEnumerable<JsonObject> ancestors,
+        bool pendingMove,
+        TransferReport report
+    )
+    {
+        if (pendingMove)
+            throw new InvalidDataException(
+                "Finish the pending Session identity move before export."
+            );
+        if (ancestors.Any(parent => AgentRulePolicy.HasLocalLayer(parent["rules"])))
+            throw new InvalidDataException("A creator ancestor restricts this Agent.");
+        if (
+            row["rules"] is not (null or JsonArray)
+            || row.ContainsKey("legacyIsolation")
+            || row.ContainsKey("isolated")
+            || row.ContainsKey("isolatedNode")
+            || row.ContainsKey("toolRules")
+        )
+            throw new InvalidDataException("Unsupported Agent isolation or policy layer.");
+        foreach (var key in new[] { "createdBy", "inherit", "defaultNode" })
+            if (row[key] is { } value)
+                report.Add(key, (string)value!);
+        var agent = new PortableAgent(
+            name,
+            (string?)row["displayName"],
+            (string?)row["description"],
+            (bool?)row["inheritable"] ?? true,
+            (JsonArray?)row["rules"]
+        );
+        _ = Metadata(agent, name);
+        return agent;
+    }
+
     internal static JsonObject Metadata(PortableAgent agent, string destination)
     {
         var metadata = new JsonObject();
@@ -96,7 +135,104 @@ internal static class TransferSelection
         return local.ToArray();
     }
 
-    // Reopen the staged authority under the same byte and token limits as its projection.
+    internal static PortableMember? Member(string agent, JsonObject row, TransferReport report)
+    {
+        if ((string?)row["agent"] != agent)
+            return null;
+        var member = SessionCatalog.Project(row);
+        var id = (string)member["id"]!;
+        return new(
+            id,
+            agent,
+            LocalAliases(
+                agent,
+                id,
+                member["aliases"]!.AsArray().Select(node => (string)node!),
+                report
+            ),
+            (string?)member["parentSessionId"],
+            (string?)member["displayName"],
+            (bool?)member["archived"] ?? false,
+            (bool?)member["pinned"] ?? false,
+            (string?)member["lastReplyExcerpt"]
+        );
+    }
+
+    internal static IReadOnlyList<PortableReservation> Reservations(
+        string agent,
+        IEnumerable<KeyValuePair<string, string>> ledger,
+        TransferReport report
+    )
+    {
+        var selected = new TransferReservations(agent, report);
+        foreach (var (id, successor) in ledger)
+            if (id != successor)
+                selected.Add(id, successor);
+        var rows = new List<PortableReservation>();
+        selected.Select((id, successor) => rows.Add(new(id, successor)));
+        return rows;
+    }
+
+    internal static bool IncludeFile(
+        string agent,
+        string path,
+        bool regularOrDirectory,
+        bool executableOrLink,
+        long length,
+        TransferReport report
+    )
+    {
+        if (
+            regularOrDirectory
+            && !executableOrLink
+            && length is >= 0 and <= PortableBounds.FileBytes
+        )
+        {
+            try
+            {
+                PortableBounds.FilePath(agent, path);
+                return true;
+            }
+            catch (InvalidDataException) { }
+        }
+        report.Add("excludedFile", path);
+        return false;
+    }
+
+    // Both Archive stores move the physical Session key while retaining the historical
+    // agent column. Bind portable ownership to that key; leave message provenance alone.
+    internal static PortableMessage Message(ArchiveMessageRecord row, TransferHistory history) =>
+        new(
+            row.SessionId,
+            SessionIdentity.Agent(row.SessionId),
+            row.Seq,
+            row.Timestamp,
+            row.Role,
+            history.Project(row.Message)
+        );
+
+    internal static PortableBlock Block(ArchiveBlockRecord row) =>
+        new(
+            row.SessionId,
+            SessionIdentity.Agent(row.SessionId),
+            row.Id,
+            row.Level,
+            row.SourceKind,
+            row.SourceStart,
+            row.SourceEnd,
+            row.SourceBlockIds,
+            row.RawStartSeq,
+            row.RawEndSeq,
+            row.RawStartTimestamp,
+            row.RawEndTimestamp,
+            row.Summary,
+            row.MemoryFacts,
+            row.CreatedAt,
+            row.FrictionScore
+        );
+
+    // A raw streaming source is required even for preflight. Avoid the installation reader's
+    // unbounded read and DOM expansion before checking the per-Session byte and token limits.
     internal static async Task<JsonObject> ReadAuthorityAsync(
         Stream input,
         string id,
@@ -137,7 +273,7 @@ internal static class TransferSelection
             || (bool?)raw["busy"] != false
             || (bool?)raw["stopping"] == true
         )
-            throw new InvalidDataException($"Converted Session is not idle: {id}.");
+            throw new InvalidDataException($"Settle the Session before export: {id}.");
         var normalized = SessionAuthorityReader.Normalize(raw, id, agent);
         if (normalized["aliases"] is JsonArray aliases)
         {
@@ -147,6 +283,42 @@ internal static class TransferSelection
             );
         }
         return normalized;
+    }
+
+    internal static IEnumerable<IPortableRecord> Authority(
+        string id,
+        JsonObject source,
+        TransferHistory history,
+        TransferReport report
+    )
+    {
+        var messages = source["history"]!.AsArray();
+        var meta = source["meta"]!.AsObject();
+        if (meta["wait"] is not null)
+            report.Add("closedWait", id);
+        if (meta["questions"] is not null)
+            report.Add("closedQuestions", id);
+        if (source["currentNode"] is { } node)
+            report.Add("node", (string)node!);
+        yield return new PortableAuthority(
+            id,
+            (string)source["agent"]!,
+            1,
+            messages.Count,
+            SessionAuthorityDocument.ReadFiniteNumber(meta["lastMessageTime"]!, "lastMessageTime"),
+            (long)
+                SessionAuthorityDocument.ReadFiniteNumber(
+                    source["nextMessageSeq"]!,
+                    "nextMessageSeq"
+                ),
+            (long?)source["nextBlockId"] ?? 1,
+            (string?)source["model"],
+            (string?)source["effort"],
+            (string?)source["childModelDefault"],
+            (string?)source["childEffortDefault"]
+        );
+        for (var i = 0; i < messages.Count; ++i)
+            yield return new PortableHistory(id, i, history.Project(messages[i]!.AsObject()));
     }
 
     internal static JsonObject Restore(
@@ -174,16 +346,59 @@ internal static class TransferSelection
         };
         raw["nextMessageSeq"] = row.NextMessageSeq;
         raw["nextBlockId"] = row.NextBlockId;
-        identity.ModelFallback(row.Model);
-        if (row.Effort is not null && row.Model is null)
+        if (identity.Model(row.Model) is { } model)
+            raw["model"] = model;
+        if (row.Effort is not null && (row.Model is null || raw.ContainsKey("model")))
             raw["effort"] = row.Effort;
-        identity.ModelFallback(row.ChildModelDefault);
-        if (row.ChildEffortDefault is not null && row.ChildModelDefault is null)
+        if (identity.Model(row.ChildModelDefault) is { } child)
+            raw["childModelDefault"] = child;
+        if (
+            row.ChildEffortDefault is not null
+            && (row.ChildModelDefault is null || raw.ContainsKey("childModelDefault"))
+        )
             raw["childEffortDefault"] = row.ChildEffortDefault;
         var root = SessionAuthorityReader.Normalize(raw, id, identity.Destination);
         PortableBounds.CheckProjectedAuthority(root);
         _ = SessionCatalog.Project(root);
         return root;
+    }
+
+    // First pass: record only selected IDs. Second pass: detach excluded parents, then
+    // emit their notes in source order. No Task descriptions or note bodies need caching.
+    internal static bool IncludeTask(
+        PortableTask row,
+        IEnumerable<string?> noteAuthors,
+        TransferIdentity identity,
+        TransferReport report
+    )
+    {
+        bool Local(string? id) => identity.Resolve(id) is not null;
+        if (!Local(row.CreatedBySessionId) && !Local(row.OwnerSessionId))
+            return false;
+        bool External(string? id) => id is not null && !Local(id);
+        if (
+            External(row.CreatedBySessionId)
+            || External(row.OwnerSessionId)
+            || External(row.AttachedSessionId)
+            || noteAuthors.Any(External)
+        )
+        {
+            report.Add("mixedTask", row.Id);
+            return false;
+        }
+        return true;
+    }
+
+    internal static PortableTask DetachParent(
+        PortableTask row,
+        IReadOnlySet<string> selected,
+        TransferReport report
+    )
+    {
+        if (row.ParentTaskId is null || selected.Contains(row.ParentTaskId))
+            return row;
+        report.Add("detachedTaskParent", row.Id);
+        return row with { ParentTaskId = null };
     }
 
     private static string? Actor(string kind, string? id, TransferIdentity identity) =>
@@ -239,6 +454,43 @@ internal static class TransferSelection
         return row with { SessionId = Actor(row.AuthorKind, row.SessionId, identity) };
     }
 
+    internal static PortableTimer? Timer(
+        JsonObject row,
+        TransferIdentity identity,
+        TransferReport report
+    )
+    {
+        if (identity.Resolve((string?)row["sessionId"]) is not { } owner)
+            return null;
+        var id = (string)row["id"]!;
+        var fresh = (bool?)row["newSession"] == true;
+        var target = (string?)row["agentName"] ?? identity.Source;
+        if (
+            row.ContainsKey("waitTimeoutId")
+            || row.ContainsKey("waitTimeoutSeconds")
+            || row.ContainsKey("script")
+            || (string?)row["action"] is not (null or "message")
+            || fresh && target != identity.Source
+        )
+        {
+            report.Add("excludedTimer", id);
+            return null;
+        }
+        return new(
+            id,
+            owner,
+            (string)row["message"]!,
+            (long)row["createdAt"]!,
+            (double?)row["at"],
+            (string?)row["cron"],
+            fresh,
+            fresh ? target : null,
+            fresh ? (string?)row["sessionPrefix"] : null,
+            fresh ? (string?)row["model"] : null,
+            fresh ? (string?)row["effort"] : null
+        );
+    }
+
     internal static JsonObject Restore(PortableTimer timer, TransferIdentity identity)
     {
         if (
@@ -272,8 +524,9 @@ internal static class TransferSelection
         {
             row["agentName"] = identity.Destination;
             row["sessionPrefix"] = TimerArguments.Prefix(timer.SessionPrefix);
-            identity.ModelFallback(timer.Model);
-            if (timer.Effort is not null && timer.Model is null)
+            if (identity.Model(timer.Model) is { } model)
+                row["model"] = model;
+            if (timer.Effort is not null && (timer.Model is null || row.ContainsKey("model")))
             {
                 _ = SessionCatalog.Project(
                     new() { ["id"] = identity.Local(timer.SessionId), ["effort"] = timer.Effort }

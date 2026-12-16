@@ -1,8 +1,12 @@
-# Unit: Portable Agent package reader and offline conversion
+# Unit: Portable Agent transfer
 
-Files: `dotnet/Foxwarm/Transfer/Portable/StandaloneTransfer.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferReports.cs`, `dotnet/Foxwarm.Tests/Transfer/StandaloneTransferTests.cs`, `dotnet/Foxwarm/Transfer/Portable/PortableRecords.cs`, `dotnet/Foxwarm/Transfer/Portable/PortablePackage.cs`, `dotnet/Foxwarm/Transfer/Portable/PortableBounds.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferIdentity.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferSelection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferHistory.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferInspection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferArchive.cs`, `dotnet/Foxwarm/Sessions/AgentFilePaths.cs`, `dotnet/Foxwarm.Tests/Transfer/PortablePackageTests.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.Portability.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferAdmissionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/Fixtures/export-v1.fwagent`
+Files: `dotnet/Foxwarm/Transfer/Portable/StandaloneTransfer.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferReports.cs`, `dotnet/Foxwarm.Tests/Transfer/StandaloneTransferTests.cs`, `dotnet/Foxwarm/Transfer/Portable/PortableRecords.cs`, `dotnet/Foxwarm/Transfer/Portable/PortablePackage.cs`, `dotnet/Foxwarm/Transfer/Portable/PortableBounds.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferIdentity.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferSelection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferHistory.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferInspection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferArchive.cs`, `dotnet/Foxwarm/Sessions/AgentFilePaths.cs`, `dotnet/Foxwarm.Tests/Transfer/PortablePackageTests.cs`, `dotnet/Foxwarm.Tests/Transfer/PortablePackageTests.Export.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.Export.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.Portability.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferAdmissionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/Fixtures/export-v1.fwagent`, `dotnet/Foxwarm.Tests/Transfer/Fixtures/v1.fwagent`
 
 Secondary files: `dotnet/Foxwarm/Program.cs`, `scripts/foxwarm.js`, `dotnet/Foxwarm/Transfer/AgentExportFiles.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveMessageStore.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBlocks.cs`, `dotnet/Foxwarm/Timers/MainTimers.Scheduler.cs`
+
+## Portable Agent export
+
+An administrator can [export one Agent](./agent-transfer-export.md) and its Sessions as a `.fwagent` package. **Migrate** leaves the source frozen until explicit unfreeze. **Backup** releases its own freeze after the snapshot. Keep a downloaded copy before discarding the job. This installation accepts packages through offline conversion to a new data directory.
 
 ## Offline conversion
 
@@ -40,8 +44,62 @@ Order: header, Agent, catalog, reservations, branches, Archive messages and bloc
 - Header and trailer each 64 KiB; other JSON frames each 2 MiB. Depth 48, 100,000 tokens per frame, unique property names, finite numbers and safe integers. Each active authority, both on the wire and after reconstruction: 16 MiB and 250,000 tokens.
 - File 64 MiB, image 32 MiB, audio 37 MiB. Relative NFC paths: 32 components, 255 UTF-8 bytes each, 4,096 total, Agent plus path at most 2,560. Reject root `tmp` and `.temp`, traversal, drive/UNC, control characters, Windows devices, alternate streams, trailing dot/space, case and normalization collisions, duplicate and file-as-parent entries. Check Session leaves and resulting authority filenames too. New Agent names at most 128 characters.
 
-## Evidence
+## Entry points and evidence
+
+The [export service](./agent-transfer-export.md) owns snapshots, storage and cleanup. `PortablePackage.WriteAsync` frames selected records; `VerifyExportAsync` checks source identities and `InspectAsync` validates the destination mapping. `PortablePackageTests` checks both directions against `v1.fwagent`.
 
 `StandaloneTransferTests` boots the converted root, resolves an alias, reads both Sessions and checks refusal of existing destinations and cleanup on late failure. `scripts/model.test.js` drives the installed-command path, including relative paths and exit codes.
 
 `PortablePackageTests` reads a fixed v1 export (provenance in `dotnet/Foxwarm.Tests/Transfer/Fixtures/README.md`) and checks malformed framing, strict JSON, version and budget boundaries. `TransferInspectionTests` and `TransferAdmissionTests` exercise rebasing, graph closure, paths, policy, historical projections and original media admission.
+
+## Administrator HTTP contract
+
+`GET ./api/setup/status` advertises `capabilities.agentTransfers: {export:true, import:false, admissions:true}`. Read `GET ./api/agents` for `agents:[{id,displayName?,frozenForTransfer:boolean,…}]`. Refresh this list after actions and state changes: a freeze can outlive every job. Warn that history can contain credentials before either export mode.
+
+Below, `T` is `./api/agent-transfers`, `J` is `T/{id}`. Create takes a fresh `requestId` (UUID). During receipt retention, the same key and inputs return the current job; conflicting reuse is rejected. `Job` responses are the object itself. Disconnecting does not cancel a job.
+
+| Request | Success and effect |
+|---|---|
+| `GET T?offset=0&limit=20` | 200 `{jobs:Job[],nextOffset:number|null,occupiedJobId:string|null}`. Newest first, maximum 100 per page. List rows omit `report`. The occupied ID includes pending cleanup. |
+| `POST T` | 202 `Job`. Body `{requestId,operation:"export",agent,mode:"migrate"|"backup"}`. One occupied job per installation. |
+| `GET J` | 200 `Job`. Poll at 1–2 seconds while active, back off on transient failures. |
+| `GET J/report?offset=0&limit=100` | 200 `{items:Detail[],nextOffset:number|null,total:number}` in report order, maximum 100 per page. Ready jobs only. |
+| `HEAD J/content`, `GET J/content` | Ready jobs only; see download contract below. |
+| `DELETE J` | 202 `Job`. Idempotently cancel active work or discard the package. Stops access immediately; cleanup may continue. The source Agent and any migration freeze survive. |
+| `POST J/retry` | 202 `Job`. Body `{attempt:number}` names a failed or expired attempt. A fresh snapshot of the same Agent and mode increments `attempt`. A repeated request for the preceding attempt returns the current job. |
+| `POST ./api/agents/{name}/unfreeze` | 200 `{agent:string,frozenForTransfer:false}`. Idempotent for an existing Agent. If a snapshot holds the Agent lane, wait or cancel it first. |
+
+### Job and report
+
+```ts
+type Job = {
+  id: string; operation: 'export'; attempt: number // starts at 1
+  agent: string; mode: 'migrate' | 'backup'
+  state: 'queued' | 'exporting' | 'ready' | 'failed' | 'cancelled' | 'expired'
+  createdAt: number; updatedAt: number; expiresAt: number | null
+  progress: { phase: string; bytes: number; totalBytes: number | null; records: number }
+  retryable: boolean; cancellable: boolean; cleanupPending: boolean
+  error: { code: string; error: string; sessionIds: string[] | null } | null
+  bytes: number | null; sha256: string | null; report?: Report | null
+}
+type Report = {
+  inventory: {kind:string; count:number; jsonBytes:number; payloadBytes:number}[]
+  excludedStores: string[]; totals: Record<string, number>; details: Detail[]; detailCount: number
+  sourceAgent: string; requiresName: boolean; importAs: null; renamed: false
+  conflicts: []; conflictCount: 0
+}
+type Detail = {kind:string; name:string; targetSessionId?:string}
+```
+
+`progress.phase` is the state or `preflight`, `settling`, `writing`, `checking`, `verifying`, `cleanup`. Counts may reset between phases. `bytes` and `sha256` describe the sealed package. `requiresName` marks a `main` export for conversion. `details` previews up to 100 items; page the complete notices by `detailCount`. `secret` names an omitted secret. `droppedIdentity` reports the omitted Session and its `targetSessionId`. Other kinds include `inherit`, `createdBy`, `node`, `defaultNode`, `model`, `channel`, `globalRules`, `excludedFile`, `mixedTask`, `detachedParent`, `detachedTaskParent`, `excludedTimer`, `closedWait`, `closedQuestions`, `artifact` and `fileDelivery`.
+
+### Operations and transport
+
+- `queued → exporting → ready`. Persist the per-Agent freeze, wait up to 30 seconds for accepted work to settle, write and recheck the selection, seal and verify. Busy work survives. Ready content expires in 24 hours. Cleanup can briefly prevent admission or retry. Keep compact terminal results for seven days.
+- **Migrate** reuses or creates a freeze and leaves it until explicit unfreeze, including on failure, discard or expiry. **Backup** requires an unfrozen Agent and releases its freeze after verification or ordinary failure/cancellation. A crash can leave a visible freeze. An administrator can explicitly unfreeze, or retry the interrupted job if it still owns the freeze.
+- Use an ordinary authenticated link to `J/content`. `HEAD` returns 200 and full headers. `GET` returns 200 or 206 for one satisfiable `Range: bytes=start-end`, `bytes=start-` or `bytes=-suffix`. A range can cross parts. Ignore malformed or multiple ranges and mismatched `If-Range` (full 200). A valid unsatisfiable range returns 416 with `Content-Range: bytes */length`; 206 has `Content-Range: bytes start-end/length`. Send exact `Content-Length`, `Accept-Ranges: bytes`, strong `ETag: "<sha256>"`, `Content-Disposition: attachment` with a safe `.fwagent` filename, `application/octet-stream`, `nosniff`, `private, no-store, no-transform` and no content encoding.
+- Full and ranged GETs share four slots. A fifth cancels the oldest. Abort ongoing streams on client disconnect, shutdown, discard or expiry. File-mode authentication checks the administrator cookie or Bearer token again on every request, including resumption. The server has no per-login session to revoke; clearing a cookie affects subsequent requests.
+
+### Failures
+
+Transfer errors use `{code,error,sessionIds?}`. Authentication and listener errors can have other bodies. Handle status first: 400 `invalid_request`, 401 missing or invalid credentials, 403 scoped identity, 404 `not_found`, 409 `job_occupied`, `request_conflict`, `invalid_state`, `agent_frozen` or `busy`, 410 `expired`, 413 `too_large`, 422 `unsupported_agent`, 503 `unavailable`. Job failures include `busy`, `invalid_package`, `source_changed`, `interrupted`, `timeout`, `verification_failed` and `internal_error`. Busy errors can identify Sessions; rely on `retryable` when reissuing a job.

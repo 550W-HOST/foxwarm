@@ -66,7 +66,7 @@ internal static class StandaloneTransfer
         }
     }
 
-    private static void PrivateDirectory(string path)
+    internal static void PrivateDirectory(string path)
     {
         if (OperatingSystem.IsWindows())
             AgentExportFiles.CreatePrivateWindowsDirectory(path);

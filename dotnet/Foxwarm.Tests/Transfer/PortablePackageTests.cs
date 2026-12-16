@@ -6,7 +6,7 @@ using Foxwarm.Transfer;
 
 namespace Foxwarm.Tests;
 
-public sealed class PortablePackageTests
+public sealed partial class PortablePackageTests
 {
     internal static readonly PortableHeader Header = new("1.0", "main", 4, 0, 1, []);
     internal static readonly PortableAgent Agent = new("main", "Notes", null, true, null);

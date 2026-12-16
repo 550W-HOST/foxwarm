@@ -139,6 +139,7 @@ internal sealed partial class WebUIChannel(
             (HttpRequest request) =>
                 Results.Ok(JsonData.WebNode(WebUiContract.Models(models, request.Query["current"])))
         );
+        RegisterTransferRoutes(app);
         RegisterSetupRoutes(app);
         RegisterSessionNodeRoutes(app);
         RegisterSessionExecRoutes(app);

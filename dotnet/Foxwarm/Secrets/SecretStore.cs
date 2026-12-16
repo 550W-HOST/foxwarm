@@ -372,7 +372,7 @@ internal sealed partial class SecretStore
 
     // Entries written before ownership existed, and any owner this version does not
     // recognize, belong to the instance: they grant no Agent anything.
-    private static string? OwnerOf(JsonObject entry) =>
+    internal static string? OwnerOf(JsonObject entry) =>
         entry["owner"] is JsonObject owner
         && SessionWait.Text(owner["kind"]) == "agent"
         && SessionWait.Text(owner["agent"]) is { Length: > 0 } agent

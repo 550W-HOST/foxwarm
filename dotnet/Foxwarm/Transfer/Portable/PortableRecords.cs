@@ -31,6 +31,13 @@ internal enum PortableTag : byte
 
 internal interface IPortableRecord;
 
+// Payload ownership stays with the producer until the writer advances its enumerator.
+internal sealed record PortableEntry(
+    IPortableRecord Record,
+    Stream? Payload = null,
+    byte[]? ExpectedDigest = null
+);
+
 internal sealed record PortableHeader(
     string Writer,
     string Agent,
@@ -227,12 +234,19 @@ internal sealed partial class PortableJson : JsonSerializerContext
                 "Unknown Agent package record kind. Upgrade or re-export."
             ),
         };
+
+    private static readonly Dictionary<Type, PortableTag> Tags;
+
+    static PortableJson() =>
+        Tags = Enum.GetValues<PortableTag>().ToDictionary(tag => TypeFor(tag).Type);
+
+    internal static PortableTag Tag(IPortableRecord record) => Tags[record.GetType()];
 }
 
 internal sealed class TransferReport(Action<PortableNotice>? observe = null)
 {
-    // Installation-owned omissions are fixed by v1. Stream individual notices to the
-    // caller while counting them, without keeping a second copy of all report details.
+    // Installation-owned omissions are fixed by v1. Individual dependencies and omissions
+    // are notices; counts cover every notice even when the inline preview is full.
     internal static IReadOnlyList<string> ExcludedStores { get; } =
     [
         "secrets",
@@ -251,14 +265,18 @@ internal sealed class TransferReport(Action<PortableNotice>? observe = null)
         "indexes",
     ];
 
+    private const int PreviewLimit = 100;
+    private readonly List<PortableNotice> preview = [];
     private readonly HashSet<string> nodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> totals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> dropped = new(StringComparer.Ordinal);
 
+    internal IReadOnlyList<PortableNotice> Preview => preview;
     internal IReadOnlyDictionary<string, int> Totals => totals;
     internal IReadOnlyDictionary<string, string> DroppedIdentities => dropped;
 
     // The catalog, committed ledger and authority can all name the same old identity.
+    // Keep a single full mapping for paged details, independently of the preview bound.
     internal void DropIdentity(string name, string target)
     {
         if (!SessionIdentity.IsValid(name) || !SessionIdentity.IsValid(target))
@@ -270,6 +288,8 @@ internal sealed class TransferReport(Action<PortableNotice>? observe = null)
         const string kind = "droppedIdentity";
         totals[kind] = dropped.Count;
         observe?.Invoke(new(kind, name, target));
+        if (preview.Count < PreviewLimit)
+            preview.Add(new(kind, PreviewName(name), PreviewName(target)));
     }
 
     internal void Add(string kind, string name)
@@ -278,5 +298,9 @@ internal sealed class TransferReport(Action<PortableNotice>? observe = null)
             return;
         totals[kind] = totals.GetValueOrDefault(kind) + 1;
         observe?.Invoke(new(kind, name));
+        if (preview.Count < PreviewLimit)
+            preview.Add(new(kind, PreviewName(name)));
     }
+
+    private static string PreviewName(string name) => name.Length > 256 ? name[..256] : name;
 }

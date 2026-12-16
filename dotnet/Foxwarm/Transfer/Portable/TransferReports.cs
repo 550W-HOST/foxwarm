@@ -13,6 +13,15 @@ internal static class TransferReports
         return detail;
     }
 
+    internal static JsonObject Preview(TransferPlan plan)
+    {
+        var summary = Summary(plan);
+        summary["details"] = new JsonArray(plan.Report.Preview.Select(Detail).ToArray());
+        summary["importAs"] = null;
+        summary["requiresName"] = plan.Identity.Source == "main";
+        return summary;
+    }
+
     internal static JsonObject Summary(TransferPlan plan)
     {
         var inventory = new JsonArray();

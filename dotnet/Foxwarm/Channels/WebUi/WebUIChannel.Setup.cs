@@ -31,6 +31,7 @@ internal sealed partial class WebUIChannel
                             ["channels"] = configuration.ChannelDiagnostics(webUiRunning: true),
                             ["capabilities"] = new JsonObject
                             {
+                                ["agentTransfers"] = TransferCapabilities(),
                                 ["historySearch"] = new JsonObject
                                 {
                                     ["available"] =

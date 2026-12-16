@@ -25,7 +25,8 @@ internal interface ITransferStage
 internal sealed class TransferInspection(
     string? importAs,
     ITransferStage? stage = null,
-    Action<PortableNotice>? observe = null
+    Action<PortableNotice>? observe = null,
+    bool exporting = false
 )
 {
     private readonly TransferReport report = new(observe);
@@ -57,7 +58,7 @@ internal sealed class TransferInspection(
                 "Unsupported Agent package requirements. Upgrade or re-export."
             );
         reader = header.RequiredReader;
-        identity = new(header.Agent, importAs, report);
+        identity = new(header.Agent, importAs, report, exporting);
         stage?.Begin(identity.Destination);
     }
 

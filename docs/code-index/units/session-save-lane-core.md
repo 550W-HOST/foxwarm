@@ -10,6 +10,8 @@ Serializes all persistence operations for one `SessionEntry` through a task tail
 
 ## Stable methods and callers
 
+- `AcceptedSaves` captures the current tail under the lane lock. [Portable export](./agent-transfer-export.md) checks its completion after the Agent freeze alongside admission and processor activity.
+
 - `SaveStrictAsync` and `SaveBestEffortAsync` persist ordinary snapshots with distinct failure semantics.
 - `CommitCanonicalAppendAsync` stages canonical history and delegates Archive-first publication to `PersistentSessionAuthorityStore`. Its result-bearing counterpart retains the exact appended rows; ordinary appends publish those rows, while queue appends suppress individual notifications and use their dedicated batch owner.
 - `CommitCompactionAsync` stages compacted history/blocks and delegates the same durable ordering while optionally refreshing the memory snapshot.

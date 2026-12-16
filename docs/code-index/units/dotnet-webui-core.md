@@ -8,6 +8,8 @@ Registers the .NET WebUI route surface and defines shared request/response/event
 
 ## Stable methods and callers
 
+[WebUI Agent exports](./agent-transfer-export.md) register administrator-only jobs and resumable downloads. Setup publishes `capabilities.agentTransfers`; the Agent list owns frozen state.
+
 Session creation accepts the creation-only `runtime` selector. Hot and snapshot Session DTOs share the [external runtime presentation](./session-claude-runtime.md), showing the observed CLI model/source, source-labeled usage estimate and Continue capability rather than a Foxwarm model default.
 
 `POST /api/sessions/{id}/retry-now` (`{ waitId }`) asks the exact owner to end the named retry backoff ([Retry now](../threads/session-runtime-presentation.md#d-session-retry-now)) and answers `{ retried }`; with Session Stop's route resolution, administrator only.

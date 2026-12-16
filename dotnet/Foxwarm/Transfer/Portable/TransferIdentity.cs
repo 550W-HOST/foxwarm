@@ -59,6 +59,15 @@ internal sealed class TransferReservations(string agent, TransferReport report)
 
 internal sealed class TransferIdentity
 {
+    // The administrator can act on the pair. Other failures may carry private source data.
+    internal sealed class NameCollision(string first, string second)
+        : Exception(
+            $"Session IDs '{first}' and '{second}' collide on case-insensitive filesystems."
+        )
+    {
+        internal string[] Ids => [first, second];
+    }
+
     private sealed record Member(string? Parent, string[] Aliases);
 
     private readonly Dictionary<string, Member> catalog = new(StringComparer.Ordinal);
@@ -66,6 +75,7 @@ internal sealed class TransferIdentity
     private readonly Dictionary<string, string> canonical = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> map = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> targets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly bool exporting;
     private readonly TransferReport report;
     private int aliasCount;
 
@@ -75,8 +85,14 @@ internal sealed class TransferIdentity
     internal IEnumerable<string> Members => catalog.Keys;
     internal bool Renamed => Source != Destination;
 
-    internal TransferIdentity(string source, string? importAs, TransferReport report)
+    internal TransferIdentity(
+        string source,
+        string? importAs,
+        TransferReport report,
+        bool exporting = false
+    )
     {
+        this.exporting = exporting;
         this.report = report;
         reservations = new(source, report);
         Source = source;
@@ -85,17 +101,25 @@ internal sealed class TransferIdentity
         PortableBounds.Component(source);
         AgentCatalog.ValidateName(Destination);
         PortableBounds.Component(Destination);
+        if (exporting)
+            return;
         if (Destination.Equals("main", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Import as a new named Agent.");
         if (Destination.Length > 128)
             throw new InvalidDataException("Agent names can be at most 128 characters.");
     }
 
-    // A fresh installation has no configured models. Independent effort defaults survive.
-    internal void ModelFallback(string? model)
+    internal string? Model(string? model)
     {
-        if (model is not null)
+        if (model is null)
+            return null;
+        if (!exporting)
+        {
             report.Add("modelFallback", model);
+            return null;
+        }
+        report.Add("model", model);
+        return model;
     }
 
     private void Register(string id)
@@ -114,9 +138,10 @@ internal sealed class TransferIdentity
         var mapped = Renamed ? SessionIdentity.Build(Destination, leaf) : id;
         // Bare IDs and their legacy main-prefixed forms occupy the same leaf on rename.
         if (!targets.TryAdd(leaf, id))
-            throw new InvalidDataException(
-                $"Session IDs '{targets[leaf]}' and '{id}' collide on case-insensitive filesystems."
-            );
+        {
+            var conflict = new NameCollision(targets[leaf], id);
+            throw new InvalidDataException(conflict.Message, conflict);
+        }
         map.Add(id, mapped);
     }
 

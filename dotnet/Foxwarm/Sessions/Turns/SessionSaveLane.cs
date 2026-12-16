@@ -14,6 +14,16 @@ public sealed partial class SessionSaveLane
     private readonly object laneGate = new();
     private Task tail = Task.CompletedTask;
     private bool retired;
+
+    internal Task AcceptedSaves
+    {
+        get
+        {
+            lock (laneGate)
+                return tail;
+        }
+    }
+
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<
         Exception,
         object
