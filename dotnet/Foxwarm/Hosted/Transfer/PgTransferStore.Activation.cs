@@ -230,7 +230,7 @@ internal sealed partial class PgTransferStore
                 }),
                 token
             );
-            Console.Error.WriteLine(
+            Console.WriteLine(
                 $"[transfer] Publication committed: transactionMs={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}, activationWorkMs={elapsed.ElapsedMilliseconds}."
             );
         }
