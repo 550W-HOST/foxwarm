@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { clickSaveModels, createHostFixture, openModelsYaml, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // First run shows only the Models step, then the mode choice; choosing full mode creates `main`
 // with its welcome and opens it at the start of the welcome in place of Setup, and the
@@ -42,6 +43,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     await page.waitForSelector(editor, { visible: true })
     await page.reload({ waitUntil: 'domcontentloaded' })
     assert.deepEqual(dialogs, [], 'opening the untouched example does not arm an unload prompt')
+    await waitForWebUiReady(page)
     await openModelsYaml(page)
     await page.waitForSelector(editor, { visible: true }); await page.focus(editor)
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
