@@ -1,7 +1,8 @@
 # Portable Agent compatibility fixture
 
-`export-v1.fwagent` is the unmodified output of the Foxwarm 0.11.0 portable
-exporter in Backup mode. The source was a disposable installation with a
+`export-v1.fwagent` is the unmodified output of a development build of the
+portable exporter in Backup mode. Its header records the build's `writer`
+value (`0.11.0`). The source was a disposable installation with a
 synthetic Agent `previous`, initialized from an independently framed v1 sample.
 It contained `previous/work` (alias `previous/old`, one reply `Saved.`), a
 Task with a user note, a paused message timer and `docs/raw` (00 ff 0d 0a).
