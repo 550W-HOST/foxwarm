@@ -40,6 +40,8 @@ public sealed partial class HostedImportTests
         Directory.CreateSymbolicLink(Path.Combine(agent, "loop"), ".");
         Directory.CreateDirectory(Path.Combine(agent, "tmp"));
         Directory.CreateDirectory(Path.Combine(agent, ".temp"));
+        var shared = Directory.CreateDirectory(Path.Combine(fixture.DataRoot, "agents/@skills/tmp"));
+        await File.WriteAllTextAsync(Path.Combine(shared.FullName, "SKILL.md"), "Temporary environments");
         await File.AppendAllTextAsync(Path.Combine(fixture.DataRoot, "state/config.yaml"), "\nclaudeCode: {executable: claude}\n");
         var dry = await OperatorCli(db, "ops", volume, "--dry-run");
         Assert.True(dry.Code == 0, dry.Output);
@@ -56,6 +58,7 @@ public sealed partial class HostedImportTests
         Assert.Equal(".", new DirectoryInfo(Path.Combine(folder, "loop")).LinkTarget);
         Assert.False(Directory.Exists(Path.Combine(folder, "tmp")));
         Assert.False(Directory.Exists(Path.Combine(folder, ".temp")));
+        Assert.Equal("Temporary environments", await File.ReadAllTextAsync(Path.Combine(volume, id.ToString(), "@skills/tmp/SKILL.md")));
         Assert.Equal(1, imported.Report!["verification"]!["danglingAgentLinks"]!.GetValue<int>());
         Assert.Equal(3, imported.Report["verification"]!["agentLinks"]!.AsArray().Count);
         Assert.Equal("operator:master-host:active", await db.ScalarAsync("SELECT profile || ':' || pinned_role || ':' || state FROM tenants WHERE tenant_id=$1", id));

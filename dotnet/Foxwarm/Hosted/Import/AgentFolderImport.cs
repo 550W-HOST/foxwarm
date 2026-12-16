@@ -85,6 +85,8 @@ internal sealed class AgentFolderImport
         {
             if (entry.LinkTarget is not null)
                 report.NotImported("agents/" + entry.Name, 1, "Symbolic link.");
+            else if (entry.Name == Skills.SharedDirectory)
+                Visit(null, entry.Name, entry);
             else if (entry is DirectoryInfo agent)
             {
                 try { AgentCatalog.ValidateName(agent.Name); }

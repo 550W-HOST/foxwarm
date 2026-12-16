@@ -46,6 +46,9 @@ public sealed partial class HostedExportTests
         var large = new byte[PgAgentFileStore.InlineBytes + 81];
         new Random(12).NextBytes(large);
         await File.WriteAllBytesAsync(Path.Combine(fixture.DataRoot, "agents/main/docs/large"), large);
+        var shared = Directory.CreateDirectory(Path.Combine(fixture.DataRoot, "agents/@skills/tmp"));
+        await File.WriteAllTextAsync(Path.Combine(shared.FullName, "SKILL.md"), "Shared across Agents.");
+        Directory.CreateDirectory(Path.Combine(shared.FullName, "empty"));
         await using var peer = new ScriptedResponsesSequenceServer(1, async (_, stream, _) =>
             await LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(
                 "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"after-export\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Reply after export.\"}]}]}}\n\n")));
@@ -110,6 +113,10 @@ public sealed partial class HostedExportTests
         using (var exportedCatalog = new SessionCatalog(root))
             Assert.Equal("Imported reply.", (string?)exportedCatalog.Get(fixture.SessionId)?["lastReplyExcerpt"]);
         var exportedAgents = new AgentCatalog(root, Path.Combine(root, "agents"), canonicalLayout: true);
+        Assert.DoesNotContain("@skills", exportedAgents.List());
+        var skills = new Skills(exportedAgents, Path.Combine(root, "skills"));
+        Assert.Equal("Shared across Agents.", (await skills.LoadAsync("tmp", "main")).Content);
+        Assert.True(Directory.Exists(Path.Combine(root, "agents/@skills/tmp/empty")));
         Assert.Equal(3, exportedAgents.MinimumReaderVersion());
         Assert.True(JsonNode.DeepEquals(grant, await new Foxwarm.ToolScript.ToolScriptRunStore(root).ReadAsync("tsr_grant_roundtrip", default)));
         Assert.False(File.Exists(Path.Combine(root, "state/toolscript-runs/tsr_grant_roundtrip.json")));

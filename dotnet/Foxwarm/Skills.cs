@@ -27,7 +27,7 @@ internal sealed record SkillInfo(
     internal IReadOnlySet<string> Withheld { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 
     internal string SourceLabel =>
-        SourceType == "global" ? "global"
+        SourceType is "global" or "shared" ? SourceType
         : SourceType == "agent-local" ? $"agent:{SourceAgent}"
         : $"inherited:{SourceAgent}";
 }
@@ -44,6 +44,9 @@ internal enum SkillAccess
 // Knowledge discovery only: entry documents are loaded on demand, never executable tool registration.
 internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true)
 {
+    // Beside the Agent folders, in the installation namespace. '@' cannot occur in an Agent name.
+    internal const string SharedDirectory = "@skills";
+
     // Global skills that require access to the Main server's machine. Without a master Node
     // they are absent from discovery and resolution; Agent skills may still use these names.
     private static readonly IReadOnlySet<string> MasterNodeSkills = new HashSet<string>(
@@ -62,7 +65,7 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
     /// may hold <c>master-node</c> wrappers (<see cref="ConditionalMemory"/>), filtered for
     /// whether this runtime has a master Node; with one, the result is the document without its
     /// wrappers and hosted blocks, the same bytes the document had before it was conditioned.
-    /// Agent skills are their Agent's own text and are never filtered.
+    /// Agent and shared skills are installation-owned text and are never filtered.
     /// </summary>
     internal string Text(SkillInfo info, string path, string text) =>
         Conditioned(info, path) ? ConditionalMemory.FilterMasterNodeSource(text, masterNode) : text;
@@ -142,6 +145,19 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
                     name,
                     PhysicalSkillFiles.Instance
                 );
+        if (agents.Store is { } sharedStore)
+            yield return (
+                sharedStore.Locator(null, SharedDirectory),
+                "shared",
+                null,
+                new StoreSkillFiles(sharedStore, null)
+            );
+        else
+        {
+            var shared = Path.Combine(agents.AgentRoot, SharedDirectory);
+            if (Directory.Exists(shared) && !PhysicalSkillFiles.Instance.IsLink(shared))
+                yield return (shared, "shared", null, PhysicalSkillFiles.Instance);
+        }
         yield return (globalRoot, "global", null, PhysicalSkillFiles.Instance);
     }
 
@@ -181,7 +197,7 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
             async info => (info, Text(info, "SKILL.md", await info.Source.ReadAllTextAsync(info.MetadataPath)))
         );
 
-    // Resolution shared by load and run: Agent-local, inherited, then global; the first valid
+    // Resolution shared by load and run: Agent-local, inherited, shared, global; the first valid
     // match wins.
     private async Task<T> FindAsync<T>(
         string name,
@@ -221,7 +237,7 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         }
         throw last
             ?? new InvalidDataException(
-                $"Skill '{name}' not found. Searched agent-local, inherited-agent, and global skill directories for Agent '{agent}'."
+                $"Skill '{name}' not found. Searched agent-local, inherited, shared, and global skill directories for Agent '{agent}'."
             );
     }
 
@@ -252,6 +268,14 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
     {
         var files = root.Files;
         var segments = name.Split('/');
+        // A direct lookup can bypass Discover's link checks. A shared manifest reaches every Agent.
+        if (root.Type == "shared" && files is PhysicalSkillFiles)
+        {
+            var manifest = Contained(files, root.Directory, [.. segments, "SKILL.md"],
+                directoryLast: false, skipNames: false);
+            if (manifest is null || !Tools.WorkspaceTools.RegularFile(manifest))
+                throw new InvalidDataException($"Shared skill '{name}' needs a regular, unlinked manifest.");
+        }
         var parent = root.Directory;
         for (var index = 0; index + 1 < segments.Length; index++)
         {

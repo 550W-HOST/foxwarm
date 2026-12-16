@@ -237,6 +237,9 @@ public sealed partial class HostedAgentStoreTests
             initialSoul: "CHILD SOUL\n"
         );
         await WriteAgentFileAsync(fixture, null, FrameworkPrompt.LocalFileName, "LOCAL ADDITION\n");
+        await WriteAgentFileAsync(fixture, null, "@skills/web-search/SKILL.md",
+            "---\ndescription: Shared search.\nrun:\n  entry: run.py\n  effect: Returns two.\n---\n<foxwarm-if master-node=\"true\">\nLiteral\n</foxwarm-if>\n");
+        await WriteAgentFileAsync(fixture, null, "@skills/web-search/run.py", "return 2\n");
         await WriteAgentFileAsync(fixture, "child", "memory/USER.md", "USER NOTES\n");
         await WriteAgentFileAsync(fixture, "child", "memory/archive/old.md", "NOT INJECTED\n");
         await WriteAgentFileAsync(fixture, "helper", "memory/A.md", "HELPER A\n");
@@ -264,6 +267,7 @@ public sealed partial class HostedAgentStoreTests
         var expected = await PromptAsync(folders);
         var actual = await PromptAsync(store);
         Assert.Contains("LOCAL ADDITION", expected);
+        Assert.Contains("<source>shared</source>", expected);
         Assert.Contains("CHILD SOUL", expected);
         Assert.Contains("HELPER A", expected);
         Assert.Contains("USER NOTES", expected);
@@ -356,6 +360,9 @@ public sealed partial class HostedAgentStoreTests
         ("run_skill", new() { ["skillName"] = "child-demo" }),
         ("run_skill", new() { ["skillName"] = "child-demo", ["script"] = "docs/other.py" }),
         ("run_skill", new() { ["skillName"] = "helper-demo" }),
+        ("skill", new() { ["action"] = "load", ["skillName"] = "web-search" }),
+        ("skill", new() { ["action"] = "load", ["skillName"] = "web-search", ["path"] = "run.py" }),
+        ("run_skill", new() { ["skillName"] = "web-search" }),
     ];
 
     [Fact]
@@ -371,6 +378,11 @@ public sealed partial class HostedAgentStoreTests
             var catalog = fixture.Manager.SkillCatalog;
             Assert.Contains("return 1", (await catalog.ReadGrantedEntryAsync("child-demo", "child", default)).Code);
             await Assert.ThrowsAsync<InvalidDataException>(() => catalog.ReadGrantedEntryAsync("helper-demo", "child", default));
+            await Assert.ThrowsAsync<InvalidDataException>(() => catalog.ReadGrantedEntryAsync("web-search", "child", default));
+            var entry = await catalog.ReadEntryAsync("web-search", "main");
+            Assert.Equal("shared", entry.Info.SourceType);
+            Assert.Null(entry.Info.SourceAgent);
+            Assert.Contains("return 2", entry.Code);
             var owner = await fixture.Manager.RequiredAsync("child/prompt");
             owner.Registry.TriggerOverride = _ => Task.CompletedTask;
             var tools = fixture.Inner.Executor(owner);
@@ -388,6 +400,8 @@ public sealed partial class HostedAgentStoreTests
         var actual = await RunAsync(store);
         Assert.Contains("Child skill.", expected[0]);
         Assert.Contains("return 1", expected[2]);
+        Assert.Contains("<foxwarm-if", expected[^3]);
+        Assert.Contains("return 2", expected[^2]);
         for (var index = 0; index < expected.Length; index++)
             Assert.Equal(expected[index], actual[index]);
     }

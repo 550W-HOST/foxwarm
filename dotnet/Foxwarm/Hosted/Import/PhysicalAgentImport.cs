@@ -72,7 +72,8 @@ internal sealed class PhysicalAgentImport(string source, string volume, ImportRe
         foreach (var entry in directory.EnumerateFileSystemInfos().OrderBy(item => item.Name, StringComparer.Ordinal))
         {
             var path = prefix + entry.Name;
-            if (depth == 1 && entry.Name is "tmp" or ".temp" && (entry is DirectoryInfo || entry.LinkTarget is not null))
+            if (depth == 1 && prefix != Skills.SharedDirectory + "/"
+                && entry.Name is "tmp" or ".temp" && (entry is DirectoryInfo || entry.LinkTarget is not null))
                 report.NotImported("agents/" + path, 1, "Temporary Agent directory.");
             else if (entry.LinkTarget is { } link)
                 entries.Add(new(path, entry is DirectoryInfo, link));

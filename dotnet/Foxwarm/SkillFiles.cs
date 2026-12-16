@@ -59,8 +59,8 @@ internal sealed class PhysicalSkillFiles : ISkillFiles
     public Task<string> ReadAllTextAsync(string path) => File.ReadAllTextAsync(path);
 }
 
-/// <summary>An Agent's skills in an Agent store, addressed by the locators of its files.</summary>
-internal sealed class StoreSkillFiles(IAgentStore store, string agent) : ISkillFiles
+/// <summary>Skills in an Agent store. A null Agent selects the installation's shared files.</summary>
+internal sealed class StoreSkillFiles(IAgentStore store, string? agent) : ISkillFiles
 {
     private readonly string prefix = store.Locator(agent, "");
 

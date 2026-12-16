@@ -98,6 +98,7 @@ public sealed class AgentTransferHttpTests
         using var temp = new TempDirectory();
         var root = await Install(temp);
         var large = new byte[TransferReadStream.PartBytes + 4096];
+        RunnableSkillTests.WriteSkill(Path.Combine(root, "agents", "@skills"), "guide", "", entry: null);
         new Random(14).NextBytes(large);
         File.WriteAllBytes(Path.Combine(root, "agents", "previous", "content"), large);
         var package = Path.Combine(temp.Path, "received.fwagent");
@@ -206,6 +207,7 @@ public sealed class AgentTransferHttpTests
         }
         var output = Path.Combine(temp.Path, "second");
         await StandaloneTransfer.ConvertAsync(package, output, null);
+        Assert.False(Directory.Exists(Path.Combine(output, "agents", "@skills")));
         await using var next = await Boot(output);
         var owner = await next.Sessions.RequiredAsync("previous/work");
         Assert.Contains(

@@ -22,10 +22,12 @@ public sealed class AgentExportTests
         var manager = host.Sessions;
         var catalog = manager.AgentMetadata;
         await catalog.CreateAsync("writer", rules: new JsonObject { ["script"] = "return []" });
+        RunnableSkillTests.WriteSkill(Path.Combine(catalog.AgentRoot, "@skills"), "guide", "", entry: null);
 
         Assert.Equal(3, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
         Assert.Equal(3, catalog.MinimumReaderVersion());
         await manager.ExportAgentAsync("writer", output, false, TimeSpan.Zero, default);
+        Assert.False(Directory.Exists(Path.Combine(output, "agents", "@skills")));
         Assert.Equal(4, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
         Assert.Equal(4, catalog.MinimumReaderVersion());
         Assert.Equal(3, (int?)JsonNode.Parse(File.ReadAllText(Path.Combine(output, "state", AgentCatalog.InstallationFileName)))?["minimumReaderVersion"]);
