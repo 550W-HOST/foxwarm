@@ -319,7 +319,11 @@ internal static class HostedEntry
                 captureDiagnostics: true,
                 storage: storage,
                 // Both profiles take the tenant's limits from its row.
-                capabilities: RuntimeCapabilities.For(profile, deployment.Egress) with { Limits = limits },
+                capabilities: RuntimeCapabilities.For(profile, deployment.Egress) with
+                {
+                    Limits = limits,
+                    AgentTransferAdmissions = deployment.AgentTransferAdmissions,
+                },
                 jsonStdoutLog: true,
                 logTenant: bootstrap.Tenant,
                 schedule: schedule,

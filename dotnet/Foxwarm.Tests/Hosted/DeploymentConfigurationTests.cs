@@ -9,6 +9,33 @@ namespace Foxwarm.Tests.Hosted;
 
 public sealed class DeploymentConfigurationTests
 {
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("agentTransfers: {}", true)]
+    [InlineData("agentTransfers: {admissions: true}", true)]
+    [InlineData("agentTransfers: {admissions: false}", false)]
+    public void Transfer_admissions_are_a_deployment_setting(string extra, bool expected)
+    {
+        var deployment = DeploymentConfiguration.Parse(
+            "url: 'https://{slug}.example.test'\nhealth: {port: 3081}\nblobs: {backend: postgres}\n" + extra
+        ).ForTenant("alpha");
+        Assert.Equal(expected, deployment.AgentTransferAdmissions);
+        Assert.False(deployment.Root.ContainsKey("agentTransfers"));
+    }
+
+    [Theory]
+    [InlineData("false", "agentTransfers")]
+    [InlineData("{admissions: 'false'}", "agentTransfers.admissions")]
+    [InlineData("{admissions: null}", "agentTransfers.admissions")]
+    [InlineData("{admission: false}", "agentTransfers.admission")]
+    public void Invalid_transfer_settings_name_the_offending_path(string setting, string path)
+    {
+        var error = Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(
+            "health: {port: 3081}\nblobs: {backend: postgres}\nagentTransfers: " + setting
+        ));
+        Assert.Contains($"`{path}`", error.Message);
+    }
+
     [Fact]
     public void AccountsRequireAnIndependentHttpsApexAndDoNotEnterTenantConfiguration()
     {
@@ -319,6 +346,8 @@ public sealed class DeploymentConfigurationTests
                 // Operator settings: a tenant of either profile can't configure a Provider.
                 ("nodeProviders: {extra: {type: executable, command: /bin/true}}\n",
                     "app config `nodeProviders` is a deployment setting; set it in the deployment configuration."),
+                ("agentTransfers: {admissions: true}\n",
+                    "app config `agentTransfers` is a deployment setting; set it in the deployment configuration."),
                 ("url: https://fox.example\n",
                     "app config `url` is a deployment setting; set it in the deployment configuration."),
                 ("paths: {agentsDir: /srv}\n", "app config `paths` isn't available in hosted mode."),

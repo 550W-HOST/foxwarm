@@ -52,6 +52,7 @@ internal static class AppConfigurationSplit
         "asrService",
         "nodeProviders",
         "blobs",
+        "agentTransfers",
         "journal.retentionDays",
         "health",
         "mesh",

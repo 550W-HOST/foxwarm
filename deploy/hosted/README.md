@@ -134,6 +134,17 @@ The mounted YAML holds deployment settings such as `url`, `bot.httpHost`, `bot.h
 
 To provide semantic history and memory search, set `platformVector.baseUrl` to an OpenAI-compatible base URL serving `qwen3-embedding:0.6b` with 1024 dimensions. If the server requires authentication, set `platformVector.apiKeyFile` to the absolute path of its mounted bearer key. A tenant without its own `vector` setting indexes its existing Archive on its next activation. These requests use deployment egress and do not consume the tenant's model budget. A private embedding service does not need an `egress.allow.hosted` exception; if a deployment deny rule covers it, use `egress.allow.operator` for its host.
 
+### Agent transfers
+
+By default, administrators can start Agent imports and exports. To pause new jobs and retries, set this in `deployment.yaml` and roll the replicas:
+
+```yaml
+agentTransfers:
+  admissions: false
+```
+
+With Helm, set `deployment.agentTransfers.admissions` to `false`. Each tenant follows its current owner's setting during the rollout. Administrators can still manage existing jobs, download ready packages, discard transfers and unfreeze Agents. Set `admissions` to `true` or remove the block to resume. S3 gateways must support conditional object creation for admissions to open.
+
 ### Outbound connections
 
 A hosted tenant's outbound connections (model providers, MCP servers, OAuth, channels) can't reach loopback, private, link-local, metadata and other internal addresses, checked on every connection, redirects included. To let tenants use a model server or MCP server inside your network, list its exact host name, address or CIDR under `egress.allow.hosted`; add the addresses of your own infrastructure (database, object storage, cluster pod and service ranges) under `egress.deny`, which applies to every tenant:

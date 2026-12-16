@@ -16,7 +16,8 @@ public sealed partial class HostedStartupTests
 {
     private static async Task<Replica> StartTransferReplica(
         HostedTestDatabase db,
-        HostedFiles files
+        HostedFiles files,
+        string deploymentExtra = ""
     )
     {
         const string slug = PostgresServer.Tenant;
@@ -26,6 +27,7 @@ public sealed partial class HostedStartupTests
         var local = new IPEndPoint(IPAddress.Loopback, 0);
         var deployment = DeploymentConfiguration.Parse(
             "url: 'http://{slug}.test'\nblobs: {backend: postgres}\nhealth: {port: 3081}\negress: {allow: {hosted: [127.0.0.1]}}\n"
+                + deploymentExtra
         );
         var runtimes = new List<IHostedRuntime>();
         var replica = new TenantReplica(
@@ -66,6 +68,70 @@ public sealed partial class HostedStartupTests
         var run = replica.RunAsync(stop.Token);
         await replica.Serving.WaitAsync(TimeSpan.FromSeconds(30));
         return new(replica, run, stop, replica.Activations!.ActivateAsync(slug), runtimes);
+    }
+
+    [Fact]
+    public async Task Pausing_transfer_admissions_preserves_downloads_cleanup_and_unfreeze()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        using var temp = new TempDirectory();
+        var files = HostedFiles.Create(temp.Path);
+        var request = Request("main", "migrate");
+        string? path = null;
+        foreach (var open in new[] { true, false })
+        {
+            var replica = await StartTransferReplica(
+                db,
+                files,
+                $"agentTransfers: {{admissions: {open}}}\n"
+            );
+            try
+            {
+                await replica.Activation.WaitAsync(TimeSpan.FromSeconds(30));
+                var host = (MainHostRuntime)replica.Runtimes.Single();
+                using var client = SearchClient(replica, host.Host.Sessions.Storage);
+                var status = await client.GetFromJsonAsync<JsonObject>("api/setup/status");
+                Assert.Equal(
+                    open,
+                    (bool)status!["capabilities"]!["agentTransfers"]!["admissions"]!
+                );
+                if (open)
+                {
+                    var started = await Job(await client.PostAsJsonAsync(Endpoint, request));
+                    var ready = await Finish(client, started);
+                    path = Endpoint + "/" + ready["id"];
+                    continue;
+                }
+
+                Assert.True(await Frozen(client, "main"));
+                var replay = await Job(await client.PostAsJsonAsync(Endpoint, request));
+                Assert.Equal(path, Endpoint + "/" + replay["id"]);
+                var package = await client.GetByteArrayAsync(path + "/content");
+                Assert.NotEmpty(package);
+                await Job(await client.DeleteAsync(path));
+                await Job(
+                    await client.PostAsync("api/agents/main/unfreeze", null),
+                    HttpStatusCode.OK
+                );
+                Assert.False(await Frozen(client, "main"));
+                foreach (var job in new[] { Request("main"), Declare(package) })
+                {
+                    var refusal = await Job(
+                        await client.PostAsJsonAsync(Endpoint, job),
+                        HttpStatusCode.ServiceUnavailable
+                    );
+                    Assert.Equal("admissions_closed", (string?)refusal["code"]);
+                }
+            }
+            finally
+            {
+                replica.Stop.Cancel();
+                Assert.Equal(
+                    HostedExit.Stopped,
+                    await replica.Run.WaitAsync(TimeSpan.FromSeconds(30))
+                );
+            }
+        }
     }
 
     private static async Task AwaitPublication(

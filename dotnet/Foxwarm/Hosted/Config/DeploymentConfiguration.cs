@@ -29,6 +29,7 @@ internal sealed record DeploymentConfiguration(
     internal Uri? AccountsOrigin { get; init; }
     internal PlatformModels? Platform { get; init; }
     internal PlatformVectorSettings? PlatformVector { get; init; }
+    internal bool AgentTransferAdmissions { get; init; } = true;
     internal JsonObject DefaultLimits { get; init; } = new();
     internal JsonObject DefaultGrants { get; init; } = new();
 
@@ -112,6 +113,7 @@ internal sealed record DeploymentConfiguration(
             AppConfigurationSplit.RequireDeploymentDocument(root);
             var accountsOrigin = root.ContainsKey("accounts") ? Accounts.AccountSite.Read(root).Origin : null;
             root.Remove("accounts");
+            var transferAdmissions = ReadTransferAdmissions(root);
             // A template is valid when its expansion is: the placeholder stands for a DNS label.
             var validated = root;
             if (SessionWait.Text(root["url"]) is { } url && url.Contains(SlugPlaceholder, StringComparison.Ordinal))
@@ -131,7 +133,13 @@ internal sealed record DeploymentConfiguration(
                 RequiredHealthPort(root),
                 BlobSettings.Parse(root["blobs"]),
                 Foxwarm.Net.EgressRules.Parse(root["egress"])
-            ) { Platform = platform, PlatformVector = platformVector, AccountsOrigin = accountsOrigin };
+            )
+            {
+                Platform = platform,
+                PlatformVector = platformVector,
+                AccountsOrigin = accountsOrigin,
+                AgentTransferAdmissions = transferAdmissions,
+            };
             if (root["operator"] is JsonObject op && op.TryGetPropertyValue("tenantDefaults", out var rawDefaults))
             {
                 if (rawDefaults is not JsonObject groups || groups.Any(p => p.Key is not ("limits" or "grants") || p.Value is not JsonObject))
@@ -149,6 +157,22 @@ internal sealed record DeploymentConfiguration(
         {
             throw new HostedBootstrapException("Deployment configuration: " + error.Message);
         }
+    }
+
+    private static bool ReadTransferAdmissions(JsonObject root)
+    {
+        if (!root.Remove("agentTransfers", out var section))
+            return true;
+        if (section is not JsonObject transfers)
+            throw new InvalidDataException("`agentTransfers` must be a mapping.");
+        foreach (var (key, _) in transfers)
+            if (key != "admissions")
+                throw new InvalidDataException($"`agentTransfers.{key}` isn't a setting.");
+        if (!transfers.TryGetPropertyValue("admissions", out var value))
+            return true;
+        return value is JsonValue scalar && scalar.TryGetValue<bool>(out var enabled)
+            ? enabled
+            : throw new InvalidDataException("`agentTransfers.admissions` must be true or false.");
     }
 
     private static int RequiredHealthPort(JsonObject root)

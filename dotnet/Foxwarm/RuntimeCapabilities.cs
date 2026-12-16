@@ -48,6 +48,9 @@ internal sealed record RuntimeCapabilities(
     /// </summary>
     internal Foxwarm.Limits.TenantLimits? Limits { get; init; }
 
+    /// <summary>Hosted deployments can pause new Agent transfers and retries.</summary>
+    internal bool AgentTransferAdmissions { get; init; } = true;
+
     internal Nodes.TenantProviders? Providers { get; init; }
 
     internal static RuntimeCapabilities File { get; } =

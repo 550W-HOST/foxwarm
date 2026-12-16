@@ -117,6 +117,7 @@ public sealed class AgentTransferHttpTests
             using var guest = Client(host, "synthetic-alice");
             var status = await client.GetFromJsonAsync<JsonObject>("api/setup/status");
             Assert.True((bool)status!["capabilities"]!["agentTransfers"]!["export"]!);
+            Assert.True((bool)status["capabilities"]!["agentTransfers"]!["admissions"]!);
             var request = Request(mode: mode);
             Assert.Equal(
                 HttpStatusCode.Forbidden,
@@ -234,45 +235,6 @@ public sealed class AgentTransferHttpTests
         await Conflict(path + "/fork", new { suffix = "fork" });
         await Conflict(path + "/message", new { text = "unavailable" });
         await Conflict(path + "/message", new { text = "/fork" });
-    }
-
-    [Fact]
-    public async Task Admissions_switch_does_not_disable_existing_exports_cleanup_or_unfreeze()
-    {
-        using var temp = new TempDirectory();
-        var root = await Install(temp);
-        await using var host = await Boot(root);
-        using var client = Client(host);
-        var ready = await Finish(
-            client,
-            await Job(await client.PostAsJsonAsync(Endpoint, Request(mode: "migrate")))
-        );
-        var id = Endpoint + "/" + ready["id"];
-        const string key = "FOXWARM_AGENT_TRANSFERS";
-        var saved = Environment.GetEnvironmentVariable(key);
-        try
-        {
-            Environment.SetEnvironmentVariable(key, "off");
-            var status = await client.GetFromJsonAsync<JsonObject>("api/setup/status");
-            Assert.False((bool)status!["capabilities"]!["agentTransfers"]!["admissions"]!);
-            await Job(await client.GetAsync(id), HttpStatusCode.OK);
-            Assert.NotEmpty(await client.GetByteArrayAsync(id + "/content"));
-            await Job(await client.DeleteAsync(id));
-            await Job(
-                await client.PostAsync("api/agents/previous/unfreeze", null),
-                HttpStatusCode.OK
-            );
-            Assert.False(await Frozen(client, "previous"));
-            var refusal = await Job(
-                await client.PostAsJsonAsync(Endpoint, Request()),
-                HttpStatusCode.ServiceUnavailable
-            );
-            Assert.Equal("admissions_closed", (string?)refusal["code"]);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(key, saved);
-        }
     }
 
     [Fact]

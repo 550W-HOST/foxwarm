@@ -20,8 +20,7 @@ internal sealed partial class TransferService : IAsyncDisposable
     private Guid? current;
     private bool discarded;
     private bool recovered;
-    internal bool Admissions =>
-        store.Enabled && Environment.GetEnvironmentVariable("FOXWARM_AGENT_TRANSFERS") != "off";
+    internal bool Admissions => store.Enabled && manager.Capabilities.AgentTransferAdmissions;
 
     internal JsonObject Capabilities() =>
         new()
