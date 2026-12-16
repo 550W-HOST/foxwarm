@@ -69,6 +69,8 @@ test('Management: moving back into an unmounted center keeps drafts, and hidden 
     assert.equal(await page.$eval(name, node => node.value), 'pending-connection')
     await split(); await visible(`${detached} ${name}`)
     await close('manage:mcp'); await hidden(detached)
+    // The split disappears before the widened center replaces its picker with the navigation column.
+    await visible(`${center}[data-management-nav-visible]`)
     await choose('mcp'); await visible('[data-mcp-add]')
     assert.equal(await page.$(name), null)
 

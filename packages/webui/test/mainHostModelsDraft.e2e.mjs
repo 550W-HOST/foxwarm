@@ -143,6 +143,7 @@ test('Models keeps its footer and draft across navigation, confirms destructive 
     assert.equal(await page.$eval('[data-overview-default-model]', node => node.value), 'local/model-2')
     await expectConfirm(close('manage:models'), true)
     await hidden(detached)
+    await visible(`${center}[data-management-nav-visible]`)
     assert.ok(await page.$eval(config, node => node === window.configEditor && node.textContent.includes('separate config draft')))
     await choose('models')
     await page.waitForFunction(() => document.querySelector('[data-overview-default-model]')?.value === 'local/model-1')

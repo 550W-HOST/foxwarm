@@ -30,4 +30,4 @@ The [system sections](./webui-system-view.md) share one bounded catalog, Node di
 
 ## Verification
 
-`mainHostManagement.e2e.mjs` exercises the real desktop, split, narrow and phone paths, including Task detail navigation, editor identity and save, multi-pane restoration and old links. `sessionListAndWorkbenchState.test.mjs` covers layout migration. Section-specific fixtures exercise actions, first run, load failures, visibility, authorization and popups.
+`mainHostManagement.e2e.mjs` exercises the real desktop, split, narrow and phone paths, including Task detail navigation, editor identity and save, multi-pane restoration and old links. After closing a split that restores the wide column, wait for `data-management-nav-visible` before choosing another section: the narrow picker can still be present until the center observes its new width. `sessionListAndWorkbenchState.test.mjs` covers layout migration. Section-specific fixtures exercise actions, first run, load failures, visibility, authorization and popups.
