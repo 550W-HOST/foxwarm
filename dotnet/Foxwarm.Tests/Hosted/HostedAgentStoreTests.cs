@@ -38,16 +38,24 @@ public sealed partial class HostedAgentStoreTests
             bool installedLayout = false,
             // The Agent metadata document before startup.
             string? agents = null,
-            Func<HostPaths, ModelConfiguration>? configuration = null,
+            bool databaseConfig = false,
             RuntimeCapabilities? capabilities = null
         )
         {
             var fixture = new StoreFixture();
             Func<string, IStorageContext>? storage = null;
+            Func<HostPaths, ModelConfiguration>? configuration = null;
             if (store)
             {
                 var (database, tenant) = await PostgresAgentFilesTests.OpenAsync();
                 fixture.Database = database;
+                if (databaseConfig)
+                {
+                    var documents = new PgConfigDocuments(tenant, "test-replica");
+                    configuration = paths => PostgresConfigDocumentsContractTests.Hosted(
+                        documents, paths.DataRoot, capabilities?.Profile ?? TenantProfile.Hosted
+                    );
+                }
                 storage = root =>
                 {
                     fixture.Storage = HostedTestBackend.Compose(

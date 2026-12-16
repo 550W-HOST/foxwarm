@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
-using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.Storage;
 using Foxwarm.Tools;
@@ -337,12 +336,12 @@ public sealed class HostedAgentFolderEdgeTests(ITestOutputHelper output)
     [InlineData("""[{"id":"ask-candidate","tool":{"source":"node","name":"read"},"path":{"allWithin":"${agent.dir}"},"action":"ask"}]""", "candidate-read")]
     public async Task An_asking_policy_read_and_an_asking_candidate_read_are_each_approved(string rules, string check)
     {
-        // On master; without master over files; without master over documents that, as in the
-        // database, have a locator and no file.
-        foreach (var (hosted, located) in new[] { (false, false), (true, false), (true, true) })
+        // On master; without master over files; without master over PostgreSQL documents
+        // that have a locator and no file.
+        foreach (var (hosted, databaseConfig) in new[] { (false, false), (true, false), (true, true) })
         {
             await using var store = hosted
-                ? await HostedAgentStoreTests.StoreFixture.Create(store: true, configuration: located ? Located : null)
+                ? await HostedAgentStoreTests.StoreFixture.Create(store: true, databaseConfig: databaseConfig)
                 : null;
             await using var folders = hosted ? null : await FoldersAsync();
             var fixture = store?.Inner ?? folders!;
@@ -365,40 +364,6 @@ public sealed class HostedAgentFolderEdgeTests(ITestOutputHelper output)
             Assert.Null(result.FailureMessage());
         }
     }
-
-    // Configuration documents with a locator and no file, as a database's are.
-    private sealed class LocatedDocuments(IConfigDocumentStore inner) : IConfigDocumentStore
-    {
-        public string Locator(ConfigDocumentName name) => "config_documents/" + name;
-
-        public string? PhysicalPath(ConfigDocumentName name) => null;
-
-        public bool DirectEdits => false;
-
-        public bool Exists(ConfigDocumentName name) => inner.Exists(name);
-
-        public byte[]? Read(ConfigDocumentName name) => inner.Read(name);
-
-        public byte[]? ReadBounded(ConfigDocumentName name, int maxBytes) => inner.ReadBounded(name, maxBytes);
-
-        public Task ReplaceAsync(ConfigDocumentName name, byte[] bytes, CancellationToken token, Action<AtomicJsonWriteStage>? stage = null) =>
-            inner.ReplaceAsync(name, bytes, token, stage);
-
-        public Task<bool> TryCreateAsync(ConfigDocumentName name, byte[] bytes, CancellationToken token) =>
-            inner.TryCreateAsync(name, bytes, token);
-    }
-
-    private static ModelConfiguration Located(HostPaths paths) =>
-        new(
-            paths,
-            new ConfigurationSources(
-                new LocatedDocuments(new FileConfigDocuments(paths)),
-                // No deployment layer: the documents hold file mode's settings.
-                null!,
-                hostPaths => new Foxwarm.Secrets.InstanceSecrets(hostPaths.DataRoot),
-                new FileInstanceCredentials(paths.DataRoot)
-            )
-        );
 
     // Replaces the file with a second version after each read, so a capture assembled from
     // several reads mixes versions.
