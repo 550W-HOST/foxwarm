@@ -200,7 +200,12 @@ internal sealed class AcpHistory
             return false;
         var original = record.Message;
         var message = active.ToJson();
-        var clean = last?.Clean == true && !SessionReasoningCleaner.Clear(active.ToJson(), out _);
+        // A legacy clear can leave alternating plain and absent reasoning-only rows. A plain
+        // row after a gap can start a clean range; later empty projections then coalesce.
+        var clean =
+            last is not null
+            && (last.Clean || last.Last + 1 < record.Seq)
+            && !SessionReasoningCleaner.Clear(active.ToJson(), out _);
         var pruned = last?.Pruned == true && active.Role != "tool";
         if (!JsonNode.DeepEquals(original, message))
         {

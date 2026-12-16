@@ -199,6 +199,36 @@ public sealed partial class AcpRuntimeTests
     }
 
     [Fact]
+    public async Task Reasoning_only_gaps_from_cleanup_before_the_first_roll_coalesce()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync();
+        await AppendAsync(
+            f,
+            Enumerable
+                .Range(1, 1200)
+                .Select(i =>
+                    TranscriptRow(
+                        "model",
+                        i % 2 == 0
+                            ? new JsonObject { ["thinking"] = "omit" }
+                            : new JsonObject { ["text"] = "visible " + i }
+                    )
+                )
+        );
+        var lane = f.Owner.Entry.SaveLane;
+        Assert.Equal(600, (await lane.ClearReasoningAsync()).Dropped);
+        await lane.SaveStrictAsync();
+        var snapshot = f.Owner.Entry.Snapshot();
+        Assert.Equal(200, snapshot.History.Count);
+        Assert.InRange(
+            snapshot.AuthorityEnvelope[AcpHistory.Key]!["ranges"]!.AsArray().Count,
+            1,
+            2
+        );
+        Assert.Equal(Enumerable.Range(1, 600).Select(i => 2L * i - 1), VisibleRows(f).Select(Seq));
+    }
+
+    [Fact]
     public async Task Both_edges_and_reasoning_cleanup_apply_across_the_storage_boundary()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
