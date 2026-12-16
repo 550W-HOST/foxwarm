@@ -264,6 +264,7 @@ export type RawProviderInfo = {
   asyncCompact?: boolean
   idleCompactMinutes?: number
   idleCompactMinContextPercent?: number
+  idleCompactSessions?: string[]
   extraFields: string[]
   modelIds: string[]
   modelsForm: ModelsFormKind
@@ -332,6 +333,7 @@ const KNOWN_PROVIDER_FIELDS = new Set([
   'disallowEmptyResponse',
   'idleCompactMinutes',
   'idleCompactMinContextPercent',
+  'idleCompactSessions',
   'targets',
 ])
 
@@ -1205,6 +1207,8 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
         }
       }
 
+      const sessions = resolveYamlAlias(doc, resolvedVal.get('idleCompactSessions', true))
+      const selectors = isSeq(sessions) ? sessions.items.map((item) => scalarString(resolveYamlAlias(doc, item))) : undefined
       providerOrder.push(pKey)
       providers[pKey] = {
         key: pKey,
@@ -1223,6 +1227,7 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
         asyncCompact: scalarBool(resolveYamlAlias(doc, resolvedVal.get('asyncCompact', true))),
         idleCompactMinutes: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinutes', true))),
         idleCompactMinContextPercent: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinContextPercent', true))),
+        idleCompactSessions: selectors?.every((s): s is string => s !== undefined) ? selectors : undefined,
         extraFields,
         modelIds,
         modelsForm,
@@ -1685,6 +1690,7 @@ export type ProviderSettingsPatch = {
   asyncCompact?: boolean | null
   idleCompactMinutes?: number | null
   idleCompactMinContextPercent?: number | null
+  idleCompactSessions?: string[] | null
 }
 
 /**
@@ -1720,6 +1726,7 @@ export function updateProviderSettingsInYaml(raw: string, providerKey: string, p
     'asyncCompact',
     'idleCompactMinutes',
     'idleCompactMinContextPercent',
+    'idleCompactSessions',
   ]
   for (const key of optionalKeys) {
     if (!(key in patch)) continue

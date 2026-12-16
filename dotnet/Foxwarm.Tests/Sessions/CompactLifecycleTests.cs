@@ -19,7 +19,7 @@ public sealed partial class CompactLifecycleTests
         internal AtomicJsonWriteStage? FailingStage;
         internal bool FailNextBusyCommit;
 
-        private CompactFixture()
+        private CompactFixture(HostModels? catalog, TimeProvider? clock)
         {
             var data = Path.Combine(temp.Path, "data");
             var work = Path.Combine(temp.Path, "work");
@@ -53,7 +53,7 @@ public sealed partial class CompactLifecycleTests
                     """{"default":"a","providers":{"a":{"providerType":"openai-responses","baseUrl":"http://localhost","models":["wire"],"contextLimit":20000,"asyncCompact":false}}}"""
                 )!
                 .AsObject();
-            var models = HostModels.Parse(configuration, new JsonObject());
+            var models = catalog ?? HostModels.Parse(configuration, new JsonObject());
             var skillsPath = Path.Combine(temp.Path, "skills");
             var agents = new AgentCatalog(data, work);
             var memory = new AgentMemory(agents, new Skills(agents, skillsPath));
@@ -76,7 +76,6 @@ public sealed partial class CompactLifecycleTests
                 TriggerOverride = _ => Task.CompletedTask,
             };
             Owner.Registry.Add("s");
-            Owner.EnableCommittedNotifications();
             Owner.Compactor = new SessionCompactor(
                 Owner,
                 authorization,
@@ -84,13 +83,18 @@ public sealed partial class CompactLifecycleTests
                 models,
                 options,
                 requests,
-                memory
+                memory,
+                timeProvider: clock
             );
+            Owner.EnableCommittedNotifications();
         }
 
-        internal static async Task<CompactFixture> CreateAsync()
+        internal static async Task<CompactFixture> CreateAsync(
+            HostModels? catalog = null,
+            TimeProvider? clock = null
+        )
         {
-            var fixture = new CompactFixture();
+            var fixture = new CompactFixture(catalog, clock);
             await fixture.Owner.Entry.SaveLane.SaveStrictAsync();
             return fixture;
         }
@@ -124,6 +128,63 @@ public sealed partial class CompactLifecycleTests
             if (Hold) { PlanReached.TrySetResult(); await Task.Delay(Timeout.Infinite, cancellationToken); }
             throw new InvalidOperationException("Pruning should not need a planner request.");
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Idle_timer_checks_the_routed_leaf_on_release_and_again_on_fire(bool revoke)
+    {
+        using var temp = new TempDirectory();
+        var config = new ModelConfiguration(HostPaths.ForDataRoot(temp.Path, environment: _ => null));
+        Task SaveAsync(string selectors) => config.SaveAsync(new JsonObject
+        {
+            ["yaml"] = $$"""
+                default: route
+                defaults: { idleCompactMinutes: 2, idleCompactSessions: ["*/main"] }
+                providers:
+                  route: { providerType: session-hash, targets: [a/wire] }
+                  a:
+                    providerType: openai-responses
+                    baseUrl: http://localhost
+                    asyncCompact: false
+                    contextLimit: 20000
+                    idleCompactSessions: {{selectors}}
+                    models: [wire]
+                """,
+        });
+        await SaveAsync("[]");
+        var clock = new ManualWsClock();
+        await using var fixture = await CompactFixture.CreateAsync(config.Models, clock);
+        fixture.Planner.Hold = true;
+        await fixture.SeedAsync();
+        await fixture.Owner.Registry.HostFor("s").AppendHistoryMessageStrictAsync(
+            JsonNode.Parse("""
+                {"role":"model","parts":[{"text":"done"}],"__meta":{"modelId":"a/wire",
+                  "llmRequestTiming":{"startedAt":0},"usage":{"contextTokens":12000}}}
+                """)!.AsObject()
+        );
+
+        var compactor = fixture.Owner.Compactor;
+        fixture.Owner.Entry.NotifyProcessorReleased();
+        Assert.False(compactor.IdleScheduled);
+        await SaveAsync("[other, s]");
+        fixture.Owner.Entry.NotifyProcessorReleased();
+        Assert.True(compactor.IdleScheduled);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(0, fixture.Planner.Requests);
+        if (revoke)
+            await SaveAsync("[other]");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await compactor.DrainIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        if (revoke)
+        {
+            Assert.False(compactor.IdleScheduled);
+            Assert.False(compactor.Active);
+            Assert.Equal(0, fixture.Planner.Requests);
+            Assert.True((await compactor.StartManualAsync()).Started);
+        }
+        await fixture.Planner.PlanReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Theory]

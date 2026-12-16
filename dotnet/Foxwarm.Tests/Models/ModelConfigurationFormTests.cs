@@ -48,8 +48,9 @@ public sealed class ModelConfigurationFormTests
             {
                 ["yaml"] = """
                 {"default":"b/m","providers":{
-                  "a":{"models":["m","n"]},
+                  "a":{"idleCompactSessions":["*/main"],"models":[{"id":"m","idleCompactSessions":[]},"n"]},
                   "b":{"providerType":"openai-ws","sameProviderAs":"a","models":["m"],
+                       "idleCompactSessions":["team/*"],
                        "wsKeepAliveMs":0,"wsIdleTimeoutMs":5000,"wsMaxAgeMs":6000,"wsMaxIdleConnections":2},
                   "c":{"providerType":"anthropic","baseUrl":"http://localhost","messageThreads":true,"models":["m"]}
                 }}
@@ -79,11 +80,15 @@ public sealed class ModelConfigurationFormTests
             "models config"
         );
         Assert.Null(saved["providers"]!["b"]!["sameProviderAs"]);
+        Assert.False(saved["providers"]!["b"]!.AsObject().ContainsKey("idleCompactSessions"));
         Assert.False(saved["providers"]!["c"]!.AsObject().ContainsKey("messageThreads"));
         Assert.True(configuration.Capture().Resolve("c").IsVirtual);
         Assert.Null(saved["providers"]!["b"]!["models"]);
         var catalog = configuration.Capture();
         Assert.Equal("b", catalog.DefaultKey);
+        Assert.False(catalog.Resolve("a/m").AllowsIdleCompaction("team/main"));
+        Assert.True(catalog.Resolve("a/n").AllowsIdleCompaction("team/main"));
+        Assert.False(catalog.Resolve("a/n").AllowsIdleCompaction("team/other"));
         var route = catalog.Resolve("b");
         Assert.True(route.IsVirtual);
         Assert.Equal(strategy, route.ProviderType);

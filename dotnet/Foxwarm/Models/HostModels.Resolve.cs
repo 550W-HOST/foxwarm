@@ -242,36 +242,25 @@ internal sealed partial class HostModels
             FallbackSource: asyncCompactPick.FallbackSource
         );
 
-        foreach (var scope in new[] { defaults, provider, model })
-            if (scope is not null)
-                ValidateIdleCompact(scope);
-        var idleMinPick = Pick(
-            (model?["idleCompactMinutes"]?.DeepClone(), "model"),
-            (provider["idleCompactMinutes"]?.DeepClone(), "provider"),
-            (defaults["idleCompactMinutes"]?.DeepClone(), "defaults"),
-            (JsonValue.Create(0), "standard")
-        );
-        config["idleCompactMinutes"] = idleMinPick.Value.DeepClone();
-        fields["idleCompactMinutes"] = new ResolvedFieldProvenance(
-            idleMinPick.Value,
-            idleMinPick.Source,
-            FallbackValue: idleMinPick.FallbackValue,
-            FallbackSource: idleMinPick.FallbackSource
-        );
-
-        var idlePctPick = Pick(
-            (model?["idleCompactMinContextPercent"]?.DeepClone(), "model"),
-            (provider["idleCompactMinContextPercent"]?.DeepClone(), "provider"),
-            (defaults["idleCompactMinContextPercent"]?.DeepClone(), "defaults"),
-            (JsonValue.Create(.5), "standard")
-        );
-        config["idleCompactMinContextPercent"] = idlePctPick.Value.DeepClone();
-        fields["idleCompactMinContextPercent"] = new ResolvedFieldProvenance(
-            idlePctPick.Value,
-            idlePctPick.Source,
-            FallbackValue: idlePctPick.FallbackValue,
-            FallbackSource: idlePctPick.FallbackSource
-        );
+        void ResolveIdleSetting(string field, JsonNode standard)
+        {
+            var pick = Pick(
+                (model?[field], "model"),
+                (provider[field], "provider"),
+                (defaults[field], "defaults"),
+                (standard, "standard")
+            );
+            config[field] = pick.Value.DeepClone();
+            fields[field] = new ResolvedFieldProvenance(
+                pick.Value.DeepClone(),
+                pick.Source,
+                FallbackValue: pick.FallbackValue?.DeepClone(),
+                FallbackSource: pick.FallbackSource
+            );
+        }
+        ResolveIdleSetting("idleCompactMinutes", 0);
+        ResolveIdleSetting("idleCompactMinContextPercent", .5);
+        ResolveIdleSetting("idleCompactSessions", new JsonArray("*"));
 
         var disallowEmptyPick = Pick(
             (model?["disallowEmptyResponse"]?.DeepClone(), "model"),
@@ -702,8 +691,29 @@ internal sealed partial class HostModels
         return ((long)value).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    private static bool ValidIdleSelector(string? selector)
+    {
+        if (string.IsNullOrWhiteSpace(selector))
+            return false;
+        if (selector is "*" or "*/main")
+            return true;
+        if (selector.EndsWith("/*", StringComparison.Ordinal))
+            return SessionIdentity.IsValidAgent(selector[..^2]);
+        return !selector.Contains('*') && SessionIdentity.IsValid(selector);
+    }
+
     internal static void ValidateIdleCompact(JsonObject scope)
     {
+        if (scope.TryGetPropertyValue("idleCompactSessions", out var raw))
+        {
+            if (raw is not JsonArray selectors)
+                throw new InvalidDataException("idleCompactSessions must be an array of strings.");
+            foreach (var item in selectors)
+                if (!ValidIdleSelector(SessionWait.Text(item)))
+                    throw new InvalidDataException(
+                        "idleCompactSessions entries must be a Session ID, agent/*, */main or *."
+                    );
+        }
         foreach (var field in new[] { "idleCompactMinutes", "idleCompactMinContextPercent" })
         {
             if (!scope.ContainsKey(field))
@@ -744,10 +754,13 @@ internal sealed partial class HostModels
                             or "textRedaction"
                             or "idleCompactMinutes"
                             or "idleCompactMinContextPercent"
+                            or "idleCompactSessions"
                         )
                     && !ResponsesWsSettings.Fields.Contains(field)
                 )
                     throw new InvalidDataException(label + " has unsupported field " + field + ".");
+        if (modelsScope)
+            ValidateIdleCompact(scope);
         if (modelsScope && scope.ContainsKey("retryIntervalsMs"))
             _ = ReadRetryIntervals(scope);
         if (modelsScope && scope.ContainsKey("textRedaction"))

@@ -38,6 +38,27 @@ internal sealed record ConcreteHostModel(
     internal ModelResolutionInfo? Resolution { get; init; }
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
     internal bool IsPlatform { get; init; }
+
+    internal bool AllowsIdleCompaction(string sessionId)
+    {
+        if (Configuration["idleCompactSessions"] is not JsonArray selectors)
+            return true;
+        var agent = SessionIdentity.Agent(sessionId);
+        var agentSelector = agent + "/*";
+        foreach (var item in selectors)
+        {
+            var selector = SessionWait.Text(item);
+            if (
+                selector == "*"
+                || selector == sessionId
+                || selector == agentSelector
+                || selector == "*/main" && sessionId == SessionIdentity.Build(agent, "main")
+            )
+                return true;
+        }
+        return false;
+    }
+
     internal Uri BaseUri =>
         new(
             BaseUrl ?? throw new InvalidDataException("Selected model has no base URL."),
@@ -78,6 +99,7 @@ internal sealed partial class HostModels
         "asyncCompact",
         "idleCompactMinutes",
         "idleCompactMinContextPercent",
+        "idleCompactSessions",
         "disallowEmptyResponse",
         "keepReasoningOnError",
         MessageEffort.Option,

@@ -106,6 +106,24 @@ function diffLineCount(before, after) {
   return changed
 }
 
+test('provider idle Session lists preserve the distinction between inherited and empty', () => {
+  const raw = `defaults:
+  idleCompactSessions: &sessions ["*/main", "team/*"]
+providers:
+  a:
+    idleCompactSessions: *sessions
+    models: [m]
+  b:
+    models: [m]
+`
+  const info = mod.inspectModelsYaml(raw)
+  assert.deepEqual(info.providers.a.idleCompactSessions, ['*/main', 'team/*'])
+  assert.equal(info.providers.b.idleCompactSessions, undefined)
+  const edited = mod.updateProviderSettingsInYaml(raw, 'b', { idleCompactSessions: [] })
+  assert.deepEqual(mod.inspectModelsYaml(edited).providers.b.idleCompactSessions, [])
+  assert.equal(mod.updateProviderSettingsInYaml(edited, 'b', { idleCompactSessions: null }), raw)
+})
+
 test('minimal one-line diff preserves comments, quotes, anchors and flow sequences verbatim', () => {
   const original = `# Top file comment
 default: "relay/alpha-pro" # default comment

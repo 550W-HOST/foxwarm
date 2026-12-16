@@ -79,6 +79,7 @@ internal static class ModelEffectivePreview
         "disallowEmptyResponse",
         "idleCompactMinutes",
         "idleCompactMinContextPercent",
+        "idleCompactSessions",
     ];
 
     internal static JsonObject Build(
@@ -702,6 +703,7 @@ internal static class ModelEffectivePreview
                 "disallowEmptyResponse",
                 "idleCompactMinutes",
                 "idleCompactMinContextPercent",
+                "idleCompactSessions",
             }
         )
             if (!JsonEqual(left.Configuration[field], right.Configuration[field]))

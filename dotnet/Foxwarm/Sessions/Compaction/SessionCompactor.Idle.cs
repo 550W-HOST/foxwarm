@@ -85,7 +85,11 @@ internal sealed partial class SessionCompactor
         var minutes = SessionWait.Number(model.Configuration["idleCompactMinutes"]) ?? 0;
         var fraction =
             SessionWait.Number(model.Configuration["idleCompactMinContextPercent"]) ?? .5;
-        if (minutes <= 0 || request.Total / model.ContextLimit <= fraction)
+        if (
+            minutes <= 0
+            || request.Total / model.ContextLimit <= fraction
+            || !model.AllowsIdleCompaction(snapshot.Id)
+        )
             return null;
         return new IdleDue(request, Math.Ceiling(request.StartedAt + minutes * 60_000));
     }

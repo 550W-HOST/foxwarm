@@ -53,6 +53,7 @@ test('Overview edits surgically keeping comments, longContext, undeclared provid
 default: official/${sampleModel.id}
 defaults:
   idleCompactMinutes: 45
+  idleCompactSessions: ["*/main"]
 providers:
   # Official provider comment
   official:
@@ -63,6 +64,7 @@ providers:
     models:
       - id: ${sampleModel.id} # inline model comment
         contextLimit: ${sampleModel.settings.contextLimit}
+        idleCompactSessions: ["*/main"]
         xCustomField: keep-unknown-field
         pricing:
           input: 5
@@ -79,6 +81,7 @@ providers:
   undeclared:
     baseUrl: https://undeclared.example/v1
     apiKey: synthetic-undeclared-key-123456
+    idleCompactSessions: []
     models:
       - undeclared-model
   advisor: official/${sampleModel.id}
@@ -196,9 +199,12 @@ providers:
     assert(savedYaml.includes('above: 200000'), 'pricing.longContext.above preserved on disk')
     assert(savedYaml.includes('cacheWrite: 7') && savedYaml.includes('webSearchPerCall: 0.01'))
     assert(!savedYaml.includes(`contextLimit: ${sampleModel.settings.contextLimit}`), 'redundant contextLimit removed')
+    assert(savedYaml.includes('  idleCompactSessions: ["*/main"]'), 'default Session list retained')
+    assert(!savedYaml.includes('        idleCompactSessions:'), 'redundant model Session list removed')
     assert(savedYaml.includes('quick:'), 'new alias saved')
     const undeclaredSection = savedYaml.slice(savedYaml.indexOf('undeclared:'), savedYaml.indexOf('advisor:'))
     assert(undeclaredSection.includes('contextLimit: 250000'), 'provider contextLimit saved')
+    assert(undeclaredSection.includes('idleCompactSessions: []'), 'explicit opt-out preserved')
     assert(!undeclaredSection.includes('providerType:'), 'undeclared providerType stayed undeclared')
   } catch (error) {
     await fixture.retainDiagnostics()
