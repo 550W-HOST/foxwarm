@@ -28,7 +28,7 @@ On a preview host, cookie-authenticated WebSocket upgrades (HTTP/1.1 `Upgrade` o
 
 A preview is `{id, node, port, createdAt}` in the `previews` state document (`state/previews.json` in file mode, the tenant's PostgreSQL state document in hosted mode, carried by import). Creation is idempotent per (Node, port); deletion revokes the URL, its cookies and its open connections. `id` is 10 random characters of lowercase RFC 4648 base32. Hostnames: file mode `<id>.<previewDomain>`, hosted `<id>--<slug>.<previewDomain>`; a slug longer than 51 characters can't have previews (63-character DNS label). The scheme and port follow the WebUI's public origin.
 
-`previewDomain` is a top-level app setting in file mode and a deployment path in hosted mode (`deployment.yaml`); changing it needs a restart. The hosted front recognises the suffix and routes by slug through `HostnameDirectory` without `tenant_hostnames` rows; the tenant runtime looks the ID up in its own document, and an unknown ID is 404.
+`previewDomain` is a top-level app setting in file mode and a deployment path in hosted mode (`deployment.yaml`); changing it needs a restart. The [app schema](./shared-config-schemas.md) suggests the suffix only for local configuration. `previewStreams` and `previewIdleSeconds` are hosted tenant limits; the file-mode limits below are fixed. The hosted front recognises the suffix and routes by slug through `HostnameDirectory` without `tenant_hostnames` rows; the tenant runtime looks the ID up in its own document, and an unknown ID is 404.
 
 ## Authentication
 

@@ -1562,6 +1562,12 @@ var APP_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     url: { type: "string", pattern: "^https?://", description: "Public HTTP(S) base URL used in Node setup instructions. May include a deployment path; requires restart." },
+    previewDomain: {
+      type: "string",
+      maxLength: 189,
+      pattern: "^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
+      description: "DNS suffix for Node HTTP previews. Use a separate domain with wildcard DNS and a wildcard certificate for HTTPS. Omit to disable previews. Requires restart."
+    },
     access: {
       type: "object",
       additionalProperties: false,

@@ -34,9 +34,17 @@ test('hosted application YAML has no local runtime completions and rejects their
   const { schema } = schemas.YAML_CONFIG_SCHEMAS.find(entry => entry.fileMatch.includes('**/foxwarm-hosted-config.yaml'))
   const validate = new Ajv({ strict: false }).compile(schema)
   assert(validate({ sessionAutoTitle: false }))
-  for (const key of ['acpRuntimes', 'claudeCode']) {
+  for (const key of ['acpRuntimes', 'claudeCode', 'previewDomain']) {
     assert.equal(schema.properties[key], undefined)
     assert.equal(validate({ [key]: {} }), false)
+  }
+})
+
+test('app YAML accepts a preview DNS suffix and rejects a wildcard, URL or oversized label', () => {
+  const validate = new Ajv({ strict: false }).compile(schemas.APP_CONFIG_SCHEMA)
+  assert(validate({ previewDomain: 'app-previews.example.test' }))
+  for (const previewDomain of ['*.example.test', 'https://example.test', `${'x'.repeat(64)}.test`]) {
+    assert.equal(validate({ previewDomain }), false)
   }
 })
 
