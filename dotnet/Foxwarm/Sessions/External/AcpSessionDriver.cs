@@ -607,8 +607,8 @@ internal sealed class AcpSessionDriver(
 
     private bool CaptureOptions()
     {
-        if (selectors.Options.Count == 0)
-            return AcpControls.Remove("configOptions");
+        // An empty list is a discovery result. Before discovery (e.g. after Clear) the
+        // list is absent, so the picker can distinguish unavailable from still unknown.
         if (JsonNode.DeepEquals(AcpControls["configOptions"], selectors.Options))
             return false;
         AcpControls["configOptions"] = selectors.Options.DeepClone();

@@ -92,7 +92,7 @@ const zh: Translation<typeof en> = {
   'composer.externalRuntime.effort': '推理强度',
   'composer.externalRuntime.context': '上下文占用',
   'composer.externalRuntime.cost': '会话累计预估费用',
-  'composer.externalRuntime.turn': '上个已完成回合的 token 用量',
+  'composer.externalRuntime.turn': '最近已完成轮次的 token 用量',
   'composer.externalRuntime.input': '输入',
   'composer.externalRuntime.output': '输出',
   'composer.externalRuntime.read': '缓存读取',

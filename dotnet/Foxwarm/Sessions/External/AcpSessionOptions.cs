@@ -110,12 +110,17 @@ internal sealed class AcpSessionOptions
             && (
                 SessionWait.Text(node) is not { Length: > 0 } value
                 || !Offered(controls?["configOptions"], field, value)
-                || field == ThoughtLevel && Pending(controls, selection, Model)
+                || field == ThoughtLevel && ModelPending(controls, selection)
             )
         )
             throw new InvalidDataException("This option is unavailable for the current model.");
         if (field == Model && !JsonNode.DeepEquals(selection[field], node))
-            selection.Remove(ThoughtLevel);
+        {
+            // Pinning the runtime's current model keeps the effort chosen from this menu.
+            // Switching from a different explicit model or releasing a pin resets it.
+            if (selection[Model] is not null || !CurrentModel(controls, node))
+                selection.Remove(ThoughtLevel);
+        }
         if (node is null)
             selection.Remove(field);
         else
@@ -123,10 +128,16 @@ internal sealed class AcpSessionOptions
         return selection.Count > 0 ? selection : null;
     }
 
-    private static bool Pending(JsonObject? controls, JsonObject? selection, string field) =>
-        !JsonNode.DeepEquals(selection?[field], controls?["appliedSelection"]?[field])
-        || selection?[field] is { } requested
-            && !JsonNode.DeepEquals(requested, controls?["configOptions"]?[field]?["currentValue"]);
+    private static bool CurrentModel(JsonObject? controls, JsonNode? model) =>
+        SessionWait.Text(model) is { } value
+        && value == SessionWait.Text(controls?["configOptions"]?[Model]?["currentValue"])
+        && Offered(controls?["configOptions"], Model, value);
+
+    // A confirmed model's effort menu is usable even if setup failed before prompt submission.
+    private static bool ModelPending(JsonObject? controls, JsonObject? selection) =>
+        selection?[Model] is { } model
+            ? !CurrentModel(controls, model)
+            : controls?["appliedSelection"]?[Model] is not null;
 
     // Full controls belong to the exact Session only. The shared catalog/list projection keeps
     // the observed model and usage without carrying every Session's menu around.
@@ -140,9 +151,15 @@ internal sealed class AcpSessionOptions
             external["selection"] = selection.DeepClone();
         if (controls?["configOptions"] is JsonObject options)
             external["configOptions"] = options.DeepClone();
-        if (Pending(controls, selection, Model))
+        if (ModelPending(controls, selection))
             external["pendingModel"] = true;
-        if (Pending(controls, selection, ThoughtLevel))
+        var effort = SessionWait.Text(selection?[ThoughtLevel]);
+        if (
+            effort != SessionWait.Text(controls?["appliedSelection"]?[ThoughtLevel])
+            || effort is not null
+                && effort
+                    != SessionWait.Text(controls?["configOptions"]?[ThoughtLevel]?["currentValue"])
+        )
             external["pendingThoughtLevel"] = true;
     }
 }

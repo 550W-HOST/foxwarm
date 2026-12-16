@@ -6,14 +6,14 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 const sessionId = 'agent-session'
 const update = data => console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: data } }))
 const control = process.env.ACP_TEST_CONTROL
-let model = 'swift', effort = 'default'
+let model = 'swift', effort = 'default', atlasOptions
 const select = (id, category, currentValue, values) => ({
   id, category, type: 'select', name: id, currentValue,
   options: Object.entries(values).map(([value, name]) => ({ value, name })),
 })
 const options = () => ({ configOptions: [
   select('family', 'model', model, { swift: 'Swift', atlas: 'Atlas' }),
-  select('effort', 'thought_level', effort, model === 'swift' ? { default: 'Default', low: 'Low' } : { default: 'Default', high: 'High' }),
+  select('effort', 'thought_level', effort, model === 'swift' ? { default: 'Default', low: 'Low' } : atlasOptions),
   select('mode', 'mode', 'default', { default: 'Default', plan: 'Plan' }),
 ] })
 for await (const line of createInterface({ input: process.stdin })) {
@@ -27,8 +27,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }))
     await client.listTools()
     await client.close()
-    const retired = (await (await fetch(control + '/settings')).json()).retired
-    reply({ sessionId, ...(retired ? { configOptions: [] } : options()) })
+    const settings = await (await fetch(control + '/settings')).json()
+    atlasOptions = settings.atlasOptions
+    reply({ sessionId, ...(settings.retired ? { configOptions: [] } : options()) })
   }
   if (method === 'session/set_config_option') {
     if (params.configId === 'family') model = params.value

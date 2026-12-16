@@ -127,6 +127,10 @@ public sealed partial class AcpRuntimeTests
         await Assert.ThrowsAsync<InvalidDataException>(() => SelectAsync(f, "mode", "plan"));
         await Assert.ThrowsAsync<InvalidDataException>(() => SelectAsync(f, "model", "hidden"));
         await SelectAsync(f, "thoughtLevel", "light");
+        await SelectAsync(f, "model", "a");
+        var pinned = f.Owner.BuildDto()["externalRuntime"]!;
+        Assert.Null(pinned["pendingModel"]);
+        Assert.Equal("light", SessionWait.Text(pinned["selection"]!["thoughtLevel"]));
         await SelectAsync(f, "model", "b");
         var pending = f.Owner.BuildDto()["externalRuntime"]!;
         Assert.True(pending["pendingModel"]!.GetValue<bool>());
@@ -274,7 +278,7 @@ public sealed partial class AcpRuntimeTests
             Assert.Equal(frontier, SessionWait.Number(f.Checkpoint["submittedThroughSeq"]));
             Assert.True(f.Owner.BuildDto()["externalRuntime"]!["canContinue"]!.GetValue<bool>());
         }
-        Assert.Null(f.Owner.BuildDto()["externalRuntime"]!["configOptions"]);
+        Assert.Empty(f.Owner.BuildDto()["externalRuntime"]!["configOptions"]!.AsObject());
         Assert.True(f.Owner.BuildDto()["externalRuntime"]!["pendingModel"]!.GetValue<bool>());
         await SelectAsync(f, "model", null);
         await f.RunAsync(
@@ -290,7 +294,7 @@ public sealed partial class AcpRuntimeTests
         Assert.Equal("complete", SessionWait.Text(f.Checkpoint["status"]));
         Assert.True(SessionWait.Number(f.Checkpoint["submittedThroughSeq"]) > frontier);
         Assert.False(f.Owner.BuildDto()["externalRuntime"]!["canContinue"]!.GetValue<bool>());
-        Assert.Null(f.Owner.BuildDto()["externalRuntime"]!["configOptions"]);
+        Assert.Empty(f.Owner.BuildDto()["externalRuntime"]!["configOptions"]!.AsObject());
     }
 
     [Fact]

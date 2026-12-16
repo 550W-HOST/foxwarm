@@ -9,9 +9,9 @@ import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
 const shots = process.env.FOXWARM_ACP_SHOTS
 const prompts = []
-let retired = false
+let retired = false, atlasOptions = { default: 'Default', high: 'High' }
 const agent = createServer(async (request, response) => {
-  if (request.url === '/settings') return response.end(JSON.stringify({ retired }))
+  if (request.url === '/settings') return response.end(JSON.stringify({ retired, atlasOptions }))
   const { searchParams } = new URL(request.url, 'http://localhost')
   let body = ''
   for await (const chunk of request) body += chunk
@@ -82,9 +82,24 @@ try {
   }
   assert.deepEqual((await readSelectOptions(page, effort)).map(it => it.value), ['', 'default', 'low'])
   await shot('02-turn')
+  // Explicitly pinning the reported model preserves the effort chosen on auto. The
+  // operator can change that effort right away, but not use it on a different model.
+  const selected = (selector, value) => page.waitForFunction((selector, value) => {
+    const control = document.querySelector(selector)
+    return control && !control.disabled && control.value === value
+  }, {}, selector, value)
+  await chooseSelectOption(page, effort, 'low')
+  await selected(effort, 'low')
+  await chooseSelectOption(page, model, 'swift')
+  await selected(model, 'swift')
+  await selected(effort, 'low')
+  await chooseSelectOption(page, effort, 'default')
+  await selected(effort, 'default')
+  assert.deepEqual((await state()).externalRuntime.selection, { model: 'swift', thoughtLevel: 'default' })
+  await shot('07-pin')
   await chooseSelectOption(page, model, 'atlas')
-  await page.waitForSelector(`${panel} [role=status]`)
-  assert.equal(await page.$(effort), null)
+  await page.waitForSelector(effort, { hidden: true })
+  assert.equal((await fixture.api('POST', route + '/acp-model', { thoughtLevel: 'low' })).status, 400)
   assert.equal((await state()).externalRuntime.model, 'swift')
   await shot('03-pending')
   await page.keyboard.press('Escape')
@@ -122,26 +137,57 @@ try {
   assert(await page.$eval(panel, el => el.getBoundingClientRect().right <= window.innerWidth && el.scrollWidth <= el.clientWidth))
   assert.equal(await page.$eval(effort, el => el.value), 'high')
   await shot('04-mobile')
-  // If a saved value disappears, the user can still remove it and Continue the retained input.
   await page.tap(trigger)
-  retired = true
-  assert.equal((await fixture.api('POST', route + '/message', { text: 'Return to the runtime settings.' })).status, 202)
   const resume = '[data-processing-status-slot] button::-p-text(继续)'
+  async function failAfterClear(text) {
+    const before = prompts.length
+    assert.equal((await fixture.api('POST', route + '/message', { text: '/session clear' })).status, 200)
+    await until(async () => (await state()).externalRuntime.status === 'new', 'context cleared')
+    assert.equal((await state()).externalRuntime.configOptions, undefined)
+    assert.equal((await fixture.api('POST', route + '/message', { text })).status, 202)
+    await until(async () => {
+      const session = await state()
+      return !session.busy && session.externalRuntime.canContinue && session.externalRuntime.configOptions
+    }, 'retired selection rejected before prompt')
+    await page.waitForSelector(resume, { visible: true })
+    assert.equal(prompts.length, before)
+    await showPanel()
+    await page.waitForSelector(`${panel} [role=alert]`)
+  }
+  // The new process accepted the model and offered an updated effort menu. Use it
+  // immediately, before a single prompt has been submitted to this fresh context.
+  atlasOptions = { default: 'Default', medium: 'Medium' }
+  await failAfterClear('Recover the new effort.')
+  assert.deepEqual(await page.$$eval(`${effort} option`, options => options.map(option => [option.value, option.disabled])), [['', false], ['default', false], ['medium', false], ['high', true]])
+  await shot('08-reselect-effort')
+  await page.select(effort, 'medium')
+  await selected(effort, 'medium')
+  await page.waitForSelector(`${panel} [role=alert]`, { hidden: true })
+  await page.tap(trigger)
+  await page.tap(resume)
+  const recovered = await until(() => prompts[3], 'resumed with replacement effort')
+  assert.equal(recovered.model, 'atlas')
+  assert.equal(recovered.effort, 'medium')
+  assert(recovered.body.includes('Recover the new effort.'))
+  recovered.finish('Recovered.')
+  await page.waitForSelector('[data-chat-session-id="controls"] ::-p-text(Recovered.)')
   await until(async () => {
     const session = await state()
-    return !session.busy && session.externalRuntime.canContinue && !session.externalRuntime.configOptions
-  }, 'retired selection rejected before prompt')
-  await page.waitForSelector(resume, { visible: true })
-  assert.equal(prompts.length, 3)
+    return !session.busy && session.externalRuntime.status === 'complete'
+  }, 'recovery completed')
+  // A successful open that discovers no options still lets the operator clear the choice.
+  retired = true
+  await failAfterClear('Return to the runtime settings.')
+  await page.tap(trigger)
   await shot('05-interrupted')
   await showPanel()
   assert.deepEqual(await page.$$eval(`${model} option`, options => options.map(option => [option.value, option.disabled])), [['', false], ['atlas', true]])
   await shot('06-recover')
   await page.select(model, '')
   await until(async () => !(await state()).externalRuntime.selection, 'follow runtime')
-  await page.tap(trigger)
+  await page.waitForSelector(panel, { hidden: true })
   await page.tap(resume)
-  const last = await until(() => prompts[3], 'resumed prompt')
+  const last = await until(() => prompts[4], 'resumed prompt')
   assert(last.body.includes('Return to the runtime settings.'))
   assert.equal(last.model, 'swift')
   assert.equal(last.effort, 'default')

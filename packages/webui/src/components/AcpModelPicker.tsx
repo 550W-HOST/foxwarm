@@ -48,11 +48,11 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
   const model = configOptions?.model
   const effort = configOptions?.thoughtLevel
   const effortName = (value?: string) => effort?.options.find(choice => choice.value === value)?.name || value
-  const observed = [runtime?.model || t('composer.externalRuntime.configuredModel'), effortName(runtime?.thoughtLevel)].filter(Boolean).join(' · ')
+  const observed = [runtime?.model, effortName(runtime?.thoughtLevel)].filter(Boolean).join(' · ')
   const unavailable = (field: AcpField) => {
     const selected = selection?.[field]
     const selector = configOptions?.[field]
-    return !!selected && (!!selector || runtime?.status !== 'new') && !selector?.options.some(option => option.value === selected)
+    return !!selected && !!configOptions && !selector?.options.some(option => option.value === selected)
   }
   const needsChoice = unavailable('model') || !pendingModel && unavailable('thoughtLevel')
   const available = !!(model || effort || selection || pending || context || estimate || counts.length)
@@ -66,7 +66,7 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
   useEffect(() => { if (visible) panel.current?.focus({ preventScroll: true }) }, [visible])
   useEffect(() => () => request.current?.abort(), [])
 
-  if (!available) return <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name })}>{name} · {observed}</span>
+  if (!available) return <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name })}>{name} · {observed || t('composer.externalRuntime.configuredModel')}</span>
 
   async function change(field: AcpField, value: string) {
     if (request.current || !onChange || disabled) return
@@ -106,12 +106,13 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
   const horizontal = anchor && clampAnchoredMenuHorizontally({ anchorLeft: anchor.left, anchorRight: anchor.right, menuWidth: 344, viewport: readHorizontalViewportBounds(), align: 'start' })
   const above = !!anchor && anchor.top >= window.innerHeight - anchor.bottom
   const nextModel = selection?.model
-  const display = pendingModel ? model?.options.find(item => item.value === nextModel)?.name || nextModel || follow : runtime?.model || name
+  const selectedName = model?.options.find(item => item.value === nextModel)?.name || nextModel
+  const display = pendingModel ? selectedName || follow : runtime?.model || selectedName || name
   const displayEffort = pendingModel ? null : pendingThoughtLevel ? effortName(selection?.thoughtLevel) || follow : effortName(runtime?.thoughtLevel)
   return <>
     <button type="button" ref={trigger} data-acp-trigger aria-expanded={open} aria-controls={open ? id : undefined} aria-haspopup="dialog"
       className="foxwarm-model-selector-trigger inline-flex h-8 min-w-0 max-w-[30rem] shrink items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-fw-text-muted hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
-      onClick={() => setOpen(!open)} title={`${title} · ${observed}`}>
+      onClick={() => setOpen(!open)} title={observed ? `${title} · ${observed}` : title}>
       {pending && <Clock3 size={14} className={`shrink-0 ${needsChoice ? 'text-fw-warning' : 'text-fw-accent'}`} aria-label={t(needsChoice ? 'composer.externalRuntime.reselect' : 'composer.externalRuntime.pending')} />}
       <span className="truncate"><span className="font-medium text-fw-text-strong">{display}</span>{displayEffort && ` · ${displayEffort}`}{display !== name && ` · ${name}`}{estimate && ` · ${estimate}`}</span>
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
@@ -122,7 +123,7 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
         style={{ left: horizontal.left, width: Math.min(344, horizontal.maxWidth), top: above ? 'auto' : anchor.bottom + 6, bottom: above ? window.innerHeight - anchor.top + 6 : 'auto', maxHeight: Math.max(0, (above ? anchor.top : window.innerHeight - anchor.bottom) - 14) }}>
         <div className="border-b border-fw-border bg-fw-surface-sunken px-3 py-2">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-fw-text-strong"><ModelFamilyMark modelId={runtime?.model} />{title}</div>
-          <div className="mt-1 break-words text-xs text-fw-text-muted">{t('composer.externalRuntime.observed', { value: observed })}</div>
+          {observed && <div className="mt-1 break-words text-xs text-fw-text-muted">{t('composer.externalRuntime.observed', { value: observed })}</div>}
         </div>
         {(selection || model || effort || pending || error) && <div className="space-y-2 p-3">
           <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">

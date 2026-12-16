@@ -32,7 +32,7 @@ The dialog shows a configured runtime as unavailable when the Main server can't 
 
 ## Model and usage
 
-In administrator Chat, open the runtime label beside the message box. The first run discovers which models and reasoning effort levels the runtime offers. The menu shows the last reported model and the settings for the next run. A model change resets your effort choice; the new model's options appear when it starts.
+In administrator Chat, open the runtime label beside the message box. The first run discovers which models and reasoning effort levels the runtime offers. The menu shows the last reported model and the settings for the next run. Pinning the current model keeps your effort choice. Switching models resets it; you can choose a new effort as soon as the runtime confirms the new model, even if an earlier effort setting failed.
 
 Use **Let agy choose** (or the equivalent for your runtime) to follow the runtime's choice when it starts or resumes. A **Default** option in its own list explicitly asks for that value. Clear keeps your choices and starts a new context. If a choice stops working, remove it or pick another, then use **Continue** to submit the retained input.
 
