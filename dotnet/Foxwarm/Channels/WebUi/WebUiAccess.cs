@@ -309,6 +309,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "busyStartedAt",
                 "queueLength",
                 "messageCount",
+                "latestMessageSeq",
                 "historyVersion",
                 "runtimeState",
                 "displayName",

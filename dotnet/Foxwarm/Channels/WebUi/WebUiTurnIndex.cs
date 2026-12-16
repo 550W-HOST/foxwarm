@@ -31,27 +31,41 @@ internal static class WebUiTurnIndex
     /// and stops once it has one turn more than the page, so its cost follows the page, not
     /// the Session's length; <c>hasEarlier</c> reports that extra turn.
     /// </summary>
-    /// <param name="bound">The resident owner's last committed seq, when it is loaded; like
-    /// continuous history, the index never reads past it.</param>
+    /// <param name="snapshot">A resident owner's last committed seq bounds the read.
+    /// ACP also supplies membership for the current conversation.</param>
     internal static JsonObject Read(
         IArchiveSession archive,
         long after,
         long? before = null,
         int limit = DefaultLimit,
-        long? bound = null
+        SessionSnapshot? snapshot = null
     )
     {
         var stored = archive.EffectiveLastMessageSeq() ?? 0;
-        var latest = bound is long resident ? Math.Min(resident, stored) : stored;
+        var latest = snapshot is null ? stored : Math.Min(snapshot.NextMessageSeq - 1, stored);
         var cursor = before is long exclusive ? Math.Min(latest, exclusive - 1) : latest;
         var newest = new List<JsonObject>();
+        AcpHistory? prefix = null;
+        HashSet<long?>? visible = null;
+        if (snapshot is not null && ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
+        {
+            prefix = AcpHistory.Read(snapshot.AuthorityEnvelope);
+            visible = snapshot
+                .History.Where(row => row.Role == "user")
+                .Select(row => row.Sequence)
+                .ToHashSet();
+            after = Math.Max(after, (prefix.First ?? visible.Min() ?? (latest + 1)) - 1);
+        }
         // Most user-role rows are turns; the batch grows when notices dominate.
         var batch = Math.Clamp(limit, 63, 4095) + 1;
         while (cursor > after && newest.Count <= limit)
         {
             var rows = archive.ReadEffectiveInputMessagesDescending(after, cursor, batch);
             foreach (var record in rows)
-                if (Turn(record.Seq, record.Timestamp, record.Message) is { } turn)
+                if (
+                    (prefix is null || prefix.Contains(record.Seq) || visible!.Contains(record.Seq))
+                    && Turn(record.Seq, record.Timestamp, record.Message) is { } turn
+                )
                 {
                     newest.Add(turn);
                     if (newest.Count > limit)

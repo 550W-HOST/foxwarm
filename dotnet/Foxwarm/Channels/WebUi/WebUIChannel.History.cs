@@ -238,8 +238,10 @@ internal sealed partial class WebUIChannel
                         new JsonObject { ["error"] = "Choose one paging direction." }
                     );
                 var canonicalId = hosted.Id;
-                var latest = hosted.Entry.Snapshot().NextMessageSeq - 1;
-                var page = WebUiContinuousHistory.Read(hosted.Archive, before, after, latest);
+                var snapshot = hosted.Entry.Snapshot();
+                var page = ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+                    ? WebUiContinuousHistory.ReadAcp(hosted.Archive, snapshot, before, after)
+                    : WebUiContinuousHistory.Read(hosted.Archive, before, after, snapshot.NextMessageSeq - 1);
                 WebUiMessageTransport.ProjectMessages(page["messages"]);
                 await sessions.Images.ExternalizeTreeAsync(
                     page,
@@ -264,13 +266,17 @@ internal sealed partial class WebUIChannel
             "/api/sessions/{id}/history/turns",
             async (string id, HttpRequest request) =>
             {
-                // Archive-only presentation read: resolve through the catalog and read the
-                // Archive without hydrating the Session owner.
+                // ACP bounds turn previews to the surviving conversation. Native Sessions
+                // retain their Archive-wide turn index, even when the owner is cold.
                 if (RouteIdentity(request) is not { } routeId)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 var scoped = WebUiAccess.Request(request);
-                var canonicalId = await runtime.Catalog.QueryAsync(() =>
-                    scoped?.Bind(routeId) ?? SessionCatalog.Text(runtime.Catalog.Resolve(routeId)["sessionId"]));
+                var (canonicalId, external) = await runtime.Catalog.QueryAsync(() =>
+                {
+                    var key = scoped?.Bind(routeId) ?? SessionCatalog.Text(runtime.Catalog.Resolve(routeId)["sessionId"]);
+                    var kind = key is null ? null : SessionCatalog.Text(runtime.Catalog.Get(key)?["runtime"]);
+                    return (key, ExternalRuntimeState.IsExternalKind(kind));
+                });
                 if (canonicalId is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 if (
@@ -307,7 +313,13 @@ internal sealed partial class WebUIChannel
                             ["error"] = $"limit must be at most {WebUiTurnIndex.MaxLimit}.",
                         }
                     );
-                var resident = sessions.Find(canonicalId)?.Entry.Snapshot().NextMessageSeq - 1;
+                var resident = sessions.Find(canonicalId)?.Entry.Snapshot();
+                if (resident is null && external)
+                {
+                    resident = (await FindRouteAsync(request, id))?.Entry.Snapshot();
+                    if (resident is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                }
                 var index = WebUiTurnIndex.Read(
                     sessions.ArchiveReader(canonicalId),
                     after ?? 0,

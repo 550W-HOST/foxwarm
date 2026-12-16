@@ -159,6 +159,12 @@ internal static class WebUiContract
                 snapshot.Queue.Count(SessionCompactor.Ordinary) - preview.Count
             ),
         };
+        if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
+        {
+            result["windowedHistory"] = true;
+            result["hasEarlier"] = prefix > 0 || snapshot.AuthorityEnvelope.ContainsKey(AcpHistory.Key);
+            result["session"]!["latestMessageSeq"] = snapshot.NextMessageSeq - 1;
+        }
         return result;
     }
 
