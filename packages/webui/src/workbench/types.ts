@@ -47,6 +47,11 @@ export type WorkbenchSplitNode = {
 
 export type WorkbenchLayoutNode = WorkbenchPaneNode | WorkbenchSplitNode
 
+export type WorkbenchPaneEdge = 'left' | 'right' | 'top' | 'bottom'
+
+/** A pane's box, either in the layout's unit square or in viewport pixels. */
+export type WorkbenchPaneRect = { left: number; top: number; right: number; bottom: number }
+
 export type WorkbenchPersistedState = {
   version: 4
   tabsById: Record<string, WorkbenchTab>

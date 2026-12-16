@@ -180,8 +180,8 @@ export function WorkbenchContentLayer({ children }: { children: ReactNode }) {
 }
 
 type ContentHostProps = Pick<WorkbenchPaneProps,
-  'paneId' | 'focused' | 'collapseDirection' | 'tabs' | 'dragEnabled' | 'hideTabStrip' | 'showPaneControls' | 'canClosePane' |
-  'onFocusPane' | 'onSetCollapsed' | 'onClosePane' | 'onCloseTab' | 'onKeepTab' | 'onMoveTabToNewWindow' |
+  'paneId' | 'focused' | 'collapseDirection' | 'tabs' | 'dragEnabled' | 'hideTabStrip' | 'showPaneControls' | 'multiPane' |
+  'onFocusPane' | 'onSetCollapsed' | 'getMergeTargets' | 'onMergePane' | 'onCloseTab' | 'onKeepTab' | 'onMoveTabToNewWindow' |
   'canMoveTabToNewWindow' | 'onCloseOtherTabs' | 'onCloseAllTabs'> & {
   tab: WorkbenchTab
   visible: boolean
@@ -215,10 +215,11 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
   }, [positions])
   const { openContextMenu, openMenuAtElement, menu } = useWorkbenchTabMenu(props)
   const header = visible && hideTabStrip && props.showPaneControls !== false && tabs.length === 1 ? {
-    tab, paneId, dragEnabled, canMovePane: props.canClosePane, onCloseTab, onKeepTab: props.onKeepTab, openContextMenu, openMenuAtElement,
+    tab, paneId, dragEnabled, canMovePane: props.multiPane, onCloseTab, onKeepTab: props.onKeepTab, openContextMenu, openMenuAtElement,
     paneControls: <WorkbenchPaneToolbar paneId={paneId} collapsed={false}
-      verticalRail={props.collapseDirection === 'row'} canClosePane={props.canClosePane}
-      onSetCollapsed={props.onSetCollapsed} onClosePane={props.onClosePane} />,
+      verticalRail={props.collapseDirection === 'row'} multiPane={props.multiPane} tabCount={tabs.length}
+      onSetCollapsed={props.onSetCollapsed} getMergeTargets={props.getMergeTargets} onMergePane={props.onMergePane}
+      onCloseAllTabs={props.onCloseAllTabs} />,
   } : null
 
   useLayoutEffect(() => {

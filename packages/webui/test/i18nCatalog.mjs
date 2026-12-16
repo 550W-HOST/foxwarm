@@ -15,19 +15,24 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /**
  * One area in one language. `text(key, params)` fills placeholders like the WebUI does (a missing
  * translation falls back to English); `pattern(key, params)` matches the message with any value
- * for placeholders left out of `params`.
+ * for placeholders left out of `params`. A plural message takes its form from `params.count`.
  */
 export async function catalog(area, locale = 'en') {
   const english = await load('en', area)
   const messages = locale === 'en' ? english : { ...english, ...(await load(locale, area)) }
-  const message = (key) => {
+  const message = (key, params) => {
     const value = messages[key]
+    if (value && typeof value === 'object' && 'count' in params) {
+      // A message missing from the translation falls back to English with English plural rules.
+      const rules = new Intl.PluralRules(value === english[key] ? 'en' : locale)
+      return value[rules.select(Number(params.count))] ?? value.other
+    }
     if (typeof value !== 'string') throw new Error(`No plain message ${key} in ${locale}/${area}`)
     return value
   }
   // Literal parts and given values pass through `literal`; an omitted placeholder becomes `missing`.
   const fill = (key, params, literal, missing) =>
-    message(key)
+    message(key, params)
       .split(/(\{\w+\})/)
       .map((part) => {
         const name = /^\{(\w+)\}$/.exec(part)?.[1]

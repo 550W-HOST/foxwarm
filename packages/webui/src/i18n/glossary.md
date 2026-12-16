@@ -99,6 +99,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Activity (a turn's process) | 活动 | Proposed |
 | Commentary | 过程说明 | Proposed |
 | Workbench / pane / tab | 工作台 / 窗格 / 标签页 | Proposed |
+| Merge (a pane into a neighbor) / pane actions | 合并 / 窗格操作 | User decision, 2026-12-16 ("合并到左侧窗格") |
 | Execution node | 执行节点 | Proposed |
 | Slash command | 斜杠命令 | Proposed |
 | Attachment / reattach | 附件 / 重新附加 | Proposed |

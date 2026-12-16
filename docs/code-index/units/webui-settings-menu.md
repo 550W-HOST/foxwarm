@@ -29,7 +29,7 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 | `placeAnchoredMenuVertically(options)` | (menuPositioning.ts) | Below, else above, else clamped (or, with `shrinkToFit`, limited to the larger side) |
 | `menuPortalContainer(anchor)` | (menuPositioning.ts) | The open modal `<dialog>` containing the anchor, otherwise `document.body` |
 | `listenForFocusIntoFrame(onDismiss)` | (menuPositioning.ts) | Calls `onDismiss` when focus moves into an iframe of the page while the document keeps focus; returns the unsubscribe |
-| `useMenuDismissal(options)` | (menuPositioning.ts) | Closes an anchored menu on outside press, focus moving into a frame, optional Escape and resize; never on scroll. Calls the owner's latest `onDismiss` without subscribing again each render |
+| `useMenuDismissal(options)` | (menuPositioning.ts) | Closes an anchored menu on outside press, focus moving into a frame, optional Escape and resize; never on scroll. Presses are seen in the capture phase, so controls that stop their press still dismiss; presses inside the menu or `insideRefs` (such as a toggling trigger) don't. Calls the owner's latest `onDismiss` without subscribing again each render |
 | `useAnchorBox(element, active)` | (menuPositioning.ts) | The trigger's viewport box while a menu is open, measured before the first paint and then once per animation frame; a detached or undisplayed trigger keeps its last box |
 
 ## Dependencies
