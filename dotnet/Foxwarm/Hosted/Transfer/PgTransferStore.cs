@@ -9,7 +9,6 @@ namespace Foxwarm.Hosted.Transfer;
 
 internal sealed partial class PgTransferStore(PostgresStorageContext tenant) : TransferStore
 {
-    internal override bool CanImport => tenant.RestartForTransfer != null;
     internal PostgresStorageContext Storage => tenant;
     private readonly TenantDb db = tenant.Database;
     internal override bool Enabled => tenant.TransferObjects?.ConditionalWrites != false;

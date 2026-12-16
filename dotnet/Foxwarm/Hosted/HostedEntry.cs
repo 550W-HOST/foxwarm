@@ -303,7 +303,7 @@ internal static class HostedEntry
                     configuration,
                     paths.DataRoot,
                     storage.Credentials,
-                    webUi => new TenantHttpAuthentication(storage, server, operatorHost, webUi)
+                    webUiEnabled => new TenantHttpAuthentication(storage, server, operatorHost, webUiEnabled)
                 )
                 .ConfigureAwait(false)
         ) with

@@ -3,6 +3,8 @@ using Foxwarm.Channels.WebUi;
 
 namespace Foxwarm;
 
+internal delegate IHttpAuthentication HttpAuthenticationFactory(bool webUiEnabled);
+
 /// <summary>
 /// Optional authentication supplied by the host. The ordinary installation token, scoped
 /// identities and the order in which the server admits requests stay in HttpServer.
@@ -14,12 +16,12 @@ internal interface IHttpAuthentication
 
     void UseReservedPaths(WebApplication app);
     void Register(WebApplication app);
-    bool IsPublic(HttpRequest request);
+    bool IsPublicAuthRoute(HttpRequest request);
     bool HasLoginCandidate(HttpRequest request);
     bool LooksLikeLoginToken(string candidate);
 
-    // Track an instance stream, or try a login before scoped identity authentication.
-    ValueTask<HttpLogin?> AuthenticateAsync(HttpContext context, bool instance);
+    void TrackInstanceStream(HttpContext context);
+    ValueTask<HttpLogin?> TryLoginAsync(HttpContext context);
     ValueTask<IResult?> TryRedeemAsync(
         HttpContext context,
         JsonObject body,

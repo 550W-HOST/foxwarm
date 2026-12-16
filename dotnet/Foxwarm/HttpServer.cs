@@ -291,13 +291,17 @@ internal sealed class HttpServer
                     await next();
                     return;
                 }
-                if (authentication?.IsPublic(context.Request) == true)
+                if (authentication?.IsPublicAuthRoute(context.Request) == true)
                 {
                     await next();
                     return;
                 }
                 var admin = Authorized(context.Request, matches, browserCookie, out var adminCookie);
-                var login = authentication is null ? null : await authentication.AuthenticateAsync(context, admin);
+                HttpLogin? login = null;
+                if (admin)
+                    authentication?.TrackInstanceStream(context);
+                else if (authentication is not null)
+                    login = await authentication.TryLoginAsync(context);
                 using var lease = login?.Lease;
                 var principal = admin ? BrowserPrincipal.Instance : login?.Principal;
                 var scoped = principal is null && WebUiEnabled ? access.Authenticate(context) : null;

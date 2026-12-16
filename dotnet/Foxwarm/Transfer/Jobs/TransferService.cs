@@ -5,14 +5,19 @@ namespace Foxwarm.Transfer;
 
 // An import shares the export service's job slot, lock, worker and lifetime. Recovery and
 // reporting must also work on owners that cannot accept a new import hand-off.
-internal interface ITransferImports
+internal interface IImportJobs
 {
+    ITransferImports? Receiver { get; }
     TransferJob? Recover(TransferJob? occupied);
     JsonObject Present(TransferJob job);
     TransferJob Retry(TransferJob job, int attempt);
     Task<TransferJob> ValidateAsync(TransferJob job, Action<TransferProgress> progress, CancellationToken token);
     void Cancel(TransferJob job);
+}
 
+// Only a generation that can hand off a confirmed job may offer these routes.
+internal interface ITransferImports
+{
     TransferJob Receive(JsonObject body, string initiator);
     Task UploadAsync(Guid id, int index, HttpRequest request);
     TransferJob Plan(Guid id, JsonObject body);
@@ -25,7 +30,7 @@ internal sealed partial class TransferService : IAsyncDisposable
     internal static readonly SemaphoreSlim Worker = new(1, 1);
     private readonly Lock gate = new();
     private readonly TransferStore store;
-    private readonly ITransferImports? imports;
+    private readonly IImportJobs? importJobs;
     private readonly SessionManager manager;
     private readonly CancellationTokenSource shutdown;
     private readonly TimeSpan settle;
@@ -38,9 +43,9 @@ internal sealed partial class TransferService : IAsyncDisposable
     private bool discarded;
     private bool recovered;
     internal bool Admissions => store.Enabled && manager.Capabilities.AgentTransferAdmissions;
-    internal ITransferImports? Imports => store.CanImport ? imports : null;
+    internal ITransferImports? Imports => importJobs?.Receiver;
 
-    partial void BindImports(ref ITransferImports? operations);
+    partial void BindImports(ref IImportJobs? jobs);
 
     internal JsonObject Capabilities() =>
         new()
@@ -59,7 +64,7 @@ internal sealed partial class TransferService : IAsyncDisposable
     {
         this.manager = manager;
         this.store = store;
-        BindImports(ref imports);
+        BindImports(ref importJobs);
         settle = settling ?? TimeSpan.FromSeconds(30);
         shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime, store.Lost);
         housekeeper = MaintainAsync(shutdown.Token);
@@ -93,8 +98,8 @@ internal sealed partial class TransferService : IAsyncDisposable
     private TransferJob? Refresh()
     {
         var occupied = store.Occupied();
-        if (imports is not null)
-            occupied = imports.Recover(occupied);
+        if (importJobs is not null)
+            occupied = importJobs.Recover(occupied);
         if (!recovered && occupied?.Running == true)
         {
             store.Save(occupied.End("failed", Interrupted()));
@@ -124,7 +129,7 @@ internal sealed partial class TransferService : IAsyncDisposable
 
     private TransferJob Require(Guid id) => store.Get(id) ?? throw TransferError.Missing();
 
-    internal JsonObject Present(TransferJob job) => imports?.Present(job) ?? job.Public();
+    internal JsonObject Present(TransferJob job) => importJobs?.Present(job) ?? job.Public();
 
     internal TransferJob Get(Guid id)
     {
@@ -225,8 +230,8 @@ internal sealed partial class TransferService : IAsyncDisposable
         {
             var occupied = Refresh();
             var existing = Require(id);
-            if (existing.Import is not null && imports is not null)
-                return imports.Retry(existing, attempt);
+            if (existing.Import is not null && importJobs is not null)
+                return importJobs.Retry(existing, attempt);
             if (attempt == existing.Attempt - 1 && attempt > 0)
                 return existing;
             if (attempt != existing.Attempt || !existing.Retryable)
@@ -340,8 +345,8 @@ internal sealed partial class TransferService : IAsyncDisposable
                     store.Save(running);
                 }
             }
-            var result = job.Import is not null && imports is not null
-                ? await imports.ValidateAsync(job, Save, token)
+            var result = job.Import is not null && importJobs is not null
+                ? await importJobs.ValidateAsync(job, Save, token)
                 : await manager.ExportPortableAsync(job, store, Save, settle, token);
             lock (gate)
             {
@@ -424,7 +429,7 @@ internal sealed partial class TransferService : IAsyncDisposable
             var job = Get(id);
             if (job.State == "cancelled")
                 return job;
-            imports?.Cancel(job);
+            importJobs?.Cancel(job);
             if (job.Committing || job.State == "complete")
                 throw TransferError.State();
             if (job.Running && current == id)

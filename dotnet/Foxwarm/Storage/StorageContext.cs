@@ -23,6 +23,7 @@ internal interface IStorageContext
     /// <summary>Content-addressed image originals.</summary>
     IBlobStore ImageBlobs { get; }
 
+    /// <summary>Local codecs or a worker bound to the image store's tenant.</summary>
     Foxwarm.Images.TenantImageDecoder ImageDecoder { get; }
 
     /// <summary>Artifact revisions and their resources.</summary>

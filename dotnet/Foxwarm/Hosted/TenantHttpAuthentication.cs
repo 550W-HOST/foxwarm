@@ -52,7 +52,7 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
 
     public void Register(WebApplication app) => accounts?.Register(app);
 
-    public bool IsPublic(HttpRequest request) =>
+    public bool IsPublicAuthRoute(HttpRequest request) =>
         accounts is not null && request.Method == "GET" && request.Path == "/api/auth/methods";
 
     public bool HasLoginCandidate(HttpRequest request) =>
@@ -61,22 +61,19 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
     public bool LooksLikeLoginToken(string candidate) =>
         accounts is not null && TenantAccounts.LooksLikeToken(candidate);
 
-    public async ValueTask<HttpLogin?> AuthenticateAsync(HttpContext context, bool instance)
+    public async ValueTask<HttpLogin?> TryLoginAsync(HttpContext context)
     {
-        if (instance)
-        {
-            // Legacy plaintext tokens can also be rotated to a new generation.
-            if (credentials is not null)
-                TrackStream(context, credentials.Revoked);
-            return null;
-        }
         if (accounts is not null && await accounts.AuthenticateAsync(context) is { } login)
             return new(BrowserPrincipal.Account(login.Account), login.FromCookie, login);
         return null;
     }
 
-    private static void TrackStream(HttpContext context, CancellationToken revoked)
+    public void TrackInstanceStream(HttpContext context)
     {
+        // Legacy plaintext tokens can also be rotated to a new generation.
+        if (credentials is null)
+            return;
+        var revoked = credentials.Revoked;
         // The front can start a bodyless response after the tenant HttpContext has been
         // disposed. Keep only features owned by the transport here.
         var upgrade = context.WebSockets.IsWebSocketRequest;

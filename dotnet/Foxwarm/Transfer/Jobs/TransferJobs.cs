@@ -237,6 +237,5 @@ internal abstract class TransferStore
     internal abstract void Maintain();
     internal virtual bool LocalMaintenance => false;
     internal virtual bool Enabled => true;
-    internal virtual bool CanImport => false;
     internal virtual CancellationToken Lost => CancellationToken.None;
 }

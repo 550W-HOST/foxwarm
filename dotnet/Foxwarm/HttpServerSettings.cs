@@ -56,25 +56,25 @@ internal sealed record HttpServerSettings(
         ModelConfiguration configuration,
         string dataRoot,
         Foxwarm.Storage.IInstanceCredentials? credentials = null,
-        Func<bool, IHttpAuthentication>? createAuthentication = null
+        HttpAuthenticationFactory? createAuthentication = null
     )
     {
         var port = ListenPort(configuration.AppConfiguration["bot"]?["httpPort"]);
         var bindAddress = ListenAddress(configuration.AppConfiguration["bot"]?["httpHost"]);
         var configuredUrl = SessionWait.Text(configuration.AppConfiguration["url"]);
         var address = PublicWebAddress.Capture(port, configuredUrl, bindAddress);
-        var enabled = Enabled(configuration);
+        var webUiEnabled = Enabled(configuration);
         // bot.enableTrigger (default true) named the administrator POST /trigger route, removed in
         // 0.9.6. Existing configurations keep its listener meaning: it still starts HTTP for
         // /health, Nodes and the API when WebUI is off.
         var trigger = Feature(configuration, "enableTrigger");
         var http =
-            enabled
+            webUiEnabled
             || trigger
             || configuration.Access.Snapshot.Values.Any(identity =>
                 identity.Mcp || identity.Webhook is not null
             );
-        var authentication = http ? createAuthentication?.Invoke(enabled) : null;
+        var authentication = http ? createAuthentication?.Invoke(webUiEnabled) : null;
         var needsPlaintext = http && authentication?.Credential is null;
         var token = needsPlaintext ? await LoadOrCreateTokenAsync(dataRoot, credentials) : "";
         if (needsPlaintext && string.IsNullOrWhiteSpace(token))
@@ -84,7 +84,7 @@ internal sealed record HttpServerSettings(
             token,
             bindAddress,
             address,
-            enabled,
+            webUiEnabled,
             HttpEnabled: http
         ) { Authentication = authentication };
     }

@@ -9,18 +9,20 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Transfer;
 
-internal sealed partial class TransferService : ITransferImports
+internal sealed partial class TransferService : IImportJobs, ITransferImports
 {
     private PgTransferStore Uploads => (PgTransferStore)store;
     private CancellationTokenSource? receiving;
 
-    partial void BindImports(ref ITransferImports? operations)
+    partial void BindImports(ref IImportJobs? jobs)
     {
         if (store is PgTransferStore)
-            operations = this;
+            jobs = this;
     }
 
-    TransferJob? ITransferImports.Recover(TransferJob? occupied)
+    ITransferImports? IImportJobs.Receiver => Uploads.Storage.RestartForTransfer is null ? null : this;
+
+    TransferJob? IImportJobs.Recover(TransferJob? occupied)
     {
         if (occupied is { State: "confirmed" } && Uploads.Lapsed(occupied))
         {
@@ -32,10 +34,10 @@ internal sealed partial class TransferService : ITransferImports
         return occupied;
     }
 
-    JsonObject ITransferImports.Present(TransferJob job) =>
+    JsonObject IImportJobs.Present(TransferJob job) =>
         job.State == "receiving" ? job.Public(missing: Uploads.Missing(job)) : job.Public();
 
-    TransferJob ITransferImports.Retry(TransferJob job, int attempt)
+    TransferJob IImportJobs.Retry(TransferJob job, int attempt)
     {
         var upload = job.Import!;
         if (attempt == upload.Round - 1 && attempt > 0)
@@ -47,13 +49,13 @@ internal sealed partial class TransferService : ITransferImports
         return StartValidation(job, upload.ImportAs, retry: true);
     }
 
-    Task<TransferJob> ITransferImports.ValidateAsync(
+    Task<TransferJob> IImportJobs.ValidateAsync(
         TransferJob job,
         Action<TransferProgress> progress,
         CancellationToken token
     ) => Uploads.ValidateAsync(job, manager, progress, token);
 
-    void ITransferImports.Cancel(TransferJob job)
+    void IImportJobs.Cancel(TransferJob job)
     {
         if (job.State == "receiving")
             receiving?.Cancel();
