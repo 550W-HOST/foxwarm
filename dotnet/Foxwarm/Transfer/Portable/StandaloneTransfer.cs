@@ -34,11 +34,35 @@ internal static class StandaloneTransfer
         catch (Exception failure)
         {
             await error.WriteLineAsync(
-                failure is InvalidDataException
+                failure is InvalidDataException or IOException or UnauthorizedAccessException
                     ? failure.Message
-                    : "Cannot convert the package. Check the input and choose a new output directory."
+                    : "Cannot convert the Agent package."
             );
             return 1;
+        }
+    }
+
+    private static FileStream OpenPackage(string input)
+    {
+        // Resolve directory links (including /tmp on macOS), never the final component.
+        var path = Path.GetFullPath(input);
+        if (Path.GetDirectoryName(path) is { } parent)
+            path = Path.Combine(
+                AuthorizationPaths.CanonicalPotential(parent),
+                Path.GetFileName(path)
+            );
+        try
+        {
+            return AgentExportFiles.OpenRegular(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            var message =
+                !Path.Exists(path) ? "Input package not found. Check the --input path."
+                : !WorkspaceTools.RegularFile(path) || new FileInfo(path).LinkTarget is not null
+                    ? "Input must be a regular file. Select the package itself, not a link or device."
+                : "Cannot read the input package. Check its permissions or whether it is locked.";
+            throw new IOException(message, error);
         }
     }
 
@@ -60,9 +84,16 @@ internal static class StandaloneTransfer
         CancellationToken token = default
     )
     {
-        var path = Path.GetFullPath(input);
-        using var source = AgentExportFiles.OpenRegular(path);
-        var destination = AgentExportFiles.Destination(Path.GetFullPath(output), path, path);
+        using var source = OpenPackage(input);
+        // File attributes alone cannot identify every Unix device.
+        var file = OpenFileMetadata.Read(source.SafeFileHandle, "Input must be a regular file.");
+        if (file.Size < PortablePackage.MagicLength)
+            throw new InvalidDataException("Expected a .fwagent package.");
+        var destination = AgentExportFiles.Destination(
+            Path.GetFullPath(output),
+            source.Name,
+            source.Name
+        );
         var stage = Path.Combine(
             Path.GetDirectoryName(destination)!,
             ".agent-export-" + Guid.NewGuid().ToString("N")
@@ -118,7 +149,7 @@ internal static class StandaloneTransfer
                         value.WriteTo(json);
                 }
                 json.WriteString("agent", plan.Identity.Destination);
-                json.WriteNumber("exportedAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                json.WriteNumber("convertedAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 json.WriteEndObject();
                 json.Flush();
                 reportFile.Flush(true);
@@ -147,7 +178,7 @@ internal static class StandaloneTransfer
             }
             catalog.Dispose();
             _ = InstanceKeys.OpenOrCreate(InstanceKeys.DefaultPath(stage));
-            File.WriteAllText(Path.Combine(stage, "state", "config.yaml"), "{}\n");
+            // Leave config and token absent so the installer can seed a loopback listener.
             using (File.Create(Path.Combine(stage, "state", InstallationLock.FileName))) { }
             new AtomicJsonFile(stage, "state/agents.json", privateFile: true).WritePayload(
                 new JsonObject { [agent] = plan.Metadata.DeepClone() }

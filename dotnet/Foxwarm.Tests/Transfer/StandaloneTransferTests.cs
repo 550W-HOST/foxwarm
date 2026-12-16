@@ -41,6 +41,7 @@ public sealed class StandaloneTransferTests
             "--import-as",
             "restored",
         };
+        var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Assert.Equal(0, await StandaloneTransfer.RunAsync(args, output, error));
         Assert.Equal(1, await StandaloneTransfer.RunAsync(args, output, error));
         Assert.Equal(
@@ -54,6 +55,12 @@ public sealed class StandaloneTransferTests
                 ]![0]!["paused"]
         );
         var report = JsonNode.Parse(File.ReadAllText(root + ".report.json"))!;
+        Assert.InRange(
+            (long)report["convertedAt"]!,
+            before,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        );
+        Assert.False(report.AsObject().ContainsKey("exportedAt"));
         Assert.Equal("previous", (string?)report["sourceAgent"]);
         Assert.Equal("restored", (string?)report["importAs"]);
         Assert.Equal(3, (int)report["totals"]!["remap"]!);
@@ -70,6 +77,85 @@ public sealed class StandaloneTransferTests
         var additional = await target.Sessions.RequiredAsync("restored/additional");
         Assert.Empty(additional.Entry.Snapshot().History.Materialize());
         Assert.Equal("Work", (string?)target.Sessions.Catalog.Get("restored/work")!["displayName"]);
+    }
+
+    [Fact]
+    public async Task Direct_start_uses_Main_defaults_then_first_models_save_seeds_the_template()
+    {
+        using var temp = new TempDirectory();
+        var root = Path.Combine(temp.Path, "data");
+        await StandaloneTransfer.ConvertAsync(Golden, root, null);
+        var config = new ModelConfiguration(HostPaths.ForDataRoot(root, environment: _ => null));
+        Assert.False(File.Exists(config.AppPath));
+        Assert.False(File.Exists(Path.Combine(root, "state", "token")));
+        var settings = await HttpServerSettings.CaptureAsync(config, root);
+        Assert.Equal("0.0.0.0", settings.BindAddress);
+        Assert.True(File.Exists(Path.Combine(root, "state", "token")));
+        Assert.False(File.Exists(config.AppPath));
+        await config.SaveAsync(
+            new JsonObject
+            {
+                ["yaml"] = """
+                default: local/wire
+                providers:
+                  local: {providerType: openai-responses, baseUrl: 'http://localhost', models: [wire]}
+                """,
+            }
+        );
+        Assert.Equal(File.ReadAllText(config.AppTemplatePath), File.ReadAllText(config.AppPath));
+        Assert.True(config.SessionAutoTitleEnabled);
+    }
+
+    private static async Task<string> Refusal(string input, string root)
+    {
+        using var error = new StringWriter();
+        var result = await StandaloneTransfer.RunAsync(
+            ["agent", "convert", "--input", input, "--out", root],
+            TextWriter.Null,
+            error
+        );
+        Assert.Equal(1, result);
+        return error.ToString();
+    }
+
+    [Fact]
+    public async Task Conversion_resolves_linked_parents_but_rejects_a_link_or_device_as_input()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using var temp = new TempDirectory();
+        var real = Directory.CreateDirectory(Path.Combine(temp.Path, "real", "nested"));
+        var link = Path.Combine(temp.Path, "link");
+        Directory.CreateSymbolicLink(link, "real");
+        File.Copy(Golden, Path.Combine(real.FullName, "input"));
+        var source = Path.Combine(link, "nested", "input");
+        var root = Path.Combine(link, "nested", "out");
+        File.CreateSymbolicLink(source + ".link", "input");
+        Assert.Contains("regular file", await Refusal(source + ".link", root));
+        Assert.Contains("regular file", await Refusal("/dev/null", root));
+        await StandaloneTransfer.ConvertAsync(source, root, null);
+        Assert.True(File.Exists(Path.Combine(real.FullName, "out.report.json")));
+    }
+
+    [Fact]
+    public async Task CLI_distinguishes_input_errors_from_output_collisions_and_missing_parents()
+    {
+        using var temp = new TempDirectory();
+        var input = Path.Combine(temp.Path, "input");
+        var root = Path.Combine(temp.Path, "out");
+        Assert.Contains("not found", await Refusal(input, root));
+        Assert.Contains("regular file", await Refusal(temp.Path, root));
+        File.WriteAllText(input, "other format");
+        using (File.Open(input, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Contains("Cannot read", await Refusal(input, root));
+        Assert.Contains(".fwagent", await Refusal(input, root));
+        Assert.Contains("parent", await Refusal(Golden, Path.Combine(root, "child")));
+        File.WriteAllText(root + ".report.json", "existing");
+        Assert.Contains("report already exists", await Refusal(Golden, root));
+        File.Delete(root + ".report.json");
+        Directory.CreateDirectory(root);
+        Assert.Contains("already exists", await Refusal(Golden, root));
+        Assert.Empty(Directory.GetFileSystemEntries(root));
     }
 
     [Fact]
