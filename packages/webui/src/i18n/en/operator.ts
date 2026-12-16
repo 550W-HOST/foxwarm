@@ -1,4 +1,4 @@
-// The hosted operator console (public/operator, bundled from src/operator). It is a standalone page
+// The hosted operator console (bundled from src/operator). It is a standalone page
 // on the operator origin and bundles only this area and `language`.
 export default {
   'operator.title': 'Foxwarm · Operator',

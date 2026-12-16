@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import type { Plugin } from 'vite'
@@ -23,12 +24,16 @@ export async function renderOperatorConsole(): Promise<string> {
   return result.outputFiles[0].text
 }
 
-/** Emits operator/console.js next to the static console files copied from public/operator. */
+/** Emit the entire console only when the operator service is built. */
 export function operatorConsolePlugin(): Plugin {
   return {
     name: 'foxwarm-operator-console',
     apply: 'build',
     async generateBundle() {
+      for (const name of ['index.html', 'console.css']) {
+        const source = await readFile(new URL(`src/operator/${name}`, webui))
+        this.emitFile({ type: 'asset', fileName: `operator/${name}`, source })
+      }
       this.emitFile({ type: 'asset', fileName: 'operator/console.js', source: await renderOperatorConsole() })
     },
   }

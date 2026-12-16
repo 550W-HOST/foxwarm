@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { WebSocket } from 'ws'
+import { readPack } from '../asset-pack.mjs'
 import { createHostFixture, until } from '../../packages/webui/test/mainHostFixture.mjs'
 
 const [packageArgument, ...flags] = process.argv.slice(2)
@@ -28,6 +29,16 @@ const options = release.native
   ? { coreExecutable: executable, env: windows ? {} : { SHELL: '/bin/bash' } }
   : { corePath: join(payload, 'Foxwarm.dll'), env: windows ? {} : { SHELL: '/bin/bash' } }
 if (release.native) assert(!existsSync(join(payload, 'Foxwarm.dll')), 'A native package must not contain Foxwarm.dll')
+const pack = readPack(join(payload, 'foxwarm.assets'))
+try {
+  assert(pack.entries['webui-dist/index.html'])
+  for (const path of Object.keys(pack.entries)) {
+    assert(!/^webui-dist\/(operator|accounts)\//.test(path), `Unexpected hosted page in server package: ${path}`)
+  }
+} finally { pack.close() }
+for (const library of ['Npgsql', 'AWSSDK']) {
+  assert(!existsSync(join(payload, `${library}-LICENSE.txt`)), `Unexpected hosted dependency: ${library}`)
+}
 const fixture = await createHostFixture('package', options)
 options.cwd = fixture.root
 options.env.HOME = join(fixture.root, 'home')

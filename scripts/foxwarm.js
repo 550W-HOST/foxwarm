@@ -14,10 +14,12 @@ Subcommands:
   model    Send one prompt through Foxwarm's configured production model stack
   archive  Export SQLite-authoritative archives as compatibility JSONL
   agent    Convert a .fwagent package into a new installation (agent convert)
-  db       Hosted mode: apply or show the database schema (db migrate, db status)
-  accounts Hosted mode: serve Cloud sign-in and applications
-  operator Hosted mode: serve the operator API or administer tenants
-  hosted   Hosted mode: import a file-mode installation (hosted import)
+
+Hosted builds only:
+  db       Apply or show the database schema (db migrate, db status)
+  accounts Serve Cloud sign-in and applications
+  operator Serve the operator API or administer tenants
+  hosted   Import a file-mode installation (hosted import)
 
 Options:
   -v, --version   Print version

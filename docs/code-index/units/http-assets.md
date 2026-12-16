@@ -18,7 +18,7 @@ Skills, templates, native libraries, ToolScript, the JS client/shared closure an
 
 The format is owned here because consumers need HTTP streams, not Node require/filesystem transparency. `writePack` sorts the namespace deterministically, rejects symlinks and duplicate keys, spools data and writes the small index ahead of it. Text, JSON, XML, WebAssembly and SVG of at least 1 KiB are candidates. Brotli quality 9 is a build-time choice; a result must save at least 5% plus 64 bytes. Runtime-adapted index/manifest/workbench/pre HTML resources use the same original-byte reader before their existing transformations.
 
-`node scripts/asset-pack.mjs build OUTPUT [--code]` creates application resources. `inspect PACK` prints its index. `extract PACK EMPTY_DIRECTORY` restores original bytes and verifies their hashes; an empty destination avoids following pre-existing extraction links. `codeSources` supplies the optional distribution to the release producer.
+`node scripts/asset-pack.mjs build OUTPUT [--code]` creates application resources. MSBuild passes [FoxwarmHosted](./hosted-database.md#d-hosted-build-switch) to exclude `operator/` and `accounts/` from a non-hosted application pack even when the WebUI was prebuilt for development. `inspect PACK` prints its index. `extract PACK EMPTY_DIRECTORY` restores original bytes and verifies their hashes; an empty destination avoids following pre-existing extraction links. `codeSources` supplies the optional distribution to the release producer.
 
 ## Serving and installation
 

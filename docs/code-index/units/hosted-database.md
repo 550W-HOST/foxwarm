@@ -19,16 +19,10 @@ The store implementations, the lease monitor and the hosted startup build on it.
 
 ### D-hosted-build-switch
 
-**User decision (2026-11-26, Q2(b)).** The MSBuild property `FoxwarmHosted` is the single switch for hosted mode.
+**User decision (2026-12-16).** `FoxwarmHosted` defaults to `true` so development and CI exercise the hosted backend. [Release packages](./release-packages.md) for all server platforms (managed and native), Desktop and the file-mode container use `false`. Only the hosted deployment targets (`hosted` and its `master-host` counterpart) select `true` for distribution.
 
-- **When it's on** (the default: Linux server packages, the image, tests), the build gets:
-  - the `Npgsql` package reference and its notice (`Hosted/Licenses`);
-  - the embedded migrations;
-  - the sources under `Hosted/`;
-  - the `FOXWARM_HOSTED` compilation symbol.
-- **When it's off** (the Desktop projects set `FoxwarmHosted=false` on their Main reference), none of those are built.
-  - `foxwarm db …` reports that the build has no hosted mode, exit 2.
-  - Hosted startup fails the same way (hosted startup unit).
+- Enabled builds include `FOXWARM_HOSTED`, the `Hosted/` sources and embedded migrations, Npgsql, the AWS SDK and their notices, and the operator and accounts pages.
+- Disabled builds omit those resources. Requests to start a hosted runtime or use its CLI commands report that hosted mode is unavailable and exit 2.
 - Code outside `Hosted/` reaches hosted types only under `#if FOXWARM_HOSTED`.
 - `Yarp.ReverseProxy` and its notice (`Licenses/YARP-LICENSE.txt`) are in every build, because [Node HTTP previews](./node-previews.md) proxy through it in file mode too; the preview feature stays off until a preview domain is configured.
 

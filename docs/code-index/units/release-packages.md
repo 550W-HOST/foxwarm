@@ -6,6 +6,8 @@ Secondary files: `dotnet/Foxwarm/Delivery.targets`, `dotnet/Foxwarm.Desktop/Foxw
 
 ## Contracts and rationale
 
+`scripts/release/package.mjs` selects the [file-mode build](./hosted-database.md#d-hosted-build-switch) for every native and framework-dependent server package. `--build-assets` makes the same selection in Vite. `Delivery.targets` and [asset packing](./http-assets.md) also exclude hosted pages when reusing development assets. The file-mode `runtime` image builds with this switch; `release` consumes a qualified native package. For the separately built tenant images and their qualification see [hosted packaging](./hosted-packaging.md).
+
 <a id="d-release-prebuilt-packages"></a>
 **Decision: installation uses prebuilt packages** (user, 2026-11-02). Releases are compiled once by the release workflow; installing or updating needs neither Node.js nor the .NET SDK nor compilers. The regular edition is a server package for Linux x64, macOS arm64 and Windows x64: framework-dependent everywhere, plus native on every platform ([Linux](#native-linux-package) since 0.9.4, [macOS and Windows](#native-macos-and-windows-packages) since 0.9.6). The Desktop edition is a [native Windows app](./desktop-packages.md#windows-desktop-app) and a [native macOS app](./desktop-packages.md#macos-desktop-app), both NativeAOT since 0.9.6 (the Windows Desktop was a self-contained managed app before). Versioning starts at 0.9; 1.0 is reserved for an improved out-of-box experience. Artifact preparation keeps running the collected compiler under an optional `node` on `PATH`; the packages neither bundle Node.js nor port that compiler. Source checkouts remain the development path with their own [build and controls](./source-main-entry.md#build-and-controls).
 
