@@ -1,4 +1,4 @@
-// Original App with an owned normal Main and a stub Responses provider: System › Overview
+// Original App with an owned normal Main and a stub Responses provider: Management › Overview
 // follows real traffic. The status bar's running count opens it; a turn's input, a provider
 // error and its retry, a streamed answer, an asked and approved write, a denied edit and a
 // Session in another Agent appear as rows, wires, marks and counters. Hidden, the page drops
@@ -108,9 +108,9 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   await page.setViewport({ width: 1440, height: 940 })
 
-  // The running count opens System › Overview.
+  // The running count opens Management › Overview.
   await page.click('[data-status-running]')
-  await page.waitForSelector('[data-system-tab="overview"][aria-selected="true"]')
+  await page.waitForSelector('[data-management-section="overview"]')
   await page.waitForSelector('[data-system-overview][data-overview-ready]')
   await until(() => overviewSent().some(frame => frame.overview?.id), 'the overview subscription')
   assert.equal(await page.$eval('.ov-status', node => node.dataset.status), 'connected')
@@ -209,7 +209,7 @@ try {
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), main)
   await until(() => !overviewSent().at(-1).overview, 'the overview topic dropped')
   await page.click('[data-status-running]')
-  await page.waitForSelector('[data-system-tab="overview"][aria-selected="true"]')
+  await page.waitForSelector('[data-management-section="overview"]')
   await until(() => overviewSent().at(-1).overview?.id, 'the overview topic again')
   await until(() => received('overview-snapshot') > snapshots, 'a fresh snapshot')
 
@@ -227,7 +227,7 @@ try {
   assert.match(await page.$eval(trace, node => node.textContent), /requesting/)
   // Inspect selects that Session in System › Sessions.
   await page.click(`${trace} [data-overview-trace-action="inspect"]`)
-  await page.waitForSelector('[data-system-tab="sessions"][aria-selected="true"]')
+  await page.waitForSelector('[data-management-section="sessions"]')
   await page.waitForSelector(`[data-architecture-session-id="${watch}"][data-architecture-session-selected="true"]`)
 
   // zh-CN, with an approval waiting.
@@ -254,7 +254,7 @@ try {
 
   assert.deepEqual(errors, [])
   await host.stop()
-  console.log(JSON.stringify({ qualified: 'System › Overview follows real Main traffic', requests: requests.length, recordedFrames: frames.length }))
+  console.log(JSON.stringify({ qualified: 'Management › Overview follows real Main traffic', requests: requests.length, recordedFrames: frames.length }))
 } catch (error) {
   console.error(host.output, JSON.stringify(requests))
   const main = await history('overview').catch(() => null)

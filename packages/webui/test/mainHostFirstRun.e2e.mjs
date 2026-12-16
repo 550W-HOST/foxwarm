@@ -33,7 +33,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
       startConversation: [...document.querySelectorAll('button, a')].some(element => element.textContent?.trim() === 'Start a conversation'),
       newSession: !!document.querySelector('button[aria-label="New session"], button[aria-label="New session options"]'),
       tabStrip: !!document.querySelector('[data-tab-id]'),
-      setupRail: !!document.querySelector('#setup-tab-models'),
+      setupRail: !!document.querySelector('[data-management-center]'),
     })), { sidebar: false, startConversation: false, newSession: false, tabStrip: false, setupRail: false })
     await openModelsYaml(page)
     const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
@@ -51,7 +51,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     await page.waitForFunction(() => location.hash === '#tab/' + encodeURIComponent('chat:main')
       && document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main'
       && document.querySelector('.foxwarm-chat-messages [data-chat-message-anchor-key]'), { timeout: 15_000 })
-    assert.equal(await page.$('[data-tab-id="system:setup"]'), null)
+    assert.equal(await page.$('[data-tab-id="system:agents"]'), null)
     assert.equal(await page.$('[data-first-run-surface]'), null)
     // A new installation sends with Enter in a browser that never chose a send key.
     await page.waitForFunction(() => {

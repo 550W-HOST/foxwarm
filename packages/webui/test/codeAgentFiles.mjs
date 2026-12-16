@@ -4,13 +4,12 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import { catalog } from './i18nCatalog.mjs'
 import { responsesSystemPrompt } from './ctlModelCalls.mjs'
-import { until } from './mainHostFixture.mjs'
+import { chooseManagementSection, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 export async function showAgentPrompt(page) {
-  await page.click('[data-sidebar-nav="system"]')
-  await page.waitForSelector('[data-system-tab="agents"]', { visible: true })
-  await page.click('[data-system-tab="agents"]')
+  await page.click('[data-sidebar-nav="management"]')
+  await chooseManagementSection(page, 'agents')
   await page.waitForSelector('[data-architecture-agent-id="main"]', { visible: true })
   await page.click('[data-architecture-agent-id="main"]')
   await page.click('[data-agent-tab="prompt"]')

@@ -49,41 +49,11 @@ function validCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-export default function WorkbenchStatusBar({ running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice, onToggleSessionPanel, sessionPanelOpen = false }: {
-  running: number; sessions: readonly Session[]; nodes: readonly WebUiNodeTarget[]
-  currentSession?: Session; currentSessionId?: string
-  onOpenTasks: () => void; onOpenNodes: () => void
-  /** Opens System › Overview, where the running Sessions are shown live. */
-  onOpenOverview: () => void
-  /** Opens System › Sessions filtered by this state. */
-  onOpenSessions?: (status: 'active' | 'waiting') => void
-  /** Opens System › Usage for this period. */
-  onOpenUsage?: (period: UsagePeriod) => void
-  onToggleTerminal?: () => void; terminalVisible?: boolean
-  /** Set when no Node can host a terminal: the terminal button explains how to get one instead. */
-  terminalNotice?: string
-  /** The Session panel toggle at the right end, mirroring the Terminal panel toggle. */
-  onToggleSessionPanel?: () => void; sessionPanelOpen?: boolean
-}) {
-  const { t } = useI18n()
+/** The status bar and Management use the same counts and refresh cadence. */
+export function useTaskCounts(enabled: boolean) {
   const [tasks, setTasks] = useState<TaskCounts | null>(null)
-  const [open, setOpen] = useState<StatusSection | null>(null)
-  const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null)
-  const [taskPreview, setTaskPreview] = useState<TaskPreview[]>([])
-  const [taskPreviewState, setTaskPreviewState] = useState<'loading' | 'ready' | 'error'>('loading')
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-  const popupRef = useRef<HTMLDivElement | null>(null)
-  const [totalPeriod, setTotalPeriodState] = useState<TotalPeriod>(storedTotalPeriod)
-  const setTotalPeriod = (period: TotalPeriod) => {
-    setTotalPeriodState(period)
-    try { window.localStorage.setItem(TOTAL_PERIOD_KEY, period) } catch {}
-  }
-  const { total, unavailable: totalUnavailable } = useInstallationTotal(totalPeriod)
-  const totalUsage: TokenUsage | undefined = total ? { cachedTokens: total.cachedTokens, inputTokens: total.inputTokens, outputTokens: total.outputTokens, ...(total.cost !== undefined ? { cost: total.cost } : {}) } : undefined
-  const totalPeriodLabel = t(TOTAL_PERIODS.find(item => item.id === totalPeriod)!.label)
-  useEffect(() => { if (totalUnavailable) setOpen(current => current === 'total-usage' ? null : current) }, [totalUnavailable])
-
   useEffect(() => {
+    if (!enabled) return
     let controller: AbortController | null = null
     let disposed = false
     const refresh = async () => {
@@ -121,7 +91,44 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
       window.removeEventListener(TASK_COUNTS_EVENT, synchronize)
       document.removeEventListener('visibilitychange', visible)
     }
-  }, [])
+  }, [enabled])
+
+  return tasks
+}
+
+export default function WorkbenchStatusBar({ tasks, onOpenTask, running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice, onToggleSessionPanel, sessionPanelOpen = false }: {
+  tasks: TaskCounts | null; onOpenTask: (id: string) => void
+  running: number; sessions: readonly Session[]; nodes: readonly WebUiNodeTarget[]
+  currentSession?: Session; currentSessionId?: string
+  onOpenTasks: () => void; onOpenNodes: () => void
+  /** Opens Management › Overview, where the running Sessions are shown live. */
+  onOpenOverview: () => void
+  /** Opens Management › Sessions filtered by this state. */
+  onOpenSessions?: (status: 'active' | 'waiting') => void
+  /** Opens Management › Usage for this period. */
+  onOpenUsage?: (period: UsagePeriod) => void
+  onToggleTerminal?: () => void; terminalVisible?: boolean
+  /** Set when no Node can host a terminal: the terminal button explains how to get one instead. */
+  terminalNotice?: string
+  /** The Session panel toggle at the right end, mirroring the Terminal panel toggle. */
+  onToggleSessionPanel?: () => void; sessionPanelOpen?: boolean
+}) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState<StatusSection | null>(null)
+  const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null)
+  const [taskPreview, setTaskPreview] = useState<TaskPreview[]>([])
+  const [taskPreviewState, setTaskPreviewState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const popupRef = useRef<HTMLDivElement | null>(null)
+  const [totalPeriod, setTotalPeriodState] = useState<TotalPeriod>(storedTotalPeriod)
+  const setTotalPeriod = (period: TotalPeriod) => {
+    setTotalPeriodState(period)
+    try { window.localStorage.setItem(TOTAL_PERIOD_KEY, period) } catch {}
+  }
+  const { total, unavailable: totalUnavailable } = useInstallationTotal(totalPeriod)
+  const totalUsage: TokenUsage | undefined = total ? { cachedTokens: total.cachedTokens, inputTokens: total.inputTokens, outputTokens: total.outputTokens, ...(total.cost !== undefined ? { cost: total.cost } : {}) } : undefined
+  const totalPeriodLabel = t(TOTAL_PERIODS.find(item => item.id === totalPeriod)!.label)
+  useEffect(() => { if (totalUnavailable) setOpen(current => current === 'total-usage' ? null : current) }, [totalUnavailable])
 
   useEffect(() => {
     if (open !== 'tasks') return
@@ -244,7 +251,7 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
       {open === 'tasks' && <>
         {tasks && <>{row(t('workbench.status.active'), tasks.active)}{row(t('workbench.status.open'), tasks.open)}</>}
         {taskPreviewState !== 'ready' || taskPreview.length > 0 ? <div className="foxwarm-status-popup-section">
-          {taskPreviewState === 'loading' ? <span className="text-fw-text-muted">{t('common.loading')}</span> : taskPreviewState === 'error' ? <span className="text-fw-text-muted">{t('workbench.status.tasksFailed')}</span> : taskPreview.map(task => <div key={task.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={task.title}>{task.title}</span><TaskStatusBadge status={task.status} /></div>)}
+          {taskPreviewState === 'loading' ? <span className="text-fw-text-muted">{t('common.loading')}</span> : taskPreviewState === 'error' ? <span className="text-fw-text-muted">{t('workbench.status.tasksFailed')}</span> : taskPreview.map(task => <button type="button" key={task.id} data-status-task={task.id} onClick={() => { setOpen(null); onOpenTask(task.id) }} className="flex w-full min-w-0 items-center justify-between gap-3 rounded px-1 py-1 text-left hover:bg-fw-hover"><span className="truncate" title={task.title}>{task.title}</span><TaskStatusBadge status={task.status} /></button>)}
         </div> : null}
       </>}
       {open === 'nodes' && <>

@@ -22,6 +22,7 @@ import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
 import { freePort } from '../../../deploy/hosted/drills/net.mjs'
 import { until } from '../../../deploy/hosted/drills/util.mjs'
+import { chooseManagementSection } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 
@@ -226,12 +227,19 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await page.click('[data-mode-choice-continue]')
     await page.waitForSelector('[data-mode-choice]', { hidden: true })
 
-    // Setup › Members: the signed-in account, an invitation, and the last member kept.
+    // Management › Members: the signed-in account, an invitation, and the last member kept.
     await page.click('[data-global-ui-settings-split] button')
-    await page.waitForSelector('[data-setup-tab="members"]', { timeout: 30000 })
-    await page.click('[data-setup-tab="members"]')
+    await chooseManagementSection(page, 'members')
     await page.waitForSelector(`[data-member="${session.accountId}"] [data-member-you]`, { timeout: 30000 })
     await page.type('#setup-member-value', 'Dev')
+    await page.click('[data-management-open-beside]')
+    await page.waitForSelector('[data-management-center="detached"] [data-setup-members]')
+    await page.evaluate(() => { location.hash = 'tab/manage:members' })
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#tab/manage:members')
+    assert.equal(await page.$$eval('[data-setup-members]', panels => panels.length), 1)
+    await page.click('[data-management-move-back]')
+    await page.waitForSelector('[data-management-center="center"] [data-setup-members]')
+    assert.equal(await page.$eval('#setup-member-value', input => input.value), 'Dev')
     await page.click('[data-setup-members] form button[type=submit]')
     await page.waitForSelector('[data-invite]')
     assert.match(await page.$eval('[data-invite]', element => element.textContent), /GitHub · dev/)
@@ -248,6 +256,12 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await mobile.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
     await mobile.goto(`https://${TENANT}/`)
     await waitForWebUiReady(mobile)
+    await mobile.click('#mobile-tab-manage')
+    await mobile.waitForSelector('[data-management-group="instance"] [data-management-nav="members"]')
+    await mobile.click('[data-management-nav="members"]')
+    await mobile.waitForSelector('[data-invite]')
+    await shot(mobile, 'real-members-mobile-zh-CN')
+    await mobile.click('#mobile-tab-sessions')
     await mobile.click(`[data-mobile-session-home] button[aria-label="${sidebar.text('sidebar.mobile.tools')}"]`)
     await mobile.waitForFunction(text => [...document.querySelectorAll('[role=menuitem]')].some(item => item.textContent.includes(text)), { timeout: 30000 }, sidebar.text('sidebar.settings.signOut'))
     await shot(mobile, 'real-sign-out-mobile-zh-CN')

@@ -1,4 +1,4 @@
-// Setup › Agent transfers › Import, against the fixture backend with its import endpoints
+// Management › Agent transfers › Import, against the fixture backend with its import endpoints
 // (agentTransferImportFixture.mjs): the section only where the server offers import, an upload whose
 // parts are retried and resumed after a reload, the preview with conflicts, Import as, the display
 // name, the review and paging, refusals at confirmation, a confirmation that comes back to review,
@@ -42,7 +42,7 @@ async function fixtureBundle() {
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
-    import SetupView from ${entry('../src/components/SetupView.tsx')}
+    import StandaloneManagement from ${entry('../src/management/StandaloneManagement.tsx')}
     import SystemAgents from ${entry('../src/components/SystemAgents.tsx')}
     import { AGENTS_CHANGED_EVENT } from ${entry('../src/agentTransfers.ts')}
     import { initializeLocale } from ${entry('../src/i18n/index.ts')}
@@ -61,7 +61,7 @@ async function fixtureBundle() {
     }
     const view = new URLSearchParams(location.search).get('view')
     void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-      React.createElement('div', { style: { height: '100vh' } }, view === 'agents' ? React.createElement(Agents) : React.createElement(SetupView, { tabRequest: { tab: 'transfers', nonce: 1 } }))))
+      React.createElement('div', { style: { height: '100vh' } }, view === 'agents' ? React.createElement(Agents) : React.createElement(StandaloneManagement, { initialSection: 'transfers' }))))
   `
   const result = await build({
     absWorkingDir: packageRoot,

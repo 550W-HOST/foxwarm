@@ -1,0 +1,235 @@
+// Management navigation and section ownership through the built Workbench and real Main.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+
+const shots = process.env.FOXWARM_MANAGEMENT_SHOTS
+const models = `default: local/model-a
+providers:
+  local:
+    providerType: openai-responses
+    baseUrl: http://127.0.0.1:9/v1
+    apiKey: synthetic-key
+    models: [model-a]
+`
+
+test('Management: desktop, narrow picker, split and restored sections, direct links and phone home', { timeout: 150_000 }, async () => {
+  const errors = [], requests = []
+  const fixture = await createHostFixture('management', { onPage: page => {
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('request', request => requests.push(new URL(request.url()).pathname))
+  } })
+  const shot = async (page, name) => {
+    if (!shots) return
+    await mkdir(shots, { recursive: true })
+    await sleep(180)
+    await page.screenshot({ path: join(shots, `${name}.png`) })
+  }
+  let page
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
+    const title = 'Compare delivery schedules'
+    const task = (await fixture.api('POST', '/api/tasks', { title })).body.task
+    page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    const desktop = { width: 1440, height: 940 }
+    await page.setViewport(desktop)
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const choose = section => chooseManagementSection(page, section)
+    const center = '[data-management-center="center"]'
+    const detached = '[data-management-center="detached"]'
+    const section = id => `[data-management-section-content="${id}"]`
+    const inputValue = selector => page.$eval(selector, input => input.value)
+    const hash = async value => page.evaluate(value => { location.hash = value }, value)
+    const currentHash = () => page.evaluate(() => decodeURIComponent(location.hash))
+    const remember = selector => page.$eval(selector, node => { window.previousEditor = node })
+    const sameEditor = async selector => assert.equal(await page.$eval(selector, node => window.previousEditor === node), true, selector)
+    const reload = async () => { await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page) }
+
+    await click('[data-sidebar-nav="management"]')
+    await visible('[data-system-overview][data-overview-ready]')
+    await visible('[data-management-nav="tasks"] [data-management-badge]')
+    assert.equal(await page.$('[data-sidebar-nav="tasks"], [data-management-nav="webhooks"], [data-management-nav="members"]'), null)
+    for (const [query, section] of [['import', 'transfers'], ['platform', 'models']]) {
+      await page.type('[data-management-search]', query)
+      assert.equal(await page.$(`[data-management-nav-anchor="${section}"]`), null)
+      await page.keyboard.press('Escape')
+    }
+    assert.equal(requests.some(path => path === '/api/setup/authorization' || path.startsWith('/api/agent-transfers')), false)
+    await shot(page, 'overview')
+    const collapse = '[data-management-group="runtime"] > button'
+    await click(collapse)
+    assert.equal(await page.$('[data-management-nav="tasks"]'), null)
+    await click(collapse)
+    await click('[data-status-task-counts]')
+    await click(`[data-status-task="${task.id}"]`)
+    await visible('.tasks-detail-title')
+    assert.equal(await page.$eval('.tasks-detail-title', el => el.textContent), title)
+    assert.ok(await page.$('[data-tasks-view] [data-task-details]:not([role="dialog"])'))
+    await shot(page, 'tasks')
+    await click('[data-task-details-close]')
+    await click('[aria-label="Open appearance settings"]')
+    await visible('[data-setup-section="appearance"]')
+    assert.equal(await page.$('[data-setup-section="general"]'), null)
+    await page.type('[data-management-search]', 'weixin')
+    await visible('[data-management-nav-anchor="channels"]')
+    await page.keyboard.press('Enter')
+    await visible('[data-setup-weixin]')
+    const channelLabel = await page.$eval('[data-setup-channel="webui"]', node => node.innerText)
+    assert.equal(channelLabel.match(/webui/gi)?.length, 1)
+    assert.doesNotMatch(channelLabel, /Registered transport/)
+    await shot(page, 'channels')
+    await click('[data-setup-edit-config]')
+    const yaml = '#setup-panel-config [role="textbox"]'
+    await visible(yaml)
+    await page.focus(yaml)
+    await page.keyboard.down('Control'); await page.keyboard.press('Home'); await page.keyboard.up('Control')
+    await page.keyboard.sendCharacter('# management-draft\n')
+    await remember(yaml)
+    await choose('mcp')
+    await click('[data-mcp-add]')
+    const mcp = '[data-mcp-field="name"]'
+    await page.type(mcp, 'draft-one')
+    await choose('config')
+    await sameEditor(yaml)
+    await click('[data-management-open-beside]')
+    await visible(`${detached} ${yaml}`)
+    await visible(`${center} ${mcp}`)
+    await sameEditor(yaml)
+    assert.equal(await inputValue(mcp), 'draft-one')
+    await shot(page, 'split')
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/api/setup/mcp'))
+    await click(`${center} [data-setup-refresh]`)
+    await refreshed
+    await choose('config')
+    await until(async () => await currentHash() === '#tab/manage:config', 'the existing detached section has focus')
+    assert.equal(await page.$$eval(yaml, nodes => nodes.length), 1)
+    await page.focus(yaml)
+    await page.keyboard.down('Control'); await page.keyboard.press('s'); await page.keyboard.up('Control')
+    await until(async () => (await readFile(join(fixture.data, 'state/config.yaml'), 'utf8')).includes('management-draft'), 'the focused section saved its YAML')
+    await click('[data-management-move-back]')
+    await visible(`${center} ${yaml}`)
+    await sameEditor(yaml)
+    await choose('mcp')
+    assert.equal(await inputValue(mcp), 'draft-one')
+    await choose('agents')
+    await click('[data-agent-tab="settings"]')
+    const agent = '[data-agent-display-name]'
+    await visible(agent)
+    await page.type(agent, 'Draft agent')
+    await remember(agent)
+    await choose('mcp')
+    await choose('agents')
+    await sameEditor(agent)
+    await click('[data-management-open-beside]')
+    await visible(`${detached} [data-system-split-layout="list"]`)
+    await click('[data-architecture-agent-id="main"]')
+    await visible(agent)
+    await sameEditor(agent)
+    assert.equal(await inputValue(agent), 'Draft agent')
+    await click('[data-management-move-back]')
+    await visible(`${center} ${agent}`)
+    await sameEditor(agent)
+    // A normal tab switch hides the host. Its editor still belongs to this open tab.
+    await hash('tab/system:search')
+    await visible('[data-history-search-view]')
+    await hash('tab/system:agents')
+    await visible(`${center} ${agent}`)
+    await sameEditor(agent)
+    await page.setViewport({ width: 1080, height: 800 })
+    await click('[data-management-switcher]')
+    await visible('[data-management-switcher-menu]')
+    await shot(page, 'picker')
+    await click('[data-management-nav="tasks"]')
+    await click('[data-management-open-beside]')
+    await visible(`${detached} [data-tasks-view]`)
+    await reload()
+    await visible(`${detached} [data-tasks-view]`)
+    await hash('tab/system:tasks')
+    await until(async () => await currentHash() === '#tab/manage:tasks', 'legacy task link reveals the saved detached location')
+    await click('[data-management-move-back]')
+    for (const [link, target] of [['tab/system:setup', 'appearance'], ['tab/system:nodes', 'nodes'], ['tab/system:logs', 'logs'], ['tab/system:proposals', 'proposals'], ['tab/system:tasks', 'tasks'], ['webhooks', 'webhooks']]) {
+      await hash(link)
+      await visible(section(target))
+    }
+    await click('[data-webhooks-edit-config]')
+    await visible(yaml)
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(fixture.origin + '/', { waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
+    await click('#mobile-tab-manage')
+    assert.deepEqual(await page.$$eval('[data-sidebar-footer] [role="tab"]', tabs => tabs.map(tab => tab.id)), ['mobile-tab-sessions', 'mobile-tab-search', 'mobile-tab-manage'])
+    await visible('[data-management-index]')
+    await shot(page, 'phone-index')
+    await click('[data-management-nav="tasks"]')
+    await click(`[data-task-row="${task.id}"] .tasks-title-button`)
+    await visible('[data-task-details][role="dialog"] .tasks-detail-title')
+    await click('[data-task-details-close]')
+    await shot(page, 'phone-tasks')
+    await click('[aria-label="Back to Management"]')
+    await click('[data-management-nav="mcp"]')
+    await click('[data-mcp-add]')
+    await page.type(mcp, 'phone-draft')
+    await click('#mobile-tab-search')
+    await click('#mobile-tab-manage')
+    await visible(mcp)
+    assert.equal(await inputValue(mcp), 'phone-draft')
+    await click('[aria-label="Back to Management"]')
+    await click('[data-management-nav="channels"]')
+    await visible('[data-setup-weixin]')
+    await shot(page, 'phone-channels')
+
+    // A task assignment in Chat leads back into the same phone page and opens that Task.
+    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'delivery' })
+    const ownerSessionId = created.body.sessionId
+    assert.ok((await fixture.api('POST', `/api/tasks/${task.id}/assign`, { ownerSessionId, notifySession: true })).status < 300)
+    await hash(`tab/chat:${ownerSessionId}`)
+    await click(`[data-task-link="${task.id}"]`)
+    await visible('[data-task-details][role="dialog"] .tasks-detail-title')
+    assert.equal(await page.$eval('#mobile-tab-manage', node => node.ariaSelected), 'true')
+    await click('[data-task-details-close]')
+    await choose('mcp')
+    assert.equal(await inputValue(mcp), 'phone-draft')
+
+    // Earlier standalone leaves open their original destinations. The Setup bridge and
+    // Simple mode only offer settings, with the host retaining the outer close control.
+    await page.setViewport(desktop)
+    const open = async query => {
+      await page.goto(`${fixture.origin}/${query}`, { waitUntil: 'domcontentloaded' })
+      await waitForWebUiReady(page)
+    }
+    for (const [kind, target] of Object.entries({ agents: 'overview', setup: 'appearance', tasks: 'tasks', nodes: 'nodes', 'manage&section=config': 'config' })) {
+      await open(`?foxwarmPopupVersion=1&foxwarmPopup=${kind}`)
+      await visible(section(target))
+      assert.equal(await page.$('[data-sidebar-nav]'), null)
+    }
+    const nonce = 'abcdefghijklmnopqrstuv'
+    await open(`?foxwarmEmbed=setup&foxwarmEmbedNonce=${nonce}`)
+    await visible('[data-setup-section="appearance"]')
+    await choose('general')
+    await visible('#webui-instance-name')
+    assert.equal(await page.$('[data-management-nav="tasks"]'), null)
+    await page.evaluate(nonce => window.postMessage({ channel: 'foxwarm-webui-host', version: 1, nonce, type: 'focus-models' }, location.origin), nonce)
+    await visible('[data-models-view]')
+    assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
+    await open('')
+    await click('[data-simple-menu-trigger]')
+    await click('[data-simple-menu-models]')
+    await visible('[data-simple-setup] [data-models-view]')
+    assert.equal(await page.$('[data-management-nav="overview"]'), null)
+    await click('[data-simple-setup-close]')
+    assert.deepEqual(errors, [])
+  } catch (error) {
+    if (page) await shot(page, 'failure')
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})

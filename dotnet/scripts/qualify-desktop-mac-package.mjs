@@ -188,8 +188,8 @@ const gone = pid => { try { process.kill(pid, 0); return false } catch (error) {
 
 // The first screen offers a service picker and the YAML alternative. Save appears only
 // after choosing one of those paths. A configured installation opens the workbench.
-const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes('Connect a model') && texts.includes('Edit YAML instead') && !texts.includes('Open setup') }
-const WORKBENCH = { label: 'workbench', test: texts => texts.includes('Open setup') && !texts.includes('Connect a model') }
+const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes('Connect a model') && texts.includes('Edit YAML instead') && !texts.includes('Open appearance settings') }
+const WORKBENCH = { label: 'workbench', test: texts => texts.includes('Open appearance settings') && !texts.includes('Connect a model') }
 async function start(surface) {
   child = spawn(executable, [], { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''

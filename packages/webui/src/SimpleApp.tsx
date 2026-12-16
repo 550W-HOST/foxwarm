@@ -21,7 +21,7 @@ import { useSessionSubtree } from './useSessionSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
 import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
 
-const SetupView = lazy(() => import('./components/SetupView'))
+const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
 
 /** The Agent whose top-level Sessions are the topics. */
 const TOPIC_AGENT = 'main'
@@ -196,7 +196,6 @@ export default function SimpleApp() {
     catch (error) { window.history.replaceState(null, '', previous || window.location.pathname + window.location.search); throw error }
   }, [topicId])
 
-  const setupRequest = useMemo(() => ({ tab: 'models' as const, nonce: setupNonce }), [setupNonce])
 
   // Search (D-webui-global-search): topics by name and the conversations of every topic,
   // from the header button or Ctrl/Cmd+K; Esc returns focus where it was.
@@ -298,7 +297,7 @@ export default function SimpleApp() {
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
-              <SetupView tabRequest={setupRequest} webUiSettings={brandingLoaded ? branding : undefined}
+              <StandaloneManagement initialSection="models" webUiSettings={brandingLoaded ? branding : undefined}
                 onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setBranding)}
                 onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setBranding)} />
             </Suspense>

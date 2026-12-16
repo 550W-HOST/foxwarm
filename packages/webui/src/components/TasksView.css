@@ -1,10 +1,6 @@
 .tasks-workbench { container: tasks / inline-size; --tasks-detail-width: 420px; }
-.tasks-header { flex: none; padding-top: 20px; border-bottom: 1px solid var(--foxwarm-color-border-muted); background: var(--foxwarm-color-workbench-header-surface); }
-.tasks-heading-row, .tasks-heading, .tasks-heading-actions, .tasks-toolbar, .tasks-toolbar-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.tasks-heading-row { margin-bottom: 18px; padding-inline: var(--foxwarm-content-gutter); }
-.tasks-heading h2 { font-size: 18px; font-weight: 650; letter-spacing: -.025em; }
-.tasks-heading-icon { color: var(--foxwarm-color-text-muted); display: inline-flex; }
-.tasks-heading-actions { margin-left: auto; }
+.tasks-header { flex: none; padding-top: 8px; border-bottom: 1px solid var(--foxwarm-color-border-muted); background: var(--foxwarm-color-workbench-header-surface); }
+.tasks-toolbar, .tasks-toolbar-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .task-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--foxwarm-color-border); border-radius: 7px; padding: 7px 10px; font-size: 12px; line-height: 18px; color: var(--foxwarm-color-text); background: var(--foxwarm-color-surface); white-space: nowrap; }
 .task-button:hover { background: var(--foxwarm-color-hover); }
 .task-button:disabled { opacity: .45; cursor: default; }
@@ -13,7 +9,6 @@
 .task-primary { border-color: transparent; background: var(--foxwarm-color-accent); color: var(--foxwarm-color-accent-text); font-weight: 550; }
 .task-primary:hover { background: var(--foxwarm-color-accent); filter: brightness(.96); }
 .tasks-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 16px; }
-.tasks-workbench:has(.tasks-detail-panel:not([data-task-narrow="true"])) .tasks-toolbar-region { padding-right: calc(var(--foxwarm-content-gutter) + var(--tasks-detail-width)); }
 .tasks-scope-tabs { display: flex; align-self: stretch; gap: 22px; flex: none; }
 .tasks-scope-tabs button { padding: 10px 0 14px; font-size: 13px; color: var(--foxwarm-color-text-muted); border-bottom: 2px solid transparent; }
 .tasks-scope-tabs button[aria-pressed="true"] { border-bottom-color: var(--foxwarm-color-accent); color: var(--foxwarm-color-text); font-weight: 600; }
@@ -31,7 +26,7 @@
 .tasks-view-toggle button[aria-pressed="true"] { color: var(--foxwarm-color-text); background: var(--foxwarm-color-surface); box-shadow: 0 1px 3px #00000010; }
 .tasks-header-warning { font-size: 12px; color: var(--foxwarm-color-danger); padding: 4px 0 10px; }
 .tasks-body { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.tasks-main { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
+.tasks-main { container: task-list / inline-size; flex: 1; min-height: 0; min-width: 0; overflow: auto; }
 .tasks-content { padding-block: 24px 40px; }
 .tasks-list-summary { display: flex; align-items: center; gap: 20px; font-size: 12px; margin-bottom: 8px; }
 .tasks-list-summary strong { font-weight: 550; }
@@ -90,7 +85,6 @@ html[data-foxwarm-frame] .tasks-detail-panel[data-task-narrow="true"] > .tasks-d
   background: var(--foxwarm-color-surface);
 }
 @container tasks (max-width: 950px) {
-  .tasks-header { padding-top: 16px; }
   .tasks-content { padding-block: 20px; }
   .tasks-toolbar { gap: 6px; }
   .tasks-toolbar-actions { flex: 1; }
@@ -104,6 +98,9 @@ html[data-foxwarm-frame] .tasks-detail-panel[data-task-narrow="true"] > .tasks-d
   .tasks-scope-tabs { gap: 26px; }
   .tasks-search { flex: 1; min-width: 90px; }
   .tasks-agent-select.foxwarm-select { width: 115px; }
+}
+/* The list can be narrow even on a wide monitor when details are open beside it. */
+@container task-list (max-width: 570px) {
   .tasks-status-counts { gap: 8px; }
   .tasks-table, .tasks-table tbody { display: block; }
   .tasks-table thead { display: none; }
@@ -114,6 +111,5 @@ html[data-foxwarm-frame] .tasks-detail-panel[data-task-narrow="true"] > .tasks-d
   .tasks-status-cell { grid-column: 2; grid-row: 2; }
   .tasks-owner-cell { grid-column: 1; grid-row: 2; }
   .tasks-updated-cell { grid-column: 1 / -1; }
-  .tasks-heading-row { margin-bottom: 10px; }
   .task-session-copy { opacity: 1; }
 }

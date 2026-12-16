@@ -1,6 +1,6 @@
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
-import { PanelLeftOpen, Plus, Search, ClipboardList, Network, Server, Lightbulb } from 'lucide-react'
+import { PanelLeftOpen, Plus, Search, LayoutDashboard, Server, Lightbulb } from 'lucide-react'
 import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
 import type { Session } from './SessionListCore'
 import { getSessionRuntimeStateName, isSessionRuntimeActive, getSessionRuntimeSummary } from '../sessionRuntimeState'
@@ -14,14 +14,13 @@ interface CollapsedSidebarProps {
   onCreateSession: () => void
   /** Opens global search. */
   onOpenSearch: () => void
-  onSelectArchitecture?: () => void
+  onSelectManagement?: () => void
   /** Highlights the matching navigation icon. */
-  activeView?: 'system' | 'tasks' | 'proposals'
+  activeView?: 'management' | 'proposals'
   onSelectSetup: () => void
   onSelectLogs: () => void
-  /** Highlights the Setup gear while Setup or Logs is the current view. */
+  /** Highlights the gear while Appearance or Logs is the current view. */
   setupActive?: boolean
-  onSelectTasks?: () => void
   onSelectProposals?: () => void
   openProposalCount?: number
   onToggleCollapsed: () => void
@@ -44,12 +43,11 @@ export default function CollapsedSidebar({
   onSelectSession,
   onCreateSession,
   onOpenSearch,
-  onSelectArchitecture,
+  onSelectManagement,
   activeView,
   onSelectSetup,
   onSelectLogs,
   setupActive = false,
-  onSelectTasks,
   onSelectProposals,
   openProposalCount = 0,
   onToggleCollapsed,
@@ -79,8 +77,7 @@ export default function CollapsedSidebar({
         <div className="foxwarm-sidebar-rail-head flex w-full flex-col items-center gap-1 border-b border-fw-border pb-3 pt-1" data-sidebar-nav-list>
           <GlobalUiSettingsMenu variant="rail" menuAlign="start" menuSide="bottom" onOpenSetup={onSelectSetup} onOpenLogs={onSelectLogs} setupActive={setupActive} />
           <div className="my-1 h-px w-6 bg-fw-border" aria-hidden="true" />
-          {onSelectArchitecture && <RailButton label={t('sidebar.nav.system')} active={activeView === 'system'} onClick={onSelectArchitecture}><Network className="h-4 w-4" /></RailButton>}
-          {onSelectTasks && <RailButton label={t('sidebar.nav.tasks')} active={activeView === 'tasks'} onClick={onSelectTasks}><ClipboardList className="h-4 w-4" aria-hidden="true" /></RailButton>}
+          {onSelectManagement && <RailButton label={t('sidebar.nav.management')} active={activeView === 'management'} onClick={onSelectManagement}><LayoutDashboard className="h-4 w-4" /></RailButton>}
           {onSelectProposals && <RailButton label={openProposalCount > 0 ? t('sidebar.nav.proposalsOpen', { count: openProposalCount }) : t('sidebar.nav.proposals')} active={activeView === 'proposals'} onClick={onSelectProposals}>
             <span className="relative inline-flex"><Lightbulb className="h-4 w-4" aria-hidden="true" />{openProposalCount > 0 && <span data-proposal-count-dot className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />}</span>
           </RailButton>}

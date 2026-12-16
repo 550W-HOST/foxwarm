@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
@@ -91,8 +91,7 @@ providers:
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-models-overview]', { visible: true })
 
     // Effective values & cleanup banner appear once /effective resolves.
@@ -240,8 +239,7 @@ models:
     const openModels = async () => {
       await waitForWebUiReady(page)
       await page.evaluate(() => { location.hash = 'setup' })
-      await page.waitForSelector('#setup-tab-models', { visible: true })
-      await page.click('#setup-tab-models')
+      await chooseManagementSection(page, 'models')
       await page.waitForSelector('[data-provider-add-models="relay"]:enabled')
     }
     const row = '[data-model-row="relay/shared-id"]'
@@ -331,8 +329,7 @@ test('Stale preview hides/blocks cleanup when /effective fails after an edit', a
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-cleanup-banner]', { visible: true })
 
     // Fail subsequent /effective requests, then edit contextLimit in Model Sheet.
@@ -424,8 +421,7 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-add-provider-btn]', { visible: true })
 
     // 1. Trigger slow /list, then immediately hit Back and paste fastLoopback instead.
@@ -615,8 +611,7 @@ providers:
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-provider-row="direct"] [data-service-mark="openai"]')
     // A lone provider starts expanded.
     if ((await page.$eval('[data-provider-row="direct"] > button', (b) => b.getAttribute('aria-expanded'))) !== 'true') {
@@ -714,8 +709,7 @@ providers:
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-provider-row="legacy-url"]', { visible: true })
 
     // 1. Expand legacy-url and run Test connection: must use resolved llm.openaiBaseUrl + explicitKey.
@@ -779,8 +773,7 @@ providers: *t
     await page.reload({ waitUntil: 'networkidle0' })
     await waitForWebUiReady(page)
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-providers-shared-yaml]', { visible: true })
     assert.equal(await page.$('[data-add-provider-btn]'), null, 'Add provider hidden when providers: *t')
   } catch (error) {

@@ -1,5 +1,6 @@
 import { codeTabId, codeTitle } from '../vscodeWeb'
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity'
+import { LEGACY_TAB_TYPES, MANAGEMENT_TAB_ID, availableCenterSection, detachedTabId, detachedTabSection, isManagementSection } from '../management/sections'
 import type { WorkbenchLayoutNode, WorkbenchPaneEdge, WorkbenchPaneNode, WorkbenchPaneRect, WorkbenchPersistedState, WorkbenchSplitNode, WorkbenchTab } from './types'
 
 const DEFAULT_SPLIT_SIZES: [number, number] = [50, 50]
@@ -375,8 +376,12 @@ function isSupportedWorkbenchTab(tab: unknown): tab is WorkbenchTab {
     return true
   }
 
-  if (raw.type === 'vscode' || raw.type === 'agents' || raw.type === 'setup' || raw.type === 'search' || raw.type === 'logs' || raw.type === 'tasks' || raw.type === 'proposals') {
+  if (raw.type === 'vscode' || raw.type === 'agents' || raw.type === 'search') {
     return true
+  }
+
+  if (raw.type === 'manage') {
+    return detachedTabSection(raw.id) !== null
   }
 
   return false
@@ -439,8 +444,11 @@ export function sanitizeTabsById(tabsById: Record<string, WorkbenchTab>, root: W
     // current single-row tab model.
     const { pinned: _legacyPinned, ...sanitizedTab } = tab as WorkbenchTab & { pinned?: unknown }
     if (sanitizedTab.type === 'agents') {
-      const section = sanitizedTab.section === 'overview' || sanitizedTab.section === 'agents' || sanitizedTab.section === 'sessions' || sanitizedTab.section === 'nodes' || sanitizedTab.section === 'timers' || sanitizedTab.section === 'webhooks' || sanitizedTab.section === 'usage' || sanitizedTab.section === 'activity' ? sanitizedTab.section : undefined
-      return [[tabId, { id: sanitizedTab.id, type: 'agents', title: 'System', ...(section ? { section } : {}) } as WorkbenchTab]]
+      const section = isManagementSection(sanitizedTab.section) ? sanitizedTab.section : undefined
+      return [[tabId, { id: sanitizedTab.id, type: 'agents', title: MANAGEMENT_TAB_TITLE, ...(section ? { section } : {}) } as WorkbenchTab]]
+    }
+    if (sanitizedTab.type === 'manage') {
+      return [[tabId, { id: tabId, type: 'manage', title: MANAGEMENT_TAB_TITLE, section: detachedTabSection(tabId)! } as WorkbenchTab]]
     }
     if (sanitizedTab.type === 'vscode') {
       return [[tabId, { ...sanitizedTab, title: codeTitle(sanitizedTab) } as WorkbenchTab]]
@@ -453,7 +461,7 @@ export function sanitizeTabsById(tabsById: Record<string, WorkbenchTab>, root: W
   }))
 }
 
-const SYSTEM_TAB_ID = 'system:agents'
+const MANAGEMENT_TAB_TITLE = 'Management'
 
 function renameLayoutTab(node: WorkbenchLayoutNode, from: string, to: string): WorkbenchLayoutNode {
   if (isPaneNode(node)) {
@@ -471,29 +479,45 @@ function renameLayoutTab(node: WorkbenchLayoutNode, from: string, to: string): W
 }
 
 /**
- * The former standalone Nodes page is the System page's Nodes section. A saved Nodes tab
- * becomes the System tab in its place, unless a System tab already exists; then it is dropped.
+ * The former Nodes, Setup, Tasks, Logs and Proposals pages are sections of the Management
+ * center. In layout order, the first saved one becomes the Management center tab in its place
+ * when there is none yet; each other one becomes that section's own tab in its place, or is
+ * dropped when that tab exists already.
  */
-function migrateLegacyNodesTabs(state: WorkbenchPersistedState): WorkbenchPersistedState {
-  const legacy = Object.entries(state.tabsById).filter(([, tab]) => (tab as { type?: unknown } | undefined)?.type === 'nodes')
+function migrateLegacyManagementTabs(state: WorkbenchPersistedState): WorkbenchPersistedState {
+  const legacyType = (tabId: string) => {
+    const type = (state.tabsById[tabId] as { type?: unknown } | undefined)?.type
+    return typeof type === 'string' && Object.hasOwn(LEGACY_TAB_TYPES, type) ? LEGACY_TAB_TYPES[type] : null
+  }
+  const order = getFlattenedTabIds(state.root)
+  const legacy = Object.keys(state.tabsById).filter(legacyType).sort((left, right) => order.indexOf(left) - order.indexOf(right))
   if (!legacy.length) return state
-  const referenced = new Set<string>()
-  const collect = (node: WorkbenchLayoutNode) => { if (isPaneNode(node)) node.tabIds.forEach(tabId => referenced.add(tabId)); else node.children.forEach(collect) }
-  collect(state.root)
+  const referenced = new Set(order)
   const tabsById = { ...state.tabsById }
   let root = state.root
-  for (const [tabId] of legacy) {
+  for (const tabId of legacy) {
+    const section = legacyType(tabId)!
     delete tabsById[tabId]
-    if (Object.entries(tabsById).some(([id, tab]) => tab.type === 'agents' && referenced.has(id))) continue
-    referenced.add(SYSTEM_TAB_ID)
-    root = renameLayoutTab(root, tabId, SYSTEM_TAB_ID)
-    tabsById[SYSTEM_TAB_ID] = { id: SYSTEM_TAB_ID, type: 'agents', title: 'System', section: 'nodes' }
+    if (!referenced.has(tabId)) continue
+    const hasCenter = Object.entries(tabsById).some(([id, tab]) => tab.type === 'agents' && referenced.has(id))
+    const nextId = hasCenter ? detachedTabId(section) : MANAGEMENT_TAB_ID
+    if (referenced.has(nextId)) {
+      root = filterLayoutToValidTabs(root, new Set([...referenced].filter(id => id !== tabId))) || root
+      referenced.delete(tabId)
+      continue
+    }
+    referenced.delete(tabId)
+    referenced.add(nextId)
+    root = renameLayoutTab(root, tabId, nextId)
+    tabsById[nextId] = hasCenter
+      ? { id: nextId, type: 'manage', title: MANAGEMENT_TAB_TITLE, section }
+      : { id: nextId, type: 'agents', title: MANAGEMENT_TAB_TITLE, section }
   }
   return { ...state, tabsById, root }
 }
 
 export function normalizePersistedWorkbenchState(persisted: WorkbenchPersistedState): WorkbenchPersistedState {
-  let state = migrateLegacyNodesTabs(persisted)
+  let state = migrateLegacyManagementTabs(persisted)
   for (const [id, tab] of Object.entries(state.tabsById)) {
     if (tab.type !== 'vscode' || tab.agentFiles) continue
     const nodeId = isCoreNodeId(tab.nodeId) ? tab.nodeId : 'master'
@@ -505,6 +529,13 @@ export function normalizePersistedWorkbenchState(persisted: WorkbenchPersistedSt
   }
   const originalRoot = normalizeLayoutNode(state.root)
   const tabsById = sanitizeTabsById(state.tabsById, originalRoot)
+  // An older layout can contain both the System tab on Nodes and the former Nodes tab.
+  // Keep the latter in place and give the center a section that has no other host.
+  const center = tabsById[MANAGEMENT_TAB_ID]
+  if (center?.type === 'agents' && tabsById[detachedTabId(center.section || 'overview')]) {
+    const detached = new Set(Object.values(tabsById).flatMap(tab => tab.type === 'manage' ? [tab.section] : []))
+    tabsById[MANAGEMENT_TAB_ID] = { ...center, section: availableCenterSection(detached) }
+  }
   const root = normalizeLayoutNode(filterLayoutToValidTabs(originalRoot, new Set(Object.keys(tabsById))) || createPaneNode())
   const paneIds = getPaneIds(root)
   const focusedPaneId = state.focusedPaneId && paneIds.includes(state.focusedPaneId)

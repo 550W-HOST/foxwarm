@@ -2437,9 +2437,8 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   .foxwarm-sidebar-panel [data-session-list-scroll-container] { scrollbar-color: auto; }
 }
 
-/* Setup uses section navigation directly within the workbench surface. */
+/* Settings panels adapt to the space left by Management navigation. */
 .foxwarm-setup-root { container: foxwarm-setup / inline-size; }
-.foxwarm-setup-body > [role="tabpanel"] { min-width: 0; }
 /* Only the editor and its own heading/actions share the pane-height budget. */
 .foxwarm-setup-editor-section {
   display: flex;
@@ -2448,35 +2447,14 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   height: 100%;
   min-height: min-content;
 }
-@container foxwarm-setup (min-width: 700px) {
-  .foxwarm-setup-body { flex-direction: row; }
-  .foxwarm-setup-navigation {
-    width: 176px;
-    padding: 16px 10px;
-    border-bottom: 0;
-    border-right: 1px solid var(--foxwarm-color-border-muted);
-  }
-  .foxwarm-setup-section-list { flex-direction: column; }
-  .foxwarm-setup-section-list [role="tab"] {
-    width: 100%;
-    padding: 10px 12px;
-    border: 0;
-    border-radius: 6px;
-    text-align: left;
-    color: var(--foxwarm-color-text);
-  }
-  .foxwarm-setup-section-list [role="tab"][aria-selected="true"] {
-    background: var(--foxwarm-color-accent-surface);
-    color: var(--foxwarm-color-accent);
-  }
-  .foxwarm-setup-section-list [data-setup-tab-status] { width: 14px; height: 14px; margin-left: auto; }
-  .foxwarm-setup-body > [role="tabpanel"] { padding: 24px; }
-}
-@container foxwarm-setup (max-width: 699px) {
-  .foxwarm-setup-navigation { padding: 4px 4px 0; overflow-x: auto; }
-  /* Labels keep their width and the row scrolls, so a status icon never overlaps the next label. */
-  .foxwarm-setup-section-list { width: max-content; }
-  .foxwarm-setup-section-list [role="tab"] { flex-shrink: 0; gap: 6px; padding: 10px 12px; font-size: 12px; white-space: nowrap; }
+/* Keep the section picker inside a split pane, including short horizontal splits. */
+[data-management-center] { container: management / size; }
+[data-management-switcher-menu] { max-width: calc(100cqw - 112px); max-height: min(640px, calc(100cqh - 52px)); }
+@container management (max-width: 540px) {
+  [data-management-header] { padding-inline: 6px; gap: 4px; }
+  [data-management-actions] { gap: 4px; }
+  [data-management-actions] .management-action-label { display: none; }
+  [data-management-actions] [data-models-view] { padding-inline: 6px; font-size: 12px; }
 }
 
 /* Text-entry controls and the Select trigger share compact, legible workbench typography. The code
@@ -2795,12 +2773,10 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 @media (prefers-reduced-transparency: reduce) { .mobile-top-fade::before { background: linear-gradient(var(--foxwarm-color-canvas) 50%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; } .mobile-top-fade::after { display: none; } .mobile-header-circle { background: var(--foxwarm-color-surface); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (forced-colors: active) { .mobile-top-fade::before, .mobile-top-fade::after { display: none; } .mobile-page-header { background: Canvas; } .mobile-header-circle { border: 1px solid ButtonText; background: ButtonFace; } }
 
-.mobile-tasks-page .tasks-main, .mobile-history-page > [data-history-search-view], .mobile-setup-page [data-setup-section] { padding-top: calc(var(--mobile-page-header-height, 64px) + 8px); }
-.mobile-setup-page .foxwarm-setup-navigation { display: none; }
-/* System on phones: content scrolls under the floating header and clears the bottom safe band. */
-.mobile-system-page [data-system-scroll] { padding-top: calc(var(--mobile-page-header-height, 64px) + 8px); padding-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 24px); }
-.mobile-system-tabs { scrollbar-width: none; }
-.mobile-system-tabs::-webkit-scrollbar { display: none; }
+.mobile-history-page > [data-history-search-view], .mobile-management-section :is([data-system-scroll], [data-setup-section]) { padding-top: calc(var(--mobile-page-header-height, 64px) + 8px); }
+.mobile-management-section :is([data-system-scroll], [data-setup-section]) { padding-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 24px); }
+.mobile-management-section :is([data-tasks-view], [data-proposals-view], [data-logs-view]) { padding-top: var(--mobile-page-header-height, 64px); }
+.mobile-primary-panel .mobile-management-section :is([data-system-scroll], [data-setup-section], [data-logs-text]) { padding-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 100px); }
 .mobile-history-page form { border: 0; background: transparent; padding: 0; }
 .mobile-header-circle[data-filtered]::after { content: ""; width: 5px; height: 5px; position: absolute; top: 6px; right: 6px; border-radius: 50%; background: var(--foxwarm-color-accent); }
 

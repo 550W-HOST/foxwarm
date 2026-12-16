@@ -3,7 +3,6 @@ import type en from '../en/setup'
 import type { Translation } from '../types'
 
 const setup: Translation<typeof en> = {
-  'setup.models.title': '模型设置',
   'setup.models.subtitleOverview': '管理 Provider、模型和别名。未填写的项会自动使用内置值。',
   'setup.models.subtitleYaml': '在 YAML 中配置模型 Provider、路由和默认模型。',
   'setup.models.viewGroupLabel': '模型设置视图',
@@ -255,7 +254,7 @@ const setup: Translation<typeof en> = {
 
   // First run
   'setup.firstRun.title': '连接模型',
-  'setup.firstRun.subtitle': '选择一个服务并填入 API 密钥。之后可以在设置中修改。',
+  'setup.firstRun.subtitle': '选择一个服务并填入 API 密钥。之后可以在“管理 › 模型”中修改。',
   'setup.firstRun.pastePlaceholder': '粘贴 API 密钥、地址或 curl 命令',
   'setup.firstRun.editYamlInstead': '改为编辑 YAML',
   'setup.firstRun.backToServices': '返回选择服务',

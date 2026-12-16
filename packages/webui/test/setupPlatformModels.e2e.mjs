@@ -1,4 +1,4 @@
-// Setup › Models with and without hosted platform models, against a mock API: the read-only
+// Management › Models with and without hosted platform models, against a mock API: the read-only
 // model list, this week's budget and reset time, the Models tab state for a tenant with only
 // platform models, reserved-name diagnostics, the Chinese catalog and file mode (404).
 import test, { after, before } from 'node:test'
@@ -13,7 +13,7 @@ import { catalog } from './i18nCatalog.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
-const setupEntry = fileURLToPath(new URL('../src/components/SetupView.tsx', import.meta.url))
+const setupEntry = fileURLToPath(new URL('../src/management/StandaloneManagement.tsx', import.meta.url))
 const i18nEntry = fileURLToPath(new URL('../src/i18n/index.ts', import.meta.url))
 const themeEntry = fileURLToPath(new URL('../src/theme/index.ts', import.meta.url))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
@@ -53,12 +53,12 @@ async function fixtureBundle() {
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
-    import SetupView from ${JSON.stringify(setupEntry)}
+    import StandaloneManagement from ${JSON.stringify(setupEntry)}
     import { initializeLocale } from ${JSON.stringify(i18nEntry)}
     import { initializeThemeRuntime } from ${JSON.stringify(themeEntry)}
     initializeThemeRuntime()
     void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-      React.createElement('div', { style: { height: '100vh' } }, React.createElement(SetupView, { tabRequest: { tab: 'models', nonce: 1 } }))))
+      React.createElement('div', { style: { height: '100vh' } }, React.createElement(StandaloneManagement, { initialSection: 'models' }))))
   `
   const result = await build({
     absWorkingDir: packageRoot,
@@ -114,12 +114,13 @@ async function open(next, locale) {
     else localStorage.removeItem('foxwarm_locale_v1')
   }, locale ?? null)
   await page.goto(origin)
-  await page.waitForSelector('[data-setup-tab="models"] [data-setup-tab-status]')
+  await page.waitForSelector('[data-models-view="overview"]')
+  if (!next.ownModels && !next.platform?.budgetUsd) await page.waitForSelector('[data-management-nav="models"] [data-management-badge]')
   return page
 }
 
 const text = (page, selector) => page.$eval(selector, (e) => e.textContent)
-const tabStatus = (page) => page.$eval('[data-setup-tab="models"] [data-setup-tab-status]', (e) => e.dataset.setupTabStatus)
+const hasAttention = async page => !!(await page.$('[data-management-nav="models"] [data-management-badge]'))
 
 test('a tenant with only platform models sees them read-only with this week’s budget, and nothing to configure', async () => {
   const page = await open({ platform: usage, ownModels: false })
@@ -139,7 +140,7 @@ test('a tenant with only platform models sees them read-only with this week’s 
   // Cache-write rates aren't listed.
   assert.doesNotMatch(await text(page, '[data-platform-models]'), /\$2\.50|\$5\.00/)
   // No first-run pressure: the Models tab is complete and the own-models form is optional.
-  assert.equal(await tabStatus(page), 'complete')
+  assert.equal(await hasAttention(page), false)
   assert.equal(await page.$('[data-setup-first-run]'), null)
   assert.equal(await text(page, '[data-setup-section="models"] h2:not(#setup-platform-models-title)'), en.text('platformModels.ownTitle'))
   assert.equal(await page.$('[data-platform-collisions]'), null)
@@ -164,18 +165,18 @@ test('an exhausted budget, reserved names and the Chinese catalog', async () => 
     ['platformModels.model', 'platformModels.context', 'platformModels.input', 'platformModels.cached', 'platformModels.output'].map((key) => zh.text(key)),
   )
   assert.equal(await text(page, '[data-platform-long-context]'), zh.text('platformModels.longContext', { tokens: '27.2万', input: '$4.00', output: '$15.00' }))
-  assert.equal(await tabStatus(page), 'complete')
+  assert.equal(await hasAttention(page), false)
   if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/setup-platform-models-zh-CN.png` })
   await page.close()
 })
 
-test('without platform models (404, as in file mode) Setup › Models is unchanged', async () => {
+test('without platform models (404, as in file mode) Management › Models is unchanged', async () => {
   const page = await open({ platform: null, ownModels: false })
   await page.waitForSelector('[data-models-view="overview"]')
   assert.equal(await page.$('[data-platform-models]'), null)
   assert.equal(await page.$('[data-setup-section="models"] [role="alert"]'), null)
-  assert.notEqual(await text(page, '[data-setup-section="models"] h2'), en.text('platformModels.ownTitle'))
-  assert.equal(await tabStatus(page), 'attention')
+  assert.equal(await page.$('[data-setup-section="models"] h2'), null)
+  assert.equal(await hasAttention(page), true)
   await page.close()
 })
 
@@ -183,11 +184,11 @@ test('a platform budget of zero leaves an unconfigured tenant with something to 
   let page = await open({ platform: { ...usage, budgetUsd: 0, spentUsd: 0 }, ownModels: false })
   await page.waitForSelector('[data-platform-models]')
   assert.equal(await text(page, '[data-platform-budget]'), en.text('platformModels.off'))
-  assert.equal(await tabStatus(page), 'attention')
+  assert.equal(await hasAttention(page), true)
   await page.close()
   page = await open({ platform: 'failed', ownModels: true })
   await page.waitForSelector('[data-setup-section="models"] [role="alert"]')
   assert.equal(await text(page, '[data-setup-section="models"] [role="alert"]'), en.text('platformModels.loadFailed'))
-  assert.notEqual(await text(page, '[data-setup-section="models"] h2'), en.text('platformModels.ownTitle'))
+  assert.equal(await page.$('[data-setup-section="models"] h2'), null)
   await page.close()
 })

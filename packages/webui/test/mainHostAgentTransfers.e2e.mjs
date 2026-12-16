@@ -2,7 +2,7 @@
 // Agent transfers exports an Agent (Migrate and Backup), the browser downloads the package to disk
 // byte for byte, ranged reads resume it, a running Session makes the export busy, an expired
 // export is retried, and Discard and Unfreeze work. A frozen Agent shows its state in Setup,
-// System › Agents, the session list, New session, the chat composer and Simple mode. A Backup the
+// Management › Agents, the session list, New session, the chat composer and Simple mode. A Backup the
 // browser downloaded converts with `foxwarm agent convert` into a new installation that boots with
 // the Agent's Sessions and history. Regressions: a stale failed card or Cancel never removes a
 // newer attempt, busy and other Session lists, an old link after a cross-Agent move, popup and embedded
@@ -17,7 +17,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { responsesHistory } from './ctlModelCalls.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
@@ -83,8 +83,8 @@ const latestJob = async () => (await host.api('GET', '/api/agent-transfers')).bo
 
 async function openTransfers() {
   await page.evaluate(() => { location.hash = 'setup' })
-  await page.waitForSelector('[data-setup-tab="transfers"]')
-  await page.click('[data-setup-tab="transfers"]')
+  await page.waitForSelector('[data-setup-section="appearance"]')
+  await chooseManagementSection(page, 'transfers')
   await page.waitForSelector('#agent-transfer-export-agent')
 }
 async function startExport(agent, mode) {
@@ -188,13 +188,13 @@ after(async () => {
   try { if (page) await host.stop() } finally { provider.close(); await host.cleanup() }
 })
 
-test('the server offers export only, and Setup shows the export form', async () => {
+test('the server offers export only, and Management shows the export form', async () => {
   assert.deepEqual((await host.api('GET', '/api/setup/status')).body.capabilities?.agentTransfers, { export: true, import: false, admissions: true })
   for (const locale of screenshots ? ['en', 'zh-CN'] : ['en']) {
     if (locale !== 'en') await setLocale(locale)
     await openTransfers()
-    assert.equal(await text('[data-agent-transfers] h2'), (locale === 'en' ? en : zh).text('agentTransfers.title'))
-    assert.equal(await text('[data-agent-transfers] h2 + p'), (locale === 'en' ? en : zh).text('agentTransfers.subtitle'))
+    assert.equal(await text('[data-management-header] h1'), (locale === 'en' ? en : zh).text('agentTransfers.tab'))
+    assert.equal(await text('[data-agent-transfers] > section > p'), (locale === 'en' ? en : zh).text('agentTransfers.subtitle'))
     assert.ok((await readSelectOptions(page, '#agent-transfer-export-agent')).some(option => option.value === 'evals'))
     assert.equal(await page.$('[data-transfer-import]'), null)
     // The first screen as it opens, then the whole panel.
@@ -262,10 +262,9 @@ test('Migrate: the downloaded file is the server package byte for byte, ranged r
     await shoot('app-real-migrate-ready-desktop-zh-CN')
     await setLocale(null)
   }
-  // System › Agents.
+  // Management › Agents.
   await page.evaluate(() => { location.hash = 'agents' })
-  await page.waitForSelector('[data-system-tab="agents"]')
-  await page.click('[data-system-tab="agents"]')
+  await chooseManagementSection(page, 'agents')
   await page.waitForSelector('[data-architecture-agent-id="evals"] [data-agent-frozen]')
   // The session list, New session and the chat composer.
   await openSession('evals/runner')
@@ -628,12 +627,12 @@ test('a chat popup, the embedded chat and the embedded sidebar show the freeze a
   assert.deepEqual(errors, [])
 })
 
-test('System › Agents offers no new Session in a frozen Agent, and a creation that races a freeze says why', async () => {
+test('Management › Agents offers no new Session in a frozen Agent, and a creation that races a freeze says why', async () => {
   await freezeElsewhere('evals')
   await page.reload({ waitUntil: 'networkidle0' })
   await page.evaluate(() => { location.hash = 'agents' })
-  await page.waitForSelector('[data-system-tab="agents"]')
-  await page.click('[data-system-tab="agents"]')
+  await chooseManagementSection(page, 'agents')
+  await page.waitForSelector('[data-architecture-agent-id="evals"] [data-agent-frozen]')
   await page.click('[data-architecture-agent-id="evals"]')
   await page.waitForFunction(() => document.querySelector('[data-agent-new-session]')?.disabled === true)
   assert.equal(await page.$eval('[data-agent-new-session]', button => button.title), agentCreation.en.text('agentCreation.frozen'))

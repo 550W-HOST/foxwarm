@@ -1,4 +1,4 @@
-import { ClipboardList, Code2, FileText, Lightbulb, LogOut, MessageSquare, MoreHorizontal, Search, Settings, SquareTerminal, Network, X } from 'lucide-react'
+import { Code2, LayoutDashboard, Lightbulb, LogOut, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
 import { accountLoginId, signOutAccount } from '../accountLogin'
 import { ProposalCount } from './ProposalCount'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -16,21 +16,17 @@ import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
 import { useI18n } from '../i18n/react'
 import { useBackdropDismiss } from './backdropDismiss'
 
-type HomeTab = 'sessions' | 'tasks' | 'search' | 'setup'
+export type HomeTab = 'sessions' | 'search' | 'manage'
 interface SessionListProps {
   renderPage: (tab: Exclude<HomeTab, 'sessions'>, visible: boolean) => ReactNode
   sessions: Session[]
   agents: AgentSummary[]
   currentSession?: string
-  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
+  primaryTab: HomeTab
+  onSelectTab: (tab: HomeTab) => void
   currentSessionRecord?: Session
   onSelectSession: (sessionId: string) => void
   onKeepSession?: (sessionId: string) => void
-  onSelectArchitecture: () => void
-  onSelectSearch: () => void
-  onSelectSetup: () => void
-  onSelectLogs?: () => void
-  onSelectTasks?: () => void
   onSelectProposals?: () => void
   openProposalCount?: number
   codePath: string
@@ -67,8 +63,8 @@ export default function SessionList({
   currentSessionRecord,
   onSelectSession,
   onKeepSession,
-  onSelectArchitecture,
-  onSelectLogs,
+  primaryTab,
+  onSelectTab,
   codePath,
   codeNodeId,
   codeNodeRequired = false,
@@ -95,14 +91,13 @@ export default function SessionList({
   const defaultPath = currentSessionRecord?.cwd || '/'
 
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
-  const [primaryTab, setPrimaryTab] = useState<HomeTab>('sessions')
-  const [visited, setVisited] = useState<Set<HomeTab>>(() => new Set(['sessions']))
-  const selectTab = (tab: HomeTab) => { setVisited(previous => new Set([...previous, tab])); setPrimaryTab(tab) }
+  // Primary pages keep their state across switches and while a Chat covers the home screen.
+  const [visited, setVisited] = useState<Set<HomeTab>>(() => new Set([primaryTab]))
+  useEffect(() => { setVisited(previous => previous.has(primaryTab) ? previous : new Set([...previous, primaryTab])) }, [primaryTab])
   const homeTabs = [
     {id: 'sessions' as const, label: t('sessionList.mobileTitle'), icon: MessageSquare},
-    {id: 'tasks' as const, label: t('sidebar.nav.tasks'), icon: ClipboardList},
     {id: 'search' as const, label: t('sidebar.nav.search'), icon: Search},
-    {id: 'setup' as const, label: t('sidebar.mobile.settings'), icon: Settings},
+    {id: 'manage' as const, label: t('sidebar.nav.management'), icon: LayoutDashboard},
   ]
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
   const [utility, setUtility] = useState<'code' | 'terminal' | null>(null)
@@ -120,11 +115,9 @@ export default function SessionList({
   }, [utility])
 
   const moreEntries: ContextMenuEntry[] = [
-    { key: 'agents', label: t('sidebar.nav.system'), icon: <Network size={16} />, onSelect: onSelectArchitecture },
     ...(onSelectProposals ? [{ key: 'proposals', label: <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate">{t('sidebar.nav.proposals')}</span><span className="ml-auto"><ProposalCount count={openProposalCount} /></span></span>, icon: <Lightbulb size={16} />, onSelect: onSelectProposals }] : []),
     { key: 'code', label: 'Code', icon: <Code2 size={16} />, onSelect: () => setUtility('code') },
     { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">{t('sidebar.mobile.terminal')}</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
-    ...(onSelectLogs ? [{ key: 'logs', label: t('sidebar.mobile.logs'), icon: <FileText size={16} />, onSelect: onSelectLogs }] : []),
     ...(accountLoginId() !== null ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
       onSelect: () => { setSignOutFailed(false); void signOutAccount().then(done => setSignOutFailed(!done)) } }] : []),
   ]
@@ -144,7 +137,7 @@ export default function SessionList({
       <div className="relative min-h-0 flex-1">
         <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
-          bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest} onOpenSearch={() => selectTab('search')}
+          bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest} onOpenSearch={() => onSelectTab('search')}
           onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
           onClick={() => setMoreAnchor(moreRef.current)}
@@ -161,19 +154,19 @@ export default function SessionList({
         </div>
       </div>
       </section>
-      {homeTabs.filter(tab => tab.id !== 'sessions' && visited.has(tab.id)).map(tab => <section key={tab.id} id={`mobile-panel-${tab.id}`} role="tabpanel" aria-labelledby={`mobile-tab-${tab.id}`}
+      {homeTabs.filter(tab => tab.id !== 'sessions' && (tab.id === primaryTab || visited.has(tab.id))).map(tab => <section key={tab.id} id={`mobile-panel-${tab.id}`} role="tabpanel" aria-labelledby={`mobile-tab-${tab.id}`}
         className="mobile-primary-panel min-h-0 flex-1 flex-col overflow-hidden" style={{display: primaryTab === tab.id ? 'flex' : 'none'}}>{renderPage(tab.id as Exclude<HomeTab, 'sessions'>, primaryTab === tab.id)}</section>)}
       <nav data-sidebar-footer role="tablist" aria-label={t('sidebar.mobile.navigation')} className="mobile-glass-surface mobile-primary-nav flex items-center gap-1 px-2 py-1.5"
         onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const index = homeTabs.findIndex(tab => tab.id === primaryTab)
-          const next = event.key === 'Home' ? 0 : event.key === 'End' ? 3 : (index + (event.key === 'ArrowRight' ? 1 : 3)) % 4
-          selectTab(homeTabs[next].id)
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? homeTabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + homeTabs.length) % homeTabs.length
+          onSelectTab(homeTabs[next].id)
           document.getElementById(`mobile-tab-${homeTabs[next].id}`)?.focus()
         }}>
         {homeTabs.map(({id, label, icon: Icon}) => <button key={id} id={`mobile-tab-${id}`} type="button" role="tab" aria-selected={primaryTab === id} aria-controls={`mobile-panel-${id}`} tabIndex={primaryTab === id ? 0 : -1}
-          onClick={() => selectTab(id)} className={`${navClass} ${primaryTab === id ? 'text-fw-accent' : 'text-fw-text-muted'}`}><Icon className="h-5 w-5" /><span>{label}</span></button>)}
+          onClick={() => onSelectTab(id)} className={`${navClass} ${primaryTab === id ? 'text-fw-accent' : 'text-fw-text-muted'}`}><Icon className="h-5 w-5" /><span>{label}</span></button>)}
       </nav>
       {utility && createPortal(
         <dialog ref={dialogRef} aria-labelledby="mobile-tool-title" onCancel={event => {event.preventDefault(); setUtility(null)}}

@@ -65,8 +65,8 @@ async function login(page) {
   await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.click('#loginForm button[type="submit"]')])
   await waitForWebUiReady(page)
   await page.evaluate(() => { location.hash = '#setup' })
-  await page.waitForSelector('#setup-tab-models')
-  assert.equal(await page.$('[data-setup-tab="authorizations"]'), null, 'Setup no longer exposes the MCP panel')
+  await page.waitForSelector('[data-management-center]')
+  assert.equal(await page.$('[data-management-nav="authorizations"]'), null, 'Setup no longer exposes the MCP panel')
   assert.deepEqual(await appDocument(page), { status: 200, cacheControl: 'no-store', app: true })
 }
 async function configure(page, mode, clientId = '', secret = '') {

@@ -7,12 +7,11 @@ interface CollapsedSidebarContainerProps {
   onSelectSession: (sessionId: string) => void
   onCreateSession: () => void
   onOpenSearch: () => void
-  onSelectArchitecture?: () => void
-  activeView?: 'system' | 'tasks' | 'proposals'
+  onSelectManagement?: () => void
+  activeView?: 'management' | 'proposals'
   onSelectSetup: () => void
   onSelectLogs: () => void
   setupActive?: boolean
-  onSelectTasks?: () => void
   onSelectProposals?: () => void
   openProposalCount?: number
   onToggleCollapsed: () => void

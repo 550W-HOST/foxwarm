@@ -23,7 +23,7 @@ interface GlobalUiSettingsMenuProps {
   setupActive?: boolean
 }
 
-/** Split button: the gear opens Setup, the attached chevron opens the color-mode and Application menu. */
+/** Split button: the gear opens Appearance, the attached chevron opens the color-mode and Application menu. */
 export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bottom', variant = 'toolbar', onOpenSetup, onOpenLogs, setupActive = false }: GlobalUiSettingsMenuProps) {
   const theme = useTheme()
   const { t } = useI18n()

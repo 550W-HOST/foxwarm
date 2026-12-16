@@ -232,9 +232,9 @@ try {
   await page.waitForSelector('[data-first-run-surface] [data-setup-first-run]')
   assert.deepEqual(await page.evaluate(() => ({
     title: document.querySelector('#setup-first-run-title')?.textContent,
-    setupRail: !!document.querySelector('#setup-tab-models'),
+    setupRail: !!document.querySelector('[data-management-center]'),
     tabStrip: !!document.querySelector('[data-tab-id]'),
-    openSetup: !!document.querySelector('[aria-label="Open setup"]'),
+    openSetup: !!document.querySelector('[aria-label="Open appearance settings"]'),
   })), { title: 'Connect a model', setupRail: false, tabStrip: false, openSetup: false })
   for (const name of ['foxwarm-fs', 'foxwarm-scm', 'foxwarm-terminal', 'foxwarm-webui']) {
     const base = `/vscode-web/extensions/${name}/`
@@ -269,7 +269,7 @@ try {
     && document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main'
     && document.querySelector('.foxwarm-chat-messages [data-chat-message-anchor-key]'), { timeout: 30_000 })
   assert.equal(await page.$('[data-first-run-surface]'), null)
-  assert.equal(await page.$('[data-tab-id="system:setup"]'), null)
+  assert.equal(await page.$('[data-tab-id="system:agents"]'), null)
   assert.deepEqual((await api('GET', '/api/sessions')).body.sessions.map(row => row.id), ['main'])
 
   stage = 'native ToolScript turn'

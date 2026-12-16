@@ -34,11 +34,26 @@ export const appDocument = page => page.evaluate(async () => {
   return { status: response.status, cacheControl: response.headers.get('cache-control'), app: (await response.text()).includes('id="root"') }
 })
 export const NEW_SESSION_DIALOG_TRIGGER = 'button[aria-haspopup="dialog"]:is([aria-label="New session"], [aria-label="New session options"])'
+/** Choose a section through the Management column, narrow picker or phone index. */
+export async function chooseManagementSection(page, section) {
+  const root = '[data-management-center]:not([data-management-center="detached"])'
+  await page.waitForSelector(root, { visible: true })
+  const picker = `${root} [data-management-switcher]`
+  if (await page.$(picker)) await page.click(picker)
+  else if (await page.$(`${root}[data-management-center="phone"][data-management-section]`)) {
+    await page.click(`${root} .mobile-management-section .mobile-header-circle`)
+  }
+  const selector = `${root} [data-management-nav="${section}"]`
+  await page.waitForSelector(selector, { visible: true })
+  await page.click(selector)
+  await page.waitForSelector(`[data-management-section-content="${section}"]`, { visible: true })
+}
+
 // Setup opens Models in the form view when the form can represent the file; fixtures that write exact YAML switch to the editor.
 // First run shows Models alone on its own surface, without the section rail.
 export async function openModelsYaml(page) {
-  await page.waitForSelector('#setup-tab-models, [data-setup-first-run]')
-  if (await page.$('#setup-tab-models')) await page.click('#setup-tab-models')
+  await page.waitForSelector('[data-management-center], [data-setup-first-run]')
+  if (await page.$('[data-management-center]')) await chooseManagementSection(page, 'models')
   await page.waitForSelector('[data-models-view="yaml"]'); await page.click('[data-models-view="yaml"]')
 }
 export async function clickSaveModels(page) {

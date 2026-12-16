@@ -9,7 +9,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 
 ## Placement
 
-- **Proposals tab.** A singleton workbench tab (`system:proposals`, type `proposals`) beside Tasks, opened from the Sidebar navigation row (`Lightbulb`, with the open count as trailing text), the collapsed rail (count shown as a dot), the mobile More menu and popups (`foxwarmPopup=proposals`). Proposals are decisions waiting for the administrator across Agents, like Tasks, so they get their own entry rather than a System section; the count makes waiting decisions visible.
+- **Proposals** is a [Management](./webui-management.md) section with shortcuts in the Sidebar navigation row (open count), collapsed rail (dot) and mobile More menu, plus the `foxwarmPopup=proposals` leaf. The count makes decisions waiting for the administrator visible across Agents.
 - **Per-Agent settings** are a side panel of the same view (header button, a group's settings button, a proposal's target Agent link), not part of Agent settings, so turning review on happens where its results appear.
 - **Review** starts from a Session's sidebar menu (`Review recent work`, from the watermark) and from a compaction card's header button (`B#id`; hidden for inherited blocks). Both hand a request to the Session's review bar (`requestSessionReview`), which shows progress, cancel and the result above that Session's conversation.
 
@@ -53,7 +53,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 
 ## Copy and i18n
 
-All strings are in the `proposals` catalog area and `sidebar.nav.proposals*`; the Chinese terms for Proposal, Review, Fact promotion and Stale are in the glossary ([WebUI i18n](./webui-i18n.md)). Workbench tab titles stay as stored, like the other singleton tabs.
+All strings are in the `proposals` catalog area and `sidebar.nav.proposals*`; the Chinese terms for Proposal, Review, Fact promotion and Stale are in the glossary ([WebUI i18n](./webui-i18n.md)). Management updates detached tab titles on locale change.
 
 ## Tests
 

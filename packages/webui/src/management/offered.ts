@@ -1,0 +1,76 @@
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { loadPlatformUsage, type PlatformUsage } from '../platformUsage'
+import { parseTransferCapability } from '../agentTransfers'
+import { MANAGEMENT_SECTIONS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
+import { useLiveSystemRows } from '../components/SystemShared'
+import type { WebhookRow } from '../systemWebhooks'
+import { t } from '../i18n'
+import { API_BASE_PATH } from '../config'
+
+/** Only the flags needed by navigation survive outside the settings editor. */
+export function managementAvailability(status: {
+  capabilities?: { managedChannels?: boolean }
+  models?: { exists?: boolean; hasPlaceholderSecrets?: boolean }
+  channels?: Array<{ enabled: boolean; configured: boolean; running: boolean; lastError?: string }>
+}) {
+  return {
+    transfers: parseTransferCapability(status.capabilities),
+    weixin: status.capabilities?.managedChannels !== false,
+    ownModels: status.models?.exists,
+    placeholderKeys: status.models?.hasPlaceholderSecrets,
+    channelsAttention: status.channels?.some(channel => channel.enabled && (!channel.configured || !channel.running || !!channel.lastError)),
+  }
+}
+export type ManagementAvailability = ReturnType<typeof managementAvailability>
+
+/** The same account and model offers drive navigation, direct links and the Models panel.
+ * First run lives outside Management, so it never probes either endpoint. */
+export function useManagementOffers(enabled: boolean) {
+  const [members, setMembers] = useState<boolean>()
+  const [platform, setPlatform] = useState<PlatformUsage | null>()
+  const [platformFailed, setPlatformFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    void fetch(`${API_BASE_PATH}/auth/methods`, { cache: 'no-store', signal: controller.signal })
+      .then(response => response.ok ? response.json() : null).then(methods => {
+        if (!controller.signal.aborted) setMembers(typeof methods?.accountsUrl === 'string' && Array.isArray(methods.providers) && methods.providers.length > 0)
+      }).catch(() => { if (!controller.signal.aborted) setMembers(false) })
+    return () => controller.abort()
+  }, [enabled])
+  useEffect(() => {
+    if (!enabled) return
+    let current = true
+    void loadPlatformUsage().then(usage => {
+      if (current) { setPlatform(usage); setPlatformFailed(false) }
+    }, () => { if (current) setPlatformFailed(true) })
+    return () => { current = false }
+  }, [enabled, revision])
+  return { members, platform, platformFailed, refreshPlatform: () => setRevision(value => value + 1) }
+}
+export const ManagementOffers = createContext<Partial<ReturnType<typeof useManagementOffers>>>({})
+
+export async function webhookRequest<T>(path: string): Promise<T> {
+  const response = await fetch(`${API_BASE_PATH}${path}`)
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(payload.error || t('systemWebhooks.error.request', { status: response.status }))
+  return payload as T
+}
+
+const readWebhooks = () => webhookRequest<{ webhooks: WebhookRow[] }>('/webhooks').then(payload => payload.webhooks || [])
+export const useManagementWebhooks = (enabled: boolean) => useLiveSystemRows(readWebhooks, 'webhooks-changed', enabled)
+export const ManagementWebhooks = createContext<ReturnType<typeof useManagementWebhooks> | null>(null)
+
+/** The Webhook list itself also works via a direct link when the list is empty. */
+export function useOfferedSections(current: ManagementSection | null, availability: ManagementAvailability | undefined, settingsOnly: boolean) {
+  const { rows } = useContext(ManagementWebhooks)!
+  const { members } = useContext(ManagementOffers)
+  const showWebhooks = rows.length > 0 || current === 'webhooks'
+  return useMemo(() => (settingsOnly ? SETUP_SECTION_IDS : MANAGEMENT_SECTIONS).filter(section => {
+    if (section === 'members') return !!members
+    if (section === 'transfers') return !!availability?.transfers
+    if (section === 'webhooks') return showWebhooks
+    return true
+  }), [settingsOnly, availability?.transfers, members, showWebhooks])
+}

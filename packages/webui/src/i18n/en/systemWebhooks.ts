@@ -1,8 +1,8 @@
 // System › Webhooks (SystemWebhooks, systemWebhooks.ts). Shared field labels come from `systemTimers`.
 export default {
-  'systemWebhooks.intro': 'Each webhook is an access identity in Setup › Config.',
+  'systemWebhooks.intro': 'Each webhook is an access identity in Management › Config file.',
   'systemWebhooks.summary': '{webhooks} webhooks · {attention} need attention',
-  'systemWebhooks.empty': 'No webhooks yet. Add an identity with a {surface} surface in Setup › Config to receive events from GitHub, Cloudflare or your own tools.',
+  'systemWebhooks.empty': 'No webhooks yet. Add an identity with a {surface} surface in Management › Config file to receive events from GitHub, Cloudflare or your own tools.',
   'systemWebhooks.noDeliveries': 'No deliveries yet',
   'systemWebhooks.sessionUnavailable': 'Session unavailable',
   'systemWebhooks.copyAddress': 'Copy address',
@@ -31,7 +31,7 @@ export default {
   'systemWebhooks.inspector.emptyTitle': 'Select a webhook',
   'systemWebhooks.inspector.emptyText': 'See its address, where deliveries go and what arrived recently.',
   'systemWebhooks.inspector.address': 'Address',
-  'systemWebhooks.inspector.localUrl': 'Set {key} in Setup › Config to the address outside services use to reach Foxwarm.',
+  'systemWebhooks.inspector.localUrl': 'Set {key} in Management › Config file to the address outside services use to reach Foxwarm.',
   'systemWebhooks.inspector.delivery': 'Delivery',
   'systemWebhooks.inspector.openTarget': 'Open target session',
   'systemWebhooks.inspector.targetMissing': '{session} is unavailable. Deliveries are refused until it exists.',

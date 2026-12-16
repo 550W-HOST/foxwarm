@@ -1,4 +1,4 @@
-// Setup › Agent transfers (administrators, when Setup's status advertises `agentTransfers`):
+// Management › Agent transfers (administrators, when Setup's status advertises `agentTransfers`):
 // the latest transfer, exporting an Agent (Migrate or Backup), frozen Agents with Unfreeze, and
 // earlier transfers. Contract: units/agent-transfer.md.
 // Import, where the server offers it, is a layer of its own: AgentTransferImport*.tsx.
@@ -34,7 +34,7 @@ async function loadAgents(): Promise<TransferAgent[]> {
   return (Array.isArray(payload.agents) ? payload.agents : []).filter((agent: unknown): agent is TransferAgent => typeof (agent as TransferAgent)?.id === 'string')
 }
 
-export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: { capability: TransferCapability; refreshRequest?: number }) {
+export default function AgentTransfersPanel({ capability, active, refreshRequest = 0 }: { capability: TransferCapability; active: boolean; refreshRequest?: number }) {
   const { t } = useI18n()
   const [agents, setAgents] = useState<TransferAgent[]>([])
   const [list, setList] = useState<TransferList | null>(null)
@@ -85,7 +85,8 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
       if (read === latestLoad.current) setLoading(false)
     }
   }, [])
-  useEffect(() => { void load() }, [load, refreshRequest])
+  // A different administrator can change the occupied slot or freeze while this form is hidden.
+  useEffect(() => { if (active) void load() }, [active, load, refreshRequest])
   useEffect(() => {
     const onChanged = () => { void refreshAgents() }
     window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
@@ -197,7 +198,6 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
   }
 
   if (loadError instanceof TransferError && loadError.status === 403) return <div data-agent-transfers data-agent-transfers-forbidden className="flex flex-col gap-2">
-    <h2 className={headingClass}>{t('agentTransfers.title')}</h2>
     <p role="alert" className={alertClass}>{t('agentTransfers.forbidden')}</p>
   </div>
 
@@ -208,8 +208,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
 
   return <div className="flex flex-col gap-6" data-agent-transfers>
     <section>
-      <h2 className={headingClass}>{t('agentTransfers.title')}</h2>
-      <p className="mt-1 text-sm text-fw-text">{t(capability.import ? 'agentTransferImport.panelSubtitle' : 'agentTransfers.subtitle')}</p>
+      <p className="text-sm text-fw-text">{t(capability.import ? 'agentTransferImport.panelSubtitle' : 'agentTransfers.subtitle')}</p>
       {!capability.admissions && <p role="status" data-transfer-admissions-closed className="mt-4 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning">{t('agentTransfers.admissionsClosed')}</p>}
       {!list && loading && <p role="status" className="mt-4 text-sm text-fw-text-muted">{t('agentTransfers.loading')}</p>}
       {!loading && loadError !== null && <div role="alert" data-transfers-load-failed className={`${alertClass} mt-4 flex flex-wrap items-center gap-3`}>

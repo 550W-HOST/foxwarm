@@ -1,8 +1,7 @@
-// Setup › Agent transfers: exporting one Agent, progress, the export's report, frozen Agents and
+// Management › Agent transfers: exporting one Agent, progress, the export's report, frozen Agents and
 // Unfreeze (also used where Agents are listed), and the backend's refusals.
 export default {
   'agentTransfers.tab': 'Agent transfers',
-  'agentTransfers.title': 'Agent transfers',
   'agentTransfers.subtitle': 'Export an Agent’s sessions, history and files in a .fwagent package.',
   'agentTransfers.loading': 'Loading transfers…',
   'agentTransfers.loadFailed': 'Transfers couldn’t be loaded.',
@@ -24,7 +23,7 @@ export default {
   'agentTransfers.export.backupFrozen': 'This Agent is frozen. Unfreeze it first to back it up.',
   'agentTransfers.export.freezeNote': 'While exporting, the Agent is frozen and its sessions don’t start new work. Work in progress has to finish first. Timers that fire and notifications that arrive while it’s frozen may be missed, so export when the Agent is idle.',
   'agentTransfers.export.credentialsTitle': 'The file can contain credentials',
-  'agentTransfers.export.credentialsBody': 'Conversations are exported as they are, including any passwords, API keys or tokens that appeared in them. Keep the file as safe as those credentials. Secrets saved in Setup › Secrets aren’t included; the file lists their names so you can add them again.',
+  'agentTransfers.export.credentialsBody': 'Conversations are exported as they are, including any passwords, API keys or tokens that appeared in them. Keep the file as safe as those credentials. Secrets saved in Management › Secrets aren’t included; the file lists their names so you can add them again.',
   'agentTransfers.export.submit': 'Export',
   'agentTransfers.export.submitting': 'Starting…',
   'agentTransfers.export.unavailable': 'Exporting Agents isn’t available here.',

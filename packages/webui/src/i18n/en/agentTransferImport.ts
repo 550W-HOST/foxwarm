@@ -1,4 +1,4 @@
-// Setup › Agent transfers › Import (where the server offers it): choosing and uploading a .fwagent
+// Management › Agent transfers › Import (where the server offers it): choosing and uploading a .fwagent
 // file, the preview with Import as, the display name and the review, progress while it is applied,
 // the receipt, and the import's refusals. Shared transfer copy is in agentTransfers.
 export default {
@@ -29,7 +29,7 @@ export default {
   'agentTransferImport.job.notStartedBusy': 'The import didn’t start because some sessions here were still working.',
   'agentTransferImport.job.applying': 'Foxwarm restarts briefly to finish the import. Open pages reconnect on their own.',
   'agentTransferImport.job.imported': 'Imported as {agent}.',
-  'agentTransferImport.job.importedSecrets': 'Add its secrets again in Setup › Secrets: {names}.',
+  'agentTransferImport.job.importedSecrets': 'Add its secrets again in Management › Secrets: {names}.',
   'agentTransferImport.state.receiving': 'Uploading',
   'agentTransferImport.state.validating': 'Checking',
   'agentTransferImport.state.preview': 'Ready to review',
@@ -43,7 +43,7 @@ export default {
   'agentTransferImport.phase.publishing': 'Adding the Agent',
   'agentTransferImport.progress.label': 'Progress',
   'agentTransferImport.report.timersPaused': 'Timers arrive paused.',
-  'agentTransferImport.report.secrets': 'Add them again in Setup › Secrets after importing.',
+  'agentTransferImport.report.secrets': 'Add them again in Management › Secrets after importing.',
   'agentTransferImport.report.showAll': 'Show all {count}',
   'agentTransferImport.report.more': 'and {count} more',
   'agentTransferImport.report.conflicts': 'Conflicts',

@@ -34,9 +34,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Approve (a Node) | 批准 | Website ("批准它") |
 | Approval (of a tool call) | 审批 | Website ("审批规则", "审批卡片") |
 | Provider | Provider | Website keeps the English word |
-| Setup (the page) | 设置 | Proposed |
+| Management Center / Manage | 管理中心 / 管理 | Management navigation |
+| Session tasks (Management section) | 会话任务 | Tasks shared by sessions |
 | UI settings (the quick menu) | 界面设置 | Proposed |
-| System (the page) | 系统 | Proposed |
 | Workspace | 工作区 | Proposed |
 | Instance | 实例 | Proposed |
 | Working directory | 工作目录 | Proposed |
@@ -139,9 +139,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Application (for a space) / pending | 申请 / 待审核 | Proposed |
 | Approve / reject (an application) | 批准 / 驳回 | Proposed, as for Nodes and approval requests |
 | Sign out | 退出登录 | Existing operator console copy |
-| Agent transfer (Setup tab; also a transfer job) / Export / Import | Agent 迁移 / 导出 / 导入 | Coordinator decision, 2026-12-16; "迁移" as in the existing "已冻结以便迁移" |
+| Agent transfer (Management section; also a transfer job) / Export / Import | Agent 迁移 / 导出 / 导入 | Coordinator decision, 2026-12-16; "迁移" as in the existing "已冻结以便迁移" |
 | Migrate / Backup (export types) | 迁出 / 备份 | Coordinator decision, 2026-12-16; 迁出 keeps the export type apart from the tab |
-| Freeze / frozen / Unfreeze (an Agent, for a transfer) | 冻结 / 已冻结 / 解冻 | Proposed; matches the existing System › Agents row |
+| Freeze / frozen / Unfreeze (an Agent, for a transfer) | 冻结 / 已冻结 / 解冻 | Proposed; matches the existing Management › Agents row |
 | Import as (the imported Agent's name) | 导入为 | Proposed |
 | Paused / Resume (Simple mode conversations during a transfer) | 已暂停 / 恢复 | Proposed |
 | Continue with GitHub (provider sign-in) | 使用 GitHub 登录 | Proposed |

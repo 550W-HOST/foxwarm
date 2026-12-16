@@ -7,7 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // Optional evidence: each editor scrolled to its end, at a normal and a short window height.
@@ -25,8 +25,7 @@ const filler = name => Array.from({ length: 400 }, (_, index) => `# ${name} fill
 
 async function openSection(page, section) {
   await page.evaluate(() => { location.hash = 'setup' })
-  await page.waitForSelector(`#setup-tab-${section}`)
-  await page.click(`#setup-tab-${section}`)
+  await chooseManagementSection(page, section)
   if (section === 'models') { await page.waitForSelector('[data-models-view="yaml"]'); await page.click('[data-models-view="yaml"]') }
   await page.waitForSelector(`[aria-label="${SECTIONS[section].label}"][data-editor-ready="true"] .cm-scroller`, { visible: true })
 }
@@ -70,10 +69,10 @@ async function checkSection(page, section, short) {
   assert(start.pageOverflow <= 0, `${where}: page has nothing to scroll ${start.pageOverflow}`)
   if (!short) {
     // A normal window shows the whole editor section: the editor and Save inside the unscrolled
-    // panel. Only Config's panel has more below (channels, Weixin).
+    // panel, including Config now that channel status has its own section.
     assert.deepEqual(start.scrolling, [], `${where}: no ancestor of the editor is scrolled`)
     assert(inside(start.save, start.panel), `${where}: Save inside the panel ${JSON.stringify(start)}`)
-    if (section !== 'config') assert(start.panel.scrollHeight <= start.panel.clientHeight + 1, `${where}: panel does not overflow ${JSON.stringify(start.panel)}`)
+    assert(start.panel.scrollHeight <= start.panel.clientHeight + 1, `${where}: panel does not overflow ${JSON.stringify(start.panel)}`)
   } else {
     // A short window keeps the editor minimum; the panel scrolls, the editor still doesn't grow.
     assert(start.editor.height >= 280 && start.editor.height < 400, `${where}: editor keeps its minimum ${JSON.stringify(start.editor)}`)

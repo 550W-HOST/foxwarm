@@ -1,4 +1,4 @@
-// Setup › Members for a hosted space with account sign-in, against a mock API: members and
+// Management › Members for a hosted space with account sign-in, against a mock API: members and
 // pending invitations, inviting by GitHub username or Google email, cancelling and removing with
 // confirmation, the backend's refusals as product copy, Chinese, and its absence without accounts.
 import test, { after, before } from 'node:test'
@@ -41,14 +41,14 @@ async function fixtureBundle() {
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
-    import SetupView from ${entry('../src/components/SetupView.tsx')}
+    import StandaloneManagement from ${entry('../src/management/StandaloneManagement.tsx')}
     import { setAccountLogin } from ${entry('../src/accountLogin.ts')}
     import { initializeLocale } from ${entry('../src/i18n/index.ts')}
     import { initializeThemeRuntime } from ${entry('../src/theme/index.ts')}
     initializeThemeRuntime()
     setAccountLogin(${JSON.stringify(alice.id)})
     void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-      React.createElement('div', { style: { height: '100vh' } }, React.createElement(SetupView, { tabRequest: { tab: 'members', nonce: 1 } }))))
+      React.createElement('div', { style: { height: '100vh' } }, React.createElement(StandaloneManagement, { initialSection: 'members' }))))
   `
   const result = await build({
     absWorkingDir: packageRoot,
@@ -138,7 +138,7 @@ test('members and invitations list with the signed-in account marked, in both la
       const page = await open({ locale, mobile })
       try {
         await page.waitForSelector(`[data-member="${bob.id}"]`)
-        assert.equal(await text(page, '[data-setup-tab="members"]'), messages.text('members.tab'))
+        assert.equal(await text(page, mobile ? '.mobile-management-section h1' : '[data-management-group="instance"] [data-management-nav="members"]'), messages.text('members.tab'))
         assert.equal(await text(page, `[data-member="${alice.id}"] [data-member-you]`), messages.text('members.you'))
         assert.equal(await page.$(`[data-member="${bob.id}"] [data-member-you]`), null)
         assert.match(await text(page, `[data-member="${alice.id}"]`), /GitHub · alice/)
@@ -214,10 +214,11 @@ test('a Chinese refusal and the absence of Members without account sign-in', asy
   } finally { await page.close() }
   page = await open({ accounts: false })
   try {
-    await page.waitForSelector('[data-setup-tab="appearance"]')
-    await page.waitForFunction(() => document.querySelector('[data-setup-tab="appearance"]'))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    assert.equal(await page.$('[data-setup-tab="members"]'), null)
+    await page.waitForSelector('[data-management-nav="appearance"]')
+    await page.waitForFunction(() => document.querySelector('[data-management-slot="members"] p') && !document.querySelector('[data-setup-members]'))
+    assert.equal(await page.$('[data-management-nav="members"]'), null)
+    await page.type('[data-management-search]', 'invite')
+    assert.equal(await page.$('[data-management-nav="members"]'), null)
     assert.equal(api.requests.some(r => r.path.startsWith('/api/setup/members')), false)
   } finally { await page.close() }
 })
@@ -228,7 +229,7 @@ test('only the latest read is shown, and a failed reread says so with the list s
     await page.waitForSelector('[data-invite]')
     // A Setup Refresh whose answer arrives after a cancellation and its own reread.
     let release; api.holdNextGet = new Promise(resolve => { release = resolve })
-    const refresh = await page.waitForSelector('::-p-xpath(//button[normalize-space(.)="Refresh"])')
+    const refresh = await page.waitForSelector('[data-setup-refresh]')
     await refresh.click()
     while (api.holdNextGet) await new Promise(resolve => setTimeout(resolve, 20)) // The refresh read has arrived.
     const invite = api.invites[0].id

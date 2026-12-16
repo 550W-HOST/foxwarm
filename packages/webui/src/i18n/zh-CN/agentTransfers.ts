@@ -3,7 +3,6 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'agentTransfers.tab': 'Agent 迁移',
-  'agentTransfers.title': 'Agent 迁移',
   'agentTransfers.subtitle': '将 Agent 的会话、历史和文件打包为 .fwagent 文件。',
   'agentTransfers.loading': '正在加载迁移记录…',
   'agentTransfers.loadFailed': '无法加载迁移记录。',
@@ -25,7 +24,7 @@ const zh: Translation<typeof en> = {
   'agentTransfers.export.backupFrozen': '此 Agent 已冻结。请先解冻，再进行备份。',
   'agentTransfers.export.freezeNote': '导出期间 Agent 处于冻结状态，它的会话不会开始新的工作。正在进行的工作需要先完成；冻结期间到点的定时任务和收到的通知可能会错过，建议在空闲时导出。',
   'agentTransfers.export.credentialsTitle': '文件中可能包含凭据',
-  'agentTransfers.export.credentialsBody': '会话会按原样导出，包括其中出现过的密码、API 密钥和令牌。请像保管这些凭据一样保管此文件。保存在“设置 › 密钥”中的密钥不会导出；文件会列出它们的名称，方便你重新添加。',
+  'agentTransfers.export.credentialsBody': '会话会按原样导出，包括其中出现过的密码、API 密钥和令牌。请像保管这些凭据一样保管此文件。保存在“管理 › 密钥”中的密钥不会导出；文件会列出它们的名称，方便你重新添加。',
   'agentTransfers.export.submit': '导出',
   'agentTransfers.export.submitting': '正在开始…',
   'agentTransfers.export.unavailable': '此处不支持导出 Agent。',

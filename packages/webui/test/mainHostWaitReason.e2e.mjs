@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 
 const shots = process.env.FOXWARM_WAIT_REASON_SHOTS
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
@@ -158,8 +158,7 @@ try {
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), reasoned)
   await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${reasoned}"]`)
   await page.evaluate(() => { location.hash = 'agents' })
-  await page.waitForSelector('[data-system-tab="sessions"]')
-  await page.click('[data-system-tab="sessions"]')
+  await chooseManagementSection(page, 'sessions')
   const listRow = `[data-architecture-session-id="${reasoned}"]`
   await page.waitForSelector(`${listRow} [data-system-session-wait-reason]`, { timeout: 15_000 })
     .catch(async error => { console.error(await page.evaluate(selector => JSON.stringify({ hash: location.hash, section: document.querySelector('[data-system-section]')?.dataset.systemSection, row: document.querySelector(selector)?.outerHTML.slice(0, 1500) }), listRow)); throw error })

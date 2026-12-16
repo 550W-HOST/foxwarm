@@ -11,7 +11,7 @@ import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSe
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
 import Chat from './components/Chat'
-import SessionList from './components/SessionList'
+import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
@@ -19,7 +19,7 @@ import { readSessionsById, recordRecentSession, requestMessageReveal } from './g
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
-import WorkbenchStatusBar from './components/WorkbenchStatusBar'
+import WorkbenchStatusBar, { useTaskCounts } from './components/WorkbenchStatusBar'
 import WorkbenchPane, { measurePaneRects, type WorkbenchPaneProps } from './components/WorkbenchPane'
 import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
@@ -33,7 +33,10 @@ import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useWorkbenchStore } from './workbench/store'
 import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
-import type { SystemSection } from './components/SystemView'
+import ManagementCenter, { type ManagementBadges } from './components/ManagementCenter'
+import { ManagementRuntimeProvider } from './management/ManagementRuntime'
+import { sectionLabel, LEGACY_TAB_SECTIONS, MANAGEMENT_TAB_ID, availableCenterSection, RETAINED_SECTIONS, detachedTabId, detachedTabSection, type ManagementSection } from './management/sections'
+import { managementAvailability, type ManagementAvailability } from './management/offered'
 import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findAdjacentPanes, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
 import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
@@ -52,16 +55,13 @@ import { reloadWebUiMode, useWebUiMode } from './webUiMode'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
-import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
 
-type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
-
-// systemSection carries a section route (#overview, #nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
-type RouteState = { view: 'tab'; tabId: string | null; systemSection?: SystemSection }
+// A section link selects the existing detached tab, or switches the center in place.
+type RouteState = { view: 'tab'; tabId: string | null; section?: ManagementSection }
 
 type ApiErrorPayload = {
   error?: string
@@ -81,16 +81,10 @@ type ApiErrorDetails = {
 const ARCHITECTURE_HASH = 'agents'
 const SETUP_HASH = 'setup'
 const TAB_HASH_PREFIX = 'tab/'
-const AGENTS_TAB_ID = 'system:agents'
-const SETUP_TAB_ID = 'system:setup'
 const SEARCH_TAB_ID = 'system:search'
 // Search tabs: `search:` IDs; `history:` IDs and `system:search` (earlier History tabs) still open.
 const SEARCH_TAB_PREFIX = 'search:'
 const HISTORY_TAB_PREFIX = 'history:'
-const LOGS_TAB_ID = 'system:logs'
-const TASKS_TAB_ID = 'system:tasks'
-const PROPOSALS_TAB_ID = 'system:proposals'
-const NODES_TAB_ID = 'system:nodes'
 const LAST_VISITED_SESSION_STORAGE_KEY = 'foxwarm_last_visited_session_v1'
 const LAST_ACTIVE_TAB_STORAGE_KEY = 'foxwarm_last_active_tab_v1'
 const SIDEBAR_WIDTH_STORAGE_KEY = 'foxwarm_sidebar_width_v1'
@@ -109,10 +103,6 @@ type OriginalFaviconLink = {
 
 let originalFaviconLinks: OriginalFaviconLink[] | null = null
 
-const SystemView = lazy(() => import('./components/SystemView'))
-const LogsView = lazy(() => import('./components/LogsView'))
-const TasksView = lazy(() => import('./components/TasksView'))
-const ProposalsView = lazy(() => import('./components/ProposalsView'))
 const SetupView = lazy(() => import('./components/SetupView'))
 const TerminalView = lazy(() => import('./components/TerminalView'))
 
@@ -344,8 +334,12 @@ function loadStoredCodeOpenInNewWindow(): boolean {
 function getHashState(): RouteState {
   const route = readHashRoute()
   if (route.tabId === 'vscode-web') return { view: 'tab', tabId: codeTabId('master') }
-  // The former Nodes page is now the System page's Nodes section.
-  return route.tabId === NODES_TAB_ID ? { view: 'tab', tabId: AGENTS_TAB_ID, systemSection: 'nodes' } : route
+  const id = route.tabId
+  const section = route.section || (id && Object.hasOwn(LEGACY_TAB_SECTIONS, id) ? LEGACY_TAB_SECTIONS[id] : id ? detachedTabSection(id) : null)
+  if (!section) return route
+  const detached = detachedTabId(section)
+  const tabId = useWorkbenchStore.getState().tabsById[detached] ? detached : MANAGEMENT_TAB_ID
+  return { view: 'tab', tabId, section }
 }
 
 function readHashRoute(): RouteState {
@@ -357,23 +351,15 @@ function readHashRoute(): RouteState {
   }
 
   if (hash === ARCHITECTURE_HASH || hash === '__architecture__' || hash === 'architecture' || hash === 'system') {
-    return { view: 'tab', tabId: AGENTS_TAB_ID }
+    return { view: 'tab', tabId: MANAGEMENT_TAB_ID }
   }
 
-  if (hash === 'nodes') {
-    return { view: 'tab', tabId: NODES_TAB_ID }
-  }
-
-  if (hash === 'overview' || hash === 'timers' || hash === 'usage' || hash === 'activity') {
-    return { view: 'tab', tabId: AGENTS_TAB_ID, systemSection: hash }
-  }
-
-  if (hash === 'webhooks') {
-    return { view: 'tab', tabId: AGENTS_TAB_ID, systemSection: 'webhooks' }
+  if (hash === 'overview' || hash === 'nodes' || hash === 'timers' || hash === 'usage' || hash === 'activity' || hash === 'webhooks') {
+    return { view: 'tab', tabId: MANAGEMENT_TAB_ID, section: hash }
   }
 
   if (hash === SETUP_HASH || hash === 'oobe') {
-    return { view: 'tab', tabId: SETUP_TAB_ID }
+    return { view: 'tab', tabId: MANAGEMENT_TAB_ID, section: 'appearance' }
   }
 
   if (hash.startsWith(TAB_HASH_PREFIX)) {
@@ -460,21 +446,10 @@ function makeVscodeWebTab(target: CodeFolderTarget): WorkbenchTab {
   return { id: codeTabId(codeWorkspaceKey(target)), type: 'vscode', title: codeTitle(target), path: target.path, ...(target.agentFiles ? { agentFiles: true } : { nodeId: target.nodeId }) }
 }
 
-function makeAgentsTab(section?: SystemSection): WorkbenchTab {
-  return {
-    id: AGENTS_TAB_ID,
-    type: 'agents',
-    title: 'System',
-    ...(section ? { section } : {}),
-  }
-}
-
-function makeSetupTab(): WorkbenchTab {
-  return {
-    id: SETUP_TAB_ID,
-    type: 'setup',
-    title: 'Setup',
-  }
+function managementTab(section: ManagementSection, detached = false): WorkbenchTab {
+  return detached
+    ? { id: detachedTabId(section), type: 'manage', title: t(sectionLabel(section)), section }
+    : { id: MANAGEMENT_TAB_ID, type: 'agents', title: t('management.title'), section }
 }
 
 function makeSearchTab(): Extract<WorkbenchTab, { type: 'search' }> {
@@ -486,18 +461,22 @@ function makeSearchTab(): Extract<WorkbenchTab, { type: 'search' }> {
 }
 
 function isRestorableRouteTabId(tabId: string): boolean {
-  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(SEARCH_TAB_PREFIX) || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID || tabId === PROPOSALS_TAB_ID
+  return tabId.startsWith('chat:') || tabId === MANAGEMENT_TAB_ID || !!detachedTabSection(tabId) || tabId === SEARCH_TAB_ID || tabId.startsWith(SEARCH_TAB_PREFIX) || tabId.startsWith(HISTORY_TAB_PREFIX)
 }
 
-function App() {
+function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const { locale } = useI18n()
-  const initialRoute = getHashState()
 
   const [agents, setAgents] = useState<AgentSummary[]>([])
-  const [route, setRoute] = useState<RouteState>(initialRoute)
-  const [setupOobe, setSetupOobe] = useState(false)
+  const [route, setRoute] = useState<RouteState>(getHashState)
+  // A restored or linked section must wait until the first-run flow has finished.
+  const [setupOobe, setSetupOobe] = useState(initialSetupPending)
   const [focusModelsRequest, setFocusModelsRequest] = useState(0)
-  const [setupTabRequest, setSetupTabRequest] = useState<{ tab: SetupTab; nonce: number } | null>(null)
+  const [mcpFailures, setMcpFailures] = useState(0)
+  const [availability, setAvailability] = useState<ManagementAvailability>()
+  const [homeTab, setHomeTab] = useState<HomeTab>('sessions')
+  const [phoneSection, setPhoneSection] = useState<ManagementSection | null>(null)
+  const previousSection = useRef<ManagementSection>('overview')
   const [activeTerminals, setActiveTerminals] = useState<TerminalRegistryRecord[] | null>(null)
   const [isMobile, setIsMobile] = useState<boolean>(window.innerWidth < 768)
   // Under a window frame every pane's tab strip is a title row, so a sole tab keeps it.
@@ -624,11 +603,11 @@ function App() {
     })
     return selectVisibleSessionIds(activeSessionIds, !isMobile || !showSessionList)
   }, [isMobile, showSessionList, focusedPane, paneNodes, tabsById])
-  // Node approvals for the Sidebar's Nodes dot, shared with System › Nodes: slow in the background,
-  // fast while System › Nodes, the Nodes menu or New nodes shows them.
+  // Node approvals for the Sidebar's Nodes dot, shared with Management › Nodes: slow in the background,
+  // fast while Management › Nodes, the Nodes menu or New nodes shows them.
   const systemNodesVisible = !isMobile && paneNodes.some(pane => {
     const tab = !pane.collapsed && pane.activeTabId ? tabsById[pane.activeTabId] : null
-    return tab?.type === 'agents' && tab.section === 'nodes'
+    return (tab?.type === 'agents' || tab?.type === 'manage') && tab.section === 'nodes'
   })
   const nodePendingApprovals = useNodePendingApprovals(!isMobile, { background: true, watched: systemNodesVisible })
   const exactSessionIds = useMemo(() => allTabs.flatMap(tab => isChatTab(tab) ? [tab.sessionId] : []), [allTabs])
@@ -708,17 +687,11 @@ function App() {
       window.removeEventListener('foxwarm-close-tab', onCloseTab)
     }
   }, [isMobile])
-  const currentView: AppView = focusedActiveTab?.type === 'agents'
-    ? 'agents'
-    : focusedActiveTab?.type === 'setup'
-      ? 'setup'
-      : focusedActiveTab?.type === 'logs'
-        ? 'logs'
-        : focusedActiveTab?.type === 'tasks'
-          ? 'tasks'
-          : focusedActiveTab?.type === 'proposals'
-            ? 'proposals'
-            : 'session'
+  const currentSection = focusedActiveTab?.type === 'agents' || focusedActiveTab?.type === 'manage' ? focusedActiveTab.section || 'overview' : null
+  const currentView = currentSection === 'appearance' || currentSection === 'logs' || currentSection === 'proposals'
+    ? currentSection : currentSection ? 'management' : 'session'
+  const detachedSections = useMemo(() => new Set(allTabs.flatMap(tab => tab.type === 'manage' ? [tab.section] : [])), [allTabs])
+  const counts = useTaskCounts(!setupOobe && (!isMobile || (showSessionList && homeTab === 'manage')))
   const busyCount = boundedSessions.globalSummary?.busy ?? sessions.filter((session) => isSessionRuntimeActive(session)).length
 
   const fetchWebUiSettings = async () => {
@@ -756,7 +729,7 @@ function App() {
         if (nextRoute.tabId !== currentRouteTabIdRef.current) setTabRevealRequest({ tabId: nextRoute.tabId })
         activateTab(nextRoute.tabId)
       }
-      setRoute(setupOobe && nextRoute.tabId !== SETUP_TAB_ID ? { view: 'tab', tabId: SETUP_TAB_ID } : nextRoute)
+      setRoute(setupOobe && nextRoute.tabId !== MANAGEMENT_TAB_ID ? { view: 'tab', tabId: MANAGEMENT_TAB_ID } : nextRoute)
       if (isMobile) {
         setShowSessionList(!window.location.hash)
       }
@@ -767,8 +740,8 @@ function App() {
   }, [activateTab, isMobile, setupOobe, tabsById])
 
   useEffect(() => {
-    if (setupOobe && route.tabId !== SETUP_TAB_ID) {
-      setRoute({ view: 'tab', tabId: SETUP_TAB_ID })
+    if (setupOobe && route.tabId !== MANAGEMENT_TAB_ID) {
+      setRoute({ view: 'tab', tabId: MANAGEMENT_TAB_ID })
       window.location.hash = SETUP_HASH
     }
   }, [setupOobe, route.tabId])
@@ -789,7 +762,7 @@ function App() {
     }
   }
 
-  const setupOobeRef = useRef(false)
+  const setupOobeRef = useRef(initialSetupPending)
   // A first-run save receipt names the welcome Session; it opens once status confirms that setup is done.
   const firstRunReceiptRef = useRef<{ sessionId: string | null; deferred: boolean } | null>(null)
   const [welcomeSessionId, setWelcomeSessionId] = useState<string | null>(null)
@@ -826,6 +799,7 @@ function App() {
       const res = await fetch(`${API_BASE_PATH}/setup/status`)
       if (!res.ok) return
       const data = await res.json()
+      setAvailability(managementAvailability(data))
       const isOobe = !!data?.oobe
       const completedFirstRun = setupOobeRef.current && !isOobe
       setupOobeRef.current = isOobe
@@ -841,13 +815,14 @@ function App() {
         else if (deferred) {
           // The mode choice now covers the page and creates the welcome topic.
         } else {
-          // No welcome was created: ordinary Setup takes over, still on Models.
-          setFocusModelsRequest((current) => current + 1)
+          // No welcome was created: Management takes over on Models.
+          openManagementSection('models')
+          setFocusModelsRequest(current => current + 1)
           void openFirstRunSession()
         }
       }
-      if (isOobe && route.tabId !== SETUP_TAB_ID) {
-        setRoute({ view: 'tab', tabId: SETUP_TAB_ID })
+      if (isOobe && route.tabId !== MANAGEMENT_TAB_ID) {
+        setRoute({ view: 'tab', tabId: MANAGEMENT_TAB_ID })
         window.location.hash = SETUP_HASH
       }
     } catch (error) {
@@ -862,9 +837,9 @@ function App() {
     const existing = Object.values(useWorkbenchStore.getState().tabsById).find(tab => isChatTab(tab) && tab.sessionId === welcomeSessionId)
     const tab = existing || makeChatTab(welcomeSessionId, welcomeSessionId)
     upsertTab(isChatTab(tab) ? { ...tab, preview: false } : tab, { activate: true })
-    if (useWorkbenchStore.getState().tabsById[SETUP_TAB_ID]) {
-      if (currentRouteTabIdRef.current === SETUP_TAB_ID) closingRouteTabIdsRef.current.add(SETUP_TAB_ID)
-      removeTab(SETUP_TAB_ID)
+    if (useWorkbenchStore.getState().tabsById[MANAGEMENT_TAB_ID]) {
+      if (currentRouteTabIdRef.current === MANAGEMENT_TAB_ID) closingRouteTabIdsRef.current.add(MANAGEMENT_TAB_ID)
+      removeTab(MANAGEMENT_TAB_ID)
     }
     navigateToTab(tab.id)
     void fetchSessions()
@@ -971,6 +946,11 @@ function App() {
         updateTab(tab.id, current => ({ ...current, title: codeTitle(tab) }))
         return
       }
+      if (tab.type === 'agents' || tab.type === 'manage') {
+        const title = tab.type === 'agents' ? t('management.title') : t(sectionLabel(tab.section))
+        if (title !== tab.title) updateTab(tab.id, current => ({ ...current, title }))
+        return
+      }
       if (tab.type !== 'search') return
       const nextTitle = tab.searchTitle?.trim() || tab.searchSubmittedQuery?.trim() || 'Search'
       if (tab.title !== nextTitle) {
@@ -1016,17 +996,17 @@ function App() {
     // route during that transition.
   }, [route.tabId, !!(route.tabId && tabsById[route.tabId]), activateTab])
 
-  // A former Nodes route selects the System section, then settles on the System tab's own route.
+  // Resolve section aliases once. The persisted tab now owns subsequent section changes.
   useEffect(() => {
-    const section = route.systemSection
-    if (!section) return
-    const tab = tabsById[AGENTS_TAB_ID]
-    if (!tab) return
-    if (tab.type === 'agents' && tab.section !== section) updateTab(AGENTS_TAB_ID, current => current.type === 'agents' ? { ...current, section } : current)
-    const hash = `#${TAB_HASH_PREFIX}${encodeURIComponent(AGENTS_TAB_ID)}`
+    if (!route.section || !route.tabId || setupOobe) return
+    const tab = tabsById[route.tabId]
+    if (!tab || closingRouteTabIdsRef.current.has(tab.id)) return
+    const section = route.section
+    if (tab.type === 'agents' && tab.section !== section) updateTab(tab.id, current => ({ ...current, section }))
+    const hash = `#${TAB_HASH_PREFIX}${encodeURIComponent(tab.id)}`
     if (window.location.hash !== hash) window.history.replaceState(window.history.state, '', hash)
-    setRoute({ view: 'tab', tabId: AGENTS_TAB_ID })
-  }, [route, tabsById, updateTab])
+    setRoute({ view: 'tab', tabId: tab.id })
+  }, [route, tabsById, setupOobe, updateTab])
 
   useEffect(() => {
     if (route.tabId && tabsById[route.tabId] && pendingRouteTabIdRef.current === route.tabId) {
@@ -1244,32 +1224,58 @@ function App() {
     if (pending && (route.tabId !== pending.fromTabId || focusedPaneId !== pending.paneId)) cancelPendingChatNavigation()
   }, [route.tabId, focusedPaneId, cancelPendingChatNavigation])
 
-  /** Opens the System page on one of its sections. */
-  const openSystemSection = (section: SystemSection) => {
-    const existing = useWorkbenchStore.getState().tabsById[AGENTS_TAB_ID]
-    if (existing?.type !== 'agents' || existing.section !== section || existing.title !== 'System') {
-      upsertTab(existing?.type === 'agents' ? { ...existing, title: 'System', section } : makeAgentsTab(section), { activate: true })
+  function openManagementSection(section: ManagementSection) {
+    if (isMobile) {
+      cancelPendingChatNavigation()
+      if (!showSessionList || window.location.hash) handleBackToList()
+      setHomeTab('manage')
+      setPhoneSection(section)
+      return
     }
-    navigateToTab(AGENTS_TAB_ID)
+    const tabs = useWorkbenchStore.getState().tabsById
+    const detached = tabs[detachedTabId(section)]
+    if (detached) { navigateToTab(detached.id); return }
+    const center = tabs[MANAGEMENT_TAB_ID]
+    if (center?.type === 'agents') {
+      if (center.section !== section) {
+        previousSection.current = center.section || 'overview'
+        updateTab(center.id, () => managementTab(section))
+      }
+    } else upsertTab(managementTab(section))
+    navigateToTab(MANAGEMENT_TAB_ID)
   }
-  const openNodesTab = () => openSystemSection('nodes')
-  const openSystemOverview = () => openSystemSection('overview')
+  const openBeside = (section: ManagementSection) => {
+    const pane = findPaneContainingTab(root, MANAGEMENT_TAB_ID)
+    if (!pane) return
+    const fallback = availableCenterSection(detachedSections, previousSection.current, section)
+    if (!fallback) return
+    const tab = managementTab(section, true)
+    updateTab(MANAGEMENT_TAB_ID, () => managementTab(fallback))
+    splitPaneWithNewTab(pane.id, tab, 'right')
+    navigateToTab(tab.id)
+  }
+  const moveBack = (section: ManagementSection) => {
+    const id = detachedTabId(section)
+    if (currentRouteTabIdRef.current === id) closingRouteTabIdsRef.current.add(id)
+    upsertTab(managementTab(section))
+    removeTab(id)
+    navigateToTab(MANAGEMENT_TAB_ID)
+  }
+  const openNodesTab = () => openManagementSection('nodes')
+  const openSystemOverview = () => openManagementSection('overview')
   const [sessionsFilterRequest, setSessionsFilterRequest] = useState<{ status: 'active' | 'waiting'; nonce: number } | null>(null)
   const openSystemSessions = (status: 'active' | 'waiting') => {
     setSessionsFilterRequest(current => ({ status, nonce: (current?.nonce || 0) + 1 }))
-    openSystemSection('sessions')
+    openManagementSection('sessions')
   }
 
   const [usageRequest, setUsageRequest] = useState<{ period: UsagePeriod; nonce: number } | null>(null)
   const openSystemUsage = (period: UsagePeriod) => {
     setUsageRequest(current => ({ period, nonce: (current?.nonce || 0) + 1 }))
-    openSystemSection('usage')
+    openManagementSection('usage')
   }
 
-  const openTasksTab = () => {
-    upsertTab({ id: TASKS_TAB_ID, type: 'tasks', title: 'Tasks' }, { activate: true })
-    navigateToTab(TASKS_TAB_ID)
-  }
+  const openTasksTab = () => openManagementSection('tasks')
   const [taskFocus, setTaskFocus] = useState<TaskFocusRequest | null>(null)
   // Stable for the communication cards' context; the tab helpers are recreated each render.
   const openTasksTabRef = useRef(openTasksTab)
@@ -1279,10 +1285,7 @@ function App() {
     openTasksTabRef.current()
   }, [])
 
-  const openProposalsTab = () => {
-    upsertTab({ id: PROPOSALS_TAB_ID, type: 'proposals', title: 'Proposals' }, { activate: true })
-    navigateToTab(PROPOSALS_TAB_ID)
-  }
+  const openProposalsTab = () => openManagementSection('proposals')
   const [proposalFocus, setProposalFocus] = useState<ProposalFocusRequest | null>(null)
   const openProposalsTabRef = useRef(openProposalsTab)
   openProposalsTabRef.current = openProposalsTab
@@ -1298,9 +1301,20 @@ function App() {
   }, [])
   const openProposalCount = useOpenProposalCount()
 
-  const openLogsTab = () => {
-    upsertTab({ id: LOGS_TAB_ID, type: 'logs', title: 'Logs' }, { activate: true })
-    navigateToTab(LOGS_TAB_ID)
+  const openLogsTab = () => openManagementSection('logs')
+  const badges: ManagementBadges = {}
+  if (busyCount) badges.sessions = { text: t('management.badge.running', { count: busyCount }), tone: 'accent', dot: true }
+  if (counts && (counts.active || counts.open)) badges.tasks = {
+    text: counts.active ? t('management.badge.tasksActive', { count: counts.active }) : t('management.badge.tasksOpen', { count: counts.open }),
+    long: counts.active && counts.open ? t('management.badge.tasksBoth', counts) : undefined,
+    tone: counts.active ? 'accent' : 'muted',
+  }
+  if (mcpFailures) badges.mcp = { text: t('management.badge.mcpFailed', { count: mcpFailures }), tone: 'danger' }
+  if (availability?.channelsAttention) badges.channels = { text: t('management.attention'), tone: 'warning', dot: true }
+  if (openProposalCount) badges.proposals = { text: t('management.badge.proposals', { count: openProposalCount }), tone: 'warning' }
+  if (nodeTargetsLoaded && !nodeTargetsError) {
+    const online = { online: nodeTargets.filter(node => node.online).length, total: nodeTargets.length }
+    badges.nodes = { text: t('management.badge.nodes', online), long: t('management.badge.nodesLong', online), dot: nodePendingApprovals.total > 0, tone: nodePendingApprovals.total ? 'warning' : 'muted' }
   }
 
   // Reuses a blank Search tab. Global search hands over a query to submit, optionally scoped to
@@ -1534,7 +1548,7 @@ function App() {
 
   const closeWorkbenchTab = async (tabId: string, options?: { deferRoute?: boolean }) => {
     const targetTab = tabsById[tabId] || null
-    if (targetTab?.type === 'setup' && setupOobe) {
+    if (targetTab?.id === MANAGEMENT_TAB_ID && setupOobe) {
       return
     }
 
@@ -1593,8 +1607,8 @@ function App() {
     if ((targetTab.type === 'terminal' || targetTab.type === 'vscode' && !targetTab.agentFiles)
       && !nodeTargetAllowed(targetTab.type === 'terminal' ? normalizeNodeId(targetTab.nodeId) : targetTab.nodeId, masterState)) return
 
-    if (targetTab.type === 'setup' && !window.confirm('Unsaved changes will be lost. Open Setup in a new window?')) return
-    if (targetTab.type === 'agents' && !window.confirm('Unsaved changes will be lost. Open System in a new window?')) return
+    if ((targetTab.type === 'agents' || targetTab.type === 'manage' && RETAINED_SECTIONS.has(targetTab.section))
+      && !window.confirm(t('management.moveWindow'))) return
 
     let url: URL
     if (targetTab.type === 'vscode') {
@@ -1604,17 +1618,9 @@ function App() {
         ? { kind: 'chat', sessionId: targetTab.sessionId, title: targetTab.title }
         : targetTab.type === 'terminal'
           ? { kind: 'terminal', terminalId: targetTab.terminalId!, ...(targetTab.nodeId ? { nodeId: targetTab.nodeId } : {}), title: targetTab.title }
-          : targetTab.type === 'tasks'
-            ? { kind: 'tasks' }
-          : targetTab.type === 'proposals'
-            ? { kind: 'proposals' }
-          : targetTab.type === 'logs'
-            ? { kind: 'logs' }
           : targetTab.type === 'search'
             ? { kind: 'search' }
-          : targetTab.type === 'agents'
-            ? (targetTab.section === 'nodes' ? { kind: 'nodes' } : targetTab.section === 'overview' || !targetTab.section ? { kind: 'overview' } : { kind: 'agents' })
-            : { kind: 'setup' }
+            : { kind: 'manage', section: targetTab.section || 'overview' }
       url = makeFoxwarmPopupUrl(window.location.href, popupTarget)
     }
 
@@ -1683,7 +1689,7 @@ function App() {
       .filter(predicate)
 
     tabsToClose.forEach((tab) => {
-      if (tab.type !== 'setup' || !setupOobe) {
+      if (tab.id !== MANAGEMENT_TAB_ID || !setupOobe) {
         closingRouteTabIdsRef.current.add(tab.id)
       }
     })
@@ -1853,24 +1859,16 @@ function App() {
     setRoute(getHashState())
   }
 
-  const openAgentsView = () => {
-    const tab = tabsById[AGENTS_TAB_ID] || makeAgentsTab()
-    upsertTab(tab, { activate: true })
-    navigateToTab(tab.id)
-  }
   const [agentSettingsRequest, setAgentSettingsRequest] = useState<{ agent: string; nonce: number } | null>(null)
   const openAgentSettings = (agent: string) => {
     setAgentSettingsRequest(current => ({ agent, nonce: (current?.nonce || 0) + 1 }))
-    openAgentsView()
+    openManagementSection('agents')
   }
 
-  const openSetupView = (options?: { focusModels?: boolean; tab?: SetupTab }) => {
-    if (options?.focusModels) setFocusModelsRequest((current) => current + 1)
-    const requestedTab = options?.tab
-    if (requestedTab) setSetupTabRequest(current => ({ tab: requestedTab, nonce: (current?.nonce || 0) + 1 }))
-    const tab = tabsById[SETUP_TAB_ID] || makeSetupTab()
-    upsertTab(tab, { activate: true })
-    navigateToTab(tab.id)
+  const openAppearance = () => openManagementSection('appearance')
+  const openModelSettings = () => {
+    setFocusModelsRequest(current => current + 1)
+    openManagementSection('models')
   }
 
   useEffect(() => {
@@ -1882,28 +1880,10 @@ function App() {
       return
     }
 
-    if (route.tabId === AGENTS_TAB_ID) {
-      upsertTab(makeAgentsTab(route.systemSection), { activate: true })
-      return
-    }
-
-    if (route.tabId === TASKS_TAB_ID) {
-      upsertTab({ id: TASKS_TAB_ID, type: 'tasks', title: 'Tasks' }, { activate: true })
-      return
-    }
-
-    if (route.tabId === PROPOSALS_TAB_ID) {
-      upsertTab({ id: PROPOSALS_TAB_ID, type: 'proposals', title: 'Proposals' }, { activate: true })
-      return
-    }
-
-    if (route.tabId === LOGS_TAB_ID) {
-      upsertTab({ id: LOGS_TAB_ID, type: 'logs', title: 'Logs' }, { activate: true })
-      return
-    }
-
-    if (route.tabId === SETUP_TAB_ID) {
-      upsertTab(makeSetupTab(), { activate: true })
+    if (route.tabId === MANAGEMENT_TAB_ID) {
+      const section = route.section || availableCenterSection(detachedSections)
+      if (section) upsertTab(managementTab(section))
+      else navigateToTab(detachedTabId('overview'))
       return
     }
 
@@ -1974,7 +1954,7 @@ function App() {
             openCodeFile(request, workspaceTarget)
           }}
           onOpenCodeCommit={openCodeCommit}
-          onOpenModelSettings={() => openSetupView({ focusModels: true })}
+          onOpenModelSettings={openModelSettings}
           onOpenSession={openChatTab}
           sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
           onToggleSessionPanel={isMobile ? undefined : toggleSessionPanel}
@@ -2003,12 +1983,6 @@ function App() {
       )
     }
 
-    if (tab.type === 'tasks') return <Suspense fallback={<LazyViewFallback label="Loading tasks…" />}><TasksView mobileHome={tab.id.startsWith('mobile:')} onBack={onBack} onOpenSession={openChatTab} focus={taskFocus} /></Suspense>
-
-    if (tab.type === 'proposals') return <Suspense fallback={<LazyViewFallback label="Loading proposals…" />}><ProposalsView onBack={onBack} onOpenSession={openChatTab} focus={proposalFocus} /></Suspense>
-
-    if (tab.type === 'logs') return <Suspense fallback={<LazyViewFallback label="Loading logs…" />}><LogsView onBack={onBack} /></Suspense>
-
     if (tab.type === 'search') return <SearchView
       visible={visible} mobileHome={tab.id.startsWith('mobile:')} tabId={tab.id} isMobile={isMobile} timelineView={timelineView}
       showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
@@ -2030,50 +2004,11 @@ function App() {
       } : current)}
     />
 
-    if (tab.type === 'agents') {
-      return (
-        <Suspense fallback={<LazyViewFallback label="Loading system…" />}>
-          <SystemView
-            currentSession={currentContextSessionId}
-            onSelectSession={openChatTab}
-            section={tab.section}
-            onSectionChange={(section) => updateTab(tab.id, current => current.type === 'agents' ? { ...current, section } : current)}
-            onBack={onBack}
-            onCreateAgent={handleCreateAgent}
-            onCreateSession={handleCreateSession}
-            onAgentsChanged={() => { void Promise.all([fetchAgents(), fetchSessions()]) }}
-            agentRequest={agentSettingsRequest}
-            sessionsRequest={sessionsFilterRequest}
-            usageRequest={usageRequest}
-            onOpenSetupAuthorization={() => openSetupView({ tab: 'authorization' })}
-            nodeLaunch={nodeLaunch}
-            nodePendingApprovals={isMobile ? undefined : nodePendingApprovals}
-            onOpenAgentMemory={(workspace, filePath) => {
-              if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)
-              else openCode(workspace)
-            }}
-          />
-        </Suspense>
-      )
-    }
-
-    if (tab.type === 'setup') {
-      return (
-        <Suspense fallback={<LazyViewFallback label="Loading setup…" />}>
-          <SetupView mobileHome={tab.id.startsWith('mobile:')}
-            forced={setupOobe}
-            onClose={setupOobe ? undefined : () => { void closeWorkbenchTab(tab.id) }}
-            onSetupChanged={() => { void fetchSetupStatus() }}
-            onModelsSaved={handleModelsSaved}
-            focusModelsRequest={focusModelsRequest}
-            tabRequest={setupTabRequest}
-            onFocusModelsRequestHandled={handleFocusModelsRequestHandled}
-            webUiSettings={webUiSettingsLoaded ? webUiSettings : undefined}
-            onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setWebUiSettings)}
-            onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setWebUiSettings)}
-          />
-        </Suspense>
-      )
+    if (tab.type === 'agents' || tab.type === 'manage') {
+      return <ManagementCenter hostId={tab.id} variant={isMobile ? 'phone' : tab.type === 'agents' ? 'center' : 'detached'}
+        section={tab.section || 'overview'} onSelect={openManagementSection} badges={badges} availability={availability}
+        elsewhere={detachedSections} onOpenBeside={openBeside} onMoveBack={moveBack}
+        onBack={() => { setHomeTab('manage'); setPhoneSection(null); handleBackToList() }} />
     }
 
     if (tab.type === 'vscode') {
@@ -2404,7 +2339,7 @@ function App() {
   const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width],
     [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width])
   const communicationNames = useMemo(() => Object.fromEntries(sessions.flatMap(session => [session.id, ...(session.aliases || [])].map(id => [id, session.displayName || session.id]))),[sessions])
-  const renderStableContent = () => <SessionMessageNamesContext.Provider value={communicationNames}><TaskLinkContext.Provider value={openTask}><WorkbenchContentLayer>{allTabs.map(tab => {
+  const renderStableContent = () => <WorkbenchContentLayer>{allTabs.map(tab => {
     const pane = findPaneContainingTab(root, tab.id)
     if (!pane) return null
     const visible = (isMobile || !pane.collapsed) && pane.activeTabId === tab.id
@@ -2416,9 +2351,8 @@ function App() {
     const props = getPaneProps(pane.id, getPaneCollapseDirection(root, pane.id))!
     return <WorkbenchContentHost key={tab.id} {...props} tab={tab} visible={visible}
       navigationPending={pendingChatNavigation?.paneId === pane.id ? pendingChatNavigation : null}
-      canClose={!(tab.type === 'setup' && setupOobe)}
       renderContent={() => renderTabContent(tab, isMobile ? handleBackToList : undefined, visible)} />
-  })}</WorkbenchContentLayer></TaskLinkContext.Provider></SessionMessageNamesContext.Provider>
+  })}</WorkbenchContentLayer>
 
   const renderWorkbenchSurface = (content: ReactNode) => (
     <DndContext
@@ -2454,8 +2388,32 @@ function App() {
       onDragCancel={handleDragCancel}
     >
       <WorkbenchContentProvider layout={workbenchContentLayout}>
-        {content}
-        {renderStableContent()}
+        <SessionMessageNamesContext.Provider value={communicationNames}>
+          <TaskLinkContext.Provider value={openTask}>
+            <ManagementRuntimeProvider tabsById={tabsById} navigate={openManagementSection} taskFocus={taskFocus} proposalFocus={proposalFocus}
+              system={{
+                currentSession: currentContextSessionId, onSelectSession: openChatTab,
+                onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,
+                onAgentsChanged: () => { void Promise.all([fetchAgents(), fetchSessions()]) },
+                agentRequest: agentSettingsRequest, sessionsRequest: sessionsFilterRequest, usageRequest,
+                nodeLaunch, nodePendingApprovals: isMobile ? undefined : nodePendingApprovals,
+                onOpenAgentMemory: (workspace, filePath) => {
+                  if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)
+                  else openCode(workspace)
+                },
+              }}
+              setup={{
+                onAvailability: setAvailability, onMcpFailures: setMcpFailures, onSetupChanged: () => { void fetchSetupStatus() }, onModelsSaved: handleModelsSaved,
+                focusModelsRequest, onFocusModelsRequestHandled: handleFocusModelsRequestHandled,
+                webUiSettings: webUiSettingsLoaded ? webUiSettings : undefined,
+                onInstanceNameChange: value => saveWebUiBrandingField('instanceName', value, setWebUiSettings),
+                onTabIconChange: value => saveWebUiBrandingField('tabIcon', value, setWebUiSettings),
+              }}>
+              {content}
+              {renderStableContent()}
+            </ManagementRuntimeProvider>
+          </TaskLinkContext.Provider>
+        </SessionMessageNamesContext.Provider>
         {firstRunSecretNotice && (
           <div
             role="status"
@@ -2524,19 +2482,17 @@ function App() {
     return renderWorkbenchSurface(<>
       <div style={{display: showHome ? 'contents' : 'none'}}>
         <SessionList
-          renderPage={(page, visible) => renderTabContent({id: `mobile:${page}`, type: page, title: page === 'setup' ? 'Settings' : page === 'tasks' ? 'Tasks' : 'Search'}, undefined, showHome && visible)}
+          primaryTab={homeTab} onSelectTab={setHomeTab}
+          renderPage={(page, visible) => page === 'manage'
+            ? <ManagementCenter hostId="mobile:manage" variant="phone" section={phoneSection} badges={badges} availability={availability}
+                visible={showHome && visible} onSelect={setPhoneSection} onBack={() => setPhoneSection(null)} />
+            : renderTabContent({ id: 'mobile:search', type: 'search', title: 'Search' }, undefined, showHome && visible)}
           sessions={sidebarSessions}
           agents={agents}
           currentSession={currentContextSessionId}
-          currentView={currentView}
           currentSessionRecord={currentContextSessionRecord}
           onSelectSession={openChatTab}
           onKeepSession={openPersistentChatTab}
-          onSelectArchitecture={openAgentsView}
-          onSelectSearch={() => openSearchTab()}
-          onSelectSetup={openSetupView}
-          onSelectLogs={openLogsTab}
-          onSelectTasks={openTasksTab}
           onSelectProposals={openProposalsTab}
           openProposalCount={openProposalCount}
           codePath={codePath}
@@ -2584,12 +2540,11 @@ function App() {
             currentSessionRecord={currentContextSessionRecord}
             onSelectSession={openChatTab}
             onKeepSession={openPersistentChatTab}
-            onSelectArchitecture={openAgentsView}
+            onSelectManagement={openSystemOverview}
             onOpenAgentSettings={openAgentSettings}
             onOpenSearch={openGlobalSearch}
-            onSelectSetup={openSetupView}
+            onSelectSetup={openAppearance}
             onSelectLogs={openLogsTab}
-            onSelectTasks={openTasksTab}
             onSelectProposals={openProposalsTab}
             openProposalCount={openProposalCount}
             nodesMenu={nodesMenuOptions}
@@ -2612,13 +2567,12 @@ function App() {
         <CollapsedSidebarContainer
           currentSession={currentContextSessionId}
           onSelectSession={openChatTab}
-          onSelectArchitecture={openAgentsView}
-          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : currentView === 'proposals' ? 'proposals' : undefined}
+          onSelectManagement={openSystemOverview}
+          activeView={currentView === 'management' || currentView === 'proposals' ? currentView : undefined}
           onOpenSearch={() => openGlobalSearch()}
-          onSelectSetup={openSetupView}
+          onSelectSetup={openAppearance}
           onSelectLogs={openLogsTab}
-          setupActive={currentView === 'setup' || currentView === 'logs'}
-          onSelectTasks={openTasksTab}
+          setupActive={currentView === 'appearance' || currentView === 'logs'}
           onSelectProposals={openProposalsTab}
           openProposalCount={openProposalCount}
           onCreateSession={handleQuickCreateSession}
@@ -2656,7 +2610,7 @@ function App() {
             </SessionPanelFrame>
           )}
         </div>
-        <WorkbenchStatusBar running={busyCount} sessions={sessions} nodes={nodeTargets}
+        <WorkbenchStatusBar tasks={counts} onOpenTask={openTask} running={busyCount} sessions={sessions} nodes={nodeTargets}
           onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenOverview={openSystemOverview} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
           onToggleTerminal={toggleTerminalPanel} terminalVisible={statusTerminalVisible}
           terminalNotice={!statusTerminalTab && noTerminalNode ? t('workbench.terminal.noNode') : undefined}

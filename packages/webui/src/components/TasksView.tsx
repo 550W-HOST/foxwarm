@@ -1,10 +1,9 @@
-import MobilePageHeader from './MobilePageHeader'
 import ContextMenu, {type ContextMenuEntry} from './ContextMenu'
 import { createPortal } from 'react-dom'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, ClipboardList, Copy, X, Plus, RefreshCw, List, Columns3, SlidersHorizontal, Search } from 'lucide-react'
+import { Check, ClipboardList, Copy, X, Plus, RefreshCw, List, Columns3, SlidersHorizontal, Search } from 'lucide-react'
 import { makeApiUrl } from '../config'
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader } from './WorkbenchTabHeader'
+import { ManagementSectionActions } from '../management/ManagementRuntime'
 import SessionSelector from './SessionSelector'
 import Select from './Select'
 import { TaskStatusBadge, taskStatusLabel } from './StatusBadge'
@@ -162,9 +161,13 @@ function SessionReference({ sessionId, agent, compact = true, onOpenSession }: {
 /** A request to show one Task; the nonce repeats a request for the same Task. */
 export interface TaskFocusRequest { taskId: string; nonce: number }
 
-export default function TasksView({ onBack, onOpenSession: navigateToSession, mobileHome = false, focus }: { onBack?: () => void; onOpenSession?: (sessionId: string) => void; mobileHome?: boolean; focus?: TaskFocusRequest | null }) {
+export default function TasksView({ phone, active, onOpenSession: navigateToSession, focus }: {
+  phone: boolean
+  active: boolean
+  onOpenSession?: (sessionId: string) => void
+  focus?: TaskFocusRequest | null
+}) {
   useI18n()
-  const tabHeader = useWorkbenchTabHeader()
   const rootRef = useRef<HTMLElement>(null)
   const filterRef = useRef<HTMLDivElement>(null)
   const detailRef = useRef<HTMLElement>(null)
@@ -213,7 +216,8 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
   useEffect(() => {
     const root = rootRef.current
     if (!root) return
-    const observer = new ResizeObserver(entries => setIsNarrow(entries[0].contentRect.width < 1000))
+    // Below this width the details open over the list instead of beside it.
+    const observer = new ResizeObserver(([entry]) => { if (entry.contentRect.width) setIsNarrow(entry.contentRect.width < 760) })
     observer.observe(root)
     return () => observer.disconnect()
   }, [])
@@ -253,7 +257,7 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
   }, [focus])
 
   useEffect(() => {
-    if (!selectedId || !isNarrow) return
+    if (!active || !selectedId || !isNarrow) return
     const pane = detailRef.current
     pane?.querySelector<HTMLButtonElement>('[data-task-details-close]')?.focus({ preventScroll: true })
     const trapFocus = (event: KeyboardEvent) => {
@@ -265,7 +269,7 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
     }
     document.addEventListener('keydown', trapFocus)
     return () => document.removeEventListener('keydown', trapFocus)
-  }, [selectedId, isNarrow])
+  }, [active, selectedId, isNarrow])
 
   const scopedStatuses = TASK_SCOPE_STATUSES[scope]
   const scopedTasks = useMemo(() => tasks.filter(task => scopedStatuses.includes(task.status)), [scopedStatuses, tasks])
@@ -402,6 +406,17 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
     }
   }
 
+  const openCreate = () => { setCreateError(''); setTaskWarning(''); setCreateOwner(readLastTaskOwner()); setCreateOpen(true) }
+  const mobileActions = <>
+    <button type="button" className="mobile-header-circle" aria-label={t('tasks.search')} data-filtered={!!search || undefined} aria-expanded={mobileSearchOpen} onClick={() => {setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true}))}}><Search size={20} /></button>
+    <button ref={mobileViewRef} type="button" className="mobile-header-circle" aria-label={t('tasks.displayOptions')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)}><SlidersHorizontal size={20} /></button>
+    <button type="button" className="mobile-header-circle" aria-label={t('tasks.new')} onClick={openCreate}><Plus size={20} /></button>
+  </>
+  const desktopActions = <>
+    <button type="button" className="task-button task-icon-button" title={t('tasks.refresh')} aria-label={t('tasks.refresh')} disabled={loading || (detailsLoading && !!selectedId)} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
+    <button type="button" data-task-new aria-label={t('tasks.new')} className="task-button task-primary bg-fw-accent" onClick={openCreate}><Plus size={15} /><span className="management-action-label">{t('tasks.new')}</span></button>
+  </>
+
   const detailPanel = selectedId && (
     <aside ref={detailRef} data-task-details data-task-narrow={isNarrow || undefined} data-frame-layer={isNarrow || undefined} {...(isNarrow ? { role: 'dialog', 'aria-modal': 'true' } : {})} aria-label={t('tasks.details.title')} aria-busy={detailsLoading} className="tasks-detail-panel text-fw-text">
       <div className="tasks-detail-head mb-4 flex items-center justify-between gap-2" data-frame-row={isNarrow ? 'column' : undefined} data-frame-drag={isNarrow ? '' : undefined}><h3 className="text-sm font-semibold">{t('tasks.details.title')}</h3><button type="button" className={buttonClass} data-task-details-close aria-label={t('tasks.details.close')} onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></button></div>
@@ -459,25 +474,16 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
       rootRef.current?.querySelector<HTMLButtonElement>(`[data-task-row="${CSS.escape(id)}"] .tasks-title-button`)?.focus({ preventScroll: true })
       rootRef.current?.querySelector<HTMLElement>(`[data-task-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
     }
-  }} data-tasks-view data-task-narrow={isNarrow || undefined} aria-busy={loading} className={`tasks-workbench ${mobileHome ? 'mobile-page-root mobile-tasks-page' : ''} flex h-full min-h-0 min-w-0 flex-col bg-fw-canvas text-fw-text`}>
-    {mobileHome ? <MobilePageHeader title={t('tasks.title')} actions={<>
-      <button type="button" className="mobile-header-circle" aria-label={t('tasks.search')} data-filtered={!!search || undefined} aria-expanded={mobileSearchOpen} onClick={() => {setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true}))}}><Search size={20} /></button>
-      <button ref={mobileViewRef} type="button" className="mobile-header-circle" aria-label={t('tasks.displayOptions')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)}><SlidersHorizontal size={20} /></button>
-      <button type="button" className="mobile-header-circle" aria-label={t('tasks.new')} onClick={() => {setCreateError('');setTaskWarning('');setCreateOwner(readLastTaskOwner());setCreateOpen(true)}}><Plus size={20} /></button>
-    </>}>
-      {mobileSearchOpen && <input ref={mobileSearchRef} aria-label={t('tasks.filter')} value={search} onChange={event => setSearch(event.target.value)} placeholder={t('tasks.search')} className="mobile-header-search w-full" />}
-      {taskWarning && <p role="alert" className="text-xs text-fw-danger">{taskWarning}</p>}
-    </MobilePageHeader> : (
+  }} data-tasks-view data-task-narrow={isNarrow || undefined} aria-busy={loading} className="tasks-workbench flex h-full min-h-0 min-w-0 flex-col bg-fw-canvas text-fw-text">
+    {phone ? <>
+      <ManagementSectionActions>{mobileActions}</ManagementSectionActions>
+      {(mobileSearchOpen || taskWarning) && <div className="shrink-0 space-y-2 px-4 pb-2">
+        {mobileSearchOpen && <input ref={mobileSearchRef} aria-label={t('tasks.filter')} value={search} onChange={event => setSearch(event.target.value)} placeholder={t('tasks.search')} className="mobile-header-search w-full" />}
+        {taskWarning && <p role="alert" className="text-xs text-fw-danger">{taskWarning}</p>}
+      </div>}
+    </> : (
     <header className="tasks-header">
-      <WorkbenchHeaderDragArea className="tasks-heading-row">
-        {tabHeader ? <WorkbenchTabClose className={buttonClass} iconClassName="h-4 w-4" /> : onBack && <button type="button" className={buttonClass} onClick={onBack} aria-label={t('common.back')}><ArrowLeft className="h-4 w-4" /></button>}
-        <div className="tasks-heading"><WorkbenchTabIcon className="tasks-heading-icon"><ClipboardList size={18} /></WorkbenchTabIcon><h2>{t('tasks.title')}</h2></div>
-        <div className="tasks-heading-actions">
-          <button type="button" className="task-button task-icon-button" title={t('tasks.refresh')} aria-label={t('tasks.refresh')} disabled={loading || (detailsLoading && !!selectedId)} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
-          <button type="button" data-task-new className="task-button task-primary bg-fw-accent" onClick={() => { setCreateError(''); setTaskWarning(''); setCreateOwner(readLastTaskOwner()); setCreateOpen(true) }}><Plus size={15} />{t('tasks.new')}</button>
-          <WorkbenchPaneControls />
-        </div>
-      </WorkbenchHeaderDragArea>
+      <ManagementSectionActions>{desktopActions}</ManagementSectionActions>
       <div className="tasks-toolbar-region foxwarm-content-gutter">
         <div className="tasks-toolbar foxwarm-content-column">
           <div role="group" aria-label={t('tasks.scopeLabel')} className="tasks-scope-tabs" data-task-scopes>
@@ -499,7 +505,7 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
       </div>
     </header>
     )}
-    <ContextMenu open={!!mobileViewAnchor} anchor={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null);mobileViewRef.current?.focus({preventScroll:true})}} entries={[
+    <ContextMenu open={active && !!mobileViewAnchor} anchor={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null);mobileViewRef.current?.focus({preventScroll:true})}} entries={[
       {key:'head-scope',type:'header',label:t('tasks.title')},
       ...TASK_SCOPES.map(value => ({key:`scope-${value}`,label:t(TASK_SCOPE_LABELS[value]),checked:scope===value,selection:'radio' as const,onSelect:()=>setScope(value)})),
       {key:'head-view',type:'header',label:t('tasks.viewHeader')},
@@ -549,9 +555,9 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
           </>}
         </div>
       </div>
-      {isNarrow ? createPortal(detailPanel, document.body) : detailPanel}
+      {active && (isNarrow ? createPortal(detailPanel, document.body) : detailPanel)}
     </div>
-    {createOpen && createPortal(<div className="fixed inset-0 z-40 flex items-center justify-center bg-fw-overlay/40 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !createSaving) setCreateOpen(false) }}>
+    {active && createOpen && createPortal(<div className="fixed inset-0 z-40 flex items-center justify-center bg-fw-overlay/40 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !createSaving) setCreateOpen(false) }}>
       <form role="dialog" aria-modal="true" aria-labelledby="new-task-title" onSubmit={submitCreate} className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-5 text-fw-text shadow-xl">
         <div className="mb-4 flex items-center justify-between gap-3"><h3 id="new-task-title" className="text-lg font-semibold">{t('tasks.new')}</h3><button type="button" className={buttonClass} onClick={() => setCreateOpen(false)} disabled={createSaving} aria-label={t('tasks.create.closeLabel')}>{t('tasks.create.close')}</button></div>
         <label className="block text-sm font-medium">{t('tasks.create.title')}<input value={createTitle} onChange={event => setCreateTitle(event.target.value)} maxLength={200} autoFocus className="mt-1 w-full rounded border border-fw-border bg-fw-canvas p-2 text-sm" disabled={createSaving} /></label>

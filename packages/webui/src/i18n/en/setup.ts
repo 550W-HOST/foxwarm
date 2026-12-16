@@ -1,6 +1,5 @@
 // Setup › Models overview, model sheet, add-provider flow and first-run connect screen.
 export default {
-  'setup.models.title': 'Model settings',
   'setup.models.subtitleOverview': 'Manage your providers, models and aliases. Built-in values fill in what you leave unset.',
   'setup.models.subtitleYaml': 'Configure model providers, routing, and your default model in YAML.',
   'setup.models.viewGroupLabel': 'Model settings view',
@@ -267,7 +266,7 @@ export default {
 
   // First run
   'setup.firstRun.title': 'Connect a model',
-  'setup.firstRun.subtitle': 'Choose a service and add your API key. You can change this later in Setup.',
+  'setup.firstRun.subtitle': 'Choose a service and add your API key. You can change this later in Management › Models.',
   'setup.firstRun.pastePlaceholder': 'Paste an API key, URL or curl command',
   'setup.firstRun.editYamlInstead': 'Edit YAML instead',
   'setup.firstRun.backToServices': 'Back to services',

@@ -15,18 +15,18 @@ export function useSystemSplit(phone: boolean) {
   const element = useRef<HTMLDivElement | null>(null)
   const observer = useRef<ResizeObserver | null>(null)
   const listScroll = useRef(0)
-  // The narrow and wide layouts render different root elements; observe whichever is mounted.
   const ref = useCallback((next: HTMLDivElement | null) => {
     observer.current?.disconnect(); observer.current = null
     element.current = next
     if (!next) return
-    setWidth(next.getBoundingClientRect().width)
-    observer.current = new ResizeObserver(entries => setWidth(entries[0].contentRect.width))
+    // A retained section can be off-document between hosts; keep its last real width then.
+    const measure = (value: number) => { if (value > 0) setWidth(value) }
+    measure(next.getBoundingClientRect().width)
+    observer.current = new ResizeObserver(entries => measure(entries[0].contentRect.width))
     observer.current.observe(next)
   }, [])
   useEffect(() => () => observer.current?.disconnect(), [])
   const narrow = phone || (width > 0 && width < SYSTEM_SPLIT_MIN_WIDTH)
-  useEffect(() => { if (!narrow) setDetailOpen(false) }, [narrow])
   // A narrow layout scrolls as one page: a detail page starts at its top, and Back returns to
   // where the list was.
   const scroller = () => element.current?.closest<HTMLElement>('[data-system-scroll]') || null
@@ -58,29 +58,17 @@ export function SystemSplit({ split, name, toolbar, list, detail, backLabel, det
   backLabel: string
   detailWidth?: string
 }) {
-  if (split.narrow) return (
-    <div ref={split.ref} className="pb-4" data-system-split={name} data-system-split-layout={split.detailOpen ? 'detail' : 'list'}>
-      {split.detailOpen ? (
-        <>
-          <button type="button" onClick={split.close} data-system-split-back className="mb-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-fw-accent hover:bg-fw-accent-surface">
-            <ArrowLeft className="h-4 w-4" />{backLabel}
-          </button>
-          <div data-system-split-detail>{detail}</div>
-        </>
-      ) : (
-        <>
-          {toolbar ? <div className="mb-3">{toolbar}</div> : null}
-          <div data-system-split-list>{list}</div>
-        </>
-      )}
-    </div>
-  )
+  // One element tree across width changes keeps the Agent settings and rule drafts intact.
+  const { narrow, detailOpen } = split
   return (
-    <div ref={split.ref} className="flex h-full min-h-0 flex-col" data-system-split={name} data-system-split-layout="split">
-      {toolbar ? <div className="mb-3 shrink-0">{toolbar}</div> : null}
-      <div className="grid min-h-0 flex-1 gap-4" style={{ gridTemplateColumns: `minmax(0,1fr) ${detailWidth}` }}>
-        <div className="min-h-0 overflow-y-auto pr-1" data-system-split-list data-system-pane-scroll="list">{list}</div>
-        <div className="min-h-0 overflow-y-auto" data-system-split-detail data-system-pane-scroll="detail">{detail}</div>
+    <div ref={split.ref} className={narrow ? 'pb-4' : 'flex h-full min-h-0 flex-col'} data-system-split={name} data-system-split-layout={narrow ? detailOpen ? 'detail' : 'list' : 'split'}>
+      {detailOpen && <button type="button" onClick={split.close} data-system-split-back className="mb-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-fw-accent hover:bg-fw-accent-surface">
+        <ArrowLeft className="h-4 w-4" />{backLabel}
+      </button>}
+      {!detailOpen && toolbar && <div className="mb-3 shrink-0">{toolbar}</div>}
+      <div className={narrow ? '' : 'grid min-h-0 flex-1 gap-4'} style={narrow ? undefined : { gridTemplateColumns: `minmax(0,1fr) ${detailWidth}` }}>
+        {!detailOpen && <div className={narrow ? '' : 'min-h-0 overflow-y-auto pr-1'} data-system-split-list data-system-pane-scroll={narrow ? undefined : 'list'}>{list}</div>}
+        {(!narrow || detailOpen || name === 'agents') && <div hidden={narrow && !detailOpen} className={narrow ? '' : 'min-h-0 overflow-y-auto'} data-system-split-detail data-system-pane-scroll={narrow ? undefined : 'detail'}>{detail}</div>}
       </div>
     </div>
   )

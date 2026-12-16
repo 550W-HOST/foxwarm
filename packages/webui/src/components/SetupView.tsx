@@ -1,7 +1,8 @@
-import MobilePageHeader from './MobilePageHeader'
-import ContextMenu from './ContextMenu'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRightLeft, Bell, Bot, CheckCircle2, KeyRound, Palette, Plug, RefreshCw, Settings, ShieldCheck, SlidersHorizontal, Users, XCircle } from 'lucide-react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { CheckCircle2, FileCode2, RefreshCw, XCircle } from 'lucide-react'
+import { ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
+import { ManagementOffers, managementAvailability, type ManagementAvailability } from '../management/offered'
+import type { ManagementSection, SetupSectionId } from '../management/sections'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
@@ -33,8 +34,6 @@ import AddProviderDialog from './AddProviderDialog'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
 import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
-import ContentHeader from './ContentHeader'
-import { useWorkbenchTabHeader } from './WorkbenchTabHeader'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import ThemeManager from './ThemeManager'
 import LanguageSettings from './LanguageSettings'
@@ -45,7 +44,6 @@ import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings, { type WebUiBrandingSettingsValue } from './WebUiBrandingSettings'
 import PlatformModelsSection from './PlatformModelsSection'
-import { loadPlatformUsage, type PlatformUsage } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
 import MembersPanel from './MembersPanel'
 import AgentTransfersPanel from './AgentTransfersPanel'
@@ -80,7 +78,6 @@ type SetupStatus = {
     configured: boolean
     enabled: boolean
     managed: boolean
-    details: string[]
     lastError?: string
   }>
   capabilities?: {
@@ -92,10 +89,15 @@ type SetupStatus = {
   }
 }
 
-interface SetupViewProps {
-  mobileHome?: boolean
+export interface SetupViewProps {
+  onMcpFailures?: (failed: number) => void
+  onAvailability?: (availability: ManagementAvailability) => void
+  /** The settings sections to render, each placed where the Management runtime shows it. */
+  targets?: ManagementTarget<SetupSectionId>[]
+  /** Shows another Management section, such as the config file from Channels. */
+  navigate?: (section: ManagementSection) => void
+  /** First run: only the Models step, on its own surface. */
   forced?: boolean
-  onClose?: () => void
   onSetupChanged?: () => void
   /**
    * Receives each successful Models save receipt; a first-run save carries `firstSessionId`, and
@@ -105,8 +107,6 @@ interface SetupViewProps {
   /** First run only: show the Foxwarm mark above the title (a window frame's title row shows it instead). */
   showBrand?: boolean
   focusModelsRequest?: number
-  /** Opens this Setup tab; a new nonce repeats the request. */
-  tabRequest?: { tab: SetupTab; nonce: number } | null
   onFocusModelsRequestHandled?: (request: number) => void
   webUiSettings?: WebUiBrandingSettingsValue
   onInstanceNameChange?: (name: string) => Promise<void> | void
@@ -148,21 +148,7 @@ function StatusPill({ ok, label }: { ok: boolean; label: string }) {
 }
 
 type SaveResult = { kind: 'success' | 'error'; message: string }
-export type SetupTab = 'appearance' | 'models' | 'config' | 'authorization' | 'mcp' | 'secrets' | 'notifications' | 'members' | 'transfers'
 type ModelsView = 'overview' | 'yaml'
-const SETUP_TABS: SetupTab[] = ['appearance', 'models', 'config', 'authorization', 'mcp', 'secrets', 'notifications', 'members', 'transfers']
-
-/** Whether this space signs in through accounts (hosted), which makes Setup › Members available. */
-async function loadAccountsEnabled(): Promise<boolean> {
-  try {
-    const response = await fetch(`${API_BASE_PATH}/auth/methods`, { cache: 'no-store' })
-    if (!response.ok) return false
-    const methods = await response.json()
-    return typeof methods?.accountsUrl === 'string' && Array.isArray(methods.providers) && methods.providers.length > 0
-  } catch {
-    return false
-  }
-}
 
 function SaveFeedback({ section, result }: { section: 'models' | 'config'; result: SaveResult | null }) {
   if (!result) return null
@@ -189,31 +175,18 @@ function normalizeWeixinQrPayload(value: string): { imageSrc: string | null; raw
   return { imageSrc: null, raw: trimmed }
 }
 
-export default function SetupView({ mobileHome = false, forced = false, onClose, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, tabRequest, onFocusModelsRequestHandled, webUiSettings, onInstanceNameChange, onTabIconChange }: SetupViewProps) {
+/**
+ * The settings sections of the Management center (Models, Channels, MCP, Tool authorization,
+ * Secrets, General, Members, Agent transfers, Config file, Appearance, Notifications), and the first-run
+ * Models step. One instance owns `/setup/status`, the Models and config YAML drafts and their
+ * saves, and renders each requested section; a section mounts its panel when first requested.
+ */
+export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onInstanceNameChange, onTabIconChange }: SetupViewProps) {
   const { t } = useI18n()
-  const tabHeader = useWorkbenchTabHeader()
-  // First-run Setup exists to add a model, so it starts on Models; ordinary Setup starts on Appearance.
-  const [activeTab, setActiveTab] = useState<SetupTab>(forced ? 'models' : 'appearance')
-  // MCP loads on first open and then stays mounted, keeping an open form across tab switches.
-  const [mcpOpened, setMcpOpened] = useState(false)
-  useEffect(() => { if (activeTab === 'mcp') setMcpOpened(true) }, [activeTab])
-  // Agent transfers also stays mounted once opened, so a job it shows keeps updating.
-  const [transfersOpened, setTransfersOpened] = useState(false)
-  useEffect(() => { if (activeTab === 'transfers') setTransfersOpened(true) }, [activeTab])
-  const [mobileOptions, setMobileOptions] = useState<HTMLElement | null>(null)
-  const mobileOptionsRef = useRef<HTMLButtonElement>(null)
-
-  const setupRootRef = useRef<HTMLDivElement | null>(null)
-  const [verticalSections, setVerticalSections] = useState(false)
-  useEffect(() => {
-    const root = setupRootRef.current
-    if (!root) return
-    const sync = () => setVerticalSections(root.clientWidth >= 700)
-    sync()
-    const observer = new ResizeObserver(sync)
-    observer.observe(root)
-    return () => observer.disconnect()
-  }, [])
+  const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
+  const modelsActive = isActive('models')
+  const configActive = isActive('config')
+  const authorizationActive = isActive('authorization')
   const [modelsEditorFocusRequest, setModelsEditorFocusRequest] = useState(0)
   const [modelsView, setModelsView] = useState<ModelsView>('overview')
   const modelsViewRef = useRef<ModelsView>('overview')
@@ -234,18 +207,24 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const effectiveGenerationRef = useRef(0)
   const firstRunYamlEditedRef = useRef(false)
   const [status, setStatus] = useState<SetupStatus | null>(null)
-  // Hosted platform models: undefined until loaded, null where the deployment has none.
-  const [platform, setPlatform] = useState<PlatformUsage | null | undefined>(undefined)
-  const [platformFailed, setPlatformFailed] = useState(false)
-  const platformGenerationRef = useRef(0)
+  const { platform, platformFailed, refreshPlatform, members } = useContext(ManagementOffers)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  // Authorization, MCP and Secrets load their own data; the Setup Refresh action reloads them too.
-  const [panelRefreshRequest, setPanelRefreshRequest] = useState(0)
-  const refreshSetup = () => {
-    setPanelRefreshRequest((current) => current + 1)
-    void loadStatus()
+  // Refresh belongs to the section that owns the button. Other open files can have edits.
+  const [panelRefresh, setPanelRefresh] = useState<Partial<Record<SetupSectionId, number>>>({})
+  const refreshSection = (section: SetupSectionId) => {
+    if (section === 'models' || section === 'config' || section === 'channels') {
+      void loadStatus({ hydrateModels: !status || section === 'models', hydrateConfig: !status || section === 'config' })
+    } else {
+      setPanelRefresh(current => ({ ...current, [section]: (current[section] || 0) + 1 }))
+    }
   }
+  const refreshAction = (section: SetupSectionId) => (
+    <button type="button" data-setup-refresh onClick={() => refreshSection(section)} title={t('management.refresh')} aria-label={t('management.refresh')}
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
+      <RefreshCw className="h-4 w-4" />
+    </button>
+  )
 
   // The defaults are the starting text only when the server reports the file absent or empty:
   // Models and Config render nothing editable until the first status load succeeds.
@@ -260,24 +239,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const [weixinQrSrc, setWeixinQrSrc] = useState('')
   const [weixinMessage, setWeixinMessage] = useState<string | null>(null)
   const modelsSectionRef = useRef<HTMLElement | null>(null)
-  const modelsTabRef = useRef<HTMLButtonElement | null>(null)
-  const configTabRef = useRef<HTMLButtonElement | null>(null)
-  const appearanceTabRef = useRef<HTMLButtonElement | null>(null)
-  const notificationsTabRef = useRef<HTMLButtonElement | null>(null)
-  const secretsTabRef = useRef<HTMLButtonElement | null>(null)
-  const authorizationTabRef = useRef<HTMLButtonElement | null>(null)
-  const mcpTabRef = useRef<HTMLButtonElement | null>(null)
-  const membersTabRef = useRef<HTMLButtonElement | null>(null)
-  const transfersTabRef = useRef<HTMLButtonElement | null>(null)
-  const [membersAvailable, setMembersAvailable] = useState(false)
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
-  const setupTabs = SETUP_TABS.filter(tab => (tab !== 'members' || membersAvailable) && (tab !== 'transfers' || !!transferCapability))
-  useEffect(() => {
-    if (forced) return
-    let active = true
-    void loadAccountsEnabled().then(enabled => { if (active) setMembersAvailable(enabled) })
-    return () => { active = false }
-  }, [forced])
   const rawModelsYamlRef = useRef(rawModelsYaml)
   const configYamlRef = useRef(configYaml)
   const modelsRevisionRef = useRef(0)
@@ -293,17 +255,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const modelsOutline = useMemo(() => inspectModelsYaml(rawModelsYaml), [rawModelsYaml])
   const hasUnsavedModels = savedModelsYaml !== null && rawModelsYaml !== savedModelsYaml
 
-  // A tenant with usable platform models and no file of its own has nothing to configure.
-  const modelsReady = !!status && (status.models.exists ? !status.models.hasPlaceholderSecrets : !!platform && platform.budgetUsd > 0)
   const platformCollisions = status?.models.platformNameCollisions ?? []
-  const channelRows = useMemo(() => status?.channels || [], [status])
-  const configTabStatus = useMemo(() => {
-    const enabledChannels = channelRows.filter((channel) => channel.enabled)
-    if (enabledChannels.length === 0) return null
-    return enabledChannels.some((channel) => !channel.configured || !channel.running || !!channel.lastError)
-      ? 'attention'
-      : 'complete'
-  }, [channelRows])
 
   const updateModelsYaml = (nextValue: string) => {
     if (rawModelsYamlRef.current === nextValue) return
@@ -335,17 +287,19 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     expectedConfigRevision?: number
   } = {}) => {
     const loadGeneration = ++loadGenerationRef.current
-    if (clearSaveResults) {
+    if (clearSaveResults && hydrateModels) {
       modelsSaveGenerationRef.current += 1
-      configSaveGenerationRef.current += 1
       setSavingModels(false)
-      setSavingConfig(false)
       setModelsSaveResult(null)
+    }
+    if (clearSaveResults && hydrateConfig) {
+      configSaveGenerationRef.current += 1
+      setSavingConfig(false)
       setConfigSaveResult(null)
     }
     setLoading(true)
     setError(null)
-    if (!forced) void loadPlatform()
+    if (status && !forced) refreshPlatform?.()
     try {
       const [res, servicesRes] = await Promise.all([
         fetch(`${API_BASE_PATH}/setup/status`),
@@ -354,6 +308,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || `Failed to load setup status (${res.status})`)
       if (loadGeneration !== loadGenerationRef.current) return
+      onAvailability?.(managementAvailability(data))
       if (servicesRes && servicesRes.ok) {
         const svcData = await servicesRes.json().catch(() => null)
         if (svcData && Array.isArray(svcData.services)) {
@@ -388,50 +343,27 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     }
   }
 
-  const loadPlatform = async () => {
-    const generation = ++platformGenerationRef.current
-    try {
-      const usage = await loadPlatformUsage()
-      if (generation !== platformGenerationRef.current) return
-      setPlatform(usage)
-      setPlatformFailed(false)
-    } catch {
-      if (generation === platformGenerationRef.current) setPlatformFailed(true)
-    }
-  }
-
   useEffect(() => {
     void loadStatus()
-    // The editors mount once status arrives; start loading their support meanwhile.
-    preloadYamlEditor()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
-    if (focusModelsRequest <= 0) return
-    setActiveTab('models')
-  }, [focusModelsRequest])
-
-  useEffect(() => {
-    if (forced) setActiveTab('models')
-  }, [forced])
-
-  useEffect(() => {
-    if (tabRequest && !forced) setActiveTab(tabRequest.tab)
-  }, [tabRequest?.tab, tabRequest?.nonce])
+    if (modelsActive || configActive || authorizationActive) preloadYamlEditor()
+  }, [modelsActive, configActive, authorizationActive])
 
   useEffect(() => {
     // Wait for the saved configuration before focusing the Models section.
-    if (focusModelsRequest <= 0 || activeTab !== 'models' || !status) return
+    if (focusModelsRequest <= 0 || !modelsActive || !status) return
     // The owner clears this one-shot request after it is consumed, so a later remount or ordinary Setup activation cannot replay it.
     onFocusModelsRequestHandled?.(focusModelsRequest)
     if (modelsViewRef.current === 'yaml') setModelsEditorFocusRequest((current) => current + 1)
     requestAnimationFrame(() => modelsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
-  }, [activeTab, focusModelsRequest, onFocusModelsRequestHandled, status])
+  }, [modelsActive, focusModelsRequest, onFocusModelsRequestHandled, status])
 
   // Debounced effective-value preview for Overview, bound to the exact YAML text it was computed from.
   useEffect(() => {
-    if (!status || activeTab !== 'models' || forced || modelsView !== 'overview') {
+    if (!status || !modelsActive || forced || modelsView !== 'overview') {
       effectiveGenerationRef.current += 1
       setEffectiveLoading(false)
       return
@@ -474,24 +406,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [activeTab, forced, modelsOutline.ok, modelsView, rawModelsYaml, status])
-
-  const activateTab = (tab: SetupTab, focus = false) => {
-    setActiveTab(tab)
-    if (focus) requestAnimationFrame(() => ({ models: modelsTabRef, config: configTabRef, authorization: authorizationTabRef, mcp: mcpTabRef, appearance: appearanceTabRef, secrets: secretsTabRef, notifications: notificationsTabRef, members: membersTabRef, transfers: transfersTabRef })[tab].current?.focus())
-  }
-
-  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-    event.preventDefault()
-    const currentIndex = setupTabs.indexOf(activeTab)
-    const nextTab = event.key === 'Home'
-      ? setupTabs[0]
-      : event.key === 'End'
-        ? setupTabs[setupTabs.length - 1]
-        : setupTabs[(currentIndex + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + setupTabs.length) % setupTabs.length]
-    activateTab(nextTab, true)
-  }
+  }, [modelsActive, forced, modelsOutline.ok, modelsView, rawModelsYaml, status])
 
   const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }) => {
     if (savingModelsRef.current) return
@@ -563,11 +478,11 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       const submissionIsCurrent = configRevisionRef.current === submittedRevision && configYamlRef.current === submittedYaml
       if (submissionIsCurrent) {
         const startedChannels = (data.reload?.started || []).join(', ')
-        const message = data.notApplied?.length ? 'Saved. Some changes could not be applied.'
-          : data.restartRequired?.length ? 'Saved. Restart to apply the remaining changes.'
-          : startedChannels ? `Config saved. Active channels refreshed: ${startedChannels}.`
-          : data.reload?.available === false ? 'Configuration saved. Some settings take effect after Foxwarm restarts.'
-          : 'Config saved.'
+        const message = data.notApplied?.length ? t('management.config.partial')
+          : data.restartRequired?.length ? t('management.config.restart')
+          : startedChannels ? t('management.config.refreshed', { channels: startedChannels })
+          : data.reload?.available === false ? t('management.config.later')
+          : t('management.config.saved')
         setConfigSaveResult({ kind: 'success', message })
         if (typeof data.rawYaml === 'string') updateConfigYaml(data.rawYaml)
       }
@@ -586,7 +501,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   }
 
   const handleEditorSaveShortcut = (event: React.KeyboardEvent<HTMLDivElement>, section: 'models' | 'config') => {
-    if (activeTab !== section
+    if (!isActive(section)
       || event.key.toLowerCase() !== 's'
       || (!event.ctrlKey && !event.metaKey)
       || event.altKey
@@ -620,7 +535,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       } else {
         setWeixinQrSrc('')
       }
-      setWeixinMessage('Scan the QR code with Weixin, then click Check login.')
+      setWeixinMessage(t('management.channels.weixin.scan'))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -641,13 +556,14 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || `Failed to check Weixin login (${res.status})`)
       const channelSavedMessage = data.notApplied?.length
-        ? 'Channel config saved. Some changes could not be applied.'
-        : 'Channel config saved and reloaded.'
+        ? t('management.channels.weixin.savedPartly')
+        : t('management.channels.weixin.saved')
       setWeixinMessage(data.connected
-        ? `Connected as ${data.userId || 'Weixin user'}. ${channelSavedMessage}`
-        : 'Login is not confirmed yet. Scan the QR code, then click Check login again.')
+        ? `${t('management.channels.weixin.connected', { user: data.userId || t('management.channels.weixin.user') })} ${channelSavedMessage}`
+        : t('management.channels.weixin.pending'))
       if (data.connected) {
-        await loadStatus()
+        const saved = status?.config?.rawYaml ?? status?.config?.channelsYaml
+        await loadStatus({ hydrateModels: false, hydrateConfig: configYamlRef.current === saved })
         onSetupChanged?.()
       }
     } catch (err) {
@@ -750,7 +666,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     <div className={modelsView === 'yaml' && !forced ? 'foxwarm-setup-editor-section' : 'mx-auto flex w-full max-w-5xl flex-col'}>
       <div className={`flex shrink-0 flex-wrap items-start gap-3 ${forced ? 'justify-end' : 'justify-between'}`}>
         {!forced && <div className="min-w-0">
-          <h2 className="text-base font-semibold text-fw-text-strong">{platform ? t('platformModels.ownTitle') : t('setup.models.title')}</h2>
+          {platform && <h2 className="text-base font-semibold text-fw-text-strong">{t('platformModels.ownTitle')}</h2>}
           <p className="mt-1 text-sm text-fw-text">{modelsView === 'overview'
             ? platform ? t('platformModels.ownSubtitle') : t('setup.models.subtitleOverview')
             : t('setup.models.subtitleYaml')}</p>
@@ -771,6 +687,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
               : t('setup.firstRun.backToServices')}
           </button>
         ) : (
+          <ManagementSectionActions>
           <div role="group" aria-label={t('setup.models.viewGroupLabel')} className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
             {(['overview', 'yaml'] as const).map((view) => (
               <button
@@ -788,6 +705,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
               </button>
             ))}
           </div>
+          {refreshAction('models')}
+          </ManagementSectionActions>
         )}
       </div>
 
@@ -995,10 +914,10 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     </div>
   )
 
-  // First run: only the Models step, on its own surface without the Setup rail.
+  // First run: only the Models step, on its own surface without the Management navigation.
   if (forced) {
     return (
-      <div ref={setupRootRef} data-setup-first-run className="foxwarm-setup-root flex h-full min-h-0 flex-col overflow-y-auto bg-fw-canvas">
+      <div data-setup-first-run className="foxwarm-setup-root flex h-full min-h-0 flex-col overflow-y-auto bg-fw-canvas">
         <div className="mx-auto flex w-full max-w-2xl flex-col px-4 py-8 sm:px-6 md:py-12">
           {showBrand && (
             <div className="flex items-center gap-2 text-lg font-semibold text-fw-text-strong">
@@ -1017,318 +936,127 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     )
   }
 
-  return (
-    <div ref={setupRootRef} className={`foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas ${mobileHome ? 'mobile-page-root mobile-setup-page' : ''}`}>
-      {mobileHome ? <MobilePageHeader title="Settings" actions={<button ref={mobileOptionsRef} type="button" className="mobile-header-circle" aria-label="Settings sections" aria-haspopup="menu" aria-expanded={!!mobileOptions} onClick={() => setMobileOptions(mobileOptionsRef.current)}><SlidersHorizontal size={20} /></button>} /> : (
-      <ContentHeader
-        icon={<Settings className="h-5 w-5" />}
-        title="Foxwarm Setup"
-        subtitle="Manage models, configuration, tool authorization, MCP servers, secrets, appearance and notifications."
-        actions={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={refreshSetup}
-              className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-3 py-1.5 text-sm font-medium text-fw-text hover:bg-fw-hover dark:border-fw-border dark:text-fw-text-strong dark:hover:bg-fw-hover"
-            >
-              <RefreshCw className="h-4 w-4" /> Refresh
-            </button>
-            {!tabHeader && onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg bg-fw-text-strong px-3 py-1.5 text-sm font-medium text-fw-surface hover:bg-fw-text"
-              >
-                Close
-              </button>
-            )}
-          </div>
-        }
-      />
-      )}
-      <ContextMenu open={!!mobileOptions} anchor={mobileOptions} preferredPlacement="bottom-end" onClose={() => {setMobileOptions(null);mobileOptionsRef.current?.focus({preventScroll:true})}} entries={[
-        {key:'appearance',label:'Appearance',checked:activeTab==='appearance',selection:'radio',icon:<Palette size={16}/>,onSelect:()=>activateTab('appearance')},
-        {key:'models',label:'Models',checked:activeTab==='models',selection:'radio',icon:<Bot size={16}/>,onSelect:()=>activateTab('models')},
-        {key:'config',label:'Config',checked:activeTab==='config',selection:'radio',icon:<SlidersHorizontal size={16}/>,onSelect:()=>activateTab('config')},
-        {key:'authorization',label:'Authorization',checked:activeTab==='authorization',selection:'radio',icon:<ShieldCheck size={16}/>,onSelect:()=>activateTab('authorization')},
-        {key:'mcp',label:'MCP',checked:activeTab==='mcp',selection:'radio',icon:<Plug size={16}/>,onSelect:()=>activateTab('mcp')},
-        {key:'secrets',label:'Secrets',checked:activeTab==='secrets',selection:'radio',icon:<KeyRound size={16}/>,onSelect:()=>activateTab('secrets')},
-        {key:'notifications',label:'Notifications',checked:activeTab==='notifications',selection:'radio',icon:<Bell size={16}/>,onSelect:()=>activateTab('notifications')},
-        ...(membersAvailable ? [{key:'members',label:t('members.tab'),checked:activeTab==='members',selection:'radio' as const,icon:<Users size={16}/>,onSelect:()=>activateTab('members')}] : []),
-        ...(transferCapability ? [{key:'transfers',label:t('agentTransfers.tab'),checked:activeTab==='transfers',selection:'radio' as const,icon:<ArrowRightLeft size={16}/>,onSelect:()=>activateTab('transfers')}] : []),
-        {key:'sep',type:'separator'}, {key:'refresh',label:'Refresh',icon:<RefreshCw size={16}/>,onSelect:refreshSetup},
-      ]} />
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex min-h-0 w-full flex-1 flex-col">
-          {/* Before the first status load, Models and Config show its progress or failure themselves. */}
-          {status && error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/30 dark:text-fw-danger">{error}</div>}
-
-          <div className="foxwarm-setup-body flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="foxwarm-setup-navigation shrink-0 border-b border-fw-border px-2 pt-2 dark:border-fw-border-muted">
-              <div role="tablist" aria-label="Setup sections" aria-orientation={verticalSections ? 'vertical' : 'horizontal'} className="foxwarm-setup-section-list flex gap-1">
-                <button
-                  ref={appearanceTabRef}
-                  id="setup-tab-appearance"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'appearance'}
-                  aria-controls="setup-panel-appearance"
-                  tabIndex={activeTab === 'appearance' ? 0 : -1}
-                  data-setup-tab="appearance"
-                  onClick={() => activateTab('appearance')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'appearance' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
-                >
-                  <Palette className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Appearance</span>
-                </button>
-                <button
-                  ref={modelsTabRef}
-                  id="setup-tab-models"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'models'}
-                  aria-controls="setup-panel-models"
-                  tabIndex={activeTab === 'models' ? 0 : -1}
-                  data-setup-tab="models"
-                  onClick={() => activateTab('models')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'models' ? 'border-fw-accent-border text-fw-accent dark:border-fw-accent-border dark:text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'}`}
-                >
-                  <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Models</span>
-                  {status && (modelsReady ? (
-                    <CheckCircle2 data-setup-tab-status="complete" className="h-4 w-4 shrink-0 text-fw-success dark:text-fw-success" aria-hidden="true" />
-                  ) : (
-                    <XCircle data-setup-tab-status="attention" className="h-4 w-4 shrink-0 text-fw-warning dark:text-fw-warning" aria-hidden="true" />
-                  ))}
-                  {status && <span className="sr-only">{modelsReady ? 'Configured' : 'Needs attention'}</span>}
-                </button>
-                <button
-                  ref={configTabRef}
-                  id="setup-tab-config"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'config'}
-                  aria-controls="setup-panel-config"
-                  tabIndex={activeTab === 'config' ? 0 : -1}
-                  data-setup-tab="config"
-                  onClick={() => activateTab('config')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'config' ? 'border-fw-accent-border text-fw-accent dark:border-fw-accent-border dark:text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'}`}
-                >
-                  <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Config</span>
-                  {configTabStatus === 'complete' && <CheckCircle2 data-setup-tab-status="complete" className="h-4 w-4 shrink-0 text-fw-success dark:text-fw-success" aria-hidden="true" />}
-                  {configTabStatus === 'attention' && <XCircle data-setup-tab-status="attention" className="h-4 w-4 shrink-0 text-fw-warning dark:text-fw-warning" aria-hidden="true" />}
-                  {configTabStatus && <span className="sr-only">{configTabStatus === 'complete' ? 'Channels ready' : 'Channels need attention'}</span>}
-                </button>
-                <button
-                  ref={authorizationTabRef}
-                  id="setup-tab-authorization"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'authorization'}
-                  aria-controls="setup-panel-authorization"
-                  tabIndex={activeTab === 'authorization' ? 0 : -1}
-                  data-setup-tab="authorization"
-                  onClick={() => activateTab('authorization')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'authorization' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
-                >
-                  <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Authorization</span>
-                </button>
-                <button
-                  ref={mcpTabRef}
-                  id="setup-tab-mcp"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'mcp'}
-                  aria-controls="setup-panel-mcp"
-                  tabIndex={activeTab === 'mcp' ? 0 : -1}
-                  data-setup-tab="mcp"
-                  onClick={() => activateTab('mcp')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'mcp' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
-                >
-                  <Plug className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>MCP</span>
-                </button>
-                <button
-                  ref={secretsTabRef}
-                  id="setup-tab-secrets"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'secrets'}
-                  aria-controls="setup-panel-secrets"
-                  tabIndex={activeTab === 'secrets' ? 0 : -1}
-                  data-setup-tab="secrets"
-                  onClick={() => activateTab('secrets')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'secrets' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
-                >
-                  <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Secrets</span>
-                </button>
-                <button
-                  ref={notificationsTabRef}
-                  id="setup-tab-notifications"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'notifications'}
-                  aria-controls="setup-panel-notifications"
-                  tabIndex={activeTab === 'notifications' ? 0 : -1}
-                  data-setup-tab="notifications"
-                  onClick={() => activateTab('notifications')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'notifications' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
-                >
-                  <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Notifications</span>
-                </button>
-                {membersAvailable && <button
-                  ref={membersTabRef}
-                  id="setup-tab-members"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'members'}
-                  aria-controls="setup-panel-members"
-                  tabIndex={activeTab === 'members' ? 0 : -1}
-                  data-setup-tab="members"
-                  onClick={() => activateTab('members')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'members' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
-                >
-                  <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{t('members.tab')}</span>
-                </button>}
-                {transferCapability && <button
-                  ref={transfersTabRef}
-                  id="setup-tab-transfers"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'transfers'}
-                  aria-controls="setup-panel-transfers"
-                  tabIndex={activeTab === 'transfers' ? 0 : -1}
-                  data-setup-tab="transfers"
-                  onClick={() => activateTab('transfers')}
-                  onKeyDown={handleTabKeyDown}
-                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'transfers' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
-                >
-                  <ArrowRightLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{t('agentTransfers.tab')}</span>
-                </button>}
-              </div>
-            </div>
-
-            <section id="setup-panel-appearance" role="tabpanel" aria-labelledby="setup-tab-appearance" data-setup-section="appearance" hidden={activeTab !== 'appearance'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
-              <div className="mx-auto w-full max-w-5xl">
-                <ThemeManager />
-                <FoxLoaderPreview />
-                <LanguageSettings />
-                {webUiSettings && onInstanceNameChange && onTabIconChange && (
-                  <WebUiBrandingSettings value={webUiSettings} onInstanceNameChange={onInstanceNameChange} onTabIconChange={onTabIconChange} />
-                )}
-              </div>
-            </section>
-
-            <section ref={modelsSectionRef} id="setup-panel-models" role="tabpanel" aria-labelledby="setup-tab-models" data-setup-section="models" hidden={activeTab !== 'models'} className={`${activeTab === 'models' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto scroll-mt-4 p-4 md:p-5`}>
-              {platform && <PlatformModelsSection usage={platform} />}
-              {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
-              {status ? modelsBody : <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />}
-            </section>
-
-            <section id="setup-panel-mcp" role="tabpanel" aria-labelledby="setup-tab-mcp" data-setup-section="mcp" hidden={activeTab !== 'mcp'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
-              <div className="mx-auto w-full max-w-5xl">
-                {/* Mounted once opened, so an open form survives tab switches. */}
-                {mcpOpened && <McpServersPanel refreshRequest={panelRefreshRequest} />}
-              </div>
-            </section>
-
-            <section id="setup-panel-secrets" role="tabpanel" aria-labelledby="setup-tab-secrets" data-setup-section="secrets" hidden={activeTab !== 'secrets'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
-              <div className="mx-auto w-full max-w-5xl">
-                {activeTab === 'secrets' && <SecretsPanel refreshRequest={panelRefreshRequest} />}
-              </div>
-            </section>
-
-            <section id="setup-panel-notifications" role="tabpanel" aria-labelledby="setup-tab-notifications" data-setup-section="notifications" hidden={activeTab !== 'notifications'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
-              <div className="mx-auto w-full max-w-5xl">
-                {activeTab === 'notifications' && <NotificationSettings />}
-              </div>
-            </section>
-
-            {membersAvailable && <section id="setup-panel-members" role="tabpanel" aria-labelledby="setup-tab-members" data-setup-section="members" hidden={activeTab !== 'members'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
-              <div className="mx-auto w-full max-w-5xl">
-                {activeTab === 'members' && <MembersPanel refreshRequest={panelRefreshRequest} />}
-              </div>
-            </section>}
-
-            {transferCapability && <section id="setup-panel-transfers" role="tabpanel" aria-labelledby="setup-tab-transfers" data-setup-section="transfers" hidden={activeTab !== 'transfers'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
-              <div className="mx-auto w-full max-w-5xl">
-                {transfersOpened && <AgentTransfersPanel capability={transferCapability} refreshRequest={panelRefreshRequest} />}
-              </div>
-            </section>}
-
-            <section id="setup-panel-config" role="tabpanel" aria-labelledby="setup-tab-config" data-setup-section="config" hidden={activeTab !== 'config'} className={`${activeTab === 'config' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-5`}>
-              {!status ? <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} /> : <>
-              <div className="foxwarm-setup-editor-section">
-                <div className="shrink-0">
-                  <h2 className="text-base font-semibold text-fw-text-strong">App and channel settings</h2>
-                  <p className="mt-1 text-sm text-fw-text">Manage Foxwarm and channel settings in YAML.</p>
-                </div>
-
-                <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
-                  <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} language="yaml" height="100%" modelUri={status?.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel="Application config YAML editor" />
-                </div>
-                <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
-                  <button disabled={savingConfig} onClick={() => void saveConfig()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{savingConfig ? 'Saving…' : 'Save config'}</button>
-                  <SaveFeedback section="config" result={configSaveResult} />
-                </div>
-              </div>
-              {channelRows.length > 0 && (
-                <div className="mt-4 shrink-0 overflow-hidden rounded-lg border border-fw-border-muted">
-                  {channelRows.map((channel) => (
-                    <div key={channel.channelId} className="border-t border-fw-border-muted px-3 py-2 text-sm first:border-t-0 dark:border-fw-border-muted">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-fw-text-strong">{channel.channelId}</span>
-                        <span className="text-fw-text-muted">{channel.type}</span>
-                        <StatusPill ok={channel.running} label={channel.running ? 'Running' : 'Stopped'} />
-                        <StatusPill ok={channel.configured} label={channel.configured ? 'Configured' : 'Needs setup'} />
-                      </div>
-                      {channel.lastError && <div className="mt-1 text-xs text-fw-danger dark:text-fw-danger">{channel.lastError}</div>}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {status?.capabilities?.managedChannels === false && (
-                <p className="mt-6 shrink-0 border-t border-fw-border pt-5 text-sm text-fw-text dark:border-fw-border-muted">
-                  {status.capabilities.externalChannelMessage || 'External chat channels are unavailable on this server.'}
-                </p>
-              )}
-              {status?.capabilities?.managedChannels !== false && <details data-setup-config-last="weixin" className="mt-6 shrink-0 border-t border-fw-border pt-5 dark:border-fw-border-muted">
-                <summary className="cursor-pointer select-none font-medium text-fw-text-strong">Connect Weixin</summary>
-                <p className="mt-1 text-sm text-fw-text">Scan a QR code with Weixin to sign in.</p>
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <button disabled={weixinBusy} onClick={() => void startWeixinLogin()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{weixinBusy ? 'Working…' : 'Start Weixin login'}</button>
-                  <button disabled={weixinBusy || !weixinSessionKey} onClick={() => void waitWeixinLogin()} className="rounded-lg border border-fw-border px-4 py-2 text-sm font-medium text-fw-text hover:bg-fw-hover disabled:opacity-60 dark:border-fw-border dark:text-fw-text-strong dark:hover:bg-fw-hover">Check login</button>
-                </div>
-                {weixinMessage && <div className="mt-3 text-sm text-fw-text">{weixinMessage}</div>}
-                {weixinQrSrc && <img src={weixinQrSrc} alt="Weixin login QR code" className="mt-4 h-56 w-56 rounded-lg border border-fw-border bg-fw-surface object-contain p-2 dark:border-fw-border" />}
-              </details>}
-              </>}
-            </section>
-
-            <section id="setup-panel-authorization" role="tabpanel" aria-labelledby="setup-tab-authorization" data-setup-section="authorization" hidden={activeTab !== 'authorization'} className={`${activeTab === 'authorization' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-5`}>
-              {/* Stays mounted like the other editors, so unsaved policy edits survive tab switches. */}
-              <ToolAuthorizationPanel active={activeTab === 'authorization'} refreshRequest={panelRefreshRequest} />
-            </section>
-
-          </div>
-        </div>
-      </div>
-    </div>
+  const loadState = <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />
+  const statusError = status && error ? <div className="mb-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/30 dark:text-fw-danger">{error}</div> : null
+  const configLink = (
+    <button type="button" data-setup-edit-config aria-label={t('management.channels.editConfig')} title={t('management.channels.editConfig')} onClick={() => navigate?.('config')} className="inline-flex items-center gap-1.5 rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover">
+      <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" /><span className="management-action-label">{t('management.channels.editConfig')}</span>
+    </button>
   )
+
+  const channels = !status ? loadState : <div className="space-y-6">
+    <ManagementSectionActions>{configLink}{refreshAction('channels')}</ManagementSectionActions>
+    {statusError}
+    {status.channels?.length > 0 ? (
+      <div data-setup-channels className="overflow-hidden rounded-lg border border-fw-border-muted">
+        {status.channels.map((channel) => (
+          <div key={channel.channelId} data-setup-channel={channel.channelId} className="border-t border-fw-border-muted px-3 py-2.5 text-sm first:border-t-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-fw-text-strong">{channel.channelId}</span>
+              {channel.type !== channel.channelId && <span className="text-fw-text-muted">{channel.type}</span>}
+              {channel.enabled ? <>
+                <StatusPill ok={channel.running} label={channel.running ? t('management.channels.running') : t('management.channels.stopped')} />
+                <StatusPill ok={channel.configured} label={channel.configured ? t('management.channels.configured') : t('management.channels.needsSetup')} />
+              </> : <span className="rounded-full bg-fw-surface-sunken px-2.5 py-1 text-xs font-medium text-fw-text-muted">{t('management.channels.disabled')}</span>}
+            </div>
+            {channel.lastError && <div className="mt-1 text-xs text-fw-danger dark:text-fw-danger">{channel.lastError}</div>}
+          </div>
+        ))}
+      </div>
+    ) : <p className="text-sm text-fw-text-muted">{t('management.channels.empty')}</p>}
+
+    {status.capabilities?.managedChannels === false ? (
+      <p className="border-t border-fw-border pt-5 text-sm text-fw-text dark:border-fw-border-muted">
+        {status.capabilities.externalChannelMessage || t('management.channels.unavailable')}
+      </p>
+    ) : <section data-setup-weixin className="border-t border-fw-border pt-5 dark:border-fw-border-muted">
+      <h2 className="font-medium text-fw-text-strong">{t('management.channels.weixin.title')}</h2>
+      <p className="mt-1 text-sm text-fw-text">{t('management.channels.weixin.text')}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button disabled={weixinBusy} onClick={() => void startWeixinLogin()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{weixinBusy ? t('management.channels.weixin.working') : t('management.channels.weixin.start')}</button>
+        <button disabled={weixinBusy || !weixinSessionKey} onClick={() => void waitWeixinLogin()} className="rounded-lg border border-fw-border px-4 py-2 text-sm font-medium text-fw-text hover:bg-fw-hover disabled:opacity-60 dark:border-fw-border dark:text-fw-text-strong dark:hover:bg-fw-hover">{t('management.channels.weixin.check')}</button>
+      </div>
+      {weixinMessage && <div className="mt-3 text-sm text-fw-text">{weixinMessage}</div>}
+      {weixinQrSrc && <img src={weixinQrSrc} alt={t('management.channels.weixin.qr')} className="mt-4 h-56 w-56 rounded-lg border border-fw-border bg-fw-surface object-contain p-2 dark:border-fw-border" />}
+    </section>}
+  </div>
+
+  const config = !status ? loadState : <div className="foxwarm-setup-editor-section">
+    <ManagementSectionActions>{refreshAction('config')}</ManagementSectionActions>
+    {statusError}
+    <p className="shrink-0 text-sm text-fw-text">{t('management.config.description')}</p>
+    <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
+      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
+    </div>
+    <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
+      <button disabled={savingConfig} onClick={() => void saveConfig()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{savingConfig ? t('management.config.saving') : t('management.config.save')}</button>
+      <SaveFeedback section="config" result={configSaveResult} />
+    </div>
+  </div>
+
+  // Each section scrolls on its own; editors fill the section's height.
+  const sectionClass = 'min-h-0 flex-1 overflow-y-auto p-4 md:p-5'
+  const fillClass = `${sectionClass} flex flex-col`
+  const renderSection = (section: SetupSectionId) => {
+    switch (section) {
+      case 'models':
+        return <section ref={modelsSectionRef} id="setup-panel-models" data-setup-section="models" className={`${fillClass} scroll-mt-4`}>
+          {statusError}
+          {platform && <PlatformModelsSection usage={platform} />}
+          {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
+          {status ? modelsBody : loadState}
+        </section>
+      case 'channels':
+        return <section data-setup-section="channels" className={sectionClass}><div className="mx-auto w-full max-w-5xl">{channels}</div></section>
+      case 'config':
+        return <section id="setup-panel-config" data-setup-section="config" className={fillClass}>{config}</section>
+      case 'authorization':
+        return <section id="setup-panel-authorization" data-setup-section="authorization" className={fillClass}>
+          <ManagementSectionActions>{refreshAction('authorization')}</ManagementSectionActions>
+          <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0} />
+        </section>
+      case 'mcp':
+        return <section id="setup-panel-mcp" data-setup-section="mcp" className={sectionClass}>
+          <ManagementSectionActions>{refreshAction('mcp')}</ManagementSectionActions>
+          <div className="mx-auto w-full max-w-5xl"><McpServersPanel refreshRequest={panelRefresh.mcp} onFailures={onMcpFailures} /></div>
+        </section>
+      case 'secrets':
+        return <section id="setup-panel-secrets" data-setup-section="secrets" className={sectionClass}>
+          <ManagementSectionActions>{refreshAction('secrets')}</ManagementSectionActions>
+          <div className="mx-auto w-full max-w-5xl"><SecretsPanel refreshRequest={panelRefresh.secrets} /></div>
+        </section>
+      case 'members':
+        if (members === undefined) return <SetupLoadState error={null} onRetry={() => {}} />
+        if (!members) return <p className="p-5 text-sm text-fw-text-muted">{t('management.members.unavailable')}</p>
+        return <section id="setup-panel-members" data-setup-section="members" className={sectionClass}>
+          <ManagementSectionActions>{refreshAction('members')}</ManagementSectionActions>
+          <div className="mx-auto w-full max-w-5xl"><MembersPanel refreshRequest={panelRefresh.members || 0} /></div>
+        </section>
+      case 'transfers':
+        return <section id="setup-panel-transfers" data-setup-section="transfers" className={sectionClass}>
+          <ManagementSectionActions>{transferCapability && refreshAction('transfers')}</ManagementSectionActions>
+          <div className="mx-auto w-full max-w-5xl">{transferCapability ? <AgentTransfersPanel active={isActive('transfers')} capability={transferCapability} refreshRequest={panelRefresh.transfers || 0} /> : status ? <p className="text-sm text-fw-text-muted">{t('management.transfers.unavailable')}</p> : loadState}</div>
+        </section>
+      case 'general':
+        return <section id="setup-panel-general" data-setup-section="general" className={sectionClass}>
+          <div className="mx-auto w-full max-w-5xl">
+            {webUiSettings && onInstanceNameChange && onTabIconChange
+              ? <WebUiBrandingSettings value={webUiSettings} onInstanceNameChange={onInstanceNameChange} onTabIconChange={onTabIconChange} />
+              : <SetupLoadState error={null} onRetry={() => {}} />}
+          </div>
+        </section>
+      case 'notifications':
+        return <section id="setup-panel-notifications" data-setup-section="notifications" className={sectionClass}><div className="mx-auto w-full max-w-5xl"><NotificationSettings /></div></section>
+      case 'appearance':
+        return <section id="setup-panel-appearance" data-setup-section="appearance" className={sectionClass}>
+          <div className="mx-auto w-full max-w-5xl">
+            <ThemeManager />
+            <FoxLoaderPreview />
+            <LanguageSettings />
+          </div>
+        </section>
+    }
+  }
+
+  return <>{targets.map(target => target.render(<div className="foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas">{renderSection(target.section)}</div>))}</>
 }

@@ -10,7 +10,7 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 ## Exports and function index
 
 - `SystemNodes` — the Node table (a compact list below 640 px of pane width and on phones), Online/Total summary, pending approval count ("1 pending approval", "N pending approvals") and the New nodes action. Online/Total count only the `/nodes` directory; a pending pairing is not a Node until approved and appears only in the pending count.
-- `NodeLaunchActions` — the Code and Terminal icon actions of a Node row, shared by System › Nodes (table and list) and the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation). Unavailable actions stay focusable with `aria-disabled` and give the reason in the tooltip.
+- `NodeLaunchActions` — the Code and Terminal icon actions of a Node row, shared by Management › Nodes (table and list) and the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation). Unavailable actions stay focusable with `aria-disabled` and give the reason in the tooltip.
 - `NodeTargetStatus` (StatusBadge.tsx) — a Node's Online/Offline badge with separate Unavailable and Upgrade required warnings, used by both lists; a neutral `Loading…` badge for a Node listed before the first directory load has settled.
 - `NodeActionsModal` — native modal dialog for descendant-aware deletion, with abortable requests. Reconnecting is [New nodes' reconnect mode](./webui-node-onboarding.md#reconnect-mode).
 - `nodeAppPairingLink(pairing)` (nodeAppPairing.ts) — the Foxwarm Node desktop app's pairing link `foxwarm-node://pair?p=` plus the unpadded base64url of the UTF-8 `JSON.stringify` of exactly the `androidPairing` payload Main returned. The same text is the pairing code pasted into the app. Composed in the browser only; it never enters a request. `nodeAppPlatform(platform)` maps a reported `win32`/`darwin` to the app's platform.
@@ -32,7 +32,7 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 
 The `masterNode: false` directory omits the synthetic master across launchers and System, including for a Session without a selected Node.
 
-When previews are configured, a Node that can serve them has a Ports button in its row actions, also on master and Provider-owned rows that have no row menu. It opens the [Node previews](./webui-node-previews.md) dialog. Ports sits on the Node row because the port list belongs to one Node and System › Nodes is where each Node's status and per-Node actions already are; the sidebar Code and Terminal launchers open workbench tabs and choose a Node only as their target.
+When previews are configured, a Node that can serve them has a Ports button in its row actions, also on master and Provider-owned rows that have no row menu. It opens the [Node previews](./webui-node-previews.md) dialog. Ports sits on the Node row because the port list belongs to one Node and Management › Nodes is where each Node's status and per-Node actions already are; the sidebar Code and Terminal launchers open workbench tabs and choose a Node only as their target.
 
 Reissue requires a second explicit confirmation. Its one-time response and copyable token or pairing code live only in the mounted dialog, with the platform, method and inputs frozen to the issued method. Closing aborts pending requests and discards late responses without retry or implicit revocation. No token enters browser storage or a request URL.
 

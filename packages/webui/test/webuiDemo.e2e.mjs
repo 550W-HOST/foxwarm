@@ -125,6 +125,11 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
       await open(mobile, base)
       const flat = await listPositions(mobile, snapshot.sessions)
       assert(flat.every(index => index >= 0), `Flat list misses Sessions: ${snapshot.sessions.filter((_, index) => flat[index] < 0)}`)
+      await mobile.click('#mobile-tab-manage')
+      await mobile.waitForSelector('[data-management-nav="tasks"]', { visible: true })
+      await mobile.click('[data-management-nav="tasks"]')
+      await mobile.waitForSelector('[data-tasks-view]', { visible: true })
+      await mobile.click('#mobile-tab-sessions')
       for (const id of showcase) await openFromLink(mobile, id)
     } finally {
       await phone.close()

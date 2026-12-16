@@ -214,7 +214,7 @@ try {
   page.on('pageerror', error => browserErrors.push(error.message)); page.on('request', request => { if (new URL(request.url()).pathname.includes('/api/')) scopedRequests.push(new URL(request.url()).pathname) })
   await page.goto(host.origin + '/nested/app/#setup', { waitUntil: 'networkidle0' }); await page.waitForSelector('input[type="password"]'); await page.type('input[type="password"]', aliceToken); await page.click('button[type="submit"]')
   await page.waitForSelector('[data-webui-role="webui"] .foxwarm-chat-root'); await waitForWebUiReady(page)
-  assert.equal(await page.$('#setup-tab-config'), null); assert.equal(await page.$('.foxwarm-model-selector-trigger'), null)
+  assert.equal(await page.$('[data-management-center]'), null); assert.equal(await page.$('.foxwarm-model-selector-trigger'), null)
   // Global search belongs to the administrator workbench: the scoped root has no field and no shortcut.
   await page.keyboard.down('Control'); await page.keyboard.press('KeyK'); await page.keyboard.up('Control')
   await new Promise(done => setTimeout(done, 200))

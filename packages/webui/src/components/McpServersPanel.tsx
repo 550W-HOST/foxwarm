@@ -278,7 +278,7 @@ function ServerForm({ initial, revision, existing, onSaved, onCancel, onReload }
 // Setup's MCP panel: outbound MCP servers. Each change carries the revision of the server it
 // was made from; a refusal offers to reload. Connection status is the last observed outcome,
 // from Sessions or an explicit check; opening the panel never connects.
-export default function McpServersPanel({ refreshRequest = 0 }: { refreshRequest?: number }) {
+export default function McpServersPanel({ refreshRequest = 0, onFailures }: { refreshRequest?: number; onFailures?: (count: number) => void }) {
   const [data, setData] = useState<Payload | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   // `null` closed, '' a new server, otherwise the server being edited.
@@ -312,6 +312,9 @@ export default function McpServersPanel({ refreshRequest = 0 }: { refreshRequest
     return () => { mounted.current = false }
   }, [])
   useEffect(() => { void refresh() }, [refresh, refreshRequest])
+  useEffect(() => {
+    if (data) onFailures?.(data.servers.filter(entry => enabledOf(entry.server) && entry.observed?.ok === false).length)
+  }, [data, onFailures])
 
   const setRowError = (name: string, error: RequestError | null) => setRowErrors(current => {
     const next = { ...current }

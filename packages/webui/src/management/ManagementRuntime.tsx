@@ -1,0 +1,148 @@
+import { Suspense, createContext, lazy, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { RETAINED_SECTIONS, SYSTEM_SECTION_IDS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
+import type { SystemViewProps } from '../components/SystemView'
+import type { SetupViewProps } from '../components/SetupView'
+import type { TaskFocusRequest } from '../components/TasksView'
+import type { ProposalFocusRequest } from '../components/ProposalsView'
+import WorkbenchTabErrorBoundary from '../components/WorkbenchTabErrorBoundary'
+import { ManagementOffers, ManagementWebhooks, useManagementOffers, useManagementWebhooks } from './offered'
+import { useI18n } from '../i18n/react'
+
+const SystemView = lazy(() => import('../components/SystemView'))
+const SetupView = lazy(() => import('../components/SetupView'))
+const TasksView = lazy(() => import('../components/TasksView'))
+const ProposalsView = lazy(() => import('../components/ProposalsView'))
+const LogsView = lazy(() => import('../components/LogsView'))
+
+interface ManagementHost {
+  section: ManagementSection | null
+  slot: HTMLElement | null
+  actions: HTMLElement | null
+  visible: boolean
+  phone: boolean
+  navigation: boolean
+}
+
+type Register = (id: string, host: ManagementHost | null) => void
+const Registration = createContext<Register | null>(null)
+
+/** A tab or phone page lends the section its body and header slots for as long as it shows it. */
+export function useManagementHost(id: string, host: ManagementHost) {
+  const register = useContext(Registration)!
+  const { section, slot, actions, visible, phone, navigation } = host
+  useLayoutEffect(() => {
+    register(id, { section, slot, actions, visible, phone, navigation })
+    return () => register(id, null)
+  }, [register, id, section, slot, actions, visible, phone, navigation])
+}
+
+export interface ManagementTarget<S extends ManagementSection> {
+  section: S
+  active: boolean
+  phone: boolean
+  render: (content: ReactNode) => ReactNode
+}
+
+const HeaderActions = createContext<HTMLElement | null>(null)
+export function ManagementSectionActions({ children }: { children: ReactNode }) {
+  const element = useContext(HeaderActions)
+  return element ? createPortal(children, element) : null
+}
+
+interface ManagementRuntimeProps {
+  /** Workbench tabs outlive their visible hosts, e.g. when their pane is collapsed. */
+  tabsById?: Readonly<Record<string, unknown>>
+  navigate: (section: ManagementSection) => void
+  system?: Omit<SystemViewProps, 'targets' | 'navigate' | 'onOpenSetupAuthorization'>
+  setup: Omit<SetupViewProps, 'targets' | 'navigate'>
+  taskFocus?: TaskFocusRequest | null
+  proposalFocus?: ProposalFocusRequest | null
+  children: ReactNode
+}
+
+/**
+ * System's catalog and Setup's documents each have one owner per page. Each section gets a
+ * stable portal container; moving it to another Workbench tab changes only where the container
+ * sits. The last place that displayed an editor owns its lifetime until closed. This also
+ * covers an inactive child tab after merging panes, and the phone's visited home pages.
+ */
+export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus }: ManagementRuntimeProps) {
+  const { t } = useI18n()
+  const [hosts, setHosts] = useState<Map<string, ManagementHost>>(() => new Map())
+  const register = useCallback<Register>((id, host) => {
+    setHosts(previous => {
+      const next = new Map(previous)
+      if (host) next.set(id, host)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  type Container = { element: HTMLDivElement; owner: string; phone: boolean }
+  const previous = useRef(new Map<ManagementSection, Container>())
+  const containers = new Map<ManagementSection, Container>()
+  const shown = new Map<ManagementSection, ManagementHost>()
+  for (const [id, host] of hosts) {
+    const { section, slot, phone } = host
+    if (!host.visible || !section || !slot) continue
+    const element = previous.current.get(section)?.element || document.createElement('div')
+    containers.set(section, { element, owner: id, phone })
+    shown.set(section, host)
+  }
+  for (const [section, item] of previous.current) {
+    if (!shown.has(section) && RETAINED_SECTIONS.has(section) && (hosts.has(item.owner) || tabsById?.[item.owner])) {
+      containers.set(section, item)
+    }
+  }
+  useLayoutEffect(() => {
+    for (const [section, { element }] of previous.current) {
+      // Off-document drafts cannot take input or focus.
+      if (!shown.has(section) && element.parentElement) element.remove()
+    }
+    for (const [section, host] of shown) {
+      const { element } = containers.get(section)!
+      if (element.parentElement !== host.slot) {
+        element.className = 'flex h-full min-h-0 min-w-0 flex-col'
+        element.dataset.managementSectionContent = section
+        host.slot!.appendChild(element)
+      }
+    }
+    previous.current = containers
+  })
+  const navigation = [...hosts.values()].some(host => host.visible && host.navigation)
+  const webhooks = useManagementWebhooks(!!system && (shown.has('webhooks') || navigation))
+  const offers = useManagementOffers(navigation || shown.has('models') || shown.has('members'))
+
+  function target<S extends ManagementSection>(section: S): ManagementTarget<S> {
+    const host = shown.get(section)
+    const { element, phone } = containers.get(section)!
+    return {
+      section, active: !!host, phone,
+      render: content => createPortal(
+        <HeaderActions.Provider value={host?.actions || null}>
+          <WorkbenchTabErrorBoundary tabId={section} tabTitle={section}>
+            {content}
+          </WorkbenchTabErrorBoundary>
+        </HeaderActions.Provider>, element, section),
+    }
+  }
+  const systems = SYSTEM_SECTION_IDS.filter(section => containers.has(section)).map(target)
+  const settings = SETUP_SECTION_IDS.filter(section => containers.has(section)).map(target)
+  const loading = <div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>
+  function group(name: string, items: ManagementTarget<ManagementSection>[], content: ReactNode) {
+    if (!items.length) return null
+    const fallback = (body: ReactNode) => items.map(item => item.render(body))
+    return <WorkbenchTabErrorBoundary tabId={name} tabTitle={name} renderError={fallback}>
+      <Suspense fallback={fallback(loading)}>{content}</Suspense>
+    </WorkbenchTabErrorBoundary>
+  }
+  const tasks = containers.has('tasks') ? target('tasks') : null
+  return <Registration.Provider value={register}><ManagementWebhooks.Provider value={webhooks}><ManagementOffers.Provider value={offers}>
+    {children}
+    {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => navigate('authorization')} />)}
+    {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
+    {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} /></Suspense>)}
+    {containers.has('proposals') && target('proposals').render(<Suspense fallback={loading}><ProposalsView phone={shown.get('proposals')?.phone} onOpenSession={system?.onSelectSession} focus={proposalFocus} /></Suspense>)}
+    {containers.has('logs') && target('logs').render(<Suspense fallback={loading}><LogsView /></Suspense>)}
+  </ManagementOffers.Provider></ManagementWebhooks.Provider></Registration.Provider>
+}

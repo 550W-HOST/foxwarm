@@ -213,6 +213,8 @@ export function createDemoServer(snapshot: DemoSnapshot) {
   function answerGet(url: URL): Response {
     const path = url.pathname.slice(apiBase.length)
     if (path === '/auth/session') return json({ role: 'admin' })
+    if (path === '/auth/methods') return json({ providers: [] })
+    if (path === '/platform-usage') return json({}, 404)
     const recorded = getIndex.get(path)?.get(sortedQuery(url.searchParams))
     if (recorded) return json(recorded.body, recorded.status)
 

@@ -12,7 +12,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { checkHostedAgentFiles, openPromptMemory, showAgentPrompt } from './codeAgentFiles.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -164,8 +164,8 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     // Same-origin worker, through the non-owner replica. The hosted schema rejects local runtimes.
     const worker = page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/assets/yamlLanguageServer.worker-'))
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-config')
-    await page.click('#setup-tab-config')
+    await page.waitForSelector('[data-setup-section="appearance"]', { visible: true })
+    await chooseManagementSection(page, 'config')
     const config = '[data-editor-model-uri$="/foxwarm-hosted-config.yaml"]'
     const editor = `${config} .cm-content`
     await page.waitForSelector(editor, { visible: true })

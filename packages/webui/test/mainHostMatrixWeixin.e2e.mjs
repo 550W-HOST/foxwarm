@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 
 const options = { env: {} }
@@ -87,8 +87,8 @@ try {
   const id = created.body.sessionId, route = '/api/sessions/' + encodeURIComponent(id)
   const page = await host.openApp()
   await page.evaluate(() => { location.hash = 'setup' })
-  await page.waitForSelector('#setup-tab-config'); await page.click('#setup-tab-config')
-  await page.waitForSelector('[data-setup-config-last="weixin"]')
+  await chooseManagementSection(page, 'channels')
+  await page.waitForSelector('[data-setup-weixin]')
   await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Start Weixin login').click())
   await page.waitForSelector('img[alt="Weixin login QR code"]')
   assert((await page.$eval('img[alt="Weixin login QR code"]', image => image.src)).startsWith('data:image/png;base64,'))

@@ -6,7 +6,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 
 const options = { env: {} }
 const host = await createHostFixture('agent-names', options)
@@ -136,8 +136,7 @@ test('the New session picker names Agents by display name and shows the chosen A
 
 test('System › Agents edits the display name and description and the Sidebar follows', async () => {
   await page.evaluate(() => { location.hash = 'agents' })
-  await page.waitForSelector('[data-system-tab="agents"]')
-  await page.click('[data-system-tab="agents"]')
+  await chooseManagementSection(page, 'agents')
   await page.waitForSelector('[data-architecture-agent-id="evals"]')
   assert.equal(await text('[data-architecture-agent-id="evals"] [data-agent-name]'), '模型评测')
   // The New session picker opened from System › Agents names Agents the same way.

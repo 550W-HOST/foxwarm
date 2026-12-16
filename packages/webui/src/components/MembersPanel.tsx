@@ -61,7 +61,7 @@ function Avatar({ account }: { account: Account }) {
   return <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-fw-neutral-surface text-sm font-medium text-fw-text uppercase">{memberName(account).slice(0, 1)}</span>
 }
 
-/** Setup › Members: who can manage this space, pending invitations, and inviting or removing people. */
+/** Management › Members: who can manage this space, pending invitations, and inviting or removing people. */
 export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: number }) {
   const { t } = useI18n()
   const [data, setData] = useState<Payload | null>(null)
@@ -161,8 +161,7 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
 
   return <div className="flex flex-col gap-6" data-setup-members>
     <section>
-      <h2 className={headingClass}>{t('members.title')}</h2>
-      <p className="mt-1 text-sm text-fw-text">{t('members.subtitle')}</p>
+      <p className="text-sm text-fw-text">{t('members.subtitle')}</p>
       {error && <p role="alert" className={alertClass}>{t(error)}</p>}
       {notice && <p role="status" className="mt-4 text-sm text-fw-success">{notice.kind === 'removed' ? t('members.removed', { name: notice.name }) : notice.kind === 'sent' ? t('members.invite.sent', { name: notice.name }) : t('members.invites.cancelled')}</p>}
       {!data && loading && <p role="status" className="mt-4 text-sm text-fw-text-muted">{t('members.loading')}</p>}

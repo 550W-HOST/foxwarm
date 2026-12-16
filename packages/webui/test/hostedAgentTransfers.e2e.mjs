@@ -19,7 +19,7 @@ import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
-import { sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { buildMainPackage } from './agentTransferSource.mjs'
 import { catalog } from './i18nCatalog.mjs'
@@ -76,8 +76,8 @@ async function layout(locale, viewport = DESKTOP) {
 }
 async function openTransfers() {
   await page.evaluate(() => { location.hash = 'setup' })
-  await page.waitForSelector('[data-setup-tab="transfers"]')
-  await page.click('[data-setup-tab="transfers"]')
+  await page.waitForSelector('[data-setup-section="appearance"]', { visible: true })
+  await chooseManagementSection(page, 'transfers')
   await page.waitForSelector('#agent-transfer-export-agent')
 }
 async function openSession(id) {

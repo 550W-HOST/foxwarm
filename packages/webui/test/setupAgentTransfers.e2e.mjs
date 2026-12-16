@@ -35,7 +35,7 @@ async function fixtureBundle() {
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
-    import SetupView from ${entry('../src/components/SetupView.tsx')}
+    import StandaloneManagement from ${entry('../src/management/StandaloneManagement.tsx')}
     import SystemAgents from ${entry('../src/components/SystemAgents.tsx')}
     import { AGENTS_CHANGED_EVENT } from ${entry('../src/agentTransfers.ts')}
     import { initializeLocale } from ${entry('../src/i18n/index.ts')}
@@ -54,7 +54,7 @@ async function fixtureBundle() {
     }
     const view = new URLSearchParams(location.search).get('view')
     void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-      React.createElement('div', { style: { height: '100vh' } }, view === 'agents' ? React.createElement(Agents) : React.createElement(SetupView, { tabRequest: { tab: 'transfers', nonce: 1 } }))))
+      React.createElement('div', { style: { height: '100vh' } }, view === 'agents' ? React.createElement(Agents) : React.createElement(StandaloneManagement, { initialSection: 'transfers' }))))
   `
   const result = await build({
     absWorkingDir: packageRoot,
@@ -161,9 +161,9 @@ test('without the capability there is no tab and no transfer request; a denied p
   backend.state.capability = null
   let page = await open({ fresh: false })
   try {
-    await page.waitForSelector('[data-setup-tab="appearance"]')
-    await page.waitForSelector('[data-setup-tab="models"] [data-setup-tab-status]')
-    assert.equal(await page.$('[data-setup-tab="transfers"]'), null)
+    await page.waitForSelector('[data-management-nav="appearance"]')
+    await page.waitForFunction(() => !document.querySelector('[data-setup-loading]'))
+    assert.equal(await page.$('[data-management-nav="transfers"]'), null)
     assert.equal(backend.state.requests.some(request => request.path.startsWith('/api/agent-transfers')), false)
   } finally { await page.close() }
 
@@ -186,7 +186,7 @@ test('Migrate export: credentials warning first, progress, a ready file download
       const suffix = `${mobile ? 'mobile' : 'desktop'}-${locale}`
       try {
         await page.waitForSelector('[data-transfer-credentials]')
-        assert.equal(await text(page, '[data-setup-tab="transfers"]'), messages.text('agentTransfers.tab'))
+        assert.equal(await text(page, '[data-management-nav="transfers"]'), messages.text('agentTransfers.tab'))
         assert.equal(await text(page, '[data-transfer-credentials] p'), messages.text('agentTransfers.export.credentialsTitle'))
         assert.match(await text(page, '[data-transfer-credentials]'), new RegExp(messages.text('agentTransfers.export.credentialsBody').slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
         assert.ok(await page.$('[data-transfer-frozen-agent="archive"]'), 'an Agent frozen by an earlier transfer is listed')
