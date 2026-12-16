@@ -37,7 +37,7 @@ internal sealed record HttpServerSettings(
     /// </summary>
     internal bool ShutdownAvailable { get; init; } = true;
 
-    internal string? ReservedOperatorHost { get; init; }
+    internal IHttpAuthentication? Authentication { get; init; }
 
     internal static bool Enabled(ModelConfiguration? configuration) =>
         Feature(configuration, "enableWebUI");
@@ -55,7 +55,8 @@ internal sealed record HttpServerSettings(
     internal static async Task<HttpServerSettings> CaptureAsync(
         ModelConfiguration configuration,
         string dataRoot,
-        Foxwarm.Storage.IInstanceCredentials? credentials = null
+        Foxwarm.Storage.IInstanceCredentials? credentials = null,
+        Func<bool, IHttpAuthentication>? createAuthentication = null
     )
     {
         var port = ListenPort(configuration.AppConfiguration["bot"]?["httpPort"]);
@@ -73,11 +74,8 @@ internal sealed record HttpServerSettings(
             || configuration.Access.Snapshot.Values.Any(identity =>
                 identity.Mcp || identity.Webhook is not null
             );
-        var needsPlaintext = http;
-#if FOXWARM_HOSTED
-        if (http && credentials is Hosted.Postgres.PgInstanceCredentials hosted && hosted.CaptureVersionedHttp())
-            needsPlaintext = false;
-#endif
+        var authentication = http ? createAuthentication?.Invoke(enabled) : null;
+        var needsPlaintext = http && authentication?.Credential is null;
         var token = needsPlaintext ? await LoadOrCreateTokenAsync(dataRoot, credentials) : "";
         if (needsPlaintext && string.IsNullOrWhiteSpace(token))
             throw new InvalidDataException("HTTP access token must not be blank.");
@@ -88,7 +86,7 @@ internal sealed record HttpServerSettings(
             address,
             enabled,
             HttpEnabled: http
-        );
+        ) { Authentication = authentication };
     }
 
     internal const string WildcardAddress = "0.0.0.0";

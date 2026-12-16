@@ -21,42 +21,27 @@ internal sealed class PreviewHttp : IDisposable
     private readonly IHttpForwarder forwarder;
     private readonly HttpMessageInvoker invoker;
     private readonly PreviewTransformer transformer;
-    private readonly CancellationToken credentialRevoked;
+    private readonly IHttpAuthentication? authentication;
     private readonly long? uploadLimit;
-#if FOXWARM_HOSTED
-    internal Hosted.Accounts.TenantAccounts? Accounts { private get; set; }
-#endif
 
-    private static byte[]? LoginDigest(HttpContext context)
-    {
-#if FOXWARM_HOSTED
-        return context.Features.Get<Hosted.Accounts.TenantAccounts.Login>()?.Digest;
-#else
-        return null;
-#endif
-    }
-
-    private Task<IDisposable?> TrackAsync(HttpContext context, byte[]? digest)
-    {
-#if FOXWARM_HOSTED
-        if (digest is not null && Accounts is { } accounts) return accounts.TrackPreviewAsync(context, digest);
-#endif
-        return Task.FromResult<IDisposable?>(null);
-    }
+    private Task<IDisposable?> TrackAsync(HttpContext context, byte[]? digest) =>
+        digest is not null && authentication is not null
+            ? authentication.TrackPreviewAsync(context, digest)
+            : Task.FromResult<IDisposable?>(null);
 
     /// <param name="foxwarmCredential">Whether a bearer value is a credential this server accepts; such values never reach a preview.</param>
-    /// <param name="credentialRevoked">Cancelled when the tenant's credential rotates: open preview connections end.</param>
+    /// <param name="authentication">Tracks the issuing login and revokes streams on credential rotation.</param>
     internal PreviewHttp(
         PreviewService previews,
         IHttpForwarder forwarder,
         Func<string, bool> foxwarmCredential,
-        CancellationToken credentialRevoked,
+        IHttpAuthentication? authentication,
         long? uploadLimit
     )
     {
         this.previews = previews;
         this.forwarder = forwarder;
-        this.credentialRevoked = credentialRevoked;
+        this.authentication = authentication;
         this.uploadLimit = uploadLimit;
         transformer = new PreviewTransformer(previews, foxwarmCredential);
         invoker = new HttpMessageInvoker(Handler(previews, previews.Tunnels.Idle));
@@ -108,7 +93,7 @@ internal sealed class PreviewHttp : IDisposable
         var response = context.Response;
         response.Headers.CacheControl = "no-store";
         var host = request.Host.Host.TrimEnd('.').ToLowerInvariant();
-        var preview = previews.Settings.Domain.Parse(host, previews.Hosted) is { } parsed
+        var preview = previews.Settings.Domain.Parse(host, previews.HasSlug) is { } parsed
             && parsed.Slug == previews.Settings.Slug
             ? previews.Get(parsed.Id)
             : null;
@@ -180,7 +165,9 @@ internal sealed class PreviewHttp : IDisposable
     {
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } body)
             body.MaxRequestBodySize = uploadLimit;
-        using var revoked = CancellationTokenSource.CreateLinkedTokenSource(previews.Revocation(preview.Id), credentialRevoked);
+        using var revoked = CancellationTokenSource.CreateLinkedTokenSource(
+            previews.Revocation(preview.Id), authentication?.Credential?.Revoked ?? CancellationToken.None
+        );
         using var abort = revoked.Token.Register(context.Abort);
         if (revoked.IsCancellationRequested)
             return;
@@ -291,18 +278,18 @@ internal sealed class PreviewHttp : IDisposable
             var body = await Body(context);
             var host = (SessionWait.Text(body["host"]) ?? "").Trim().TrimEnd('.').ToLowerInvariant();
             var path = SessionWait.Text(body["path"]) ?? "/";
-            var parsed = previews.Settings.Domain.Parse(host, previews.Hosted);
+            var parsed = previews.Settings.Domain.Parse(host, previews.HasSlug);
             var preview = parsed is { } found && found.Slug == previews.Settings.Slug ? previews.Get(found.Id) : null;
             if (preview is null || previews.Host(preview) != host)
                 throw NotFound();
-            return new JsonObject { ["url"] = previews.Grant(preview, path, LoginDigest(context)), ["preview"] = previews.Present(preview) };
+            return new JsonObject { ["url"] = previews.Grant(preview, path, authentication?.LoginDigest(context)), ["preview"] = previews.Present(preview) };
         });
         Map("POST", "/api/previews/{id}/grant", async context =>
         {
             var body = await Body(context);
             var path = SessionWait.Text(body["path"]) ?? "/";
             var preview = previews.Get(Route(context, "id")) ?? throw NotFound();
-            return new JsonObject { ["url"] = previews.Grant(preview, path, LoginDigest(context)), ["preview"] = previews.Present(preview) };
+            return new JsonObject { ["url"] = previews.Grant(preview, path, authentication?.LoginDigest(context)), ["preview"] = previews.Present(preview) };
         });
     }
 

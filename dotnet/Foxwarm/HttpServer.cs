@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Channels.WebUi;
 using Foxwarm.Sessions;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 
@@ -48,59 +47,31 @@ internal sealed class HttpServer
         TimeSpan? shutdownTimeout = null,
         Microsoft.AspNetCore.Hosting.Server.IServer? server = null,
         bool shutdownAvailable = true,
-        string? reservedOperatorHost = null,
+        IHttpAuthentication? authentication = null,
         MainPhaseTimeline? phases = null
     )
     {
         var address = publicAddress ?? PublicWebAddress.Capture(port, bindAddress: bindAddress);
-        var hosted = sessions.Capabilities.PublicOriginOnly;
-        Uri? cookieOrigin = hosted || address.HasConfiguredOrigin ? new Uri(address.Origin) : null;
-        Func<string, CancellationToken, Task<bool>>? ownsHostname = null;
-        string? tenantSlug = null;
-        var tenantIdentity = "file";
-#if FOXWARM_HOSTED
-        if (server is Hosted.Runtimes.TenantServer tenantServer)
-        {
-            hosted = true;
-            ownsHostname = tenantServer.OwnsHostname;
-            tenantSlug = tenantServer.Slug;
-            tenantIdentity = "tenant-" + tenantServer.TenantId;
-            if (SessionWait.Text(sessions.Models.ConfigurationOwner?.AppConfiguration["url"]) is null)
-                cookieOrigin = tenantServer.PublicUrl;
-        }
-#endif
+        var publicHost = authentication?.PublicHost;
+        var publicOriginOnly = sessions.Capabilities.PublicOriginOnly;
+        var cookieOrigin = address.HasConfiguredOrigin ? new Uri(address.Origin)
+            : publicHost?.Origin ?? (publicOriginOnly ? new Uri(address.Origin) : null);
         // Preview hosts are never an origin of this installation, whatever else matches.
         var previewDomain = sessions.Models.ConfigurationOwner?.PreviewDomain;
-        string signingKey = apiToken;
-        Func<string, bool> matches = candidate => apiToken.Length > 0 && Equal(candidate, apiToken);
-        bool versioned = false;
-        long credentialVersion = 0;
-        var credentialRevoked = CancellationToken.None;
-#if FOXWARM_HOSTED
-        if (sessions.Storage.Credentials is Hosted.Postgres.PgInstanceCredentials { DownloadKey: { } signed } owner)
-        {
-            matches = owner.Matches;
-            signingKey = signed;
-            versioned = true;
-            credentialVersion = owner.Version;
-            credentialRevoked = owner.Revoked;
-        }
-#endif
+        var credential = authentication?.Credential;
+        var signingKey = credential?.SigningKey ?? apiToken;
+        Func<string, bool> matches = credential?.Matches ?? (candidate => apiToken.Length > 0 && Equal(candidate, apiToken));
         Downloads = new(signingKey);
         var accessConfiguration =
             sessions.Models.ConfigurationOwner?.Access ?? new AccessConfiguration(new JsonObject());
-        if (versioned) accessConfiguration.ReserveInstanceVerifier(matches);
+        if (credential is not null) accessConfiguration.ReserveInstanceVerifier(matches);
         else accessConfiguration.ReserveInstanceToken(apiToken);
         var access = new WebUiAccess(new SessionRuntime(sessions), accessConfiguration);
         access.Start();
         WebUiEnabled =
             webUiEnabled ?? HttpServerSettings.Enabled(sessions.Models.ConfigurationOwner);
-#if FOXWARM_HOSTED
-        var accounts = WebUiEnabled && sessions.Storage is Hosted.PostgresStorageContext storage
-            && server is Hosted.Runtimes.TenantServer { AccountsOrigin: { } accountsOrigin, Slug: { } accountSlug } tenant
-            ? new Hosted.Accounts.TenantAccounts(storage.Database, accountsOrigin, accountSlug, tenant.PublicUrl.Port) : null;
-#endif
-        var browserCookie = versioned ? null : Convert
+        var signInEnabled = WebUiEnabled || credential is not null;
+        var browserCookie = credential is not null ? null : Convert
             .ToHexString(
                 HMACSHA256.HashData(
                     Encoding.UTF8.GetBytes(apiToken),
@@ -192,28 +163,25 @@ internal sealed class HttpServer
             var origin = cookieOrigin ?? new Uri(address.Origin);
             var previewService = new Foxwarm.Previews.PreviewService(
                 sessions,
-                new(previewDomain!, origin, origin.GetLeftPart(UriPartial.Authority) + address.CookiePath, tenantSlug, tenantIdentity, signingKey, credentialVersion),
+                new(
+                    previewDomain!, origin, origin.GetLeftPart(UriPartial.Authority) + address.CookiePath,
+                    publicHost?.Slug, publicHost?.Identity ?? "file", signingKey, credential?.Version ?? 0
+                ),
                 listening => Foxwarm.Nodes.LoopbackListeners.OwnPorts().Contains(listening)
                     || listening == port
                     || app.Urls.Any(url => Uri.TryCreate(url.Replace("*", "localhost").Replace("+", "localhost"), UriKind.Absolute, out var bound) && bound.Port == listening)
             );
-            bool IsCredential(string candidate)
-            {
-#if FOXWARM_HOSTED
-                if (accounts is not null && Hosted.Accounts.TenantAccounts.LooksLikeToken(candidate)) return true;
-#endif
-                return matches(candidate) || WebUiEnabled && accessConfiguration.Authenticate(candidate) is not null;
-            }
+            bool IsCredential(string candidate) =>
+                authentication?.LooksLikeLoginToken(candidate) == true
+                || matches(candidate)
+                || WebUiEnabled && accessConfiguration.Authenticate(candidate) is not null;
             previewHttp = new(
                 previewService,
                 app.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(),
                 IsCredential,
-                credentialRevoked,
+                authentication,
                 sessions.Capabilities.Limits?.UploadBytes ?? 1024L * 1024 * 1024
             );
-#if FOXWARM_HOSTED
-            previewHttp.Accounts = accounts;
-#endif
             sessions.Previews = previewService;
             app.Lifetime.ApplicationStopped.Register(previewHttp.Dispose);
         }
@@ -258,16 +226,7 @@ internal sealed class HttpServer
                 }
             }
         );
-#if FOXWARM_HOSTED
-        if (sessions.Storage is Hosted.PostgresStorageContext)
-            app.Use(async (context,next) =>
-            {
-                if (context.Request.Path.StartsWithSegments(Hosted.Operator.OperatorServer.Path)
-                    || Hosted.Operator.OperatorListener.CanonicalHost(context.Request.Host.Host) == reservedOperatorHost)
-                    context.Response.StatusCode=404;
-                else await next();
-            });
-#endif
+        authentication?.UseReservedPaths(app);
         app.UseRouting();
         app.UseWebSockets(
             new WebSocketOptions
@@ -305,9 +264,7 @@ internal sealed class HttpServer
                     || McpOAuthRoutes.IsPublic(context.Request)
                     || code?.IsCapabilityRequest(context) == true
                     || McpNodeFileDownload.IsRequest(context.Request)
-#if FOXWARM_HOSTED
-                        && (accounts is null || !Hosted.Accounts.TenantAccounts.HasCandidate(context.Request))
-#endif
+                        && authentication?.HasLoginCandidate(context.Request) != true
                     || WebhookHttp.IsRequest(context.Request.Path)
                 )
                 {
@@ -326,7 +283,7 @@ internal sealed class HttpServer
                     return;
                 }
                 if (
-                    (WebUiEnabled || versioned)
+                    signInEnabled
                     && context.Request.Path == "/api/auth"
                     && context.Request.Method == "POST"
                 )
@@ -334,51 +291,21 @@ internal sealed class HttpServer
                     await next();
                     return;
                 }
-#if FOXWARM_HOSTED
-                if (accounts is not null && context.Request.Method == "GET" && context.Request.Path == "/api/auth/methods")
+                if (authentication?.IsPublic(context.Request) == true)
                 {
                     await next();
                     return;
                 }
-#endif
                 var admin = Authorized(context.Request, matches, browserCookie, out var adminCookie);
-#if FOXWARM_HOSTED
-                if (admin && sessions.Storage.Credentials is Hosted.Postgres.PgInstanceCredentials adminCredential)
-                {
-                    // The front can start a bodyless response after the tenant HttpContext
-                    // has been disposed. Keep only features owned by the transport here.
-                    var upgrade = context.WebSockets.IsWebSocketRequest;
-                    var transfer = context.Request.Path.StartsWithSegments("/api/agent-transfers");
-                    var response = context.Features.GetRequiredFeature<IHttpResponseFeature>();
-                    var lifetime = context.Features.GetRequiredFeature<IHttpRequestLifetimeFeature>();
-                    context.Response.OnStarting(() =>
-                    {
-                        var type = response.Headers.ContentType.ToString();
-                        if (upgrade || type.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase)
-                            || transfer && type.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var registration = adminCredential.Revoked.Register(lifetime.Abort);
-                            response.OnCompleted(static state => ((CancellationTokenRegistration)state).DisposeAsync().AsTask(), registration);
-                        }
-                        return Task.CompletedTask;
-                    });
-                }
-#endif
-                BrowserPrincipal? principal = admin ? BrowserPrincipal.Instance : null;
-#if FOXWARM_HOSTED
-                using var login = !admin && accounts is not null ? await accounts.AuthenticateAsync(context) : null;
-                if (login is not null)
-                {
-                    principal = BrowserPrincipal.Account(login.Account);
-                    adminCookie = login.FromCookie;
-                }
-#endif
+                var login = authentication is null ? null : await authentication.AuthenticateAsync(context, admin);
+                using var lease = login?.Lease;
+                var principal = admin ? BrowserPrincipal.Instance : login?.Principal;
                 var scoped = principal is null && WebUiEnabled ? access.Authenticate(context) : null;
                 if (scoped is not null) principal = BrowserPrincipal.Identity(scoped.IdentityId);
                 if (principal is not null) context.Features.Set(principal);
-                if ((adminCookie || scoped?.FromCookie == true)
+                if ((adminCookie || login?.FromCookie == true || scoped?.FromCookie == true)
                     && (context.WebSockets.IsWebSocketRequest || context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE")
-                    && !await CookieOriginAllowedAsync(context, cookieOrigin, hosted, ownsHostname, previewDomain))
+                    && !await CookieOriginAllowedAsync(context, cookieOrigin, publicOriginOnly, publicHost?.OwnsHostname, previewDomain))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await context.Response.WriteAsync("Cross-origin request refused.");
@@ -499,10 +426,8 @@ internal sealed class HttpServer
                 await next();
             });
         }
-#if FOXWARM_HOSTED
-        accounts?.Register(app);
-#endif
-        if (WebUiEnabled || versioned)
+        authentication?.Register(app);
+        if (signInEnabled)
         {
             app.MapPost(
                 "/api/auth",
@@ -517,29 +442,14 @@ internal sealed class HttpServer
                     {
                         return Results.BadRequest(new JsonObject { ["error"] = "Invalid JSON" });
                     }
-#if FOXWARM_HOSTED
-                    if (accounts is not null && body is { Count: 1 } && SessionWait.Text(body["grant"]) is { } grant)
-                        return await accounts.RedeemAsync(context, grant);
-#endif
-                    if (
-                        body is null
-                        || body.Count != 1
-                        || body["token"] is not JsonValue value
-                        || !value.TryGetValue<string>(out var submitted)
-                    ) return Results.Unauthorized();
-#if FOXWARM_HOSTED
-                    if (submitted.StartsWith(Hosted.Operator.OperatorStore.SetupPrefix, StringComparison.Ordinal)
-                        && versioned && accessConfiguration.Authenticate(submitted) is null
-                        && sessions.Storage.Credentials is Hosted.Postgres.PgInstanceCredentials credentials)
-                    {
-                        context.Response.Headers.CacheControl = "no-store";
-                        var (outcome, accessToken) = await credentials.RedeemAsync(submitted, context.RequestAborted);
-                        return outcome == "redeemed"
-                            ? Results.Ok(new JsonObject { ["success"] = true, ["instanceToken"] = accessToken })
-                            : Results.Json(new JsonObject { ["code"] = "setup_" + outcome }, JsonData.WebOptions, statusCode: 401);
-                    }
-#endif
-                    if (!matches(submitted) && (!WebUiEnabled || accessConfiguration.Authenticate(submitted) is null))
+                    if (body is not { Count: 1 })
+                        return Results.Unauthorized();
+                    var submitted = body["token"] is JsonValue value && value.TryGetValue<string>(out var text)
+                        ? text : null;
+                    if (authentication is not null
+                        && await authentication.TryRedeemAsync(context, body, submitted, accessConfiguration) is { } result)
+                        return result;
+                    if (submitted is null || !matches(submitted) && (!WebUiEnabled || accessConfiguration.Authenticate(submitted) is null))
                         return Results.Unauthorized();
                     return Results.Ok(new JsonObject { ["success"] = true });
                 }
@@ -577,7 +487,7 @@ internal sealed class HttpServer
             }
         );
         new WebhookHttp(accessConfiguration, new SessionRuntime(sessions)).Register(app, address);
-        Foxwarm.Nodes.NodeRoutes.Register(app, sessions, address, usePublicTemplateUrl: sessions.Capabilities.PublicOriginOnly);
+        Foxwarm.Nodes.NodeRoutes.Register(app, sessions, address, usePublicTemplateUrl: publicOriginOnly);
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);
         InboundMcp.Register(app);
@@ -610,17 +520,17 @@ internal sealed class HttpServer
     internal static string[] HostArguments(string[] args) =>
         ["--hostBuilder:reloadConfigOnChange=false", .. args];
 
-    private static async Task<bool> CookieOriginAllowedAsync(HttpContext context, Uri? configured, bool hosted,
+    private static async Task<bool> CookieOriginAllowedAsync(HttpContext context, Uri? configured, bool publicOriginOnly,
         Func<string, CancellationToken, Task<bool>>? ownsHostname, Foxwarm.Previews.PreviewDomain? previewDomain = null)
     {
         var request = context.Request;
         var upgrade = context.WebSockets.IsWebSocketRequest;
-        if (!hosted && !upgrade && request.Headers["Sec-Fetch-Site"] is { Count: 1 } site && site[0] == "same-origin") return true;
+        if (!publicOriginOnly && !upgrade && request.Headers["Sec-Fetch-Site"] is { Count: 1 } site && site[0] == "same-origin") return true;
         if (!request.Headers.TryGetValue("Origin", out var values)) return true;
         var text = values.Count == 1 ? values[0] : null;
         bool Mismatch()
         {
-            if (hosted || configured is not null) return false;
+            if (publicOriginOnly || configured is not null) return false;
             if (Interlocked.Exchange(ref warnedUnconfiguredOrigin, 1) == 0)
                 Console.Error.WriteLine(
                     upgrade
@@ -641,7 +551,7 @@ internal sealed class HttpServer
                 return await ownsHostname(origin.IdnHost, context.RequestAborted).ConfigureAwait(false);
             if (origin.IdnHost == configured.IdnHost) return true;
         }
-        if (hosted) return false;
+        if (publicOriginOnly) return false;
         if (Uri.TryCreate(request.Scheme + "://" + request.Host.ToUriComponent(), UriKind.Absolute, out var direct)
             && direct.Scheme == origin.Scheme && direct.IdnHost == origin.IdnHost && direct.Port == origin.Port) return true;
         // A reverse proxy may preserve the public Host separately while terminating TLS.

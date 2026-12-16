@@ -295,9 +295,16 @@ internal static class HostedEntry
             throw new HostedStartupException(error.Message);
         }
         token.ThrowIfCancellationRequested();
+        var operatorHost = deployment.Root.ContainsKey("operator")
+            ? Operator.OperatorListener.ReadSettings(deployment).Host : null;
         var http = (
             await HttpServerSettings
-                .CaptureAsync(configuration, paths.DataRoot, storage.Credentials)
+                .CaptureAsync(
+                    configuration,
+                    paths.DataRoot,
+                    storage.Credentials,
+                    webUi => new TenantHttpAuthentication(storage, server, operatorHost, webUi)
+                )
                 .ConfigureAwait(false)
         ) with
         {
@@ -305,7 +312,6 @@ internal static class HostedEntry
             // A tenant of a multi-tenant replica: requests come from the replica's front, and
             // the tenant can't stop the replica's process.
             Server = server,
-            ReservedOperatorHost = deployment.Root.ContainsKey("operator") ? Operator.OperatorListener.ReadSettings(deployment).Host : null,
             ShutdownAvailable = server is null,
         };
         token.ThrowIfCancellationRequested();

@@ -42,7 +42,7 @@ An existing same-name/domain/path HttpOnly cookie blocks script replacement. The
 
 ## Authentication behavior
 
-For hosted deployments with accounts, the backend also supports [method discovery and grant exchange](./hosted-accounts.md#tenant-http-api). The same cookie ownership applies to the per-login token returned by the exchange.
+[HTTP ingress](./host-runtime.md#stable-methods-and-callers) keeps instance and scoped sign-in in the shared pipeline. Through `IHttpAuthentication`, the [tenant host](./hosted-runtime.md#d-hosted-tenant-server) also supports [method discovery and grant exchange](./hosted-accounts.md#tenant-http-api). The same cookie ownership applies to the per-login token returned by the exchange.
 
 `POST ./api/auth` remains relative to the deployment prefix and accepts administrator or restricted WebUI tokens without a new role selector. Pending state prevents duplicate submissions and keeps the input read-only. Invalid credentials, server errors, network failures and the 15-second timeout return to an editable form without persisting the attempted token or displaying response bodies. Errors clear when editing resumes.
 

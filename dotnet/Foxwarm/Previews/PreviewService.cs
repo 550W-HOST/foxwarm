@@ -66,7 +66,7 @@ internal sealed class PreviewService : IDisposable
     internal PreviewSettings Settings { get; }
     internal PreviewTickets Tickets { get; }
     internal PortTunnels Tunnels { get; }
-    internal bool Hosted => Settings.Slug is not null;
+    internal bool HasSlug => Settings.Slug is not null;
 
     /// <summary>The preview cookie: <c>__Host-</c> prefixed and Secure under https.</summary>
     internal string CookieName => Settings.PublicOrigin.Scheme == "https" ? "__Host-foxwarm_preview" : "foxwarm_preview";

@@ -291,7 +291,7 @@ internal sealed class MainHost : IAsyncDisposable
                 http.ShutdownTimeout,
                 http.Server,
                 http.ShutdownAvailable,
-                http.ReservedOperatorHost,
+                http.Authentication,
                 phases
             );
             if (server.WebUiEnabled)
