@@ -542,6 +542,18 @@ internal static partial class CtlParser
     // changes what an existing command means.
     private static string OptionSuggestion(CtlCommand command, string flag)
     {
+        if (command.Path == "history recall")
+        {
+            switch (flag)
+            {
+                case "literal" or "literal-query":
+                    return " Use `--text-query` for a literal search in one Session.";
+                case "query":
+                    return " Use `--text-query` for a literal search in one Session or `--vector-query` for semantic search.";
+                case "count":
+                    return " Use `--limit` for search results only.";
+            }
+        }
         var names = command
             .Parameters.Select(parameter => parameter.FlagName)
             .Where(name =>

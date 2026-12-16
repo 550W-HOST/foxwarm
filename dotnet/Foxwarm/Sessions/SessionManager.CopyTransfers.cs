@@ -63,7 +63,8 @@ internal sealed partial class SessionManager
         JsonObject args,
         CancellationToken token,
         string? currentNode = null,
-        string? currentCwd = null
+        string? currentCwd = null,
+        string? command = null
     )
     {
         ToolRegistry.Keys(
@@ -96,12 +97,17 @@ internal sealed partial class SessionManager
             currentNode ?? live.Node,
             currentNode is null ? live.Cwd : currentCwd
         );
-        var copiedArgs = (JsonObject)args.DeepClone();
+        var request = new ResolvedTool(
+            "copy_between_nodes",
+            "builtin",
+            "copy_between_nodes",
+            (JsonObject)args.DeepClone()
+        ) { Command = command };
         lock (copyGate)
         {
             copies.Add(transfer.Id, transfer);
             MainLog.Detached(() =>
-                transfer.Work = Task.Run(() => CopyTransferCoreAsync(transfer, copiedArgs))
+                transfer.Work = Task.Run(() => CopyTransferCoreAsync(transfer, request))
             );
             transfer.Observer = ObserveCopyTransferAsync(transfer);
         }
@@ -139,7 +145,7 @@ internal sealed partial class SessionManager
         return running;
     }
 
-    private async Task<JsonObject> CopyTransferCoreAsync(CopyTransfer transfer, JsonObject args)
+    private async Task<JsonObject> CopyTransferCoreAsync(CopyTransfer transfer, ResolvedTool request)
     {
         var owner = transfer.Owner;
         var token = transfer.Stop.Token;
@@ -159,12 +165,7 @@ internal sealed partial class SessionManager
                 );
                 string? CwdOn(string node) =>
                     node == transfer.CurrentNode ? transfer.CurrentCwd : null;
-                await AuthorizeToolAsync(
-                    owner,
-                    new("copy_between_nodes", "builtin", "copy_between_nodes", args),
-                    files,
-                    token
-                );
+                await AuthorizeToolAsync(owner, request, files, token);
                 source = await OpenCopySourceAsync(
                     owner,
                     transfer.Source,
@@ -203,12 +204,35 @@ internal sealed partial class SessionManager
                 ["sha256"] = result.Sha256,
             };
         }
+        catch (IOException error) when (
+            request.Command == "node copy"
+            && writing is not null
+            && !transfer.Overwrite
+            && IsCopyTargetConflict(error.Message, transfer.TargetPath)
+        )
+        {
+            throw new IOException(
+                $"File already exists: {transfer.TargetPath}. If you intend to replace an existing file, use --overwrite.",
+                error
+            );
+        }
         finally
         {
             start?.Release();
             if (source is not null)
                 await source.DisposeAsync();
         }
+    }
+
+    // Resident Nodes report transfer errors as text. Match only the complete refusal for this
+    // destination, including its original spelling, before either foreground or background delivery.
+    private static bool IsCopyTargetConflict(string message, string path)
+    {
+        var conflict = $"File already exists: {path}.";
+        var remote = conflict + " Use overwrite=true to replace it.";
+        return message == conflict + " Use overwrite=true to overwrite."
+            || message == remote
+            || message == "Node file transfer failed: " + remote;
     }
 
     private async Task ObserveCopyTransferAsync(CopyTransfer transfer)

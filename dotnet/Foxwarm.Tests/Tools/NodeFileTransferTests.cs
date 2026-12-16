@@ -235,6 +235,41 @@ public sealed partial class NodeFileTransferTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Copy_only_corrects_the_resident_destination_refusal(bool streaming)
+    {
+        await using var f = new Fixture();
+        await f.Start();
+        var peer = await f.Connect("one", streaming: streaming);
+        var tools = new SessionToolExecutor(new WorkspaceTools(f.Work), f.Owner, f.Manager, f.Manager.ToolRegistry);
+        tools.BeginTurn();
+        await File.WriteAllBytesAsync(Path.Combine(f.Work, "source"), new byte[65536]);
+        async Task<string> Refusal(string path)
+        {
+            var pending = tools.ExecuteAsync(new JsonObject
+            {
+                ["id"] = "copy",
+                ["name"] = "ctl",
+                ["args"] = new JsonObject { ["command"] = "node copy master source one ./target" },
+            }, default);
+            var request = await Fixture.Read(peer);
+            Assert.Equal(streaming ? "file_stream_write_request" : "file_write_request", SessionWait.Text(request["type"]));
+            Assert.False(request["overwrite"]!.GetValue<bool>());
+            await Fixture.Send(peer, new JsonObject
+            {
+                ["type"] = "file_transfer_error",
+                ["transferId"] = request["transferId"]!.DeepClone(),
+                ["error"] = $"File already exists: {path}. Use overwrite=true to replace it.",
+            });
+            return (await pending)!.FailureMessage()!;
+        }
+
+        Assert.Contains("--overwrite", await Refusal("./target"));
+        Assert.DoesNotContain("--overwrite", await Refusal("other"));
+    }
+
+    [Theory]
     [InlineData("sourceNode", "one")]
     [InlineData("targetNode", "two")]
     public async Task Copy_checks_both_endpoint_permissions_before_reading(

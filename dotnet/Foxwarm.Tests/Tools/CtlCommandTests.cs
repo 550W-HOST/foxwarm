@@ -410,6 +410,72 @@ public sealed class CtlCommandTests
         );
 
     [Fact]
+    public async Task Recall_guesses_fail_with_search_options_only_when_the_command_is_visible()
+    {
+        await using var f = await ScriptFixture.Create();
+        async Task<string> Failure(string command)
+        {
+            var result = await f.Call("ctl", Args(command));
+            return Assert.IsType<string>(result.FailureMessage());
+        }
+
+        // Check the diagnostic itself, before the appended usage lists all the options.
+        foreach (var guess in new[] { "--literal text", "--literal-query=text", "--query text" })
+        {
+            var first = (await Failure("history recall " + guess)).Split('\n')[0];
+            Assert.Contains("--text-query", first);
+            Assert.Equal(guess == "--query text", first.Contains("--vector-query"));
+        }
+        Assert.Contains("--limit", (await Failure("history recall --count 3")).Split('\n')[0]);
+        Assert.DoesNotContain("--text-query", await Failure("session view --query text"));
+
+        await f.Manager.Authorization.InstallAsync(
+            Encoding.UTF8.GetBytes("version: 1\nrules: [{tool: recall, action: deny}]\n"),
+            default
+        );
+        var hidden = await Failure("history recall --query text");
+        Assert.DoesNotContain("--text-query", hidden);
+        Assert.DoesNotContain("--vector-query", hidden);
+    }
+
+    [Fact]
+    public async Task Copy_conflicts_use_the_callers_syntax_and_require_explicit_replacement()
+    {
+        await using var f = await ScriptFixture.Create();
+        var target = Path.Combine(f.Work, "target file");
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "source"), "new");
+        await File.WriteAllTextAsync(target, "old");
+        const string command = "node copy master source master './target file'";
+        var conflict = (await f.Call("ctl", Args(command))).FailureMessage();
+        Assert.Contains("--overwrite", conflict);
+        Assert.DoesNotContain("overwrite=true", conflict);
+        var script = await f.Call("run_script", new JsonObject
+        {
+            ["code"] = """
+                try:
+                    ctl("node copy master source master './target file'")
+                except RuntimeError as e:
+                    hint = str(e)
+                try:
+                    call_tool('copy_between_nodes', {'sourceNode': 'master', 'sourcePath': 'source', 'targetNode': 'master', 'targetPath': './target file'})
+                except RuntimeError as e:
+                    return [hint, str(e)]
+                """,
+        });
+        Assert.Null(script["error"]);
+        var errors = script["result"]!.AsArray();
+        Assert.Equal(conflict, errors[0]!.GetValue<string>());
+        Assert.Contains("overwrite=true", errors[1]!.GetValue<string>());
+        Assert.DoesNotContain("--overwrite", errors[1]!.GetValue<string>());
+        Assert.Equal("old", await File.ReadAllTextAsync(target));
+
+        var copied = await f.Call("ctl", Args(command + " --overwrite"));
+        Assert.Null(copied["error"]);
+        Assert.DoesNotContain("--overwrite", copied.ToJsonString());
+        Assert.Equal("new", await File.ReadAllTextAsync(target));
+    }
+
+    [Fact]
     public async Task Help_and_discovery_follow_each_target_policy_and_targets_keep_their_checks()
     {
         await using var f = await ScriptFixture.Create();

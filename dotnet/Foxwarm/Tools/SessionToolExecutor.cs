@@ -1674,7 +1674,8 @@ internal sealed partial class SessionToolExecutor(
                 args,
                 token,
                 owner.ExecutionNode,
-                owner.ExecutionCwd
+                owner.ExecutionCwd,
+                owner.invocation.Value?.Resolved?.Command
             );
         handlers["exec_list"] = (owner, args, token) =>
             owner.Manager.ListExecsToolAsync(owner.Hosted, args, token);
