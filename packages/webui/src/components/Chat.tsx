@@ -232,7 +232,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -241,13 +241,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const noControls = webUiIdentityMode || readOnly
   // Administrator only: a compaction card's review action goes to this Session's review bar.
   const reviewBlock = useMemo(() => webUiIdentityMode || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
+  const shouldAutoScrollRef = useRef(true)
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
   const {
-    messages: activeMessages, continuousMessages, continuousHistoryReady, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
+    messages: activeMessages, continuousMessages, continuousHistoryReady, windowedHistory, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
     persistentMemorySnapshot, memorySize, streamingAssistantDraft, toolScriptProgress, toolCallActivity,
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings,
-  } = useChatConversationSync(sessionId, webUiIdentityMode, historyMode, initialContinuousAnchorSeq)
+  } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
+  const historyMode = windowedHistory ? 'continuous' : sourceMode
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
   useEffect(() => {
     if (!onLatestUserInput) return
@@ -336,7 +338,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Conversation's turn scrollbar replaces the native scrollbar while its index is loading
   // or loaded; with no turns or no index the native scrollbar returns.
   const turnRailEnabled = timelineView === 'conversation' && turnRailSetting
-  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', messages)
+  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', windowedHistory ? activeMessages : messages, windowedHistory ? sessionRecord?.historyVersion : undefined)
   const railTurns = conversationTurns.turns
   const showTurnRail = turnRailEnabled && historyMode === 'continuous' && !conversationTurns.failed && (railTurns === null || railTurns.length > 0)
   const showScrollbar = timelineView === 'conversation' ? !showTurnRail : contextScrollbarSettings.showScrollbar
@@ -355,7 +357,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [])
 
   const chatRootRef = useRef<HTMLDivElement>(null)
-  const shouldAutoScrollRef = useRef<boolean>(true)
   const pendingUserLeaveBottomRef = useRef(false)
   const touchScrollStartYRef = useRef<number | null>(null)
   const pointerScrollInteractionRef = useRef(false)
@@ -958,7 +959,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archivePage.loading && !archivePage.error
         && (windowStart > 0 || archivePage.hasEarlier)
       const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < HISTORY_PRELOAD_DISTANCE_PX
-        && windowStart + windowCount < messages.length
+        && (windowStart + windowCount < messages.length || windowedHistory && archivePage.hasLater && !archivePage.loading && !archivePage.error)
 
       // Loaded items outside the mounted window are mounted before the window moves. An
       // earlier Archive page is still requested in the same buffer; it mounts whole on arrival.
@@ -979,7 +980,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             void loadEarlierArchivePage()
           }
         } else if (laterContinuous) {
-          showContinuousWindow(getMessageStableKey(messages[Math.min(messages.length - 1, windowStart + Math.max(100, windowCount - 100))], 0))
+          if (windowStart + windowCount >= messages.length) void loadArchivePage('later')
+          else showContinuousWindow(getMessageStableKey(messages[Math.min(messages.length - 1, windowStart + Math.max(100, windowCount - 100))], 0))
         } else {
           // Active context is local: retain its existing native-event geometry priority.
           captureHistoryCommit()
@@ -1076,7 +1078,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadArchivePage, loadEarlierArchivePage, showContinuousWindow, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   const updateSessionModel = useCallback(async (model: string | null) => {
     setModelBusy(true)
@@ -1180,7 +1182,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       },
     }
   }, [webUiIdentityMode, persistentMemorySnapshot])
-  const snapshotSystemMessage = historyMode === 'continuous' ? null : persistentSnapshotMessage
+  const snapshotSystemMessage = sourceMode === 'continuous' || windowedHistory && archivePage.hasEarlier ? null : persistentSnapshotMessage
 
   const { start: continuousWindowStart, end: continuousWindowEnd } = useMemo(() => {
     let start = continuousWindowKey === null ? Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 
 const result = await build({ entryPoints: [new URL('../src/continuousHistory.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
-const { appendContinuousCommits, mergeContinuousHistory, projectContinuousHistory, resolveContinuousContextRanges } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
+const { pageChatHistory, extendChatHistory, appendContinuousCommits, mergeContinuousHistory, projectContinuousHistory, resolveContinuousContextRanges } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 const raw = (seq, text = `Original ${seq}`) => ({ role: 'user', parts: [{ text }], __meta: { seq } })
 
 
@@ -16,6 +16,38 @@ test('a newly committed live image remains readable after its active reference i
   assert.equal(mergeContinuousHistory(archive, [archive[1]])[1].parts[0].inlineDataRef.apiPath, '/blobs/synthetic.png?archiveSeq=12')
 })
 
+
+test('a rolling transcript keeps a bounded live tail or the detached reader, with both edges pageable', () => {
+  const rows = first => Array.from({ length: 100 }, (_, i) => raw(first + i))
+  const page = first => ({ rows: rows(first), latestSeq: first + 99, hasEarlier: first > 1, hasLater: first < 1901 })
+  let live = pageChatHistory(undefined, page(1), 'replace')
+  live.hasLater = false
+  for (let i = 101; i < 2001; i += 100) live = extendChatHistory(live, rows(i), true)
+  assert.equal(live.rows.length, 400)
+  assert.equal(live.rows[0].__meta.seq, 1601)
+  assert.equal(live.rows.at(-1).__meta.seq, 2000)
+  assert.equal(live.hasEarlier, true)
+  const detached = extendChatHistory(live, rows(2001), false)
+  assert.equal(detached.hasLater, true)
+  assert.equal(detached.rows, live.rows)
+  let reading = detached
+  for (let i = 1501; i >= 1; i -= 100) reading = pageChatHistory(reading, page(i), 'earlier')
+  assert.equal(reading.hasEarlier, false)
+  assert.equal(reading.rows.length, 400)
+  assert.equal(reading.rows.at(-1).__meta.seq, 400)
+  assert.equal(extendChatHistory(reading, rows(2101), false), reading)
+  const newer = pageChatHistory(reading, page(401), 'later')
+  assert.equal(newer.rows[0].__meta.seq, 101)
+  assert.equal(newer.hasEarlier, true)
+  assert.equal(newer.hasLater, true)
+  assert.deepEqual(pageChatHistory(newer, page(1901), 'replace'), page(1901))
+})
+
+test('a deleted tail does not drop the next live message or re-admit a delayed deleted row', () => {
+  const window = { rows: [raw(5)], latestSeq: 8, hasEarlier: false, hasLater: false }
+  assert.deepEqual(extendChatHistory(window, [raw(8), raw(9)], true).rows, [raw(5), raw(9)])
+  assert.deepEqual(extendChatHistory({ ...window, rows: [] }, [raw(8)], true).rows, [])
+})
 
 test('active snapshots cannot silently bridge an unloaded Archive gap', () => {
   const loaded = [raw(10), raw(11)]
