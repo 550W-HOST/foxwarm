@@ -6,7 +6,6 @@ import YAML from 'yaml'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import FileViewerDialog from './FileViewerDialog'
 import { API_BASE_PATH } from '../config'
-import { normalizeCodePath } from '../vscodeWeb'
 import { agentRulesYamlModelUri } from '../yamlDocumentUris'
 import type { AgentMemoryFile, AgentRegistryEntry } from './SystemAgents'
 import { t as translate } from '../i18n/core'
@@ -15,12 +14,8 @@ import type { CodeFolderTarget } from '../../../shared/src/codeFileTarget'
 
 export type OpenInCode = (workspace: CodeFolderTarget, filePath?: string) => void
 
-/** Installation-wide sources, from `GET /api/agents` `prompt`. */
-export type PromptSources = {
-  agentFiles: boolean
-  installation: { path: string; exists: boolean }
-  sharedSkills: { path: string; exists: boolean }
-}
+/** The installation's prompt additions file, from `GET /api/agents` `prompt.installation`. */
+export type InstallationPrompt = { path: string; exists: boolean } | null
 
 export function installationLocation(path: string, agentFiles: boolean): { workspace: CodeFolderTarget; path: string } {
   return agentFiles ? { workspace: { agentFiles: true, path: '/' }, path: '/00_SYSTEM.local.md' }
@@ -124,54 +119,16 @@ export function FrameworkPromptDialog({ agentId, onClose }: { agentId: string; o
   return <FileViewerDialog title={t('systemAgents.framework.title')} content={{ kind: 'text', text: prompt?.text || '', language: 'markdown', loading: !prompt && !error }} status={status} onClose={onClose} />
 }
 
-function SharedSkillsFolder({ folder, agentFiles, onOpen }: { folder: PromptSources['sharedSkills']; agentFiles: boolean; onOpen: OpenInCode }) {
-  const { t } = useI18n()
-  const [creating, setCreating] = useState(false)
-  const [created, setCreated] = useState(false)
-  const [error, setError] = useState('')
-  const exists = folder.exists || created
-  const open = async () => {
-    const path = agentFiles ? folder.path : normalizeCodePath(folder.path) ?? folder.path
-    if (!exists) {
-      setCreating(true); setError('')
-      try {
-        const query = new URLSearchParams(agentFiles ? { agentFiles: path } : { nodeId: 'master', path })
-        const response = await fetch(`${API_BASE_PATH}/vscode-web/fs/create-directory?${query}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
-        })
-        if (!response.ok) {
-          const payload = await response.json().catch(() => ({}))
-          throw new Error(payload.message || payload.error || t('common.requestFailed', { status: response.status }))
-        }
-        setCreated(true)
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause))
-        return
-      } finally { setCreating(false) }
-    }
-    onOpen(agentFiles ? { agentFiles: true, path } : { nodeId: 'master', path })
-  }
-  return <div className="mt-5 border-t border-fw-border-muted pt-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="flex items-center gap-1.5 text-[13px] font-medium text-fw-text-strong"><FolderOpen className="h-4 w-4" />{t('systemAgents.prompt.sharedSkills')}{pill(t('systemAgents.prompt.everyAgent'), 'neutral')}</span>
-      <button type="button" className={linkButton} data-shared-skills={exists ? 'open' : 'create'} disabled={creating} onClick={() => void open()}>
-        <ExternalLink className="h-3.5 w-3.5" />{creating ? t('systemAgents.prompt.creating') : exists ? t('systemAgents.prompt.openInCode') : t('systemAgents.prompt.createInCode')}
-      </button>
-    </div>
-    {error && <div role="alert" className="text-xs text-fw-danger">{error}</div>}
-  </div>
-}
-
 /** The order an Agent's system prompt is built in. Files open in Code. */
-export function PromptLayers({ agent, sources, onOpen, onCreateInstallation, onShowAgent }: {
+export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreateInstallation, onShowAgent }: {
   agent: AgentRegistryEntry
-  sources: PromptSources | null
+  installation: InstallationPrompt
+  agentFiles: boolean
   onOpen: OpenInCode
   onCreateInstallation: () => Promise<void>
   onShowAgent: (agentId: string) => void
 }) {
   const { t, rich } = useI18n()
-  const { installation, sharedSkills, agentFiles = false } = sources || {}
   const chain = agent.inheritanceChain?.length ? agent.inheritanceChain : [agent.id]
   const manifests = useMemoryManifests(chain)
   const inherited = chain.filter(id => id !== agent.id)
@@ -222,7 +179,6 @@ export function PromptLayers({ agent, sources, onOpen, onCreateInstallation, onS
           <FileLinks manifest={manifests[agent.id]} onOpen={(root, file) => openMemory(agent.id, root, file)} />
         </LayerRow>
       </ol>
-      {sharedSkills && <SharedSkillsFolder folder={sharedSkills} agentFiles={agentFiles} onOpen={onOpen} />}
       {frameworkOpen ? <FrameworkPromptDialog agentId={agent.id} onClose={() => setFrameworkOpen(false)} /> : null}
     </>
   )

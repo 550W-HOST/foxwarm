@@ -161,17 +161,21 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         yield return (globalRoot, "global", null, PhysicalSkillFiles.Instance);
     }
 
-    internal async Task<IReadOnlyList<SkillInfo>> ListAsync(string agent)
+    // The administrator's inspector includes shadowed definitions in search order. A model
+    // gets just the winners, sorted by name, without opening shadowed definitions.
+    internal async Task<IReadOnlyList<SkillInfo>> ListAsync(string agent, bool includeShadowed = false)
     {
-        var result = new Dictionary<string, SkillInfo>(StringComparer.Ordinal);
+        var result = new List<SkillInfo>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var root in Roots(agent))
-        foreach (var name in Discover(root.Files, root.Directory).Order(StringComparer.CurrentCulture))
+        foreach (var name in Discover(root.Files, root.Directory).Order(StringComparer.Ordinal))
         {
-            if (result.ContainsKey(name) || Unavailable(name, root.Type))
+            if ((!includeShadowed && seen.Contains(name)) || Unavailable(name, root.Type))
                 continue;
             try
             {
-                result[name] = await BuildAsync(name, root, false, WithheldResources(name, root.Type));
+                result.Add(await BuildAsync(name, root, false, WithheldResources(name, root.Type)));
+                seen.Add(name);
             }
             catch (Exception error)
                 when (error
@@ -186,15 +190,29 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
                 );
             }
         }
-        return result.Values.OrderBy(info => info.Name, StringComparer.CurrentCulture).ToArray();
+        return includeShadowed ? result : result.OrderBy(info => info.Name, StringComparer.CurrentCulture).ToArray();
     }
+
+    // The inspector can open a shadowed global document. Restrict it to the same discovered
+    // names as the catalog; the path is always that skill's manifest.
+    internal async Task<string?> GlobalManifestAsync(string name)
+    {
+        var files = PhysicalSkillFiles.Instance;
+        if (Unavailable(name, "global") || !Discover(files, globalRoot).Contains(name, StringComparer.Ordinal))
+            return null;
+        var info = await BuildAsync(name, (globalRoot, "global", null, files), false);
+        return await ReadManifestAsync(info);
+    }
+
+    private async Task<string> ReadManifestAsync(SkillInfo info) =>
+        Text(info, "SKILL.md", await info.Source.ReadAllTextAsync(info.MetadataPath));
 
     internal async Task<(SkillInfo Info, string Content)> LoadAsync(string name, string agent) =>
         await FindAsync(
             name,
             agent,
             true,
-            async info => (info, Text(info, "SKILL.md", await info.Source.ReadAllTextAsync(info.MetadataPath)))
+            async info => (info, await ReadManifestAsync(info))
         );
 
     // Resolution shared by load and run: Agent-local, inherited, shared, global; the first valid

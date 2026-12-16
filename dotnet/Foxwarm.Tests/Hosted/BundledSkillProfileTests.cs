@@ -100,6 +100,8 @@ public sealed class BundledSkillProfileTests
         // The loaded document is the filtered one.
         var (_, loaded) = await hosted.LoadAsync("webui-markers", "main");
         Assert.DoesNotContain("## Commit marker", loaded);
+        Assert.Equal(loaded, await hosted.GlobalManifestAsync("webui-markers"));
+        Assert.Null(await hosted.GlobalManifestAsync("webui-markers/../webui-markers"));
         Assert.Contains("Commit cards aren't available in this deployment.", loaded);
         Assert.Contains("## Commit marker", (await file.LoadAsync("webui-markers", "main")).Content);
     }
@@ -128,6 +130,7 @@ public sealed class BundledSkillProfileTests
             var end = expected.IndexOf("</skill>\n", start, StringComparison.Ordinal) + "</skill>\n".Length;
             expected = expected.Remove(start, end - start);
             await Assert.ThrowsAsync<InvalidDataException>(() => hosted.LoadAsync(hidden, "main"));
+            Assert.Null(await hosted.GlobalManifestAsync(hidden));
         }
         Assert.Equal(expected, hostedCatalog);
         Assert.Contains("<name>webui-markers</name>", hostedCatalog);

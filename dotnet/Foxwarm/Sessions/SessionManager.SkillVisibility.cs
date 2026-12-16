@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Code;
 using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
@@ -8,6 +9,63 @@ namespace Foxwarm.Sessions;
 // Load and run are still authorized at dispatch.
 internal sealed partial class SessionManager
 {
+    // The administrator sees all definitions. Project permissions using the Agent's default
+    // Session identity, even if that Session has never been created.
+    internal async Task<JsonObject> AgentSkillsAsync(string agent)
+    {
+        var access = CatalogSkillAccess(agent, SessionIdentity.Build(agent, "main"));
+        var entries = new JsonArray();
+        var winners = new Dictionary<string, SkillInfo>(StringComparer.Ordinal);
+        static JsonObject Source(SkillInfo info) => new()
+        {
+            ["sourceType"] = info.SourceType,
+            ["sourceAgent"] = info.SourceAgent,
+        };
+        foreach (var info in await SkillCatalog.ListAsync(agent, includeShadowed: true))
+        {
+            var row = Source(info);
+            row["name"] = info.Name;
+            row["description"] = info.Description;
+            row["runnable"] = info.Run is not null;
+            row["access"] = access?.Invoke(info) switch
+            {
+                SkillAccess.Hidden => "hidden",
+                SkillAccess.Load => "load",
+                _ => info.Run is null ? "load" : "run",
+            };
+            row["overriddenBy"] = winners.TryAdd(info.Name, info) ? null : Source(winners[info.Name]);
+            row["target"] = info.SourceType == "global" ? null : SkillCodeTarget(info.SourceAgent, info.Name);
+            entries.Add(row);
+        }
+        return new()
+        {
+            ["skills"] = entries,
+            ["local"] = SkillCodeTarget(agent, null),
+            ["shared"] = SkillCodeTarget(null, null),
+        };
+    }
+
+    private JsonObject SkillCodeTarget(string? agent, string? skill)
+    {
+        var directory = agent is null ? Skills.SharedDirectory : "skills";
+        var physical = AgentStore is null;
+        var root = physical
+            ? CodeNativePaths.Transport(FolderFiles.Locator(agent, directory))
+            : agent is null ? "/" + directory : $"/{agent}/{directory}";
+        var result = new JsonObject
+        {
+            ["workspace"] = physical
+                ? new JsonObject { ["nodeId"] = "master", ["path"] = root }
+                : new JsonObject { ["agentFiles"] = true, ["path"] = agent is null ? root : "/" + agent },
+            ["path"] = skill is null ? root : $"{root}/{skill}/SKILL.md",
+        };
+        if (skill is null)
+            result["exists"] = physical
+                ? Directory.Exists(FolderFiles.Locator(agent, directory))
+                : AgentStore!.Kind(agent, directory)?.Kind == "directory";
+        return result;
+    }
+
     // The `skill load` call the catalog tells the model to make; agentName and path are absent.
     private static readonly IReadOnlySet<string> SkillLoadKnown = new HashSet<string>(
         StringComparer.Ordinal

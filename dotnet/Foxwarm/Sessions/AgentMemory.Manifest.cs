@@ -202,22 +202,13 @@ internal sealed partial class SessionManager
         }
     }
 
-    /// <summary>Installation-wide sources for the administrator's prompt inspector.</summary>
-    internal JsonObject PromptSources()
-    {
-        var shared = FolderFiles.Locator(null, Skills.SharedDirectory);
-        return new()
+    /// <summary>The installation additions file every Agent's prompt includes after the framework prompt.</summary>
+    internal JsonObject PromptSources() =>
+        new()
         {
             ["installation"] = memory.InstallationPromptSource(),
             ["agentFiles"] = AgentStore is not null,
-            ["sharedSkills"] = new JsonObject
-            {
-                ["path"] = AgentStore is null ? shared : "/" + Skills.SharedDirectory,
-                ["exists"] = AgentStore is null ? Directory.Exists(shared)
-                    : AgentStore.Kind(null, Skills.SharedDirectory)?.Kind == "directory",
-            },
         };
-    }
 
     /// <summary>
     /// The framework prompt text new Sessions receive, filtered for the installation's default

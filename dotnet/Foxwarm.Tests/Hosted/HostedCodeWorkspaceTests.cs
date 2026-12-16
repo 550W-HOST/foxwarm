@@ -98,9 +98,9 @@ public sealed class HostedCodeWorkspaceTests
         CodeAgentFiles At(string path) => CodeAgentFiles.Resolve(f.Store, path);
         Task Rename(string path, string to) => At(path).MutateAsync("rename", new() { ["newPath"] = to }, default);
         var folder = At("/@skills");
-        Assert.False((bool)f.Manager.PromptSources()["sharedSkills"]!["exists"]!);
+        Assert.False((bool)(await f.Manager.AgentSkillsAsync("skills"))["shared"]!["exists"]!);
         await folder.MutateAsync("create-directory", new(), default);
-        Assert.True((bool)f.Manager.PromptSources()["sharedSkills"]!["exists"]!);
+        Assert.True((bool)(await f.Manager.AgentSkillsAsync("skills"))["shared"]!["exists"]!);
         Assert.Contains(At("/").List()["entries"]!.AsArray(), entry => (string?)entry!["name"] == "@skills");
         await At("/@skills/guide").MutateAsync("create-directory", new(), default);
         var context = new DefaultHttpContext();
@@ -109,6 +109,14 @@ public sealed class HostedCodeWorkspaceTests
         await Rename("/@skills/guide", "/@skills/help");
         const string file = "/@skills/help/SKILL.md";
         Assert.Equal("Shared guide", (await f.Manager.SkillCatalog.LoadAsync("help", "skills")).Content);
+        var catalog = await f.Manager.AgentSkillsAsync("skills");
+        var skill = catalog["skills"]!.AsArray().Single(row => (string?)row!["name"] == "help");
+        Assert.Equal("/skills/skills", (string?)catalog["local"]!["path"]);
+        Assert.Equal("/skills", (string?)catalog["local"]!["workspace"]!["path"]);
+        Assert.Equal("/@skills", (string?)catalog["shared"]!["path"]);
+        Assert.Equal(file, (string?)skill!["target"]!["path"]);
+        Assert.True((bool)skill["target"]!["workspace"]!["agentFiles"]!);
+        Assert.Equal("/@skills", (string?)skill["target"]!["workspace"]!["path"]);
         await Assert.ThrowsAsync<CodeServiceException>(() => Rename(file, "/skills/guide.md"));
         await Assert.ThrowsAsync<CodeServiceException>(() => Rename(file, "/00_SYSTEM.local.md"));
         await Assert.ThrowsAsync<CodeServiceException>(() => Rename("/00_SYSTEM.local.md", file));

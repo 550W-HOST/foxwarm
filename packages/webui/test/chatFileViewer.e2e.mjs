@@ -156,7 +156,7 @@ before(async () => {
     // The language from the page's lang parameter (stored before the bundle runs).
     initializeLocale().then(() => createRoot(document.getElementById('root')).render(<>
       <div style={{ height: '100%' }}><Chat historyMode="active" sessionId="fixture/files" canonicalSessionId="fixture/files" sessionDisplayName="Files" timelineView="detailed" onOpenCodeFile={onOpenCodeFile} /></div>
-      <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} sources={null} onOpen={() => {}} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
+      <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} installation={null} onOpen={() => {}} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
     </>))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-file-viewer-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent', loader: { '.ttf': 'dataurl' } })

@@ -359,6 +359,41 @@ internal sealed partial class WebUIChannel
                     : Results.NotFound(new JsonObject { ["error"] = "Agent not found." })
         );
         app.MapGet(
+            "/api/agents/{agentId}/skills",
+            async (string agentId) =>
+            {
+                if (!sessions.Agents().Contains(agentId))
+                    return Results.NotFound(new JsonObject { ["error"] = "Agent not found." });
+                try
+                {
+                    return Results.Ok(await sessions.AgentSkillsAsync(agentId));
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+                }
+            }
+        );
+        app.MapGet(
+            "/api/agents/{agentId}/skills/global",
+            async (string agentId, string? name) =>
+            {
+                if (!sessions.Agents().Contains(agentId))
+                    return Results.NotFound(new JsonObject { ["error"] = "Agent not found." });
+                try
+                {
+                    if (name is not null && await sessions.SkillCatalog.GlobalManifestAsync(name) is { } text)
+                        return Results.Ok(new JsonObject { ["text"] = text });
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                    or InvalidDataException or YamlDotNet.Core.YamlException)
+                {
+                    // The source may have disappeared since discovery. Keep the host path private.
+                }
+                return Results.NotFound(new JsonObject { ["error"] = "Global skill not found." });
+            }
+        );
+        app.MapGet(
             "/api/agents/{agentId}/memory",
             (string agentId) =>
             {

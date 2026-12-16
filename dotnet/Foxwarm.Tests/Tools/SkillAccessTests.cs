@@ -146,6 +146,47 @@ public sealed partial class SkillAccessTests
     }
 
     [Fact]
+    public async Task The_inspector_projects_access_and_all_definitions_without_creating_a_Session()
+    {
+        await using var host = await Host.Create();
+        var manager = host.F.Manager;
+        await manager.CreateAgentAsync("parent", createMainSession: false);
+        await manager.CreateAgentAsync("child", createMainSession: false, inherit: "parent");
+        var global = host.Write("search");
+        host.Write("run-me");
+        var shared = Path.Combine(manager.AgentMetadata.AgentRoot, "@skills");
+        var parent = Path.Combine(manager.AgentDirectory("parent"), "skills");
+        var local = Path.Combine(manager.AgentDirectory("child"), "skills");
+        foreach (var folder in new[] { local, parent, shared })
+            RunnableSkillTests.WriteSkill(folder, "search", "", entry: null);
+        Put(shared, "search/nested/SKILL.md", "inside");
+        host.Write("hidden");
+        await manager.SetAgentRulesAsync("child", JsonNode.Parse("""
+            [
+              {"id":"hide", "action":"deny", "tool":{"source":"builtin","name":"skill"}, "args":{"skillName":"hidden"}},
+              {"id":"list", "action":"allow", "tool":{"source":"builtin","name":["skill","run_skill"]}}
+            ]
+            """)!.AsArray());
+        var catalog = await manager.AgentSkillsAsync("child");
+        var entries = catalog["skills"]!.AsArray();
+        var search = entries.Where(entry => (string?)entry!["name"] == "search").ToArray();
+        Assert.Equal(["agent-local", "agent-inherited", "shared", "global"],
+            search.Select(entry => (string?)entry!["sourceType"]));
+        Assert.Null(search[0]!["overriddenBy"]);
+        Assert.Equal("load", (string?)search[0]!["access"]);
+        Assert.All(search.Skip(1), item => Assert.Equal("child", (string?)item!["overriddenBy"]!["sourceAgent"]));
+        Assert.Null(search[^1]!["target"]);
+        Assert.Equal("master", (string?)search[1]!["target"]!["workspace"]!["nodeId"]);
+        Assert.Equal(Foxwarm.Code.CodeNativePaths.Transport(parent), (string?)search[1]!["target"]!["workspace"]!["path"]);
+        Assert.DoesNotContain(entries, row => (string?)row!["name"] == "search/nested");
+        Assert.Equal("hidden", (string?)entries.Single(row => (string?)row!["name"] == "hidden")!["access"]);
+        Assert.Equal("run", (string?)entries.Single(row => (string?)row!["name"] == "run-me")!["access"]);
+        Assert.Equal(await File.ReadAllTextAsync(Path.Combine(global, "SKILL.md")),
+            await manager.SkillCatalog.GlobalManifestAsync("search"));
+        Assert.Null(await manager.GetExistingAsync("child/main"));
+    }
+
+    [Fact]
     public async Task Direct_load_and_discovery_skip_links_in_shared_manifest_paths()
     {
         await using var host = await Host.Create();

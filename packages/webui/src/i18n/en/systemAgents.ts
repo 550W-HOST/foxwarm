@@ -60,7 +60,6 @@ export default {
   'systemAgents.prompt.frameworkSubtitle': 'Part of this Foxwarm version',
   'systemAgents.prompt.viewFramework': 'View',
   'systemAgents.prompt.installation': 'Installation additions',
-  'systemAgents.prompt.sharedSkills': 'Shared skills',
   'systemAgents.prompt.everyAgent': 'Every agent',
   'systemAgents.prompt.openInCode': 'Open in Code',
   'systemAgents.prompt.creating': 'Creating…',
