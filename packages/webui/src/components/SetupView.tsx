@@ -677,7 +677,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   }
 
   const modelsSave = (
-    <div className={forced ? 'mt-4 flex shrink-0 flex-wrap items-center gap-3' : `flex w-full items-center gap-3 ${modelsView === 'overview' ? 'mx-auto max-w-5xl' : ''}`}>
+    <div className={forced ? 'mt-4 flex shrink-0 flex-wrap items-center gap-3' : `flex w-full items-center gap-3 border-t border-fw-border py-2.5 ${modelsView === 'overview' ? 'mx-auto max-w-5xl' : ''}`}>
       <button
         disabled={savingModels}
         onClick={() => void saveModels()}
@@ -1021,13 +1021,13 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     switch (section) {
       case 'models':
         return <section ref={modelsSectionRef} id="setup-panel-models" data-setup-section="models" className="flex min-h-0 flex-1 flex-col">
-          <div data-models-scroll className={fillClass}>
+          <div data-models-scroll className={`${fillClass} [scrollbar-gutter:stable]`}>
             {statusError}
             {platform && <PlatformModelsSection usage={platform} />}
             {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
             {status ? modelsBody : loadState}
           </div>
-          {status && <footer data-models-save-bar className="shrink-0 border-t border-fw-border-muted bg-fw-surface px-4 py-2.5 md:px-5">
+          {status && <footer data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 [scrollbar-gutter:stable] md:px-5">
             {modelsSave}
           </footer>}
         </section>
