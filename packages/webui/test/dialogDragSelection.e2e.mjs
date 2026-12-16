@@ -53,8 +53,8 @@ before(async () => {
         {open === 'sent' ? <SentVersionDialog sessionId="fixture/main" targets={[{ seq: 4 }]} onClose={close} /> : null}
         {open === 'onboarding' ? <NodeOnboardingModal pending={pending} onClose={close} onNodesChanged={async () => {}} nodes={[]} /> : null}
         {open === 'actions' ? <NodeActionsModal node={{ id: 'laptop', label: 'laptop', status: 'offline' }} onClose={close} onNodesChanged={async () => {}} /> : null}
-        {open === 'mobile' ? <SessionList renderPage={() => null} sessions={[]} agents={[]} currentView="session" onSelectSession={noop}
-          onSelectArchitecture={noop} onSelectSearch={noop} onSelectSetup={noop} codePath="/" codeNodeId="master" codeOpenInNewWindow={false}
+        {open === 'mobile' ? <SessionList primaryTab="sessions" onSelectTab={noop} renderPage={() => null} sessions={[]} agents={[]}
+          onSelectSession={noop} onSelectProposals={noop} codePath="/" codeNodeId="master" codeOpenInNewWindow={false}
           nodeTargets={[]} onRefreshNodeTargets={noop} onOpenCode={noop} onCodeNodeChange={noop} onCodePathChange={noop}
           onCodeOpenInNewWindowChange={noop} onCreateTerminalTab={noop} onCreateAgent={async () => {}} onCreateSession={async () => {}}
           idleNotificationModes={{}} onToggleIdleNotificationMode={noop} bounded={bounded} /> : null}
