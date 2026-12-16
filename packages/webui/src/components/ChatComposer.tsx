@@ -31,7 +31,7 @@ import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import FrozenAgentLine from './FrozenAgentLine'
-import { sessionAgent, useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
+import { useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
   clearComposerDraft,
   getPlainComposerDraftText,
@@ -75,6 +75,8 @@ interface ChatComposerProps {
   currentNode?: string
   onChangeNode?: (nodeId: string, signal: AbortSignal) => Promise<void>
   sessionMissing: boolean
+  /** The Agent that owns the Session now (it can differ from an old link's ID after a move); null until known. */
+  ownerAgent?: string | null
   loading: boolean
   stopPending?: boolean
   sessionRunning?: boolean
@@ -765,6 +767,7 @@ const ChatComposer = memo(function ChatComposer({
   currentNode,
   onChangeNode,
   sessionMissing,
+  ownerAgent,
   loading,
   stopPending = false,
   sessionRunning = false,
@@ -805,7 +808,7 @@ const ChatComposer = memo(function ChatComposer({
 }: ChatComposerProps) {
   const { t } = useI18n()
   // The server refuses messages to a Session whose Agent is frozen for a transfer.
-  const agent = sessionAgent(sessionId)
+  const agent = ownerAgent ?? null
   const agentFrozen = useAgentFrozen(sessionMissing ? null : agent)
   // Simple mode's paused notice reads again on its own.
   useFrozenRecheck(agentFrozen && !simple)
@@ -1562,7 +1565,7 @@ const ChatComposer = memo(function ChatComposer({
           </div>
         )}
         {agentFrozen && !simple && (
-          <FrozenAgentLine data-composer-frozen agent={agent} label={agent} canUnfreeze={!webUiIdentityMode}
+          <FrozenAgentLine data-composer-frozen agent={agent!} label={agent!} canUnfreeze={!webUiIdentityMode}
             className="mb-3 rounded-lg border border-fw-info-border bg-fw-info-surface px-3 py-2" />
         )}
 

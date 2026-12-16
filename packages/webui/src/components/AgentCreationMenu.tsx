@@ -153,6 +153,8 @@ export default function AgentCreationMenu({
   }, [directCreate])
 
   const direct = directCreate && alternativeRuntime === false && agents.length === 1 && agents[0].id === 'main'
+  // The options control still opens the dialog, which explains the freeze and offers Unfreeze.
+  const directFrozen = direct && !!agents[0].frozenForTransfer
 
   const createDirectly = async () => {
     if (creatingDirectly) return
@@ -252,11 +254,11 @@ export default function AgentCreationMenu({
         ref={triggerRef}
         type="button"
         onClick={() => { if (direct) void createDirectly(); else openSessionModal() }}
-        disabled={creatingDirectly}
+        disabled={creatingDirectly || directFrozen}
         className={`${triggerClassName ?? (compact
           ? 'inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
           : 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition')}${direct ? ' rounded-r-none' : ''}`}
-        title={t('sidebar.newSession')}
+        title={directFrozen ? t('agentCreation.frozen') : t('sidebar.newSession')}
         aria-label={t('sidebar.newSession')}
         aria-haspopup={direct ? undefined : 'dialog'}
         data-new-session-direct={direct || undefined}

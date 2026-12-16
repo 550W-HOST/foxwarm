@@ -137,6 +137,14 @@ export default function SimpleApp() {
     finally { setCreating(false) }
   }, [openTopic, t])
 
+  // A topic that couldn't start while conversations were paused starts once they resume.
+  const wasPaused = useRef(paused)
+  useEffect(() => {
+    const resumed = wasPaused.current && !paused
+    wasPaused.current = paused
+    if (resumed && !topicId && !creating) void newTopic()
+  }, [paused, topicId, creating, newTopic])
+
   // Open the remembered topic, otherwise the newest; an installation without one starts one.
   useEffect(() => {
     let active = true

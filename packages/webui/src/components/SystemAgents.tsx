@@ -116,7 +116,7 @@ function AgentList({ agents, selectedId, onSelect, onCreateSession }: { agents: 
                 {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}
                 <div>{agent.lastActivity ? formatRelativeTime(agent.lastActivity) : '—'}</div>
               </div>
-              {onCreateSession ? <button type="button" aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><Plus className="h-3.5 w-3.5" /></button> : null}
+              {onCreateSession ? <button type="button" data-agent-row-new-session={agent.id} disabled={!!agent.frozenForTransfer} aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={agent.frozenForTransfer ? t('agentCreation.frozen') : t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"><Plus className="h-3.5 w-3.5" /></button> : null}
             </div>
           </li>
         )
@@ -282,7 +282,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
               <span>{rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
             </div>
           </div>
-          <button type="button" data-agent-new-session onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
+          <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} title={agent.frozenForTransfer ? t('agentCreation.frozen') : undefined} onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-fw-text-strong"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
         </div>
         {agent.frozenForTransfer ? <FrozenNotice agent={agent} /> : null}
         {agent.isolationMigration?.failClosed ? <p data-agent-migration-blocked className="mt-3 rounded-lg bg-fw-warning-surface px-3 py-2 text-xs leading-5 text-fw-warning dark:bg-fw-warning-surface-strong/40">{t('systemAgents.inspector.blocked', { reason: agent.isolationMigration.failClosed })}</p>

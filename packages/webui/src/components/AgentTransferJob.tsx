@@ -68,6 +68,19 @@ function ServerProgress({ job }: { job: TransferJob }) {
   </div>
 }
 
+/**
+ * Sessions a refusal names. `busy` covers running work and queued input alike, so its advice
+ * names both; other errors (such as a name collision) list their Sessions without advice.
+ */
+export function SessionIdList({ code, ids, itemClass }: { code?: string; ids: readonly string[]; itemClass: string }) {
+  const { t } = useI18n()
+  const busy = code === 'busy'
+  return <div data-transfer-busy={busy || undefined} data-transfer-sessions={busy ? undefined : code || ''} className="text-sm text-fw-text">
+    <p>{t(busy ? 'agentTransfers.job.busy' : 'agentTransfers.job.sessionsInvolved')}</p>
+    <ul className="mt-1 flex flex-wrap gap-1.5">{ids.map(id => <li key={id} className={`break-all rounded px-1.5 py-0.5 font-mono text-xs text-fw-text-strong ${itemClass}`}>{id}</li>)}</ul>
+  </div>
+}
+
 export type JobCardProps = {
   job: TransferJob
   agents: readonly TransferAgent[]
@@ -98,16 +111,25 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     if (!window.confirm(t('agentTransfers.job.cancelExportConfirm'))) return
     void act(async () => onJob(await transfersApi.remove(job.id)))
   }
+  // A failed or expired card only leaves this page: a retry elsewhere may have made a new file
+  // under the same job, which DELETE would remove.
+  const dismiss = () => onDiscarded()
   const discard = () => {
-    if (job.state === 'ready' && !window.confirm(t('agentTransfers.job.discardConfirm'))) return
-    void act(async () => { await transfersApi.remove(job.id); onDiscarded() })
+    if (!window.confirm(t('agentTransfers.job.discardConfirm'))) return
+    void act(async () => {
+      // Discard only the file this card shows.
+      const current = await transfersApi.get(job.id)
+      if (current.attempt !== job.attempt || current.state !== 'ready') { onJob(current); return }
+      await transfersApi.remove(job.id)
+      onDiscarded()
+    })
   }
   const retry = () => void act(async () => onJob(await transfersApi.retry(job.id, job.attempt)))
 
   const admissions = capability.admissions && !job.cleanupPending
   const terminal = job.state === 'failed' || job.state === 'cancelled' || job.state === 'expired'
   const failure = job.state === 'failed' && job.error ? describeFailure({ code: job.error.code, serverText: job.error.error }) : null
-  const busySessions = job.error?.sessionIds?.filter(Boolean) ?? []
+  const listedSessions = job.error?.sessionIds?.filter(Boolean) ?? []
 
   const actions: ReactNode[] = []
   if (job.state === 'ready') actions.push(
@@ -121,8 +143,10 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     <button key="unfreeze" type="button" data-transfer-unfreeze={agent} disabled={unfreeze.busy === agent} aria-label={t('agentTransfers.unfreezeLabel', { agent: name })} className={secondaryButtonClass}
       onClick={() => void unfreeze.unfreeze(agent, name)}>{unfreeze.busy === agent ? t('agentTransfers.unfreezing') : t('agentTransfers.unfreeze')}</button>)
   if (job.cancellable) actions.push(<button key="cancel" type="button" data-transfer-cancel disabled={busy} className={secondaryButtonClass} onClick={cancel}>{t('agentTransfers.job.cancel')}</button>)
-  if ((job.state === 'ready' || job.state === 'failed' || job.state === 'expired') && !job.cleanupPending) actions.push(
+  if (job.state === 'ready' && !job.cleanupPending) actions.push(
     <button key="discard" type="button" data-transfer-discard disabled={busy} className={secondaryButtonClass} onClick={discard}>{t('agentTransfers.job.discard')}</button>)
+  else if (job.state === 'failed' || job.state === 'expired') actions.push(
+    <button key="dismiss" type="button" data-transfer-dismiss disabled={busy} className={secondaryButtonClass} onClick={dismiss}>{t('agentTransfers.job.dismiss')}</button>)
 
   return <article data-transfer-job={job.id} data-transfer-operation={job.operation} className="flex flex-col gap-3 rounded-lg border border-fw-border bg-fw-surface p-4">
     <header className="flex flex-wrap items-start gap-x-3 gap-y-1">
@@ -149,10 +173,7 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
       <p>{failure.message}</p>
       {failure.detail && <p className="mt-0.5 text-xs">{failure.detail}</p>}
     </div>}
-    {busySessions.length > 0 && <div data-transfer-busy className="text-sm text-fw-text">
-      <p>{t('agentTransfers.job.busy')}</p>
-      <ul className="mt-1 flex flex-wrap gap-1.5">{busySessions.map(id => <li key={id} className="break-all rounded bg-fw-neutral-surface px-1.5 py-0.5 font-mono text-xs text-fw-text-strong">{id}</li>)}</ul>
-    </div>}
+    {listedSessions.length > 0 && <SessionIdList code={job.error?.code} ids={listedSessions} itemClass="bg-fw-neutral-surface" />}
     {job.state === 'expired' && <p className="text-sm text-fw-text">{t('agentTransfers.job.expiredExport')}</p>}
     {job.state === 'cancelled' && !job.cleanupPending && <p className="text-sm text-fw-text">{t('agentTransfers.job.cancelled')}</p>}
     {job.cleanupPending && <p role="status" className="text-sm text-fw-text-muted" data-transfer-cleanup>{t('agentTransfers.job.cleanup')}</p>}

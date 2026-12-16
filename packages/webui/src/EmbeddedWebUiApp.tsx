@@ -17,7 +17,7 @@ import { useTheme } from './theme/useTheme'
 import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { useDragAccessibility } from './components/dragAccessibility'
-import { publishFrozenAgents } from './agentTransfers'
+import { AGENTS_CHANGED_EVENT, publishFrozenAgents, useFrozenAgentsSource } from './agentTransfers'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const SetupView = lazy(() => import('./components/SetupView'))
@@ -62,6 +62,13 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     visibleSessionIds,
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
+
+  // Unfreeze, a refused creation or send, and the frozen recheck ask Agent lists to read again.
+  useEffect(() => {
+    const reload = () => { void fetchAgents().catch(() => {}) }
+    window.addEventListener(AGENTS_CHANGED_EVENT, reload)
+    return () => window.removeEventListener(AGENTS_CHANGED_EVENT, reload)
+  }, [fetchAgents])
 
   useEffect(() => {
     void fetchAgents()
@@ -247,6 +254,7 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
 export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'chat' }> }) {
   useTheme()
   const preferences = useChatPreferences()
+  useFrozenAgentsSource(true)
 
   useEffect(() => {
     const handleClick = (event: MouseEvent) => {

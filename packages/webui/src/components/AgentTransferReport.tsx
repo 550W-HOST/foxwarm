@@ -116,10 +116,11 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
       setLoadError(null)
       try {
         const items: TransferDetail[] = []
-        for (let offset: number | null = 0; offset !== null && items.length < 20_000;) {
+        // Every page, however long the report; stop only if the server stops advancing.
+        for (let offset: number | null = 0; offset !== null;) {
           const page = await transfersApi.report(job.id, offset)
-          items.push(...page.items)
-          offset = page.nextOffset
+          for (const item of page.items) items.push(item)
+          offset = page.nextOffset !== null && page.nextOffset > offset ? page.nextOffset : null
         }
         setAllDetails(items)
       } catch (error) {
@@ -134,7 +135,11 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
 
   const details = allDetails ?? report.details
   const byKind = new Map<string, TransferDetail[]>()
-  for (const detail of details) byKind.set(detail.kind, [...(byKind.get(detail.kind) || []), detail])
+  for (const detail of details) {
+    const list = byKind.get(detail.kind)
+    if (list) list.push(detail)
+    else byKind.set(detail.kind, [detail])
+  }
   const totalOf = (kind: string) => Math.max(report.totals?.[kind] ?? 0, byKind.get(kind)?.length ?? 0)
   const kinds = [...new Set([...Object.keys(report.totals || {}).filter(kind => totalOf(kind) > 0), ...byKind.keys()])]
   const leftOut = LEFT_OUT.filter(kind => kinds.includes(kind))

@@ -91,6 +91,34 @@ export function useFrozenRecheck(active: boolean) {
   }, [active])
 }
 
+/**
+ * The frozen state for an administrator page without the main Agent list (a popup window, the
+ * embedded chat): reads `GET ./api/agents` now, whenever Agent lists are asked to read again (an
+ * Unfreeze, a refused send, the 30-second recheck) and when the window regains focus, since
+ * another document (the embedded sidebar) can unfreeze. Scoped identities never mount it.
+ */
+export function useFrozenAgentsSource(active: boolean) {
+  useEffect(() => {
+    if (!active) return
+    let controller: AbortController | null = null
+    const read = () => {
+      controller?.abort()
+      const current = controller = new AbortController()
+      void fetch(`${API_BASE_PATH}/agents`, { signal: current.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => { if (Array.isArray(data?.agents)) publishFrozenAgents(data.agents) }, () => {})
+    }
+    read()
+    window.addEventListener(AGENTS_CHANGED_EVENT, read)
+    window.addEventListener('focus', read)
+    return () => {
+      controller?.abort()
+      window.removeEventListener(AGENTS_CHANGED_EVENT, read)
+      window.removeEventListener('focus', read)
+    }
+  }, [active])
+}
+
 /** The Agent of a Session ID: its prefix, or `main` for an ID without one. */
 export const sessionAgent = (sessionId: string) => sessionId.includes('/') ? sessionId.slice(0, sessionId.indexOf('/')) : 'main'
 

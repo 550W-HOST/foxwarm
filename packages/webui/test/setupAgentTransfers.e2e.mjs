@@ -297,6 +297,7 @@ test('a synchronous busy refusal names the Sessions; an expired Migrate export k
       await startExport(page, 'main', 'migrate')
       await page.waitForSelector('[data-transfer-export-error] [data-transfer-busy]')
       assert.equal(await text(page, '[data-transfer-export-error] p'), messages.text('agentTransfers.error.busy'))
+      assert.equal(await text(page, '[data-transfer-export-error] [data-transfer-busy] p'), messages.text('agentTransfers.job.busy'))
       await shot(page, `transfers-export-refused-desktop-${locale}`)
 
       await startExport(page, 'research', 'migrate')
@@ -307,7 +308,8 @@ test('a synchronous busy refusal names the Sessions; an expired Migrate export k
       await waitState(page, 'expired')
       assert.equal(await text(page, '[data-transfer-job] [data-transfer-actions]').then(value => value.length > 0), true)
       assert.ok(await page.$('[data-transfer-retry]'))
-      assert.ok(await page.$('[data-transfer-discard]'))
+      assert.ok(await page.$('[data-transfer-dismiss]'))
+      assert.equal(await page.$('[data-transfer-discard]'), null, 'nothing left to discard')
       assert.ok(await page.$('[data-transfer-unfreeze="research"]'))
       assert.equal(await page.$('[data-transfer-download]'), null)
       await shot(page, `transfers-export-expired-desktop-${locale}`)
@@ -317,7 +319,7 @@ test('a synchronous busy refusal names the Sessions; an expired Migrate export k
       await waitText(page, '[data-transfer-admissions-closed]', messages.text('agentTransfers.admissionsClosed'))
       assert.equal(await page.$('[data-transfer-retry]'), null, 'no retries while admissions are closed')
       assert.ok(await page.$('[data-transfer-unfreeze="research"]'), 'Unfreeze stays available')
-      assert.ok(await page.$('[data-transfer-discard]'), 'Discard stays available')
+      assert.ok(await page.$('[data-transfer-dismiss]'), 'Dismiss stays available')
       await shot(page, `transfers-admissions-closed-desktop-${locale}`)
     } finally { await page.close() }
   }
@@ -335,9 +337,26 @@ test('waiting for running work, a failure with the server\'s detail, and cleanup
     ['export-failed', { operation: 'export', agent: 'worker', mode: 'backup', state: 'failed', error: { code: 'unsupported_agent', error: 'Sessions that use an external runtime: worker/claude.' } }, async (page, messages) => {
       await waitText(page, '[data-transfer-failure] p', messages.text('agentTransfers.error.unsupportedAgent'))
       assert.equal(await text(page, '[data-transfer-failure] p + p'), 'Sessions that use an external runtime: worker/claude.')
-      assert.ok(await page.$('[data-transfer-discard]'))
-      assert.equal(await page.$('[data-transfer-retry]'), null)
-      assert.ok(await page.$('[data-transfer-export-again]'), 'not retryable: Export again instead')
+      assert.ok(await page.$('[data-transfer-retry]'), 'a failed attempt is retryable')
+      assert.ok(await page.$('[data-transfer-dismiss]'))
+      assert.equal(await page.$('[data-transfer-discard]'), null)
+      // After the screenshot: Dismiss only leaves this page.
+      return async () => {
+        const before = backend.state.requests.length
+        await page.click('[data-transfer-dismiss]')
+        await page.waitForFunction(() => !document.querySelector('[data-transfer-failure]'))
+        assert.equal(backend.state.requests.slice(before).some(request => request.method === 'DELETE'), false)
+      }
+    }],
+    ['export-collision', { operation: 'export', agent: 'research', mode: 'migrate', state: 'failed', error: { code: 'invalid_package', error: 'Two Sessions would get the same name.', sessionIds: ['research/MyWork', 'research/mywork'] } }, async (page, messages) => {
+      await waitText(page, '[data-transfer-sessions] p', messages.text('agentTransfers.job.sessionsInvolved'))
+      assert.deepEqual(await page.$$eval('[data-transfer-sessions] li', items => items.map(item => item.textContent)), ['research/MyWork', 'research/mywork'])
+      assert.equal(await page.$('[data-transfer-busy]'), null, 'no advice to wait or stop')
+    }],
+    ['export-cancelled', { operation: 'export', agent: 'research', mode: 'backup', state: 'cancelled' }, async page => {
+      await page.waitForSelector('[data-transfer-export-again]')
+      assert.equal(await page.$('[data-transfer-retry]'), null, 'a cancelled export is exported again')
+      assert.equal(await page.$('[data-transfer-dismiss]'), null)
     }],
     ['export-cleanup', { operation: 'export', agent: 'research', mode: 'migrate', state: 'cancelled', cleanupPending: true }, async (page, messages) => {
       await waitText(page, '[data-transfer-cleanup]', messages.text('agentTransfers.job.cleanup'))
@@ -351,8 +370,9 @@ test('waiting for running work, a failure with the server\'s detail, and cleanup
       const page = await open({ locale, fresh: false })
       try {
         await page.waitForSelector('[data-transfer-job]')
-        await check(page, messages)
+        const after = await check(page, messages)
         await shot(page, `transfers-${name}-desktop-${locale}`)
+        await after?.()
       } finally { await page.close() }
     }
 })

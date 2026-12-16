@@ -131,8 +131,10 @@ export function createTransferBackend() {
       return json(response, 200, view(job))
     }
     if (parts.length === 1 && request.method === 'DELETE') {
+      // As the server: a failed or expired attempt has nothing left to cancel and stays retryable.
+      if (job.state === 'expired' || job.state === 'failed') return json(response, 202, view(job))
       if (job.mode === 'backup' && ['queued', 'exporting'].includes(job.state)) agentById(job.agent).frozenForTransfer = false
-      touch(job, { state: job.state === 'expired' || job.state === 'failed' ? job.state : 'cancelled', cancellable: false, retryable: false, steps: [], report: null })
+      touch(job, { state: 'cancelled', cancellable: false, retryable: false, steps: [], report: null })
       return json(response, 202, view(job))
     }
     if (parts[1] === 'retry' && request.method === 'POST') {
@@ -166,7 +168,9 @@ export function createTransferBackend() {
     handle,
     /** Adds a job in a given state, newest first, for states a test only needs to show. */
     seed(patch) {
-      const job = { id: `job-${++sequence}`, requestId: `seed-${sequence}`, attempt: 1, createdAt: Date.now() - 60_000, updatedAt: Date.now(), retryable: false, cancellable: false, cleanupPending: false, progress: { phase: 'preflight', bytes: 0, records: 0 }, ...patch }
+      // The server offers a retry for every failed or expired attempt whose cleanup is done.
+      const retryable = (patch.state === 'failed' || patch.state === 'expired') && !patch.cleanupPending
+      const job = { id: `job-${++sequence}`, requestId: `seed-${sequence}`, attempt: 1, createdAt: Date.now() - 60_000, updatedAt: Date.now(), retryable, cancellable: false, cleanupPending: false, progress: { phase: 'preflight', bytes: 0, records: 0 }, ...patch }
       state.jobs.unshift(job)
       return job
     },

@@ -10,7 +10,7 @@ import {
 } from '../agentTransfers'
 import { useI18n } from '../i18n/react'
 import { formatRelativeTime } from '../i18n/format'
-import AgentTransferJob, { StatePill, agentLabel, primaryButtonClass, secondaryButtonClass, type TransferAgent } from './AgentTransferJob'
+import AgentTransferJob, { SessionIdList, StatePill, agentLabel, primaryButtonClass, secondaryButtonClass, type TransferAgent } from './AgentTransferJob'
 import Select from './Select'
 
 const headingClass = 'text-base font-semibold text-fw-text-strong'
@@ -21,7 +21,7 @@ const POLL_MS = 1500
 /** A finished transfer stays on top for this long after its last change. */
 const RECENT_MS = 24 * 60 * 60 * 1000
 
-type Failure = { message: string; detail?: string; sessionIds?: string[] }
+type Failure = { message: string; detail?: string; code?: string; sessionIds?: string[] }
 
 async function loadAgents(): Promise<TransferAgent[]> {
   const response = await fetch(`${API_BASE_PATH}/agents`, { cache: 'no-store' })
@@ -152,7 +152,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
     try {
       showJob(await withRetry(() => transfersApi.createExport({ requestId, agent: exportAgent, mode: exportMode })))
     } catch (error) {
-      setExportError({ ...describeError(error), sessionIds: error instanceof TransferError ? error.sessionIds : undefined })
+      setExportError({ ...describeError(error), ...(error instanceof TransferError ? { code: error.code, sessionIds: error.sessionIds } : {}) })
       if (error instanceof TransferError && error.code === 'job_occupied') void load()
     } finally {
       setExporting(false)
@@ -257,10 +257,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
         {exportError && <div role="alert" data-transfer-export-error className={alertClass}>
           <p>{exportError.message}</p>
           {exportError.detail && <p className="mt-0.5 text-xs">{exportError.detail}</p>}
-          {!!exportError.sessionIds?.length && <>
-            <p className="mt-1 text-fw-text">{t('agentTransfers.job.busy')}</p>
-            <ul className="mt-1 flex flex-wrap gap-1.5" data-transfer-busy>{exportError.sessionIds.map(id => <li key={id} className="break-all rounded bg-fw-surface px-1.5 py-0.5 font-mono text-xs text-fw-text-strong">{id}</li>)}</ul>
-          </>}
+          {!!exportError.sessionIds?.length && <div className="mt-1"><SessionIdList code={exportError.code} ids={exportError.sessionIds} itemClass="bg-fw-surface" /></div>}
         </div>}
       </form>}
     </section>}
