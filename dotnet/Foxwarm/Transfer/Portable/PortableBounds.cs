@@ -127,15 +127,16 @@ internal sealed class PortableBounds
     // Validate even open JSON data (history, facts and declarative policy) before a DOM or
     // typed object exists. Decode escapes to reject unpaired surrogates, and validate
     // ordinary strings directly on their UTF-8 span without a second copy of the text.
+    // Carry the token count forward when the authority spans several stored segments.
     internal static int CheckJson(
         ReadOnlySpan<byte> json,
         int limit = Tokens,
-        string? sessionId = null
+        string? sessionId = null,
+        int tokens = 0
     )
     {
         var reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = Depth });
         var objects = new Stack<HashSet<string>>();
-        var tokens = 0;
         while (reader.Read())
         {
             if (++tokens > limit)

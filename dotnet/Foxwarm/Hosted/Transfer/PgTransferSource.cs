@@ -61,28 +61,36 @@ internal sealed class PgTransferSource(
         {
             // Check the payload and segment count before any head/part/segment is allocated.
             const string sizeSql = """
-                SELECT octet_length(envelope)::bigint + octet_length(parts::text)
-                  + COALESCE((SELECT sum(octet_length(records)) FROM session_segments s WHERE s.lifetime_id=h.lifetime_id),0)
-                  + COALESCE((SELECT sum(octet_length(value)) FROM session_envelope_parts p WHERE p.lifetime_id=h.lifetime_id),0)
-                FROM session_heads h WHERE session_id=$1 AND cardinality(segment_ids)<=$2 AND cardinality(segment_counts)<=$2
+                SELECT cardinality(segment_ids)<=$2 AND cardinality(segment_counts)<=$2
+                  AND octet_length(envelope)::bigint + octet_length(parts::text)
+                    + COALESCE((SELECT sum(octet_length(records)) FROM session_segments s WHERE s.lifetime_id=h.lifetime_id),0)
+                    + COALESCE((SELECT sum(octet_length(value)) FROM session_envelope_parts p WHERE p.lifetime_id=h.lifetime_id),0) <= $3
+                FROM session_heads h WHERE session_id=$1
                 """;
             if (
-                tx.Scalar(sizeSql, id, PortableBounds.AuthorityTokens) is not long bytes
-                || bytes > PortableBounds.Authority
+                tx.Scalar(sizeSql, id, PortableBounds.AuthorityTokens, PortableBounds.Authority)
+                is not bool fits
             )
-                throw new InvalidDataException("Missing or oversized Session authority.");
+                throw new InvalidDataException("Missing Session authority.");
+            if (!fits)
+                throw SessionRefusal.StateLimit(id);
             var head =
                 await PgSessionRows.ReadHeadAsync(tx, id, false, true, cancel)
                 ?? throw new InvalidDataException("Missing Session authority.");
-            var tokens = PortableBounds.CheckJson(head.Envelope, PortableBounds.AuthorityTokens);
+            var tokens = PortableBounds.CheckJson(
+                head.Envelope,
+                PortableBounds.AuthorityTokens,
+                id
+            );
             var values = await PgSessionRows.ReadPartsAsync(tx, head, true, cancel);
             long expanded = head.Envelope.Length;
             foreach (var part in head.Parts.Values)
-                if (
-                    !values.TryGetValue(part, out var value)
-                    || (expanded += value.Length) > PortableBounds.Authority
-                )
-                    throw new InvalidDataException("Missing or oversized Session envelope part.");
+            {
+                if (!values.TryGetValue(part, out var value))
+                    throw new InvalidDataException("Missing Session envelope part.");
+                if ((expanded += value.Length) > PortableBounds.Authority)
+                    throw SessionRefusal.StateLimit(id);
+            }
             var raw = PgSessionEnvelope.Decode(head.Envelope, head.Parts, values);
             var (history, _) = await PgSessionRows.ReadHistoryAsync(
                 tx,
@@ -91,12 +99,14 @@ internal sealed class PgTransferSource(
                 cancel,
                 segment =>
                 {
-                    tokens += PortableBounds.CheckJson(
-                        segment,
-                        PortableBounds.AuthorityTokens - tokens
-                    );
                     if ((expanded += segment.Length) > PortableBounds.Authority)
-                        throw new InvalidDataException("Oversized authority.");
+                        throw SessionRefusal.StateLimit(id);
+                    tokens = PortableBounds.CheckJson(
+                        segment,
+                        PortableBounds.AuthorityTokens,
+                        id,
+                        tokens
+                    );
                 }
             );
             if (!raw.ContainsKey("history") || raw["history"] != null)

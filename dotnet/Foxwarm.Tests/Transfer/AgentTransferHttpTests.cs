@@ -275,13 +275,10 @@ public sealed class AgentTransferHttpTests
         Assert.True(await Frozen(client, "previous"));
     }
 
-    [Fact]
-    public async Task Wait_all_can_close_only_before_the_first_report_arrives()
+    internal static async Task<(SessionOwner Waiter, QueueItem FirstReport)> WaitForReports(
+        SessionManager manager
+    )
     {
-        using var temp = new TempDirectory();
-        await using var host = await Boot(await Install(temp));
-        using var client = Client(host);
-        var manager = host.Sessions;
         var waiter = await manager.CreateNamedAsync("previous", "waiter", null, null);
         var first = await manager.CreateNamedAsync("main", "first", null, null);
         var second = await manager.CreateNamedAsync("main", "second", null, null);
@@ -293,6 +290,23 @@ public sealed class AgentTransferHttpTests
                 ["wakeIfNoActivityAfterSeconds"] = 3600,
             }
         );
+        return (
+            waiter,
+            new QueueItem(
+                QueueItemType.Intersession,
+                [new JsonObject { ["text"] = "early report" }],
+                SourceSessionId: first.Id
+            )
+        );
+    }
+
+    [Fact]
+    public async Task Wait_all_can_close_only_before_the_first_report_arrives()
+    {
+        using var temp = new TempDirectory();
+        await using var host = await Boot(await Install(temp));
+        using var client = Client(host);
+        var (waiter, firstReport) = await WaitForReports(host.Sessions);
         var backup = await Finish(
             client,
             await Job(await client.PostAsJsonAsync(Endpoint, Request()))
@@ -302,16 +316,7 @@ public sealed class AgentTransferHttpTests
             item => (string?)item!["kind"] == "closedWait" && (string?)item["name"] == waiter.Id
         );
         await Job(await client.DeleteAsync(Endpoint + "/" + backup["id"]));
-        Assert.True(
-            await waiter.Entry.SaveLane.AdmitAsync(
-                new(
-                    QueueItemType.Intersession,
-                    [new JsonObject { ["text"] = "early report" }],
-                    SourceSessionId: first.Id
-                ),
-                SaveKind.Strict
-            )
-        );
+        Assert.True(await waiter.Entry.SaveLane.AdmitAsync(firstReport, SaveKind.Strict));
         var snapshot = waiter.Entry.Snapshot();
         Assert.Empty(snapshot.Queue);
         var deferred = snapshot.Meta["wait"]!["waitAll"]!["deferredQueue"]!.AsArray();

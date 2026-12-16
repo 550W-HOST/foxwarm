@@ -72,6 +72,7 @@ public sealed partial class AgentTransferImportTests
     [InlineData("path")]
     [InlineData("late")]
     [InlineData("hidden")]
+    [InlineData("unfinished")]
     public async Task A_rejected_stream_cannot_publish_even_a_validated_prefix(string kind)
     {
         var member = new PortableMember("work", "main", [], null, "Work", false, false, null);
@@ -81,6 +82,27 @@ public sealed partial class AgentTransferImportTests
             "foreign" => [Agent, member, session with { Agent = "other" }],
             "case" => [Agent, member, member with { Id = "Work" }, session],
             "path" => [Agent, member, session, new PortableDirectory("../bad")],
+            "unfinished" =>
+            [
+                Agent,
+                member,
+                session with
+                {
+                    MessageCount = 1,
+                    NextMessageSeq = 2,
+                },
+                new PortableHistory(
+                    "work",
+                    0,
+                    JsonNode
+                        .Parse(
+                            """
+                            {"role":"model","parts":[{"functionCall":{"id":"c","name":"private-call","args":{}}}]}
+                            """
+                        )!
+                        .AsObject()
+                ),
+            ],
             "hidden" =>
             [
                 Agent,
@@ -115,6 +137,11 @@ public sealed partial class AgentTransferImportTests
         var reserved = (long)(await db.ScalarAsync("SELECT reserved FROM operator_transfers"))!;
         Assert.InRange(reserved, bytes.Length, 2L * bytes.Length);
         Assert.Equal("invalid_package", (string?)bad["error"]!["code"]);
+        if (kind == "unfinished")
+        {
+            Assert.Null(bad["error"]!["sessionIds"]);
+            Assert.DoesNotContain("private-call", bad["error"]!.ToJsonString());
+        }
         Assert.Equal(
             0L,
             await db.ScalarAsync(
