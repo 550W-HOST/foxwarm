@@ -110,7 +110,8 @@ public sealed class BundledSkillProfileTests
         using var temp = new TempDirectory();
         var agents = Catalog(temp);
         var fileMemory = new AgentMemory(agents, new Skills(agents, Bundled));
-        var hostedMemory = new AgentMemory(agents, new Skills(agents, Bundled, masterNode: false), masterNode: false);
+        var hosted = new Skills(agents, Bundled, masterNode: false);
+        var hostedMemory = new AgentMemory(agents, hosted, masterNode: false);
         var filePrompt = await fileMemory.BuildAsync("main", "main/main", "local/model");
         var hostedPrompt = await hostedMemory.BuildAsync("main", "main/main", "local/model");
         static string CatalogText(string prompt) =>
@@ -120,17 +121,18 @@ public sealed class BundledSkillProfileTests
         // Descriptions aren't conditioned: the hosted catalog is the file catalog's entries
         // without the master-only skills, byte for byte.
         var expected = fileCatalog;
-        foreach (var hidden in new[] { "asr-service", "foxwarm-maintenance" })
+        foreach (var hidden in new[] { "asr-service", "foxwarm-maintenance", "web-search" })
         {
             var start = expected.IndexOf($"  <skill><name>{hidden}</name>", StringComparison.Ordinal);
             Assert.True(start >= 0, hidden);
             var end = expected.IndexOf("</skill>\n", start, StringComparison.Ordinal) + "</skill>\n".Length;
             expected = expected.Remove(start, end - start);
+            await Assert.ThrowsAsync<InvalidDataException>(() => hosted.LoadAsync(hidden, "main"));
         }
         Assert.Equal(expected, hostedCatalog);
         Assert.Contains("<name>webui-markers</name>", hostedCatalog);
-        await Assert.ThrowsAnyAsync<Exception>(() =>
-            new Skills(agents, Bundled, masterNode: false).LoadAsync("asr-service", "main")
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            hosted.ReadScriptAsync("web-search", "main", "web-search.js")
         );
     }
 
@@ -139,14 +141,15 @@ public sealed class BundledSkillProfileTests
     {
         using var temp = new TempDirectory();
         var agents = Catalog(temp);
-        var text = "---\nname: own\ndescription: Own.\n---\n<foxwarm-if master-node=\"false\">\nHOSTED\n</foxwarm-if>\n";
-        var directory = Path.Combine(agents.SourceDirectory("main"), "skills", "own");
+        var text = "---\nname: web-search\ndescription: Own.\n---\n<foxwarm-if master-node=\"false\">\nHOSTED\n</foxwarm-if>\n";
+        var directory = Path.Combine(agents.SourceDirectory("main"), "skills", "web-search");
         Directory.CreateDirectory(directory);
         await File.WriteAllTextAsync(Path.Combine(directory, "SKILL.md"), text);
         foreach (var masterNode in new[] { true, false })
         {
             var skills = new Skills(agents, Bundled, masterNode);
-            var (info, content) = await skills.LoadAsync("own", "main");
+            Assert.Contains(await skills.ListAsync("main"), s => s.Name == "web-search" && s.SourceType == "agent-local");
+            var (info, content) = await skills.LoadAsync("web-search", "main");
             Assert.Equal("agent-local", info.SourceType);
             Assert.Contains("<foxwarm-if master-node=\"false\">", content);
         }

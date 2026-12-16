@@ -44,9 +44,8 @@ internal enum SkillAccess
 // Knowledge discovery only: entry documents are loaded on demand, never executable tool registration.
 internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true)
 {
-    // Global skills about operating a Main server or a service beside it on its own machine
-    // (updates, restarts, data layout, the speech service). Without a master Node (RuntimeCapabilities.MasterNode) they are neither listed nor
-    // loadable nor runnable: a hosted installation is upgraded by image rollouts outside Foxwarm.
+    // Global skills that require access to the Main server's machine. Without a master Node
+    // they are absent from discovery and resolution; Agent skills may still use these names.
     private static readonly IReadOnlySet<string> MasterNodeSkills = new HashSet<string>(
         StringComparer.Ordinal
     )
@@ -54,6 +53,8 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         "foxwarm-maintenance",
         // Runs a speech service beside the Main server and sets the deployment's `asrService`.
         "asr-service",
+        // Runs the bundled CLI on a trusted host with local search credentials.
+        "web-search",
     };
 
     /// <summary>
