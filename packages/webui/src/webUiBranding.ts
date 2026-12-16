@@ -16,9 +16,12 @@ export async function saveWebUiBranding(value: WebUiBranding): Promise<WebUiBran
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(value),
   })
-  const data = await response.json()
-  if (!response.ok || !data?.settings) throw new Error(data?.error)
-  return normalizeWebUiBranding(data.settings)
+  const data = await response.json().catch(() => null)
+  const settings = data?.settings
+  if (!response.ok || typeof settings?.instanceName !== 'string' || typeof settings?.tabIcon !== 'string') {
+    throw new Error(typeof data?.error === 'string' ? data.error : undefined)
+  }
+  return { instanceName: settings.instanceName, tabIcon: settings.tabIcon }
 }
 
 export function webUiTitle(instanceName: string) {

@@ -120,5 +120,26 @@ test('Appearance keeps local preferences separate from the shared identity draft
     await page.waitForFunction(() => document.title === 'Foxwarm' && !document.querySelector('#foxwarm-custom-favicon'))
     assert.deepEqual(saved[2], { instanceName: '', tabIcon: '' })
     assert.equal(saved.length, 3)
+
+    // Proxy errors and incomplete receipts keep the draft and use the local failure message.
+    await page.setRequestInterception(true)
+    let reply
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().endsWith(settings)) void req.respond(reply)
+      else void req.continue()
+    })
+    for (reply of [
+      { status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' },
+      { status: 403, body: '' },
+      { status: 200, contentType: 'application/json', body: JSON.stringify({ settings: { instanceName: '' } }) },
+    ]) {
+      await replace(name, `Draft ${reply.status}`)
+      await click(enabled)
+      const alert = `${form} [role="alert"]`
+      await visible(alert)
+      assert.match(await page.$eval(alert, el => el.textContent), /\p{Script=Han}/u)
+      assert.equal((await state()).instanceName, `Draft ${reply.status}`)
+      assert.ok(await page.$(enabled))
+    }
   } finally { await fixture.cleanup() }
 })
