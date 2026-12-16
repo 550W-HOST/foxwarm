@@ -84,10 +84,10 @@ export const landingZh = {
     coreItems: ['Agent', '会话', '记忆', 'Skill', '规则'],
     coreFoot: '集中配置模型和 MCP',
     entries: [
-      { id: 'wechat', name: '微信', via: '在微信里给机器人发消息' },
       { id: 'webui', name: '电脑 WebUI', via: '在电脑浏览器里打开会话' },
       { id: 'desktop', name: '桌面应用', via: '在桌面应用里切换到服务器实例' },
       { id: 'phone', name: '手机 WebUI', via: '在手机上继续同一个会话' },
+      { id: 'wechat', name: '微信', via: '在微信里给机器人发消息' },
       { id: 'telegram', name: 'Telegram', via: '在绑定的 Telegram 群里提问' },
       { id: 'work', name: '企业微信 · QQ · Matrix', via: '把团队群聊接到已有会话' },
       { id: 'webhook', name: 'Webhook', via: '外部事件触发预先配置的会话' }
