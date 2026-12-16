@@ -8,8 +8,7 @@ import { platformMarks } from '../platformMarks';
 
 export type DeviceKind =
   | 'laptop' | 'phone' | 'chat' | 'hook' | 'server'
-  | 'linux' | 'windows' | 'mac' | 'android' | 'browser' | 'nas' | 'container' | 'provider'
-  | 'pi' | 'router' | 'oldpc';
+  | 'linux' | 'windows' | 'mac' | 'android' | 'browser' | 'nas' | 'container' | 'provider';
 interface Props { kind: DeviceKind }
 const { kind } = Astro.props;
 ---
@@ -156,32 +155,5 @@ const { kind } = Astro.props;
     <rect class="d-shell" x="-22" y="-14" width="44" height="34" rx="5" />
     <rect class="d-shell d-ghost" x="4" y="-2" width="44" height="34" rx="5" />
     <path class="d-plus" d="M0-3v10M-5 2h10" />
-  </g>
-)}
-{kind === 'pi' && (
-  <g class="dv dv-pi">
-    <ellipse class="d-shadow" cx="0" cy="22" rx="40" ry="4" />
-    <rect class="d-board" x="-34" y="-18" width="68" height="36" rx="4" />
-    <rect class="d-chip" x="-10" y="-8" width="16" height="16" rx="2" />
-    <path class="d-pins" d="M-28-14h50" />
-    <rect class="d-shell" x="16" y="-4" width="14" height="14" rx="2" />
-  </g>
-)}
-{kind === 'router' && (
-  <g class="dv dv-router">
-    <ellipse class="d-shadow" cx="0" cy="16" rx="44" ry="4" />
-    <path class="d-antenna" d="M-24-4-29-30M24-4l5-26" />
-    <rect class="d-shell" x="-38" y="-6" width="76" height="18" rx="5" />
-    <circle class="d-led on" cx="-26" cy="3" r="1.8" /><circle class="d-led on" cx="-19" cy="3" r="1.8" /><circle class="d-led" cx="-12" cy="3" r="1.8" />
-  </g>
-)}
-{kind === 'oldpc' && (
-  <g class="dv dv-oldpc">
-    <ellipse class="d-shadow" cx="0" cy="30" rx="34" ry="4" />
-    <rect class="d-shell" x="-22" y="-28" width="44" height="56" rx="4" />
-    <rect class="d-bay" x="-16" y="-21" width="32" height="6" rx="1.5" />
-    <rect class="d-bay" x="-16" y="-11" width="32" height="6" rx="1.5" />
-    <circle class="d-led on" cx="12" cy="18" r="2" />
-    <path class="d-vent" d="M-14 6h20M-14 12h20" />
   </g>
 )}

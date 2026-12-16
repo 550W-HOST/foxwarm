@@ -3,8 +3,6 @@ import DeviceArt, { type DeviceKind } from './DeviceArt.astro';
 import type { LandingStrings } from '../../i18n/landing.zh';
 interface Props { t: LandingStrings['devices'] }
 const { t } = Astro.props;
-const { shell } = t;
-const small: DeviceKind[] = ['nas', 'pi', 'router', 'oldpc'];
 const selected = t.items.map(({ id }) => `.shelf:has(#device-${id}:checked) [data-device="${id}"]{display:flex}`);
 ---
 <div class="shelf">
@@ -26,24 +24,5 @@ const selected = t.items.map(({ id }) => `.shelf:has(#device-${id}:checked) [dat
         <a href={guide ?? t.link.href} class="more">{t.link.label} →</a>
       </div>
     ))}
-  </div>
-</div>
-<div class="shell-panel">
-  <div>
-    <p class="minor">{shell.eyebrow}</p>
-    <h3>{shell.title}</h3>
-    <p>{shell.body}</p>
-    <details>
-      <summary>{shell.needs}</summary>
-      <code>{shell.tools.join(' · ')}</code>
-      <p>{shell.note}</p>
-    </details>
-    <a href={shell.link.href} class="more">{shell.link.label} ↗</a>
-  </div>
-  <div class="shell-art" aria-hidden="true">
-    {small.map((kind, i) => <div>
-      <svg viewBox="-56 -44 112 88"><DeviceArt kind={kind} /></svg>
-      <span>{shell.art[i]}</span>
-    </div>)}
   </div>
 </div>

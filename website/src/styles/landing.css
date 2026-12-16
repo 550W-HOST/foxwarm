@@ -33,7 +33,7 @@ html.landing[data-theme='dark'] {
 .landing .theme-toggle { border-radius: 50%; width: 34px; height: 34px; background: var(--surface); }
 .landing :is(.language-icon,.theme-toggle svg) { width: 18px; height: 18px; }
 .landing main [hidden] { display: none; }
-.landing :is(button, a, label, summary) { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.landing :is(button, a, label) { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .landing fieldset { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
 .landing main input[type=radio] { appearance: none; position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; width: 100%; height: 100%; }
 .landing main label { position: relative; cursor: pointer; }
@@ -76,10 +76,10 @@ html.landing[data-theme='dark'] {
 .kicker span { font: 500 .85rem var(--font-mono); display: flex; align-items: center; gap: 12px; }
 .kicker span::after { content: ''; width: 26px; border-top: 1px solid var(--brand); }
 .collaboration, .capabilities, .closing { background: var(--bg-alt); border-block: 1px solid var(--line); }
-.recording, .shell-panel { display: grid; grid-template-columns: .77fr 1.23fr; gap: 8%; align-items: center; margin-top: 72px; }
-.recording h3, .shell-panel h3 { font-size: clamp(1.5rem, 2.4vw, 2.1rem); margin-block: 12px; }
-.recording p:not(.minor), .shell-panel p:not(.minor) { color: var(--ink-soft); line-height: 1.8; }
-.recording .more, .shell-panel .more { margin-top: 18px; }
+.recording { display: grid; grid-template-columns: .77fr 1.23fr; gap: 8%; align-items: center; margin-top: 72px; }
+.recording h3 { font-size: clamp(1.5rem, 2.4vw, 2.1rem); margin-block: 12px; }
+.recording p:not(.minor) { color: var(--ink-soft); line-height: 1.8; }
+.recording .more { margin-top: 18px; }
 .recording figure { margin: 0; min-width: 0; }
 .recording figure a { display: block; }
 .landing .shot-frame { border-radius: 14px; box-shadow: var(--shadow); }
@@ -132,7 +132,7 @@ html.landing[data-theme='dark'] {
 @media (max-width: 980px) {
   .bento { grid-template-columns: 1fr 1fr; }
   .memory-tile { grid-row: span 2; }
-  .recording, .shell-panel { gap: 32px; grid-template-columns: 1fr; }
+  .recording { gap: 32px; grid-template-columns: 1fr; }
 }
 @media (max-width: 900px) {
   .launch-grid { grid-template-columns: 100%; gap: 0; }
@@ -164,7 +164,7 @@ html.landing[data-theme='dark'] {
   .works-with dd { gap: 3px 11px; font-size: .82rem; }
   .chapter, .closing, .landing .downloads { padding-block: 52px; }
   .landing .download-option { padding: 15px; }
-  .recording, .shell-panel { margin-top: 44px; }
+  .recording { margin-top: 44px; }
   .bento { grid-template-columns: 1fr; gap: 10px; margin-top: 26px; }
   .tile:last-child { grid-column: auto; }
   .landing .shot-frame { border-radius: 9px; }

@@ -223,19 +223,9 @@ export const landingZh = {
       { id: 'android', name: 'Android', guide: docs('installing/#android-node'), via: 'Android Node 应用', can: '读取屏幕、点按、输入、打开应用。' },
       { id: 'browser', name: '浏览器', via: '浏览器扩展', can: '操作你共享的标签页和窗口，用的是你已登录的账号。' },
       { id: 'container', name: '容器', via: 'Docker', can: '给任务一个单独的执行环境，数据通过挂载目录保留。' },
-      { id: 'nas', name: 'NAS · 路由器', guide: `${githubUrl}/blob/main/docs/node-client.md#shell-only-node`, via: 'Shell 节点', can: '运行 Shell 命令。' },
+      { id: 'nas', name: 'NAS · 路由器', guide: `${githubUrl}/blob/main/docs/node-client.md#shell-only-node`, via: 'Shell 节点', can: '有 POSIX sh、curl 和常用系统工具，就能接入并执行命令。' },
       { id: 'provider', name: '自定义环境', via: 'Node Provider', can: '按需创建执行环境，能力取决于你的适配器。' }
     ],
-    shell: {
-      eyebrow: 'Shell 节点',
-      title: '甚至不用装运行时。',
-      body: '只要有 POSIX sh、curl 和几样基础命令，一台设备就能接入 Foxwarm，让 Agent 在上面运行命令。不需要 Node.js、Python 或其他语言运行时，也不会安装服务。',
-      needs: '需要的命令',
-      tools: ['sh', 'curl', 'mktemp', 'mkfifo', 'dd', 'wc', 'head', 'tail', 'cat', 'mv', 'rm', 'mkdir', 'chmod', 'sleep', 'date', 'sed', 'tr'],
-      note: 'BusyBox 通常带齐这些命令，但不同固件可能有删减，启动时会列出缺少的命令。Windows 也有独立的 PowerShell 客户端。',
-      link: { label: 'Shell 节点说明（英文）', href: `${githubUrl}/blob/main/docs/node-client.md#shell-only-node` },
-      art: ['NAS', '树莓派', '路由器', '旧电脑']
-    },
     link: { label: '配置节点', href: docs('nodes/') }
   },
   rules: {

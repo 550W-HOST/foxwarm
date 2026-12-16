@@ -1,4 +1,4 @@
-/* Device finishes. The SVGs in the topology, shelf and Shell panel share the same light source. */
+/* Device finishes. The SVGs in the topology and device shelf share the same light source. */
 .art-defs { position: absolute; pointer-events: none; }
 .dv { stroke-linecap: round; stroke-linejoin: round; }
 .d-shell, .d-base, .d-screen, .d-edge, .d-bubble, .d-bubble-alt, .d-panel, .d-bay, .d-tab { stroke: var(--dev-edge); stroke-width: 1.45; }
@@ -11,11 +11,10 @@
 .d-accent, .d-bubble-alt { fill: var(--brand); }
 .d-bubble-alt { stroke: var(--accent); }
 .d-mark { color: var(--dev-ink); }
-.d-dot, .d-cam, .d-chip { fill: var(--dev-ink); }
-.d-edge, .d-ink, .d-lip, .d-vent, .d-antenna, .d-plus, .d-pins { fill: none; stroke: var(--dev-ink); stroke-width: 1.75; }
+.d-dot, .d-cam { fill: var(--dev-ink); }
+.d-edge, .d-ink, .d-lip, .d-vent, .d-antenna, .d-plus { fill: none; stroke: var(--dev-ink); stroke-width: 1.75; }
 .d-antenna, .d-plus { stroke-width: 3; }
-.d-board { fill: var(--accent-soft); stroke: var(--accent); }
-.d-pins, .d-vent { stroke-dasharray: .4 4; stroke-width: 2.5; }
+.d-vent { stroke-dasharray: .4 4; stroke-width: 2.5; }
 .d-led { fill: var(--line-strong); }
 .d-led.on { fill: var(--green); }
 .d-face { fill: var(--line-strong); }

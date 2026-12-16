@@ -87,13 +87,6 @@
 .shelf [data-device] { display: none; gap: 10px 30px; align-items: center; padding: 24px; background: var(--surface); color: var(--ink-soft); }
 .shelf strong { color: var(--ink); }
 .shelf .more { margin-left: auto; flex: none; }
-.shell-panel { grid-template-columns: 1fr 1fr; margin-top: 44px; padding: clamp(24px,4vw,52px); border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(110deg, var(--surface), var(--card-bottom)); }
-.shell-panel summary { cursor: pointer; font-size: .93rem; font-weight: 550; padding-top: 12px; }
-.shell-panel details code { display: block; overflow-wrap: anywhere; padding: 12px 0; color: var(--accent-strong); font-size: .87rem; }
-.shell-panel details p { font-size: .91rem; }
-.shell-art { display: grid; grid-template-columns: repeat(4, 1fr); align-items: baseline; gap: 10px; }
-.shell-art > div { display: grid; text-align: center; color: var(--muted); font-size: .9rem; }
-.shell-art svg { width: 100%; }
 .runner { margin-top: 18px; }
 
 /* One example tool call, proposed by different Agents on different Nodes. */
@@ -125,8 +118,7 @@
   .shelf fieldset { grid-template-columns: repeat(4,1fr); }
   .shelf [data-device] { align-items: flex-start; flex-direction: column; }
   .shelf .more { margin: 0; }
-  .shell-panel, .policy { grid-template-columns: 1fr 1fr; gap: 24px; }
-  .shell-art { grid-template-columns: 1fr 1fr; }
+  .policy { grid-template-columns: 1fr 1fr; gap: 24px; }
   .policy .verdict { grid-column: 1/-1; }
   .rx-map { grid-template-columns: 29% 9% 24% 9% 29%; }
   .rx-wires { width: 31.04%; }
@@ -138,7 +130,7 @@
 }
 @media (max-width: 780px) {
   .rx, .project, .policy, .shelf { margin-top: 24px; }
-  .rx-map, .rx-story, .project-work, .shell-panel { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .rx-map, .rx-story, .project-work { grid-template-columns: minmax(0,1fr); gap: 16px; }
   .rx-wires, .rx-core ul, .rx-dot { display: none; }
   .rx-side, .rx-core { grid-column: auto; grid-row: auto; }
   .rx-side legend { margin-bottom: 8px; }
@@ -168,8 +160,6 @@
   .project-record li { font-size: .9rem; padding-block: 8px; gap: 10px; }
   .steer { font-size: .88rem; flex-wrap: wrap; padding: 10px; gap: 4px; }
   .project-summary { font-size: .83rem; }
-  .shell-art { grid-template-columns: repeat(4,1fr); }
-  .shell-panel { padding: 20px; }
   .shelf label { font-size: .8rem; padding-bottom: 9px; }
   .shelf svg { margin-bottom: 6px; }
   .shelf [data-device] { padding: 16px; font-size: .93rem; }
