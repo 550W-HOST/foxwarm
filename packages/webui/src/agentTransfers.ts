@@ -10,6 +10,8 @@ import type { PlainMessageKey } from './i18n/core'
 export type TransferCapability = { export: boolean; import: boolean; admissions: boolean }
 
 export type TransferState = 'queued' | 'exporting' | 'ready' | 'failed' | 'cancelled' | 'expired'
+  // Import (agentTransferImport.ts).
+  | 'receiving' | 'validating' | 'preview' | 'confirmed' | 'applying' | 'complete'
 
 export type TransferDetail = { kind: string; name: string; targetSessionId?: string | null }
 
@@ -21,11 +23,20 @@ export type TransferReport = {
   details: TransferDetail[]
   detailCount: number
   sourceAgent: string
+  // Import preview and receipt (agentTransferImport.ts).
+  conflicts?: Array<{ code: string; name?: string | null; error: string }>
+  conflictCount?: number
+  /** The package Agent's display name; absent when it has none. */
+  sourceDisplayName?: string | null
+  importAs?: string | null
+  requiresName?: boolean
+  renamed?: boolean
+  review?: { memory: string[]; skills: string[]; memoryCount: number; skillCount: number; localRules: number } | null
 }
 
 export type TransferJob = {
   id: string
-  operation: 'export'
+  operation: 'export' | 'import'
   attempt: number
   agent?: string | null
   mode?: 'migrate' | 'backup' | null
@@ -41,12 +52,17 @@ export type TransferJob = {
   bytes?: number | null
   sha256?: string | null
   report?: TransferReport | null
+  // Import (agentTransferImport.ts).
+  importAs?: string | null
+  partSha256?: string[] | null
+  missingParts?: number[] | null
+  planRevision?: string | null
 }
 
 export type TransferList = { jobs: TransferJob[]; nextOffset: number | null; occupiedJobId: string | null }
 
 /** States in which the server is still working on the job, so its page polls it. */
-const WORKING: ReadonlySet<TransferState> = new Set(['queued', 'exporting'])
+const WORKING: ReadonlySet<TransferState> = new Set(['queued', 'exporting', 'receiving', 'validating', 'confirmed', 'applying'])
 export const isWorking = (job: TransferJob) => WORKING.has(job.state) || job.cleanupPending
 
 /** Setup's `capabilities.agentTransfers`; null when absent, which hides every transfer control. */
@@ -147,10 +163,10 @@ function retryAfter(response: Response): number | undefined {
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : undefined
 }
 
-const TRANSFERS = `${API_BASE_PATH}/agent-transfers`
-const jobPath = (id: string) => `${TRANSFERS}/${encodeURIComponent(id)}`
+export const TRANSFERS = `${API_BASE_PATH}/agent-transfers`
+export const jobPath = (id: string) => `${TRANSFERS}/${encodeURIComponent(id)}`
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
+export async function call<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
     response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...init })
@@ -174,7 +190,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-const json = (method: string, body?: unknown): RequestInit => body === undefined
+export const json = (method: string, body?: unknown): RequestInit => body === undefined
   ? { method }
   : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 

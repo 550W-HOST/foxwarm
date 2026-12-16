@@ -6,7 +6,7 @@ Secondary files: packages/webui/src/components/SetupView.tsx, packages/webui/src
 
 ## Purpose
 
-The browser side of [portable Agent export](./agent-transfer.md#d-portable-agent-transfer): **Setup › Agent transfers**, where an administrator exports one Agent as a `.fwagent` file, and the frozen state of an Agent wherever Agents are listed. A file is turned into a new installation offline with `foxwarm agent convert` ([offline conversion](./agent-transfer.md#offline-conversion)). Everything here consumes the [administrator HTTP contract](./agent-transfer.md#administrator-http-contract); this unit adds no route or job semantics.
+The browser side of [portable Agent export](./agent-transfer.md#d-portable-agent-transfer): **Setup › Agent transfers**, where an administrator exports one Agent as a `.fwagent` file, and the frozen state of an Agent wherever Agents are listed. A file is turned into a new installation offline with `foxwarm agent convert` ([offline conversion](./agent-transfer.md#offline-conversion)). Everything here consumes the [administrator HTTP contract](./agent-transfer.md#administrator-http-contract); this unit adds no route or job semantics. Where the server offers import, [WebUI Agent import](./webui-agent-transfer-import.md) adds its section and cards through insert-only hooks in these files.
 
 ## Discovery and placement
 

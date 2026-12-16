@@ -28,6 +28,9 @@ const DETAIL_LABELS: Record<string, PlainMessageKey> = {
   excludedFile: 'agentTransfers.detail.excludedFile',
   mixedTask: 'agentTransfers.detail.mixedTask',
   detachedParent: 'agentTransfers.detail.detachedParent',
+  // Import (agentTransferImport).
+  remap: 'agentTransferImport.detail.remap',
+  modelFallback: 'agentTransferImport.detail.modelFallback',
   detachedTaskParent: 'agentTransfers.detail.detachedTaskParent',
   excludedTimer: 'agentTransfers.detail.excludedTimer',
   closedWait: 'agentTransfers.detail.closedWait',
@@ -61,25 +64,37 @@ const PREVIEW_NAMES = 12
 
 const headingClass = 'text-sm font-semibold text-fw-text-strong'
 
+/** What an import preview adds to the report (AgentTransferImportJob.tsx). */
+export type ReportExtension = {
+  /** Kinds whose names start hidden because a line beside the report already says what they are. */
+  summarized?: (kind: string, items: readonly TransferDetail[]) => boolean
+  /** A note after the size, such as that timers arrive paused. */
+  contentsNote?: string
+  /** The secrets hint, in place of the export's. */
+  secretsHint?: string
+}
+
 type GroupProps = {
   kind: string
   items: TransferDetail[]
   total: number
   hint?: string
+  /** Starts with no names shown. */
+  summarized?: boolean
   expanded: boolean
   loading: boolean
   onToggle: () => void
 }
 
-function DetailGroup({ kind, items, total, hint, expanded, loading, onToggle }: GroupProps) {
+function DetailGroup({ kind, items, total, hint, summarized, expanded, loading, onToggle }: GroupProps) {
   const { t } = useI18n()
   const label = DETAIL_LABELS[kind] ? t(DETAIL_LABELS[kind]) : kind
-  const shown = expanded ? items : items.slice(0, PREVIEW_NAMES)
+  const shown = expanded ? items : summarized ? [] : items.slice(0, PREVIEW_NAMES)
   const remaining = Math.max(0, total - shown.length)
   // One expander per list, labelled with that list's own count; Show less once it is open.
   const toggle = expanded
-    ? total > PREVIEW_NAMES ? t('agentTransfers.report.showLess') : null
-    : remaining > 0 ? t('agentTransfers.report.showMore', { count: formatCount(remaining) }) : null
+    ? total > PREVIEW_NAMES || summarized ? t('agentTransfers.report.showLess') : null
+    : remaining > 0 ? summarized ? t('agentTransferImport.report.showAll', { count: formatCount(total) }) : t('agentTransfers.report.showMore', { count: formatCount(remaining) }) : null
   return <div data-transfer-detail-kind={kind} className="py-2 first:pt-0 last:pb-0">
     <div className="flex items-baseline gap-2 text-sm">
       <span className="font-medium text-fw-text-strong">{label}</span>
@@ -98,7 +113,7 @@ function DetailGroup({ kind, items, total, hint, expanded, loading, onToggle }: 
   </div>
 }
 
-export default function AgentTransferReport({ job }: { job: TransferJob }) {
+export default function AgentTransferReport({ job, extension }: { job: TransferJob; extension?: ReportExtension }) {
   const { t } = useI18n()
   const report = job.report
   // The report previews up to 100 details; opening a list that has more pages in the rest once.
@@ -106,7 +121,7 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [loadingKind, setLoadingKind] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  useEffect(() => { setAllDetails(null); setExpanded(new Set()); setLoadError(null) }, [job.id, job.attempt])
+  useEffect(() => { setAllDetails(null); setExpanded(new Set()); setLoadError(null) }, [job.id, job.attempt, job.planRevision])
   if (!report) return null
 
   const toggle = async (kind: string, loaded: number, total: number) => {
@@ -150,8 +165,8 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
     const items = byKind.get(kind) || []
     const total = totalOf(kind)
     return <DetailGroup key={kind} kind={kind} items={items} total={total} expanded={expanded.has(kind)} loading={loadingKind === kind}
-      onToggle={() => void toggle(kind, items.length, total)}
-      hint={kind === 'secret' ? t('agentTransfers.report.secretsExport') : undefined} />
+      onToggle={() => void toggle(kind, items.length, total)} summarized={extension?.summarized?.(kind, items)}
+      hint={kind === 'secret' ? extension?.secretsHint ?? t('agentTransfers.report.secretsExport') : undefined} />
   }
 
   return <div className="flex flex-col gap-4" data-transfer-report>
@@ -164,6 +179,7 @@ export default function AgentTransferReport({ job }: { job: TransferJob }) {
         </div>)}
       </dl>
       {!!job.bytes && <p className="mt-2 text-xs text-fw-text-muted">{t('agentTransfers.report.size', { size: formatBytes(job.bytes) })}</p>}
+      {extension?.contentsNote && <p className="mt-1 text-xs text-fw-text-muted" data-transfer-contents-note>{extension.contentsNote}</p>}
     </section>
 
     <section data-transfer-left-out>

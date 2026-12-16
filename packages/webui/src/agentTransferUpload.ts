@@ -3,7 +3,8 @@
 // at module level, so an upload keeps going while Setup shows another tab or is closed. After a
 // reload the same file can be chosen again; its digests must match the job's before any part is sent.
 import { useSyncExternalStore } from 'react'
-import { PART_SIZE, TransferError, newRequestId, transfersApi, withRetry, type TransferJob } from './agentTransfers'
+import { TransferError, newRequestId, transfersApi, withRetry, type TransferJob } from './agentTransfers'
+import { importApi, PART_SIZE } from './agentTransferImport'
 
 export type UploadPhase = 'idle' | 'hashing' | 'uploading' | 'sealing' | 'stopped' | 'mismatch'
 
@@ -111,14 +112,14 @@ async function sendParts(job: TransferJob, file: File, signal: AbortSignal) {
     for (const index of current.missingParts) {
       const part = file.slice(index * PART_SIZE, Math.min(file.size, (index + 1) * PART_SIZE))
       // One part at a time: each PUT is idempotent, so a lost reply is simply sent again.
-      await withRetry(() => transfersApi.putPart(current.id, index, part, signal), { signal, onWait, attempts: 10 })
+      await withRetry(() => importApi.putPart(current.id, index, part, signal), { signal, onWait, attempts: 10 })
       update({ sent: Math.min(file.size, state.sent + part.size) })
     }
     current = await withRetry(() => transfersApi.get(current.id), { signal, onWait })
   }
   if (current.state === 'receiving') {
     update({ phase: 'sealing' })
-    await withRetry(() => transfersApi.plan(current.id), { signal, onWait })
+    await withRetry(() => importApi.plan(current.id), { signal, onWait })
   }
 }
 
@@ -144,7 +145,7 @@ export function startUpload(file: File, onCreated: (job: TransferJob) => void): 
     update({ ...IDLE, phase: 'hashing', fileName: file.name, bytes: file.size })
     const partSha256 = await hashParts(file, signal, hashed => update({ hashed }))
     const requestId = newRequestId()
-    const job = await withRetry(() => transfersApi.createImport({ requestId, bytes: file.size, partSha256 }), { signal, onWait: until => update({ waitingUntil: until }) })
+    const job = await withRetry(() => importApi.create({ requestId, bytes: file.size, partSha256 }), { signal, onWait: until => update({ waitingUntil: until }) })
     rememberHint({ jobId: job.id, name: file.name, size: file.size })
     matched = { jobId: job.id, file }
     update({ jobId: job.id })

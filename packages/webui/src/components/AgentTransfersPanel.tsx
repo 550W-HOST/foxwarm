@@ -1,6 +1,7 @@
 // Setup › Agent transfers (administrators, when Setup's status advertises `agentTransfers`):
 // the latest transfer, exporting an Agent (Migrate or Backup), frozen Agents with Unfreeze, and
 // earlier transfers. Contract: units/agent-transfer.md.
+// Import, where the server offers it, is a layer of its own: AgentTransferImport*.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Snowflake } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
@@ -12,6 +13,9 @@ import { useI18n } from '../i18n/react'
 import { formatRelativeTime } from '../i18n/format'
 import AgentTransferJob, { SessionIdList, StatePill, agentLabel, primaryButtonClass, secondaryButtonClass, type TransferAgent } from './AgentTransferJob'
 import Select from './Select'
+import { clearUpload } from '../agentTransferUpload'
+import AgentTransferImportJob from './AgentTransferImportJob'
+import AgentTransferImportSection, { useImportHashing, usePreviewExpiry } from './AgentTransferImportSection'
 
 const headingClass = 'text-base font-semibold text-fw-text-strong'
 const sectionClass = 'border-t border-fw-border pt-5 dark:border-fw-border-muted'
@@ -113,7 +117,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
         if (!active) return
         failures = 0
         setReconnecting(false)
-        if (next.updatedAt !== focus.updatedAt || next.state !== focus.state || next.cleanupPending !== focus.cleanupPending || JSON.stringify(next.progress) !== JSON.stringify(focus.progress)) showJob(next)
+        if (next.updatedAt !== focus.updatedAt || next.state !== focus.state || next.cleanupPending !== focus.cleanupPending || JSON.stringify(next.progress) !== JSON.stringify(focus.progress) || next.missingParts?.length !== focus.missingParts?.length) showJob(next)
         else timer = window.setTimeout(poll, POLL_MS)
       } catch (error) {
         if (!active) return
@@ -135,8 +139,11 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
     const timer = window.setTimeout(() => { void transfersApi.get(focus.id).then(showJob).catch(() => {}) }, Math.max(1000, delay))
     return () => window.clearTimeout(timer)
   }, [focus, showJob])
+  usePreviewExpiry(focus, showJob)
 
-  const occupied = !!list?.occupiedJobId
+  // Checking a newly chosen import file holds the slot before the server has a job for it.
+  const importHashing = useImportHashing()
+  const occupied = !!list?.occupiedJobId || importHashing
   // A ready file keeps the slot after it is downloaded, until it is discarded or expires.
   const occupying = list?.occupiedJobId ? (focus?.id === list.occupiedJobId ? focus : jobs.find(job => job.id === list.occupiedJobId)) : null
   const occupiedByFile = occupying?.state === 'ready' && !occupying.cleanupPending
@@ -166,6 +173,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
   }
 
   const discarded = () => {
+    if (focus) clearUpload(focus.id)
     if (focus) dismissed.current.add(focus.id)
     pinnedFocus.current = null
     setFocus(null)
@@ -200,7 +208,7 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
   return <div className="flex flex-col gap-6" data-agent-transfers>
     <section>
       <h2 className={headingClass}>{t('agentTransfers.title')}</h2>
-      <p className="mt-1 text-sm text-fw-text">{t('agentTransfers.subtitle')}</p>
+      <p className="mt-1 text-sm text-fw-text">{t(capability.import ? 'agentTransferImport.panelSubtitle' : 'agentTransfers.subtitle')}</p>
       {!capability.admissions && <p role="status" data-transfer-admissions-closed className="mt-4 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning">{t('agentTransfers.admissionsClosed')}</p>}
       {!list && loading && <p role="status" className="mt-4 text-sm text-fw-text-muted">{t('agentTransfers.loading')}</p>}
       {!loading && loadError !== null && <div role="alert" data-transfers-load-failed className={`${alertClass} mt-4 flex flex-wrap items-center gap-3`}>
@@ -209,7 +217,9 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
       </div>}
       {focus && <div className="mt-4">
         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('agentTransfers.job.current')}</h3>
-        <AgentTransferJob job={focus} agents={agents} capability={capability} reconnecting={reconnecting} onJob={showJob} onDiscarded={discarded} onExportAgain={exportAgain} unfreeze={unfreeze} />
+        {focus.operation === 'import'
+          ? <AgentTransferImportJob job={focus} agents={agents} capability={capability} reconnecting={reconnecting} onJob={showJob} onDiscarded={discarded} />
+          : <AgentTransferJob job={focus} agents={agents} capability={capability} reconnecting={reconnecting} onJob={showJob} onDiscarded={discarded} onExportAgain={exportAgain} unfreeze={unfreeze} />}
       </div>}
     </section>
 
@@ -262,6 +272,9 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
       </form>}
     </section>}
 
+    {list && capability.import && <AgentTransferImportSection className={sectionClass} headingClass={headingClass} alertClass={alertClass} canStart={canStart}
+      occupied={occupied && (occupiedByFile ? 'ready' : 'working')} admissions={capability.admissions} onJob={showJob} />}
+
     {frozenAgents.length > 0 && <section className={sectionClass} data-transfer-frozen>
       <h2 className={headingClass}>{t('agentTransfers.frozen.title')}</h2>
       <p className="mt-1 text-sm text-fw-text">{t('agentTransfers.frozen.body')}</p>
@@ -286,11 +299,12 @@ export default function AgentTransfersPanel({ capability, refreshRequest = 0 }: 
       <h2 className={headingClass}>{t('agentTransfers.history.title')}</h2>
       <ul className="mt-3 overflow-hidden rounded-lg border border-fw-border bg-fw-surface" aria-label={t('agentTransfers.history.title')}>
         {history.map(job => {
-          const agent = job.agent ? agentLabel(agents, job.agent) : ''
+          // Exports name the local Agent; imports the name they arrive under, else the package's.
+          const agent = job.operation === 'import' ? job.importAs || job.agent || '' : job.agent ? agentLabel(agents, job.agent) : ''
           return <li key={job.id} className="border-t border-fw-border first:border-t-0">
             <button type="button" data-transfer-history-job={job.id} title={t('agentTransfers.history.show')} onClick={() => void pick(job.id)}
               className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-fw-hover">
-              <span className="text-sm font-medium text-fw-text-strong">{t('agentTransfers.history.export')}</span>
+              <span className="text-sm font-medium text-fw-text-strong">{t(job.operation === 'import' ? 'agentTransferImport.history.label' : 'agentTransfers.history.export')}</span>
               <span className="min-w-0 flex-1 truncate font-mono text-xs text-fw-text">{agent}</span>
               <StatePill state={job.state} />
               <span className="shrink-0 text-xs tabular-nums text-fw-text-muted">{formatRelativeTime(job.updatedAt)}</span>

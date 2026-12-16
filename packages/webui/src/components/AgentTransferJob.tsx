@@ -20,6 +20,13 @@ const STATE_LABELS: Record<TransferState, PlainMessageKey> = {
   failed: 'agentTransfers.state.failed',
   cancelled: 'agentTransfers.state.cancelled',
   expired: 'agentTransfers.state.expired',
+  // Import (AgentTransferImportJob.tsx).
+  receiving: 'agentTransferImport.state.receiving',
+  validating: 'agentTransferImport.state.validating',
+  preview: 'agentTransferImport.state.preview',
+  confirmed: 'agentTransferImport.state.confirmed',
+  applying: 'agentTransferImport.state.applying',
+  complete: 'agentTransferImport.state.complete',
 }
 
 const PHASE_LABELS: Record<string, PlainMessageKey> = {
@@ -29,11 +36,20 @@ const PHASE_LABELS: Record<string, PlainMessageKey> = {
   checking: 'agentTransfers.phase.checking',
   verifying: 'agentTransfers.phase.verifying',
   cleanup: 'agentTransfers.phase.cleanup',
+  // Import.
+  uploading: 'agentTransferImport.phase.uploading',
+  planning: 'agentTransferImport.phase.planning',
+  confirmed: 'agentTransferImport.phase.confirmed',
+  preparing: 'agentTransferImport.phase.preparing',
+  publishing: 'agentTransferImport.phase.publishing',
 }
 
 const TONES: Partial<Record<TransferState, string>> = {
   ready: 'bg-fw-success-surface text-fw-success',
   failed: 'bg-fw-danger-surface text-fw-danger',
+  // Import.
+  complete: 'bg-fw-success-surface text-fw-success',
+  preview: 'bg-fw-accent-surface text-fw-accent',
 }
 
 export function StatePill({ state }: { state: TransferState }) {
@@ -44,7 +60,7 @@ export function StatePill({ state }: { state: TransferState }) {
 /** Agent display name, else its ID. */
 export const agentLabel = (agents: readonly TransferAgent[], id: string) => agents.find(agent => agent.id === id)?.displayName?.trim() || id
 
-function ProgressBar({ value, label }: { value: number | null; label: string }) {
+export function ProgressBar({ value, label }: { value: number | null; label: string }) {
   return <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value === null ? undefined : Math.round(value * 100)}
     className="relative h-1.5 w-full overflow-hidden rounded-full bg-fw-neutral-surface">
     {value === null
@@ -53,7 +69,7 @@ function ProgressBar({ value, label }: { value: number | null; label: string }) 
   </div>
 }
 
-function ServerProgress({ job }: { job: TransferJob }) {
+export function ServerProgress({ job }: { job: TransferJob }) {
   const { t } = useI18n()
   const { phase, bytes, totalBytes, records } = job.progress
   const label = PHASE_LABELS[phase] ? t(PHASE_LABELS[phase]) : STATE_LABELS[job.state] ? t(STATE_LABELS[job.state]) : job.state
@@ -70,13 +86,14 @@ function ServerProgress({ job }: { job: TransferJob }) {
 
 /**
  * Sessions a refusal names. `busy` covers running work and queued input alike, so its advice
- * names both; other errors (such as a name collision) list their Sessions without advice.
+ * names both; other errors (such as a name collision) list their Sessions without advice. An
+ * import's `busy` names the destination's Sessions and passes its own advice.
  */
-export function SessionIdList({ code, ids, itemClass }: { code?: string; ids: readonly string[]; itemClass: string }) {
+export function SessionIdList({ code, ids, itemClass, busyAdvice }: { code?: string; ids: readonly string[]; itemClass: string; busyAdvice?: string }) {
   const { t } = useI18n()
   const busy = code === 'busy'
   return <div data-transfer-busy={busy || undefined} data-transfer-sessions={busy ? undefined : code || ''} className="text-sm text-fw-text">
-    <p>{t(busy ? 'agentTransfers.job.busy' : 'agentTransfers.job.sessionsInvolved')}</p>
+    <p>{busy ? busyAdvice ?? t('agentTransfers.job.busy') : t('agentTransfers.job.sessionsInvolved')}</p>
     <ul className="mt-1 flex flex-wrap gap-1.5">{ids.map(id => <li key={id} className={`break-all rounded px-1.5 py-0.5 font-mono text-xs text-fw-text-strong ${itemClass}`}>{id}</li>)}</ul>
   </div>
 }
