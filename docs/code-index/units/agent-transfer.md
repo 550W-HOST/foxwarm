@@ -1,8 +1,16 @@
-# Unit: Portable Agent package reader
+# Unit: Portable Agent package reader and offline conversion
 
-Files: `dotnet/Foxwarm/Transfer/Portable/PortableRecords.cs`, `dotnet/Foxwarm/Transfer/Portable/PortablePackage.cs`, `dotnet/Foxwarm/Transfer/Portable/PortableBounds.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferIdentity.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferSelection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferHistory.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferInspection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferArchive.cs`, `dotnet/Foxwarm/Sessions/AgentFilePaths.cs`, `dotnet/Foxwarm.Tests/Transfer/PortablePackageTests.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.Portability.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferAdmissionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/Fixtures/export-v1.fwagent`
+Files: `dotnet/Foxwarm/Transfer/Portable/StandaloneTransfer.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferReports.cs`, `dotnet/Foxwarm.Tests/Transfer/StandaloneTransferTests.cs`, `dotnet/Foxwarm/Transfer/Portable/PortableRecords.cs`, `dotnet/Foxwarm/Transfer/Portable/PortablePackage.cs`, `dotnet/Foxwarm/Transfer/Portable/PortableBounds.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferIdentity.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferSelection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferHistory.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferInspection.cs`, `dotnet/Foxwarm/Transfer/Portable/TransferArchive.cs`, `dotnet/Foxwarm/Sessions/AgentFilePaths.cs`, `dotnet/Foxwarm.Tests/Transfer/PortablePackageTests.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferInspectionTests.Portability.cs`, `dotnet/Foxwarm.Tests/Transfer/TransferAdmissionTests.cs`, `dotnet/Foxwarm.Tests/Transfer/Fixtures/export-v1.fwagent`
 
-Secondary files: `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveMessageStore.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBlocks.cs`, `dotnet/Foxwarm/Timers/MainTimers.Scheduler.cs`
+Secondary files: `dotnet/Foxwarm/Program.cs`, `scripts/foxwarm.js`, `dotnet/Foxwarm/Transfer/AgentExportFiles.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveMessageStore.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBlocks.cs`, `dotnet/Foxwarm/Timers/MainTimers.Scheduler.cs`
+
+## Offline conversion
+
+`foxwarm agent convert --input FILE.fwagent --out NEW_DIRECTORY [--import-as NAME]` converts a package to a fresh, bootable file installation. The [public CLI](./model-cli.md) forwards the arguments to `StandaloneTransfer.RunAsync` before Main starts. Paths resolve from the caller's working directory. The input must be a regular file, the output parent must exist and both the output and its sibling `.report.json` must be new. Exit codes: 0 converted, 1 failed, 2 usage.
+
+`StandaloneTransfer.ConvertAsync` opens a private staging directory next to the destination. Initialize the native stores with ordinary file-mode migrations. `StandaloneStage` streams records to the Agent tree, Session catalog, Archive, Tasks, paused timers and original media. Managed and NativeAOT builds use [generated JSON metadata](./dotnet-serialization.md) for Session authorities. Verify store counts, committed identities, catalog bindings and reopened authorities, then write a fresh installation key, minimal configuration and the reader floor required by the carried data. Publish with the [file export](./agent-export.md#stores-and-publication) no-replace rename. A failure removes staging and any newly published report.
+
+The report lists counts, exclusions, dependencies, omitted names and every identity remap. Review it, memory, skills and rules before starting the installation. Set up models and credentials locally. The first start can add the built-in `main` Agent.
 
 ## Portable inventory
 
@@ -31,5 +39,7 @@ Order: header, Agent, catalog, reservations, branches, Archive messages and bloc
 - File 64 MiB, image 32 MiB, audio 37 MiB. Relative NFC paths: 32 components, 255 UTF-8 bytes each, 4,096 total, Agent plus path at most 2,560. Reject root `tmp` and `.temp`, traversal, drive/UNC, control characters, Windows devices, alternate streams, trailing dot/space, case and normalization collisions, duplicate and file-as-parent entries. Check Session leaves and resulting authority filenames too. New Agent names at most 128 characters.
 
 ## Evidence
+
+`StandaloneTransferTests` boots the converted root, resolves an alias, reads both Sessions and checks refusal of existing destinations and cleanup on late failure. `scripts/model.test.js` drives the installed-command path, including relative paths and exit codes.
 
 `PortablePackageTests` reads a fixed v1 export (provenance in `dotnet/Foxwarm.Tests/Transfer/Fixtures/README.md`) and checks malformed framing, strict JSON, version and budget boundaries. `TransferInspectionTests` and `TransferAdmissionTests` exercise rebasing, graph closure, paths, policy, historical projections and original media admission.

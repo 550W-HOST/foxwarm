@@ -26,6 +26,12 @@ if (await Foxwarm.Vector.VectorChild.TryRunAsync(args))
 if (await Foxwarm.Terminal.NativeHelperEntry.TryRunAsync(args))
     return;
 
+if (args is ["agent", ..])
+{
+    Environment.ExitCode = await Foxwarm.Transfer.StandaloneTransfer.RunAsync(args, Console.Out, Console.Error);
+    return;
+}
+
 if (CliCommands.IsCommand(args))
 {
     Environment.ExitCode = await CliCommands.RunAsync(args[0], applicationRoot);
