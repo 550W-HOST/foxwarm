@@ -94,6 +94,9 @@ async function publicFront(root, routes) {
   proxy.on('connect', (request, socket, head) => {
     const [host, port] = request.url.split(':')
     if (port !== '443' || !(host === APEX || host.endsWith('.' + APEX) || host === 'github.com' || host === 'api.github.com')) {
+      // CONNECT handed us the raw socket. Chromium can reset a background connection
+      // during the refusal, and no TLS server takes ownership on this path.
+      socket.on('error', () => socket.destroy())
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return
     }
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
