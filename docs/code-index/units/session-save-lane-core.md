@@ -26,6 +26,8 @@ Notifications belong to the append, not a scan of later history. Settings/state 
 
 `FailedOperation` recognizes an exception, including a wrapped cause, from this exact lane using weak error-identity attribution. Failure presentation uses it only to avoid sending another semantic append down the failed authority path. It neither poisons later independent saves nor changes operation/commit/rollback ordering.
 
+`PrepareHistory` uses the same commit and publication boundaries for the [ACP rolling transcript](./session-acp-runtime.md#rolling-transcript). Storage-only cuts preserve the Chat rewrite version; index-based `view_session` guards a moving active start separately.
+
 ## Tests
 
 `PersistentSessionTurnTests` exercises append/admission ordering and truthful pre- and post-rename publication. `SessionCatalogPublicationTests` exercises committed settings with a failed catalog projection.

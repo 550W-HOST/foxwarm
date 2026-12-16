@@ -17,6 +17,12 @@ Active history is not the entire provider request, and not every active row is m
 
 Archive is not a fallback for repairing active history. Compaction summarizes the active payload, including already-pruned tool results or edited wording, rather than silently substituting the original bytes. Technical authority and fail-closed persistence rules remain in [active-history authority](../threads/context-compaction-and-recall.md#d-context-active-history-authority).
 
+### D-acp-recent-history
+
+**User decision (2026-12-17).** ACP Sessions, including Claude Code, keep recent history in Foxwarm and load older messages on demand in Conversation, Grouped and Detailed. The external agent retains its own model context. Moving a row out of the recent window does not remove it from Chat, submit it to the agent again, or request a summary. `view_session` and active-context statistics cover the recent window. Global search can still jump to a surviving older message. In-pane Find works over loaded messages.
+
+For ACP, `/session delete-messages` counts from either end of the surviving conversation, and `/session clear-reasoning` also covers its older pages. Clear starts a fresh conversation. As with native Sessions, removed content remains available in the independent Archive viewer. See [rolling transcript](../units/session-acp-runtime.md#rolling-transcript) and [Chat synchronization](../units/webui-chat.md).
+
 ## Which instructions are in the working context?
 
 A memory-backed Session uses a retained system-prompt snapshot, not a fresh scan of every instruction file on every request. Its selected memory sources, skill catalog, and ordinary loaded tool results have different lifetimes:
@@ -64,7 +70,7 @@ Refreshing available instructions does not retarget an already-dispatched provid
 
 ## Source selection and display are independent
 
-The source/render split established on 2026-10-17 maps the current Chat setting as follows:
+The source/render split established on 2026-10-17 maps the current Chat setting as follows for native Sessions. [ACP](#d-acp-recent-history) uses the same on-demand transcript in each renderer.
 
 | Timeline view | Selected history source | Visible treatment of compacted history |
 | --- | --- | --- |

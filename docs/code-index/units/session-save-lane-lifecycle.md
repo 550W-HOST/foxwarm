@@ -16,6 +16,8 @@ Coordinates history mutation safe points for fork and clear without letting conc
 
 - `ClearReasoningAsync` uses `SessionReasoningCleaner` to remove reasoning artifacts from active rows, drops model rows left empty, and publishes the rewritten root with a new history version and legacy indexing updates. It preserves non-reasoning content, usage accounting, queue/busy/Stop state, next identities and Archive rows, and joins the lane without the fork/clear gate.
 
+The same three operations include [ACP prefix membership](./session-acp-runtime.md#rolling-transcript) in their staged and published changes. Command counts use visible rows across both sides of the ACP window; active counts and legacy positions use the recent side.
+
 Callers: `/session delete-messages`, `/session clear-reasoning`, `SessionManager.ForkAsync`, `SessionManager.ClearAsync`, `MessageRouter` `/fork` and `/session clear`, and lifecycle tests. Archive branch creation and child publication are coordinated by the manager and `PersistentSessionAuthorityStore`, not by copying parent Archive rows.
 
 ## Contract and side effects

@@ -1,6 +1,6 @@
 # Unit: ACP Session runtime
 
-Files: `dotnet/Foxwarm/Sessions/External/AcpRuntimeConfiguration.cs`, `dotnet/Foxwarm/Sessions/External/AcpProfile.cs`, `dotnet/Foxwarm/Sessions/External/AntigravityProfile.cs`, `dotnet/Foxwarm/Sessions/External/ClaudeProfile.cs`, `dotnet/Foxwarm/Sessions/External/AcpConnection.cs`, `dotnet/Foxwarm/Sessions/External/AcpSessionDriver.cs`, `dotnet/Foxwarm.Tests/Sessions/AcpRuntimeFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/acp-peer-relay.mjs`, `packages/webui/test/mainHostAcpAgy.e2e.mjs`, `packages/webui/test/mainHostAcpClaude.e2e.mjs`
+Files: `dotnet/Foxwarm/Sessions/External/AcpHistory.cs`, `dotnet/Foxwarm.Tests/Sessions/AcpRuntimeTests.History.cs`, `packages/webui/test/mainHostAcpHistory.e2e.mjs`, `dotnet/Foxwarm/Sessions/External/AcpRuntimeConfiguration.cs`, `dotnet/Foxwarm/Sessions/External/AcpProfile.cs`, `dotnet/Foxwarm/Sessions/External/AntigravityProfile.cs`, `dotnet/Foxwarm/Sessions/External/ClaudeProfile.cs`, `dotnet/Foxwarm/Sessions/External/AcpConnection.cs`, `dotnet/Foxwarm/Sessions/External/AcpSessionDriver.cs`, `dotnet/Foxwarm.Tests/Sessions/AcpRuntimeFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/acp-peer-relay.mjs`, `packages/webui/test/mainHostAcpAgy.e2e.mjs`, `packages/webui/test/mainHostAcpClaude.e2e.mjs`
 
 ## Goals and decisions
 
@@ -21,6 +21,14 @@ This unit extends the [external Session runtime](./session-claude-runtime.md): t
 ## Checkpoint
 
 The version-2 checkpoint of an `acp` Session holds `runtimeName`, `contextId` (a Foxwarm UUID naming the private directory: `state/acp-runtime/<name>/sessions/<contextId>`, or `state/claude-runtime/<contextId>` for Claude Code), the agent-assigned `sessionId`, `cwd`, `agentVersion` (`initialize.agentInfo.version`), Claude Code's `cliVersion` and `authMethod`, observed `model` and `thoughtLevel`, the input frontier and `lastResult` (stop reason, usage, context used and size, and the agent's last reported `cost`). `new` carries only `status`, `lastUserSeq` and `runtimeName`; Clear keeps `runtimeName`. Presentation and the catalog expose `runtimeName`, `model`, `authMethod`, `agentVersion`, `cliVersion`, `thoughtLevel`, `status` and `lastResult`, never paths or IDs; `contextLimit` is the reported context size.
+
+## Rolling transcript
+
+The [ACP history contract](../behaviors/conversation-and-history.md#d-acp-recent-history) applies to all ACP profiles. `SessionSaveLane.PrepareHistory` stages a cut in the existing canonical append or strict/best-effort save, outside the state lock. Once 232 rows accumulate, it targets the newest 200, keeps a call with its result, and stops before any user row beyond the previously committed and staged `submittedThroughSeq`. The frontier fences user input only: a single prompt may produce hundreds of later model/tool rows. The batch amortizes Archive verification. A legacy oversized history converges on its next eligible save; only rows already committed before the operation can retire. Queue, checkpoint, stats and original seqs retain their owners. Publication follows the same pre/post-rename rules as the rest of the save.
+
+`AcpHistory` stores optional `acpHistory` on the version-2 envelope. It identifies the visible prefix by ordered seq ranges, with visible counts and optional flags for reasoning cleanup and pruned responses. Continuous appends coalesce. On the way out, only those rows are checked against effective Archive pages. Missing or irreproducibly changed content stays active. Deletion cuts ranges from one end and keeps sequence gaps; a partial cut through a cleaned range can require reading visible rows. Explicit clear-reasoning visits unprocessed ranges and projects the same cleaner at read time, skipping emptied rows. Clear removes the prefix. Ordinary saves never rebuild it from old Archive pages.
+
+The prefix belongs to the prompt cache key, which Clear rotates. An earlier version-2 Main can still read, edit and append to the recent history while preserving the unknown field. Its cleanup commands cover only rows it sees. A later upgrade retains the previous prefix unless that Main performed Clear: a key mismatch discards the old membership during admission. No background migration, summary prompt or new external checkpoint field is involved.
 
 ## Run protocol
 
