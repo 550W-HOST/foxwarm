@@ -32,7 +32,7 @@ internal sealed class MainLauncherLifetime : IAsyncDisposable
         {
             // The launcher writes only a stop request. EOF also means stop, including
             // SIGKILL/outer-consumer termination; prompt EOF is a different stream.
-            await pipe.ReadAsync(new byte[1], disposing.Token);
+            _ = await pipe.ReadAsync(new byte[1], disposing.Token);
         }
         catch (OperationCanceledException) when (disposing.IsCancellationRequested)
         {
