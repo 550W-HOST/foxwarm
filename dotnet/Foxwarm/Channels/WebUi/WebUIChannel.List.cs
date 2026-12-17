@@ -185,13 +185,13 @@ internal sealed partial class WebUIChannel
                             "agent"
                         );
                         var mode =
-                            !body.ContainsKey("mode") ? "default"
+                            !body.ContainsKey("mode") ? "time"
                             : body["mode"] is JsonValue modeValue
                             && modeValue.TryGetValue<string>(out var modeText)
                                 ? SessionListQueries.Mode(modeText)
                             : throw new SessionListQueryException(
                                 "SESSION_LIST_MODE_INVALID",
-                                "mode must be default, time, or flat-time."
+                                "mode must be time or flat-time."
                             );
                         var limit = BodyLimit(body, "limit", 10, 20);
                         var agent =

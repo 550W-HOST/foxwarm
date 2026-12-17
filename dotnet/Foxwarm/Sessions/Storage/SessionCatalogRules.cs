@@ -20,12 +20,6 @@ internal interface ICatalogRowView
     /// <see cref="Resolve"/> does: the exact Session, else a unique alias owner, else null.
     /// </summary>
     IReadOnlyList<(JsonObject Row, string? Parent)> ResolvedRows();
-
-    /// <summary>
-    /// Rows other than <paramref name="exclude"/> whose trimmed parent reference is
-    /// <paramref name="parent"/> (no reference when null), in Session ID byte order.
-    /// </summary>
-    IReadOnlyList<JsonObject> SiblingRows(string? parent, string exclude);
 }
 
 /// <summary>
@@ -218,27 +212,6 @@ internal static class SessionCatalogRules
     private static JsonArray IdArray(IEnumerable<string> ids) =>
         new(ids.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
 
-    private static JsonObject[] Siblings(ICatalogRowView view, string? parent, string exclude)
-    {
-        var rows = view.SiblingRows(parent, exclude);
-        // List.Sort is not stable for collation-equal strings. Source Array.sort is stable.
-        return rows.Select((row, index) => (row, index))
-            .OrderBy(pair => pair.row, Comparer<JsonObject>.Create(SessionCatalog.CompareSidebar))
-            .ThenBy(pair => pair.index)
-            .Select(pair => pair.row)
-            .ToArray();
-    }
-
-    private static void Rank(IEnumerable<JsonObject> rows, Dictionary<string, JsonObject> changes)
-    {
-        var index = 0;
-        foreach (var row in rows)
-        {
-            row["sidebarOrder"] = ++index * 1000;
-            changes[Text(row["id"])!] = row;
-        }
-    }
-
     internal static (JsonObject Result, JsonObject[] Rows) Move(
         ICatalogRowView view,
         string requested,
@@ -251,12 +224,7 @@ internal static class SessionCatalogRules
         var previous = promote ? Text(moving["parentSessionId"]) : TreeParent(moving);
         if (previous?.Length == 0)
             previous = null;
-        var changes = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        string? before = null,
-            after = null,
-            position = null,
-            target;
-        var updateOrder = true;
+        string? target;
         bool? targetBusy = null;
         if (promote)
         {
@@ -268,57 +236,11 @@ internal static class SessionCatalogRules
                 targetBusy = Flag(view.Get(target)!["busy"]);
         }
         else
-        {
-            before = OptionalMain(view, body["beforeSessionId"], "beforeSessionId");
-            after = OptionalMain(view, body["afterSessionId"], "afterSessionId");
-            if (before is not null && after is not null)
-                throw new SessionPresentationException(
-                    "Specify either beforeSessionId or afterSessionId, not both.",
-                    "MULTIPLE_MOVE_ANCHORS"
-                );
-            updateOrder = !(
-                body["updateOrder"] is JsonValue flag
-                && flag.TryGetValue<bool>(out var enabled)
-                && !enabled
-            );
-            if (body["position"] is not null && Text(body["position"]) != "")
-            {
-                position = Text(body["position"]);
-                if (position is not ("first" or "last"))
-                    throw new SessionPresentationException(
-                        "position must be either \"first\" or \"last\" when provided.",
-                        "INVALID_MOVE_POSITION"
-                    );
-            }
-            if (position is not null && (before is not null || after is not null))
-                throw new SessionPresentationException(
-                    "position cannot be combined with beforeSessionId or afterSessionId.",
-                    "POSITION_WITH_ANCHOR_NOT_ALLOWED"
-                );
-            if (!updateOrder && (position is not null || before is not null || after is not null))
-                throw new SessionPresentationException(
-                    "updateOrder=false can only be used for parent-only moves.",
-                    "ORDER_ANCHOR_WITH_UPDATE_ORDER_DISABLED"
-                );
-            var anchor = before ?? after;
-            if (anchor == id)
-                throw new SessionPresentationException(
-                    "A session cannot be reordered relative to itself.",
-                    "SELF_ANCHOR_NOT_ALLOWED"
-                );
-            var anchorParent = anchor is null ? null : TreeParent(view.Get(anchor)!);
-            target =
-                body.ContainsKey("parentSessionId")
-                    ? OptionalMain(view, body["parentSessionId"], "parentSessionId")
-                : anchor is null ? previous
-                : anchorParent;
-            if (anchor is not null && anchorParent != target)
-                throw new SessionPresentationException(
-                    "Move anchor is not in the requested target parent group.",
-                    "ANCHOR_PARENT_MISMATCH"
-                );
-        }
+            target = body.ContainsKey("parentSessionId")
+                ? OptionalMain(view, body["parentSessionId"], "parentSessionId")
+                : previous;
         ValidateParent(view, id, target);
+        var changed = false;
         if (promote || previous != target)
         {
             var writtenParent = target is null ? null : Text(view.Resolve(target)["sessionId"]);
@@ -334,35 +256,8 @@ internal static class SessionCatalogRules
                     moving.Remove("parentSessionId");
                 else
                     moving["parentSessionId"] = writtenParent;
-                changes[id] = moving;
+                changed = true;
             }
-        }
-        if (updateOrder)
-        {
-            if (previous != target)
-                Rank(Siblings(view, previous, id), changes);
-            var siblings = Siblings(view, target, id).ToList();
-            var insert = position == "last" ? siblings.Count : 0;
-            if (before is not null || after is not null)
-            {
-                var anchor = before ?? after;
-                var found = siblings.FindIndex(row => Text(row["id"]) == anchor);
-                if (found < 0)
-                    throw new SessionPresentationException(
-                        "Move anchor is not a sibling in the target group.",
-                        before is not null
-                            ? "BEFORE_ANCHOR_NOT_IN_TARGET_GROUP"
-                            : "AFTER_ANCHOR_NOT_IN_TARGET_GROUP"
-                    );
-                insert = found + (after is null ? 0 : 1);
-            }
-            if (promote && previous is not null)
-            {
-                var found = siblings.FindIndex(row => Text(row["id"]) == previous);
-                insert = found >= 0 ? found + 1 : 0;
-            }
-            siblings.Insert(insert, moving);
-            Rank(siblings, changes);
         }
         var response = new JsonObject
         {
@@ -370,24 +265,16 @@ internal static class SessionCatalogRules
             ["sessionId"] = id,
             ["parentSessionId"] = TreeParent(moving),
             ["previousParentSessionId"] = previous,
-            ["beforeSessionId"] = before,
-            ["afterSessionId"] = after,
-            ["sidebarOrder"] =
-                SessionCatalog.Number(moving["sidebarOrder"]) is { } order && order != 0
-                    ? order
-                    : null,
         };
         if (promote)
         {
-            response.Remove("beforeSessionId");
-            response.Remove("afterSessionId");
             response["operation"] = target is null ? "promote-to-root" : "move-up";
             response["targetParentId"] = target;
             response["sessionBusy"] = Flag(moving["busy"]);
             if (targetBusy is not null)
                 response["targetParentBusy"] = targetBusy;
         }
-        return (response, changes.Values.ToArray());
+        return (response, changed ? [moving] : []);
     }
 
     internal static (string[] Descendants, string[] Direct, string[] PostOrder) Descendants(

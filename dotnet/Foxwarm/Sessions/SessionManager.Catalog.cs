@@ -45,7 +45,6 @@ internal sealed partial class SessionManager
                 "displayName",
                 "archived",
                 "pinned",
-                "sidebarOrder",
                 "currentNode",
                 "cwd",
                 "runtime",
@@ -178,7 +177,6 @@ internal sealed partial class SessionManager
             SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0,
             SessionCatalog.Flag(row["archived"]),
             SessionCatalog.Flag(row["pinned"]),
-            SessionCatalog.Number(row["sidebarOrder"]),
             ExternalRuntimeState.IsExternalKind(T(row["runtime"]))
                 ? T(row["externalRuntime"]?["model"])
                 : T(row["model"]),
@@ -220,7 +218,6 @@ internal sealed partial class SessionManager
             DisplayName = SessionCatalog.Text(main["displayName"]),
             Archived = SessionCatalog.Flag(main["archived"]),
             Pinned = SessionCatalog.Flag(main["pinned"]),
-            SidebarOrder = SessionCatalog.Number(main["sidebarOrder"]),
             LastReplyExcerpt =
                 value.LastReplyExcerpt
                 ?? (

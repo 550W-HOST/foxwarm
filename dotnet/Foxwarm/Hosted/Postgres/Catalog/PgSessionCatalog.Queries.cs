@@ -25,12 +25,7 @@ internal sealed partial class PgSessionCatalog
         internal object?[] ToArray() => values.ToArray();
     }
 
-    private static readonly HashSet<string> IntegerOrderColumns =
-    [
-        "pinned_rank",
-        "archived",
-        "sidebar_order_missing",
-    ];
+    private static readonly HashSet<string> IntegerOrderColumns = ["pinned_rank", "archived"];
 
     // Cursor key parts bound with the column's type, so the comparison stays an index
     // condition. A non-integral value for an integer column (never produced by a cursor this
@@ -160,11 +155,7 @@ internal sealed partial class PgSessionCatalog
             return new([], false);
         using (ReadGate())
         {
-            var columns = SessionCatalog.OrderColumns(
-                mode,
-                false,
-                mode != "flat-time" && agent is null
-            );
+            var columns = SessionCatalog.OrderColumns(false, mode != "flat-time" && agent is null);
             var terms = new List<string>();
             var args = new Arguments();
             var forest = agent is not null && roots;
@@ -217,7 +208,7 @@ internal sealed partial class PgSessionCatalog
         using (ReadGate())
         {
             var activity = agent is null && mode != "flat-time";
-            var columns = SessionCatalog.OrderColumns(mode, true, activity);
+            var columns = SessionCatalog.OrderColumns(true, activity);
             var args = new Arguments();
             var branches = new List<string>();
             var grouped = new Dictionary<string, List<JsonObject>>(StringComparer.Ordinal);
@@ -702,7 +693,7 @@ internal sealed partial class PgSessionCatalog
         using (ReadGate())
         {
             // Tree modes order members by subtree activity, Flat by each Session's own time.
-            var columns = SessionCatalog.OrderColumns(mode, true, tree);
+            var columns = SessionCatalog.OrderColumns(true, tree);
             var args = new Arguments();
             // Both term forms are stated so either the partial or the generated-column index applies.
             var terms = new List<string> { $"{column}={args.Add(key)}", "pinned=0", "pinned_rank=1" };

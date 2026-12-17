@@ -170,17 +170,6 @@ internal sealed partial class WebUIChannel
                         displayName: body["displayName"]?.GetValue<string>(),
                         description: body["description"]?.GetValue<string>()
                     );
-                    if (created.MainSessionId is not null)
-                        await runtime.ChangePresentationAsync(catalog =>
-                            catalog.MoveAsync(
-                                created.MainSessionId,
-                                new JsonObject
-                                {
-                                    ["parentSessionId"] = null,
-                                    ["position"] = "first",
-                                }
-                            )
-                        );
                     return Results.Json(
                         new JsonObject
                         {
@@ -689,11 +678,11 @@ internal sealed partial class WebUIChannel
                                 runtime: runtimeSelection
                             );
                     }
-                    return await Created(hosted.Id);
+                    return Created(hosted.Id);
                 }
                 catch (CommittedSessionCreationException error) when (error.SessionId is { } id && error.InnerException is Foxwarm.Limits.TenantLimitException { Limit: "hotOwnerBytes" })
                 {
-                    return await Created(id);
+                    return Created(id);
                 }
                 catch (CommittedSessionCreationException error)
                 {
@@ -721,18 +710,8 @@ internal sealed partial class WebUIChannel
                 {
                     return Results.Problem(error.Message, statusCode: 500);
                 }
-                async Task<IResult> Created(string id)
+                IResult Created(string id)
                 {
-                    await runtime.ChangePresentationAsync(catalog =>
-                        catalog.MoveAsync(
-                            id,
-                            new JsonObject
-                            {
-                                ["parentSessionId"] = parentId,
-                                ["position"] = "first",
-                            }
-                        )
-                    );
                     return Results.Ok(
                         JsonData.WebNode(
                             parentId is null

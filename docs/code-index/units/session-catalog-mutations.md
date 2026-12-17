@@ -15,7 +15,7 @@ Part of the file `ISessionCatalogStore` ([storage context](./storage-context.md#
 - Presentation helpers commit display name/parent/pinned/sidebar/channel-facing fields without entering Session authority validation.
 - Deletion helpers remove projection rows, aliases, counts, and dependent catalog metadata after the manager has completed its lifecycle claim.
 
-The presentation rules (archive, pin, parent, move and promote, last channel), deletion selection and the identity rewrite are `SessionCatalogRules`. Each reads rows through `ICatalogRowView` inside the store's transaction and returns the result and the rows to write; the store writes them, runs the presentation-mutation hook and raises its revision. The file catalog and the [hosted catalog](./hosted-session-catalog.md) share them, so error codes, sibling ranks and traversal order are one implementation.
+The presentation rules (archive, pin, parent, move and promote, last channel), deletion selection and the identity rewrite are `SessionCatalogRules`. Each reads rows through `ICatalogRowView` inside the store's transaction and returns the result and the rows to write; the store writes them, runs the presentation-mutation hook and raises its revision. The file catalog and the [hosted catalog](./hosted-session-catalog.md) share them, so error codes and traversal order are one implementation.
 
 `RenameIfUnnamed` sets a label only when the row has none, checking and writing under the catalog gate; [automatic Session titles](./session-auto-title.md) use it so a concurrently set name wins.
 
@@ -27,8 +27,9 @@ This unit cannot reconstruct active history, authorize a Session mutation, or by
 
 ## Design decisions
 
-- [2026-07-09] WebUI sidebar ordering belongs to the Main catalog, not per-session history JSON; drag reorder must not risk stale semantic history/queue/context rewrites.
-- [2026-07-10] WebUI session pin state follows the same catalog-only boundary as `sidebarOrder`; current history payloads intentionally never contain `pinned`.
+- [2026-07-09] WebUI Sidebar presentation (parent changes, pin, archive) belongs to the Main catalog, not per-session history JSON; a drag must not risk stale semantic history/queue/context rewrites.
+- [2026-07-10] WebUI session pin state is catalog-only; current history payloads intentionally never contain `pinned`.
+- [2026-12-18, user request] `Move` changes only the parent; the saved sibling order is retired and no rule writes `sidebarOrder` ([D-sidebar-time-order](./webui-session-list.md#d-sidebar-time-order)).
 
 ## Tests
 

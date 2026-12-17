@@ -115,7 +115,7 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
         ("Archive unchanged", catalog => catalog.Archive("root", false)),
         ("Pin", catalog => catalog.Pin("a", true)),
         ("SetParent", catalog => catalog.SetParent("a", null)),
-        ("Move", catalog => catalog.Move("b", new JsonObject { ["position"] = "first" })),
+        ("Move", catalog => catalog.Move("b", new JsonObject { ["parentSessionId"] = "a" })),
         ("Promote", catalog => catalog.Move("a", new JsonObject(), promote: true)),
     ];
 
@@ -373,25 +373,19 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
         Plan Single(Action query) => Assert.Single(Plans(fixture, catalog, query));
 
         // Sidebar root pages, first and continuation, rank by subtree activity.
-        AssertIndexed(Single(() => catalog.Page("default", 50, null, true, null)), "idx_session_catalog_root_activity_default");
-        AssertIndexed(
-            Single(() => catalog.Page("default", 50, new JsonArray(1, 0, 1, 0, -900, "r0900"), true, null)),
-            "idx_session_catalog_root_activity_default"
-        );
         AssertIndexed(Single(() => catalog.Page("time", 50, null, true, null)), "idx_session_catalog_root_activity");
         AssertIndexed(
             Single(() => catalog.Page("time", 50, new JsonArray(1, 0, -900, "r0900"), true, null)),
             "idx_session_catalog_root_activity"
         );
         // The all-Sessions Flat page has no index in SQLite either; both take a bounded top-N.
-        AssertIndexed(Single(() => catalog.Page("default", 50, null, true, null, pinnedOnly: true)), "idx_session_catalog_root_activity_default");
+        AssertIndexed(Single(() => catalog.Page("time", 50, null, true, null, pinnedOnly: true)), "idx_session_catalog_root_activity");
         AssertIndexed(Single(() => catalog.Page("time", 50, null, true, "alpha")), "idx_session_catalog_agent_time");
 
         // Child windows: one bounded seek per parent through the index SQLite names.
         foreach (var (mode, agent, index) in new[]
         {
-            ("default", (string?)null, "idx_session_catalog_parent_activity_default"),
-            ("time", null, "idx_session_catalog_parent_activity"),
+            ("time", (string?)null, "idx_session_catalog_parent_activity"),
             ("flat-time", null, "idx_session_catalog_parent_time"),
             ("time", "alpha", "idx_session_catalog_parent_agent_architecture"),
         })
@@ -405,17 +399,15 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
             Assert.Equal(3, plans[0].Text.Split(" using " + index + " ").Length - 1);
         }
         AssertIndexed(
-            Plans(fixture, catalog, () => catalog.Children([("r0001", new JsonArray(0, 0, 0, -2500, "c0500"))], "default", 5, null))[0],
-            "idx_session_catalog_parent_activity_default"
+            Plans(fixture, catalog, () => catalog.Children([("r0001", new JsonArray(0, -2500, "c0500"))], "time", 5, null))[0],
+            "idx_session_catalog_parent_activity"
         );
 
         // Group pages use the partial and Flat group indexes.
         foreach (var (by, mode, index) in new[]
         {
-            ("agent", "default", "idx_session_catalog_agent_root_activity_default"),
             ("agent", "time", "idx_session_catalog_agent_root_activity"),
             ("agent", "flat-time", "idx_session_catalog_agent_time"),
-            ("node", "default", "idx_session_catalog_node_root_activity_default"),
             ("node", "time", "idx_session_catalog_node_root_activity"),
             ("node", "flat-time", "idx_session_catalog_node_time"),
         })

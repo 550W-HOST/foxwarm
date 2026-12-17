@@ -46,13 +46,9 @@ internal sealed partial class SessionCatalog
     private static readonly string ActivityObjectsSql = $"""
         CREATE INDEX IF NOT EXISTS idx_session_catalog_parent_subtree ON session_catalog(parent_session_id,subtree_time,session_id);
         CREATE INDEX IF NOT EXISTS idx_session_catalog_root_activity ON session_catalog(presentation_root,pinned_rank,archived,subtree_rank,session_id);
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_root_activity_default ON session_catalog(presentation_root,pinned_rank,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id);
         CREATE INDEX IF NOT EXISTS idx_session_catalog_parent_activity ON session_catalog(parent_session_id,pinned,archived,subtree_rank,session_id);
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_parent_activity_default ON session_catalog(parent_session_id,pinned,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id);
         CREATE INDEX IF NOT EXISTS idx_session_catalog_agent_root_activity ON session_catalog(agent,archived,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_agent_root_activity_default ON session_catalog(agent,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
         CREATE INDEX IF NOT EXISTS idx_session_catalog_node_root_activity ON session_catalog(current_node,archived,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_node_root_activity_default ON session_catalog(current_node,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
         CREATE TRIGGER IF NOT EXISTS session_catalog_subtree_insert AFTER INSERT ON session_catalog BEGIN
           {RefreshSubtreeSql("new.session_id")}
         END;

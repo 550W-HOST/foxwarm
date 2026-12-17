@@ -1,6 +1,6 @@
 # Unit: Hosted Session catalog
 
-Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.Queries.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Catalog.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0200_session_catalog.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0201_session_catalog_reply_excerpt.sql`
+Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.Queries.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Catalog.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0200_session_catalog.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0201_session_catalog_reply_excerpt.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/1304_retire_sidebar_order_indexes.sql`
 
 ## Purpose
 
@@ -12,7 +12,7 @@ Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Fox
 
 **Derived from the approved plan (2026-11-26, catalog row).**
 
-- **Schema.** Migration 0200 is the file catalog's schema version 3 with its additive grouping and activity objects, per tenant. The file schema's generated columns and its indexes exist here, each led by `tenant_id`. The JSON fields the SQLite queries read with `json_extract` are extracted into columns when a row is written: the open and approval question counts, and whether the wait ID is a string. Booleans stay 0/1 integers because they are sort keys.
+- **Schema.** Migration 0200 is the file catalog's schema version 3 with its additive grouping and activity objects, per tenant. The file schema's generated columns and its indexes exist here, each led by `tenant_id`. The JSON fields the SQLite queries read with `json_extract` are extracted into columns when a row is written: the open and approval question counts, and whether the wait ID is a string. Booleans stay 0/1 integers because they are sort keys. Migration 1304 drops the indexes of the retired manual Sidebar order; its `sidebar_order` columns stay unused ([D-sidebar-tree-activity](../threads/main-catalog-storage-and-indexed-queries.md#d-sidebar-tree-activity)).
 - **Reply excerpt.** Migration 0201 adds the nullable v4 `last_reply_excerpt` column. The projection keeps it outside `metadata_json` and active authority. When a cold owner already has its history in memory, it can fill a missing excerpt with a fenced conditional update. Only an actual update advances the revision and notifies listeners; startup and list reads never scan history.
 - **Counts and activity.** The eleven SQLite count triggers and the three subtree-activity triggers become one PL/pgSQL function per row event. Each branch keeps the SQLite expression, including the order of the floating-point cost arithmetic, and runs when the SQLite trigger's columns and condition select it. `session_catalog_refresh_subtree` recomputes an ancestor chain like the file catalog's refresh statement. The per-tenant summary row is created by the first insert; a tenant without it reads as zero.
 - **Group activity.** Group times include archived members; initial recent-window counts exclude them and stop at the requested cap. Each key uses bounded index seeks, by subtree activity for top-level groups and own activity for flat groups.

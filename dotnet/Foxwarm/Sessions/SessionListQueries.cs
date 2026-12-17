@@ -30,11 +30,11 @@ internal sealed partial class SessionListQueries
     }
 
     public static string Mode(string? value) =>
-        value is null or "default" ? "default"
+        value is null ? "time"
         : value is "time" or "flat-time" ? value
         : throw new SessionListQueryException(
             "SESSION_LIST_MODE_INVALID",
-            "mode must be default, time, or flat-time."
+            "mode must be time or flat-time."
         );
 
     /// <summary>Whether a request asks for the recent-activity initial child window.</summary>
@@ -123,28 +123,12 @@ internal sealed partial class SessionListQueries
 
     // Tree-mode Sidebar rows rank by subtree activity (own time or any descendant's, whichever
     // is newest); Flat and Architecture rank by the row's own last message time.
-    private static JsonArray Key(
-        JsonObject row,
-        string mode,
-        bool child = false,
-        bool activity = false
-    )
+    private static JsonArray Key(JsonObject row, bool child = false, bool activity = false)
     {
         var key = new JsonArray();
         if (!child)
             key.Add((System.Text.Json.Nodes.JsonNode?)(SessionCatalog.Flag(row["pinned"]) ? 0 : 1));
         key.Add((System.Text.Json.Nodes.JsonNode?)(SessionCatalog.Flag(row["archived"]) ? 1 : 0));
-        if (mode == "default")
-        {
-            key.Add(
-                (System.Text.Json.Nodes.JsonNode?)(
-                    SessionCatalog.Number(row["sidebarOrder"]) is null ? 1 : 0
-                )
-            );
-            key.Add(
-                (System.Text.Json.Nodes.JsonNode?)(SessionCatalog.Number(row["sidebarOrder"]) ?? 0)
-            );
-        }
         var own = SessionCatalog.Number(row["lastMessageTime"]) ?? 0;
         key.Add(
             (System.Text.Json.Nodes.JsonNode?)(
@@ -218,14 +202,7 @@ internal sealed partial class SessionListQueries
             var text = raw.Replace('-', '+').Replace('_', '/');
             text = text.PadRight((text.Length + 3) / 4 * 4, '=');
             var node = JsonNode.Parse(Convert.FromBase64String(text)) as JsonObject;
-            var length =
-                mode == "default"
-                    ? child
-                        ? 5
-                        : 6
-                    : child
-                        ? 3
-                        : 4;
+            var length = child ? 3 : 4;
             if (
                 node?["v"]?.GetValue<int>() != 1
                 || node["kind"]?.GetValue<string>() != "page"
@@ -278,7 +255,7 @@ internal sealed partial class SessionListQueries
                 ["mode"] = mode,
                 ["scope"] = scope,
                 ["revision"] = Revision,
-                ["key"] = Key(last, mode, child, activity),
+                ["key"] = Key(last, child, activity),
             }
         );
 
@@ -312,8 +289,8 @@ internal sealed partial class SessionListQueries
                         ? SessionCatalog.Flag(row["pinned"])
                         : InScope(row, mode, roots, agent, scopes.GetValueOrDefault(Id(row)))
                 )
-                .Where(row => after is null || Compare(Key(row, mode, false, activity), after) > 0)
-                .OrderBy(row => Key(row, mode, false, activity), Comparer<JsonArray>.Create(Compare))
+                .Where(row => after is null || Compare(Key(row, false, activity), after) > 0)
+                .OrderBy(row => Key(row, false, activity), Comparer<JsonArray>.Create(Compare))
                 .ToArray();
             return (page, ordered);
         }
@@ -406,10 +383,10 @@ internal sealed partial class SessionListQueries
                             )
                         )
                         .Where(row =>
-                            after is null || Compare(Key(row, mode, true, activity), after) > 0
+                            after is null || Compare(Key(row, true, activity), after) > 0
                         )
                         .OrderBy(
-                            row => Key(row, mode, true, activity),
+                            row => Key(row, true, activity),
                             Comparer<JsonArray>.Create(Compare)
                         )
                         .ToArray();

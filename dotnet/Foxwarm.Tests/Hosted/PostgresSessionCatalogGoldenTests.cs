@@ -217,17 +217,17 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
                 after = Cursor(a.Rows[^1], columns);
             }
         }
-        foreach (var mode in new[] { "default", "time", "flat-time" })
+        foreach (var mode in new[] { "time", "flat-time" })
         {
             var activity = mode != "flat-time";
-            Walk($"page {mode}", (after, store) => store.Page(mode, 7, after, mode != "flat-time", null), SessionCatalog.OrderColumns(mode, false, activity));
-            Walk($"pinned {mode}", (after, store) => store.Page(mode, 3, after, true, null, pinnedOnly: true), SessionCatalog.OrderColumns(mode, false, activity));
+            Walk($"page {mode}", (after, store) => store.Page(mode, 7, after, mode != "flat-time", null), SessionCatalog.OrderColumns(false, activity));
+            Walk($"pinned {mode}", (after, store) => store.Page(mode, 3, after, true, null, pinnedOnly: true), SessionCatalog.OrderColumns(false, activity));
             foreach (var agent in agents)
-                Walk($"forest {mode}", (after, store) => store.Page(mode, 5, after, true, agent), SessionCatalog.OrderColumns(mode, false, false));
+                Walk($"forest {mode}", (after, store) => store.Page(mode, 5, after, true, agent), SessionCatalog.OrderColumns(false, false));
             foreach (var (by, keysOf) in new[] { ("agent", agents), ("node", nodes) })
             foreach (var key in keysOf)
             {
-                Walk($"group {by} {mode}", (after, store) => store.GroupPage(by, key, mode, 4, after), SessionCatalog.OrderColumns(mode, true, activity));
+                Walk($"group {by} {mode}", (after, store) => store.GroupPage(by, key, mode, 4, after), SessionCatalog.OrderColumns(true, activity));
             }
             // Child windows for every row, in batches, each parent continued to its end.
             foreach (var batch in ids.Chunk(100))
@@ -243,7 +243,7 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
                         compare.Same($"children {mode}", Json(a[index].Rows), Json(b[index].Rows));
                         compare.SameItems($"children {mode} total", [a[index].Total, a[index].HasMore ? 1 : 0], [b[index].Total, b[index].HasMore ? 1 : 0]);
                         if (a[index].HasMore && a[index].Rows.Length > 0)
-                            next.Add((a[index].Parent, Cursor(a[index].Rows[^1], SessionCatalog.OrderColumns(mode, true, activity))));
+                            next.Add((a[index].Parent, Cursor(a[index].Rows[^1], SessionCatalog.OrderColumns(true, activity))));
                     }
                     pending = next;
                 }
@@ -292,8 +292,8 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
             {
                 0 => store => store.Pin(id, flag),
                 1 => store => store.Archive(id, flag, descendants: true),
-                2 => store => store.Move(id, new JsonObject { ["position"] = flag ? "first" : "last" }),
-                3 => store => store.Move(id, new JsonObject { ["afterSessionId"] = other }),
+                2 => store => store.Move(id, new JsonObject { ["parentSessionId"] = flag ? null : other }),
+                3 => store => store.Move(id, new JsonObject()),
                 4 => store => store.Move(id, new JsonObject(), promote: true),
                 5 => store => store.SetParent(id, flag ? null : other),
                 _ => store =>
@@ -316,7 +316,7 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
             compare.Same("child counts after writes", Json(files.ChildCounts(batch)), Json(hosted.ChildCounts(batch)));
             compare.Same("subtree times after writes", Json(files.SubtreeTimes(batch)), Json(hosted.SubtreeTimes(batch)));
         }
-        foreach (var mode in new[] { "default", "time", "flat-time" })
+        foreach (var mode in new[] { "time", "flat-time" })
             compare.Same($"first page after writes {mode}", Json(files.Page(mode, 50, null, mode != "flat-time", null).Rows), Json(hosted.Page(mode, 50, null, mode != "flat-time", null).Rows));
 
         var kinds = compare.Failures.GroupBy(failure => failure).Select(group => $"{group.Key}: {group.Count()}");

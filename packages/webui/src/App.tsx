@@ -155,16 +155,7 @@ function formatSessionMoveError(details: ApiErrorDetails): string {
     case 'SESSION_NOT_FOUND':
     case 'TARGET_PARENT_NOT_FOUND':
     case 'PARENTSESSIONID_NOT_FOUND':
-    case 'BEFORESESSIONID_NOT_FOUND':
-    case 'AFTERSESSIONID_NOT_FOUND':
       return 'Could not move that session.\n\nReason: one of the sessions involved no longer exists. Refresh the session list and try again.'
-    case 'MULTIPLE_MOVE_ANCHORS':
-    case 'POSITION_WITH_ANCHOR_NOT_ALLOWED':
-    case 'INVALID_MOVE_POSITION':
-    case 'ANCHOR_PARENT_MISMATCH':
-    case 'BEFORE_ANCHOR_NOT_IN_TARGET_GROUP':
-    case 'AFTER_ANCHOR_NOT_IN_TARGET_GROUP':
-      return 'Could not interpret that drop target.\n\nTry dropping on the top or bottom edge to reorder, the center to make a child, or the root drop zone to detach.'
     default:
       if (backendMessage && !/^<!doctype html/i.test(backendMessage)) {
         return `Could not reorganize the sidebar.\n\nReason: ${backendMessage}\n\nStatus: ${statusLabel || 'request failed'}${code ? `\nCode: ${code}` : ''}`
@@ -2075,8 +2066,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       edge?: 'left' | 'right' | 'top' | 'bottom'
       sessionId?: string
       parentSessionId?: string | null
-      position?: 'first' | 'last'
-      updateOrder?: boolean
     } | undefined
 
     setDraggingItem(null)
@@ -2096,40 +2085,14 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       const draggedSessionId = activeData.sessionId || activeId
       if (overData?.type === 'sidebar-root-drop') {
         if (activeData.sessionPinned) return
-        void handleMoveSession(draggedSessionId, overData.updateOrder === false
-          ? { parentSessionId: null, updateOrder: false }
-          : { parentSessionId: null, position: overData.position || 'first' })
+        void handleMoveSession(draggedSessionId, { parentSessionId: null })
         return
       }
 
       if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
         if (activeData.sessionPinned) return
         if (overData.sessionId !== draggedSessionId) {
-          void handleMoveSession(draggedSessionId, overData.updateOrder === false
-            ? { parentSessionId: overData.sessionId, updateOrder: false }
-            : { parentSessionId: overData.sessionId, position: overData.position || 'first' })
-        }
-        return
-      }
-
-      if (overData?.type === 'sidebar-session-before' && overData.sessionId) {
-        if (activeData.sessionPinned) return
-        if (overData.sessionId !== draggedSessionId) {
-          void handleMoveSession(draggedSessionId, {
-            parentSessionId: overData.parentSessionId ?? null,
-            beforeSessionId: overData.sessionId,
-          })
-        }
-        return
-      }
-
-      if (overData?.type === 'sidebar-session-after' && overData.sessionId) {
-        if (activeData.sessionPinned) return
-        if (overData.sessionId !== draggedSessionId) {
-          void handleMoveSession(draggedSessionId, {
-            parentSessionId: overData.parentSessionId ?? null,
-            afterSessionId: overData.sessionId,
-          })
+          void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId })
         }
         return
       }
@@ -2257,8 +2220,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           })
         }
         const priorityByType: Record<string, number> = {
-          'sidebar-session-before': 0,
-          'sidebar-session-after': 0,
           'sidebar-session-child': 1,
           'sidebar-root-drop': 1,
           tab: 0,

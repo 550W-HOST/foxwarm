@@ -61,13 +61,13 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         string? parent = null,
         string agent = "main",
         string node = "master",
-        double? order = null
+        double? legacyOrder = null
     )
     {
         var row = Row(id, time, parent, agent);
         row["currentNode"] = node;
-        if (order is not null)
-            row["sidebarOrder"] = order;
+        if (legacyOrder is not null)
+            row["sidebarOrder"] = legacyOrder;
         return row;
     }
 
@@ -256,7 +256,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         catalog.Upsert([Row("shared", 0)]);
         Assert.Equal("exact", catalog.Resolve("shared")["kind"]!.GetValue<string>());
         catalog.Upsert(Enumerable.Range(0, 150).Select(index => Row("child-" + index, index, "alpha/a")));
-        var children = catalog.Children([("alpha/a", null), ("self", null)], "default", 4, null);
+        var children = catalog.Children([("alpha/a", null), ("self", null)], "time", 4, null);
         Assert.Equal(151, children[0].Total);
         Assert.Equal(4, children[0].Rows.Length);
         Assert.True(children[0].HasMore);
@@ -312,7 +312,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             catalog.Children(Enumerable.Range(0, 101).Select(index => ("s" + index, (JsonArray?)null)).ToArray(), "time", 1, null)
         );
         Assert.Throws<InvalidDataException>(() =>
-            catalog.Children([("one", null)], "default", 1, "main")
+            catalog.Children([("one", null)], "flat-time", 1, "main")
         );
         Assert.Throws<InvalidDataException>(() => catalog.GroupCounts("other", true));
     }
@@ -841,6 +841,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         using var subject = Create();
         var catalog = subject.Store;
         catalog.Initialize();
+        // A saved order left by the retired manual Sidebar order is ignored.
         var ordered = Row("ordered", 1);
         ordered["sidebarOrder"] = 1;
         catalog.Upsert([
@@ -850,10 +851,6 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             Row("newer-alone", 50),
             Row("oldest", 2),
         ]);
-        Assert.Equal(
-            ["ordered", "quiet-parent", "newer-alone", "oldest"],
-            Ids(catalog.Page("default", 10, null, true, null).Rows)
-        );
         Assert.Equal(
             ["quiet-parent", "newer-alone", "oldest", "ordered"],
             Ids(catalog.Page("time", 10, null, true, null).Rows)
@@ -876,7 +873,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Pages_order_ids_by_bytes_and_saved_order_before_unordered_rows()
+    public void Pages_order_equal_times_by_id_bytes()
     {
         using var subject = Create();
         var catalog = subject.Store;
@@ -888,11 +885,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             .ToArray();
         Assert.Equal(expected, Ids(catalog.Page("flat-time", 20, null, false, null).Rows));
         Assert.Equal(expected, Ids(catalog.List()));
-        var reordered = catalog.Move("Z", new JsonObject { ["position"] = "first" });
-        Assert.Equal(1000, SessionCatalog.Number(catalog.Get("Z")!["sidebarOrder"]));
-        Assert.Contains("Z", reordered.ChangedIds);
-        var page = Ids(catalog.Page("default", 20, null, true, null).Rows);
-        Assert.Equal("Z", page[0]);
+        Assert.Equal(expected, Ids(catalog.Page("time", 20, null, true, null).Rows));
         // Paging through two at a time gives the same order.
         var all = new List<string>();
         JsonArray? after = null;
@@ -996,14 +989,14 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         // Children stay under their real parent and are not group members in tree modes,
         // even when they belong to another Agent or run on another Node.
         Assert.Equal(["alpha/loose", "alpha/main"], GroupMembers(catalog, "agent", "alpha", "time"));
-        Assert.Equal(["beta/two"], GroupMembers(catalog, "agent", "beta", "default"));
-        Assert.Equal(["alpha/main"], GroupMembers(catalog, "node", "box", "default"));
+        Assert.Equal(["beta/two"], GroupMembers(catalog, "agent", "beta", "time"));
+        Assert.Equal(["alpha/main"], GroupMembers(catalog, "node", "box", "time"));
         Assert.Equal(["main", "0905_aaaaa", "alpha/loose"], GroupMembers(catalog, "node", "master", "time"));
         // Flat members are every unpinned row of the group, by recency.
         Assert.Equal(["alpha/loose", "alpha/main", "alpha/nested"], GroupMembers(catalog, "agent", "alpha", "flat-time"));
         Assert.Equal(["0905_child", "alpha/main", "alpha/nested"], GroupMembers(catalog, "node", "box", "flat-time"));
         // The pinned section is paged alone.
-        Assert.Equal(["alpha/pinned"], Ids(catalog.Page("default", 10, null, true, null, pinnedOnly: true).Rows));
+        Assert.Equal(["alpha/pinned"], Ids(catalog.Page("time", 10, null, true, null, pinnedOnly: true).Rows));
         Assert.Equal(["alpha/pinned"], Ids(catalog.Page("flat-time", 10, null, true, null, pinnedOnly: true).Rows));
         Assert.Equal(
             new Dictionary<string, string> { ["beta/one"] = "master", ["beta/two"] = "gone" },
@@ -1015,30 +1008,29 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Default_group_pages_use_saved_order_and_continue_by_keyset()
+    public void Group_pages_ignore_a_legacy_saved_order_and_continue_by_keyset()
     {
         using var subject = Create();
         var catalog = subject.Store;
         catalog.Upsert([
-            NodeRow("gamma/a", 10, agent: "gamma", order: 2),
-            NodeRow("gamma/b", 20, agent: "gamma", order: 1),
+            NodeRow("gamma/a", 10, agent: "gamma", legacyOrder: 2),
+            NodeRow("gamma/b", 20, agent: "gamma", legacyOrder: 1),
             NodeRow("gamma/c", 30, agent: "gamma"),
             NodeRow("gamma/d", 40, agent: "gamma"),
         ]);
-        Assert.Equal(["gamma/b", "gamma/a", "gamma/d", "gamma/c"], GroupMembers(catalog, "agent", "gamma", "default"));
         Assert.Equal(["gamma/d", "gamma/c", "gamma/b", "gamma/a"], GroupMembers(catalog, "agent", "gamma", "time"));
-        var first = catalog.GroupPage("agent", "gamma", "default", 2, null);
+        var first = catalog.GroupPage("agent", "gamma", "time", 2, null);
         Assert.True(first.HasMore);
-        var after = new JsonArray(0, 0, 2, -10, "gamma/a");
-        var rest = catalog.GroupPage("agent", "gamma", "default", 2, after);
-        Assert.Equal(["gamma/d", "gamma/c"], Ids(rest.Rows));
+        Assert.Equal(["gamma/d", "gamma/c"], Ids(first.Rows));
+        var rest = catalog.GroupPage("agent", "gamma", "time", 2, new JsonArray(0, -30, "gamma/c"));
+        Assert.Equal(["gamma/b", "gamma/a"], Ids(rest.Rows));
         Assert.False(rest.HasMore);
         // A start key below every member continues from the first row.
-        var start = catalog.GroupPage("agent", "gamma", "default", 10, new JsonArray(-1, 0, 0, 0, ""));
-        Assert.Equal(["gamma/b", "gamma/a", "gamma/d", "gamma/c"], Ids(start.Rows));
+        var start = catalog.GroupPage("agent", "gamma", "time", 10, new JsonArray(-1, 0, ""));
+        Assert.Equal(["gamma/d", "gamma/c", "gamma/b", "gamma/a"], Ids(start.Rows));
         // A fractional key part still compares numerically.
-        var fractional = catalog.GroupPage("agent", "gamma", "default", 10, new JsonArray(0, 0, 1.5, 0, ""));
-        Assert.Equal(["gamma/a", "gamma/d", "gamma/c"], Ids(fractional.Rows));
+        var fractional = catalog.GroupPage("agent", "gamma", "time", 10, new JsonArray(0, -25.5, ""));
+        Assert.Equal(["gamma/b", "gamma/a"], Ids(fractional.Rows));
     }
 
     [Fact]
@@ -1165,27 +1157,31 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Moves_rank_siblings_and_a_failed_notification_still_reports_the_commit()
+    public void Moves_change_only_the_parent_and_a_failed_notification_still_reports_the_commit()
     {
         using var subject = Create();
         var catalog = subject.Store;
         catalog.Initialize();
         catalog.Upsert([Row("root", 0), Row("a", 1, " root\u00A0"), Row("b", 2, "root"), Row("c", 3, "root")]);
-        var moved = catalog.Move("c", new JsonObject { ["afterSessionId"] = "a" });
-        Assert.Equal("root", moved.Result["parentSessionId"]!.GetValue<string>());
-        Assert.Equal(
-            [1000, 2000, 3000],
-            new[] { "b", "a", "c" }.Select(id => SessionCatalog.Number(catalog.Get(id)!["sidebarOrder"])!.Value).ToArray()
-        );
+        var moved = catalog.Move("c", new JsonObject { ["parentSessionId"] = "b" });
+        Assert.Equal("b", moved.Result["parentSessionId"]!.GetValue<string>());
+        Assert.Equal("root", moved.Result["previousParentSessionId"]!.GetValue<string>());
+        Assert.Equal(["c"], moved.ChangedIds);
+        // A move that keeps the parent changes nothing; siblings have no saved order.
+        var revision = catalog.Revision;
+        Assert.Empty(catalog.Move("b", new JsonObject { ["parentSessionId"] = "root" }).ChangedIds);
+        Assert.Empty(catalog.Move("b", new JsonObject()).ChangedIds);
+        Assert.Equal(revision, catalog.Revision);
+        Assert.Null(catalog.Get("b")!["sidebarOrder"]);
         var promoted = catalog.Move("a", new JsonObject(), promote: true);
         Assert.Equal("promote-to-root", promoted.Result["operation"]!.GetValue<string>());
         Assert.Null(catalog.Get("a")!["parentSessionId"]);
-        Assert.Equal(1000, SessionCatalog.Number(catalog.Get("a")!["sidebarOrder"]));
         catalog.Move("a", new JsonObject { ["parentSessionId"] = null });
         Assert.Null(catalog.Get("a")!["parentSessionId"]);
-        Assert.Throws<SessionPresentationException>(() =>
-            catalog.Move("a", new JsonObject { ["beforeSessionId"] = "a" })
+        var self = Assert.Throws<SessionPresentationException>(() =>
+            catalog.Move("a", new JsonObject { ["parentSessionId"] = "a" })
         );
+        Assert.Equal("SELF_PARENT_NOT_ALLOWED", self.Code);
         catalog.Changed += () => throw new IOException("notification failed");
         var error = Assert.Throws<PresentationCommittedException>(() => catalog.Pin("a", true));
         Assert.True(error.Change.Result["pinned"]!.GetValue<bool>());

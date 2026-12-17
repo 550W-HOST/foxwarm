@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
+import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
 import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
@@ -57,7 +57,6 @@ export interface Session {
   displayName?: string
   archived?: boolean
   pinned?: boolean
-  sidebarOrder?: number | null
   currentNode?: string | null
   cwd?: string | null
   model?: string | null
@@ -125,11 +124,7 @@ interface SessionListCoreProps {
 }
 
 export interface SessionMoveRequest {
-  parentSessionId?: string | null
-  beforeSessionId?: string | null
-  afterSessionId?: string | null
-  position?: 'first' | 'last'
-  updateOrder?: boolean
+  parentSessionId: string | null
 }
 
 type SessionListViewMode = SessionListOrderMode
@@ -153,7 +148,7 @@ const FOXWARM_TOKEN_KEY = 'foxwarm_token'
 const MORE_VISIBLE_CHILDREN_STEP = 10
 const MORE_VISIBLE_ROOTS_STEP = 50
 
-const SESSION_LIST_VIEW_MODES: SessionListViewMode[] = ['default', 'time', 'flat-time']
+const SESSION_LIST_VIEW_MODES: SessionListViewMode[] = ['time', 'flat-time']
 
 const SESSION_LIST_GROUPING_LABELS = {
   none: 'sessionList.group.none',
@@ -162,19 +157,16 @@ const SESSION_LIST_GROUPING_LABELS = {
 } as const satisfies Record<SessionListGrouping, string>
 
 const SESSION_LIST_VIEW_MODE_LABELS = {
-  default: 'sessionList.view.default',
   time: 'sessionList.view.time',
   'flat-time': 'sessionList.view.flat',
 } as const satisfies Record<SessionListViewMode, string>
 
 const SESSION_LIST_VIEW_MODE_ICONS = {
-  default: ListTree,
   time: Clock3,
   'flat-time': Rows3,
 } as const
 
 const SESSION_LIST_VIEW_MODE_TITLES = {
-  default: 'sessionList.view.defaultTitle',
   time: 'sessionList.view.timeTitle',
   'flat-time': 'sessionList.view.flatTitle',
 } as const satisfies Record<SessionListViewMode, string>
@@ -182,9 +174,11 @@ const SESSION_LIST_VIEW_MODE_TITLES = {
 const loadStoredSessionListViewMode = (mobile: boolean): SessionListViewMode => {
   try {
     const stored = localStorage.getItem(mobile ? MOBILE_SESSION_LIST_VIEW_MODE_KEY : SESSION_LIST_VIEW_MODE_KEY)
+    // The retired manual-order view is read as Time; the list stores its current mode on mount.
+    if (stored === 'default') return 'time'
     if (SESSION_LIST_VIEW_MODES.includes(stored as SessionListViewMode)) return stored as SessionListViewMode
   } catch { /* Preferences are optional when browser storage is unavailable. */ }
-  return mobile ? 'flat-time' : 'default'
+  return mobile ? 'flat-time' : 'time'
 }
 
 const getStoredAuthToken = () => {
@@ -304,7 +298,7 @@ function SidebarDropZone({
   )
 }
 
-function SidebarRootDropZone({ visible, disabled, allowOrder }: { visible: boolean; disabled?: boolean; allowOrder: boolean }) {
+function SidebarRootDropZone({ visible, disabled }: { visible: boolean; disabled?: boolean }) {
   const { t } = useI18n()
   const { setNodeRef, isOver } = useDroppable({
     id: 'sidebar-root-drop',
@@ -312,7 +306,6 @@ function SidebarRootDropZone({ visible, disabled, allowOrder }: { visible: boole
     data: {
       type: 'sidebar-root-drop',
       parentSessionId: null,
-      ...(allowOrder ? { position: 'first' } : { updateOrder: false }),
     },
   })
 
@@ -338,71 +331,26 @@ function SidebarRootDropZone({ visible, disabled, allowOrder }: { visible: boole
   )
 }
 
-function SessionRowDropLayer({
-  session,
-  parentSessionId,
-  disabled,
-  allowReorder,
-  allowParentDrop,
-}: {
-  session: Session
-  parentSessionId: string | null
-  disabled?: boolean
-  allowReorder: boolean
-  allowParentDrop: boolean
-}) {
+function SessionRowDropLayer({ session, disabled }: { session: Session; disabled?: boolean }) {
   const { t } = useI18n()
-  if (!allowReorder && !allowParentDrop) return null
-
   return (
     <div className={`pointer-events-none absolute inset-0 z-10 rounded ${disabled ? 'hidden' : ''}`}>
-      {allowReorder && (
-        <SidebarDropZone
-          id={`sidebar-session-before:${session.id}`}
-          disabled={disabled}
-          data={{
-            type: 'sidebar-session-before',
-            sessionId: session.id,
-            parentSessionId,
-          }}
-          className="pointer-events-none absolute inset-x-0 top-0 h-[28%]"
-        >
-          {(isOver) => isOver ? <div className="absolute inset-x-2 top-0 h-0.5 rounded-full bg-fw-accent ring-2 ring-fw-accent/20" /> : null}
-        </SidebarDropZone>
-      )}
-      {allowParentDrop && (
-        <SidebarDropZone
-          id={`sidebar-session-child:${session.id}`}
-          disabled={disabled}
-          data={{
-            type: 'sidebar-session-child',
-            sessionId: session.id,
-            parentSessionId: session.id,
-            ...(allowReorder ? { position: 'first' } : { updateOrder: false }),
-          }}
-          className="pointer-events-none absolute inset-x-0 top-[28%] bottom-[28%]"
-        >
-          {(isOver) => isOver ? (
-            <div className="absolute inset-x-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md border border-fw-accent-border bg-fw-accent-surface/95 px-2 py-1 text-[11px] font-medium text-fw-accent shadow-sm dark:border-fw-accent-border/60 dark:bg-fw-accent-surface-strong/95 dark:text-fw-accent">
-              {t('sessionList.drop.child')}
-            </div>
-          ) : null}
-        </SidebarDropZone>
-      )}
-      {allowReorder && (
-        <SidebarDropZone
-          id={`sidebar-session-after:${session.id}`}
-          disabled={disabled}
-          data={{
-            type: 'sidebar-session-after',
-            sessionId: session.id,
-            parentSessionId,
-          }}
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[28%]"
-        >
-          {(isOver) => isOver ? <div className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-fw-accent ring-2 ring-fw-accent/20" /> : null}
-        </SidebarDropZone>
-      )}
+      <SidebarDropZone
+        id={`sidebar-session-child:${session.id}`}
+        disabled={disabled}
+        data={{
+          type: 'sidebar-session-child',
+          sessionId: session.id,
+          parentSessionId: session.id,
+        }}
+        className="pointer-events-none absolute inset-x-0 top-[28%] bottom-[28%]"
+      >
+        {(isOver) => isOver ? (
+          <div className="absolute inset-x-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md border border-fw-accent-border bg-fw-accent-surface/95 px-2 py-1 text-[11px] font-medium text-fw-accent shadow-sm dark:border-fw-accent-border/60 dark:bg-fw-accent-surface-strong/95 dark:text-fw-accent">
+            {t('sessionList.drop.child')}
+          </div>
+        ) : null}
+      </SidebarDropZone>
     </div>
   )
 }
@@ -575,7 +523,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const draggingSessionId = activeDragData?.type === 'session' ? activeDragData.sessionId || null : null
   const draggingPinnedSession = activeDragData?.type === 'session' && !!activeDragData.sessionPinned
 
-  const allowSidebarOrder = viewMode === 'default'
   const allowParentDrop = viewMode !== 'flat-time'
 
   const normalizedFilterQuery = filterText.trim().toLowerCase()
@@ -1326,19 +1273,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const agentTagId = showAgentTags && !inAgentGroup ? getSessionListAgentTag(session, title, parentSession) : null
     const agentTag = agentTagId ? { id: agentTagId, label: agentName(agentTagId) } : null
     const isCurrentSession = resolvedCurrentSessionId === session.id
-    const rowParentSessionId = visibleParentMap.get(session.id) || null
-    const targetParentWouldCreateCycle = rowParentSessionId
-      ? rowParentSessionId === draggingSessionId || isDescendantOf(rowParentSessionId, draggingSessionId)
-      : false
     const disableSidebarDrop = !draggingSessionId
       || !sessionDragEnabled
       || isFiltering
-      || !allowParentDrop && !allowSidebarOrder
+      || !allowParentDrop
       || draggingPinnedSession
       || !!session.pinned
       || draggingSessionId === session.id
       || isDescendantOf(session.id, draggingSessionId)
-      || targetParentWouldCreateCycle
       // A drop across groups would change a Session's Agent or Node.
       || !!draggingSessionId && rowGroupKeys.get(session.id) !== rowGroupKeys.get(draggingSessionId)
 
@@ -1452,13 +1394,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         >
           <>
             {rowConnector}
-              <SessionRowDropLayer
-                session={session}
-                parentSessionId={rowParentSessionId}
-                disabled={disableSidebarDrop}
-                allowReorder={allowSidebarOrder}
-                allowParentDrop={allowParentDrop}
-              />
+              {allowParentDrop && <SessionRowDropLayer session={session} disabled={disableSidebarDrop} />}
               <SessionRowContent
                 session={session}
                 title={title}
@@ -1750,7 +1686,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
           </div>
-          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} allowOrder={allowSidebarOrder} />
+          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} />
         </div>
 
         )}

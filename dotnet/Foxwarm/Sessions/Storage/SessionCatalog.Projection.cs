@@ -13,7 +13,6 @@ internal sealed partial class SessionCatalog
         "displayName",
         "archived",
         "pinned",
-        "sidebarOrder",
     ];
     private static readonly string[] Efforts = ["none", "low", "medium", "high", "xhigh", "max"];
 
@@ -154,7 +153,6 @@ internal sealed partial class SessionCatalog
         foreach (
             var key in new[]
             {
-                "sidebarOrder",
                 "vectorIndexPosition",
                 "compactThresholdTokens",
                 "busyStartedAt",
@@ -254,7 +252,6 @@ internal sealed partial class SessionCatalog
                 "pinned",
                 "stopping",
                 "verbose",
-                "sidebarOrder",
                 "busyStartedAt",
                 "compactThresholdTokens",
             }

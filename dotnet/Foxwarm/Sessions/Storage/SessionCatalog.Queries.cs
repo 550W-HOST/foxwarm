@@ -65,24 +65,10 @@ internal sealed partial class SessionCatalog
 
     // Tree-mode Sidebar queries rank by subtree activity; Flat, Architecture and every other
     // reader keep ranking by the row's own last message time.
-    internal static string[] OrderColumns(string mode, bool child = false, bool activity = false)
+    internal static string[] OrderColumns(bool child = false, bool activity = false)
     {
         var rank = activity ? "subtree_rank" : "recent_rank";
-        return child
-            ? mode == "default"
-                ? ["archived", "sidebar_order_missing", "sidebar_order_value", rank, "session_id"]
-                : ["archived", rank, "session_id"]
-            : mode == "default"
-                ?
-                [
-                    "pinned_rank",
-                    "archived",
-                    "sidebar_order_missing",
-                    "sidebar_order_value",
-                    rank,
-                    "session_id",
-                ]
-                : ["pinned_rank", "archived", rank, "session_id"];
+        return child ? ["archived", rank, "session_id"] : ["pinned_rank", "archived", rank, "session_id"];
     }
 
     private static object?[] CursorArgs(JsonArray key) =>
@@ -190,7 +176,7 @@ internal sealed partial class SessionCatalog
     {
         lock (gate)
         {
-            var columns = OrderColumns(mode, false, mode != "flat-time" && agent is null);
+            var columns = OrderColumns(false, mode != "flat-time" && agent is null);
             var terms = new List<string>();
             var args = new List<object?>();
             string Param(object? value)
@@ -253,7 +239,7 @@ internal sealed partial class SessionCatalog
         {
             EnsureInitialized();
             var activity = agent is null && mode != "flat-time";
-            var columns = OrderColumns(mode, true, activity);
+            var columns = OrderColumns(true, activity);
             var args = new List<object?>();
             var branches = new List<string>();
             string Param(object? value)
@@ -264,7 +250,6 @@ internal sealed partial class SessionCatalog
             var index =
                 agent is not null ? "idx_session_catalog_parent_agent_architecture"
                 : !activity ? "idx_session_catalog_parent_time"
-                : mode == "default" ? "idx_session_catalog_parent_activity_default"
                 : "idx_session_catalog_parent_activity";
             foreach (var request in requests)
             {

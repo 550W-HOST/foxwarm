@@ -46,7 +46,6 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         "display_name",
         "archived",
         "pinned",
-        "sidebar_order",
         "last_message_time",
         "message_count",
         "busy",
@@ -435,17 +434,6 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         return rows;
     }
 
-    IReadOnlyList<JsonObject> ICatalogRowView.SiblingRows(string? parent, string exclude) =>
-        Storable(parent)
-            ? Rows(
-                Current,
-                $"SELECT {Columns} FROM session_catalog WHERE NULLIF(btrim(parent_reference,$1),'') IS NOT DISTINCT FROM $2 AND session_id<>$3 ORDER BY session_id",
-                SessionCatalogRules.Spaces,
-                parent,
-                exclude
-            )
-            : [];
-
     // ---- Writing ------------------------------------------------------------------------
 
     // A SQLite STRICT INTEGER column takes only integral values; so does this one.
@@ -483,7 +471,6 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             Text(row["displayName"]),
             SessionCatalog.Flag(row["archived"]) ? 1L : 0L,
             SessionCatalog.Flag(row["pinned"]) ? 1L : 0L,
-            Value(SessionCatalog.Number(row["sidebarOrder"])),
             SessionCatalog.Number(meta?["lastMessageTime"]) ?? 0,
             Integer(SessionCatalog.Number(meta?["messageCount"]) ?? 0),
             SessionCatalog.Flag(row["busy"]) ? 1L : 0L,

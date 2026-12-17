@@ -38,7 +38,6 @@ internal sealed record SessionMetadata(
     double LastMessageTime,
     bool Archived,
     bool Pinned,
-    double? SidebarOrder,
     string? Model,
     string? Effort,
     double CachedTokens,
@@ -420,10 +419,6 @@ internal sealed partial class SessionOwner
                 Number(state.Meta["lastMessageTime"]),
                 Flag(envelope["archived"]),
                 Flag(envelope["pinned"]),
-                envelope["sidebarOrder"] is JsonValue order
-                && order.TryGetValue<double>(out var rawOrder)
-                    ? rawOrder
-                    : null,
                 ExternalRuntimeState.IsExternal(envelope)
                     ? Text(envelope["externalRuntime"]?["model"])
                     : Text(envelope["model"]),

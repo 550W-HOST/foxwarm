@@ -1,4 +1,4 @@
-export type SessionListOrderMode = 'default' | 'time' | 'flat-time'
+export type SessionListOrderMode = 'time' | 'flat-time'
 
 export function getSessionListChildDisclosure(options: {
   boundedTotal?: number

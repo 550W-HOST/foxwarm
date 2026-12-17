@@ -148,9 +148,9 @@ internal sealed partial class SessionListQueries
             var members = candidates
                 .Where(row => InGroup(row, by, read.Key, mode))
                 .Where(row =>
-                    read.After is null || Compare(Key(row, mode, true, tree), read.After) > 0
+                    read.After is null || Compare(Key(row, true, tree), read.After) > 0
                 )
-                .OrderBy(row => Key(row, mode, true, tree), Comparer<JsonArray>.Create(Compare))
+                .OrderBy(row => Key(row, true, tree), Comparer<JsonArray>.Create(Compare))
                 .ToArray();
             var selected = members.Take(read.Take).ToArray();
             var more = read.Page.HasMore || members.Length > read.Take;

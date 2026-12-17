@@ -40,7 +40,6 @@ internal static class SessionPresentation
             ["lastMessageTime"] = meta.LastMessageTime,
             ["archived"] = meta.Archived,
             ["pinned"] = meta.Pinned,
-            ["sidebarOrder"] = meta.SidebarOrder,
             ["runtimeState"] = runtime,
             // Stored lookup aliases are reported under their canonical keys.
             ["model"] = catalog.Canonical(meta.Model),

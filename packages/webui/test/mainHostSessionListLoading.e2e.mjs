@@ -207,7 +207,7 @@ async function chooseDisplay(page, label) {
 }
 const noRows = page => page.$$eval(ROWS, rows => rows.length).then(count => assert.equal(count, 0))
 
-test('a changed view: grouped Time mode and ungrouping load in place, and a failure offers Retry', async () => {
+test('a changed view: grouped Flat mode and ungrouping load in place, and a failure offers Retry', async () => {
   const { fixture, gate: currentGate } = await start('session-list-loading-view')
   const errors = []
   try {
@@ -223,9 +223,9 @@ test('a changed view: grouped Time mode and ungrouping load in place, and a fail
     await page.waitForSelector(`${LIST} [data-session-group]`, { visible: true })
     await page.waitForFunction((rows, ids) => ids.every(id => [...document.querySelectorAll(rows)].some(row => row.dataset.sessionId === id)), { timeout: 15_000 }, ROWS, [alpha, bravo])
 
-    // Grouped Time mode with a selected Session: loading in place of the old view, then Retry.
-    gate.match = url => url.searchParams.get('mode') === 'time'; gate.mode = 'hold'
-    await chooseDisplay(page, '按时间')
+    // Grouped Flat mode with a selected Session: loading in place of the old view, then Retry.
+    gate.match = url => url.searchParams.get('mode') === 'flat-time'; gate.mode = 'hold'
+    await chooseDisplay(page, '平铺')
     await page.waitForSelector(LOADING, { visible: true })
     await noRows(page); assert.equal(await page.$(START), null)
     await gate.fail()
@@ -247,7 +247,7 @@ test('a changed view: grouped Time mode and ungrouping load in place, and a fail
     assert.equal(await page.$(`${LIST} [data-session-group]`), null)
 
     // A successful change just replaces the rows.
-    await chooseDisplay(page, '默认')
+    await chooseDisplay(page, '按时间')
     await page.waitForFunction((rows, count) => document.querySelectorAll(rows).length >= count, { timeout: 15_000 }, ROWS, 2)
     assert.equal(await page.$(FAILED), null)
     assert.deepEqual(errors, [])

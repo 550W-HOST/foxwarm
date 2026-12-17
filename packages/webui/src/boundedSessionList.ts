@@ -93,7 +93,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   // a branch the user opens by hand shows at least three of its most recent children.
   const childWindow = options.childWindow
   const initialBranchTarget = useCallback((loaded: number, opened = false) => childWindow === 'recent' ? (opened ? OPENED_BRANCH_WINDOW : INITIAL_BRANCH_WINDOW) : Math.max(childLimit, loaded), [childWindow, childLimit])
-  const [mode, setModeState] = useState<SessionListOrderMode>('default'); const [query, setQueryState] = useState('')
+  const [mode, setModeState] = useState<SessionListOrderMode>('time'); const [query, setQueryState] = useState('')
   const [grouping, setGroupingState] = useState<SessionListGrouping>(() => options.groupable ? loadStoredSessionListGrouping() : 'none')
   // Groups follow the branch rules: an initial window of recently active members, a hand-opened
   // minimum, explicit counts kept across refreshes, and disclosure held in memory.

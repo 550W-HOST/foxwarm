@@ -27,27 +27,6 @@ internal sealed partial class SessionCatalog
         .GetCultureInfo("en-US")
         .CompareInfo;
 
-    internal static int CompareSidebar(JsonObject left, JsonObject right)
-    {
-        var compared = Flag(left["archived"]).CompareTo(Flag(right["archived"]));
-        if (compared != 0)
-            return compared;
-        var a = Number(left["sidebarOrder"]);
-        var b = Number(right["sidebarOrder"]);
-        if (a is not null && b is not null && a != b)
-            return a.Value.CompareTo(b.Value);
-        if (a is not null && b is null)
-            return -1;
-        if (a is null && b is not null)
-            return 1;
-        compared = (Number(right["meta"]?["lastMessageTime"]) ?? 0).CompareTo(
-            Number(left["meta"]?["lastMessageTime"]) ?? 0
-        );
-        return compared != 0
-            ? compared
-            : SidebarCollation.Compare(Text(left["id"])!, Text(right["id"])!, CompareOptions.None);
-    }
-
     public Func<JsonObject[], IDisposable>? BeforePresentationMutation { get; set; }
 
     private PresentationChange CommitPresentation(
@@ -123,12 +102,4 @@ internal sealed partial class SessionCatalog
                 )
             )
             .ToArray();
-
-    IReadOnlyList<JsonObject> ICatalogRowView.SiblingRows(string? parent, string exclude) =>
-        Rows(
-            $"SELECT {Columns} FROM session_catalog WHERE NULLIF(trim(parent_reference,$p0),'') IS $p1 AND session_id<>$p2 ORDER BY session_id",
-            SessionCatalogRules.Spaces,
-            parent,
-            exclude
-        );
 }
