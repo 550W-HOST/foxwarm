@@ -174,13 +174,14 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         foreach (var match in matches) match.Abort();
     }
 
+    internal JsonObject Methods() => new()
+    {
+        ["hosted"] = true, ["accountsUrl"] = origin.GetLeftPart(UriPartial.Authority), ["tenant"] = slug,
+        ["providers"] = new JsonArray("github", "google"),
+    };
+
     internal void Register(WebApplication app)
     {
-        app.MapGet("/api/auth/methods", () => AccountServer.Json(new JsonObject
-        {
-            ["accountsUrl"] = origin.GetLeftPart(UriPartial.Authority), ["tenant"] = slug,
-            ["providers"] = new JsonArray("github", "google"),
-        }));
         app.MapPost("/api/auth/signout", async (HttpContext context) =>
         {
             if (context.Features.Get<Login>() is { } login)

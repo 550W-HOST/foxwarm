@@ -203,7 +203,9 @@ public sealed class AccountProcessTests
         const string members = "/setup/members";
         const string target = "&tenant=alpha&host=" + Tenant + "&return=%2Fbase%2Fhello%3Fref%3D1";
         Assert.Equal(404, (await Call(replica.FrontPort, Apex, "GET", "/base/api/auth/methods")).Status);
-        Assert.Equal("https://" + Apex, (string?)(await Call(replica.FrontPort, Tenant, "GET", "/base/api/auth/methods")).Json["accountsUrl"]);
+        var methods = (await Call(replica.FrontPort, Tenant, "GET", "/base/api/auth/methods")).Json;
+        Assert.Equal("https://" + Apex, (string?)methods["accountsUrl"]);
+        Assert.True((bool)methods["hosted"]!);
         var expired = await Account("/api/spaces/alpha/enter", alice);
         await db.ExecuteOwnerAsync("UPDATE account_signin_grants SET expires_at=now()-interval '1 minute'");
         Assert.Equal(401, (await Exchange(expired.Grant)).Status);

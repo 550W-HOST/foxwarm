@@ -17,6 +17,10 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
     private readonly TenantAccounts? accounts;
     private readonly string? reservedOperatorHost;
 
+    // Every tenant serving the WebUI answers the sign-in page's methods request, with or without
+    // account sign-in, so the page leaves out self-hosted guidance.
+    private readonly bool signInMethods;
+
     internal TenantHttpAuthentication(
         IStorageContext storage,
         TenantServer? server,
@@ -32,6 +36,7 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
         if (server is null)
             return;
         PublicHost = new(server.PublicUrl, server.OwnsHostname, server.Slug, "tenant-" + server.TenantId);
+        signInMethods = webUiEnabled;
         if (webUiEnabled && storage is PostgresStorageContext tenant
             && server is { AccountsOrigin: { } origin, Slug: { } slug })
             accounts = new(tenant.Database, origin, slug, server.PublicUrl.Port);
@@ -50,10 +55,18 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
                 await next();
         });
 
-    public void Register(WebApplication app) => accounts?.Register(app);
+    public void Register(WebApplication app)
+    {
+        if (signInMethods)
+            app.MapGet(
+                "/api/auth/methods",
+                () => AccountServer.Json(accounts?.Methods() ?? new JsonObject { ["hosted"] = true })
+            );
+        accounts?.Register(app);
+    }
 
     public bool IsPublicAuthRoute(HttpRequest request) =>
-        accounts is not null && request.Method == "GET" && request.Path == "/api/auth/methods";
+        signInMethods && request.Method == "GET" && request.Path == "/api/auth/methods";
 
     public bool HasLoginCandidate(HttpRequest request) =>
         accounts is not null && TenantAccounts.HasCandidate(request);

@@ -89,6 +89,10 @@ public sealed partial class HostedStartupTests
             using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{replica.PublicPort}") };
             client.DefaultRequestHeaders.Host = PostgresServer.Tenant + ".test";
             Assert.False((await client.GetAsync("api/platform-usage")).IsSuccessStatusCode);
+            // The public sign-in methods say the tenant is hosted, here without account sign-in.
+            var methods = (await client.GetFromJsonAsync<JsonObject>("api/auth/methods"))!;
+            Assert.True((bool)methods["hosted"]!);
+            Assert.False(methods.ContainsKey("accountsUrl"));
             client.DefaultRequestHeaders.Authorization = new("Bearer", storage!.Credentials.Read(InstanceCredentialName.HttpToken));
             Task<JsonNode?> Status() => client.GetFromJsonAsync<JsonNode>("api/platform-usage");
             var status = (await Status())!;

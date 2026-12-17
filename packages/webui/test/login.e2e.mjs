@@ -13,7 +13,7 @@ const requests = []
 const coldRequests = []
 let coldAuthStatus = 200, coldAlwaysLogin = false
 // A hosted tenant with account sign-in: methods published, grants exchanged for a login.
-const hosted = { grants: [], grantStatus: 200, held: null, methods: { accountsUrl: 'https://cloud.example.test', tenant: 'alpha', providers: ['github', 'google'] } }
+const hosted = { grants: [], grantStatus: 200, held: null, methods: { hosted: true, accountsUrl: 'https://cloud.example.test', tenant: 'alpha', providers: ['github', 'google'] } }
 before(async () => {
   html = await readFile(new URL('../public/login.html', import.meta.url), 'utf8')
   server = createServer(async (req, res) => {
@@ -31,6 +31,9 @@ before(async () => {
       res.writeHead(200, { 'Content-Type': 'text/html' })
       res.end(req.url === '/cold/' ? (hasCookie && !coldAlwaysLogin ? '<h1>Signed in</h1>' : html) : 'probe'); return
     }
+    // A hosted tenant without account sign-in: token sign-in only, still hosted.
+    if (req.url === '/token-only/api/auth/methods') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ hosted: true })); return }
+    if (req.url === '/token-only/login.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return }
     if (req.url.startsWith('/hosted/')) {
       if (req.url === '/hosted/api/auth/methods') { if (hosted.methodsHeld) await hosted.methodsHeld; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hosted.methods)); return }
       if (req.url === '/hosted/api/auth' && req.method === 'POST') {
@@ -347,7 +350,29 @@ test('published account sign-in puts provider buttons first and keeps the token 
       assert.equal(await page.$eval('#loginForm', el => el.hidden), false)
       assert.equal(await page.$eval('#token', el => document.activeElement === el), true)
       assert.equal(await page.$eval('#showToken', el => el.hidden), true)
+      // The installer link and `foxwarmctl link` exist only on a self-hosted computer.
+      assert.deepEqual(await page.$eval('#tokenHint', el => [el.hidden, el.textContent, el.getBoundingClientRect().height]), [true, '', 0])
       await screenshot(page, `login-accounts-token-${options.width || 1200}-${locale}`)
+    } finally { await context.close() }
+  }
+})
+
+test('a hosted tenant without account sign-in shows the token form without the self-hosted command hint', async () => {
+  for (const locale of ['en', 'zh-CN']) {
+    const { context, page } = await pageFor()
+    try {
+      await page.evaluateOnNewDocument(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+      await page.goto(`${origin}/token-only/login.html`)
+      await page.waitForFunction(() => document.body.dataset.methods === 'token')
+      assert.equal(await page.$eval('#loginForm', el => el.hidden), false)
+      assert.equal(await page.$eval('#providers', el => el.hidden), true)
+      assert.deepEqual(await page.$eval('#tokenHint', el => [el.hidden, el.textContent]), [true, ''])
+      await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
+      await screenshot(page, `login-hosted-token-only-${locale}`)
+      // A language change re-renders the page and keeps the hint away.
+      await page.evaluate(next => { localStorage.setItem('foxwarm_locale_v1', next); dispatchEvent(new StorageEvent('storage', { key: 'foxwarm_locale_v1' })) }, locale === 'en' ? 'zh-CN' : 'en')
+      await page.waitForFunction(expected => document.documentElement.lang === expected, {}, locale === 'en' ? 'zh-CN' : 'en')
+      assert.deepEqual(await page.$eval('#tokenHint', el => [el.hidden, el.textContent]), [true, ''])
     } finally { await context.close() }
   }
 })

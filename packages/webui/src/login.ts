@@ -12,16 +12,18 @@ try {
 type Methods = { accountsUrl: string; tenant: string; providers: Array<'github' | 'google'> }
 const PROVIDERS = ['github', 'google'] as const
 
-async function loadMethods(signal: AbortSignal): Promise<Methods | null> {
+/** How this server signs in: hosted tenants answer, with account sign-in when they offer it. */
+async function loadMethods(signal: AbortSignal): Promise<{ hosted: boolean; accounts: Methods | null }> {
   try {
     const response = await fetch('./api/auth/methods', { credentials: 'same-origin', cache: 'no-store', signal })
-    if (!response.ok) return null
+    if (!response.ok) return { hosted: false, accounts: null }
     const value = await response.json()
+    const hosted = value?.hosted === true
     const url = typeof value?.accountsUrl === 'string' ? new URL(value.accountsUrl) : null
     const providers = Array.isArray(value?.providers) ? PROVIDERS.filter(name => value.providers.includes(name)) : []
-    if (!url || !/^https?:$/.test(url.protocol) || typeof value.tenant !== 'string' || !value.tenant || !providers.length) return null
-    return { accountsUrl: url.origin, tenant: value.tenant, providers }
-  } catch { return null } // File mode, older deployments and failures keep token sign-in only.
+    if (!url || !/^https?:$/.test(url.protocol) || typeof value.tenant !== 'string' || !value.tenant || !providers.length) return { hosted, accounts: null }
+    return { hosted, accounts: { accountsUrl: url.origin, tenant: value.tenant, providers } }
+  } catch { return { hosted: false, accounts: null } } // File mode and failures keep token sign-in only.
 }
 
 /** The account origin's sign-in for this tenant and host; it returns here with a single-use grant. */
@@ -55,6 +57,8 @@ function mountLogin() {
   const grantStatus = document.getElementById('grantStatus')!
   const grantError = document.getElementById('grantError')!
   let methods: Methods | null = null
+  // The installer's link and `foxwarmctl link` exist only on a self-hosted computer.
+  let hosted = false
   let grantPending = false
   let grantErrorKey: LoginKey | null = null
   let tokenOpen = location.hash.startsWith('#token=')
@@ -82,10 +86,15 @@ function mountLogin() {
     input.placeholder = loginText('login.pasteToken')
     reveal.title = loginText(input.type === 'password' ? 'login.showToken' : 'login.hideToken')
     reveal.setAttribute('aria-label', reveal.title)
-    const [before, after] = loginText('login.hint').split('{command}')
-    const command = document.createElement('code')
-    command.textContent = 'foxwarmctl link'
-    document.getElementById('tokenHint')!.replaceChildren(before, command, after)
+    const hint = document.getElementById('tokenHint')!
+    hint.hidden = hosted
+    if (hosted) hint.replaceChildren()
+    else {
+      const [before, after] = loginText('login.hint').split('{command}')
+      const command = document.createElement('code')
+      command.textContent = 'foxwarmctl link'
+      hint.replaceChildren(before, command, after)
+    }
     document.getElementById('saveTitle')!.textContent = loginText('login.saveTitle')
     document.getElementById('saveHint')!.textContent = loginText('login.saveHint')
     document.getElementById('continue')!.textContent = loginText('login.continue')
@@ -135,7 +144,9 @@ function mountLogin() {
   const methodsTimeout = window.setTimeout(() => methodsRequest.abort(), 3000)
   const methodsReady = loadMethods(methodsRequest.signal).then(result => {
     window.clearTimeout(methodsTimeout)
-    methods = result
+    methods = result.accounts
+    hosted = result.hosted
+    render()
     // Something already typed into the token form keeps it open.
     if (methods && (edited || input.value)) tokenOpen = true
     layout()
