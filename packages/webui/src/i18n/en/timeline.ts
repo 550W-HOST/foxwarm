@@ -71,6 +71,7 @@ export default {
   'timeline.assistant.invalidCommit': 'Invalid Foxwarm commit marker',
   'timeline.answeredQuestion': 'Answered the question',
   'timeline.attachments.label': 'Message attachments',
+  'timeline.attachments.reference': 'Attachment {number}: {name}',
   'timeline.attachments.image': 'Image {number}',
   'timeline.attachments.queued': 'Queued',
   'timeline.openSession': 'Open session {sessionId}',

@@ -572,18 +572,20 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
 }
 
 const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
+  useI18n()
   const text = stripGeneratedDescriptorLines(conversationText?.text ?? getPartDisplayText(part), correlations)
   const literalText = conversationText?.literalText ?? false
   const wrapper = conversationText?.wrapper
-  const segments = useMemo<Array<PastedTextSegment | {kind: 'attachment'; ref: string}>>(() => {
-    const output: Array<PastedTextSegment | {kind: 'attachment'; ref: string}> = []
+  const segments = useMemo(() => {
+    const output: Array<PastedTextSegment | { kind: 'attachment'; ref: string; name: string; number: number }> = []
     for (const segment of parsePastedTextSegments(text)) {
       if (segment.kind === 'pasted-text') { output.push(segment); continue }
       let cursor = 0
       for (const match of segment.text.matchAll(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g)) {
         const index = match.index || 0
         if (index > cursor) output.push({ kind: 'text', text: segment.text.slice(cursor, index) })
-        if (correlations.has(match[1])) output.push({kind: 'attachment', ref: match[1]})
+        const attachment = correlations.get(match[1])
+        if (attachment) output.push({ kind: 'attachment', ref: attachment.ref, name: attachment.name, number: [...correlations.keys()].indexOf(attachment.ref) + 1 })
         else output.push({ kind: 'text', text: match[0] })
         cursor = index + match[0].length
       }
@@ -609,8 +611,8 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
       <div className={`${shouldCollapse ? 'overflow-hidden' : ''} ${inlineFlow ? 'contents' : ''}`} style={shouldCollapse ? { maxHeight: 'calc(1.5em * 4)' } : {}}>
         <pre data-search-surface="user" data-search-part-index={searchPartIndex} className={`foxwarm-user-message-text foxwarm-user-line-layout max-w-full whitespace-pre-wrap break-words font-sans ${inlineFlow ? 'inline' : ''}`} style={{ lineHeight: 0 }}>
           {segments.map((segment, segmentIndex) => segment.kind === 'attachment'
-            ? <button key={`attachment-${segmentIndex}`} type="button" className="foxwarm-inline-file-ref" data-search-exclude aria-label={`Attachment ${[...correlations.keys()].indexOf(segment.ref) + 1}: ${correlations.get(segment.ref)?.name}`} data-attachment-ref-marker={segment.ref}
-                title={correlations.get(segment.ref)?.name}
+            ? <button key={`attachment-${segmentIndex}`} type="button" className="foxwarm-inline-file-ref" data-search-exclude aria-label={t('timeline.attachments.reference', { number: segment.number, name: segment.name })} data-attachment-ref-marker={segment.ref}
+                title={segment.name}
                 onClick={event => {
                   const tile = event.currentTarget.closest('[data-search-row]')?.querySelector<HTMLElement>(`[data-attachment-ref="${segment.ref}"]`)
                   const player = tile?.querySelector<HTMLAudioElement>('audio')
@@ -618,7 +620,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                   if (player) { player.scrollIntoView({block: 'nearest', inline: 'nearest'}); player.focus() }
                   else if (open) open.click()
                   else tile?.scrollIntoView({block: 'nearest', inline: 'nearest'})
-                }}>FILE {[...correlations.keys()].indexOf(segment.ref) + 1}</button>
+                }}>{t('composer.attachment.chip', { number: segment.number })}</button>
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (
