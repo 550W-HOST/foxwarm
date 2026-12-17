@@ -4,6 +4,9 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'platformModels.title': '平台模型',
   'platformModels.subtitle': '可直接使用，无需 API 密钥。',
+  'platformModels.sourceLabel': '模型来源',
+  'platformModels.listTitle': '可用模型',
+  'platformModels.defaultModel': '平台默认模型',
   'platformModels.usage': '本周已用 {spent}，预算 {budget}',
   'platformModels.resets': '{time} 重置',
   'platformModels.exhausted': '本周预算已用完。',

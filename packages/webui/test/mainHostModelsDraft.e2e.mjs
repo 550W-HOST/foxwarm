@@ -82,6 +82,82 @@ test('An empty installed file has a baseline, and a completed save advances it e
   } finally { await fixture.cleanup() }
 })
 
+test('With platform models, the platform/own switch keeps the draft and Save, and the choice is remembered', { timeout: 90_000 }, async () => {
+  const fixture = await createHostFixture('models-platform-switch')
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    await page.setViewport({ width: 1440, height: 850 })
+    // File mode has no catalog; the page sees one as a hosted tenant would.
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/api/platform-usage')) {
+        void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
+          budgetUsd: 20, spentUsd: 1.5, periodStart: '2026-12-07T04:00:00Z', periodEnd: '2026-12-14T04:00:00Z',
+          models: [{ key: 'cloud/gpt-6-luna', label: 'gpt-6-luna', contextLimit: 272000, pricing: { cached: 0.01, input: 0.1, output: 0.5 } }],
+        }) })
+      } else void request.continue()
+    })
+    const dialogs = []
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss() })
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const hidden = selector => page.waitForSelector(selector, { hidden: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const pressed = source => `[data-models-source="${source}"][aria-pressed="true"]`
+
+    await click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    // The platform view comes first; Overview/YAML and Save belong to the own models file.
+    await visible(pressed('platform'))
+    await visible('[data-platform-models] [data-platform-model="cloud/gpt-6-luna"] [data-model-mark="openai"]')
+    await visible('[data-model-keys] [data-overview-default-model]')
+    assert.equal(await page.$('[data-models-view]'), null)
+    assert.equal(await page.$(bar), null)
+
+    await click('[data-models-source="own"]')
+    await visible('[data-provider-add-models="local"]:enabled')
+    assert.equal(await page.$('[data-platform-models]'), null)
+    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
+    await visible(dirty)
+    await click('[data-models-view="yaml"]')
+    await visible(yaml)
+
+    // Switching away keeps the draft, shows Save with the unsaved mark and hides the editor.
+    await click('[data-models-source="platform"]')
+    await visible('[data-platform-models]')
+    await visible(`${bar} ${dirty}`)
+    await hidden(yaml)
+    assert.equal(await page.$('[data-models-view]'), null)
+    assert.equal(await page.$eval('[data-overview-default-model]', node => node.value), 'local/model-2')
+    // The default model is reachable here too, including platform models.
+    await chooseSelectOption(page, '[data-overview-default-model]', 'cloud/gpt-6-luna')
+    await click('[data-models-source="own"]')
+    await visible(yaml)
+    assert.match(await page.$eval(yaml, node => node.textContent), /default: cloud\/gpt-6-luna/)
+    await page.evaluate(() => location.reload())
+    await until(() => dialogs.length > 0, 'browser asks before unloading')
+    assert.deepEqual(dialogs.splice(0), ['beforeunload'])
+
+    // Save from the platform view writes the tenant file.
+    await click('[data-models-source="platform"]')
+    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-3')
+    await click(save); await visible(`${bar} [role="status"]`); await hidden(dirty)
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /^default: local\/model-3$/m)
+
+    // The last choice is browser-local and survives a reload.
+    await click('[data-models-source="own"]')
+    await page.reload()
+    await click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    await visible(pressed('own'))
+    await visible('[data-provider-add-models="local"]')
+    assert.deepEqual(dialogs, [])
+  } finally { await fixture.cleanup() }
+})
+
 test('Models keeps its footer and draft across navigation, confirms destructive actions, and saves only the edited document', { timeout: 120_000 }, async () => {
   const fixture = await createHostFixture('models-draft')
   try {

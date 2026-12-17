@@ -40,7 +40,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-workbench](../units/webui-workbench.md) — persisted tab/pane layout and compatibility normalization.
 - [webui-window-frame](../units/webui-window-frame.md) — title-area layout and window drag for the Desktop hosts and the PWA window-controls overlay.
 - [webui-workbench-content](../units/webui-workbench-content.md) — stable tab instances, shared slot geometry, current-pane headers/focus, and content error isolation.
-- [webui-setup-view](../units/webui-setup-view.md), [webui-settings](../units/dotnet-webui-tasks-relations.md), [settings menu](../units/webui-settings-menu.md).
+- [webui-setup-view](../units/webui-setup-view.md), [Models platform view](../units/webui-models-platform.md), [webui-settings](../units/dotnet-webui-tasks-relations.md), [settings menu](../units/webui-settings-menu.md).
 - [webui-agent-transfers](../units/webui-agent-transfers.md) — Management › Agent transfers: export (Migrate or Backup) with download to disk, and frozen Agents with Unfreeze where Agents are listed.
 - [webui-agent-transfer-import](../units/webui-agent-transfer-import.md) — Management › Agent transfers › Import, where the server offers it: resumable upload, preview with Import as, the display name and review, progress and receipt; a layer over the transfer UI.
 - [webui-i18n](../units/webui-i18n.md) — browser-local language choice, typed English catalogs with on-demand Simplified Chinese, fallback rules and locale-aware formatting ([D-webui-i18n](../units/webui-i18n.md#d-webui-i18n)).

@@ -9,14 +9,16 @@ import type { PlainMessageKey } from '../i18n/core'
 import { sectionLabel, SECTION_TEXT, MANAGEMENT_GROUPS, type ManagementSection } from '../management/sections'
 import { AppearanceSearch, useManagementHost, type AppearanceTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, useOfferedSections, type ManagementAvailability } from '../management/offered'
+import { writeModelsSource, type ModelsSource } from '../platformUsage'
 
 /** Settings inside sections that search also finds. */
-const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSection; keywords?: string; focus?: AppearanceTarget }> = [
+// `models` opens that half of Models where the tenant has platform models.
+const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSection; keywords?: string; focus?: AppearanceTarget; models?: ModelsSource }> = [
   { label: 'management.anchor.defaultModel', section: 'models', keywords: 'default' },
   { label: 'management.anchor.aliases', section: 'models', keywords: 'alias' },
   { label: 'management.anchor.advisor', section: 'models', keywords: 'advisor' },
-  { label: 'management.anchor.addProvider', section: 'models', keywords: 'provider' },
-  { label: 'management.anchor.modelsYaml', section: 'models', keywords: 'yaml' },
+  { label: 'management.anchor.addProvider', section: 'models', keywords: 'provider', models: 'own' },
+  { label: 'management.anchor.modelsYaml', section: 'models', keywords: 'yaml', models: 'own' },
   { label: 'management.anchor.language', section: 'appearance', keywords: 'language', focus: 'language' },
   { label: 'management.anchor.theme', section: 'appearance', keywords: 'theme dark', focus: 'theme' },
   { label: 'management.anchor.instanceName', section: 'appearance', keywords: 'name general', focus: 'instanceName' },
@@ -28,7 +30,7 @@ const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSectio
   { label: 'management.anchor.pairNode', section: 'nodes', keywords: 'pair' },
   { label: 'management.anchor.nodeApprovals', section: 'nodes', keywords: 'approval' },
   { label: 'management.anchor.approvalRules', section: 'authorization', keywords: 'approve ask' },
-  { label: 'management.anchor.platform', section: 'models', keywords: 'platform budget' },
+  { label: 'management.anchor.platform', section: 'models', keywords: 'platform budget', models: 'platform' },
   { label: 'management.anchor.importAgent', section: 'transfers', keywords: 'import' },
   { label: 'management.anchor.exportAgent', section: 'transfers', keywords: 'export' },
   { label: 'management.anchor.browserNotifications', section: 'notifications', keywords: 'push' },
@@ -60,7 +62,7 @@ function writeStored(key: string, value: string | null) {
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value) } catch { /* storage unavailable */ }
 }
 
-type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: AppearanceTarget }
+type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: AppearanceTarget; models?: ModelsSource }
 
 function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean) {
   const { t, locale } = useI18n()
@@ -82,7 +84,7 @@ function useNavSearch(query: string, sections: readonly ManagementSection[], ava
       if (anchor.label === 'management.anchor.platform' && !platform) continue
       const synonyms = anchor.focus === 'instanceName' ? t('management.keywords.identity') : ''
       if (offered.has(anchor.section) && matches([t(anchor.label), anchor.keywords || '', synonyms])) {
-        rows.push({ key: `anchor:${anchor.label}`, section: anchor.section, label: anchor.label, focus: anchor.focus })
+        rows.push({ key: `anchor:${anchor.label}`, section: anchor.section, label: anchor.label, focus: anchor.focus, models: anchor.models })
       }
     }
     return rows
@@ -277,6 +279,7 @@ export default function ManagementCenter({
     setSwitcherOpen(false)
     setQuery('')
     setAppearanceFocus(row.focus ?? null)
+    if (row.models && platform) writeModelsSource(row.models)
     onSelect(row.section)
   }
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {

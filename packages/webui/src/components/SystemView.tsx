@@ -18,6 +18,7 @@ import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type 
 import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { renderMetaBadge } from './SystemShared'
+import SegmentedControl from './SegmentedControl'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
@@ -518,7 +519,6 @@ export default function SystemView({
     setInstallationPrompt({ ...installationPrompt, exists: true })
     openAgentMemory(target.workspace, target.path)
   }
-  const tabClass = (active: boolean, kind = 'foxwarm-system-tab') => `${kind} shrink-0 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
   const managedBadge = summary.managedCount > 0 ? renderMetaBadge(t('system.header.managed', { count: summary.managedCount }), 'active') : null
   const renderSessionInspector = () => (
   <SessionInspector
@@ -544,10 +544,8 @@ export default function SystemView({
   )
   const sessionsHeaderRow = (
   <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-    <div className="inline-flex rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label={t('system.sessions.view')}>
-      <button type="button" aria-pressed={sessionsView === 'list'} data-sessions-view="list" data-active={sessionsView === 'list'} onClick={() => setSessionsView('list')} className={tabClass(sessionsView === 'list', 'foxwarm-system-view-tab')}>{t('system.sessions.view.list')}</button>
-      <button type="button" aria-pressed={sessionsView === 'timeline'} data-sessions-view="timeline" data-active={sessionsView === 'timeline'} onClick={() => setSessionsView('timeline')} className={tabClass(sessionsView === 'timeline', 'foxwarm-system-view-tab')}>{t('system.sessions.view.timeline')}</button>
-    </div>
+    <SegmentedControl label={t('system.sessions.view')} value={sessionsView} onChange={setSessionsView} attribute="data-sessions-view"
+      options={[{ value: 'list', label: t('system.sessions.view.list') }, { value: 'timeline', label: t('system.sessions.view.timeline') }]} />
     <div className="flex flex-wrap items-center gap-1 text-xs" data-system-summary="sessions">
       {sessionsSummary.map(item => (
         <button key={item.id} type="button" aria-pressed={sessionsView === 'list' && statusFilter === item.id}

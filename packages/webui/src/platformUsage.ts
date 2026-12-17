@@ -1,4 +1,35 @@
+import { useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
+
+/**
+ * Which half of Management › Models shows when the tenant has platform models: the platform's
+ * catalog (default) or the tenant's own models file. A browser-local view choice.
+ */
+export type ModelsSource = 'platform' | 'own'
+
+const MODELS_SOURCE_KEY = 'foxwarm_models_source_v1'
+const MODELS_SOURCE_EVENT = 'foxwarm-models-source'
+
+export const readModelsSource = (): ModelsSource => {
+  try { return localStorage.getItem(MODELS_SOURCE_KEY) === 'own' ? 'own' : 'platform' } catch { return 'platform' }
+}
+
+export const writeModelsSource = (source: ModelsSource) => {
+  try { localStorage.setItem(MODELS_SOURCE_KEY, source) } catch { /* storage unavailable: the choice lasts until reload */ }
+  window.dispatchEvent(new Event(MODELS_SOURCE_EVENT))
+}
+
+const subscribeModelsSource = (notify: () => void) => {
+  const storage = (event: StorageEvent) => { if (event.key === null || event.key === MODELS_SOURCE_KEY) notify() }
+  window.addEventListener(MODELS_SOURCE_EVENT, notify)
+  window.addEventListener('storage', storage)
+  return () => {
+    window.removeEventListener(MODELS_SOURCE_EVENT, notify)
+    window.removeEventListener('storage', storage)
+  }
+}
+
+export const useModelsSource = (): ModelsSource => useSyncExternalStore(subscribeModelsSource, readModelsSource, () => 'platform')
 
 /** A model the hosted deployment provides; prices are USD per million tokens. */
 export type PlatformModel = {

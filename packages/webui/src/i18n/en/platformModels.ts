@@ -3,6 +3,9 @@
 export default {
   'platformModels.title': 'Platform models',
   'platformModels.subtitle': 'Ready to use. No API key needed.',
+  'platformModels.sourceLabel': 'Model source',
+  'platformModels.listTitle': 'Available models',
+  'platformModels.defaultModel': 'Platform default',
   'platformModels.usage': '{spent} of {budget} used this week',
   'platformModels.resets': 'Resets {time}',
   'platformModels.exhausted': 'This week’s budget is used up.',

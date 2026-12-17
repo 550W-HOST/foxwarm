@@ -99,6 +99,10 @@ providers:
 
     // Effective values & cleanup banner appear once /effective resolves.
     await page.waitForSelector('[data-cleanup-banner]')
+    // File mode has no platform catalog: no platform/own switch, and Overview/YAML stay in the header.
+    assert.equal(await page.$('[data-models-source]'), null)
+    assert.equal(await page.$('[data-platform-models]'), null)
+    assert.ok(await page.$('[data-models-view="yaml"]'))
     await page.waitForSelector(`[data-model-row="official/${sampleModel.id}"]`)
     await page.waitForSelector('[data-model-row="official/custom-unlisted-preview"]')
     await page.waitForSelector('[data-also-in-file]')

@@ -50,6 +50,9 @@ import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings from './WebUiBrandingSettings'
 import type { WebUiBranding } from '../webUiBranding'
 import PlatformModelsSection from './PlatformModelsSection'
+import ModelKeysCard from './ModelKeysCard'
+import SegmentedControl from './SegmentedControl'
+import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
 import MembersPanel from './MembersPanel'
 import AgentTransfersPanel from './AgentTransfersPanel'
@@ -189,8 +192,6 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const authorizationActive = isActive('authorization')
   const [modelsEditorFocusRequest, setModelsEditorFocusRequest] = useState(0)
   const [modelsView, setModelsView] = useState<ModelsView>('overview')
-  const modelsViewRef = useRef<ModelsView>('overview')
-  modelsViewRef.current = modelsView
   const [servicesCatalog, setServicesCatalog] = useState<ServicesCatalog | null>(null)
   const [servicesCatalogLoaded, setServicesCatalogLoaded] = useState(false)
   const [effectiveState, setEffectiveState] = useState<{ yaml: string; data: EffectivePreview } | null>(null)
@@ -261,6 +262,13 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const hasUnsavedModels = savedModelsYaml !== null && rawModelsYaml !== savedModelsYaml
 
   const platformCollisions = status?.models.platformNameCollisions ?? []
+  // With platform models, Models shows either the platform's catalog or the tenant's own models
+  // file. The draft, the YAML editor and its undo history stay mounted in both views.
+  const modelsSource = useModelsSource()
+  const showOwnModels = forced || !platform || modelsSource === 'own'
+  const modelsYamlShown = showOwnModels && modelsView === 'yaml'
+  const modelsYamlShownRef = useRef(modelsYamlShown)
+  modelsYamlShownRef.current = modelsYamlShown
 
   const updateModelsYaml = (nextValue: string) => {
     if (rawModelsYamlRef.current === nextValue) return
@@ -374,13 +382,14 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     if (focusModelsRequest <= 0 || !modelsActive || !status) return
     // The owner clears this one-shot request after it is consumed, so a later remount or ordinary Setup activation cannot replay it.
     onFocusModelsRequestHandled?.(focusModelsRequest)
-    if (modelsViewRef.current === 'yaml') setModelsEditorFocusRequest((current) => current + 1)
+    if (modelsYamlShownRef.current) setModelsEditorFocusRequest((current) => current + 1)
     requestAnimationFrame(() => modelsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
   }, [modelsActive, focusModelsRequest, onFocusModelsRequestHandled, status])
 
-  // Debounced effective-value preview for Overview, bound to the exact YAML text it was computed from.
+  // Debounced effective-value preview for Overview and the platform view's default model and
+  // aliases, bound to the exact YAML text it was computed from.
   useEffect(() => {
-    if (!status || !modelsActive || forced || modelsView !== 'overview') {
+    if (!status || !modelsActive || forced || modelsYamlShown) {
       effectiveGenerationRef.current += 1
       setEffectiveLoading(false)
       return
@@ -423,7 +432,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [modelsActive, forced, modelsOutline.ok, modelsView, rawModelsYaml, status])
+  }, [modelsActive, forced, modelsOutline.ok, modelsYamlShown, rawModelsYaml, status])
 
   const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }) => {
     if (savingModelsRef.current) return
@@ -638,7 +647,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   }
 
   const modelsSave = (
-    <div className={forced ? 'mt-4 flex shrink-0 flex-wrap items-center gap-3' : `flex w-full items-center gap-3 border-t border-fw-border py-2.5 ${modelsView === 'overview' ? 'mx-auto max-w-5xl' : ''}`}>
+    <div className={forced ? 'mt-4 flex shrink-0 flex-wrap items-center gap-3' : `flex w-full items-center gap-3 border-t border-fw-border py-2.5 ${modelsYamlShown ? '' : 'mx-auto max-w-5xl'}`}>
       <button
         disabled={savingModels}
         onClick={() => void saveModels()}
@@ -658,14 +667,23 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   )
 
   const modelsBody = (
-    <div className={modelsView === 'yaml' && !forced ? 'foxwarm-setup-editor-section' : 'mx-auto flex w-full max-w-5xl flex-col'}>
+    <div className={modelsYamlShown && !forced ? 'foxwarm-setup-editor-section' : 'mx-auto flex w-full max-w-5xl flex-col'}>
       <div className={`flex shrink-0 flex-wrap items-start gap-3 ${forced ? 'justify-end' : 'justify-between'}`}>
         {!forced && <div className="min-w-0">
-          {platform && <h2 className="text-base font-semibold text-fw-text-strong">{t('platformModels.ownTitle')}</h2>}
-          <p className="mt-1 text-sm text-fw-text">{modelsView === 'overview'
-            ? platform ? t('platformModels.ownSubtitle') : t('setup.models.subtitleOverview')
-            : t('setup.models.subtitleYaml')}</p>
-          {platformCollisions.length > 0 && <p data-platform-collisions role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.collisions', { names: platformCollisions.join(', ') })}</p>}
+          {platform && <SegmentedControl
+            label={t('platformModels.sourceLabel')}
+            value={showOwnModels ? 'own' : 'platform'}
+            onChange={writeModelsSource}
+            attribute="data-models-source"
+            className="mb-2"
+            options={[{ value: 'platform', label: t('platformModels.title') }, { value: 'own', label: t('platformModels.ownTitle') }]}
+          />}
+          <p className="mt-1 text-sm text-fw-text">{!showOwnModels
+            ? t('platformModels.subtitle')
+            : modelsView === 'overview'
+              ? platform ? t('platformModels.ownSubtitle') : t('setup.models.subtitleOverview')
+              : t('setup.models.subtitleYaml')}</p>
+          {showOwnModels && platformCollisions.length > 0 && <p data-platform-collisions role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.collisions', { names: platformCollisions.join(', ') })}</p>}
         </div>}
         {forced ? (
           <button
@@ -683,7 +701,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           </button>
         ) : (
           <ManagementSectionActions>
-          <div role="group" aria-label={t('setup.models.viewGroupLabel')} className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
+          {/* Overview and YAML are two views of the tenant's own models file. */}
+          {showOwnModels && <div role="group" aria-label={t('setup.models.viewGroupLabel')} className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
             {(['overview', 'yaml'] as const).map((view) => (
               <button
                 key={view}
@@ -699,7 +718,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
                 {view === 'overview' ? t('setup.models.viewOverview') : t('setup.models.viewYaml')}
               </button>
             ))}
-          </div>
+          </div>}
           {refreshAction('models')}
           </ManagementSectionActions>
         )}
@@ -729,6 +748,21 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
               <SaveFeedback section="models" result={modelsSaveResult} />
             </div>
           )}
+        </div>
+      ) : platform && !showOwnModels ? (
+        <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
+          <PlatformModelsSection usage={platform} />
+          {modelsOutline.ok && <div className="mt-4">
+            <ModelKeysCard
+              outline={modelsOutline}
+              platformKeys={platformKeys}
+              effective={effectivePreview}
+              onChangeDefaultModel={(modelKey) => updateModelsYaml(setDefaultModelInYaml(rawModelsYamlRef.current, modelKey))}
+              onChangeAdvisorModel={(modelKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, 'advisor', modelKey))}
+              onSetAlias={(aliasKey, targetKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, targetKey))}
+              onRemoveAlias={(aliasKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, null))}
+            />
+          </div>}
         </div>
       ) : (
         modelsView === 'overview' && (
@@ -770,7 +804,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         )
       )}
 
-      <div className={`${modelsView === 'yaml' ? '' : 'hidden'} mt-4 min-h-72 ${forced ? 'h-[60vh]' : 'flex-1'}`} onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
+      <div className={`${modelsYamlShown ? '' : 'hidden'} mt-4 min-h-72 ${forced ? 'h-[60vh]' : 'flex-1'}`} onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
         <SimpleCodeEditor
           value={rawModelsYaml}
           onChange={(next) => {
@@ -948,6 +982,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     </div>
   </div>
 
+  const modelsReady = !!status && (platform !== undefined || !!platformFailed)
   // Each section scrolls on its own; editors fill the section's height.
   const sectionClass = 'min-h-0 flex-1 overflow-y-auto p-4 md:p-5'
   const fillClass = `${sectionClass} flex flex-col`
@@ -957,11 +992,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         return <section ref={modelsSectionRef} id="setup-panel-models" data-setup-section="models" className="flex min-h-0 flex-1 flex-col">
           <div data-models-scroll className={`${fillClass} [scrollbar-gutter:stable]`}>
             {statusError}
-            {platform && <PlatformModelsSection usage={platform} />}
-            {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
-            {status ? modelsBody : loadState}
+            {platformFailed && !platform && <div role="alert" className="mx-auto mb-6 w-full max-w-5xl shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
+            {/* Wait for the platform answer too, so a hosted tenant doesn't see its own models flash first. */}
+            {modelsReady ? modelsBody : loadState}
           </div>
-          {status && <footer data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 [scrollbar-gutter:stable] md:px-5">
+          {/* The platform view edits only the default model and aliases; Save shows once they change. */}
+          {modelsReady && (showOwnModels || hasUnsavedModels || savingModels || modelsSaveResult) && <footer data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 [scrollbar-gutter:stable] md:px-5">
             {modelsSave}
           </footer>}
         </section>
