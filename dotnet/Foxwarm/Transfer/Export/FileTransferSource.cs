@@ -15,6 +15,9 @@ internal sealed class FileTransferSource(
     CancellationToken token
 ) : TransferSource(agent, token)
 {
+    internal const string LinkedSource = "Linked or non-canonical transfer source.";
+    internal const string LinkedRoot = "Linked Agent root.";
+
     private readonly Dictionary<Store, SqliteConnection> dbs = [];
     private readonly string state = AuthorizationPaths.CanonicalPotential(
         Path.Combine(dataRoot, "state")
@@ -24,7 +27,7 @@ internal sealed class FileTransferSource(
     {
         var path = Path.Combine(state, relative);
         if (Path.GetFullPath(path) != path || AuthorizationPaths.CanonicalPotential(path) != path)
-            throw new InvalidDataException("Linked or non-canonical transfer source.");
+            throw new InvalidDataException(LinkedSource);
         return path;
     }
 
@@ -93,10 +96,10 @@ internal sealed class FileTransferSource(
 
     protected override IEnumerable<SelectedFile> Files()
     {
-        var directory = new DirectoryInfo(catalog.SourceDirectory(Agent));
-        if (directory.FullName != AuthorizationPaths.CanonicalPotential(directory.FullName))
-            throw new InvalidDataException("Linked Agent root.");
-        return Walk(directory, "", 0);
+        var path = AgentExportFiles.ResolveParent(catalog.SourceDirectory(Agent));
+        if (path != AuthorizationPaths.CanonicalPotential(path))
+            throw new InvalidDataException(LinkedRoot);
+        return Walk(new DirectoryInfo(path), "", 0);
     }
 
     private IEnumerable<SelectedFile> Walk(DirectoryInfo folder, string prefix, int depth)

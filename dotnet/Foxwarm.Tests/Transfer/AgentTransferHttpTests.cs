@@ -221,6 +221,74 @@ public sealed class AgentTransferHttpTests
     }
 
     [Fact]
+    public async Task Export_resolves_linked_parents_and_reports_links_inside_the_Agent()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        var link = Path.Combine(temp.Path, "data");
+        Directory.CreateSymbolicLink(link, "source");
+        var agent = Path.Combine(root, "agents", "previous");
+        File.WriteAllText(Path.Combine(agent, "ordinary"), "included-content");
+        var outside = Directory.CreateDirectory(Path.Combine(temp.Path, "outside"));
+        var target = Path.Combine(outside.FullName, "private");
+        File.WriteAllText(target, "excluded-content");
+        File.CreateSymbolicLink(Path.Combine(agent, "linked-file"), target);
+        Directory.CreateSymbolicLink(Path.Combine(agent, "linked-folder"), outside.FullName);
+
+        await using var host = await Boot(link);
+        using var client = Client(host);
+        var start = await Job(await client.PostAsJsonAsync(Endpoint, Request()));
+        var job = await Finish(client, start);
+        var excluded = job["report"]!["details"]!
+            .AsArray()
+            .Where(item => (string?)item!["kind"] == "excludedFile")
+            .Select(item => (string?)item!["name"])
+            .ToArray();
+        Assert.Contains("linked-file", excluded);
+        Assert.Contains("linked-folder", excluded);
+        var bytes = await client.GetByteArrayAsync(Endpoint + "/" + job["id"] + "/content");
+        Assert.NotEqual(-1, bytes.AsSpan().IndexOf("included-content"u8));
+        Assert.Equal(-1, bytes.AsSpan().IndexOf("excluded-content"u8));
+    }
+
+    [Fact]
+    public async Task Export_rejects_a_linked_Agent_root_and_logs_the_reason_privately()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        // The built-in main Agent stays in the catalog even if its folder is replaced.
+        var agent = Path.Combine(root, "agents", "main");
+        var target = Path.Combine(temp.Path, "private-target");
+        using var log = new StringWriter();
+        var previous = Console.Error;
+        try
+        {
+            Console.SetError(log);
+            await using var host = await Boot(root);
+            Directory.CreateDirectory(agent);
+            Directory.Move(agent, target);
+            Directory.CreateSymbolicLink(agent, target);
+            using var client = Client(host);
+            var start = await Job(
+                await client.PostAsJsonAsync(Endpoint, Request("main", "migrate"))
+            );
+            var job = await Finish(client, start, "failed");
+            Assert.Equal("invalid_package", (string?)job["error"]!["code"]);
+            Assert.DoesNotContain("Linked Agent root", job.ToJsonString());
+        }
+        finally
+        {
+            Console.SetError(previous);
+        }
+        Assert.Contains("Linked Agent root", log.ToString());
+        Assert.DoesNotContain("private-target", log.ToString());
+    }
+
+    [Fact]
     public async Task Frozen_Agent_rejects_WebUI_input_with_a_stable_conflict()
     {
         using var temp = new TempDirectory();

@@ -402,9 +402,24 @@ internal sealed partial class TransferService : IAsyncDisposable
                 blocked = true;
             }
             if (!discarded)
+            {
+                // Other exception messages can include source data or storage credentials.
+                var reason = error switch
+                {
+                    InvalidDataException
+                    {
+                        Message: FileTransferSource.LinkedRoot or FileTransferSource.LinkedSource
+                    } => error.Message,
+                    InvalidDataException { InnerException: SessionRefusal refusal } =>
+                        refusal.Message,
+                    TransferError known => known.Message,
+                    _ => null,
+                };
                 Console.Error.WriteLine(
-                    $"[transfer] Transfer stopped: {failure.Code} ({error.GetType().Name})."
+                    $"[transfer] Transfer stopped: {failure.Code} ({error.GetType().Name})"
+                        + (reason is null ? "." : ": " + reason)
                 );
+            }
         }
         finally
         {

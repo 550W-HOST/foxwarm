@@ -44,13 +44,7 @@ internal static class StandaloneTransfer
 
     private static FileStream OpenPackage(string input)
     {
-        // Resolve directory links (including /tmp on macOS), never the final component.
-        var path = Path.GetFullPath(input);
-        if (Path.GetDirectoryName(path) is { } parent)
-            path = Path.Combine(
-                AuthorizationPaths.CanonicalPotential(parent),
-                Path.GetFileName(path)
-            );
+        var path = AgentExportFiles.ResolveParent(input);
         try
         {
             return AgentExportFiles.OpenRegular(path);
