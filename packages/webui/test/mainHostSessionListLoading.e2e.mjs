@@ -3,16 +3,13 @@
 // state rather than the empty list's Start a conversation; a failed first load offers Retry; a
 // real empty list keeps its empty state; and a refresh that is slow or fails keeps the loaded
 // rows. The Sidebar route is held or failed per request through Puppeteer interception.
-// Screenshots go to SESSION_LIST_LOADING_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { createHostFixture, sleep } from './mainHostFixture.mjs'
-import { route, shot as capture, zhDark } from './globalSearchHelpers.mjs'
+import { route, zhDark } from './globalSearchHelpers.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
-const shots = process.env.SESSION_LIST_LOADING_SCREENSHOT_DIR
-const shot = (page, name) => capture(page, shots, name)
 const LIST = '[data-session-list-scroll-container]'
 const ROWS = `${LIST} [data-session-id]`
 const LOADING = `${LIST} [data-session-list-loading]`
@@ -52,8 +49,6 @@ async function createSession(fixture, id, name, parentSessionId) {
 
 const rowIds = page => page.$$eval(ROWS, rows => rows.map(row => row.dataset.sessionId))
 const listText = page => page.$eval(LIST, list => list.textContent)
-// Lets the loader's delayed fade-in finish before a screenshot.
-const settle = () => sleep(700)
 
 // Reloads with the Sidebar route held or failed, once the startup splash is gone.
 async function reloadWith(page, gate, mode, ready) {
@@ -70,7 +65,7 @@ test('the mobile Sessions home: loading, real empty, failed first load and kept 
     const page = await fixture.openApp(); const gate = currentGate()
     page.on('pageerror', error => errors.push(error.message))
     await zhDark(page)
-    await page.setViewport({ width: 440, height: 956, isMobile: true, hasTouch: true, deviceScaleFactor: 3 })
+    await page.setViewport({ width: 440, height: 956, isMobile: true, hasTouch: true })
 
     // First load: loading, never the empty list, while the header, the New session button and the
     // bottom navigation stay usable.
@@ -81,13 +76,11 @@ test('the mobile Sessions home: loading, real empty, failed first load and kept 
     assert.equal(await page.$eval(LOADING, element => element.getAttribute('role')), 'status')
     assert.match(await page.$eval('[data-mobile-session-home]', home => home.textContent), /新建会话/)
     assert.equal(await page.$eval('#mobile-tab-sessions', tab => tab.getAttribute('aria-selected')), 'true')
-    await settle(); await shot(page, 'mobile-loading-zh-dark')
 
     // A real empty list keeps its empty state and Start a conversation.
     await gate.release()
     await page.waitForSelector(START, { visible: true })
     assert.equal(await page.$(LOADING), null)
-    await shot(page, 'mobile-empty-zh-dark')
 
     const ids = []
     for (const [id, name] of [['release', '准备 v0.5.0 发布'], ['invoice', '发票 PDF 导出'], ['tests', '修复失败的发票测试'], ['digest', '每周发票摘要']]) ids.push(await createSession(fixture, id, name))
@@ -98,12 +91,10 @@ test('the mobile Sessions home: loading, real empty, failed first load and kept 
     await page.waitForSelector(FAILED, { visible: true })
     assert.equal(await page.$(START), null)
     assert.equal(await page.$(ROWS), null)
-    await shot(page, 'mobile-failed-zh-dark')
     gate.mode = 'pass'
     await page.tap(`${FAILED} [data-session-list-retry]`)
     await page.waitForFunction((rows, count) => document.querySelectorAll(rows).length >= count, { timeout: 15_000 }, ROWS, ids.length)
     assert.equal(await page.$(FAILED), null)
-    await shot(page, 'mobile-list-zh-dark')
 
     // A failing refresh keeps the loaded rows and shows neither loading nor failure.
     const before = await rowIds(page)
@@ -142,7 +133,6 @@ test('the desktop Sidebar and collapsed rail: loading, real empty, failed first 
     await page.waitForSelector(LOADING, { visible: true })
     assert.equal(await page.$(START), null)
     assert.doesNotMatch(await listText(page), /还没有会话/)
-    await settle(); await shot(page, 'desktop-loading-zh-dark')
     await gate.release()
     await page.waitForSelector(START, { visible: true })
 
@@ -155,11 +145,9 @@ test('the desktop Sidebar and collapsed rail: loading, real empty, failed first 
     await reloadWith(page, gate, 'fail', LIST)
     await page.waitForSelector(FAILED, { visible: true })
     assert.equal(await page.$(START), null)
-    await shot(page, 'desktop-failed-zh-dark')
     gate.mode = 'pass'
     await page.click(`${FAILED} [data-session-list-retry]`)
     await page.waitForFunction(rows => document.querySelectorAll(rows).length >= 2, { timeout: 15_000 }, ROWS)
-    await shot(page, 'desktop-list-zh-dark')
 
     // A superseded first request that fails after the next mode's window loaded changes nothing.
     await reloadWith(page, gate, 'hold', LIST)
@@ -196,13 +184,11 @@ test('the desktop Sidebar and collapsed rail: loading, real empty, failed first 
     await reloadWith(page, gate, 'hold', '.foxwarm-sidebar-rail')
     await page.waitForSelector('.foxwarm-sidebar-rail [data-session-list-loading]', { visible: true })
     assert.equal(await page.$('.foxwarm-sidebar-rail .collapsed-session-tile'), null)
-    await settle(); await shot(page, 'rail-loading-zh-dark')
     await gate.release()
     await page.waitForSelector('.foxwarm-sidebar-rail .collapsed-session-tile', { visible: true })
     assert.equal(await page.$('.foxwarm-sidebar-rail [data-session-list-loading]'), null)
     await reloadWith(page, gate, 'fail', '.foxwarm-sidebar-rail')
     await page.waitForSelector('.foxwarm-sidebar-rail [data-session-list-retry]', { visible: true })
-    await shot(page, 'rail-failed-zh-dark')
     gate.mode = 'pass'
     await page.click('.foxwarm-sidebar-rail [data-session-list-retry]')
     await page.waitForSelector('.foxwarm-sidebar-rail .collapsed-session-tile', { visible: true })
