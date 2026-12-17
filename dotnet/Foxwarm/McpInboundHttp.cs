@@ -145,7 +145,12 @@ internal sealed class McpInboundHttp : IAsyncDisposable, IHostedService
                     );
                     var args = request.Params?.Arguments is { } supplied
                         ? JsonSerializer
-                            .SerializeToNode(supplied, McpJsonUtilities.DefaultOptions)!
+                            .SerializeToNode(
+                                supplied,
+                                McpJsonUtilities.DefaultOptions.GetTypeInfo<
+                                    IDictionary<string, JsonElement>
+                                >()
+                            )!
                             .AsObject()
                         : new JsonObject();
                     var operation = catalog.CallAsync(
