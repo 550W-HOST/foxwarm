@@ -15,12 +15,12 @@ internal sealed partial class WebUIChannel
             async (string agentId, HttpRequest request) =>
             {
                 var input = await request.ReadFromJsonAsync<JsonObject>() ?? new JsonObject();
-                var path = WebUiDownloadSignatures.Text(input, "path");
+                var path = WebUiDownloadSignatures.Text(input, "path") ?? "";
                 if (AgentFileProblem(agentId, path) is { } problem)
                     return problem;
-                if (!StoredFile(store, agentId, path!))
+                if (!StoredFile(store, agentId, path))
                     return Results.NotFound(new JsonObject { ["error"] = "File not found." });
-                var grant = downloads.Issue("agent-file", path!, input, agentId);
+                var grant = downloads.Issue("agent-file", path, input, agentId);
                 request.HttpContext.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(
                     new JsonObject
@@ -36,12 +36,12 @@ internal sealed partial class WebUIChannel
                 ["GET", "HEAD"],
                 async (string agentId, HttpContext context) =>
                 {
-                    var path = WebUiDownloadSignatures.Text(context.Request.Query, "path");
+                    var path = WebUiDownloadSignatures.Text(context.Request.Query, "path") ?? "";
                     if (AgentFileProblem(agentId, path) is { } problem)
                         return problem;
                     try
                     {
-                        var kind = store.Kind(agentId, path!);
+                        var kind = store.Kind(agentId, path);
                         if (kind is null)
                             return Results.NotFound(
                                 new JsonObject { ["error"] = "File not found." }
@@ -50,7 +50,7 @@ internal sealed partial class WebUIChannel
                             return Results.BadRequest(
                                 new JsonObject { ["error"] = "Path is not a regular file." }
                             );
-                        var name = path![(path.LastIndexOf('/') + 1)..];
+                        var name = path[(path.LastIndexOf('/') + 1)..];
                         var filename = WebUiDownloadSignatures.FileName(
                             WebUiDownloadSignatures.Text(context.Request.Query, "filename"),
                             name
@@ -90,10 +90,10 @@ internal sealed partial class WebUIChannel
             .WithMetadata(new WebUiDownloadResource("agent-file"));
     }
 
-    private static IResult? AgentFileProblem(string agent, string? path) =>
+    private static IResult? AgentFileProblem(string agent, string path) =>
         !AgentCatalog.IsValidName(agent)
             ? Results.NotFound(new JsonObject { ["error"] = "File not found." })
-        : string.IsNullOrEmpty(path) || AgentFilePaths.Problem(path) is not null
+        : path.Length == 0 || AgentFilePaths.Problem(path) is not null
             ? Results.BadRequest(new JsonObject { ["error"] = "A valid Agent file path is required." })
         : null;
 

@@ -185,15 +185,13 @@ public sealed partial class WorkspaceTools
         CancellationToken token
     )
     {
+        var files = targetFiles!;
         // The parent is needed only to create it or to explain a missing one.
         if (createDirs)
-            await targetFiles!.MakeDirectoryAsync(
-                await targetFiles.ParentAsync(path, token),
-                token
-            );
+            await files.MakeDirectoryAsync(await files.ParentAsync(path, token), token);
         try
         {
-            await targetFiles!.WriteAsync(
+            await files.WriteAsync(
                 path,
                 System.Text.Encoding.UTF8.GetBytes(content),
                 overwrite ? "w" : "wx",
@@ -212,7 +210,7 @@ public sealed partial class WorkspaceTools
         catch (NodeProviderException error)
             when (!createDirs && error.Code is "ENOENT" or "ENOTDIR")
         {
-            var parent = await targetFiles.ParentAsync(path, token);
+            var parent = await files.ParentAsync(path, token);
             var stat = await TargetStatAsync(parent, token);
             // An Agent store's paths are shown as the Agent folder's.
             var shown = AgentFolder is not null
