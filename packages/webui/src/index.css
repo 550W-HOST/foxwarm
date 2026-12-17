@@ -324,9 +324,13 @@ html[data-foxwarm-display-effect="crt"] .foxwarm-display-effect-overlay::after {
   background-size: var(--foxwarm-background-size);
 }
 
+/* Only size an explicit border. Mode segments and card buttons share their wrapper's frame. */
+[data-theme-manager] :is([data-theme-control], [data-theme-surface]).border {
+  border-width: var(--foxwarm-border-width-px);
+}
+
 [data-theme-manager] [data-theme-control] {
   min-height: var(--foxwarm-control-height-px);
-  border-width: var(--foxwarm-border-width-px);
   border-radius: var(--foxwarm-radius-small-px);
   transition-duration: var(--foxwarm-transition-ms);
 }
@@ -336,12 +340,10 @@ html[data-foxwarm-display-effect="crt"] .foxwarm-display-effect-overlay::after {
 }
 
 [data-theme-manager] [data-theme-surface="medium"] {
-  border-width: var(--foxwarm-border-width-px);
   border-radius: var(--foxwarm-radius-medium-px);
 }
 
 [data-theme-manager] [data-theme-surface="large"] {
-  border-width: var(--foxwarm-border-width-px);
   border-radius: var(--foxwarm-radius-large-px);
 }
 
