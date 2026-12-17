@@ -5,6 +5,7 @@ import { formatDateTime } from '../i18n/format'
 import type { PlainMessageKey } from '../i18n/core'
 import { accountLoginId } from '../accountLogin'
 import { clearBrowserAuth } from '../browserAuth'
+import Select from './Select'
 
 type Identity = { provider: string; value: string }
 type Account = { id: string; displayName?: string | null; avatarUrl?: string | null; identities?: Identity[] | null }
@@ -213,11 +214,9 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-40 shrink-0">
             <label className={labelClass} htmlFor="setup-member-provider">{t('members.invite.provider')}</label>
-            <select id="setup-member-provider" className={`${inputClass} mt-1`} value={provider} disabled={busy}
-              onChange={event => { setProvider(event.target.value as Provider); setInviteError(null) }}>
-              <option value="github">GitHub</option>
-              <option value="google">Google</option>
-            </select>
+            <Select id="setup-member-provider" className={`${inputClass} mt-1`} value={provider} disabled={busy}
+              onChange={value => { setProvider(value as Provider); setInviteError(null) }}
+              options={[{ value: 'github', label: 'GitHub' }, { value: 'google', label: 'Google' }]} />
           </div>
           <div className="min-w-48 flex-1">
             <label className={labelClass} htmlFor="setup-member-value">{fieldLabel}</label>

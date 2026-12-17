@@ -10,6 +10,7 @@ import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { chooseSelectOption } from './selectDriver.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -158,7 +159,7 @@ test('inviting validates the handle, sends the provider and value, and shows ref
     await waitText(page, '[data-setup-members] form [role=alert]', en.text('members.error.invalidGithub'))
     await page.$eval('#setup-member-value', input => { input.select() })
     await page.keyboard.press('Backspace')
-    await page.select('#setup-member-provider', 'google')
+    await chooseSelectOption(page, '#setup-member-provider', 'google')
     await page.type('#setup-member-value', 'Dave@Example.test')
     api.refuse = [409, 'already_invited']
     await page.click('[data-setup-members] form button[type=submit]')
