@@ -1245,13 +1245,14 @@ export default function AddProviderDialog({
               <div className="rounded-lg border border-fw-border bg-fw-surface-sunken/30">
                 <button
                   type="button"
+                  data-add-advanced
                   onClick={() => setShowAdvanced((v) => !v)}
                   className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
                 >
                   {showAdvanced ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   <span>{t('setup.models.add.advanced')}</span>
                   <span className="font-normal text-fw-text-muted">
-                    {isCustomService ? t('setup.models.add.providerName') : t('setup.models.add.advancedSub')}
+                    {selectedService && serviceAllProtocols(selectedService).length > 1 ? t('setup.models.add.advancedSub') : t('setup.models.add.providerName')}
                   </span>
                 </button>
                 {showAdvanced && (
@@ -1277,6 +1278,16 @@ export default function AddProviderDialog({
                           options={serviceAllProtocols(selectedService).map((value) => ({ value, label: protocolLabel(value) }))}
                         />
                       </label>
+                    )}
+                    {/* A built-in service keeps its official address; a compatible service elsewhere is Other service. */}
+                    {selectedService && (
+                      <p data-add-custom-url-hint className="text-xs text-fw-text-muted sm:col-span-2">
+                        {t('setup.models.add.customUrlHint', {
+                          back: t('setup.models.add.back'),
+                          other: t('setup.models.otherService'),
+                          group: t('setup.models.add.groupLocal'),
+                        })}
+                      </p>
                     )}
                   </div>
                 )}

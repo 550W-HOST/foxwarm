@@ -550,6 +550,12 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
     await page.type('[data-add-api-key]', 'x')
     assert.deepEqual(await ticked(), picks, 'a key keystroke keeps the built-in picks')
     assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), false)
+    // Advanced names only what it holds, and points a compatible service at its own address to Other service.
+    assert((await page.$eval('[data-add-advanced]', (b) => b.textContent)).endsWith(setup.text('setup.models.add.advancedSub')))
+    await page.click('[data-add-advanced]')
+    assert.equal(await page.$eval('[data-add-custom-url-hint]', (p) => p.textContent), setup.text('setup.models.add.customUrlHint', {
+      back: setup.text('setup.models.add.back'), other: setup.text('setup.models.otherService'), group: setup.text('setup.models.add.groupLocal'),
+    }))
     await page.click('[data-add-provider-dialog] [aria-label="' + setup.text('setup.models.sheet.cancel') + '"]')
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
 
