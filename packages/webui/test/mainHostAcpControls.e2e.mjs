@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_ACP_SHOTS
+const shots = screenshotDir(import.meta.url)
 const prompts = []
 let retired = false, atlasOptions = { default: 'Default', high: 'High' }
 const agent = createServer(async (request, response) => {

@@ -13,6 +13,7 @@ import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -21,7 +22,7 @@ const usageEntry = fileURLToPath(new URL('../src/components/SystemUsage.tsx', im
 const i18nEntry = fileURLToPath(new URL('../src/i18n/index.ts', import.meta.url))
 const themeEntry = fileURLToPath(new URL('../src/theme/index.ts', import.meta.url))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
-const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 // Expected text comes from the catalog, so copy edits don't break these behavior and language checks.
 const en = await catalog('platformModels'),
   zh = await catalog('platformModels', 'zh-CN'),

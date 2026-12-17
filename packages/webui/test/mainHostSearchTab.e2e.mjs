@@ -5,13 +5,14 @@
 // searches the same way with compact hits; the Sessions page's search button leads to it. Simple
 // mode finds topics by name and searches the conversations of every topic. Message search
 // results and `B#` windows come from the page-level stand-in in globalSearchHelpers.mjs (the
-// routes have backend tests). Screenshots go to GLOBAL_SEARCH_SCREENSHOT_DIR when it is set.
+// routes have backend tests). Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHostFixture } from './mainHostFixture.mjs'
 import { INPUT, chatOpen, closed, delay, openPalette, revealed, seedSessions, shot as capture, standIn, typeQuery, zhDark } from './globalSearchHelpers.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.GLOBAL_SEARCH_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const shot = (page, name) => capture(page, shots, name)
 const VIEW = '[data-history-search-view]'
 const visibleView = `${VIEW}:not([hidden])`

@@ -5,13 +5,14 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat on the dark theme. A model stream delivers tool calls whose argument JSON is still
 // arriving: cards show the arguments read so far (purpose titles, highlighted code, YAML), keep
 // unreadable text raw and offer no copy action yet. Finalized cards highlight their argument YAML,
 // and a call whose arguments failed to parse keeps its raw text.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_STREAM_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 

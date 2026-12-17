@@ -5,8 +5,9 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, NEW_SESSION_DIALOG_TRIGGER, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_MANAGEMENT_SHOTS
+const shots = screenshotDir(import.meta.url)
 const models = `default: local/model-a
 providers:
   local:

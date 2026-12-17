@@ -7,8 +7,9 @@ import { catalog } from './i18nCatalog.mjs'
 import { createHostFixture, chooseManagementSection, sleep, until } from './mainHostFixture.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const yaml = '#setup-panel-config [role="textbox"]'
 const channel = id => `[data-setup-channel="${id}"]`
 const action = (id, name) => `${channel(id)} [data-channel-action="${name}"]`

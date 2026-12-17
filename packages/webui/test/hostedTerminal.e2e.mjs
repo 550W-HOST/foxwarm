@@ -3,7 +3,7 @@
 // Once a sandbox-like Provider Node is granted, the same entry opens a terminal there. No request
 // of the whole run targets master.
 // Needs the hosted fixtures (FOXWARM_TEST_PG_PREFIX, FOXWARM_TEST_VERSITYGW), a Debug build of
-// Main with the current WebUI, and Chromium. FOXWARM_E2E_SCREENSHOT_DIR keeps the screenshots.
+// Main with the current WebUI, and Chromium. FOXWARM_SCREENSHOT_DIR keeps the screenshots.
 import testEnvironment from '../../../scripts/test/test-process-env.cjs'
 testEnvironment.initializeTestEnvironment()
 import assert from 'node:assert/strict'
@@ -17,13 +17,14 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { INPUT, openPalette } from './globalSearchHelpers.mjs'
 import { readSelectOptions } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
 const missing = !process.env.FOXWARM_TEST_PG_PREFIX || !process.env.FOXWARM_TEST_VERSITYGW ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.' : false
 // CI sets FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED where the fixtures are provisioned: missing ones fail there.
 if (missing && process.env.FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED) throw new Error(missing)
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const workbench = { en: await catalog('workbench'), 'zh-CN': await catalog('workbench', 'zh-CN') }
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
 const system = { en: await catalog('system'), 'zh-CN': await catalog('system', 'zh-CN') }

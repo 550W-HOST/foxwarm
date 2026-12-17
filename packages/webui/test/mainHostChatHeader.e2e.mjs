@@ -7,8 +7,9 @@ import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.CHAT_HEADER_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const SUBTITLE = id => `[data-chat-session-id="${id}"] [data-session-header-subtitle]`
 

@@ -5,7 +5,7 @@
 // the overview topic; shown again, it starts from a fresh snapshot, and a request that began
 // meanwhile shows from its Session's row in the trace. Inspect selects the Session in System ›
 // Sessions. The page also renders in zh-CN.
-// FOXWARM_OVERVIEW_SHOTS=<dir> also writes light and dark screenshots and the frames of a
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark screenshots and the frames of a
 // recording of one turn (request out and back, an ask and a denial) there.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -14,6 +14,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const socketFrames = []
 const options = {
@@ -88,7 +89,7 @@ await writeFile(host.modelPath, JSON.stringify({
 }))
 await writeFile(join(host.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n- id: confirm-write\n  action: ask\n  match: {tool: {source: node, name: write}}\n- id: no-edit\n  action: deny\n  match: {tool: {source: node, name: edit}}\n')
 await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
-const shots = process.env.FOXWARM_OVERVIEW_SHOTS
+const shots = screenshotDir(import.meta.url)
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const history = async id => (await host.api('GET', route(id) + '/history')).body
 const idle = id => until(async () => !(await history(id)).session.busy, id + ' idle', 30000)

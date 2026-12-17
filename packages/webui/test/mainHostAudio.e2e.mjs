@@ -10,9 +10,10 @@ import { join } from 'node:path'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence directory for screenshots.
-const shots = process.env.FOXWARM_AUDIO_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const fixture = await createHostFixture('audio', {
   onPage: page => page.evaluateOnNewDocument(light => {

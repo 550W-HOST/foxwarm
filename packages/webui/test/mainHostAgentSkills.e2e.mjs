@@ -2,7 +2,7 @@
 // lookup order (its own, inherited, shared, built in) with overrides and rule access, shows a
 // built-in skill read-only, creates skills in the Agent and in Shared and opens editable skills
 // in Code. Needs the prepared Code assets installed beside the Debug build.
-// FOXWARM_AGENT_SKILLS_SCREENSHOTS=<dir> writes desktop and narrow screenshots in both themes.
+// FOXWARM_SCREENSHOT_DIR=<dir> writes desktop and narrow screenshots in both themes.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -10,10 +10,11 @@ import { join, resolve } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const assets = await access(resolve('dotnet/Foxwarm/bin/Debug/net10.0/packages/vscode-web/assets/vscode-web/out/vs/workbench/workbench.web.main.internal.js')).then(() => true, () => false)
 const skip = assets ? false : 'Needs the prepared Code assets installed beside the Main build.'
-const screenshots = process.env.FOXWARM_AGENT_SKILLS_SCREENSHOTS
+const screenshots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const host = await createHostFixture('agent-skills', {
   onPage: page => page.evaluateOnNewDocument(light => {

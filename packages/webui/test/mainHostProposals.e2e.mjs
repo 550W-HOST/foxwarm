@@ -3,7 +3,7 @@
 // Session from its menu, then accept, accept after a rebase confirmation, edit then accept and
 // reject the proposals it produced; a second review shows in another tab and after a reload, and
 // is cancelled from that tab's review bar. Opening Sessions reads no per-Session review state.
-// FOXWARM_PROPOSALS_SHOTS=<dir> also saves screenshots, in FOXWARM_PROPOSALS_LOCALE (en, zh-CN)
+// FOXWARM_SCREENSHOT_DIR=<dir> also saves screenshots, in FOXWARM_PROPOSALS_LOCALE (en, zh-CN)
 // and FOXWARM_PROPOSALS_THEME (light, dark). All data is fictional.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -11,8 +11,9 @@ import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_PROPOSALS_SHOTS || ''
+const shots = screenshotDir(import.meta.url) || ''
 const locale = process.env.FOXWARM_PROPOSALS_LOCALE || 'en'
 const theme = process.env.FOXWARM_PROPOSALS_THEME || 'light'
 const suffix = `${locale}${theme === 'dark' ? '-dark' : ''}`

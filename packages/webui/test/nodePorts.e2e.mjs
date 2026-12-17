@@ -8,13 +8,14 @@ import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const componentEntry = fileURLToPath(new URL('../src/components/SystemNodes.tsx', import.meta.url))
 const themeEntry = fileURLToPath(new URL('../src/theme/index.ts', import.meta.url))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
-const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 
 let browser, page, server, origin, port
 let calls = []

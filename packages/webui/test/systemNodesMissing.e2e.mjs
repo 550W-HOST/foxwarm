@@ -5,15 +5,16 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // System › Nodes with hundreds of Node IDs that Sessions still name but the directory no longer
 // lists (destroyed development Nodes, long-removed machines). The real Nodes fill the table; the
 // missing IDs fold into one collapsed row with their count and the Sessions that reference them,
 // and expand 50 at a time. A missing ID that is still a start Node stays in the table, marked.
 // Covers the table and the narrow list, in English and Simplified Chinese.
-// FOXWARM_NODES_MISSING_SHOTS=<dir> also writes light and dark screenshots, collapsed and expanded.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark screenshots, collapsed and expanded.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_NODES_MISSING_SHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 
 // 819 destroyed development Nodes (48 of them with two Sessions) and 8 long-removed Nodes:

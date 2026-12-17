@@ -8,14 +8,15 @@ import { clickSaveModels, createHostFixture, openModelsYaml, sleep, until } from
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall, responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Simple mode on a real Main with a scripted Responses provider: the first-run choice, switching
 // modes both ways, topics, progress cards through their states with a read-only view, and a
 // child's question and approval answered from the topic's dock, and finished work collapsing.
-// Screenshots go to SIMPLE_MODE_SCREENSHOT_DIR when it is set.
+// Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 
 const SIMPLE_SECTION = '--- SIMPLE MODE ---'
-const shots = process.env.SIMPLE_MODE_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const textOf = item => (item.content || []).map(part => part.text || '').join('')
 const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
 

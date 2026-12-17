@@ -7,11 +7,12 @@ import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 const en = await catalog('accounts'), zh = await catalog('accounts', 'zh-CN')
 const avatar = await readFile(new URL('../public/icon-192.png', import.meta.url))
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 
 const account = { id: 'a1', displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/alice.png', identities: [{ provider: 'github', value: 'alice', emailVerified: false }] }
 const tenantUrl = 'https://{slug}.cloud.example.test'

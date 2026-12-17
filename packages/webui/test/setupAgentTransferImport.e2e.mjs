@@ -4,7 +4,7 @@
 // name, the review and paging, refusals at confirmation, a confirmation that comes back to review,
 // preparing and applying through the restart, the receipt, and stale cards that act only on what
 // they show. The main flow runs in English on a desktop and in Chinese on a phone;
-// AGENT_TRANSFERS_SCREENSHOT_DIR runs every combination and collects screenshots of every state.
+// FOXWARM_SCREENSHOT_DIR runs every combination and collects screenshots of every state.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -19,12 +19,13 @@ import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { createTransferBackend } from './agentTransferFixture.mjs'
 import { withImport } from './agentTransferImportFixture.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const entry = (path) => JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
-const screenshotDir = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 /** The shared transfer copy and the import area, as one catalog per language. */
 async function messagesFor(locale) {
   const shared = await catalog('agentTransfers', locale), imported = await catalog('agentTransferImport', locale)

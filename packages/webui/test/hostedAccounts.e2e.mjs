@@ -26,13 +26,14 @@ import { chooseManagementSection } from './mainHostFixture.mjs'
 import { readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
 const missing = !process.env.FOXWARM_TEST_PG_PREFIX || !process.env.FOXWARM_TEST_VERSITYGW ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.' : false
 // CI sets FOXWARM_HOSTED_ACCOUNTS_E2E_REQUIRED where the fixtures are provisioned: missing ones fail there.
 if (missing && process.env.FOXWARM_HOSTED_ACCOUNTS_E2E_REQUIRED) throw new Error(missing)
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const APEX = 'cloud.example.test'
 const TENANT = `alpha.${APEX}`
 const OPS = `ops.${APEX}`

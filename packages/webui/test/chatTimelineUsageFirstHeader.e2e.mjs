@@ -5,13 +5,14 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat over a scripted history: on desktop a request's usage badge opens its response. It
 // ends the header line of the first reasoning card that is shown (after its token count), else the
 // first call card of the batch; tool durations stay on their own cards. A plain reply keeps the
 // row under it, a collapsed group its aggregate header badge, and phones the row under each response.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_USAGE_FIRST_HEADER_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 

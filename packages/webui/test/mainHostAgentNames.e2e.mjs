@@ -1,18 +1,19 @@
 // Original App with an owned normal Main: Agent display names and descriptions travel through the
 // Agent API, name the Agent in Sidebar tags, Agent group headers, the New session picker and
 // System › Agents, and a child row of another Agent's Session carries that Agent's tag.
-// FOXWARM_AGENT_NAMES_SCREENSHOTS=<dir> also writes zh-CN screenshots of those surfaces.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes zh-CN screenshots of those surfaces.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const options = { env: {} }
 const host = await createHostFixture('agent-names', options)
 options.cwd = host.root
 const errors = []
-const screenshots = process.env.FOXWARM_AGENT_NAMES_SCREENSHOTS
+const screenshots = screenshotDir(import.meta.url)
 await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} } }))
 // No turn runs here; the provider only completes Setup.
 await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'], contextLimit: 100000 } } }))

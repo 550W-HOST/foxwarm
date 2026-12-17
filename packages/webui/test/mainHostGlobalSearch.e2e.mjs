@@ -4,7 +4,7 @@
 // Go to row, and message hits open their Session at the message in Conversation and Detailed
 // views, with the Search tab as the Detailed view's fallback. Message search results come from a
 // page-level stand-in for /api/history/search (the route itself has backend tests); everything
-// else is the real server. Screenshots go to GLOBAL_SEARCH_SCREENSHOT_DIR when it is set.
+// else is the real server. Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHostFixture, until } from './mainHostFixture.mjs'
@@ -12,8 +12,9 @@ import {
   INPUT, chatOpen, chord, closed, ctrlK, delay, highlighted, historySearchCount, openPalette, revealed, route, rowIds,
   searchShows, seedSessions, shot as capture, standIn, typeQuery,
 } from './globalSearchHelpers.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.GLOBAL_SEARCH_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const shot = (page, name) => capture(page, shots, name)
 
 test('global search opens Sessions, references and message hits from one box', async () => {

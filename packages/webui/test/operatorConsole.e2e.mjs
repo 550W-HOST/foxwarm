@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 // Exercise the exact assets in the WebUI output. The managed operator/replica test
 // separately verifies routing, authentication, grants and transitions on real servers.
@@ -361,7 +362,7 @@ test('operator console signs in, edits limits and journal, follows placement and
   }
 })
 
-const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 async function screenshot(page, name, fullPage = true) {
   if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/${name}.png`, fullPage })
 }

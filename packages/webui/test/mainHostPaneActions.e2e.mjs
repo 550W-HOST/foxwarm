@@ -1,15 +1,16 @@
 // Pane actions against a real Main: the pane menu merges into the panes that actually touch it and
 // closes the pane's tabs by number; tab × closes one tab. Merging only rearranges tabs (the shown
 // Chat, Terminal and Code keep their DOM and connection), and closing tabs leaves Sessions and PTYs
-// running. PANE_ACTIONS_SHOTS=<dir> also saves English and Chinese screenshots.
+// running. FOXWARM_SCREENSHOT_DIR=<dir> also saves English and Chinese screenshots.
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.PANE_ACTIONS_SHOTS
+const shots = screenshotDir(import.meta.url)
 const fixture = await createHostFixture('pane-actions', {})
 const STATE_KEY = 'foxwarm_workbench_state_v4'
 let failed = false

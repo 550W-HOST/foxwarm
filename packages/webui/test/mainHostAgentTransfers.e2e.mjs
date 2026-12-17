@@ -7,7 +7,7 @@
 // the Agent's Sessions and history. Regressions: a stale failed card or Cancel never removes a
 // newer attempt, busy and other Session lists, an old link after a cross-Agent move, popup and embedded
 // roots, System's New session, report paging, and Simple mode starting one topic after Resume.
-// AGENT_TRANSFERS_SCREENSHOT_DIR=<dir> writes screenshots of those surfaces in English and Chinese.
+// FOXWARM_SCREENSHOT_DIR=<dir> writes screenshots of those surfaces in English and Chinese.
 import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -21,9 +21,10 @@ import { chooseManagementSection, createHostFixture, sleep, until } from './main
 import { catalog } from './i18nCatalog.mjs'
 import { responsesHistory } from './ctlModelCalls.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const host = await createHostFixture('agent-transfers', { env: {} })
-const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
+const screenshots = screenshotDir(import.meta.url)
 const en = await catalog('agentTransfers'), zh = await catalog('agentTransfers', 'zh-CN')
 const simpleEn = await catalog('simple'), simpleZh = await catalog('simple', 'zh-CN')
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }

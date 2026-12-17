@@ -10,9 +10,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence: completion, hover and diagnostics in light and dark.
-const shots = process.env.FOXWARM_SETUP_EDITOR_SHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const LABEL = { config: 'Application config YAML editor', models: 'Models YAML editor' }
 const textbox = section => `[aria-label="${LABEL[section]}"] [role="textbox"]`

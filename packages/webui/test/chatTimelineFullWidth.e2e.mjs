@@ -5,13 +5,14 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat over a scripted history at a wide desktop pane: non-user messages fill the timeline's
 // content width while user bubbles keep their 80% cap, and each request's usage badge sits inline at
 // the end of a thread card's header line (its first reasoning card, else its first call card), or in
 // a right-aligned row under a plain reply.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_FULL_WIDTH_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 

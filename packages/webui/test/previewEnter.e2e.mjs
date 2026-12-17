@@ -8,10 +8,11 @@ import { mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
-const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 const PREVIEW = 'r7tn4wq2zd.preview.test'
 const TOKENS = { 'admin-token': 'admin', 'scoped-token': 'webui' }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' }

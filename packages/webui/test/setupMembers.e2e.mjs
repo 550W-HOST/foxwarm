@@ -11,12 +11,13 @@ import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const entry = (path) => JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
-const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 const en = await catalog('members'),
   zh = await catalog('members', 'zh-CN')
 const avatar = await readFile(new URL('../public/icon-192.png', import.meta.url))

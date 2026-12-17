@@ -8,9 +8,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence: loading and error states in light and dark.
-const shots = process.env.FOXWARM_SETUP_LOADING_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 const savedModels = 'default: loadprobe/probe-model\nproviders:\n  loadprobe:\n    providerType: openai-completions\n    baseUrl: http://127.0.0.1:1/v1\n    apiKey: synthetic-setup-loading\n    models: [probe-model]\n'
 // A model of the default template; it must never stand in for the saved file.
 const templateModel = 'gpt-6.3-astra'

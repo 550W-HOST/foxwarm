@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const PERSON = 'Alice Zhang'
 const EMAIL = ['ming.zhang', 'example.test'].join('@')
@@ -65,7 +66,7 @@ const writeModels = (threshold, knownLabels) => writeFile(fixture.modelPath, JSO
 await writeModels(0.5, 'all')
 await mkdir(join(fixture.work, 'memory'), { recursive: true })
 await writeFile(join(fixture.work, 'memory/ONBOOT.md'), ' \n')
-const shots = process.env.FOXWARM_SYSTEM_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const shot = async (target, name) => { if (shots) await target.screenshot({ path: join(shots, name) }) }
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const history = async id => (await fixture.api('GET', route(id) + '/history')).body.messages

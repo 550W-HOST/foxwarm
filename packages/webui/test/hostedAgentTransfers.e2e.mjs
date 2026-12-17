@@ -7,7 +7,7 @@
 // the imported Sessions arrive with history, paused timers and the secrets to add again; an
 // imported Session answers a new message.
 // Needs the hosted fixtures (FOXWARM_TEST_PG_PREFIX, FOXWARM_TEST_VERSITYGW), a Debug build of
-// Main and Chromium. AGENT_TRANSFERS_SCREENSHOT_DIR=<dir> writes screenshots of the import states.
+// Main and Chromium. FOXWARM_SCREENSHOT_DIR=<dir> writes screenshots of the import states.
 import testEnvironment from '../../../scripts/test/test-process-env.cjs'
 testEnvironment.initializeTestEnvironment()
 import assert from 'node:assert/strict'
@@ -24,11 +24,12 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { buildMainPackage } from './agentTransferSource.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
 const missing = !process.env.FOXWARM_TEST_PG_PREFIX || !process.env.FOXWARM_TEST_VERSITYGW ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.' : false
-const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
+const screenshots = screenshotDir(import.meta.url)
 /** The shared transfer copy and the import area, as one catalog per language. */
 async function messagesFor(locale) {
   const shared = await catalog('agentTransfers', locale), imported = await catalog('agentTransferImport', locale)

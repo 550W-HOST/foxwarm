@@ -3,12 +3,13 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createHostFixture } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const current = '[data-model-column="current"]'
 const child = '[data-model-column="child"]'
 const trigger = '[data-chat-session-id="picker"] .foxwarm-model-selector-trigger'
 const row = (key, scope = current) => `${scope} [data-model-option-key="${key}"]`
-const shots = process.env.FOXWARM_PICKER_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 const longModel = 'deepseek-ai/deepseek-v4-pro-with-a-very-long-release-and-variant-name'
 const models = {
   default: 'router/google/gemini-3-flash',

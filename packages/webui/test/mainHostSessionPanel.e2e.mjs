@@ -3,7 +3,7 @@
 // answered from the panel, active child Sessions as a tree with finished ones collapsed, resizing, and
 // floating over narrow panes; then a Session's Tasks and the files it changed or sent; the
 // first few items per list and finished children paged from the server; and the custom window frame.
-// Screenshots go to SESSION_PANEL_SCREENSHOT_DIR when it is set.
+// Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -12,8 +12,9 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.SESSION_PANEL_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const textOf = item => (item.content || []).map(part => part.text || '').join('')
 const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })

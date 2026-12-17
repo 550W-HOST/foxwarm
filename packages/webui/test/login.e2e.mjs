@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 let browser, server, origin, html
 let status = 200, held = null, disconnect = false
@@ -89,9 +90,9 @@ async function pageFor({ width = 1200, height = 800, mode = 'light', reduced = f
   return { context, page }
 }
 async function screenshot(page, name) {
-  if (!process.env.FOXWARM_LOGIN_PREVIEW_DIR) return
-  await mkdir(process.env.FOXWARM_LOGIN_PREVIEW_DIR, { recursive: true })
-  await page.screenshot({ path: `${process.env.FOXWARM_LOGIN_PREVIEW_DIR}/${name}.png` })
+  if (!screenshotDir(import.meta.url)) return
+  await mkdir(screenshotDir(import.meta.url), { recursive: true })
+  await page.screenshot({ path: `${screenshotDir(import.meta.url)}/${name}.png` })
 }
 
 test('standalone login has real fox artwork, inherited light/dark themes and usable desktop/mobile/short layouts', async () => {

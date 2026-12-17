@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat: a collapsed Detailed or Grouped tool card whose call states a summary (an exec or
 // run_script purpose, a ctl caption, a Node or MCP tool's summary, a wait reason) shows it as
@@ -12,7 +13,7 @@ import puppeteer from 'puppeteer-core'
 // their command, path or arguments. The view menu's Summary / Command choice switches every
 // card; Conversation's headers don't follow it.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_TOOL_CARD_TITLES_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 
 const COMMAND = 'git grep -n "Briefly explain what you are waiting for" -- dotnet packages | cut -c1-200'

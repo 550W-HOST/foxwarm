@@ -3,15 +3,16 @@
 // Session rows, the Session panel's child rows, System › Sessions rows and Timeline column headers
 // show it live in place of the generic wait text, which leads the tooltip and the accessible text.
 // A wait without a reason keeps the generic text.
-// FOXWARM_WAIT_REASON_SHOTS=<dir> also writes light and dark screenshots of the row and the indicator.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark screenshots of the row and the indicator.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_WAIT_REASON_SHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const fixture = await createHostFixture('wait-reason', {
   onPage: page => page.evaluateOnNewDocument(light => {

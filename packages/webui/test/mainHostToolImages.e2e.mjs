@@ -9,9 +9,10 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence directory for card screenshots.
-const shots = process.env.FOXWARM_TOOL_IMAGE_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const fixture = await createHostFixture('tool-images', {
   onPage: page => page.evaluateOnNewDocument(light => {

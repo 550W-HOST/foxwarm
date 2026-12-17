@@ -7,13 +7,14 @@ import sharp from 'sharp'
 import { build } from './browserFixtureBundle.mjs'
 import { clipWebm, serveRange, toneWav } from './mediaFixtures.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat with reply file links, an expanded file-tool path and sent files, over a fetch stub
 // that answers Code's stat/read routes and the path download route. Covers the file-link menu,
 // the shared file viewer for each file kind, and the System › Agents and Debug info entry points.
-// FOXWARM_FILE_VIEWER_SHOTS=<dir> also writes light and dark screenshots there.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark screenshots there.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_FILE_VIEWER_SHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 // Media requests the fixture server answered: path, Range header and status.
 const mediaRequests = []
