@@ -368,14 +368,22 @@ internal static class ProposalTools
         }
     }
 
-    // Edits check the current text. Use the same load request in approval planning and at
-    // execution; filing a new file doesn't read any skill content.
-    internal static ResolvedTool? SharedSkillRead(JsonObject args)
+    // Edits name the exact read in their arguments. A new file in an existing skill
+    // needs its manifest load; creating a new skill has no existing source to load.
+    internal static ResolvedTool? SharedSkillRead(JsonObject args, Skills? catalog = null)
     {
-        if (args["edits"] is not JsonArray { Count: > 0 })
+        var edit = args["edits"] is JsonArray { Count: > 0 };
+        if (SessionWait.Text(args["skillName"])?.Trim() is not { Length: > 0 } skill
+            || SessionWait.Text(args["path"])?.Trim() is not { Length: > 0 } path)
             return null;
-        var load = new JsonObject { ["action"] = "load", ["skillName"] = SessionWait.Text(args["skillName"])?.Trim() };
-        if (SessionWait.Text(args["path"])?.Trim() is { } path and not "SKILL.md")
+        if (!edit)
+        {
+            if (catalog?.SharedSkillContaining(skill, path) is not { } existing)
+                return null;
+            skill = existing;
+        }
+        var load = new JsonObject { ["action"] = "load", ["skillName"] = skill };
+        if (edit && path != "SKILL.md")
             load["path"] = path;
         return new("skill", "builtin", "skill", load);
     }
@@ -413,14 +421,21 @@ internal static class ProposalTools
                 throw new InvalidDataException($"Edits may contain at most {ProposalValidator.ContentLimit} characters in total.");
         }
         var service = manager.Proposals;
-        var file = service.Targets.Resolve("skill", target);
         var draft = new ProposalDraft("skill", target, reason, reason, edits, content, null, []);
-        if (SharedSkillRead(args) is { } read)
+        if (SharedSkillRead(args, manager.SkillCatalog) is { } read)
         {
             await manager.AuthorizeToolAsync(owner, read, null, token);
+            if (SessionWait.Text(read.Args["skillName"]) != skill)
+                throw new InvalidDataException("Name the shared skill and give the path relative to it.");
             var info = await manager.SkillCatalog.ResolveAsync(skill, owner.Agent);
-            if (info.SourceType != "shared" || !file.Exists || Skills.ResourcePath(info, path).IsDirectory)
-                throw new InvalidDataException("Load the file from the shared skill before proposing an edit.");
+            if (info.SourceType != "shared")
+                throw new InvalidDataException("The shared skill is unavailable to this Agent.");
+            if (!draft.Creates && Skills.ResourcePath(info, path).IsDirectory)
+                throw new InvalidDataException("The target names a directory.");
+        }
+        var file = service.Targets.Resolve("skill", target);
+        if (!draft.Creates)
+        {
             var (current, _) = await file.ReadAsync(token);
             ProposalService.ValidateEdited(draft, current, edits, null);
             draft = draft with { BaseSha256 = ProposalText.Sha256(current) };

@@ -1,5 +1,6 @@
 using Foxwarm.Proposals;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Tests.Hosted;
 
@@ -31,6 +32,29 @@ public sealed partial class HostedAgentStoreTests
         var result = await service.AcceptAsync((string)edit["proposalId"]!, admin, true, null, null);
         Assert.Equal(AcceptOutcome.Stale, result.Outcome);
         Assert.Equal("changed", await f.Store.ReadTextAsync(null, key, default));
+    }
+
+    [Fact]
+    public async Task New_shared_skills_need_no_load_but_resources_of_an_existing_skill_do()
+    {
+        await using var f = await StoreFixture.Create(true);
+        await f.Store.WriteAsync(null, "@skills/guide/SKILL.md", "Steps"u8.ToArray(), null, default);
+        await f.Manager.Authorization.InstallAsync("""
+            version: 1
+            rules:
+              - id: deny-load
+                action: deny
+                tool: {source: builtin, name: skill}
+                args: {action: load}
+            """u8.ToArray(), default);
+        foreach (var path in new[] { "SKILL.md", "refs/notes.md" })
+        {
+            var result = await f.Call("ctl", new() { ["command"] = $"skill propose guide {path} --content New --reason Share" });
+            Assert.Equal("tool_authorization_denied", result.FailureCode());
+        }
+        Assert.Empty(f.Manager.Proposals.Store.List(null, null));
+        var created = await f.Call("ctl", new() { ["command"] = "skill propose another SKILL.md --content New --reason Share" });
+        Assert.True((bool?)created["created"], created.ToJsonString());
     }
 
     [Fact]

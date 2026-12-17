@@ -245,6 +245,53 @@ public sealed class ProposalAuthorityTests
     }
 
     [Fact]
+    public async Task Creating_a_shared_resource_requires_the_existing_skill_load_before_inspecting_the_file()
+    {
+        await using var h = await Host.Create();
+        var manager = h.Manager;
+        var shared = Path.Combine(manager.AgentMetadata.AgentRoot, "@skills");
+        var directory = RunnableSkillTests.WriteSkill(shared, "tools/guide", "", entry: null);
+        Directory.CreateDirectory(Path.Combine(directory, "references"));
+        await File.WriteAllTextAsync(Path.Combine(directory, "notes.md"), "Notes");
+        const string policy = """
+            version: 1
+            rules:
+              - id: control-guide
+                action: ask
+                tool: {source: builtin, name: skill}
+                args: {action: load, skillName: tools/guide}
+                approval: {approvers: [ops]}
+            """;
+        await h.Policy(policy.Replace("action: ask", "action: deny").Split("approval:")[0]);
+        const string create = "skill propose tools/guide references/new.md --content Steps --reason Share";
+        string? denied = null;
+        foreach (var target in new[]
+        {
+            "tools/guide SKILL.md", "tools/guide notes.md", "tools/guide references",
+            "tools/guide references/new.md", "tools guide/notes.md", "tools/guide/references new.md",
+        })
+        {
+            var result = await h.Ctl(h.Worker, $"skill propose {target} --content Steps --reason Share");
+            Assert.Equal("tool_authorization_denied", result.FailureCode());
+            denied ??= result.FailureMessage();
+            Assert.Equal(denied, result.FailureMessage());
+        }
+        Assert.Empty(h.Store.List(null, null));
+        await h.Policy(policy);
+        var call = h.Tools(h.Worker).ExecuteAttributedAsync(Host.CtlCall(create), default);
+        var pending = await ApprovalStagingSupport.PendingAsync(h.Worker);
+        Assert.Equal(["skill-read"], ApprovalStagingSupport.CheckIds(pending));
+        Assert.Empty(h.Store.List(null, null));
+        await ApprovalStagingSupport.Approve(manager, h.Worker, pending);
+        var response = (await call.WaitAsync(TimeSpan.FromSeconds(30))).Response!.AsObject();
+        Assert.True((bool?)response["created"], Text(response));
+        await h.Policy("version: 1\nrules: []");
+        RunnableSkillTests.WriteSkill(Path.Combine(manager.AgentDirectory("worker"), "skills"), "tools/guide", "", entry: null);
+        Assert.True(Failed(await h.Ctl(h.Worker, create)));
+        Assert.Single(h.Store.List(null, null));
+    }
+
+    [Fact]
     public async Task Editing_a_shared_resource_checks_the_matching_load_and_confirms_a_changed_base()
     {
         await using var h = await Host.Create();

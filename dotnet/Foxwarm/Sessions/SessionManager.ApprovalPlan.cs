@@ -327,14 +327,22 @@ internal sealed partial class SessionManager
         request.AgentFolder ? AgentFolderWorkspace(owner)
         : files?.AgentFolder is not null ? IdentityWorkspace(owner)
         : files;
-    // Deciding a proposal: the caller's own write of the target file or Task creation, built
+    // Creating a shared resource needs the existing skill's load. Edits already carry
+    // a concrete load in the operation plan. Deciding: a file write or Task creation, built
     // from the stored proposal as ProposalTools.AuthorizeAsync builds them. A proposal that is
     // missing, outside the caller's family or already decided is left to the handler.
     private IEnumerable<PlannedCheck> ProposalChecks(SessionOwner owner, ResolvedTool resolved)
     {
+        if (resolved is not { Source: "builtin", Name: Foxwarm.Proposals.ProposalTools.Name })
+            return [];
+        var action = SessionWait.Text(resolved.Args["action"]);
+        if (action == "proposeSkill" && resolved.Args.ContainsKey("content") && !resolved.Args.ContainsKey("edits"))
+        {
+            var load = Foxwarm.Proposals.ProposalTools.SharedSkillRead(resolved.Args, SkillCatalog);
+            return load is null ? [] : [new PlannedCheck("skill-read", load, null)];
+        }
         if (
-            resolved is not { Source: "builtin", Name: Foxwarm.Proposals.ProposalTools.Name }
-            || SessionWait.Text(resolved.Args["action"]) is not ("accept" or "reject")
+            action is not ("accept" or "reject")
             || SessionWait.Text(resolved.Args["proposalId"])?.Trim() is not { Length: > 0 } id
             || Proposals.Store.Get(id) is not { } proposal
             || proposal.Status

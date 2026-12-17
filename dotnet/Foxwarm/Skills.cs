@@ -145,20 +145,40 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
                     name,
                     PhysicalSkillFiles.Instance
                 );
-        if (agents.Store is { } sharedStore)
-            yield return (
-                sharedStore.Locator(null, SharedDirectory),
-                "shared",
-                null,
-                new StoreSkillFiles(sharedStore, null)
-            );
-        else
-        {
-            var shared = Path.Combine(agents.AgentRoot, SharedDirectory);
-            if (Directory.Exists(shared) && !PhysicalSkillFiles.Instance.IsLink(shared))
-                yield return (shared, "shared", null, PhysicalSkillFiles.Instance);
-        }
+        if (SharedRoot() is { } shared)
+            yield return (shared.Directory, "shared", null, shared.Files);
         yield return (globalRoot, "global", null, PhysicalSkillFiles.Instance);
+    }
+
+    private (string Directory, ISkillFiles Files)? SharedRoot()
+    {
+        if (agents.Store is { } store)
+            return (store.Locator(null, SharedDirectory), new StoreSkillFiles(store, null));
+        var root = Path.Combine(agents.AgentRoot, SharedDirectory);
+        return Directory.Exists(root) && !PhysicalSkillFiles.Instance.IsLink(root)
+            ? (root, PhysicalSkillFiles.Instance)
+            : null;
+    }
+
+    // Locate the load to authorize before inspecting a proposed new file. Discovery stops
+    // at the first manifest, even if the caller split the name and path differently.
+    internal string? SharedSkillContaining(string skill, string path)
+    {
+        if (SharedRoot() is not { } root)
+            return null;
+        var (directory, files) = root;
+        var parts = (skill + "/" + path).Split('/');
+        for (var i = 0; i < parts.Length - 1; i++)
+        {
+            if (!Segment().IsMatch(parts[i]))
+                break;
+            directory = Path.Combine(directory, parts[i]);
+            if (!files.DirectoryExists(directory) || files.IsLink(directory))
+                break;
+            if (files.FileExists(Path.Combine(directory, "SKILL.md")))
+                return string.Join('/', parts, 0, i + 1);
+        }
+        return null;
     }
 
     // The administrator's inspector includes shadowed definitions in search order. A model

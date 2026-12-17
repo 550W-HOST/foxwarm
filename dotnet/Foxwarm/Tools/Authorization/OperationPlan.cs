@@ -1301,7 +1301,9 @@ internal sealed partial record OperationPlan(
                         );
                     break;
                 case (_, "skill-read"):
-                    if (Proposals.ProposalTools.SharedSkillRead(args) is { } load)
+                    if (args.ContainsKey("content"))
+                        yield return Planned(gap: "the existing shared skill is determined at run time");
+                    else if (Proposals.ProposalTools.SharedSkillRead(args) is { } load)
                         yield return Planned(request: load);
                     break;
                 case (_, "target-view"):

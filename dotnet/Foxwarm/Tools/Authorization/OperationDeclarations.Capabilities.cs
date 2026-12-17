@@ -429,7 +429,7 @@ internal static partial class OperationDeclarations
                 Sub(
                     "skill-read",
                     "builtin:skill",
-                    "load of the current shared skill file before proposing edits",
+                    "load of the existing shared skill or the file to edit",
                     "action:proposeSkill"
                 ),
                 Sub(
