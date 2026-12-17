@@ -71,7 +71,7 @@ Session-local recovery failures follow the [bootstrap isolation boundary](./sess
 ## Design decisions
 
 - [2026-06-29] Add `update_timer` so agents can modify timer message, schedule, and new-session target fields without delete+create. Updating must refresh scheduler state and persist atomically; on scheduling failure, restore the previous valid timer/job.
-- [2026-06-29] Document and test cron syntax against the actual installed runtime, not stale package README wording: `L` is supported by current `node-schedule`/`cron-parser`, while `W` remains unsupported.
+- [2026-06-29] Document and test cron syntax against the scheduler in use. `CronFields` and `CronSchedule` support `L` for the last day or weekday of a month and reject `W` (nearest weekday).
 - [2026-07-06/2026-07-07] Timer-fired user content is a source-wrapped inbound event, not a bracketed system header: use one `<foxwarm-message type="timer" timerId="..." mode="..." firedAt="..." localTime="..." hint="...">raw body</foxwarm-message>` system part. Wait timeouts remain pure metadata but carry the human message in the body: `<foxwarm-system kind="event" type="wait-timeout" seconds="...">...</foxwarm-system>`.
 
 ### D-tasks-replace-goal

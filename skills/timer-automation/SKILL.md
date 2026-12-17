@@ -103,7 +103,7 @@ Checks in the Main server process can progress during an owner model request. Wo
 
 ## Cron Syntax
 
-Foxwarm timer cron scheduling uses the installed `node-schedule` package, which parses cron strings with `cron-parser`.
+Foxwarm accepts five cron fields, or six with seconds first.
 
 Accepted shape:
 
@@ -126,8 +126,8 @@ Useful supported forms include:
 - Month/day aliases: `JAN`, `MON`
 - `?` in day-of-month/day-of-week fields
 - `#` for nth weekday of the month, e.g. `0 0 * * 2#3` for the third Tuesday
-- Predefined macros supported by `cron-parser`: `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`
-- `L` is supported by the actual parser/runtime in this project:
+- Predefined macros: `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`
+- Last occurrences with `L`:
   - day-of-month `L`: last day of the month, e.g. `0 0 L * *` or `0 0 0 L * *`
   - day-of-week `1L`-`7L`: last given weekday of the month, e.g. `0 0 0 * * 1L` for the last Monday
 
@@ -135,6 +135,5 @@ Unsupported / caveats:
 
 - `W` (nearest weekday) is not supported.
 - `@reboot` is not supported.
-- Older `node-schedule` README text may say `L` is unsupported, but this project's installed runtime (`node-schedule` with `cron-parser`) accepts and schedules `L`; Foxwarm has regression tests for this behavior.
 
 If a cron expression is invalid, `create_timer` / `update_timer` fail with a clear invalid cron error instead of creating a broken timer.
