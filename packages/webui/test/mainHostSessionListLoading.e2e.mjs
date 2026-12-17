@@ -294,6 +294,17 @@ test('the embedded Sidebar filter: a new query shows its own results, failure or
     await page.click(`${FAILED} [data-session-list-retry]`)
     await page.waitForFunction(list => document.querySelector(list).textContent.includes('没有匹配的会话。'), { timeout: 15_000 }, LIST)
 
+    // The same query typed again after clearing is a new search: its failure shows, not no-match.
+    await setFilter('')
+    await page.waitForFunction((rows, count) => document.querySelectorAll(rows).length >= count, { timeout: 15_000 }, ROWS, 2)
+    gate.mode = 'fail'
+    await setFilter('nomatch')
+    await page.waitForSelector(FAILED, { visible: true })
+    await noRows(page); assert.doesNotMatch(await listText(page), /没有匹配/)
+    gate.mode = 'pass'
+    await page.click(`${FAILED} [data-session-list-retry]`)
+    await page.waitForFunction(list => document.querySelector(list).textContent.includes('没有匹配的会话。'), { timeout: 15_000 }, LIST)
+
     // A loaded query keeps its rows when its background refresh fails.
     await setFilter('bravo')
     await page.waitForFunction((rows, id) => { const ids = [...document.querySelectorAll(rows)].map(row => row.dataset.sessionId); return ids.length === 1 && ids[0] === id }, { timeout: 15_000 }, ROWS, bravo)

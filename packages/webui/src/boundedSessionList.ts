@@ -296,7 +296,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     if (cleared) { const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(stateRef.current.rootTarget, new Map()); const generation = windowGenerationRef.current
       void replay.catch(error => reportErrorIfCurrent('Failed bounded Session search reset', error, ownerEpoch, generation, windowGenerationRef)) }
   }, [replayOwnedWindows, reportErrorIfCurrent, resetGroupIntent])
-  useEffect(() => { const value = query.trim(); ++searchGenerationRef.current; if (!value) { const next = { ...stateRef.current, searchIds: null, rows: new Map() }; pruneEpochRows(rowStoreRef.current, ownedKeepIds(next, exactIds)); next.rows = new Map(rowStoreRef.current.rows); stateRef.current = next; setState(next); return }
+  useEffect(() => { const value = query.trim(); ++searchGenerationRef.current; if (!value) { const next = { ...stateRef.current, searchIds: null, searchLoad: null, rows: new Map() }; pruneEpochRows(rowStoreRef.current, ownedKeepIds(next, exactIds)); next.rows = new Map(rowStoreRef.current.rows); stateRef.current = next; setState(next); return }
     const timer = window.setTimeout(() => { const ownerEpoch = ownerEpochRef.current; const search = loadSearch(value); const generation = searchGenerationRef.current
       void search.catch(error => reportErrorIfCurrent('Failed bounded Session search', error, ownerEpoch, generation, searchGenerationRef)) }, 150); return () => window.clearTimeout(timer) }, [query, loadSearch, exactIds.join('\0'), reportErrorIfCurrent])
 
