@@ -6,6 +6,7 @@ import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import * as esbuild from 'esbuild'
+import { catalog } from './i18nCatalog.mjs'
 
 globalThis.window ??= {
   location: { pathname: '/', origin: 'http://localhost', href: 'http://localhost/', search: '', hash: '' },
@@ -36,6 +37,22 @@ test.after(() => rm(tempDir, { recursive: true, force: true }))
 const call = (id, name) => ({ role: 'model', parts: [{ functionCall: { id, name, args: {} } }] })
 const result = (id, name) => ({ role: 'tool', parts: [{ functionResponse: { tool_use_id: id, name, response: { output: 'ok' } } }] })
 const system = (kind, attrs = '') => ({ role: 'user', parts: [{ system: `<foxwarm-system kind="${kind}"${attrs}>\nbody\n</foxwarm-system>` }] })
+
+test('collapsed Conversation activity identifies a failed request after the next input, but not a retry', async () => {
+  const { text } = await catalog('runtimeStatus')
+  const input = { role: 'user', parts: [{ text: 'go' }], __meta: { seq: 1, timestamp: 1700000000000 } }
+  const failure = { role: 'model', modelVisible: false, parts: [{ text: 'provider error' }],
+    __meta: { seq: 2, timestamp: 1700000000077, noticeType: 'llm-retry', retry: { final: true } } }
+  const next = { ...input, __meta: { seq: 3, timestamp: 1700000005000 } }
+  const rows = messages => buildTimelineRows({ messages, historyMessages: messages, timelineView: 'conversation',
+    isMobile: false, showUsageBadge: false, showTimeDividers: false, nestedDepth: 0, expandedGroupKeys: new Set() }, null).rows
+  assert.equal(rows([input, failure]).at(-1).activity, undefined)
+  const folded = rows([input, failure, next]).find(row => row.activity).activity
+  assert.ok(folded.summary.includes(text('runtimeStatus.failed')), folded.summary)
+  assert.deepEqual(folded.messages, [failure])
+  const retry = { ...failure, __meta: { ...failure.__meta, retry: { final: false } } }
+  assert.ok(!rows([input, retry, next]).find(row => row.activity).activity.summary.includes(text('runtimeStatus.failed')))
+})
 
 test('system kinds in a tool group summary keep their protocol names', () => {
   const messages = [
