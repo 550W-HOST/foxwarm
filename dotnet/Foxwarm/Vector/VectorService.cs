@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipes;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Vector;
 
@@ -148,37 +148,9 @@ internal sealed class VectorService : IAsyncDisposable
 
     internal static ProcessStartInfo ChildStart(string pipeName)
     {
-        var process =
-            Environment.ProcessPath
-            ?? throw new InvalidOperationException("Main process path is unavailable.");
-        var entry = Assembly.GetEntryAssembly();
-        var isHostEntry = entry?.GetName().Name is "Foxwarm" or "Foxwarm.Desktop";
-        var useCurrentApphost =
-            isHostEntry
-            && !Path.GetFileNameWithoutExtension(process)
-                .Equals("dotnet", StringComparison.OrdinalIgnoreCase);
-        var start = new ProcessStartInfo(
-            useCurrentApphost ? process
-            : Path.GetFileNameWithoutExtension(process)
-                .Equals("dotnet", StringComparison.OrdinalIgnoreCase)
-                ? process
-            : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")
-                ?? Path.Combine(
-                    Environment.GetEnvironmentVariable("DOTNET_ROOT")
-                        ?? throw new InvalidOperationException(
-                            "The .NET host path is unavailable."
-                        ),
-                    OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"
-                )
-        )
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        if (!useCurrentApphost)
-            start.ArgumentList.Add(
-                isHostEntry ? entry!.Location : typeof(VectorService).Assembly.Location
-            );
+        var start = ExecNative.SelfStart(typeof(VectorService).Assembly);
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
         start.ArgumentList.Add("--foxwarm-vector-child");
         start.ArgumentList.Add(pipeName);
         return start;
