@@ -216,16 +216,18 @@ internal sealed class TaskService : IDisposable
         {
             try
             {
-                var title = Text(result.Payload["task"]?["title"]) ?? resultTaskId;
+                // TaskStore sets CommentOwner only after loading the Task by its required ID.
+                var taskId = resultTaskId!;
+                var title = Text(result.Payload["task"]?["title"]) ?? taskId;
                 await manager.SendTaskNotificationAsync(
                     actor,
                     commentOwner,
-                    $"Note on task {resultTaskId} — {title}\n{Text(args["note"])}",
+                    $"Note on task {taskId} — {title}\n{Text(args["note"])}",
                     true,
-                    resultTaskId!,
+                    taskId,
                     "note",
                     "note",
-                    TaskDelivery(delivered, resultTaskId!, "note", title, "note")
+                    TaskDelivery(delivered, taskId, "note", title, "note")
                 );
                 receipt.Count++;
             }

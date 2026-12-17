@@ -133,8 +133,9 @@ internal sealed partial class SessionManager
             var (plan, failure) = PlanFor(name, isolation);
             if (failure is not null)
                 return FailClosedMigratedRow(name, row, marker, failure, markerNode, isolation, fence);
+            var plannedDigest = plan!.Digest;
             var current = row["rules"] as JsonArray;
-            if (current is not null && IsolationMigrationRules.CurrentDigest(current) == plan!.Digest)
+            if (current is not null && IsolationMigrationRules.CurrentDigest(current) == plannedDigest)
             {
                 // Accepted as is: record the fence it follows, so a later edit is not read
                 // as a fence change.
@@ -144,7 +145,7 @@ internal sealed partial class SessionManager
             row["rules"] = plan.Rules.DeepClone();
             if (nodeChanged)
                 RebindMarker(row, marker, markerNode, isolation.RecordedNode);
-            marker["rulesDigest"] = plan.Digest;
+            marker["rulesDigest"] = plannedDigest;
             marker["generator"] = IsolationMigrationRules.GeneratorVersion;
             marker["fenceDigest"] = fence;
             marker.Remove("confirmedDigest");
@@ -153,7 +154,7 @@ internal sealed partial class SessionManager
                 ["agent"] = name,
                 ["outcome"] = nodeChanged ? "rebound" : "regenerated",
                 ["node"] = isolation.RecordedNode,
-                ["rulesDigest"] = plan.Digest,
+                ["rulesDigest"] = plannedDigest,
             };
             if (nodeChanged)
                 regenerated["previousNode"] = markerNode;
