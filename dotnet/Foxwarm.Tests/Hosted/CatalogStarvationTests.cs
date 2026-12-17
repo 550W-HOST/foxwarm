@@ -252,9 +252,9 @@ public sealed class CatalogStarvationTests
         var submitted = Task.Factory.StartNew(Submit, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);
         try
         {
-            await submitted.WaitAsync(TimeSpan.FromSeconds(2));
+            var requestTask = await submitted.WaitAsync(TimeSpan.FromSeconds(2));
             if (path is not ("notification" or "scoped-binding"))
-                Assert.False(submitted.Result.IsCompleted);
+                Assert.False(requestTask.IsCompleted);
         }
         finally
         {

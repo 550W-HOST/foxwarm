@@ -12,7 +12,7 @@ public sealed class ProcessConsoleCollection;
 public sealed class MainLogSinkTests
 {
     [Fact]
-    public void LogsShareOneCaptureAndALineGoesToTheSinkOfItsFlow()
+    public async Task LogsShareOneCaptureAndALineGoesToTheSinkOfItsFlow()
     {
         using var temp = new TempDirectory();
         var originalOut = Console.Out;
@@ -32,30 +32,27 @@ public sealed class MainLogSinkTests
             // The second log joins the capture instead of wrapping it.
             Assert.Same(captured, Console.Out);
 
-            Task.Run(() =>
-                {
-                    beta.UseFor();
-                    Console.WriteLine("from beta");
-                })
-                .Wait();
-            Task.Run(() =>
-                {
-                    alpha.UseFor();
-                    Console.WriteLine("from alpha {\"quoted\": 1}");
-                })
-                .Wait();
+            await Task.Run(() =>
+            {
+                beta.UseFor();
+                Console.WriteLine("from beta");
+            });
+            await Task.Run(() =>
+            {
+                alpha.UseFor();
+                Console.WriteLine("from alpha {\"quoted\": 1}");
+            });
             // A line of no known flow goes only to the process.
-            Task.Run(() => Console.WriteLine("unscoped")).Wait();
+            await Task.Run(() => Console.WriteLine("unscoped"));
 
             beta.Dispose();
             // The capture stays while a log is open; a closed sink no longer receives records.
             Assert.Same(captured, Console.Out);
-            Task.Run(() =>
-                {
-                    beta.UseFor();
-                    Console.WriteLine("after beta closed");
-                })
-                .Wait();
+            await Task.Run(() =>
+            {
+                beta.UseFor();
+                Console.WriteLine("after beta closed");
+            });
             alpha.Dispose();
             Assert.Same(before, Console.Out);
             Assert.Same(originalError, Console.Error);
@@ -94,7 +91,7 @@ public sealed class MainLogSinkTests
     }
 
     [Fact]
-    public void ALineOfNoKnownFlowIsMaskedWithTheSecretsOfEveryOpenLog()
+    public async Task ALineOfNoKnownFlowIsMaskedWithTheSecretsOfEveryOpenLog()
     {
         const string alphaValue = "synthetic-alpha-secret-0001";
         const string betaValue = "synthetic-beta-secret-0002";
@@ -112,13 +109,12 @@ public sealed class MainLogSinkTests
             using (var alpha = new MainLog(alphaConfiguration, tenant: "alpha"))
             using (var beta = new MainLog(betaConfiguration, tenant: "beta"))
             {
-                Task.Run(() => Console.WriteLine("both " + alphaValue + " " + betaValue)).Wait();
-                Task.Run(() =>
-                    {
-                        beta.UseFor();
-                        Console.WriteLine("beta's own " + betaValue);
-                    })
-                    .Wait();
+                await Task.Run(() => Console.WriteLine("both " + alphaValue + " " + betaValue));
+                await Task.Run(() =>
+                {
+                    beta.UseFor();
+                    Console.WriteLine("beta's own " + betaValue);
+                });
             }
             var console = output.ToString();
             Assert.Contains("both [[FW_SECRET:alpha-key]] [[FW_SECRET:beta-key]]\n", console);
@@ -176,25 +172,22 @@ public sealed class MainLogSinkTests
             });
             await Task.WhenAll(first, second);
             // A sink that closes records its own partial line and leaves the other's pending.
-            Task.Run(() =>
-                {
-                    beta.UseFor();
-                    Console.Write("beta partial");
-                })
-                .Wait();
-            Task.Run(() =>
-                {
-                    alpha.UseFor();
-                    Console.Write("alpha partial");
-                })
-                .Wait();
+            await Task.Run(() =>
+            {
+                beta.UseFor();
+                Console.Write("beta partial");
+            });
+            await Task.Run(() =>
+            {
+                alpha.UseFor();
+                Console.Write("alpha partial");
+            });
             beta.Dispose();
-            Task.Run(() =>
-                {
-                    alpha.UseFor();
-                    Console.Write(" continues\n");
-                })
-                .Wait();
+            await Task.Run(() =>
+            {
+                alpha.UseFor();
+                Console.Write(" continues\n");
+            });
             alpha.Dispose();
             Assert.Equal(
                 ["alpha holds [[FW_SECRET:alpha-key]] done", "alpha partial continues"],
@@ -216,7 +209,7 @@ public sealed class MainLogSinkTests
     private static readonly AsyncLocal<string?> CallerScope = new();
 
     [Fact]
-    public void DetachedWorkLogsToTheCallersSinkWithoutTheCallersOtherScopes()
+    public async Task DetachedWorkLogsToTheCallersSinkWithoutTheCallersOtherScopes()
     {
         using var temp = new TempDirectory();
         var originalOut = Console.Out;
@@ -229,25 +222,25 @@ public sealed class MainLogSinkTests
             var process = new MainLog(Path.Combine(temp.Path, "process.log"), null);
             var tenant = new MainLog(Path.Combine(temp.Path, "tenant.log"), null, tenant: "alpha");
             string? seen = "unset";
-            Task.Run(() =>
-                {
-                    tenant.UseFor();
-                    CallerScope.Value = "caller";
-                    Task? work = null;
-                    MainLog.Detached(() =>
-                        work = Task.Run(async () =>
-                        {
-                            await Task.Yield();
-                            seen = CallerScope.Value;
-                            Console.WriteLine("detached work");
-                        })
-                    );
-                    work!.Wait();
-                    // Lines of the process's own flow go to its sink.
-                    MainLog.UseProcess();
-                    Console.WriteLine("cluster line");
-                })
-                .Wait();
+            await Task.Run(async () =>
+            {
+                tenant.UseFor();
+                CallerScope.Value = "caller";
+                Task? work = null;
+                MainLog.Detached(() =>
+                    work = Task.Run(async () =>
+                    {
+                        await Task.Yield();
+                        seen = CallerScope.Value;
+                        Console.WriteLine("detached work");
+                    })
+                );
+                Assert.NotNull(work);
+                await work;
+                // Lines of the process's own flow go to its sink.
+                MainLog.UseProcess();
+                Console.WriteLine("cluster line");
+            });
             tenant.Dispose();
             process.Dispose();
             Assert.Null(seen);

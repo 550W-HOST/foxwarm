@@ -168,7 +168,7 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Every_write_operation_after_a_takeover_is_fenced_and_leaves_nothing_behind()
+    public async Task Every_write_operation_after_a_takeover_is_fenced_and_leaves_nothing_behind()
     {
         using var fixture = PostgresCatalogFixture.Open();
         var catalog = new PgSessionCatalog(fixture.Tenant);
@@ -186,7 +186,7 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
         var revision = catalog.Revision;
         var changes = 0;
         catalog.Changed += () => changes++;
-        fixture.Database.TakeLeaseAsync(fixture.Tenant.TenantId, "other").GetAwaiter().GetResult();
+        await fixture.Database.TakeLeaseAsync(fixture.Tenant.TenantId, "other");
         foreach (var (name, write) in Writes)
         {
             var error = Record.Exception(() => write(catalog));

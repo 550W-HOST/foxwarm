@@ -1060,7 +1060,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Ordinary_exact_and_resolution_reads_complete_while_a_presentation_writer_is_held()
+    public async Task Ordinary_exact_and_resolution_reads_complete_while_a_presentation_writer_is_held()
     {
         using var subject = Create();
         var catalog = subject.Store;
@@ -1099,7 +1099,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             .ToArray();
         try
         {
-            var results = Task.WhenAll(reads).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            var results = await Task.WhenAll(reads).WaitAsync(TimeSpan.FromSeconds(5));
             foreach (var result in results)
             {
                 Assert.Null(result[0]["pinned"]);
@@ -1114,7 +1114,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         finally
         {
             release.Set();
-            writer.GetAwaiter().GetResult();
+            await writer;
         }
         catalog.BeforePresentationMutation = null;
         Assert.True(catalog.Get("one")!["pinned"]!.GetValue<bool>());

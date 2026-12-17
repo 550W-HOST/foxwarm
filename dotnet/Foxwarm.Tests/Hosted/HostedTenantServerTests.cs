@@ -211,7 +211,8 @@ public sealed class HostedTenantServerTests
         Assert.Equal("text/event-stream", events.Content.Headers.ContentType?.MediaType);
         await using var reading = await events.Content.ReadAsStreamAsync();
         var read = reading.ReadAsync(new byte[1]).AsTask();
-        Assert.False(read.Wait(TimeSpan.FromMilliseconds(500)) && read.Result == 0, "the stream ended");
+        if (await Task.WhenAny(read, Task.Delay(500)) == read)
+            Assert.NotEqual(0, await read);
     }
 
     [Fact]
