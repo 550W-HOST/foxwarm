@@ -54,6 +54,8 @@ public sealed partial class HostedStartupTests
         await using var relay = new ScriptedResponsesSequenceServer(1, (_, stream, request) =>
         {
             Assert.Equal("Bearer relay-fixture-key", request.Headers["Authorization"]);
+            Assert.DoesNotContain("platform_budget_exhausted", request.Body);
+            Assert.DoesNotContain("platform model budget is used up", request.Body);
             Assert.Equal("vendor/other", (string?)JsonNode.Parse(request.Body)!["model"]);
             const string completed = """
                 data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":1},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"relay-answer"}]}]}}
@@ -143,8 +145,18 @@ public sealed partial class HostedStartupTests
             await using var op = new PgDatabase(database.OperatorConnectionString, "platform-test");
             var store = new OperatorStore(op, HostedTestBackend.Kek, deployment: deployment);
             Assert.Equal(expectedCost, (decimal)(await store.ReadAsync(PostgresServer.Tenant, default))["platform"]!["spentUsd"]!);
-            await Turn("One more", "platform model budget is used up");
+            await Turn("One more", "platform_budget_exhausted");
             Assert.Equal(1, upstream.RequestCount);
+            var saved = (await storage.Authority.ReadRawAsync("budget"))!.Document!;
+            var notice = saved["history"]!.AsArray().Single(row => (string?)row?["__meta"]?["noticeType"] == "llm-retry")!;
+            Assert.False((bool)notice["modelVisible"]!);
+            var retry = notice["__meta"]!["retry"]!;
+            Assert.True((bool)retry["final"]!);
+            Assert.Equal(1, (int)retry["attempt"]!);
+            Assert.Equal("platform_budget_exhausted", (string?)retry["code"]);
+            Assert.Null(retry["hasOwnModels"]);
+            Assert.Equal(initialEnd.UtcDateTime.ToString("O"), (string?)retry["resetAt"]);
+            Assert.Contains((string)retry["resetAt"]!, (string)notice["parts"]![0]!["text"]!);
             clock.AdvanceWeek();
             status = (await Status())!;
             Assert.Equal(initialEnd, status["periodStart"]!.GetValue<DateTimeOffset>());

@@ -965,7 +965,7 @@ const MessageRow = memo(function MessageRow({
   expandedTools,
   onToolToggle,
 }: MessageRowProps) {
-  useI18n()
+  const { locale } = useI18n()
   const {
     key: messageKey,
     msg,
@@ -983,7 +983,7 @@ const MessageRow = memo(function MessageRow({
     scrollbarAnchorKey,
   } = row
   const llmError = useMemo(() => getLlmErrorMessageDetails(msg), [msg])
-  const sessionNotice = useMemo(() => getSessionNotice(msg), [msg])
+  const sessionNotice = useMemo(() => getSessionNotice(msg), [msg, locale])
   const sentVersionAvailable = useSentVersionAvailable()
   const toolDisclosure = {
     hideCollapsedContent: conversationDetails,

@@ -30,13 +30,14 @@ internal sealed class ModelAttemptFailure(
     internal string? Cause { get; } = cause;
 
     /// <summary>
-    /// The egress policy refused the target's address: repeating it can't succeed and says
-    /// nothing about the provider, so it isn't retried or counted.
+    /// A local policy refusal says nothing about the provider, so it isn't retried or counted.
     /// </summary>
     internal bool PolicyRefusal { get; private init; }
 
-    internal static ModelAttemptFailure PlatformRefusal(string message) =>
-        new(message, "platform-budget", false, false) { PolicyRefusal = true };
+    internal PlatformBudgetFailure? Platform { get; private init; }
+
+    internal static ModelAttemptFailure PlatformRefusal(string message, PlatformBudgetFailure failure) =>
+        new(message, "platform-budget", false, false) { PolicyRefusal = true, Platform = failure };
 
     internal static ModelAttemptFailure Refused(Exception denied, string? prefix = null) =>
         new((prefix is null ? "" : prefix + " ") + denied.Message, "request-error", false, false, null, denied)
@@ -230,7 +231,8 @@ internal sealed record ModelRetryEvent(
     string? Cause = null,
     string? Explanation = null,
     // The transient identity of the backoff that follows this failure, for Retry now. Never persisted.
-    string? WaitId = null
+    string? WaitId = null,
+    PlatformBudgetFailure? Platform = null
 )
 {
     internal JsonObject ToJson()
@@ -254,13 +256,16 @@ internal sealed record ModelRetryEvent(
             value["cause"] = Cause;
             value["explanation"] = Explanation;
         }
+        Platform?.WriteTo(value);
         return value;
     }
 
-    /// <summary>Readable terminal text for a configuration failure, or null for other failures.</summary>
-    internal string? ConfigurationMessage()
+    /// <summary>Specific guidance for text-only clients, when available.</summary>
+    internal string? UserMessage()
     {
-        if (Explanation is null)
+        if (Platform is not null)
+            return Final ? Reason : Reason + " Trying another model.";
+        if (!Final || Explanation is null)
             return null;
         var response = Status is null ? Reason : Status + ": " + Reason;
         return $"{Explanation} Check Management Center › Models.\nProvider response: {response}";

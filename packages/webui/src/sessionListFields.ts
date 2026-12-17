@@ -10,6 +10,7 @@ import {
 } from './sessionRuntimeState'
 import { getSessionQuestionAttention, questionAttentionLabel, type SessionQuestionsProjection } from './sessionQuestions'
 import { formatDuration, t } from './i18n'
+import { platformFailureText } from './sessionNotices'
 
 export const SESSION_LIST_DETAILED_FIELDS = [
   'model',
@@ -219,7 +220,7 @@ export function resolveDetailedRowStatus(
     return {
       kind: 'llm-failed',
       label: getSessionRuntimeSummary(session),
-      title: session.runtimeState?.retry?.reason || session.runtimeState?.note || undefined,
+      title: platformFailureText(session.runtimeState?.retry) || session.runtimeState?.retry?.reason || session.runtimeState?.note || undefined,
       tone: 'danger',
     }
   }

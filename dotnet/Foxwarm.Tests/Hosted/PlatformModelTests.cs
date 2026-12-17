@@ -215,12 +215,24 @@ public sealed class PlatformModelTests
         using var http = new HttpClient(new PricingUpstream(sent));
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting(),
             delay: (_, _) => Task.CompletedTask);
+        var retries = new List<ModelRetryEvent>();
         Task<ChatResult> Request() => owner.RequestAsync("a", catalog, "pool", null, "a", "turn", [],
-            (_, _) => Task.FromResult(""), null, null, null, null, default);
+            (_, _) => Task.FromResult(""), value => { retries.Add(value); return Task.FromResult(true); },
+            null, null, null, default);
         await Request();
         Assert.Equal(["chat", "private"], sent);
         Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+        retries.Clear();
         await Request();
+        var refusal = Assert.Single(retries);
+        Assert.False(refusal.Final);
+        Assert.Equal(0, refusal.DelayMs);
+        foreach (var retry in new[] { refusal.ToJson(), SessionOwner.RetryProjection(refusal) })
+        {
+            Assert.Equal("platform_budget_exhausted", (string?)retry["code"]);
+            Assert.Equal(now.AddDays(7).UtcDateTime.ToString("O"), (string?)retry["resetAt"]);
+            Assert.True((bool)retry["hasOwnModels"]!);
+        }
         Assert.Equal(["chat", "private", "private"], sent);
         Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
@@ -236,6 +248,28 @@ public sealed class PlatformModelTests
                 : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
             return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream") };
         }
+    }
+
+    [Fact]
+    public async Task DisabledModelsAndFailedSpendWritesHaveDistinctRefusalsWithoutAReset()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var disabled = new PlatformBudget(now, 0, null, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        var off = await Assert.ThrowsAsync<ModelAttemptFailure>(() => disabled.AdmitAsync(default));
+        Assert.Equal(new PlatformBudgetFailure("platform_models_unavailable"), off.Platform);
+        Assert.DoesNotContain("reset", off.Message);
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var budget = new PlatformBudget(now, 1, null, 0, (_, _, _) => release.Task, TimeProvider.System);
+        budget.Settle(.25m);
+        var admission = budget.AdmitAsync(default);
+        // A failing writer retries until shutdown, when it releases pending admissions.
+        var closing = budget.CloseAsync();
+        release.SetException(new IOException("spend write failed"));
+        await Assert.ThrowsAsync<IOException>(() => closing);
+        var failed = await Assert.ThrowsAsync<ModelAttemptFailure>(() => admission);
+        Assert.Equal(new PlatformBudgetFailure("platform_spend_write_failed"), failed.Platform);
+        Assert.Contains("Try again", failed.Message);
     }
 
     [Fact]

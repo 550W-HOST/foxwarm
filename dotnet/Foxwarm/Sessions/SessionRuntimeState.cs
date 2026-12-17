@@ -261,8 +261,9 @@ internal sealed partial class SessionOwner
         };
     }
 
-    internal static JsonObject RetryProjection(Foxwarm.Models.ModelRetryEvent value) =>
-        new()
+    internal static JsonObject RetryProjection(Foxwarm.Models.ModelRetryEvent value)
+    {
+        var retry = new JsonObject
         {
             ["attempt"] = Math.Max(1, value.Attempt),
             ["maxAttempts"] = Math.Max(1, value.MaxRetries),
@@ -277,6 +278,9 @@ internal sealed partial class SessionOwner
                 1024
             ),
         };
+        value.Platform?.WriteTo(retry);
+        return retry;
+    }
 
     internal static string Bound(string value, int max) =>
         value.Length > max ? value[..max] : value;

@@ -84,7 +84,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `members` | Management › Members: the section, members and invitations, the invite form, confirmations and the backend's refusals |
 | `agentTransfers` | [Management › Agent transfers](./webui-agent-transfers.md): export, progress and the export's report, frozen Agents and Unfreeze (also used by Management › Agents, the session list and New session), and the backend's refusals |
 | `agentTransferImport` | [Agent import](./webui-agent-transfer-import.md) in Management › Agent transfers, where the server offers it: the section, upload, preview, review, import progress and receipt, and the import's refusals |
-| `platformModels` | Hosted Management › Models: the platform models section, budget and reset, the own-models heading and reserved-name diagnostics |
+| `platformModels` | Hosted Management › Models: the platform models section, budget and reset, the own-models heading and reserved-name diagnostics; [structured platform refusal summaries](./webui-runtime-status.md) in Chat and retry details |
 | `login` | Standalone sign-in, setup-token errors and the one-time access token. The generated page embeds only this area in both languages; with JavaScript disabled it shows both no-script messages. |
 | `previews` | Management › Nodes › Ports, preview grants, and the preview-enter page |
 | `boot` | The startup and recovery screen and the reload confirmation |

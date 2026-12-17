@@ -219,7 +219,7 @@ internal sealed class ModelRequestOwner(
         Task manifestCompletion = Task.CompletedTask;
         var interaction = diagnostics?.Begin(journalIteration);
         bool? redactionRequired = null;
-        // Targets this request's egress policy refused: never retried, not counted against
+        // Targets this request's local policies refused: never retried, not counted against
         // their route health, passed over like ineligible ones.
         var refused = new HashSet<string>(StringComparer.Ordinal);
         // The latest refusal, which ends the request if no admissible target is left.
@@ -310,7 +310,9 @@ internal sealed class ModelRequestOwner(
                 // target is never tried again, the request ends with its refusal.
                 if (refused.Contains(leaf.Key) && lastRefusal is { } ended)
                     throw new ModelRequestException(
-                        $"API request failed after {ended.Attempt} attempts: {ended.Reason}",
+                        ended.Platform is not null
+                            ? ended.Reason
+                            : $"API request failed after {ended.Attempt} attempts: {ended.Reason}",
                         ended with { NextAttempt = null, DelayMs = null, Final = true },
                         scope
                     );
@@ -900,7 +902,7 @@ internal sealed class ModelRequestOwner(
                         false
                     );
                 }
-                catch (ModelAttemptFailure error) when (error.Kind == "platform-budget")
+                catch (ModelAttemptFailure error) when (error.Platform is not null)
                 {
                     failure = error;
                 }
@@ -1031,7 +1033,7 @@ internal sealed class ModelRequestOwner(
                 if (failure.PolicyRefusal)
                 {
                     refused.Add(leaf.Key);
-                    if (failure.Kind == "platform-budget" && request is not null)
+                    if (failure.Platform is not null && request is not null)
                         refused.UnionWith(request.Targets.Where(target => catalog.Resolve(target).IsPlatform));
                     // The redaction requirement as this leaf settled it, not as it stood
                     // before selection: an alternative must satisfy both conditions.
@@ -1057,8 +1059,9 @@ internal sealed class ModelRequestOwner(
                     retry: !final,
                     cooldown: routed?.EnteredCooldown == true
                 );
-                var reason =
-                    ModelAttemptFailure.Summary(
+                var reason = failure.Platform is not null
+                    ? failure.Message
+                    : ModelAttemptFailure.Summary(
                         ConfiguredModelRequests.SafeReason(failure.Message, leaf)
                     ) + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic);
                 var explanation = cause is null
@@ -1085,7 +1088,10 @@ internal sealed class ModelRequestOwner(
                     final,
                     cause,
                     explanation,
-                    backoff?.Id
+                    backoff?.Id,
+                    failure.Platform is { } platform
+                        ? platform with { HasOwnModels = catalog.All.Any(m => !m.IsVirtual && !m.IsPlatform) }
+                        : null
                 );
                 if (failure.PolicyRefusal)
                     lastRefusal = value;
@@ -1109,7 +1115,7 @@ internal sealed class ModelRequestOwner(
                 cancellationToken.ThrowIfCancellationRequested();
                 if (final)
                     throw new ModelRequestException(
-                        value.ConfigurationMessage()
+                        value.UserMessage()
                             ?? $"API request failed after {attempt} attempts: {reason}",
                         value,
                         scope

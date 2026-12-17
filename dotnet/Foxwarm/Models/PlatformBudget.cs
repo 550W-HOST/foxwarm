@@ -1,6 +1,19 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace Foxwarm.Models;
+
+internal sealed record PlatformBudgetFailure(string Code, string? ResetAt = null, bool HasOwnModels = false)
+{
+    internal void WriteTo(JsonObject retry)
+    {
+        retry["code"] = Code;
+        if (ResetAt is not null)
+            retry["resetAt"] = ResetAt;
+        if (HasOwnModels)
+            retry["hasOwnModels"] = true;
+    }
+}
 
 // One runtime owns the counter and is the sole writer under its lease. A turn publishes
 // its cost locally and starts the write; subsequent admissions await outstanding writes.
@@ -51,15 +64,29 @@ internal sealed class PlatformBudget(
             lock (gate)
             {
                 Advance();
+                if (budget == 0)
+                    throw ModelAttemptFailure.PlatformRefusal(
+                        "Platform models are unavailable. You can add your own model in Models.",
+                        new("platform_models_unavailable")
+                    );
                 if (spent >= budget)
-                    throw ModelAttemptFailure.PlatformRefusal($"This week's platform model budget is used up. It resets at {(period + Week).ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}.");
+                {
+                    var resetAt = (period + Week).UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+                    throw ModelAttemptFailure.PlatformRefusal(
+                        $"This week's platform model budget is used up. It resets at {resetAt}. You can use your own models or add one in Models. Your conversations and memory are safe.",
+                        new("platform_budget_exhausted", resetAt)
+                    );
+                }
                 if (writing is null && pending == 0) return;
                 work = StartFlush();
             }
             try { await work.WaitAsync(token).ConfigureAwait(false); }
             catch (Exception) when (!token.IsCancellationRequested)
             {
-                throw ModelAttemptFailure.PlatformRefusal("Platform model spending could not be saved. Try again shortly.");
+                throw ModelAttemptFailure.PlatformRefusal(
+                    "Platform model spending could not be saved. Try again shortly.",
+                    new("platform_spend_write_failed")
+                );
             }
         }
     }

@@ -1,10 +1,45 @@
 import { parseSessionNotice, type SessionNotice } from '../../shared/src/sessionNotice'
 import type { Message } from './components/chatShared'
 import { t } from './i18n/core'
+import { formatDateTime } from './i18n/format'
+
+interface PlatformFailure {
+  code?: string
+  resetAt?: string
+  hasOwnModels?: boolean
+}
+
+/** Only an owner's structured refusal is localized. Older notices retain their original diagnostics. */
+export function platformFailureText(retry?: PlatformFailure): string | undefined {
+  if (retry?.code === 'platform_models_unavailable') return t('platformModels.off')
+  if (retry?.code === 'platform_spend_write_failed') return t('platformModels.spendWriteFailed')
+  if (retry?.code !== 'platform_budget_exhausted' || typeof retry.resetAt !== 'string') return
+  const reset = Date.parse(retry.resetAt)
+  if (!Number.isFinite(reset)) return
+  return t('platformModels.allowanceExhausted', {
+    date: formatDateTime(reset, { month: 'short', day: 'numeric' }),
+    weekday: formatDateTime(reset, { weekday: 'short' }),
+    time: formatDateTime(reset, { hour: 'numeric', minute: '2-digit' }),
+  })
+}
+
+function withPlatformFailure(notice: SessionNotice, retry?: PlatformFailure): SessionNotice {
+  const summary = platformFailureText(retry)
+  if (!summary) return notice
+  // Failover may still finish the turn. Only a hard stop needs a setup action.
+  if (notice.severity !== 'error') return { ...notice, summary }
+  const title = t('runtimeStatus.failed')
+  if (retry?.code === 'platform_spend_write_failed') return { ...notice, title, summary }
+  const guidance = retry?.hasOwnModels === true ? t('platformModels.ownUnaffected') : t('platformModels.addOwn')
+  return { ...notice, title, summary: [summary, t('platformModels.historyKept'), guidance].join('\n'), action: 'open-model-settings' }
+}
 
 export function getSessionNotice(message: Message): SessionNotice | null {
   if (message.role !== 'model' || message.modelVisible !== false) return null
-  if (message.__meta?.noticeType === 'system-event') return parseSessionNotice(message.__meta.sessionNotice)
+  if (message.__meta?.noticeType === 'system-event') {
+    const notice = parseSessionNotice(message.__meta.sessionNotice)
+    return notice && withPlatformFailure(notice, message.__meta.retry)
+  }
   // Existing first-party retry metadata remains recognizable after an upgrade.
   // Text, prefixes and arbitrary JSON inside a message never establish event identity.
   if (message.__meta?.noticeType !== 'llm-retry' || !message.parts.every(part => typeof part.text === 'string' && Object.keys(part).every(key => key === 'text'))) return null
@@ -15,13 +50,13 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   const explanation = final && typeof retry?.cause === 'string' && typeof retry?.explanation === 'string' && retry.explanation.trim()
     ? retry.explanation.trim().slice(0, 240)
     : null
-  return {
+  return withPlatformFailure({
     version: 1, id: `retry:${message.__meta.seq || message.__meta.timestamp || 'legacy'}`,
     source: 'model-request', severity: final ? 'error' : 'warning', title: final ? t('runtimeStatus.failed') : t('timeline.notice.retryTitle'),
     summary: explanation ? t('timeline.notice.checkModelSettings', { explanation }) : final ? t('timeline.notice.requestIncomplete') : t('timeline.notice.attemptFailed'),
     ...(details ? { details } : {}),
     ...(explanation ? { action: 'open-model-settings' as const } : {}),
-  }
+  }, retry)
 }
 
 export function getLastSessionFailure(messages: readonly Message[]): { title: string; details?: string } | null {
@@ -29,7 +64,7 @@ export function getLastSessionFailure(messages: readonly Message[]): { title: st
     const message = messages[index]
     if (message.__meta?.temporary || message.__meta?.optimistic || message.__meta?.compactPreview) continue
     const notice = getSessionNotice(message)
-    if (notice) return notice.severity === 'error' ? { title: notice.title, details: notice.details } : null
+    if (notice) return notice.severity === 'error' ? { title: notice.title, details: platformFailureText(message.__meta?.retry) ?? notice.details } : null
     if (message.modelVisible === false) continue
     return null
   }

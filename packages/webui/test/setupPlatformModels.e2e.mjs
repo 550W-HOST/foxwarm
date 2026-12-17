@@ -56,7 +56,7 @@ function status() {
   }
 }
 
-/** Models alone (settings), Usage alone, or Management with system navigation opening on Usage. */
+/** Models, a Chat refusal linking to Models, Usage, or Management opening on Usage. */
 async function fixtureBundle(kind = 'models') {
   const usageView = kind === 'usage'
   const view = usageView
@@ -64,14 +64,27 @@ async function fixtureBundle(kind = 'models') {
     : kind === 'system'
       ? `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'usage', onSelectSession() {} }))`
       : `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'models' }))`
+  const mount = kind === 'refusal' ? `
+    import ChatTimeline from './src/components/ChatTimeline'
+    import { OpenModelSettingsContext } from './src/components/SystemEventCard'
+    void initializeLocale().then(() => {
+      const root = createRoot(document.getElementById('root'))
+      window.setLocalePreference = setLocalePreference
+      const retry = { kind: 'platform-budget', code: 'platform_budget_exhausted', resetAt: '2026-12-21T17:05:00.0000000Z', final: true }
+      if (new URLSearchParams(location.search).has('own')) retry.hasOwnModels = true
+      const messages = [{ role: 'model', modelVisible: false, parts: [{ text: 'Original failure details' }], __meta: { seq: 1, noticeType: 'llm-retry', retry } }]
+      root.render(<OpenModelSettingsContext.Provider value={() => root.render(${view})}>
+        <div className="p-3"><ChatTimeline sessionId="fixture/budget" timelineView="conversation" messages={messages} historyMessages={messages} isMobile={false} showUsageBadge={false} /></div>
+      </OpenModelSettingsContext.Provider>)
+    })` : `void initializeLocale().then(() => createRoot(document.getElementById('root')).render(${view}))`
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
     import View from ${JSON.stringify(usageView ? usageEntry : setupEntry)}
-    import { initializeLocale } from ${JSON.stringify(i18nEntry)}
+    import { initializeLocale, setLocalePreference } from ${JSON.stringify(i18nEntry)}
     import { initializeThemeRuntime } from ${JSON.stringify(themeEntry)}
     initializeThemeRuntime()
-    void initializeLocale().then(() => createRoot(document.getElementById('root')).render(${view}))
+    ${mount}
   `
   const result = await build({
     absWorkingDir: packageRoot,
@@ -89,7 +102,7 @@ before(async () => {
   assert.ok(cssAsset, 'build packages/webui before running the Setup platform models test')
   const css = await readFile(new URL(cssAsset, assetsDirectory), 'utf8')
   const bundle = await fixtureBundle()
-  const bundles = { usage: await fixtureBundle('usage'), system: await fixtureBundle('system') }
+  const bundles = { usage: await fixtureBundle('usage'), system: await fixtureBundle('system'), refusal: await fixtureBundle('refusal') }
   server = createServer((request, response) => {
     const url = new URL(request.url, 'http://fixture')
     const path = url.pathname
@@ -264,6 +277,36 @@ test('platform edits to the default model keep Save visible and carry over to th
   await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]', { visible: true })
   await choose(page, 'platform')
   await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]', { visible: true })
+  await page.close()
+})
+
+for (const ownModels of [true, false]) test(`a budget refusal ${ownModels ? 'with' : 'without'} own models follows the browser time zone and live language, and opens Models`, async () => {
+  scenario = { platform: { ...usage, spentUsd: 20 }, ownModels }
+  const page = await (await browser.createBrowserContext()).newPage()
+  await page.emulateTimezone('Asia/Shanghai')
+  await page.setViewport({ width: 640, height: 310 })
+  await page.goto(`${origin}/?view=refusal${ownModels ? '&own' : ''}`)
+  const heading = '[data-event-source="model-request"] h3'
+  await page.waitForSelector(heading)
+  // The ISO instant is Monday in UTC and Tuesday in the browser.
+  for (const [locale, strings, params] of [
+    ['en', en, { weekday: 'Tue', date: 'Dec 22', time: '1:05 AM' }],
+    ['zh-CN', zh, { weekday: '周二', date: '12月22日', time: '1:05' }],
+  ]) {
+    await page.evaluate(lang => window.setLocalePreference(lang), locale)
+    await page.waitForFunction((selector, expected) => document.querySelector(selector).textContent.includes(expected), {}, heading, strings.text('platformModels.historyKept'))
+    const summary = await text(page, heading)
+    assert.ok(summary.includes(strings.text('platformModels.allowanceExhausted', params)), summary)
+    assert.equal(summary.includes(strings.text('platformModels.ownUnaffected')), ownModels, summary)
+    assert.equal(summary.includes(strings.text('platformModels.addOwn')), !ownModels, summary)
+    assert.equal(await text(page, '[data-event-details] pre'), 'Original failure details')
+    await shoot(page, `platform-refusal-${ownModels ? 'own' : 'platform-only'}-${locale}`)
+  }
+  assert.equal(scenario.platformReads ?? 0, 0)
+  await page.click('[data-event-action="open-model-settings"]')
+  await page.waitForSelector('[data-platform-models]')
+  await choose(page, 'own')
+  assert.ok(await page.$('[data-add-provider-btn]'))
   await page.close()
 })
 
