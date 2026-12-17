@@ -796,3 +796,14 @@ test('model URLs follow the server rule for http(s) URLs', () => {
     assert.equal(mod.isConfigHttpUrl(bad), false, JSON.stringify(bad))
   }
 })
+
+test('latest guards drop work that a newer start, cancel or close superseded', () => {
+  const guard = mod.createLatestGuard()
+  const first = guard.begin()
+  assert.equal(guard.isCurrent(first), true)
+  const second = guard.begin()
+  assert.equal(guard.isCurrent(first), false)
+  assert.equal(guard.isCurrent(second), true)
+  guard.invalidate()
+  assert.equal(guard.isCurrent(second), false)
+})

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Code2, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
   buildModelTestRequest,
+  createLatestGuard,
   createUniqueSecret,
   extractHostDisplay,
   hasConnectionOverride,
@@ -18,7 +19,7 @@ import {
 } from '../setupModels'
 import { ApiKeyChip, modelInlineFieldClass, SourcePill } from './modelUiHelpers'
 
-type TestState = { kind: 'idle' } | { kind: 'testing' } | { kind: 'ok' } | { kind: 'error'; message: string }
+type TestState = { kind: 'idle' } | { key: string; kind: 'testing' | 'ok' } | { key: string; kind: 'error'; message: string }
 
 interface ModelConnectionRowProps {
   leaf: EffectiveModelLeaf
@@ -61,18 +62,51 @@ export default function ModelConnectionRow({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [test, setTest] = useState<TestState>({ kind: 'idle' })
+  // A submit or test that finishes after Cancel, close or a newer one must not touch the draft or the status.
+  const [submitGuard] = useState(createLatestGuard)
+  const [testGuard] = useState(createLatestGuard)
+  useEffect(
+    () => () => {
+      submitGuard.invalidate()
+      testGuard.invalidate()
+    },
+    [submitGuard, testGuard]
+  )
 
-  // A result describes the connection it tested; any change to it makes the result stale.
-  const connectionSignature = JSON.stringify(connection ?? null)
+  const testBody = useMemo(
+    () =>
+      provider
+        ? buildModelTestRequest({
+            providerKey: leaf.providerKey,
+            modelId: leaf.modelId,
+            upstreamModelId: leaf.upstreamModelId,
+            rawProvider: rawProvider ?? {},
+            effectiveProvider: provider,
+            connection,
+          })
+        : null,
+    [provider, leaf.providerKey, leaf.modelId, leaf.upstreamModelId, rawProvider, connection]
+  )
+  // A result belongs to the exact request it sent; any change to URL, key, headers or model hides it.
+  const testKey = testBody ? JSON.stringify(testBody) : ''
   useEffect(() => {
-    setTest({ kind: 'idle' })
-  }, [connectionSignature])
+    testGuard.invalidate()
+  }, [testKey, testGuard])
+  const shownTest: TestState = test.kind !== 'idle' && test.key === testKey ? test : { kind: 'idle' }
 
   const providerUrl = provider?.baseUrl ?? rawProvider?.baseUrl ?? ''
   // Includes keys Main fills in from app settings, and references it couldn't resolve.
   const providerHasKey = Boolean(provider?.hasKey || rawProvider?.apiKey?.trim())
 
+  const cancelEdit = () => {
+    submitGuard.invalidate()
+    setBusy(false)
+    setEditing(false)
+  }
+
   const startEdit = () => {
+    submitGuard.invalidate()
+    setBusy(false)
     setUrlDraft(connection?.baseUrl ?? '')
     setKeyDraft(connection?.apiKey ?? '')
     setKeyTouched(false)
@@ -89,11 +123,13 @@ export default function ModelConnectionRow({
       setError(t('setup.models.sheet.connectionUrlInvalid'))
       return
     }
+    const token = submitGuard.begin()
     let key = keyDraft.trim()
     let notice: string | undefined
     if (keyTouched && saveAsSecret && key && !isSecretReference(key)) {
       setBusy(true)
       const stored = await createUniqueSecret(API_BASE_PATH, secretNameForModel(leaf.providerKey, leaf.modelId), key)
+      if (!submitGuard.isCurrent(token)) return
       setBusy(false)
       if (stored.ok) {
         key = stored.reference
@@ -112,30 +148,26 @@ export default function ModelConnectionRow({
   }
 
   const runTest = async () => {
-    if (!provider || !effectiveCurrent) return
-    setTest({ kind: 'testing' })
+    if (!testBody || !effectiveCurrent) return
+    const key = testKey
+    const token = testGuard.begin()
+    setTest({ key, kind: 'testing' })
+    let next: TestState
     try {
-      const body = buildModelTestRequest({
-        providerKey: leaf.providerKey,
-        modelId: leaf.modelId,
-        upstreamModelId: leaf.upstreamModelId,
-        rawProvider: rawProvider ?? {},
-        effectiveProvider: provider,
-        connection,
-      })
       const res = await fetch(`${API_BASE_PATH}/setup/models/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: key,
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || data.success === false) {
         throw new Error(typeof data.error === 'string' && data.error ? data.error : t('setup.models.sheet.testFailed', { status: res.status }))
       }
-      setTest({ kind: 'ok' })
+      next = { key, kind: 'ok' }
     } catch (err) {
-      setTest({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+      next = { key, kind: 'error', message: err instanceof Error ? err.message : String(err) }
     }
+    if (testGuard.isCurrent(token)) setTest(next)
   }
 
   const inherited = <span className="text-fw-text-muted">{t('setup.models.sheet.connectionInherited')}</span>
@@ -228,29 +260,29 @@ export default function ModelConnectionRow({
         <button
           type="button"
           data-sheet-connection-test
-          disabled={test.kind === 'testing' || !effectiveCurrent || !provider}
+          disabled={shownTest.kind === 'testing' || !effectiveCurrent || !testBody}
           onClick={() => void runTest()}
           className="rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
         >
           {t('setup.models.sheet.test')}
         </button>
-        <span data-sheet-connection-status={test.kind} role="status" className="inline-flex min-w-0 items-center gap-1.5">
-          {test.kind === 'testing' && (
+        <span data-sheet-connection-status={shownTest.kind} role="status" className="inline-flex min-w-0 items-center gap-1.5">
+          {shownTest.kind === 'testing' && (
             <>
               <Loader2 className="h-3 w-3 animate-spin text-fw-text-muted" />
               <span className="text-fw-text-muted">{t('setup.models.testingConnection')}</span>
             </>
           )}
-          {test.kind === 'ok' && (
+          {shownTest.kind === 'ok' && (
             <>
               <span className="h-2 w-2 shrink-0 rounded-full bg-fw-success" />
               <span className="text-fw-success">{t('setup.models.statusConnected')}</span>
             </>
           )}
-          {test.kind === 'error' && (
+          {shownTest.kind === 'error' && (
             <>
               <span className="h-2 w-2 shrink-0 rounded-full bg-fw-danger" />
-              <span className="min-w-0 break-words text-fw-danger">{test.message}</span>
+              <span className="min-w-0 break-words text-fw-danger">{shownTest.message}</span>
             </>
           )}
         </span>
@@ -283,7 +315,7 @@ export default function ModelConnectionRow({
       </button>
       <button
         type="button"
-        onClick={() => setEditing(false)}
+        onClick={cancelEdit}
         className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text hover:bg-fw-hover"
       >
         {t('setup.models.sheet.cancel')}

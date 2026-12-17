@@ -213,6 +213,18 @@ export function isConfigHttpUrl(value: string): boolean {
   return !authority.includes('@')
 }
 
+/** Hands out tokens; only the latest one is current until the next `begin` or `invalidate`. */
+export function createLatestGuard() {
+  let current = 0
+  return {
+    begin: () => ++current,
+    invalidate: () => {
+      current++
+    },
+    isCurrent: (token: number) => token === current,
+  }
+}
+
 /** True when a model sets its own endpoint or key instead of using its provider's. */
 export function hasConnectionOverride(conn: ModelConnectionFields | undefined): boolean {
   return conn?.baseUrl !== undefined || conn?.apiKey !== undefined
