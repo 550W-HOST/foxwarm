@@ -91,6 +91,15 @@
         "nodeId": {
           "type": "string",
           "description": "Exact Node ID to select. Required for select."
+        },
+        "query": {
+          "type": "string",
+          "description": "Keeps Nodes whose ID, label, type, kind or Provider contains this text, ignoring case."
+        },
+        "availability": {
+          "type": "string",
+          "enum": ["ready", "offline", "unavailable", "error"],
+          "description": "Keeps Nodes with this availability: ready, offline, unavailable, error."
         }
       }
     }

@@ -1915,11 +1915,29 @@
           "action": "list"
         }
       },
-      "params": [],
+      "params": [
+        {
+          "name": "query",
+          "type": "string",
+          "kind": "flag",
+          "help": "Keeps Nodes whose ID, label, type, kind or Provider contains this text, ignoring case."
+        },
+        {
+          "name": "availability",
+          "type": "enum",
+          "values": [
+            "ready",
+            "offline",
+            "unavailable",
+            "error"
+          ],
+          "kind": "flag",
+          "help": "Keeps Nodes with this availability: ready, offline, unavailable, error."
+        }
+      ],
       "copy": {
         "external": {
-          "summary": "List the Nodes this connection can use.",
-          "params": {}
+          "summary": "List the Nodes this connection can use."
         },
         "user": {
           "summary": "List approved Nodes, pending pairing requests and the current Node."

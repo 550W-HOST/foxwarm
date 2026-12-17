@@ -299,6 +299,13 @@ public sealed class HostedCapabilityProfileTests
         await f.Manager.SelectNodeAsync(f.Owner, Fixture.Provider + "/target");
         Assert.True(await router.HandleExternalCommandAsync(source, "/node", "list", f.Owner.Id));
         Assert.Contains("Current node: `fixture/target`\n", reply);
+        Assert.True(await router.HandleExternalCommandAsync(
+            source, "/node", "list --query FIXTURE --availability offline", f.Owner.Id
+        ));
+        Assert.Contains("Current node: `fixture/target`\n", reply);
+        Assert.DoesNotContain("- `fixture/target`", reply);
+        Assert.DoesNotContain("- `master`", reply);
+        Assert.Contains("- `fixture/offline`", reply);
     }
 
     [Theory]

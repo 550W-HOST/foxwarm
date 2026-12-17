@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Timers;
 
@@ -392,8 +393,10 @@ internal sealed partial class MessageRouter
             var node = current.Entry.WithState(state => current.PresentedNode(state.AuthorityEnvelope));
             reply += node is null ? "💡 Current node: none\n\n" : $"💡 Current node: `{node}`\n\n";
         }
+        var filter = new NodeListFilter(command.Text("query"), command.Text("availability"));
         foreach (var node in (await manager.NodeSummariesAsync()).OfType<JsonObject>())
-            reply += NodeRow(node) + "\n";
+            if (filter.Matches(node))
+                reply += NodeRow(node) + "\n";
         await command.Reply(reply + "\n" + NodePairList());
     }
 

@@ -410,6 +410,53 @@ public sealed class CtlCommandTests
         );
 
     [Fact]
+    public async Task Node_list_filters_visible_rows_before_the_cap_and_keeps_protocol_problems()
+    {
+        await using var f = await ScriptFixture.Create();
+        var tools = Executor(f);
+        var registry = f.Manager.Nodes.Registry;
+        for (var i = 0; i < 100; i++)
+            registry.Create($"client-{i}");
+        foreach (var (id, version) in new[] { ("lab-a", 3), ("lab-b", 999), ("lab-hidden", 3) })
+        {
+            var credential = registry.Create(id);
+            var registration = new JsonObject
+            {
+                ["nodeType"] = "workstation",
+                ["capabilities"] = new JsonObject { ["tools"] = new JsonArray() },
+                ["nodeProtocol"] = new JsonObject { ["min"] = version, ["max"] = version },
+            };
+            registry.Touch(
+                id,
+                credential["authToken"]!.GetValue<string>(),
+                registration,
+                Foxwarm.Nodes.NodeConnectionHub.Protocol(registration)
+            );
+        }
+        await f.Manager.Authorization.InstallAsync(
+            Encoding.UTF8.GetBytes("version: 1\nrules:\n- {action: deny, node: {exact: lab-hidden}}\n"),
+            default
+        );
+        async Task<JsonObject> List(string options) =>
+            (await Run(tools, "ctl", Args("node list " + options))).Response!.AsObject();
+
+        var all = await List("");
+        Assert.Equal(100, all["nodes"]!.AsArray().Count);
+        var result = await List("--query ORKsta --availability offline");
+        var rows = result["nodes"]!.AsArray();
+        Assert.Equal(new[] { "lab-a", "lab-b" }, rows.Select(row => SessionWait.Text(row!["id"])));
+        Assert.False(rows[0]!.AsObject().ContainsKey("protocolCompatibility"));
+        Assert.Equal("upgrade-required", SessionWait.Text(rows[1]!["protocolCompatibility"]!["status"]));
+        var empty = await List("--query lab --availability ready");
+        Assert.Empty(empty["nodes"]!.AsArray());
+        Assert.Equal("master", SessionWait.Text(empty["currentNode"]));
+        Assert.True(JsonNode.DeepEquals(all["providers"], empty["providers"]));
+        Assert.Empty((await List("--query lab-hidden"))["nodes"]!.AsArray());
+        Assert.Equal(100, (await List("--query AUTHENTICATED"))["nodes"]!.AsArray().Count);
+        _ = Error("node list --availability online");
+    }
+
+    [Fact]
     public async Task Recall_guesses_fail_with_search_options_only_when_the_command_is_visible()
     {
         await using var f = await ScriptFixture.Create();
