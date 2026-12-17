@@ -16,7 +16,8 @@ import { type SessionRuntimeState } from '../sessionRuntimeState'
 import { type SessionIdleNotificationMode } from '../sessionIdleNotifications'
 import { collapseSessionListExpandedBranch, getSessionListAutoExpandedPath, getSessionListChildDisclosure, getSessionListAgentTag, getSessionListDisplayId, assignSessionListGroupRoots, shouldElevateSessionToRoot, orderQuestionSessions, SESSION_LIST_GROUPING_KEY, loadStoredSessionListGrouping, type SessionListGrouping, type SessionListOrderMode } from '../sessionListPresentation'
 import type { SessionCreationRequest } from './AgentCreationMenu'
-import { GROUP_PAGE_STEP, type BoundedSessionGroupView } from '../boundedSessionList'
+import { GROUP_PAGE_STEP, type BoundedListLoadState, type BoundedSessionGroupView } from '../boundedSessionList'
+import { FoxThinking } from './FoxLoaders'
 import { shouldActivateSessionListDrag, shouldEnableSessionListDrag } from '../sessionListDrag'
 import { useSessionListCompact } from '../sessionListDensity'
 import {
@@ -88,6 +89,9 @@ export interface BoundedSessionListPresentationProps {
   onRetryBranch: (parentSessionId: string) => void
   onCollapseBranch: (parentSessionId: string) => void
   groupView?: BoundedSessionGroupView
+  /** The top level's load state: without rows the list shows loading or a failure instead of its empty state. */
+  loadState: BoundedListLoadState
+  onRetryLoad: () => void
 }
 
 interface SessionListCoreProps {
@@ -265,6 +269,18 @@ const isFullyVisibleInContainer = (element: HTMLElement, container: HTMLElement)
   const containerRect = container.getBoundingClientRect()
 
   return elementRect.top >= containerRect.top && elementRect.bottom <= containerRect.bottom
+}
+
+/** The list's first load: a small fox spinner that fades in only if loading takes a moment. */
+export function SessionListLoading({ compact = false }: { compact?: boolean }) {
+  const { t } = useI18n()
+  return compact
+    ? <div role="status" data-session-list-loading title={t('sessionList.loading')} className="fw-fox-delayed-in flex h-8 w-8 shrink-0 items-center justify-center text-fw-text-muted">
+        <FoxThinking size={18} /><span className="sr-only">{t('sessionList.loading')}</span>
+      </div>
+    : <div role="status" data-session-list-loading className="fw-fox-delayed-in flex items-center justify-center gap-2 px-2 py-6 text-sm text-fw-text-muted">
+        <FoxThinking size={18} />{t('sessionList.loading')}
+      </div>
 }
 
 function SidebarDropZone({
@@ -1767,6 +1783,16 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     continuationRow({ onClick: bounded.onLoadMoreRoots, label: t('sessionList.showMore', { count: MORE_VISIBLE_ROOTS_STEP }), contentX: SESSION_ROW_PADDING_PX, owner: 'roots' })
                   )}
                 </>
+              ) : bounded.loadState.status === 'loading' ? (
+                <SessionListLoading />
+              ) : bounded.loadState.status === 'error' ? (
+                <div role="alert" data-session-list-load-error className="px-2 py-6 text-center text-sm text-fw-text-muted">
+                  {isFiltering ? t('sessionList.searchFailed') : t('sessionList.loadFailed')}
+                  <button type="button" data-session-list-retry onClick={bounded.onRetryLoad}
+                    className="mt-2 block w-full rounded-md px-2 py-1 text-sm font-medium text-fw-accent hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
+                    {t('common.retry')}
+                  </button>
+                </div>
               ) : (
                 <div className="px-2 py-6 text-center text-sm text-fw-text-muted">
                   {isFiltering ? t('sessionList.noMatches') : t('sessionList.empty')}

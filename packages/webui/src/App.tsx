@@ -531,6 +531,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     onRetryBranch: (sessionId: string) => { void boundedSessions.retryBranch(sessionId) },
     onCollapseBranch: boundedSessions.collapseBranch,
     groupView: boundedSessions.groupView,
+    loadState: boundedSessions.loadState, onRetryLoad: boundedSessions.retryLoad,
   }
   const currentContextSessionRecord = sessions.find((session) => session.id === currentContextSessionId || session.aliases?.includes(currentContextSessionId))
   // The Session panel follows the context Session: the focused Chat, else the last one visited.

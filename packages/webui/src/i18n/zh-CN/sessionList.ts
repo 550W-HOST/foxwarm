@@ -9,6 +9,10 @@ const zh: Translation<typeof en> = {
   'sessionList.empty': '还没有会话。',
   'sessionList.noMatches': '没有匹配的会话。',
   'sessionList.start': '开始对话',
+  'sessionList.loading': '正在加载会话…',
+  'sessionList.loadFailed': '无法加载会话。',
+  'sessionList.loadFailedRetry': '无法加载会话，点击重试',
+  'sessionList.searchFailed': '无法搜索会话。',
 
   'sessionList.display.label': '会话显示选项',
   'sessionList.display.title': '显示选项',

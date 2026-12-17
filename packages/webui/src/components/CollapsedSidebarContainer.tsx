@@ -27,5 +27,5 @@ export default function CollapsedSidebarContainer(props: CollapsedSidebarContain
     includeIdleWatches: false,
   })
 
-  return <CollapsedSidebar {...props} sessions={collapsedSessions.sessions} />
+  return <CollapsedSidebar {...props} sessions={collapsedSessions.sessions} loadState={collapsedSessions.loadState} onRetryLoad={collapsedSessions.retryLoad} />
 }

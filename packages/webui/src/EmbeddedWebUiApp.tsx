@@ -46,6 +46,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     onRetryBranch: (sessionId: string) => { void boundedSessions.retryBranch(sessionId) },
     onCollapseBranch: boundedSessions.collapseBranch,
     groupView: boundedSessions.groupView,
+    loadState: boundedSessions.loadState, onRetryLoad: boundedSessions.retryLoad,
   }
 
   const fetchAgents = useCallback(async () => {

@@ -8,6 +8,10 @@ export default {
   'sessionList.empty': 'No sessions yet.',
   'sessionList.noMatches': 'No sessions match your search.',
   'sessionList.start': 'Start a conversation',
+  'sessionList.loading': 'Loading sessions…',
+  'sessionList.loadFailed': 'Failed to load sessions.',
+  'sessionList.loadFailedRetry': 'Failed to load sessions. Retry',
+  'sessionList.searchFailed': 'Failed to search sessions.',
 
   'sessionList.display.label': 'Session display options',
   'sessionList.display.title': 'Display options',

@@ -41,7 +41,7 @@ before(async () => {
     window.__closed = []
     const noop = () => {}
     const bounded = { hasMoreRoots: false, childPages: new Map(), branchLoadStates: new Map(), descendantBusy: new Map(), invalidationVersion: 0,
-      onModeChange: noop, onFilterChange: noop, onLoadMoreRoots: noop, onLoadMoreChildren: noop, onExpandBranch: noop, onExpandBranches: noop, onRetryBranch: noop, onCollapseBranch: noop }
+      onModeChange: noop, onFilterChange: noop, onLoadMoreRoots: noop, onLoadMoreChildren: noop, onExpandBranch: noop, onExpandBranches: noop, onRetryBranch: noop, onCollapseBranch: noop, loadState: { status: 'ready' }, onRetryLoad: noop }
     const notes = Array.from({ length: 30 }, (_, index) => 'line ' + (index + 1) + ' of the notes file').join('\\n')
     function Fixture() {
       const [open, setOpen] = useState(null)
