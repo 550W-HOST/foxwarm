@@ -35,7 +35,6 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@lezer/highlight": "1.2.5",
     "@tailwindcss/typography": "^0.5.19",
-    "@types/diff": "^8.0.0",
     "@types/dompurify": "^3.0.5",
     "@types/qrcode": "^1.5.6",
     "@xterm/addon-fit": "^0.11.0",
