@@ -132,8 +132,12 @@ public sealed partial class HostedStartupTests
             async Task Turn(string text, string expected)
             {
                 (await client.PostAsJsonAsync("api/sessions/budget/message", new { text })).EnsureSuccessStatusCode();
-                await WaitUntilAsync(() => client.GetStringAsync("api/sessions/budget/history").GetAwaiter().GetResult().Contains(expected),
-                    TimeSpan.FromSeconds(30), expected);
+                // Live retry state can carry the refusal code before the notice commits.
+                await WaitUntilAsync(() =>
+                {
+                    var result = client.GetFromJsonAsync<JsonObject>("api/sessions/budget/history").GetAwaiter().GetResult()!;
+                    return result["messages"]!.ToJsonString().Contains(expected);
+                }, TimeSpan.FromSeconds(30), expected);
             }
             await Turn("Hello", "paid-answer-0");
             Assert.Equal(expectedCost, (decimal)(await Status())!["spentUsd"]!);
