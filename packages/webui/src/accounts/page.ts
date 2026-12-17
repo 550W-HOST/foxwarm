@@ -7,8 +7,7 @@ import languageEn from '../i18n/en/language'
 import languageZh from '../i18n/zh-CN/language'
 import { standaloneText, LOCALE_STORAGE_KEY } from '../i18n/standalone'
 import { parseLocalePreference } from '../i18n/locale'
-import { THEME_FOXWARM } from '../theme/builtins/foxwarm'
-import { themeVariantCssVariables } from '../theme/manifest'
+import { wearBrandTheme } from '../theme/brand'
 import type { MessageArgs } from '../i18n/types'
 
 const english = { ...en, ...languageEn }
@@ -43,6 +42,18 @@ const staticText: Array<[string, PlainKey]> = [
   ['loadingText', 'accounts.loading'],
   ['providerGithubLabel', 'accounts.continueGithub'],
   ['providerGoogleLabel', 'accounts.continueGoogle'],
+  ['eyebrowName', 'accounts.title'],
+  ['eyebrowBeta', 'accounts.beta'],
+  ['exampleWeb', 'accounts.landing.web'],
+  ['exampleReceipt', 'accounts.landing.receipt'],
+  ['exampleAway', 'accounts.landing.away'],
+  ['termsTitle', 'accounts.terms.title'],
+  ['termsApply', 'accounts.terms.apply'],
+  ['termsReview', 'accounts.terms.review'],
+  ['termsAllowance', 'accounts.terms.allowance'],
+  ['signinWhy', 'accounts.signIn.why'],
+  ['helpLink', 'accounts.links.help'],
+  ['selfHostLink', 'accounts.links.selfHost'],
   ['signout', 'accounts.signOut'],
   ['pendingAddressLabel', 'accounts.pending.address'],
   ['pendingNoteLabel', 'accounts.pending.note'],
@@ -179,7 +190,11 @@ function render() {
   else panel.removeAttribute('aria-busy')
   $('loading').hidden = view !== 'loading'
   $('retry').hidden = view !== 'failed'
-  $('signin').hidden = view !== 'signedOut'
+  // Signed out, the page explains the product before asking for an account.
+  for (const id of ['eyebrow', 'intro', 'signin', 'links']) $(id).hidden = view !== 'signedOut'
+  const site = page.locale() === 'zh-CN' ? 'https://foxwarm.net/zh/' : 'https://foxwarm.net/'
+  $<HTMLAnchorElement>('helpLink').href = `${site}docs/`
+  $<HTMLAnchorElement>('selfHostLink').href = site
   $('spaces').hidden = view !== 'spaces'
   $('apply').hidden = view !== 'apply'
   renderAccount()
@@ -188,13 +203,13 @@ function render() {
   const titles: Record<View, PlainKey | null> = {
     loading: null,
     failed: 'accounts.title',
-    signedOut: 'accounts.signIn.title',
+    signedOut: 'accounts.landing.title',
     spaces: 'accounts.spaces.title',
     pending: 'accounts.pending.title',
     apply: 'accounts.apply.title',
   }
   const leads: Partial<Record<View, PlainKey>> = {
-    signedOut: 'accounts.signIn.lead',
+    signedOut: 'accounts.landing.lead',
     pending: 'accounts.pending.lead',
     apply: 'accounts.apply.lead',
   }
@@ -367,22 +382,8 @@ window.addEventListener('languagechange', () => {
 // The fox draws itself in with the same timing as the sign-in page; delays are set from script
 // because the page's policy allows no inline styles.
 for (const path of document.querySelectorAll<SVGElement>('[data-fox-delay]')) path.style.setProperty('--fw-fox-delay', `${path.dataset.foxDelay}ms`)
-// The Cloud's front door always wears the Foxwarm brand theme (fox orange on warm neutrals),
-// light or dark with the system. Properties are set through CSSOM: the policy allows no inline styles.
-const darkScheme = window.matchMedia?.('(prefers-color-scheme: dark)')
-function applyBrandTheme() {
-  try {
-    const mode = darkScheme?.matches ? 'dark' : 'light'
-    const root = document.documentElement
-    for (const [name, value] of Object.entries(themeVariantCssVariables(THEME_FOXWARM.variants[mode]))) root.style.setProperty(name, value)
-    root.style.colorScheme = mode
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_FOXWARM.variants[mode].colors.canvas)
-  } catch {
-    /* The stylesheet's fallback colors stay. */
-  }
-}
-darkScheme?.addEventListener?.('change', applyBrandTheme)
-applyBrandTheme()
+// The Cloud's front door always wears the Foxwarm brand theme, light or dark with the system.
+wearBrandTheme()
 page.refresh()
 render()
 void load()

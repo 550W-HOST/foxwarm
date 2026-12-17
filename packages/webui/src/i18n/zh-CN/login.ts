@@ -4,6 +4,7 @@ import type { Translation } from '../types.ts'
 const zh: Translation<typeof en> = {
   'login.title': '登录 · Foxwarm',
   'login.signIn': '登录',
+  'login.signInSpace': '登录你的空间',
   'login.accessToken': '访问令牌',
   'login.pasteToken': '粘贴你的令牌',
   'login.showToken': '显示令牌',

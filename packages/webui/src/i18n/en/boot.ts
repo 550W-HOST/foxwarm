@@ -1,6 +1,7 @@
 // The startup and recovery screen (src/boot.ts, build/bootHtml.ts), including the new-version notice. The inline boot script imports these two area files directly, so keep them plain strings without plurals.
 export default {
   'boot.loading': 'Loading Foxwarm',
+  'boot.openingSpace': 'Opening your space…',
   'boot.failedTitle': 'Foxwarm couldn’t load',
   'boot.updateTitle': 'A new version is available',
   'boot.partialTitle': 'Some features couldn’t load',

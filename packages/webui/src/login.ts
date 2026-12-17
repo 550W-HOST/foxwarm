@@ -2,20 +2,42 @@ import { currentLocale, LOCALE_STORAGE_KEY } from './i18n/locale'
 import { loginText, type LoginKey } from './loginText'
 import { recoverBrowserCookie, signedInDestination, writeBrowserAuthCookie } from './browserAuth'
 import { initializeThemeRuntime } from './theme/runtime'
+import { takeOffBrandTheme, wearBrandTheme } from './theme/brand'
+import { isCloudSpace, rememberCloudSpace } from './cloudSpace'
 
-try {
-  initializeThemeRuntime()
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-canvas').trim())
-} catch { /* Keep sign-in available with the standalone palette if theme enhancement fails. */ }
+// A hosted space's sign-in wears the Cloud's brand theme like the account pages and leaves out
+// self-hosted guidance; other installations keep the browser's theme. A grant comes only from the
+// account origin. The remembered answer lets a later visit look right from its first paint.
+const arrivingGrant = location.hash.startsWith('#grant=')
+if (arrivingGrant) rememberCloudSpace(true)
+let cloud = arrivingGrant || isCloudSpace()
+function applyTheme() {
+  try {
+    if (cloud) wearBrandTheme()
+    else {
+      takeOffBrandTheme()
+      initializeThemeRuntime()
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-canvas').trim())
+    }
+  } catch { /* Keep sign-in available with the standalone palette if theme enhancement fails. */ }
+}
+applyTheme()
 
 /** Hosted account sign-in, published by the tenant when accounts are enabled. */
 type Methods = { accountsUrl: string; tenant: string; providers: Array<'github' | 'google'> }
 const PROVIDERS = ['github', 'google'] as const
 
-/** How this server signs in: hosted tenants answer, with account sign-in when they offer it. */
-async function loadMethods(signal: AbortSignal): Promise<{ hosted: boolean; accounts: Methods | null }> {
+/**
+ * How this server signs in: hosted tenants answer, with account sign-in when they offer it.
+ * Undefined when there is no answer (network failure, timeout, server error).
+ */
+async function loadMethods(signal: AbortSignal): Promise<{ hosted: boolean; accounts: Methods | null } | undefined> {
+  let response: Response
   try {
-    const response = await fetch('./api/auth/methods', { credentials: 'same-origin', cache: 'no-store', signal })
+    response = await fetch('./api/auth/methods', { credentials: 'same-origin', cache: 'no-store', signal })
+  } catch { return undefined }
+  if (response.status >= 500) return undefined
+  try {
     if (!response.ok) return { hosted: false, accounts: null }
     const value = await response.json()
     const hosted = value?.hosted === true
@@ -23,7 +45,7 @@ async function loadMethods(signal: AbortSignal): Promise<{ hosted: boolean; acco
     const providers = Array.isArray(value?.providers) ? PROVIDERS.filter(name => value.providers.includes(name)) : []
     if (!url || !/^https?:$/.test(url.protocol) || typeof value.tenant !== 'string' || !value.tenant || !providers.length) return { hosted, accounts: null }
     return { hosted, accounts: { accountsUrl: url.origin, tenant: value.tenant, providers } }
-  } catch { return { hosted: false, accounts: null } } // File mode and failures keep token sign-in only.
+  } catch { return { hosted: false, accounts: null } } // File mode keeps token sign-in only.
 }
 
 /** The account origin's sign-in for this tenant and host; it returns here with a single-use grant. */
@@ -57,8 +79,6 @@ function mountLogin() {
   const grantStatus = document.getElementById('grantStatus')!
   const grantError = document.getElementById('grantError')!
   let methods: Methods | null = null
-  // The installer's link and `foxwarmctl link` exist only on a self-hosted computer.
-  let hosted = false
   let grantPending = false
   let grantErrorKey: LoginKey | null = null
   let tokenOpen = location.hash.startsWith('#token=')
@@ -81,14 +101,15 @@ function mountLogin() {
   const render = () => {
     document.documentElement.lang = currentLocale()
     document.title = loginText('login.title')
-    document.getElementById('login-title')!.textContent = loginText('login.signIn')
+    document.getElementById('login-title')!.textContent = loginText(cloud ? 'login.signInSpace' : 'login.signIn')
     for (const field of document.querySelectorAll('label[for="token"], label[for="issuedToken"]')) field.textContent = loginText('login.accessToken')
     input.placeholder = loginText('login.pasteToken')
     reveal.title = loginText(input.type === 'password' ? 'login.showToken' : 'login.hideToken')
     reveal.setAttribute('aria-label', reveal.title)
     const hint = document.getElementById('tokenHint')!
-    hint.hidden = hosted
-    if (hosted) hint.replaceChildren()
+    // The installer's link and `foxwarmctl link` exist only on a self-hosted computer.
+    hint.hidden = cloud
+    if (cloud) hint.replaceChildren()
     else {
       const [before, after] = loginText('login.hint').split('{command}')
       const command = document.createElement('code')
@@ -138,14 +159,19 @@ function mountLogin() {
 
   // Provider buttons replace the token form as the primary action when the tenant publishes them.
   // The panel stays transparent for this short check so the layout doesn't jump.
-  const hasGrant = location.hash.startsWith('#grant=')
+  const hasGrant = arrivingGrant
   if (!hasGrant) document.body.dataset.methods = 'pending'
   const methodsRequest = new AbortController()
   const methodsTimeout = window.setTimeout(() => methodsRequest.abort(), 3000)
   const methodsReady = loadMethods(methodsRequest.signal).then(result => {
     window.clearTimeout(methodsTimeout)
-    methods = result.accounts
-    hosted = result.hosted
+    methods = result?.accounts ?? null
+    // An answer settles whether this is a hosted space; without one the remembered look stays.
+    if (result && result.hosted !== cloud) {
+      cloud = result.hosted
+      rememberCloudSpace(cloud)
+      applyTheme()
+    }
     render()
     // Something already typed into the token form keeps it open.
     if (methods && (edited || input.value)) tokenOpen = true

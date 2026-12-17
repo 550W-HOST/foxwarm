@@ -107,7 +107,7 @@ test('every state renders in both languages on desktop and mobile without CSP vi
         const { page, done } = await open({ path, locale, mobile })
         try {
           assert.equal(await page.evaluate(() => document.documentElement.lang), locale)
-          const title = { 'signed-out': 'accounts.signIn.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title', pending: 'accounts.pending.title', rejected: 'accounts.apply.title', 'not-a-member': 'accounts.spaces.title', failed: 'accounts.title' }[name]
+          const title = { 'signed-out': 'accounts.landing.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title', pending: 'accounts.pending.title', rejected: 'accounts.apply.title', 'not-a-member': 'accounts.spaces.title', failed: 'accounts.title' }[name]
           assert.equal(await textOf(page, 'h1'), messages.text(title))
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal overflow')
           if (name === 'apply') {
@@ -140,12 +140,24 @@ test('signed out offers both providers; spaces open through the grant route', as
     assert.equal(await page.$eval('#providerGithub', link => link.getAttribute('href')), '/signin?provider=github')
     assert.equal(await page.$eval('#providerGoogle', link => link.getAttribute('href')), '/signin?provider=google')
     assert.equal(await visible(page, '#account'), false)
+    // It explains before asking: the examples and the Beta terms come before the providers, with the
+    // help and self-hosting links, all within one desktop screen.
+    for (const selector of ['#eyebrow', '.accounts-examples', '.accounts-terms', '#signinWhy', '#links']) assert.equal(await visible(page, selector), true, selector)
+    assert.equal(await page.$$eval('.accounts-examples li', items => items.length), 3)
+    assert.equal(await page.evaluate(() => !!(document.querySelector('.accounts-terms').compareDocumentPosition(document.querySelector('#signin')) & Node.DOCUMENT_POSITION_FOLLOWING)), true)
+    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/docs/', 'https://foxwarm.net/'])
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true, 'one desktop screen')
+  } finally { await done() }
+  ;({ page, done } = await open({ locale: 'zh-CN' }))
+  try {
+    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/zh/docs/', 'https://foxwarm.net/zh/'])
   } finally { await done() }
   site.me = states.spaces
   ;({ page, done } = await open())
   try {
     assert.equal(await textOf(page, '#accountName'), 'Alice Example')
     assert.equal(await textOf(page, '#accountHandle'), 'GitHub · alice')
+    for (const selector of ['#eyebrow', '#intro', '#links']) assert.equal(await visible(page, selector), false, selector)
     assert.deepEqual(await page.$$eval('.accounts-space', links => links.map(link => link.getAttribute('href'))), ['/api/spaces/alpha/enter', '/api/spaces/research-lab/enter'])
     assert.equal(await page.$$eval('.accounts-badge', badges => badges.map(badge => badge.textContent).join()), en.text('accounts.state.suspended'))
     await Promise.all([page.waitForNavigation(), page.click('.accounts-space')])
@@ -223,7 +235,7 @@ test('the pages wear the Foxwarm brand theme in light and dark, whatever theme t
       const { page, done } = await open({ locale, dark: true })
       try {
         assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#e9a56d')
-        assert.equal(await textOf(page, 'h1'), messages.text({ 'signed-out': 'accounts.signIn.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title' }[name]))
+        assert.equal(await textOf(page, 'h1'), messages.text({ 'signed-out': 'accounts.landing.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title' }[name]))
         await shot(page, `accounts-${name}-dark-${locale}`)
       } finally { await done() }
     }

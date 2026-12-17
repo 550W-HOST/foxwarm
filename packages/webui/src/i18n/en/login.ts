@@ -1,6 +1,7 @@
 export default {
   'login.title': 'Sign in · Foxwarm',
   'login.signIn': 'Sign in',
+  'login.signInSpace': 'Sign in to your space',
   'login.accessToken': 'Access token',
   'login.pasteToken': 'Paste your token',
   'login.showToken': 'Show token',
