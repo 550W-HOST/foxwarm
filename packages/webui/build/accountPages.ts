@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import type { Plugin } from 'vite'
-import { foxArt, providerIcons } from './foxArt'
+import { foxArt, providerIcons } from './foxArt.ts'
 
 const webui = new URL('../', import.meta.url)
 

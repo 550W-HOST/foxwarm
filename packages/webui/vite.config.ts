@@ -1,12 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { bootHtmlPlugin } from './build/bootHtml'
-import { startupPreloadPlugin } from './build/startupPreload'
-import { loginHtmlPlugin } from './build/loginHtml'
-import { operatorConsolePlugin } from './build/operatorConsole'
-import { accountPagesPlugin } from './build/accountPages'
-import { ctlRegistryPlugin } from './build/ctlRegistry'
-import { yamlLanguageServerShims } from './build/yamlLanguageServerShims'
+import { bootHtmlPlugin } from './build/bootHtml.ts'
+import { startupPreloadPlugin } from './build/startupPreload.ts'
+import { loginHtmlPlugin } from './build/loginHtml.ts'
+import { operatorConsolePlugin } from './build/operatorConsole.ts'
+import { accountPagesPlugin } from './build/accountPages.ts'
+import { ctlRegistryPlugin } from './build/ctlRegistry.ts'
+import { yamlLanguageServerShims } from './build/yamlLanguageServerShims.ts'
 
 const hostedPages = process.env.FoxwarmHosted === 'false' ? [] : [operatorConsolePlugin(), accountPagesPlugin()]
 

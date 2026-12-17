@@ -1,5 +1,5 @@
-import type en from '../en/login'
-import type { Translation } from '../types'
+import type en from '../en/login.ts'
+import type { Translation } from '../types.ts'
 
 const zh: Translation<typeof en> = {
   'login.title': '登录 · Foxwarm',

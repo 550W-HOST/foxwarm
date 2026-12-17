@@ -7,7 +7,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, mergeConfig, type Plugin } from 'vite'
-import base from './vite.config'
+import base from './vite.config.ts'
 
 const webui = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(webui, '../..')

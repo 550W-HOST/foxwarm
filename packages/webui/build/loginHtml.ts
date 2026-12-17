@@ -1,8 +1,8 @@
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { noScriptText } from '../src/loginText'
-import { foxArt, providerIcons } from './foxArt'
+import { noScriptText } from '../src/loginText.ts'
+import { foxArt, providerIcons } from './foxArt.ts'
 import type { Plugin } from 'vite'
 
 const webui = new URL('../', import.meta.url)

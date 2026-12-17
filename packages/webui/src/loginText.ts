@@ -1,7 +1,7 @@
 // The login page is a standalone HTML document. Like the boot script, it bundles just its own area.
-import en from './i18n/en/login'
-import zh from './i18n/zh-CN/login'
-import { currentLocale, type Locale } from './i18n/locale'
+import en from './i18n/en/login.ts'
+import zh from './i18n/zh-CN/login.ts'
+import { currentLocale, type Locale } from './i18n/locale.ts'
 
 export type LoginKey = keyof typeof en
 
