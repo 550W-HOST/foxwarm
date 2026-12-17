@@ -37,6 +37,8 @@ type ConnectionState =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'ok'; detail?: string }
+  /** Connected, but the service's model list leaves out some of this provider's models. */
+  | { kind: 'notListed'; detail: string }
   | { kind: 'error'; message: string }
 
 interface ModelsOverviewProps {
@@ -167,10 +169,23 @@ export default function ModelsOverview({
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.error || `Connection failed (${res.status})`)
-        const count = Array.isArray(data.models) ? data.models.length : 0
+        const listed: unknown[] = Array.isArray(data.models) ? data.models : []
+        const count = listed.length
+        // Listing checks the endpoint and key, not each model. Name the provider's models the
+        // list leaves out (a typo, or a model this key can't use); models with their own
+        // connection are reached elsewhere and have their own Test.
+        const listedIds = new Set(
+          listed.map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null)).filter((id): id is string => typeof id === 'string')
+        )
+        const missing = (leavesByProvider.get(pKey) ?? [])
+          .filter((leaf) => !hasConnectionOverride(outline.modelConnections[leaf.key]))
+          .map((leaf) => leaf.upstreamModelId || leaf.modelId)
+          .filter((id, index, all) => !listedIds.has(id) && all.indexOf(id) === index)
         setConnStatus((prev) => ({
           ...prev,
-          [pKey]: { kind: 'ok', detail: t('setup.models.add.connectedListed', { count }) },
+          [pKey]: missing.length > 0
+            ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: count, models: missing.join(', ') }) }
+            : { kind: 'ok', detail: t('setup.models.add.connectedListed', { count }) },
         }))
       } else {
         const firstModel = raw.modelIds[0]
@@ -436,6 +451,12 @@ export default function ModelsOverview({
                           <span className="text-fw-success">{t('setup.models.statusConnected')}</span>
                         </>
                       )}
+                      {status.kind === 'notListed' && (
+                        <>
+                          <span className="h-2 w-2 rounded-full bg-fw-warning" />
+                          <span className="text-fw-warning">{t('setup.models.statusNotListed')}</span>
+                        </>
+                      )}
                       {status.kind === 'error' && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-danger" />
@@ -464,6 +485,11 @@ export default function ModelsOverview({
                       )}
                       {status.kind === 'ok' && status.detail && (
                         <div className="mb-2 rounded-lg border border-fw-success-border bg-fw-success-surface px-3 py-1.5 text-xs text-fw-success">
+                          {status.detail}
+                        </div>
+                      )}
+                      {status.kind === 'notListed' && (
+                        <div data-provider-not-listed={pKey} className="mb-2 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-1.5 text-xs text-fw-warning">
                           {status.detail}
                         </div>
                       )}

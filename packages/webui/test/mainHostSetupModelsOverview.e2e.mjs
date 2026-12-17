@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { catalog } from './i18nCatalog.mjs'
 
 async function startLoopbackListServer(handlerOrPayload) {
   const requests = []
@@ -519,6 +520,68 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
   } finally {
     if (slowLoopback) await slowLoopback.close()
     if (fastLoopback) await fastLoopback.close()
+    await fixture.cleanup()
+  }
+})
+
+test('Typing a key keeps the built-in picks; Add models ticks only the user’s choices and flags IDs the service does not list', async () => {
+  const fixture = await createHostFixture('setup-models-add-selection')
+  const listed = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']
+  const loopback = await startLoopbackListServer(listed.map((id) => ({ id, object: 'model' })))
+  try {
+    await writeFile(fixture.modelPath, `default: custom/gpt-6-luna\nproviders:\n  custom:\n    providerType: openai-responses\n    baseUrl: ${loopback.baseUrl}\n    apiKey: synthetic-key\n    models: [gpt-6-luna, gpt-6.1-terra]\n`)
+    await fixture.start()
+    const setup = await catalog('setup')
+    const openai = (await fixture.api('GET', '/api/setup/models/services')).body.services.find((s) => s.id === 'openai')
+    assert(openai?.recommendedModels.length > 0, 'the catalog recommends OpenAI models')
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const ticked = () => page.$$eval('[data-add-provider-dialog] [data-add-model-row] input:checked:not(:disabled)', (inputs) => inputs.map((input) => input.closest('[data-add-model-row]').dataset.addModelRow).sort())
+
+    // A built-in service starts with its recommended models ticked; typing the key keeps them.
+    await page.waitForSelector('[data-add-provider-btn]', { visible: true })
+    await page.click('[data-add-provider-btn]')
+    await page.click('[data-service-tile="openai"]')
+    await page.waitForSelector('[data-add-api-key]')
+    const picks = await ticked()
+    assert.deepEqual(picks, [...openai.recommendedModels].sort())
+    await page.type('[data-add-api-key]', 'x')
+    assert.deepEqual(await ticked(), picks, 'a key keystroke keeps the built-in picks')
+    assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), false)
+    await page.click('[data-add-provider-dialog] [aria-label="' + setup.text('setup.models.sheet.cancel') + '"]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+
+    // Add models lists the service but ticks nothing the user left out of the provider.
+    await until(() => page.$eval('[data-provider-add-models="custom"]', (b) => !b.disabled), 'Add models enabled')
+    await page.click('[data-provider-add-models="custom"]')
+    await page.waitForSelector('[data-add-model-row="gpt-6.2-sol"]')
+    assert.deepEqual(await ticked(), [])
+    assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), true)
+
+    // A mistyped ID: the filter says how to add it, and once added it is the only tick, not
+    // Recommended, and marked as missing from the service's list.
+    await page.type('[data-add-model-filter]', 'gpt-6-luna-typo')
+    await page.waitForSelector('[data-add-model-no-match]')
+    await page.keyboard.press('Enter')
+    const row = await page.waitForSelector('[data-add-model-row="gpt-6-luna-typo"]')
+    assert.deepEqual(await ticked(), ['gpt-6-luna-typo'])
+    assert(await row.$('[data-add-model-not-listed]'))
+    assert(!(await row.evaluate((r) => r.textContent)).includes(setup.text('setup.models.badge.recommended')))
+    await page.click('[data-add-confirm]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+
+    // Test connection names the provider's model the listing leaves out.
+    await until(() => page.$eval('[data-provider-test="custom"]', (b) => !b.disabled), 'Test enabled')
+    await page.click('[data-provider-test="custom"]')
+    const notListed = await page.waitForSelector('[data-provider-not-listed="custom"]')
+    assert.equal(await notListed.evaluate((n) => n.textContent), setup.text('setup.models.notListedDetail', { count: 1, listed: listed.length, models: 'gpt-6-luna-typo' }))
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await loopback.close()
     await fixture.cleanup()
   }
 })

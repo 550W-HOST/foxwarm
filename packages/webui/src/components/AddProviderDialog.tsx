@@ -61,6 +61,8 @@ type CandidateModel = {
   deprecated: boolean
   isKnown: boolean
   fromList: boolean
+  /** Typed in, and the service's model list (when it was read) doesn't include it. */
+  notListed: boolean
 }
 
 interface AddProviderDialogProps {
@@ -259,6 +261,7 @@ export default function AddProviderDialog({
           deprecated: Boolean(k?.deprecated || knownRow?.deprecated),
           isKnown: Boolean(k || knownRow),
           fromList: true,
+          notListed: false,
         })
       }
     } else if (knownForService.length > 0) {
@@ -276,6 +279,7 @@ export default function AddProviderDialog({
           deprecated: item.deprecated,
           isKnown: true,
           fromList: false,
+          notListed: false,
         })
       }
     }
@@ -292,14 +296,19 @@ export default function AddProviderDialog({
         knownContextLimit: knownRow?.settings?.contextLimit,
         knownMaxOutput: knownRow?.settings?.maxOutput,
         knownImageInput: knownRow?.settings?.imageInput,
-        recommended: true,
+        // Recommended means a pick of the built-in catalog, so a typed ID gets it only from there.
+        recommended: Boolean(knownRow?.recommended || recSet.has(id.toLowerCase())),
         deprecated: Boolean(knownRow?.deprecated),
         isKnown: Boolean(knownRow),
         fromList: false,
+        notListed: listedModels !== null,
       })
     }
 
+    // IDs the user typed lead the list, where they see what they just added.
+    const typed = new Set(customAddedModels)
     return [...map.values()].sort((a, b) => {
+      if (typed.has(a.id) !== typed.has(b.id)) return typed.has(a.id) ? -1 : 1
       if (a.recommended !== b.recommended) return a.recommended ? -1 : 1
       if (a.deprecated !== b.deprecated) return a.deprecated ? 1 : -1
       return a.name.localeCompare(b.name)
@@ -1138,8 +1147,10 @@ export default function AddProviderDialog({
 
             <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
               {visibleCandidates.length === 0 ? (
-                <div className="px-3.5 py-4 text-center text-xs text-fw-text-muted">
-                  {t('setup.models.add.filterPlaceholder')}
+                <div data-add-model-no-match className="px-3.5 py-4 text-center text-xs text-fw-text-muted">
+                  {trimmedFilter && !exactFilterExists
+                    ? t('setup.models.add.noMatch', { id: trimmedFilter })
+                    : t('setup.models.add.filterPlaceholder')}
                 </div>
               ) : (
                 visibleCandidates.map((cand) => {
@@ -1166,6 +1177,11 @@ export default function AddProviderDialog({
                           {cand.recommended && (
                             <span className="rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
                               {t('setup.models.badge.recommended')}
+                            </span>
+                          )}
+                          {cand.notListed && (
+                            <span data-add-model-not-listed className="rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
+                              {t('setup.models.badge.notListed')}
                             </span>
                           )}
                           {cand.deprecated && (
