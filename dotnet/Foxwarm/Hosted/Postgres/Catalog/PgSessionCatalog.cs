@@ -46,6 +46,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         "display_name",
         "archived",
         "pinned",
+        "sidebar_order",
         "last_message_time",
         "message_count",
         "busy",
@@ -471,6 +472,8 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             Text(row["displayName"]),
             SessionCatalog.Flag(row["archived"]) ? 1L : 0L,
             SessionCatalog.Flag(row["pinned"]) ? 1L : 0L,
+            // Mirrors the row's JSON for an older reader, like the file catalog; never read.
+            Value(SessionCatalog.Number(row["sidebarOrder"])),
             SessionCatalog.Number(meta?["lastMessageTime"]) ?? 0,
             Integer(SessionCatalog.Number(meta?["messageCount"]) ?? 0),
             SessionCatalog.Flag(row["busy"]) ? 1L : 0L,

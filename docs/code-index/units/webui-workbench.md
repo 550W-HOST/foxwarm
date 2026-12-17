@@ -173,7 +173,7 @@ Pane dragging uses the existing DND context, sensor, overlay, pane edge highligh
 
 With a [window frame provider](./webui-window-frame.md#d-window-frame), pane drag keeps this blank space ([2026-11-13] user decision). A tab strip without pane drag (a lone pane) moves the window instead, and the strip nearest the window controls reserves their overlap plus a 40 px window-drag gap; `WorkbenchPaneDragArea` marks these rows with `frameRow`.
 
-[Pane movement consequences](../behaviors/workbench-and-chat.md#tabs-select-surfaces-panes-arrange-them) differ from ordinary tab/Sidebar reorder, Keep and center/edge actions; the existing DND dispatch keeps those paths separate.
+[Pane movement consequences](../behaviors/workbench-and-chat.md#tabs-select-surfaces-panes-arrange-them) differ from ordinary tab reorder, Sidebar drags (changing a parent or opening a Session in a pane, [D-sidebar-time-order](./webui-session-list.md#d-sidebar-time-order)), Keep and center/edge actions; the existing DND dispatch keeps those paths separate.
 
 ### D-workbench-pane-actions
 

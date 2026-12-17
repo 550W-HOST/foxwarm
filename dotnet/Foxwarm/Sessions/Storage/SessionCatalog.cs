@@ -513,6 +513,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             "display_name",
             "archived",
             "pinned",
+            "sidebar_order",
             "last_message_time",
             "message_count",
             "busy",
@@ -547,6 +548,10 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             Text(row["displayName"]),
             Flag(row["archived"]) ? 1 : 0,
             Flag(row["pinned"]) ? 1 : 0,
+            // The retired manual order is never read. The column still mirrors the row's JSON,
+            // so an older Main, which sorts by the column and builds cursors from the JSON,
+            // keeps both in step: a rewritten row has neither.
+            Number(row["sidebarOrder"]),
             Number(row["meta"]?["lastMessageTime"]) ?? 0,
             Number(row["meta"]?["messageCount"]) ?? 0,
             Flag(row["busy"]) ? 1 : 0,

@@ -76,6 +76,14 @@ public sealed class PostgresSessionCatalogContractTests(ITestOutputHelper output
         return new CatalogUnderTest(
             () => new PgSessionCatalog(fixture.Tenant),
             sql => fixture.Query(sql),
+            (id, order) =>
+                fixture.Tenant.Write(tx =>
+                    tx.Execute(
+                        "UPDATE session_catalog SET sidebar_order=$1, metadata_json=jsonb_set(metadata_json::jsonb,'{sidebarOrder}',to_jsonb($1))::text WHERE session_id=$2",
+                        order,
+                        id
+                    )
+                ),
             fixture.Dispose
         );
     }
@@ -118,6 +126,31 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
         ("Move", catalog => catalog.Move("b", new JsonObject { ["parentSessionId"] = "a" })),
         ("Promote", catalog => catalog.Move("a", new JsonObject(), promote: true)),
     ];
+
+    // An import copies file-catalog rows as they are; a saved order in a row's JSON lands in
+    // the column too, so an older replica's Default pages and cursors agree.
+    [Fact]
+    public void Imported_rows_keep_a_legacy_saved_order_in_column_and_json_alike()
+    {
+        using var fixture = PostgresCatalogFixture.Open();
+        var catalog = new PgSessionCatalog(fixture.Tenant);
+        // File-catalog rows as they are stored, with their current Node.
+        var ordered = Row("ordered", 1);
+        ordered["sidebarOrder"] = 1000;
+        var plain = Row("plain", 2);
+        foreach (var row in new[] { ordered, plain })
+            row["currentNode"] = "master";
+        catalog.Import([ordered, plain]);
+        var rows = fixture.Query("SELECT session_id, sidebar_order, metadata_json FROM session_catalog ORDER BY session_id");
+        Assert.Equal(
+            [("ordered", (double?)1000, (double?)1000), ("plain", null, null)],
+            rows.Select(row => (
+                (string)row[0]!,
+                row[1] is null ? (double?)null : Convert.ToDouble(row[1]),
+                SessionCatalog.Number(JsonNode.Parse((string)row[2]!)!["sidebarOrder"])
+            ))
+        );
+    }
 
     [Fact]
     public async Task FinalAuthorityBatchPublishesOneRevisionBeforeNotifyingEachOwner()

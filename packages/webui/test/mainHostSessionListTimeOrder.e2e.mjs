@@ -75,6 +75,13 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     assert.equal('sidebarOrder' in moved.body, false)
     assert.equal((await fixture.api('POST', '/api/sessions/notes/move', { parentSessionId: null })).status, 200)
 
+    // A new Session, with no saved order, is the newest activity: first among unpinned roots.
+    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'fresh' })
+    assert.equal(created.status, 200, JSON.stringify(created.body))
+    const withNew = await fixture.api('GET', '/api/session-list/sidebar?limit=50')
+    assert.deepEqual(withNew.body.sessions.map(row => row.id), ['lead', created.body.sessionId, 'notes', 'triage'])
+    assert.equal((await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent(created.body.sessionId))).status, 200)
+
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 900 })
     await page.evaluate(() => localStorage.setItem('foxwarm_session_list_view_mode_v1', 'default'))

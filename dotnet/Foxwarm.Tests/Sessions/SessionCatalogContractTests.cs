@@ -23,6 +23,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     private protected sealed class CatalogUnderTest(
         Func<ISessionCatalogStore> open,
         Func<string, List<object?[]>> query,
+        Action<string, double> legacyOrder,
         Action dispose
     ) : IDisposable
     {
@@ -39,6 +40,24 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
 
         /// <summary>Rows of a plain SELECT over the catalog tables.</summary>
         internal List<object?[]> Query(string sql) => query(sql);
+
+        /// <summary>
+        /// Stores a saved Sidebar order on a row the way an older Main left it, in both the
+        /// `sidebar_order` column and the row JSON, and reopens the store.
+        /// </summary>
+        internal ISessionCatalogStore SetLegacyOrder(string id, double order)
+        {
+            legacyOrder(id, order);
+            return Reopen();
+        }
+
+        /// <summary>The row's `sidebar_order` column and its JSON `sidebarOrder`.</summary>
+        internal (double? Column, double? Json) StoredOrder(string id)
+        {
+            var row = Assert.Single(query($"SELECT sidebar_order, metadata_json FROM session_catalog WHERE session_id='{id}'"));
+            var json = JsonNode.Parse((string)row[1]!)!.AsObject();
+            return (row[0] is null ? null : Convert.ToDouble(row[0]), SessionCatalog.Number(json["sidebarOrder"]));
+        }
 
         public void Dispose()
         {
@@ -60,14 +79,11 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         int time,
         string? parent = null,
         string agent = "main",
-        string node = "master",
-        double? legacyOrder = null
+        string node = "master"
     )
     {
         var row = Row(id, time, parent, agent);
         row["currentNode"] = node;
-        if (legacyOrder is not null)
-            row["sidebarOrder"] = legacyOrder;
         return row;
     }
 
@@ -841,16 +857,16 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         using var subject = Create();
         var catalog = subject.Store;
         catalog.Initialize();
-        // A saved order left by the retired manual Sidebar order is ignored.
-        var ordered = Row("ordered", 1);
-        ordered["sidebarOrder"] = 1;
         catalog.Upsert([
-            ordered,
+            Row("ordered", 1),
             Row("quiet-parent", 10),
             Row("quiet-parent/hot", 100, "quiet-parent"),
             Row("newer-alone", 50),
             Row("oldest", 2),
         ]);
+        // A saved order left by the retired manual Sidebar order is ignored.
+        catalog = subject.SetLegacyOrder("ordered", 1);
+        Assert.Equal((1, 1), subject.StoredOrder("ordered"));
         Assert.Equal(
             ["quiet-parent", "newer-alone", "oldest", "ordered"],
             Ids(catalog.Page("time", 10, null, true, null).Rows)
@@ -1013,11 +1029,13 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         using var subject = Create();
         var catalog = subject.Store;
         catalog.Upsert([
-            NodeRow("gamma/a", 10, agent: "gamma", legacyOrder: 2),
-            NodeRow("gamma/b", 20, agent: "gamma", legacyOrder: 1),
+            NodeRow("gamma/a", 10, agent: "gamma"),
+            NodeRow("gamma/b", 20, agent: "gamma"),
             NodeRow("gamma/c", 30, agent: "gamma"),
             NodeRow("gamma/d", 40, agent: "gamma"),
         ]);
+        subject.SetLegacyOrder("gamma/a", 2);
+        catalog = subject.SetLegacyOrder("gamma/b", 1);
         Assert.Equal(["gamma/d", "gamma/c", "gamma/b", "gamma/a"], GroupMembers(catalog, "agent", "gamma", "time"));
         var first = catalog.GroupPage("agent", "gamma", "time", 2, null);
         Assert.True(first.HasMore);
@@ -1031,6 +1049,35 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         // A fractional key part still compares numerically.
         var fractional = catalog.GroupPage("agent", "gamma", "time", 10, new JsonArray(0, -25.5, ""));
         Assert.Equal(["gamma/b", "gamma/a"], Ids(fractional.Rows));
+    }
+
+    // An older Main sorts Default pages by the `sidebar_order` column and builds their cursors
+    // from the row JSON, so every write keeps the two equal: a rewritten row loses its saved
+    // order in both, and a row written from its stored JSON keeps it in both.
+    [Fact]
+    public void A_legacy_saved_order_stays_equal_in_column_and_json_through_rewrites()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        catalog.Initialize();
+        catalog.Upsert([Row("a", 1), Row("b", 2), Row("c", 3)]);
+        subject.SetLegacyOrder("a", 3000);
+        subject.SetLegacyOrder("b", 2000);
+        catalog = subject.SetLegacyOrder("c", 1000);
+        Assert.Equal((1000, 1000), subject.StoredOrder("c"));
+
+        // An authority rewrite, as a cwd change publishes it.
+        var authority = Row("c", 3);
+        authority["cwd"] = "/elsewhere";
+        catalog.PublishAuthority(authority);
+        Assert.Equal("/elsewhere", catalog.Get("c")!["cwd"]!.GetValue<string>());
+        Assert.Equal((null, null), subject.StoredOrder("c"));
+
+        // Presentation changes write the stored row and keep its order in both.
+        catalog.Move("a", new JsonObject { ["parentSessionId"] = "b" });
+        catalog.Pin("b", true);
+        Assert.Equal((2000, 2000), subject.StoredOrder("b"));
+        Assert.Equal((3000, 3000), subject.StoredOrder("a"));
     }
 
     [Fact]
@@ -1210,6 +1257,17 @@ public sealed class FileSessionCatalogContractTests(ITestOutputHelper output)
                 while (reader.Read())
                     rows.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null : reader.GetValue(index)).ToArray());
                 return rows;
+            },
+            (id, order) =>
+            {
+                using var db = new SqliteConnection($"Data Source={file};Pooling=False");
+                db.Open();
+                using var command = db.CreateCommand();
+                command.CommandText =
+                    "UPDATE session_catalog SET sidebar_order=$order, metadata_json=json_set(metadata_json,'$.sidebarOrder',$order) WHERE session_id=$id";
+                command.Parameters.AddWithValue("$order", order);
+                command.Parameters.AddWithValue("$id", id);
+                Assert.Equal(1, command.ExecuteNonQuery());
             },
             temp.Dispose
         );
