@@ -1,4 +1,4 @@
-import { demoLinks, docsPath, githubUrl } from './home';
+import { demoLinks, docsPath, githubUrl, hostedGuide } from './home';
 
 const docs = (page: string) => docsPath('zh', page);
 
@@ -67,7 +67,7 @@ export const landingZh = {
   },
   strip: [
     { label: '模型', items: ['OpenAI 兼容 API', 'Anthropic', '本地网关'] },
-    { label: '渠道', items: ['微信', '企业微信', 'QQ', 'Telegram', 'Matrix'] },
+    { label: '渠道', items: ['Telegram', 'Matrix', 'QQ', '微信', '企业微信'] },
     { label: '接入', items: ['MCP', 'Webhook'] },
     { label: '平台', items: ['Windows', 'macOS', 'Linux', 'Android', 'Docker'] }
   ],
@@ -265,7 +265,7 @@ export const landingZh = {
       name: '自行部署和运营',
       items: ['每个租户有自己的空间和子域名', '账户和成员邀请', '运营方提供模型，按周设置预算', '数据存放在 PostgreSQL 和对象存储', '用 Docker Compose 或 Helm 部署'],
       note: '在自己的基础设施上运行，由你管理租户、成员和用量。',
-      link: { label: '在 GitHub 上查看源代码', href: githubUrl }
+      link: { label: '查看自建部署指南（英文）', href: hostedGuide }
     }
   },
   close: {

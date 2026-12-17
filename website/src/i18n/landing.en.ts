@@ -1,4 +1,4 @@
-import { demoLinks, docsPath, githubUrl } from './home';
+import { demoLinks, docsPath, githubUrl, hostedGuide } from './home';
 import type { LandingStrings } from './landing.zh';
 
 const docs = (page: string) => docsPath('en', page);
@@ -54,7 +54,7 @@ export const landingEn: LandingStrings = {
   },
   strip: [
     { label: 'Models', items: ['OpenAI-compatible APIs', 'Anthropic', 'Local gateways'] },
-    { label: 'Chat', items: ['WeChat', 'WeCom', 'QQ', 'Telegram', 'Matrix'] },
+    { label: 'Chat', items: ['Telegram', 'Matrix', 'QQ', 'WeChat', 'WeCom'] },
     { label: 'Integrations', items: ['MCP', 'Webhooks'] },
     { label: 'Platforms', items: ['Windows', 'macOS', 'Linux', 'Android', 'Docker'] }
   ],
@@ -226,7 +226,7 @@ export const landingEn: LandingStrings = {
       name: 'Host it yourself',
       items: ['A space and subdomain for each tenant', 'Accounts and member invitations', 'Models you provide, with weekly budgets', 'PostgreSQL and object storage', 'Deployment with Docker Compose or Helm'],
       note: 'Run the service on your infrastructure and manage tenants, members and usage.',
-      link: { label: 'View source on GitHub', href: githubUrl }
+      link: { label: 'Read the self-hosting guide', href: hostedGuide }
     }
   },
   close: {

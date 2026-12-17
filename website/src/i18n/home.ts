@@ -7,6 +7,7 @@ export type Lang = 'en' | 'zh';
 export const languageNames: Record<Lang, string> = { en: 'English', zh: '中文' };
 
 export const githubUrl = 'https://github.com/550W-HOST/foxwarm';
+export const hostedGuide = `${githubUrl}/blob/main/deploy/hosted/README.md`;
 export const siteUrl = 'https://foxwarm.net';
 
 // Release files at stable URLs that always serve the latest release.
