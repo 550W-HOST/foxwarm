@@ -33,6 +33,68 @@ export async function openPromptMemory(page, hosted) {
   return frame
 }
 
+/**
+ * Management › Agents › Skills on a hosted tenant with no skills of its own: the empty groups, a
+ * bundled skill's read-only view, and New skill in Shared and in the Agent, each written to the
+ * Agent store through Code and opened in the Agent files workbench.
+ */
+export async function checkHostedAgentSkills(page, api) {
+  const showSkills = async () => {
+    await page.click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'agents')
+    await page.waitForSelector('[data-architecture-agent-id="main"]', { visible: true })
+    await page.click('[data-architecture-agent-id="main"]')
+    await page.click('[data-agent-tab="skills"]')
+    await page.waitForSelector('[data-skill-layers]', { visible: true })
+  }
+  const groupNames = selector => page.$$eval(`[data-skill-group="${selector}"] [data-skill-name]`, rows => rows.map(row => row.dataset.skillName))
+  const before = (await api('GET', '/api/agents/main/skills')).body
+  assert.deepEqual([before.local.exists, before.shared.exists], [false, false])
+  assert.deepEqual([before.local.workspace, before.shared.workspace], [{ agentFiles: true, path: '/main' }, { agentFiles: true, path: '/@skills' }])
+  await showSkills()
+  assert.deepEqual(await page.$$eval('[data-skill-group]', groups => groups.map(group => group.dataset.skillGroup)), ['own', 'shared', 'builtIn'])
+  assert.equal((await page.$$('[data-skill-group="own"] [data-skill-empty], [data-skill-group="shared"] [data-skill-empty]')).length, 2)
+  assert.equal(await page.$('[data-skill-folder]'), null)
+  const builtIn = (await groupNames('builtIn'))[0]
+  assert(builtIn, 'the hosted catalog lists bundled skills')
+  assert.equal(await page.$('[data-skill-group="builtIn"] [data-skill-open]'), null)
+
+  const view = page.waitForResponse(res => new URL(res.url()).pathname.endsWith('/api/agents/main/skills/global'))
+  await page.click(`[data-skill-group="builtIn"] [data-skill-name="${builtIn}"] [data-skill-view]`)
+  assert((await view).ok())
+  await page.waitForFunction(name => document.querySelector('[data-file-viewer]')?.textContent.includes(`name: ${name}`), {}, builtIn)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-file-viewer]', { hidden: true })
+
+  const create = async (trigger, name, file) => {
+    await page.click(trigger)
+    await page.waitForSelector('[data-new-skill-dialog]', { visible: true })
+    await page.type('[data-new-skill-name]', name)
+    const written = page.waitForResponse(res => res.request().method() === 'PUT' && new URL(res.url()).searchParams.get('agentFiles') === file)
+    await page.click('[data-new-skill-create]')
+    assert((await written).ok())
+    const active = await page.waitForSelector('[data-workbench-content-tab="vscode-web:@agent"]:not([inert]) iframe', { visible: true })
+    const frame = await active.contentFrame()
+    await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('SKILL.md')), { timeout: 60_000 })
+    const text = await page.evaluate(async path => (await fetch(`api/vscode-web/fs/read-file?${new URLSearchParams({ agentFiles: path })}`)).text(), file)
+    assert.match(text, new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n`))
+  }
+  await create('[data-skill-group="shared"] [data-skill-group-new]', 'team-handbook', '/@skills/team-handbook/SKILL.md')
+  await showSkills()
+  await create('[data-skill-group="own"] [data-skill-group-new]', 'checklist', '/main/skills/checklist/SKILL.md')
+
+  const after = (await api('GET', '/api/agents/main/skills')).body
+  assert.deepEqual([after.local.exists, after.shared.exists], [true, true])
+  await showSkills()
+  // The list is read again when the section shows.
+  await page.waitForSelector('[data-skill-group="own"] [data-skill-name="checklist"]')
+  assert.deepEqual(await groupNames('own'), ['checklist'])
+  assert.deepEqual(await groupNames('shared'), ['team-handbook'])
+  assert.equal((await page.$$('[data-skill-folder]')).length, 2)
+  const screenshots = process.env.FOXWARM_TEST_ARTIFACT_DIR
+  if (screenshots) await page.screenshot({ path: join(screenshots, 'agent-skills-hosted.png'), captureBeyondViewport: false })
+}
+
 export async function checkHostedAgentFiles(page, api, env) {
   const marker = 'Remember the blue notebook.'
   // The authenticated filesystem protocol preserves bytes and store path spelling. Browser

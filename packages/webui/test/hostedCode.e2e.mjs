@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
-import { checkHostedAgentFiles, openPromptMemory, showAgentPrompt } from './codeAgentFiles.mjs'
+import { checkHostedAgentFiles, checkHostedAgentSkills, openPromptMemory, showAgentPrompt } from './codeAgentFiles.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
@@ -160,6 +160,7 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
     await page.screenshot({ path: join(process.env.FOXWARM_TEST_ARTIFACT_DIR || root, 'hosted-code.png') }).catch(() => {})
     await checkHostedAgentFiles(page, api, env)
+    await checkHostedAgentSkills(page, api)
 
     // Same-origin worker, through the non-owner replica. The hosted schema rejects local runtimes.
     const worker = page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/assets/yamlLanguageServer.worker-'))
