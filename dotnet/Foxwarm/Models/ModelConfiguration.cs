@@ -503,7 +503,7 @@ internal sealed partial class ModelConfiguration
                 ? ModelApiKeys.IsPlaceholder(secret)
                 : members.Any(member => ModelApiKeys.IsPlaceholder(
                     member is JsonObject item ? HostModels.Text(item, "apiKey") ?? secret : secret))))
-                placeholder.Add(key);
+                placeholder.Add((JsonNode?)key);
             var draftEntry = new JsonObject
             {
                 ["id"] = key,
