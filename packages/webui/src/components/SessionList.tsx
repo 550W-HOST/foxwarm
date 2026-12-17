@@ -1,5 +1,6 @@
-import { Code2, LayoutDashboard, Lightbulb, LogOut, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
+import { Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
 import { accountLoginId, signOutAccount } from '../accountLogin'
+import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
 import { ProposalCount } from './ProposalCount'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -102,7 +103,10 @@ export default function SessionList({
   ]
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
   const [utility, setUtility] = useState<'code' | 'terminal' | null>(null)
-  const [signOutFailed, setSignOutFailed] = useState(false)
+  // The menu's own actions report a failure in one dismissible notice.
+  const [menuFailure, setMenuFailure] = useState<string | null>(null)
+  // Only the standalone page switches modes, as in the desktop UI settings menu.
+  const modeSwitch = useWebUiMode().switchable
   const moreRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const utilityBackdrop = useBackdropDismiss(() => setUtility(null))
@@ -119,11 +123,17 @@ export default function SessionList({
     ...(onSelectProposals ? [{ key: 'proposals', label: <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate">{t('sidebar.nav.proposals')}</span><span className="ml-auto"><ProposalCount count={openProposalCount} /></span></span>, icon: <Lightbulb size={16} />, onSelect: onSelectProposals }] : []),
     { key: 'code', label: 'Code', icon: <Code2 size={16} />, onSelect: () => setUtility('code') },
     { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">{t('sidebar.mobile.terminal')}</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
+    ...(modeSwitch ? [{ key: 'simpleMode', label: <span data-switch-simple-mode>{t('simple.menu.switchToSimple')}</span>, icon: <MessageCircle size={16} />,
+      onSelect: () => {
+        if (!confirmDiscardModels()) return
+        setMenuFailure(null)
+        saveWebUiMode('simple').catch(() => setMenuFailure(t('simple.menu.switchFailed')))
+      } }] : []),
     ...(accountLoginId() !== null ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
       onSelect: () => {
         if (!confirmDiscardModels()) return
-        setSignOutFailed(false)
-        void signOutAccount().then(done => setSignOutFailed(!done))
+        setMenuFailure(null)
+        void signOutAccount().then(done => setMenuFailure(done ? null : t('sidebar.settings.signOutFailed')))
       } }] : []),
   ]
   const navClass = 'flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-2 text-xs hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring'
@@ -135,9 +145,9 @@ export default function SessionList({
       <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end"
         onClose={() => { setMoreAnchor(null); if (moreRef.current?.isConnected) moreRef.current.focus() }} />
 
-      {signOutFailed && <div role="alert" data-sign-out-failed className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">
-        <span className="min-w-0 flex-1">{t('sidebar.settings.signOutFailed')}</span>
-        <button type="button" onClick={() => setSignOutFailed(false)} aria-label={t('common.close')} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-fw-hover"><X className="h-4 w-4" /></button>
+      {menuFailure && <div role="alert" data-mobile-tools-failure className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">
+        <span className="min-w-0 flex-1">{menuFailure}</span>
+        <button type="button" onClick={() => setMenuFailure(null)} aria-label={t('common.close')} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-fw-hover"><X className="h-4 w-4" /></button>
       </div>}
       <div className="relative min-h-0 flex-1">
         <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}

@@ -1,4 +1,4 @@
-// Simple mode (SimpleApp.tsx, ModeChoiceScreen.tsx, SimpleMenu.tsx, ProgressCards.tsx, the mode switch in the UI settings menu). Copy for non-technical users: no Session, Agent, Node or Task wording.
+// Simple mode (SimpleApp.tsx, ModeChoiceScreen.tsx, SimpleMenu.tsx, ProgressCards.tsx, the mode switch in the UI settings menu and the phone's workspace tools menu). Copy for non-technical users: no Session, Agent, Node or Task wording.
 export default {
   'simple.choice.title': 'How would you like to use Foxwarm?',
   'simple.choice.simple.title': 'Simple',

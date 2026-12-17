@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { clickSaveModels, createHostFixture, openModelsYaml, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall, responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
+import { catalog } from './i18nCatalog.mjs'
 
 // Simple mode on a real Main with a scripted Responses provider: the first-run choice, switching
 // modes both ways, topics, progress cards through their states with a read-only view, and a
@@ -157,6 +158,27 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     await waitForWebUiReady(page)
     assert.ok(await page.$('[data-simple-app]'), 'simple mode mounted at readiness')
     assert.equal(await page.$('[data-mode-choice]'), null)
+
+    // On a phone, full mode's workspace tools menu switches back to simple mode too.
+    assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
+    const sidebar = await catalog('sidebar')
+    const toolsSelector = `[data-mobile-session-home] button[aria-label="${sidebar.text('sidebar.mobile.tools')}"]`
+    // The page may reopen the last conversation over the Sessions home; Back returns to it.
+    const shown = await page.waitForFunction(tools => {
+      const visible = selector => [...document.querySelectorAll(selector)].some(element => element.getClientRects().length > 0)
+      return visible(tools) ? 'home' : visible('.mobile-header-back') ? 'chat' : false
+    }, {}, toolsSelector)
+    if (await shown.jsonValue() === 'chat') await page.click('.mobile-header-back')
+    const tools = await page.waitForSelector(toolsSelector, { visible: true })
+    await tools.click()
+    await page.waitForSelector('[role="menu"] [data-switch-simple-mode]', { visible: true })
+    await shot(page, 'en-phone-tools-switch')
+    await page.click('[role="menu"] [data-switch-simple-mode]')
+    await page.waitForSelector('[data-simple-app]', { timeout: 15_000 })
+    assert.equal((await settingsFile(fixture)).mode, 'simple')
   } finally {
     await fixture.cleanup()
     await provider.stop()

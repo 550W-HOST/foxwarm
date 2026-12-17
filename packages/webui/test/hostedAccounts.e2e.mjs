@@ -281,8 +281,8 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     mobile.on('request', request => request.url().endsWith('/api/auth/signout') ? request.respond({ status: 503, contentType: 'application/json', body: '{}' }) : request.continue())
     const item = await mobile.waitForSelector('::-p-xpath(//*[@role="menuitem"][contains(., "' + sidebar.text('sidebar.settings.signOut') + '")])')
     await item.click()
-    await mobile.waitForSelector('[data-sign-out-failed]', { timeout: 30000 })
-    assert.equal(await mobile.$eval('[data-sign-out-failed] span', element => element.textContent), sidebar.text('sidebar.settings.signOutFailed'))
+    await mobile.waitForSelector('[data-mobile-tools-failure]', { timeout: 30000 })
+    assert.equal(await mobile.$eval('[data-mobile-tools-failure] span', element => element.textContent), sidebar.text('sidebar.settings.signOutFailed'))
     assert.ok((await mobile.cookies(`https://${TENANT}/`)).some(cookie => cookie.name === 'foxwarm_token'), 'still signed in')
     await shot(mobile, 'real-sign-out-failed-mobile-zh-CN')
     await mobile.evaluate(() => localStorage.removeItem('foxwarm_locale_v1')) // The profile is shared.
