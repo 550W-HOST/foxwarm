@@ -132,9 +132,7 @@ internal sealed class HttpServer
         {
             options.SerializerOptions.Encoder = JsonText.Encoder;
             options.SerializerOptions.TypeInfoResolver = MainJsonContext.Default;
-            options.SerializerOptions.Converters.Add(
-                new Foxwarm.Images.ImageTransportConverterFactory()
-            );
+            options.SerializerOptions.Converters.Add(new Foxwarm.Images.ImageTransportConverter());
         });
         builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
             options.MultipartBodyLengthLimit = 51L * 1024 * 1024

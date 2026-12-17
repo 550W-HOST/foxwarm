@@ -1,9 +1,8 @@
 # Reviewed first-party NativeAOT trim/AOT warnings in Main (linux-x64 PublishAot).
 # Format: code | source | caller (generated ordinals normalized) | member.
-# Each entry is a call reviewed as runtime-safe under NativeAOT, such as a
-# serializer call whose options resolve through MainJsonContext or an SDK resolver.
+# Frontmatter constructs its untyped collections explicitly. Channel settings
+# serialize a tree of dictionaries, lists and scalar values.
 # Regenerate with scripts/test/native-main-warnings.mjs <publish-log> --write-baseline
 # only after reviewing every added entry.
 IL3050 | dotnet/Foxwarm/FrontMatterYaml.cs | Foxwarm.FrontMatterYaml.Parse(String) | YamlDotNet.Serialization.DeserializerBuilder.DeserializerBuilder()
-IL3050 | dotnet/Foxwarm/Images/ImageTransport.cs | Foxwarm.Images.ImageTransportConverterFactory.CreateConverter(Type,JsonSerializerOptions) | System.Type.MakeGenericType(Type[])
 IL3050 | dotnet/Foxwarm/Models/ModelConfiguration.cs | Foxwarm.Models.ModelConfiguration.ChannelsYamlForObject(JsonObject) | YamlDotNet.Serialization.SerializerBuilder.SerializerBuilder()
