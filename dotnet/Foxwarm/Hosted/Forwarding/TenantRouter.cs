@@ -139,7 +139,7 @@ internal sealed class TenantRouter(string boot, MeshAuthentication authenticatio
                 if (state is not { Available: true }) break;
                 var route = state.Owner;
                 if (route is null)
-                    route = await ActivateAsync(tenant, state, request.Host.Value, budget.Token).ConfigureAwait(false);
+                    route = await ActivateAsync(tenant, state, MeshAuthentication.Authority(request), budget.Token).ConfigureAwait(false);
                 if (route is not null && !state.Draining)
                 {
                     if (await hosts.ResolveAsync(request.Host.Host, budget.Token).ConfigureAwait(false) != tenant)

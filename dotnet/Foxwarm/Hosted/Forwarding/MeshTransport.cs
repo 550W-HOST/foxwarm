@@ -178,9 +178,10 @@ internal sealed class MeshTransport(MeshAuthentication authentication, HttpMessa
                 throw new InvalidDataException("Expected an origin-form mesh request target.");
             message.RequestUri = new Uri(destinationPrefix + target,
                 new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
-            message.Headers.Host = context.Request.Host.Value;
+            var authority = MeshAuthentication.Authority(context.Request);
+            message.Headers.Host = authority;
             var signed = authentication.Sign("dispatch", route.Boot, tenant.Slug, tenant.Id, route.Epoch,
-                message.Method.Method, message.Headers.Host, target);
+                message.Method.Method, authority, target);
             attempt = signed.Attempt;
             message.Headers.TryAddWithoutValidation(MeshAuthentication.Header, signed.Header);
             message.Options.Set(Boundary, boundary);

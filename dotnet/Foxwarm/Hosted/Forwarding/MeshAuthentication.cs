@@ -92,7 +92,7 @@ internal sealed class MeshAuthentication(byte[] key, string boot, TimeProvider? 
             return null;
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
         if (ts < now - SkewSeconds || ts > now + SkewSeconds || !Matches(f[9],
-                Mac([.. f.AsSpan(0, 9), request.Method, request.Host.Value, RawTarget(request)])))
+                Mac([.. f.AsSpan(0, 9), request.Method, Authority(request), RawTarget(request)])))
             return null;
         lock (gate)
         {
@@ -142,6 +142,9 @@ internal sealed class MeshAuthentication(byte[] key, string boot, TimeProvider? 
         return hex.Length == 64 && Convert.FromHexString(hex, bytes, out _, out _) == System.Buffers.OperationStatus.Done
             && CryptographicOperations.FixedTimeEquals(bytes, expected);
     }
+
+    // Keep HostString.Value including the port. ToString() can re-encode an IDN.
+    internal static string Authority(HttpRequest request) => request.Host.Value ?? "";
 
     internal static string RawTarget(HttpRequest request) => request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget
         ?? (request.PathBase.Add(request.Path).ToUriComponent() + request.QueryString.ToUriComponent());
