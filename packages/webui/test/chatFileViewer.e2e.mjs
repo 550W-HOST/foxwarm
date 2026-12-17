@@ -54,6 +54,7 @@ before(async () => {
     const big = Array.from({ length: 30000 }, (_, index) => 'log line ' + index + ' ' + 'x'.repeat(40)).join('\\n')
     const files = {
       '/work/demo/notes.txt': notes,
+      '/data/agents/fixture/memory/USER.md': '# About the user\\n\\n- Prefers fish.\\n',
       '/work/demo/README.md': '# Read me\\n\\nSome **bold** text and a list:\\n\\n- one\\n- two\\n',
       '/work/demo/data.json': '{"name":"demo","id":9007199254740993,"n":1e400,"items":[1,2,3],"nested":{"ok":true}}',
       '/work/demo/paper.pdf': '%PDF-1.4\\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\ntrailer << /Root 1 0 R >>\\n%%EOF\\n',
@@ -80,7 +81,7 @@ before(async () => {
     // Video and audio: their stat sizes (the bytes come from the fixture server). The Main server's
     // long.webm is over the read limit, which its path download doesn't have.
     const mediaSizes = ${JSON.stringify(mediaSizes)}
-    window.__fixture = { codeOpened: [], opened: [], copied: [], downloads: [], requests: [], holdSign: false, releaseSign: null }
+    window.__fixture = { codeOpened: [], codeFolders: [], opened: [], copied: [], downloads: [], requests: [], holdSign: false, releaseSign: null }
     // Fixtures bundle the plain-text editor fallback; mainHostFileViewer.e2e.mjs covers the code editor.
     window.editorText = () => document.querySelector('[data-file-viewer] textarea')?.value ?? ''
     window.open = (url) => { window.__fixture.opened.push(String(url)); return null }
@@ -135,6 +136,7 @@ before(async () => {
         return Response.json({ url: '/download?signed=1&path=' + encodeURIComponent(JSON.parse(init.body).path) })
       }
       if (url.pathname.endsWith('/framework-prompt')) return Response.json({ text: '# Framework prompt\\n\\nYou are **helpful**.', modelDependent: false, model: 'local/wire', defaultModel: 'local/wire', operatorPrompt: { text: '# Service instructions', modelDependent: true } })
+      if (url.pathname.endsWith('/agents/fixture/memory')) return Response.json({ memoryRoot: '/data/agents/fixture/memory', files: [{ path: 'USER.md', absolutePath: '/data/agents/fixture/memory/USER.md' }] })
       if (url.pathname.endsWith('/debug-file')) return Response.json({ resolvedPath: '/data/fixture.json', payload: { note: 'debug payload' } })
       return Response.json(url.pathname.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.pathname.includes('/models') ? { models: [] }
@@ -156,7 +158,7 @@ before(async () => {
     // The language from the page's lang parameter (stored before the bundle runs).
     initializeLocale().then(() => createRoot(document.getElementById('root')).render(<>
       <div style={{ height: '100%' }}><Chat historyMode="active" sessionId="fixture/files" canonicalSessionId="fixture/files" sessionDisplayName="Files" timelineView="detailed" onOpenCodeFile={onOpenCodeFile} /></div>
-      <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} installation={{path:'/agents/00_SYSTEM.local.md', exists:true, hasOperatorPrompt:true}} onOpen={() => {}} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
+      <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} installation={{path:'/agents/00_SYSTEM.local.md', exists:true, hasOperatorPrompt:true}} onOpen={(workspace, path) => window.__fixture.codeFolders.push({ workspace, path })} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
     </>))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-file-viewer-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent', loader: { '.ttf': 'dataurl' } })
@@ -637,6 +639,17 @@ test('System › Agents and Debug info use the shared viewer', async () => {
   await page.waitForSelector('[data-file-viewer-rendered] h1')
   assert.equal(await page.$eval('[data-file-viewer-rendered] h1', element => element.textContent), 'Service instructions')
   await closeViewer()
+
+  // A memory file opens in the viewer, without Code; Open in Code still takes it there to edit.
+  // The layers panel is a fixed corner of the fixture page; its chip may lie below the viewport.
+  await page.$eval('[data-prompt-file="USER.md"]', element => element.click())
+  await page.waitForSelector('[data-file-viewer-rendered] h1')
+  assert.equal(await page.$eval('[data-file-viewer-rendered] h1', element => element.textContent), 'About the user')
+  assert((await fixture()).requests.some(request => request.includes('/vscode-web/fs/read-file?nodeId=master&path=%2Fdata%2Fagents%2Ffixture%2Fmemory%2FUSER.md')))
+  assert.deepEqual((await fixture()).codeFolders, [])
+  await page.click('[data-file-viewer-open-in-code]')
+  await page.waitForSelector('[data-file-viewer]', { hidden: true })
+  assert.deepEqual((await fixture()).codeFolders, [{ workspace: { nodeId: 'master', path: '/data/agents/fixture/memory' }, path: '/data/agents/fixture/memory/USER.md' }])
 
   await page.click('[aria-label="Open session options"]')
   await page.waitForSelector('[data-session-ui-settings-menu] details summary')

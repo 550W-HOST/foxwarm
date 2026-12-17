@@ -75,6 +75,7 @@ export default {
   'systemAgents.prompt.folder': 'Folder',
   'systemAgents.prompt.noFiles': 'No memory files',
   'systemAgents.prompt.openFile': 'Open {file} in Code',
+  'systemAgents.prompt.viewFile': 'View {file}',
 
   'systemAgents.framework.title': 'Foxwarm framework prompt',
   'systemAgents.framework.none': 'This installation has no framework prompt.',

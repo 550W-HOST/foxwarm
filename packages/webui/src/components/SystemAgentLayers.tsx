@@ -5,12 +5,14 @@ import { BookOpen, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen
 import YAML from 'yaml'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import FileViewerDialog from './FileViewerDialog'
+import { NodeFileViewer } from './CodeLinkMenu'
+import type { NodeFileRef } from '../nodeFiles'
 import { API_BASE_PATH } from '../config'
 import { agentRulesYamlModelUri } from '../yamlDocumentUris'
 import type { AgentMemoryFile, AgentRegistryEntry } from './SystemAgents'
 import { t as translate } from '../i18n/core'
 import { useI18n } from '../i18n/react'
-import type { CodeFolderTarget } from '../../../shared/src/codeFileTarget'
+import { AGENT_FILES_WORKSPACE, type CodeFolderTarget } from '../../../shared/src/codeFileTarget'
 
 export type OpenInCode = (workspace: CodeFolderTarget, filePath?: string) => void
 
@@ -88,7 +90,7 @@ function FileLinks({ manifest, onOpen }: { manifest?: { memoryRoot: string; file
   return (
     <div className="flex flex-wrap gap-1.5">
       {manifest.files.map(file => (
-        <button key={file.path} type="button" data-prompt-file={file.path} onClick={() => onOpen(manifest.memoryRoot, file)} title={t('systemAgents.prompt.openFile', { file: file.path })} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-fw-border bg-fw-surface px-2 py-1 font-mono text-[11px] text-fw-text-strong hover:border-fw-accent-border hover:text-fw-accent">
+        <button key={file.path} type="button" data-prompt-file={file.path} onClick={() => onOpen(manifest.memoryRoot, file)} title={t('systemAgents.prompt.viewFile', { file: file.path })} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-fw-border bg-fw-surface px-2 py-1 font-mono text-[11px] text-fw-text-strong hover:border-fw-accent-border hover:text-fw-accent">
           <FileText className="h-3 w-3 shrink-0 text-fw-text-muted" /><span className="truncate">{file.path}</span>
         </button>
       ))}
@@ -121,7 +123,11 @@ export function FrameworkPromptDialog({ agentId, operator, onClose }: { agentId:
   return <FileViewerDialog title={operator ? t('systemAgents.prompt.operator') : t('systemAgents.framework.title')} content={{ kind: 'text', text: layer?.text || '', language: 'markdown', loading: !prompt && !error }} status={status} onClose={onClose} />
 }
 
-/** The order an Agent's system prompt is built in. Files open in Code. */
+/**
+ * The order an Agent's system prompt is built in. Memory files open in the file viewer, which
+ * needs no Code installation, with Open in Code for editing; folders and the installation
+ * additions open in Code.
+ */
 export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreateInstallation, onShowAgent }: {
   agent: AgentRegistryEntry
   installation: InstallationPrompt
@@ -135,6 +141,7 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
   const manifests = useMemoryManifests(chain)
   const inherited = chain.filter(id => id !== agent.id)
   const [preview, setPreview] = useState<'framework' | 'operator' | null>(null)
+  const [viewing, setViewing] = useState<{ file: NodeFileRef; openInCode: () => void } | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
   const openInstallation = () => {
@@ -146,6 +153,10 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
     if (agentFiles) onOpen({ agentFiles: true, path: `/${id}` }, `/${id}/memory${file ? '/' + file.path : ''}`)
     else onOpen({ nodeId: 'master', path: memoryRoot }, file?.absolutePath)
   }
+  const viewMemory = (id: string, memoryRoot: string, file: AgentMemoryFile) => setViewing({
+    file: agentFiles ? { nodeId: AGENT_FILES_WORKSPACE, path: `/${id}/memory/${file.path}` } : { nodeId: 'master', path: file.absolutePath },
+    openInCode: () => { setViewing(null); openMemory(id, memoryRoot, file) },
+  })
   const create = async () => {
     setCreating(true); setError('')
     try { await onCreateInstallation() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setCreating(false) }
@@ -174,16 +185,17 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
               title={<>{rich('systemAgents.prompt.memoryOf', { agent: <button type="button" className="text-fw-accent hover:underline" onClick={() => onShowAgent(id)}>{id}</button> })}</>}
               badge={pill(t('systemAgents.prompt.inherited'), 'neutral')}
               actions={manifest && 'memoryRoot' in manifest ? <button type="button" className={linkButton} onClick={() => openMemory(id, manifest.memoryRoot)}><FolderOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.folder')}</button> : null}>
-              <FileLinks manifest={manifest} onOpen={(root, file) => openMemory(id, root, file)} />
+              <FileLinks manifest={manifest} onOpen={(root, file) => viewMemory(id, root, file)} />
             </LayerRow>
           )
         })}
         <LayerRow name={`memory:${agent.id}`} index={++index} title={<>{t('systemAgents.prompt.memoryOf', { agent: agent.id })}</>} badge={pill(t('systemAgents.prompt.thisAgent'), 'accent')}
           actions={<button type="button" className={linkButton} onClick={() => openMemory(agent.id, agent.memoryRoot)}><FolderOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.folder')}</button>}>
-          <FileLinks manifest={manifests[agent.id]} onOpen={(root, file) => openMemory(agent.id, root, file)} />
+          <FileLinks manifest={manifests[agent.id]} onOpen={(root, file) => viewMemory(agent.id, root, file)} />
         </LayerRow>
       </ol>
       {preview && <FrameworkPromptDialog agentId={agent.id} operator={preview === 'operator'} onClose={() => setPreview(null)} />}
+      {viewing && <NodeFileViewer file={viewing.file} onOpenInCode={viewing.openInCode} onClose={() => setViewing(null)} />}
     </>
   )
 }

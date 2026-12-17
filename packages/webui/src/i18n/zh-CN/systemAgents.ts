@@ -75,6 +75,7 @@ const zh: Translation<typeof en> = {
   'systemAgents.prompt.folder': '文件夹',
   'systemAgents.prompt.noFiles': '没有记忆文件',
   'systemAgents.prompt.openFile': '在 Code 中打开 {file}',
+  'systemAgents.prompt.viewFile': '查看 {file}',
 
   'systemAgents.framework.title': 'Foxwarm 框架提示词',
   'systemAgents.framework.none': '此实例没有框架提示词。',

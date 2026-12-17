@@ -17,7 +17,12 @@ export async function showAgentPrompt(page) {
 }
 
 export async function openPromptMemory(page, hosted) {
+  // A memory file opens in the file viewer, read through the same file routes; Open in Code
+  // takes it to the workbench for editing.
   await page.click('[data-prompt-file="MEMORY.md"]')
+  await page.waitForSelector('[data-file-viewer] [data-file-viewer-rendered]', { visible: true })
+  await page.click('[data-file-viewer] [data-file-viewer-open-in-code]')
+  await page.waitForSelector('[data-file-viewer]', { hidden: true })
   const frame = await until(() => page.frames().find(frame => {
     const url = new URL(frame.url() || 'about:blank')
     return url.pathname.endsWith('/vscode-web/') && (hosted ? url.searchParams.has('agentFiles') : url.searchParams.get('nodeId') === 'master')
