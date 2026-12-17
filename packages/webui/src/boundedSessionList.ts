@@ -26,15 +26,13 @@ interface CacheState { rows: Map<string, Session>; rootIds: string[]; rootCursor
   groups: SessionListGroup[]; groupPages: Map<string, BoundedGroupPage>; rootGroups: Record<string, string>; exactGroups: Record<string, string>
   /** Sessions with open questions, from the first Sidebar page; elevated wherever they sit. */
   questionIds: string[]
-  /** A root window has been published since mount; until then exact and unread rows aren't a list. */
-  rootsLoaded: boolean
   /** The current mode and grouping's root window; a refresh after it loaded keeps `ready`. */
   rootLoad: BoundedListLoadState
-  /** The last settled search and its query. */
+  /** The last settled search and its query; `searchIds` are that query's results once it is `ready`. */
   searchLoad: { query: string; state: BoundedListLoadState } | null }
 const emptyState = (rootTarget: number): CacheState => ({ rows: new Map(), rootIds: [], rootCursor: null, rootTarget,
   childPages: new Map(), previewParents: new Set(), ownedBranches: new Map(), forcedChildren: {}, searchIds: null,
-  descendantBusy: new Map(), invalidationVersion: 0, groups: [], groupPages: new Map(), rootGroups: {}, exactGroups: {}, questionIds: [], rootsLoaded: false, rootLoad: LIST_LOADING, searchLoad: null })
+  descendantBusy: new Map(), invalidationVersion: 0, groups: [], groupPages: new Map(), rootGroups: {}, exactGroups: {}, questionIds: [], rootLoad: LIST_LOADING, searchLoad: null })
 /** Members a group's `Show N more` adds, as for a branch. */
 export const GROUP_PAGE_STEP = 10
 /** A group's disclosure chosen by hand; without one a group is open while its window has rows. */
@@ -62,6 +60,11 @@ function ownedKeepIds(state: CacheState, exactIds: readonly string[]): Set<strin
 }
 function clearBranchOwnership(current: CacheState): CacheState {
   return { ...current, childPages: new Map(), previewParents: new Set(), ownedBranches: new Map(), forcedChildren: {}, descendantBusy: new Map() }
+}
+// A new mode or grouping owns none of the previous view's windows: it loads (or fails) in their place.
+// Rows stay in the cache for exact and notification consumers.
+function clearRootView(current: CacheState, rootTarget: number): CacheState {
+  return { ...clearBranchOwnership(current), rootIds: [], rootCursor: null, rootTarget, groups: [], groupPages: new Map(), rootGroups: {}, questionIds: [], rootLoad: LIST_LOADING }
 }
 
 export type BoundedGlobalSummary = {
@@ -199,7 +202,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     const { roots, branches: { groups, branches } } = replay
     const current = stateRef.current; const next: CacheState = { ...current, rootIds: roots.rootIds, rootCursor: roots.rootCursor, rootTarget,
       childPages: new Map(roots.childPages), previewParents: new Set(roots.previewParents), ownedBranches: new Map(branchTargets), forcedChildren: roots.forcedChildren,
-      descendantBusy: new Map(current.descendantBusy), rows: new Map(), groups: roots.groups, groupPages: groups.pages, rootGroups: roots.rootGroups, questionIds: roots.questionIds, rootsLoaded: true, rootLoad: LIST_READY }
+      descendantBusy: new Map(current.descendantBusy), rows: new Map(), groups: roots.groups, groupPages: groups.pages, rootGroups: roots.rootGroups, questionIds: roots.questionIds, rootLoad: LIST_READY }
     const rows = [...roots.rows, ...groups.rows]
     for (const [parent, preview] of groups.previews) { next.previewParents.add(parent); next.childPages.set(parent, { parentSessionId: parent, ids: preview.sessions.map(row => row.id), total: preview.total, nextCursor: null }); rows.push(...preview.sessions) }
     for (const [parent, replay] of branches) { next.childPages.set(parent, { parentSessionId: parent, ids: replay.items.map(row => row.id), total: replay.total, nextCursor: replay.nextCursor }); rows.push(...replay.items) }
@@ -240,7 +243,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const loadSearch = useCallback(async (value: string) => trackHttpRowsRequest(rowStoreRef.current, async startEpoch => { if (!mountedRef.current) return false; const ownerEpoch = ownerEpochRef.current; const generation = ++searchGenerationRef.current
     let payload: any
     try { payload = await fetchJson(`/session-list/search?${new URLSearchParams({ q: value, limit: '100' })}`) }
-    catch (error) { if (isCurrentOwner(ownerEpoch) && generation === searchGenerationRef.current) { const failed = { ...stateRef.current, searchLoad: { query: value, state: LIST_FAILED } }; stateRef.current = failed; setState(failed) } throw error }
+    // A failed refresh of a loaded query keeps its results, like the root window.
+    catch (error) { const settled = stateRef.current.searchLoad; if (isCurrentOwner(ownerEpoch) && generation === searchGenerationRef.current && !(settled?.query === value && settled.state.status === 'ready')) { const failed = { ...stateRef.current, searchLoad: { query: value, state: LIST_FAILED } }; stateRef.current = failed; setState(failed) } throw error }
     if (!isCurrentOwner(ownerEpoch) || generation !== searchGenerationRef.current) return false
     const next = { ...stateRef.current, searchIds: (payload.sessions || []).map((row: Session) => row.id), rows: new Map(), searchLoad: { query: value, state: LIST_READY } }; publish(next, payload.sessions || [], startEpoch); return true
   }), [publish, isCurrentOwner])
@@ -272,8 +276,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   useEffect(() => { const ownerEpoch = ownerEpochRef.current; const exact = loadExact(); const generation = exactGenerationRef.current
     void exact.catch(error => reportErrorIfCurrent('Failed bounded Session exact context', error, ownerEpoch, generation, exactGenerationRef)) }, [loadExact, reportErrorIfCurrent])
 
-  const setMode = useCallback((nextMode: SessionListOrderMode) => { if (nextMode === mode) return; setModeState(nextMode); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership({ ...stateRef.current, rootTarget: rootLimit, groupPages: new Map(), groups: [], rootLoad: LIST_LOADING }); resetGroupIntent(); stateRef.current = next; setState(next) }, [mode, rootLimit, resetGroupIntent])
-  const setGrouping = useCallback((nextGrouping: SessionListGrouping) => { if (nextGrouping === grouping || !options.groupable) return; setGroupingState(nextGrouping); resetGroupIntent(); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership({ ...stateRef.current, rootTarget: rootLimit, groupPages: new Map(), groups: [], rootGroups: {}, exactGroups: {}, rootLoad: LIST_LOADING }); stateRef.current = next; setState(next) }, [grouping, rootLimit, options.groupable, resetGroupIntent])
+  const setMode = useCallback((nextMode: SessionListOrderMode) => { if (nextMode === mode) return; setModeState(nextMode); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearRootView(stateRef.current, rootLimit); resetGroupIntent(); stateRef.current = next; setState(next) }, [mode, rootLimit, resetGroupIntent])
+  const setGrouping = useCallback((nextGrouping: SessionListGrouping) => { if (nextGrouping === grouping || !options.groupable) return; setGroupingState(nextGrouping); resetGroupIntent(); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = { ...clearRootView(stateRef.current, rootLimit), exactGroups: {} }; stateRef.current = next; setState(next) }, [grouping, rootLimit, options.groupable, resetGroupIntent])
   const replayGroups = useCallback(() => { const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(stateRef.current.rootTarget, new Map(branchTargetsRef.current)); const generation = windowGenerationRef.current
     void replay.catch(error => reportErrorIfCurrent('Failed bounded Session group replay', error, ownerEpoch, generation, windowGenerationRef)) }, [replayOwnedWindows, reportErrorIfCurrent])
   // Opening by hand shows at least three members, like a branch; an explicit count is kept.
@@ -380,10 +384,11 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     void replay.catch(error => reportErrorIfCurrent('Failed bounded Session retry', error, ownerEpoch, generation, windowGenerationRef))
   }, [loadSearch, replayOwnedWindows, reportErrorIfCurrent])
 
-  // Before the first root window, exact and unread rows alone would read as the whole list.
-  const visibleIds = state.searchIds ? dedupe([...state.searchIds, ...unreadIds]) : state.rootsLoaded ? dedupe([...structuralIds(state), ...unreadIds]) : []
+  // Rows belong to the current view: the root window of this mode and grouping, or this query's results.
+  // Until it has loaded, exact and unread rows alone would read as the whole list.
   const trimmedQuery = query.trim()
   const loadState = trimmedQuery ? (state.searchLoad?.query === trimmedQuery ? state.searchLoad.state : LIST_LOADING) : state.rootLoad
+  const visibleIds = loadState.status !== 'ready' ? [] : dedupe([...(trimmedQuery ? state.searchIds || [] : structuralIds(state)), ...unreadIds])
   const groupView = useMemo<BoundedSessionGroupView>(() => ({ grouping, groups: state.groups, pages: state.groupPages, presentationGroups: { ...state.exactGroups, ...state.rootGroups }, disclosure: groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup }),
     [grouping, state.groups, state.groupPages, state.exactGroups, state.rootGroups, groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup])
   return { sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions: [...state.rows.values()], mode, query, groupView,
