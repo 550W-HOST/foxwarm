@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
 
 /**
@@ -97,30 +97,58 @@ export async function loadPlatformUsage(): Promise<PlatformUsage | null> {
   return readPlatformUsage(data)
 }
 
+// The page's latest successful answer, shared by Models and Usage so a refresh in one is what the
+// other shows. Undefined until the first answer; null means the deployment has no platform models.
+let snapshot: PlatformUsage | null | undefined
+const snapshotListeners = new Set<() => void>()
+const subscribeSnapshot = (notify: () => void) => {
+  snapshotListeners.add(notify)
+  return () => { snapshotListeners.delete(notify) }
+}
+
+/** Loads the platform usage and, when it answers, makes it the page's shared snapshot. */
+export async function refreshPlatformUsage(): Promise<PlatformUsage | null> {
+  const next = await loadPlatformUsage()
+  snapshot = next
+  for (const notify of snapshotListeners) notify()
+  return next
+}
+
+export const usePlatformUsageSnapshot = () => useSyncExternalStore(subscribeSnapshot, () => snapshot, () => undefined)
+
+/** Checks after a reset that still found the outgoing week (an early clock, a failed read). */
+const ROLLOVER_RETRIES = [5_000, 15_000, 30_000, 60_000, 120_000]
+
 /**
  * The platform budget for Management › Usage: undefined until the first answer, null without
  * platform models or when it can't be loaded. It reloads when `revision` changes (a new usage
- * report) and when the budget week ends. A 404 is final: the deployment has no platform models.
+ * report) and when the budget week ends, checking again a few times while the outgoing week is
+ * still the answer. A 404 is final: the deployment has no platform models.
  */
 export function usePlatformBudget(revision: unknown): PlatformUsage | null | undefined {
-  const [usage, setUsage] = useState<PlatformUsage | null>()
-  const [rollover, setRollover] = useState(0)
-  const none = useRef(false)
+  const usage = usePlatformUsageSnapshot()
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
-    if (none.current) return
+    if (snapshot === null) return
     let current = true
-    void loadPlatformUsage().then(next => {
-      if (!current) return
-      if (!next) none.current = true
-      setUsage(next)
-    }, () => { if (current) setUsage(previous => previous ?? null) })
+    void refreshPlatformUsage().then(() => { if (current) setFailed(false) }, () => { if (current) setFailed(true) })
     return () => { current = false }
-  }, [revision, rollover])
+  }, [revision])
   const periodEnd = usage?.periodEnd
+  const [retry, setRetry] = useState({ periodEnd: '', count: 0 })
+  const retries = retry.periodEnd === periodEnd ? retry.count : 0
   useEffect(() => {
     if (!periodEnd) return
-    const timer = window.setTimeout(() => setRollover(value => value + 1), Math.max(0, Date.parse(periodEnd) - Date.now()) + 1000)
-    return () => window.clearTimeout(timer)
-  }, [periodEnd])
-  return usage
+    const remaining = Date.parse(periodEnd) - Date.now()
+    if (remaining <= 0 && retries > ROLLOVER_RETRIES.length) return
+    let current = true
+    const timer = window.setTimeout(() => {
+      // A new week replaces periodEnd and starts over; the outgoing week, or a failure, checks again later.
+      void refreshPlatformUsage().then(next => next?.periodEnd === periodEnd, () => true).then(again => {
+        if (current && again) setRetry({ periodEnd, count: retries + 1 })
+      })
+    }, remaining > 0 ? remaining + 1000 : retries === 0 ? 1000 : ROLLOVER_RETRIES[retries - 1])
+    return () => { current = false; window.clearTimeout(timer) }
+  }, [periodEnd, retries])
+  return usage !== undefined ? usage : failed ? null : undefined
 }

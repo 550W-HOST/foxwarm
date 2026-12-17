@@ -789,7 +789,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
                 updateModelsYaml(removeModelFromProviderInYaml(rawModelsYamlRef.current, pKey, modelId))
               }
               keysCard={keysCard}
-              platformModels={!!platform}
+              platformModels={!!platform && platform.budgetUsd > 0 && platform.spentUsd < platform.budgetUsd}
               onApplyCleanup={handleApplyCleanup}
               onRemovePricingNote={handleRemovePricingNote}
             />

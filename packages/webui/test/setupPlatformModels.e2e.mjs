@@ -56,10 +56,14 @@ function status() {
   }
 }
 
-async function fixtureBundle(usageView = false) {
+/** Models alone (settings), Usage alone, or Management with system navigation opening on Usage. */
+async function fixtureBundle(kind = 'models') {
+  const usageView = kind === 'usage'
   const view = usageView
     ? `React.createElement('div', { style: { padding: 16 } }, React.createElement(View, { onOpenSession() {} }))`
-    : `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'models' }))`
+    : kind === 'system'
+      ? `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'usage', onSelectSession() {} }))`
+      : `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'models' }))`
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
@@ -85,7 +89,7 @@ before(async () => {
   assert.ok(cssAsset, 'build packages/webui before running the Setup platform models test')
   const css = await readFile(new URL(cssAsset, assetsDirectory), 'utf8')
   const bundle = await fixtureBundle()
-  const usageBundle = await fixtureBundle(true)
+  const bundles = { usage: await fixtureBundle('usage'), system: await fixtureBundle('system') }
   server = createServer((request, response) => {
     const url = new URL(request.url, 'http://fixture')
     const path = url.pathname
@@ -115,13 +119,16 @@ before(async () => {
       defaultKey: status().models.defaultModel, providers: {}, models: [], redundant: [], defaultsShadowing: [],
     })
     if (path === '/api/platform-usage') {
-      if (scenario.platform === 'failed') return json(response, 500, { error: 'unavailable' })
-      return scenario.platform ? json(response, 200, scenario.platform) : json(response, 404, { error: 'Not found' })
+      scenario.platformReads = (scenario.platformReads ?? 0) + 1
+      // A function answers as the server would at this moment.
+      const platform = typeof scenario.platform === 'function' ? scenario.platform() : scenario.platform
+      if (platform === 'failed') return json(response, 500, { error: 'unavailable' })
+      return platform ? json(response, 200, platform) : json(response, 404, { error: 'Not found' })
     }
     if (path === '/api/setup/authorization') return json(response, 200, { exists: false, yaml: '', revision: 'absent' })
     if (path.startsWith('/api/')) return json(response, 404, { error: 'Not found' })
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${url.searchParams.get('view') === 'usage' ? usageBundle : bundle}</script></body></html>`)
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${bundles[url.searchParams.get('view')] ?? bundle}</script></body></html>`)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${server.address().port}`
@@ -303,6 +310,14 @@ test('a platform budget of zero leaves an unconfigured tenant with something to 
   await page.waitForSelector('[data-platform-models]')
   assert.equal(await text(page, '[data-platform-budget]'), en.text('platformModels.off'))
   assert.equal(await hasAttention(page), true)
+  // Without allowance the platform models don't work now, so the own view keeps the plain empty text.
+  await choose(page, 'own')
+  assert.equal(await text(page, '[data-providers-empty] p'), enSetup.text('setup.models.noProviders'))
+  await page.close()
+  page = await open({ platform: { ...usage, spentUsd: 20 }, ownModels: false })
+  await page.waitForSelector('[data-platform-models]')
+  await choose(page, 'own')
+  assert.equal(await text(page, '[data-providers-empty] p'), enSetup.text('setup.models.noProviders'))
   await page.close()
   page = await open({ platform: 'failed', ownModels: true })
   await page.waitForSelector('[data-setup-section="models"] [role="alert"]')
@@ -391,5 +406,65 @@ test('without platform models (404, as in file mode) Usage keeps the calendar we
   // Monday to Monday at local midnight.
   assert.equal(boundaries.length, 8)
   assert.deepEqual(await page.evaluate((times) => times.map((time) => { const date = new Date(time); return [date.getDay(), date.getHours(), date.getMinutes()] }), [boundaries[0], boundaries.at(-1)]), [[1, 0, 0], [1, 0, 0]])
+  await page.close()
+})
+
+const WEEK = 7 * 86_400_000
+const budgetWeek = (start, spentUsd) => ({ ...usage, spentUsd, periodStart: new Date(start).toISOString(), periodEnd: new Date(start + WEEK).toISOString() })
+
+/**
+ * A server whose budget week ends 3 seconds from now. It answers the outgoing week until `lag` ms
+ * after the browser's reset time (a browser clock ahead of the server), and can fail the first
+ * read after that.
+ */
+function rollover({ lag = 0, failOnce = false } = {}) {
+  const end = Date.now() + 3000
+  const outgoing = budgetWeek(end - WEEK, 3.42), next = budgetWeek(end, 0)
+  let failed = false
+  return {
+    end,
+    answer: () => {
+      if (Date.now() < end + lag) return outgoing
+      if (failOnce && !failed) { failed = true; return 'failed' }
+      return next
+    },
+  }
+}
+
+const newWeekShown = page => page.waitForFunction(
+  (expected) => document.querySelector('[data-platform-budget-used]')?.textContent === expected,
+  { timeout: 20_000 }, en.text('platformModels.usage', { spent: '$0.00', budget: '$20.00' }))
+
+for (const [name, options] of [['an early browser clock', { lag: 2500 }], ['one failed read at the reset', { failOnce: true }]]) {
+  test(`Usage checks again after ${name} and moves to the new budget week`, async () => {
+    const server = rollover(options)
+    const page = await openUsage({ platform: server.answer })
+    await showWeek(page)
+    assert.equal(scenario.usageRequests.at(-1)[0], server.end - WEEK)
+    await newWeekShown(page)
+    await page.waitForFunction(() => !document.querySelector('[data-usage-stale]'))
+    assert.equal(scenario.usageRequests.at(-1)[0], server.end, 'This week follows the new budget week')
+    // The entry and report-driven reads, one at the reset and one check 5 seconds later.
+    assert.ok(scenario.platformReads <= 6, `platform reads: ${scenario.platformReads}`)
+    await page.close()
+  })
+}
+
+test('after a reset on Usage, Models shows the same new week', async () => {
+  const server = rollover()
+  scenario = { platform: server.answer, ownModels: false, usageRequests: [] }
+  const page = await (await browser.createBrowserContext()).newPage()
+  await page.emulateTimezone('Asia/Shanghai')
+  await page.setViewport({ width: 1100, height: 900 })
+  await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm.systemUsage.period', 'week'))
+  await page.goto(`${origin}/?view=system`)
+  await page.waitForSelector('[data-system-usage] [data-platform-budget-used]')
+  assert.equal(await text(page, '[data-platform-budget-used]'), en.text('platformModels.usage', { spent: '$3.42', budget: '$20.00' }))
+  await newWeekShown(page)
+  const reset = await text(page, '[data-platform-budget-reset]')
+  await page.click('[data-management-nav="models"]')
+  await page.waitForSelector('[data-platform-models]')
+  assert.equal(await text(page, '[data-platform-models] [data-platform-budget-used]'), en.text('platformModels.usage', { spent: '$0.00', budget: '$20.00' }))
+  assert.equal(await text(page, '[data-platform-models] [data-platform-budget-reset]'), reset)
   await page.close()
 })

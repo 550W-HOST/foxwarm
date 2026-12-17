@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { loadPlatformUsage, type PlatformUsage } from '../platformUsage'
+import { refreshPlatformUsage, usePlatformUsageSnapshot } from '../platformUsage'
 import { parseTransferCapability } from '../agentTransfers'
 import { MANAGEMENT_SECTIONS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
 import { useLiveSystemRows } from '../components/SystemShared'
@@ -27,7 +27,8 @@ export type ManagementAvailability = ReturnType<typeof managementAvailability>
  * First run lives outside Management, so it never probes either endpoint. */
 export function useManagementOffers(enabled: boolean) {
   const [members, setMembers] = useState<boolean>()
-  const [platform, setPlatform] = useState<PlatformUsage | null>()
+  // Usage refreshes the same snapshot, so Models shows what Usage last read.
+  const platform = usePlatformUsageSnapshot()
   const [platformFailed, setPlatformFailed] = useState(false)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
@@ -42,8 +43,8 @@ export function useManagementOffers(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
     let current = true
-    void loadPlatformUsage().then(usage => {
-      if (current) { setPlatform(usage); setPlatformFailed(false) }
+    void refreshPlatformUsage().then(() => {
+      if (current) setPlatformFailed(false)
     }, () => { if (current) setPlatformFailed(true) })
     return () => { current = false }
   }, [enabled, revision])

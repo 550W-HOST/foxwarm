@@ -58,7 +58,7 @@ interface ModelsOverviewProps {
   keysCard: ReactNode
   onApplyCleanup: (items: readonly RedundantSetting[]) => Promise<boolean>
   onRemovePricingNote: (note: PricingNote) => void
-  /** The tenant also has platform models, so its own providers are optional. */
+  /** Platform models have allowance left this week, so the tenant's own providers are optional. */
   platformModels?: boolean
 }
 
