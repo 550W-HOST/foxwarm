@@ -127,7 +127,12 @@ try {
   assert.match(details, /Detection[\d.]+m?s · \d+% cached/)
   assert.match(details, /Modelguarded\/wire \(high\)/)
   const usageBox = await (await page.$('[data-conversation-usage-details]')).boundingBox()
-  if (shots) await page.screenshot({ path: join(shots, 'turn-usage-popover.png'), clip: { x: Math.max(0, usageBox.x - 520), y: Math.max(0, usageBox.y - 90), width: usageBox.width + 540, height: usageBox.height + 110 } })
+  if (shots) {
+    // Inside the viewport: capturing beyond it resizes the page, which closes the popover.
+    const x = Math.max(0, usageBox.x - 520), y = Math.max(0, usageBox.y - 90)
+    const clip = { x, y, width: Math.min(usageBox.width + 540, 1280 - x), height: Math.min(usageBox.height + 110, 900 - y) }
+    await page.screenshot({ path: join(shots, 'turn-usage-popover.png'), clip, captureBeyondViewport: false })
+  }
   // The first turn's details differ: a turn shows only its own requests.
   await toggle(-1)
   await page.waitForFunction(() => !document.querySelector('[data-conversation-usage-details]'))
