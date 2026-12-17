@@ -20,13 +20,14 @@ before(async () => {
     import { ApprovalDecisionForm } from './src/components/ApprovalCard'
     import { activityRuleLabel } from './src/activity'
     import SessionRowContent from './src/components/SessionRowContent'
-    import { useNodeDirectory } from './src/useNodeDirectory'
+    import { refreshNodeDirectory, useNodeDirectory } from './src/useNodeDirectory'
     import { setMasterNodeOffered, useMasterNodeOffered } from './src/masterNode'
     function Directory() {
       React.useState(() => { setMasterNodeOffered(null); return null })
       const { reload, error } = useNodeDirectory()
       const offered = useMasterNodeOffered()
       window.reloadDirectory = reload
+      window.refreshTargets = refreshNodeDirectory
       return <span id="directory" data-offered={String(offered)} data-error={error ? 'yes' : 'no'} />
     }
     // Detailed Sidebar rows without master: a running tool places the Session only on a real Node.
@@ -121,6 +122,24 @@ test('a Session without a Node shows no selection and can be placed on a listed 
   assert.equal(await page.$('[data-node-picker-popup] [aria-pressed="true"]'), null)
   await page.click('[data-node-option="box"]')
   await page.waitForSelector(trigger + '[aria-label="Execution node: box"]')
+})
+
+test('a late workbench directory response cannot undo a newer Management read', async () => {
+  await page.goto(fixtureUrl + '/?directory')
+  await page.waitForSelector('#directory[data-error="yes"]')
+  const targets = await page.evaluate(async () => {
+    const fetch = window.fetch
+    let release
+    window.fetch = () => new Promise(resolve => { release = resolve })
+    const pending = window.refreshTargets()
+    window.fetch = fetch
+    window.directoryFails = false
+    await window.reloadDirectory()
+    release(Response.json({ masterNode: true, nodes: [] }))
+    return (await pending).map(node => node.id)
+  })
+  assert.deepEqual(targets, ['box'])
+  await page.waitForSelector('#directory[data-offered="false"][data-error="no"]')
 })
 
 test('a Management directory read records whether master exists; a failed one leaves it as it was', async () => {

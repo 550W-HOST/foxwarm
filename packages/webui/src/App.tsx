@@ -43,9 +43,10 @@ import { createWorkbenchId, findAdjacentPanes, findPaneBelow, findPaneContaining
 import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { codeTitle, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
-import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId } from './nodeTargets'
+import { refreshNodeDirectory, useNodeDirectoryState } from './useNodeDirectory'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
-import { nodeTargetAllowed, recordDirectoryMasterNode, setMasterNodeOffered, useMasterNodeOffered } from './masterNode'
+import { nodeTargetAllowed, setMasterNodeOffered, useMasterNodeOffered } from './masterNode'
 import type { TerminalListOptions } from './components/TerminalList'
 import type { NodesMenuOptions } from './components/NodesMenu'
 import { useNodePendingApprovals } from './components/NodeOnboardingModal'
@@ -413,8 +414,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const [codePath, setCodePath] = useState(loadStoredCodePath)
   const [codeNodeId, setCodeNodeId] = useState(loadStoredCodeNodeId)
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
-  const [directoryNodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([])
-  const [nodeTargetsError, setNodeTargetsError] = useState('')
+  const { nodes: directoryNodeTargets, error: nodeTargetsError, loaded: nodeDirectoryLoaded } = useNodeDirectoryState()
   // Master as a Code and terminal target comes from the Node directory's capability: offered,
   // absent, or unknown until the directory answers (and after it fails). Launches need it offered;
   // only confirmed absence closes restored master tabs. The page starts unknown.
@@ -427,7 +427,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     ? codeNodeId
     : (nodeOnlyTargets.find(node => getNodeTargetAvailability(node, 'vscode-fs').available) ?? nodeOnlyTargets[0])?.id ?? codeNodeId
   // The first directory load has completed or failed: until then a Node missing from it is loading, not unavailable.
-  const [nodeTargetsLoaded, setNodeTargetsLoaded] = useState(false)
+  const nodeTargetsLoaded = nodeDirectoryLoaded || !!nodeTargetsError
   // A launch without a chosen Node starts on the Session's Node, else on master once the runtime
   // is known to offer it; a runtime without master has no default.
   const sessionTargetNode = (currentNode?: string | null): string | null => currentNode || (masterOffered ? 'master' : null)
@@ -777,26 +777,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
   }, [])
 
-  /** Loads the Node directory and the master capability; the list, or null when the load failed. */
-  const fetchNodeTargets = async (): Promise<WebUiNodeTarget[] | null> => {
-    try {
-      const res = await fetch(`${API_BASE_PATH}/nodes`)
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || 'Failed to fetch nodes')
-      const nodes = parseWebUiNodeTargets(data)
-      recordDirectoryMasterNode(data)
-      setNodeTargets(nodes)
-      setNodeTargetsError('')
-      return nodes
-    } catch (error) {
-      console.error('Failed to fetch nodes:', error)
-      setNodeTargetsError(error instanceof Error ? error.message : String(error))
-      return null
-    } finally {
-      setNodeTargetsLoaded(true)
-    }
-  }
-
   // A transfer or Unfreeze changes an Agent's frozen state, or adds an Agent.
   useEffect(() => {
     const onChanged = () => { void fetchAgents() }
@@ -809,7 +789,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     void fetchSetupStatus()
     void fetchWebUiSettings()
     void fetchActiveTerminals()
-    void fetchNodeTargets()
+    void refreshNodeDirectory()
     return undefined
   }, [])
 
@@ -820,7 +800,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     let timer = 0
     let active = true
     const retry = () => {
-      timer = window.setTimeout(() => { void fetchNodeTargets().then(nodes => { if (active && !nodes) retry() }) }, 5000)
+      timer = window.setTimeout(() => { void refreshNodeDirectory().then(nodes => { if (active && !nodes) retry() }) }, 5000)
     }
     retry()
     return () => { active = false; window.clearTimeout(timer) }
@@ -1370,12 +1350,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     nodeTargets,
     nodeTargetsError,
     nodeTargetsLoaded,
-    onRefreshNodeTargets: () => { void fetchNodeTargets() },
+    onRefreshNodeTargets: () => { void refreshNodeDirectory() },
     openInNewWindow: codeOpenInNewWindow,
     onOpenInNewWindowChange: updateCodeOpenInNewWindow,
     terminalList: terminalListOptions,
     pending: nodePendingApprovals,
-    onNodesChanged: async () => { await fetchNodeTargets() },
+    onNodesChanged: async () => { await refreshNodeDirectory() },
     onOpenAllNodes: () => openNodesTab(),
     active: focusedActiveTab?.type === 'vscode' || focusedActiveTab?.type === 'terminal',
     noTerminalNode,
@@ -1438,7 +1418,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     // refreshes the directory, and a Node found there opens the terminal at once.
     if (noTerminalNode) {
       const sourcePaneId = focusedPaneId || undefined
-      void fetchNodeTargets().then(nodes => {
+      void refreshNodeDirectory().then(nodes => {
         const nodeId = nodes && defaultNodeTarget(nodes.filter(node => node.id !== 'master'), null, 'vscode-pty')
         if (nodeId) openTerminalTab({ nodeId, path: '/', sourcePaneId, preferPanel: true })
       })
@@ -1871,7 +1851,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           resolveSessionName={id => sessions.find(session => session.id === id || session.aliases?.includes(id))?.displayName}
           nodeLaunch={{
             resolveNode: id => nodeTargets.find(node => node.id === id) ?? missingNodeTarget(id, !nodeTargetsLoaded),
-            onRefresh: () => { void fetchNodeTargets() },
+            onRefresh: () => { void refreshNodeDirectory() },
             onOpenCode: (nodeId, path) => openCode(resolveSessionCodeTarget(nodeId, path)),
             onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/', sourcePaneId }),
           }}
@@ -2410,7 +2390,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           codeOpenInNewWindow={codeOpenInNewWindow}
           nodeTargets={nodeTargets}
           nodeTargetsError={nodeTargetsError}
-          onRefreshNodeTargets={() => { void fetchNodeTargets() }}
+          onRefreshNodeTargets={() => { void refreshNodeDirectory() }}
           onOpenCode={(nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' })}
           onCodeNodeChange={updateCodeNodeId}
           onCodePathChange={updateCodePath}
