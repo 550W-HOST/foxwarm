@@ -131,13 +131,13 @@ export default function ThemeManager() {
     <div data-theme-manager className="theme-manager">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-medium text-fw-text-strong">{t('appearance.theme')}</h3>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1 rounded-lg border border-fw-border bg-fw-surface p-1" aria-label={t('sidebar.settings.colorMode')}>
+        <div className="flex flex-wrap gap-2">
+          <div className="appearance-control flex gap-1 rounded-lg border border-fw-border bg-fw-surface p-1" aria-label={t('sidebar.settings.colorMode')}>
             {(['auto', 'light', 'dark'] as const).map(mode => <button key={mode} type="button" data-theme-control data-theme-color-mode={mode} aria-pressed={theme.selection.colorMode === mode}
               onClick={() => { theme.setColorMode(mode); setMessage(null) }}
               className={`rounded-md px-3 py-1.5 text-xs capitalize ${theme.selection.colorMode === mode ? 'bg-fw-selected text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>{modeText(mode)}</button>)}
           </div>
-          <button type="button" data-theme-control onClick={event => { openerRef.current = event.currentTarget; fileInputRef.current?.click() }} className={actionClass}><Upload className="h-3.5 w-3.5" />{t('appearance.import')}</button>
+          <button type="button" data-theme-control onClick={event => { openerRef.current = event.currentTarget; fileInputRef.current?.click() }} className={`appearance-control ${actionClass}`}><Upload className="h-3.5 w-3.5" />{t('appearance.import')}</button>
         </div>
       </div>
       <input ref={fileInputRef} type="file" accept=".json,.foxwarm-theme.json,application/json" className="hidden" onChange={event => { void importTheme(event.currentTarget.files?.[0]) }} />

@@ -14,7 +14,7 @@ export default function LanguageSettings() {
   return (
     <section data-language-settings className="mb-4 flex flex-wrap items-center justify-between gap-2">
       <h3 id="webui-language-title" className="text-sm font-medium text-fw-text-strong">{t('language.title')}</h3>
-      <div role="group" aria-labelledby="webui-language-title" className="inline-flex flex-wrap gap-1 rounded-lg border border-fw-border bg-fw-surface p-1">
+      <div role="group" aria-labelledby="webui-language-title" className="appearance-control inline-flex flex-wrap gap-1 rounded-lg border border-fw-border bg-fw-surface p-1">
         {options.map(option => (
           <button
             key={option.value}
