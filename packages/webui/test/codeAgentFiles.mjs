@@ -76,6 +76,8 @@ export async function checkHostedAgentSkills(page, api) {
     const active = await page.waitForSelector('[data-workbench-content-tab="vscode-web:@agent"]:not([inert]) iframe', { visible: true })
     const frame = await active.contentFrame()
     await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('SKILL.md')), { timeout: 60_000 })
+    // The editor shows this skill's file, not the SKILL.md opened before it.
+    await frame.waitForFunction(line => [...document.querySelectorAll('.editor-instance .view-lines')].some(lines => lines.textContent.replace(/\u00a0/g, ' ').includes(line)), { timeout: 30_000 }, `name: "${name}"`)
     const text = await page.evaluate(async path => (await fetch(`api/vscode-web/fs/read-file?${new URLSearchParams({ agentFiles: path })}`)).text(), file)
     assert.match(text, new RegExp(`^---\\nname: "${name}"\\ndescription: .+\\n---\\n`))
   }

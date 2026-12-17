@@ -54,7 +54,7 @@ async function showSkills(agentId, phone = false) {
   await page.waitForSelector('[data-skill-layers]', { visible: true })
 }
 
-/** Runs `action`, then waits for Code on master to read `file` and show it in the active editor. */
+/** Runs `action`, then waits for Code on master to read `file` and show its text in the active editor. */
 async function opensInCode(action, file) {
   const read = page.waitForResponse(response => {
     const url = new URL(response.url())
@@ -62,11 +62,13 @@ async function opensInCode(action, file) {
   }, { timeout: 90_000 })
   await action()
   assert((await read).ok())
+  const nameLine = (await readFile(file, 'utf8')).split('\n').find(line => line.startsWith('name:'))
   const frame = await until(() => page.frames().find(frame => {
     const url = new URL(frame.url() || 'about:blank')
     return url.pathname.endsWith('/vscode-web/') && url.searchParams.get('nodeId') === 'master'
   }), 'the master Code frame')
   await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('SKILL.md')), { timeout: 60_000 })
+  await frame.waitForFunction(line => [...document.querySelectorAll('.editor-instance .view-lines')].some(lines => lines.textContent.replace(/\u00a0/g, ' ').includes(line)), { timeout: 30_000 }, nameLine)
 }
 
 async function create(name, target, { trigger = '[data-skill-new]' } = {}) {
