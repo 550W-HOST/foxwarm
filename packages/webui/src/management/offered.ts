@@ -6,6 +6,7 @@ import { useLiveSystemRows } from '../components/SystemShared'
 import type { WebhookRow } from '../systemWebhooks'
 import { t } from '../i18n'
 import { API_BASE_PATH } from '../config'
+import { fetchSignInMethods } from '../cloudSpace'
 
 /** Only the flags needed by navigation survive outside the settings editor. */
 export function managementAvailability(status: {
@@ -34,10 +35,10 @@ export function useManagementOffers(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
-    void fetch(`${API_BASE_PATH}/auth/methods`, { cache: 'no-store', signal: controller.signal })
-      .then(response => response.ok ? response.json() : null).then(methods => {
-        if (!controller.signal.aborted) setMembers(typeof methods?.accountsUrl === 'string' && Array.isArray(methods.providers) && methods.providers.length > 0)
-      }).catch(() => { if (!controller.signal.aborted) setMembers(false) })
+    // The answer also keeps the startup screen's Cloud-space marker current.
+    void fetchSignInMethods(`${API_BASE_PATH}/auth/methods`, controller.signal).then(methods => {
+      if (!controller.signal.aborted) setMembers(typeof methods?.accountsUrl === 'string' && Array.isArray(methods.providers) && methods.providers.length > 0)
+    })
     return () => controller.abort()
   }, [enabled])
   useEffect(() => {

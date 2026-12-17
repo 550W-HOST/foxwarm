@@ -34,6 +34,14 @@ before(async () => {
     // A hosted tenant without account sign-in: token sign-in only, still hosted.
     if (req.url === '/token-only/api/auth/methods') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ hosted: true })); return }
     if (req.url === '/token-only/login.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return }
+    // A hosted answer whose body stops after the headers: it stalls past the timeout or the connection drops.
+    if (req.url === '/stalled/api/auth/methods' || req.url === '/dropped/api/auth/methods') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.write('{"hosted":tr')
+      if (req.url.startsWith('/dropped/')) setTimeout(() => res.destroy(), 100)
+      else setTimeout(() => res.destroy(), 5000)
+      return
+    }
+    if (req.url === '/stalled/login.html' || req.url === '/dropped/login.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return }
     if (req.url.startsWith('/hosted/')) {
       if (req.url === '/hosted/api/auth/methods') { if (hosted.methodsHeld) await hosted.methodsHeld; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hosted.methods)); return }
       if (req.url === '/hosted/api/auth' && req.method === 'POST') {
@@ -424,6 +432,22 @@ test('a Cloud space signs in with the Cloud brand theme, from the first paint on
     assert.equal(await accent(page), '#b85324')
     assert.equal(await page.$eval('h1', heading => heading.textContent), 'Sign in to your space')
   } finally { await context.close() }
+  // A body cut off after the headers is no answer: the remembered Cloud look stays.
+  for (const path of ['stalled', 'dropped']) {
+    ;({ context, page } = await pageFor())
+    try {
+      await page.evaluateOnNewDocument(() => {
+        localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'light' }))
+        localStorage.setItem('foxwarm_cloud_space_v1', '1')
+      })
+      await page.goto(`${origin}/${path}/login.html`)
+      await page.waitForFunction(() => document.body.dataset.methods === 'token', { timeout: 10000 })
+      assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), '1', path)
+      assert.equal(await accent(page), '#b85324', path)
+      assert.equal(await page.$eval('h1', heading => heading.textContent), 'Sign in to your space', path)
+      assert.deepEqual(await page.$eval('#tokenHint', el => [el.hidden, el.textContent]), [true, ''], path)
+    } finally { await context.close() }
+  }
   // A file-mode answer drops the remembered look and the browser's theme returns.
   ;({ context, page } = await pageFor())
   try {

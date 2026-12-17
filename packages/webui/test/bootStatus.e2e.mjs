@@ -14,12 +14,15 @@ const PREFIX = '/space/'
 const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
 let server, origin, browser
 const held = new Set()
+// The authenticated session answer, when a test wants the app to learn who signed in.
+let session = null
 
 before(async () => {
   const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' }
   server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://local').pathname
     // The space is still starting: API answers wait, so the startup screen stays.
+    if (session && path === PREFIX + 'api/auth/session') { response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(session)); return }
     if (path.startsWith(PREFIX + 'api/')) { held.add(response); return }
     const file = normalize(path.slice(PREFIX.length) || 'index.html')
     try {
@@ -39,11 +42,11 @@ after(async () => {
   server?.close()
 })
 
-async function open({ cloud, locale, mobile = false }) {
+async function open({ cloud, locale, mobile = false, motion = false }) {
   const context = await browser.createBrowserContext()
   const page = await context.newPage()
   await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1280, height: 800 })
-  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion ? 'no-preference' : 'reduce' }])
   await page.evaluateOnNewDocument((cloud, locale) => {
     if (cloud) localStorage.setItem('foxwarm_cloud_space_v1', '1')
     if (locale) localStorage.setItem('foxwarm_locale_v1', locale)
@@ -77,5 +80,31 @@ test('other installations keep the bare fox', async () => {
     await page.waitForFunction(() => document.readyState !== 'loading')
     const { text, shown } = await status(page)
     assert.deepEqual({ text, shown }, { text: '', shown: false })
+  } finally { await context.close() }
+})
+
+test('an account login records the Cloud space for the next start', async () => {
+  session = { role: 'admin', accountId: 'a1', features: {} }
+  const { context, page } = await open({ cloud: false })
+  try {
+    await page.waitForFunction(() => localStorage.getItem('foxwarm_cloud_space_v1') === '1')
+    await page.reload()
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-foxwarm-boot-cloud'))
+  } finally { session = null; await context.close() }
+})
+
+test('a quick start fast-forwards only the fox; the status line keeps its delay and leaves with the screen', async () => {
+  const { context, page } = await open({ cloud: true, motion: true })
+  try {
+    await page.waitForFunction(() => !document.querySelector('link[data-foxwarm-boot-style]'))
+    const rates = await page.evaluate(() => {
+      const status = document.getElementById('foxwarm-boot-status')
+      const before = status.getAnimations().map(animation => animation.playState)
+      window.foxwarmBoot.ready()
+      return { before, status: status.getAnimations().map(animation => animation.playbackRate) }
+    })
+    // Still waiting or fading in, its own timing is untouched.
+    assert.ok(rates.status.every(rate => rate === 1), JSON.stringify(rates))
+    await page.waitForFunction(() => !document.getElementById('foxwarm-boot')?.isConnected)
   } finally { await context.close() }
 })

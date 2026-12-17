@@ -3,7 +3,7 @@ import { loginText, type LoginKey } from './loginText'
 import { recoverBrowserCookie, signedInDestination, writeBrowserAuthCookie } from './browserAuth'
 import { initializeThemeRuntime } from './theme/runtime'
 import { takeOffBrandTheme, wearBrandTheme } from './theme/brand'
-import { isCloudSpace, rememberCloudSpace } from './cloudSpace'
+import { fetchSignInMethods, isCloudSpace, rememberCloudSpace } from './cloudSpace'
 
 // A hosted space's sign-in wears the Cloud's brand theme like the account pages and leaves out
 // self-hosted guidance; other installations keep the browser's theme. A grant comes only from the
@@ -29,23 +29,19 @@ const PROVIDERS = ['github', 'google'] as const
 
 /**
  * How this server signs in: hosted tenants answer, with account sign-in when they offer it.
- * Undefined when there is no answer (network failure, timeout, server error).
+ * Undefined when there is no answer (network failure, timeout, server error, cut-off body).
  */
 async function loadMethods(signal: AbortSignal): Promise<{ hosted: boolean; accounts: Methods | null } | undefined> {
-  let response: Response
-  try {
-    response = await fetch('./api/auth/methods', { credentials: 'same-origin', cache: 'no-store', signal })
-  } catch { return undefined }
-  if (response.status >= 500) return undefined
-  try {
-    if (!response.ok) return { hosted: false, accounts: null }
-    const value = await response.json()
-    const hosted = value?.hosted === true
-    const url = typeof value?.accountsUrl === 'string' ? new URL(value.accountsUrl) : null
-    const providers = Array.isArray(value?.providers) ? PROVIDERS.filter(name => value.providers.includes(name)) : []
-    if (!url || !/^https?:$/.test(url.protocol) || typeof value.tenant !== 'string' || !value.tenant || !providers.length) return { hosted, accounts: null }
-    return { hosted, accounts: { accountsUrl: url.origin, tenant: value.tenant, providers } }
-  } catch { return { hosted: false, accounts: null } } // File mode keeps token sign-in only.
+  const value = await fetchSignInMethods('./api/auth/methods', signal)
+  if (value === undefined) return undefined
+  const hosted = value?.hosted === true
+  let url: URL | null = null
+  try { url = typeof value?.accountsUrl === 'string' ? new URL(value.accountsUrl) : null } catch { /* Not a usable account origin. */ }
+  const listed = value?.providers
+  const providers = Array.isArray(listed) ? PROVIDERS.filter(name => listed.includes(name)) : []
+  // File mode answers without methods and keeps token sign-in only.
+  if (!url || !/^https?:$/.test(url.protocol) || typeof value?.tenant !== 'string' || !value.tenant || !providers.length) return { hosted, accounts: null }
+  return { hosted, accounts: { accountsUrl: url.origin, tenant: value.tenant, providers } }
 }
 
 /** The account origin's sign-in for this tenant and host; it returns here with a single-use grant. */
@@ -169,7 +165,6 @@ function mountLogin() {
     // An answer settles whether this is a hosted space; without one the remembered look stays.
     if (result && result.hosted !== cloud) {
       cloud = result.hosted
-      rememberCloudSpace(cloud)
       applyTheme()
     }
     render()

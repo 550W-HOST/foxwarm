@@ -153,7 +153,8 @@ function markReady() {
     finishSplash()
     return
   }
-  const { drawing, duration } = finishDrawing(screen)
+  // Only the fox is fast-forwarded; a status line still waiting to fade in leaves with the screen.
+  const { drawing, duration } = finishDrawing(screen.querySelector('svg') ?? screen)
   screen.style.transitionDuration = `${FADE_MS}ms`
   // Both timers count from readiness, so a late leave timer does not also delay removal.
   leaveTimer = window.setTimeout(() => {
@@ -164,7 +165,7 @@ function markReady() {
 }
 
 /** Speed up unfinished draw-in animations so they end within FINISH_DRAW_MS. */
-function finishDrawing(screen: HTMLElement): { drawing: Animation[], duration: number } {
+function finishDrawing(screen: Element): { drawing: Animation[], duration: number } {
   if (!screen.getAnimations) return { drawing: [], duration: 0 }
   // Draw-in strokes and the nose fade are finite; the dozing loops are infinite.
   const drawing = screen.getAnimations({ subtree: true }).filter(animation => {

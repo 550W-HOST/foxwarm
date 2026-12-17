@@ -18,6 +18,7 @@ import { isPreviewEnterPath } from './nodePreviews'
 import { useI18n } from './i18n/react'
 import { initializeLocale } from './i18n'
 import { rememberBootRoot } from './bootRoot'
+import { rememberCloudSpace } from './cloudSpace'
 
 const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
@@ -77,6 +78,8 @@ function AuthenticatedWebUiRoot() {
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
         setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null)
+        // Only a Cloud space has account logins; the next start says it is opening the space.
+        if (typeof data.accountId === 'string') rememberCloudSpace(true)
         setAuth({ role: 'admin' })
       } else setFailed(true)
     }).catch(() => { if (active) setFailed(true) })
