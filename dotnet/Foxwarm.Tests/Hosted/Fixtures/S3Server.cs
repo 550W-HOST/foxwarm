@@ -60,6 +60,8 @@ internal sealed class S3Server
                 Environment.GetEnvironmentVariable("FOXWARM_TEST_S3_ACCESS_KEY") ?? "",
                 Environment.GetEnvironmentVariable("FOXWARM_TEST_S3_SECRET_KEY") ?? ""
             );
+        if (OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException($"The local VersityGW fixture uses POSIX permissions. Set {UrlVariable} to use an existing server.");
         var executable = Environment.GetEnvironmentVariable(ExecutableVariable)!;
         if (!File.Exists(executable))
             throw new InvalidOperationException($"{ExecutableVariable} doesn't name a file: {executable}");

@@ -194,6 +194,8 @@ internal sealed class PostgresServer
         string prefix
     )
     {
+        if (OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException($"The local PostgreSQL fixture uses Unix sockets. Set {UrlVariable} to use an existing server.");
         var bin = Path.Combine(prefix, "usr", "lib", "postgresql", "18", "bin");
         if (!File.Exists(Path.Combine(bin, "postgres")))
             throw new InvalidOperationException($"{PrefixVariable} has no usr/lib/postgresql/18/bin/postgres: {prefix}");

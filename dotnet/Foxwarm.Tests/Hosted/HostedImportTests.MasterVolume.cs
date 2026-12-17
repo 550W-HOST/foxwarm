@@ -99,7 +99,8 @@ public sealed partial class HostedImportTests
                 Profile = TenantProfile.Operator, AgentsVolume = volume,
                 BeforePhase = name =>
                 {
-                    if (name == "catalog") File.SetUnixFileMode(volume, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    if (name == "catalog" && OperatingSystem.IsLinux())
+                        File.SetUnixFileMode(volume, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                     return Task.CompletedTask;
                 },
             });

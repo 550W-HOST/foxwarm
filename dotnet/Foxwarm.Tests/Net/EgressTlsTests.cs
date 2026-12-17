@@ -66,6 +66,16 @@ public sealed class EgressTlsTests
         }
     }
 
+    // The clients send bodyless requests. Headers can span several network reads.
+    private static async Task<bool> ReadHeadersAsync(Stream stream)
+    {
+        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+        while (await reader.ReadLineAsync() is { } line)
+            if (line.Length == 0)
+                return true;
+        return false;
+    }
+
     // Answers the AIA URL with the intermediate certificate and counts connections.
     private sealed class AiaServer : IDisposable
     {
@@ -100,7 +110,8 @@ public sealed class EgressTlsTests
                     using (client)
                     {
                         var stream = client.GetStream();
-                        await stream.ReadAsync(new byte[4096]);
+                        if (!await ReadHeadersAsync(stream))
+                            return;
                         var head = Encoding.ASCII.GetBytes(
                             $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-cert\r\nContent-Length: {Body.Length}\r\nConnection: close\r\n\r\n"
                         );
@@ -148,7 +159,8 @@ public sealed class EgressTlsTests
                         try
                         {
                             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificateContext = context });
-                            await tls.ReadAsync(new byte[4096]);
+                            if (!await ReadHeadersAsync(tls))
+                                return;
                             await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
                         }
                         catch (Exception) { }
