@@ -102,6 +102,8 @@ journeys:
         titleZh: 写消息
         sources:
           - tour: conversation
+          - test: mainHostTextRedaction.e2e.mjs
+            shots: ['sent-version*']
       - id: streaming
         title: Reply streams in
         titleZh: 回复流式输出
@@ -351,6 +353,8 @@ journeys:
         titleZh: 用量统计
         sources:
           - tour: management
+          - test: mainHostTextRedaction.e2e.mjs
+            shots: ['usage-overview-redaction']
       - id: platform-budget
         title: Platform budget (hosted)
         titleZh: 平台额度（托管版）
