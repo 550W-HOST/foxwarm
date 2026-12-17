@@ -7,6 +7,7 @@ import {
   createUniqueSecret,
   extractHostDisplay,
   hasConnectionOverride,
+  isConfigHttpUrl,
   isSecretReference,
   secretNameForModel,
   type EffectiveModelLeaf,
@@ -34,8 +35,6 @@ interface ModelConnectionRowProps {
   onApply: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
   onOpenYaml: () => void
 }
-
-const HTTP_URL = /^https?:\/\/[^\s/]+\S*$/i
 
 export default function ModelConnectionRow({
   leaf,
@@ -85,7 +84,7 @@ export default function ModelConnectionRow({
   const apply = async () => {
     if (!canMutate || busy) return
     const url = urlDraft.trim()
-    if (url && !HTTP_URL.test(url)) {
+    if (url && !isConfigHttpUrl(url)) {
       setError(t('setup.models.sheet.connectionUrlInvalid'))
       return
     }

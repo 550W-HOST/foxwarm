@@ -155,7 +155,7 @@ const setup: Translation<typeof en> = {
   'setup.models.sheet.connectionInherited': '与 Provider 相同',
   'setup.models.sheet.connectionKeyInherited': '使用 Provider 的密钥',
   'setup.models.sheet.connectionKeyForwarded': '发往此地址的请求会使用 {provider} 的密钥。',
-  'setup.models.sheet.connectionUrlInvalid': '请输入以 http:// 或 https:// 开头的地址。',
+  'setup.models.sheet.connectionUrlInvalid': '请输入 http:// 或 https:// 地址，不含凭据、查询参数或片段。',
   'setup.models.sheet.test': '测试',
   'setup.models.sheet.testFailed': '测试失败（{status}）。',
   'setup.models.sheet.asyncCompact': '后台压缩',

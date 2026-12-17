@@ -776,3 +776,23 @@ test('model test requests use the configured provider URL, not the decoded previ
   assert.equal(body.baseUrl, 'https://gw.example/provider%2Ftenant')
   assert.equal(body.apiKey, '${secret:fast-key}')
 })
+
+test('model URLs follow the server rule for http(s) URLs', () => {
+  for (const ok of ['http://127.0.0.1:8080/v1', 'https://api.example.com/v1', ' https://api.example.com ', 'HTTPS://api.example.com/v1']) {
+    assert.equal(mod.isConfigHttpUrl(ok), true, ok)
+  }
+  for (const bad of [
+    '',
+    'api.example.com/v1',
+    'ftp://api.example.com',
+    'https://api.example.com/v1?version=2',
+    'https://api.example.com/v1?',
+    'https://api.example.com/v1#frag',
+    'https://user:pass@api.example.com/v1',
+    'https://user@api.example.com/v1',
+    'https://api.example.com\\v1',
+    'https://api.example.com/v\u00011',
+  ]) {
+    assert.equal(mod.isConfigHttpUrl(bad), false, JSON.stringify(bad))
+  }
+})

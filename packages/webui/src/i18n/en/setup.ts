@@ -161,7 +161,7 @@ export default {
   'setup.models.sheet.connectionInherited': 'Same as provider',
   'setup.models.sheet.connectionKeyInherited': 'Uses the provider key',
   'setup.models.sheet.connectionKeyForwarded': 'Requests to this URL use the {provider} key.',
-  'setup.models.sheet.connectionUrlInvalid': 'Enter a URL starting with http:// or https://.',
+  'setup.models.sheet.connectionUrlInvalid': 'Enter an http:// or https:// URL without credentials, query or fragment.',
   'setup.models.sheet.test': 'Test',
   'setup.models.sheet.testFailed': 'Test failed ({status}).',
   'setup.models.sheet.asyncCompact': 'Background compaction',

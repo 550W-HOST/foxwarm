@@ -197,6 +197,22 @@ export type ModelConnectionFields = {
   extraHeaders?: Record<string, string | number | boolean>
 }
 
+/** Mirrors Main's `AppConfigurationRules.HttpUrl`: absolute http(s) without credentials, query or fragment. */
+export function isConfigHttpUrl(value: string): boolean {
+  const text = value.trim()
+  // eslint-disable-next-line no-control-regex
+  if (!text || /[\u0000-\u001f\u007f-\u009f\\?#]/.test(text)) return false
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return false
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return false
+  const authority = text.slice(text.indexOf('//') + 2).split('/')[0]
+  return !authority.includes('@')
+}
+
 /** True when a model sets its own endpoint or key instead of using its provider's. */
 export function hasConnectionOverride(conn: ModelConnectionFields | undefined): boolean {
   return conn?.baseUrl !== undefined || conn?.apiKey !== undefined
