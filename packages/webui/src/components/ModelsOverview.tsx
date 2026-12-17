@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -40,6 +40,17 @@ type ConnectionState =
   /** Connected, but the service's model list leaves out some of this provider's models. */
   | { kind: 'notListed'; detail: string }
   | { kind: 'error'; message: string }
+
+/**
+ * A provider's last check, bound to the connection it checked (`connection`, see `connectionOf`)
+ * and to its request, so a changed connection shows Not checked and a superseded response is
+ * dropped. A listing keeps the listed IDs, compared with the provider's current models when shown.
+ */
+type ConnectionCheck = {
+  connection: string
+  request: number
+  result: { kind: 'checking' } | { kind: 'listed'; ids: string[] } | { kind: 'tested' } | { kind: 'error'; message: string }
+}
 
 interface ModelsOverviewProps {
   outline: ModelsYamlOutline
@@ -89,7 +100,8 @@ export default function ModelsOverview({
   const { protocolLabel, formatEffortRange, formatInputModalities, sourceLabel } = useModelFormatters()
 
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
-  const [connStatus, setConnStatus] = useState<Record<string, ConnectionState>>({})
+  const [connChecks, setConnChecks] = useState<Record<string, ConnectionCheck>>({})
+  const checkRequest = useRef(0)
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [selectedRedundant, setSelectedRedundant] = useState<Record<string, boolean>>({})
 
@@ -137,18 +149,50 @@ export default function ModelsOverview({
     setExpandedProviders((prev) => ({ ...prev, [pKey]: !current }))
   }
 
-  const runTestConnection = async (pKey: string) => {
+  // The connection a check reaches, as one comparable string: the resolved endpoint, the key and
+  // headers as written, and for a service that can't list models, the model the test request uses.
+  const connectionOf = (pKey: string) => {
     const raw = outline.providers[pKey]
     const eff = effective?.providers[pKey]
-    // Require a fresh /effective preview so Test never mixes an older resolved endpoint with newer raw YAML.
-    if (!raw || !effectiveCurrent || !eff || eff.kind !== 'concrete') return
-    setConnStatus((prev) => ({ ...prev, [pKey]: { kind: 'checking' } }))
-    try {
-      const svcId = eff.serviceDeclared
-      const svc = svcId ? servicesById.get(svcId) : eff.service ? servicesById.get(eff.service) : null
-      const resolvedType = eff.providerType
-      const canList = svc ? svc.listModels : true
+    if (!raw || !eff || eff.kind !== 'concrete') return null
+    const svcId = eff.serviceDeclared
+    const svc = svcId ? servicesById.get(svcId) : eff.service ? servicesById.get(eff.service) : null
+    const canList = svc ? svc.listModels : true
+    const key = JSON.stringify([svcId ?? null, eff.service ?? null, eff.providerType ?? null, eff.baseUrl ?? null,
+      raw.apiKey ?? null, raw.extraHeaders ?? null, canList ? null : raw.modelIds[0] ?? null])
+    return { raw, eff, svcId, canList, key }
+  }
 
+  // Listing checks the endpoint and key, not each model. Name the provider's current models the
+  // list leaves out (a typo, or a model this key can't use); models with their own connection are
+  // reached elsewhere and have their own Test.
+  const connectionState = (pKey: string): ConnectionState => {
+    const check = connChecks[pKey]
+    if (!check || check.connection !== connectionOf(pKey)?.key) return { kind: 'idle' }
+    const result = check.result
+    if (result.kind === 'checking' || result.kind === 'error') return result
+    if (result.kind === 'tested') return { kind: 'ok', detail: t('setup.models.testSucceeded') }
+    const listed = new Set(result.ids)
+    const missing = [...new Set((leavesByProvider.get(pKey) ?? [])
+      .filter((leaf) => !hasConnectionOverride(outline.modelConnections[leaf.key]))
+      .map((leaf) => leaf.upstreamModelId || leaf.modelId))]
+      .filter((id) => !listed.has(id))
+    return missing.length > 0
+      ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: result.ids.length, models: missing.join(', ') }) }
+      : { kind: 'ok', detail: t('setup.models.add.connectedListed', { count: result.ids.length }) }
+  }
+
+  const runTestConnection = async (pKey: string) => {
+    const target = connectionOf(pKey)
+    // Require a fresh /effective preview so Test never mixes an older resolved endpoint with newer raw YAML.
+    if (!target || !effectiveCurrent) return
+    const { raw, eff, svcId, canList } = target
+    const request = ++checkRequest.current
+    const settle = (result: ConnectionCheck['result']) =>
+      setConnChecks((prev) => (prev[pKey]?.request === request ? { ...prev, [pKey]: { ...prev[pKey], result } } : prev))
+    setConnChecks((prev) => ({ ...prev, [pKey]: { connection: target.key, request, result: { kind: 'checking' } } }))
+    try {
+      const resolvedType = eff.providerType
       if (canList) {
         const body: Record<string, unknown> = { providerKey: pKey }
         if (svcId) {
@@ -170,23 +214,10 @@ export default function ModelsOverview({
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.error || `Connection failed (${res.status})`)
         const listed: unknown[] = Array.isArray(data.models) ? data.models : []
-        const count = listed.length
-        // Listing checks the endpoint and key, not each model. Name the provider's models the
-        // list leaves out (a typo, or a model this key can't use); models with their own
-        // connection are reached elsewhere and have their own Test.
-        const listedIds = new Set(
-          listed.map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null)).filter((id): id is string => typeof id === 'string')
-        )
-        const missing = (leavesByProvider.get(pKey) ?? [])
-          .filter((leaf) => !hasConnectionOverride(outline.modelConnections[leaf.key]))
-          .map((leaf) => leaf.upstreamModelId || leaf.modelId)
-          .filter((id, index, all) => !listedIds.has(id) && all.indexOf(id) === index)
-        setConnStatus((prev) => ({
-          ...prev,
-          [pKey]: missing.length > 0
-            ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: count, models: missing.join(', ') }) }
-            : { kind: 'ok', detail: t('setup.models.add.connectedListed', { count }) },
-        }))
+        const ids = listed
+          .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))
+          .filter((id): id is string => typeof id === 'string')
+        settle({ kind: 'listed', ids })
       } else {
         const firstModel = raw.modelIds[0]
         if (!firstModel) throw new Error(t('setup.models.noModelsInProvider'))
@@ -214,16 +245,10 @@ export default function ModelsOverview({
         if (!res.ok || data.success === false) {
           throw new Error(data.error || `Connection failed (${res.status})`)
         }
-        setConnStatus((prev) => ({
-          ...prev,
-          [pKey]: { kind: 'ok', detail: t('setup.models.testSucceeded') },
-        }))
+        settle({ kind: 'tested' })
       }
     } catch (err) {
-      setConnStatus((prev) => ({
-        ...prev,
-        [pKey]: { kind: 'error', message: err instanceof Error ? err.message : String(err) },
-      }))
+      settle({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -403,7 +428,7 @@ export default function ModelsOverview({
               const leaves = leavesByProvider.get(pKey) ?? []
               const modelCount = leaves.length || raw.modelIds.length
               const expanded = isExpanded(pKey, idx)
-              const status = connStatus[pKey] ?? { kind: 'idle' }
+              const status = connectionState(pKey)
               const missingSecrets = concrete?.missingSecrets ?? []
 
               const metaParts: string[] = []
