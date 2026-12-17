@@ -203,3 +203,85 @@ providers:
     await modelPeer.close()
   }
 })
+
+test('merged connections stay read-only and untested; a URL-only override warns before forwarding the app key', async () => {
+  const providerPeer = await startUpstream('provider')
+  const modelPeer = await startUpstream('model')
+  const fixture = await createHostFixture('setup-model-connections-inherited')
+  const appKey = 'synthetic-app-key-789012'
+  const initialYaml = `default: relay/fast
+shared: &shared
+  apiKey: synthetic-merged-model-key
+providers:
+  relay:
+    providerType: openai-responses
+    baseUrl: ${providerPeer.baseUrl}
+    models:
+      - fast
+      - id: merged
+        baseUrl: ${modelPeer.baseUrl}
+        <<: *shared
+`
+  try {
+    const configPath = join(fixture.data, 'state/config.yaml')
+    await writeFile(configPath, (await readFile(configPath, 'utf8')) + `  openaiApiKey: ${appKey}\n`)
+    await fixture.start()
+    await writeFile(fixture.modelPath, initialYaml)
+    assert.equal((await fixture.api('POST', '/api/setup/models', { yaml: initialYaml })).status, 200)
+
+    const page = await fixture.openApp()
+    await waitForWebUiReady(page)
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-model-row="relay/merged"]', { visible: true })
+
+    // A `<<` merge: Setup can't rebuild the connection Main uses, so it offers YAML and no Test.
+    await page.click('[data-model-row="relay/merged"]')
+    await page.waitForSelector('[data-model-sheet="relay/merged"] [data-sheet-connection-merged]', { visible: true })
+    assert.match(await page.$eval('[data-sheet-connection-merged]', (el) => el.textContent), new RegExp(modelPeer.host.replace(/[.]/g, '\\.')))
+    assert.equal(await page.$('[data-sheet-connection-test]'), null)
+    assert.equal(await page.$('[data-sheet-edit="connection"]:enabled'), null)
+    await clickButton(page, '[data-model-sheet]', 'Done')
+    await page.waitForSelector('[data-model-sheet]', { hidden: true })
+
+    // The provider has no key of its own but inherits the app key: a URL alone forwards that key.
+    await page.click('[data-model-row="relay/fast"]')
+    await page.waitForSelector('[data-model-sheet="relay/fast"] [data-sheet-row="connection"]', { visible: true })
+    await page.click('[data-sheet-edit="connection"]')
+    assert.match(await page.$eval('[data-sheet-connection-key]', (el) => el.placeholder), /provider key/)
+    await page.type('[data-sheet-connection-url]', modelPeer.baseUrl)
+    const warning = await page.waitForSelector('[data-sheet-connection-forwards]', { visible: true })
+    assert.match(await warning.evaluate((el) => el.textContent), /relay key/)
+
+    // A URL Main would reject stays in the editor with an error, and nothing is written.
+    await page.type('[data-sheet-connection-url]', '?version=2')
+    await page.click('[data-sheet-connection-apply]')
+    await page.waitForSelector('[data-sheet-row="connection"] [role="alert"]', { visible: true })
+    assert.equal(await page.$eval('[data-sheet-connection-url]', (el) => el.value), `${modelPeer.baseUrl}?version=2`)
+    await page.click('[data-sheet-connection-url]')
+    await page.keyboard.press('End')
+    for (let i = 0; i < '?version=2'.length; i++) await page.keyboard.press('Backspace')
+    await page.click('[data-sheet-connection-apply]')
+    await page.waitForSelector('[data-sheet-connection-url-value]')
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models').click())
+    await page.waitForFunction(() => document.querySelector('[data-save-feedback="models"]')?.textContent.includes('Models saved'))
+    assert.match(await readFile(fixture.modelPath, 'utf8'), new RegExp(`- id: fast\\n\\s+baseUrl: "${modelPeer.baseUrl.replace(/[./]/g, '\\$&')}"\\n`))
+
+    await page.waitForSelector('[data-sheet-connection-test]:enabled')
+    await page.click('[data-sheet-connection-test]:enabled')
+    await page.waitForSelector('[data-sheet-connection-status="ok"]')
+    const tested = modelPeer.requests.filter((r) => r.path.endsWith('/responses'))
+    assert.equal(tested.length, 1, 'only the explicit fast test reached the model endpoint')
+    assert.equal(tested[0].auth, `Bearer ${appKey}`, 'the forwarded key is the one the warning named')
+    assert.equal(tested[0].model, 'fast')
+    assert(!providerPeer.requests.some((r) => r.path.endsWith('/responses')))
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+    await providerPeer.close()
+    await modelPeer.close()
+  }
+})
