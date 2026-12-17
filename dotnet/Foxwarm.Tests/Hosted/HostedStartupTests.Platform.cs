@@ -156,7 +156,9 @@ public sealed partial class HostedStartupTests
             Assert.Equal("platform_budget_exhausted", (string?)retry["code"]);
             Assert.Null(retry["hasOwnModels"]);
             Assert.Equal(initialEnd.UtcDateTime.ToString("O"), (string?)retry["resetAt"]);
-            Assert.Contains((string)retry["resetAt"]!, (string)notice["parts"]![0]!["text"]!);
+            var fallback = (string)notice["parts"]![0]!["text"]!;
+            Assert.Contains($"{initialEnd.UtcDateTime:yyyy-MM-dd HH:mm} UTC", fallback);
+            Assert.Contains("Models in the web app", fallback);
             clock.AdvanceWeek();
             status = (await Status())!;
             Assert.Equal(initialEnd, status["periodStart"]!.GetValue<DateTimeOffset>());

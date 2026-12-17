@@ -66,15 +66,17 @@ internal sealed class PlatformBudget(
                 Advance();
                 if (budget == 0)
                     throw ModelAttemptFailure.PlatformRefusal(
-                        "Platform models are unavailable. You can add your own model in Models.",
+                        "Platform models are unavailable. To add your own model, open Models in the web app.",
                         new("platform_models_unavailable")
                     );
                 if (spent >= budget)
                 {
-                    var resetAt = (period + Week).UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+                    var resetAt = (period + Week).UtcDateTime;
+                    var time = resetAt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                     throw ModelAttemptFailure.PlatformRefusal(
-                        $"This week's platform model budget is used up. It resets at {resetAt}. You can use your own models or add one in Models. Your conversations and memory are safe.",
-                        new("platform_budget_exhausted", resetAt)
+                        $"This week's platform model budget is used up. It resets at {time} UTC. "
+                            + "You can use your own models or add one under Models in the web app.",
+                        new("platform_budget_exhausted", resetAt.ToString("O", CultureInfo.InvariantCulture))
                     );
                 }
                 if (writing is null && pending == 0) return;

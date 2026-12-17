@@ -264,7 +264,7 @@ internal sealed record ModelRetryEvent(
     internal string? UserMessage()
     {
         if (Platform is not null)
-            return Final ? Reason : Reason + " Trying another model.";
+            return Final ? Reason : "Trying another model.";
         if (!Final || Explanation is null)
             return null;
         var response = Status is null ? Reason : Status + ": " + Reason;

@@ -26,12 +26,10 @@ export function platformFailureText(retry?: PlatformFailure): string | undefined
 function withPlatformFailure(notice: SessionNotice, retry?: PlatformFailure): SessionNotice {
   const summary = platformFailureText(retry)
   if (!summary) return notice
-  // Failover may still finish the turn. Only a hard stop needs a setup action.
-  if (notice.severity !== 'error') return { ...notice, summary }
-  const title = t('runtimeStatus.failed')
-  if (retry?.code === 'platform_spend_write_failed') return { ...notice, title, summary }
+  // Keep the operation's own title, including compaction failures. Only a hard stop needs a setup action.
+  if (notice.severity !== 'error' || retry?.code === 'platform_spend_write_failed') return { ...notice, summary }
   const guidance = retry?.hasOwnModels === true ? t('platformModels.ownUnaffected') : t('platformModels.addOwn')
-  return { ...notice, title, summary: [summary, t('platformModels.historyKept'), guidance].join('\n'), action: 'open-model-settings' }
+  return { ...notice, summary: [summary, t('platformModels.historyKept'), guidance].join('\n'), action: 'open-model-settings' }
 }
 
 export function getSessionNotice(message: Message): SessionNotice | null {

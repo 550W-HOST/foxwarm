@@ -226,6 +226,7 @@ public sealed class PlatformModelTests
         await Request();
         var refusal = Assert.Single(retries);
         Assert.False(refusal.Final);
+        Assert.Equal("Trying another model.", refusal.UserMessage());
         Assert.Equal(0, refusal.DelayMs);
         foreach (var retry in new[] { refusal.ToJson(), SessionOwner.RetryProjection(refusal) })
         {

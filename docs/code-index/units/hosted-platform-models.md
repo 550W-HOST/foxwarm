@@ -12,7 +12,7 @@ A deployment can supply a ready-to-use model catalog to every hosted tenant. Fil
 
 **User decision (2026-12-18).** A positive weekly allowance is a hard stop at `spent >= budget`. `PlatformBudget.AdmitAsync` reports `platform_budget_exhausted` with `resetAt`, the period end in ISO 8601 UTC, so the [WebUI](./webui-runtime-status.md) can show the reset in the reader's language and time zone. A zero allowance reports `platform_models_unavailable`: a new week alone cannot enable the models. A failed settlement wait reports `platform_spend_write_failed` and asks the user to try again shortly. Neither carries a reset time.
 
-The [request owner](../threads/model-routing.md#failure-and-response-usability) captures whether the catalog includes a tenant-owned concrete model (`hasOwnModels: true` when present). These refusal facts belong to the failed attempt. They travel with the display-only retry notice and live retry state; no budget snapshot, dynamic countdown or localized prose is added to provider history. Text-only clients receive an English explanation including the UTC instant for exhaustion.
+The [request owner](../threads/model-routing.md#failure-and-response-usability) captures whether the catalog includes a tenant-owned concrete model (`hasOwnModels: true` when present). These refusal facts belong to the failed attempt. They travel with the display-only retry notice and live retry state; no budget snapshot, dynamic countdown or localized prose is added to provider history. On exhaustion, text-only clients get the reset date and time in UTC to the minute and directions to Models in the web app. During failover the text only announces the switch to another model.
 
 ## Deployment and selection
 

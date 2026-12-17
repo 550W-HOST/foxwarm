@@ -32,6 +32,7 @@ test('only a structured platform refusal replaces the generic retry summary', as
   const temporary = getSessionNotice({ role: 'model', modelVisible: false, parts: [{ text: legacy.reason }],
     __meta: { noticeType: 'system-event', temporary: true, retry: { ...legacy, ...exhausted },
       sessionNotice: { version: 1, id: 'error', source: 'session', severity: 'error', title: 'Run failed', summary: 'Run incomplete' } } })
+  assert.equal(temporary.title, 'Run failed')
   assert.equal(temporary.summary, notice(exhausted).summary)
   for (const hasOwnModels of [true, false]) {
     const disabled = notice({ code: 'platform_models_unavailable', hasOwnModels })
