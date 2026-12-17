@@ -62,6 +62,31 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
         }
     }
 
+    private static Proposal? Duplicate(ProposalRows rows, ProposalDraft draft, string source)
+    {
+        // Direct submissions describe a concrete change. The same reason can explain
+        // several revisions, and a rejection does not prevent filing a new draft.
+        if (source == "direct")
+            return rows.Query(
+                    "SELECT payload FROM proposals WHERE target_agent=$1 AND target_key=$2 AND status='open' ORDER BY created_at",
+                    reader => reader.GetString(0),
+                    draft.Target.Agent,
+                    draft.TargetKey
+                )
+                .Select(Parse)
+                .FirstOrDefault(item =>
+                    item.Draft.Content == draft.Content && item.Draft.Edits.SequenceEqual(draft.Edits)
+                );
+
+        return rows.Scalar(
+                "SELECT payload FROM proposals WHERE target_key=$1 AND rule_key=$2 AND status IN ('open','stale','rejected') ORDER BY created_at LIMIT 1",
+                draft.TargetKey,
+                draft.RuleKey
+            ) is string payload
+            ? Parse(payload)
+            : null;
+    }
+
     internal (Proposal Proposal, bool Created) File(
         ProposalDraft draft,
         string source,
@@ -74,16 +99,8 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
             true,
             rows =>
             {
-                if (
-                    rows.Scalar(
-                        "SELECT payload FROM proposals WHERE target_key=$1 AND rule_key=$2 AND status IN ('open','stale','rejected') ORDER BY created_at LIMIT 1",
-                        draft.TargetKey,
-                        draft.RuleKey
-                    )
-                    is string payload
-                )
+                if (Duplicate(rows, draft, source) is { } existing)
                 {
-                    var existing = Parse(payload);
                     if (existing.Status is ProposalStatuses.Open or ProposalStatuses.Stale)
                     {
                         var occurrences = (existing.Occurrences ?? []).ToList();

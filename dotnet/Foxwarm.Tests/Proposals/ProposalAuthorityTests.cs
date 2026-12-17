@@ -245,6 +245,29 @@ public sealed class ProposalAuthorityTests
     }
 
     [Fact]
+    public async Task Direct_filing_matches_only_open_drafts_with_the_same_target_and_payload()
+    {
+        await using var h = await Host.Create();
+        var service = h.Manager.Proposals;
+        var admin = ProposalDecider.Administrator(h.Manager, "tester");
+        async Task<string> FileDraft(string content, string reason, bool created = true)
+        {
+            var result = await h.Ctl(h.Worker, $"skill propose guide SKILL.md --content {content} --reason {reason}");
+            Assert.Equal(created, (bool?)result["created"]);
+            return (string)result["proposalId"]!;
+        }
+        var first = await FileDraft("First", "Share");
+        var revised = await FileDraft("Revised", "Share");
+        Assert.NotEqual(first, revised);
+        Assert.Equal("Revised", h.Store.Get(revised)!.Draft.Content);
+        Assert.Equal(revised, await FileDraft("Revised", "Another", created: false));
+        Assert.Single(h.Store.Get(revised)!.Occurrences!);
+        await service.RejectAsync(first, admin, null);
+        Assert.NotEqual(first, await FileDraft("First", "Share"));
+        Assert.Equal(2, h.Store.List(null, [ProposalStatuses.Open]).Count);
+    }
+
+    [Fact]
     public async Task Creating_a_shared_resource_requires_the_existing_skill_load_before_inspecting_the_file()
     {
         await using var h = await Host.Create();

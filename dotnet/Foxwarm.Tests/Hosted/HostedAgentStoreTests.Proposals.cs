@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Foxwarm.Proposals;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
@@ -22,16 +23,24 @@ public sealed partial class HostedAgentStoreTests
         await Assert.ThrowsAsync<InvalidDataException>(() => service.RejectAsync(id, self, null));
         Assert.Equal(AcceptOutcome.Applied, (await service.AcceptAsync(id, admin, false, null, null)).Outcome);
         Assert.Equal("guide", await f.Store.ReadTextAsync(null, key, default));
-        var edit = await f.Call("ctl", new()
+        Task<JsonObject> Edit(string replacement, string reason) => f.Call("ctl", new()
         {
-            ["command"] = "skill propose guide SKILL.md --edits @e --reason Update",
-            ["values"] = System.Text.Json.Nodes.JsonNode.Parse("""{"e":[{"oldText":"guide","newText":"steps"}]}"""),
+            ["command"] = $"skill propose guide SKILL.md --edits @e --reason {reason}",
+            ["values"] = new JsonObject { ["e"] = new JsonArray(new ProposalEdit("guide", replacement).ToJson()) },
         });
+        var edit = await Edit("steps", "Update");
         Assert.True((bool?)edit["created"], edit.ToJsonString());
+        var revised = await Edit("instructions", "Update");
+        Assert.True((bool?)revised["created"], revised.ToJsonString());
+        var duplicate = await Edit("steps", "Another");
+        Assert.False((bool?)duplicate["created"], duplicate.ToJsonString());
+        Assert.Equal((string?)edit["proposalId"], (string?)duplicate["proposalId"]);
         await f.Store.WriteAsync(null, key, "changed"u8.ToArray(), null, default);
         var result = await service.AcceptAsync((string)edit["proposalId"]!, admin, true, null, null);
         Assert.Equal(AcceptOutcome.Stale, result.Outcome);
         Assert.Equal("changed", await f.Store.ReadTextAsync(null, key, default));
+        await f.Store.WriteAsync(null, key, "guide"u8.ToArray(), null, default);
+        Assert.True((bool?)(await Edit("steps", "Update"))["created"]);
     }
 
     [Fact]
