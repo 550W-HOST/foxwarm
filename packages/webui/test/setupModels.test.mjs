@@ -763,3 +763,16 @@ test('unique secret names keep room for the numeric suffix', async () => {
     globalThis.fetch = originalFetch
   }
 })
+
+test('model test requests use the configured provider URL, not the decoded preview URL', () => {
+  const body = mod.buildModelTestRequest({
+    providerKey: 'relay',
+    modelId: 'fast',
+    upstreamModelId: 'fast',
+    rawProvider: { baseUrl: 'https://gw.example/provider%2Ftenant', apiKey: 'sk-provider' },
+    effectiveProvider: { serviceDeclared: null, providerType: 'openai-responses', baseUrl: 'https://gw.example/provider/tenant' },
+    connection: { apiKey: '${secret:fast-key}' },
+  })
+  assert.equal(body.baseUrl, 'https://gw.example/provider%2Ftenant')
+  assert.equal(body.apiKey, '${secret:fast-key}')
+})

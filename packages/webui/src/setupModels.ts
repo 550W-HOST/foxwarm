@@ -2105,7 +2105,7 @@ export type ModelTestInput = {
   providerKey: string
   modelId: string
   upstreamModelId: string
-  rawProvider: Pick<RawProviderInfo, 'apiKey' | 'extraHeaders'>
+  rawProvider: Pick<RawProviderInfo, 'baseUrl' | 'apiKey' | 'extraHeaders'>
   effectiveProvider: { serviceDeclared: string | null; providerType: string; baseUrl: string | null }
   connection: ModelConnectionFields | undefined
 }
@@ -2129,7 +2129,9 @@ export function buildModelTestRequest(input: ModelTestInput): Record<string, unk
     if (eff.providerType) body.providerType = eff.providerType
   } else {
     body.providerType = eff.providerType || 'openai-responses'
-    if (eff.baseUrl) body.baseUrl = eff.baseUrl
+    // The configured URL is exact; the preview's URL is for display and may be decoded.
+    const providerUrl = raw.baseUrl || eff.baseUrl
+    if (providerUrl) body.baseUrl = providerUrl
   }
   const apiKey = conn?.apiKey !== undefined ? conn.apiKey : raw.apiKey
   if (apiKey) body.apiKey = apiKey
