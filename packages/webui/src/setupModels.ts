@@ -195,6 +195,8 @@ export type ModelConnectionFields = {
   baseUrl?: string
   apiKey?: string
   extraHeaders?: Record<string, string | number | boolean>
+  /** The model, its provider or either's `extraHeaders` uses a `<<` merge key, so the fields above may be incomplete. */
+  merged?: true
 }
 
 /** Mirrors Main's `AppConfigurationRules.HttpUrl`: absolute http(s) without credentials, query or fragment. */
@@ -1039,6 +1041,11 @@ function resolveYamlAlias(doc: ReturnType<typeof parseDocument>, node: unknown):
   return current
 }
 
+function hasMergeKey(doc: ReturnType<typeof parseDocument>, node: unknown): boolean {
+  const map = resolveYamlAlias(doc, node)
+  return isMap(map) && map.items.some((pair) => scalarString(pair.key) === '<<')
+}
+
 function readExtraHeaders(
   doc: ReturnType<typeof parseDocument>,
   map: YAMLMap
@@ -1249,7 +1256,11 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
             if (leafUrl) conn.baseUrl = leafUrl
             if (leafKeyValue !== undefined) conn.apiKey = leafKeyValue
             if (leafHeaders) conn.extraHeaders = leafHeaders
+            if (hasMergeKey(doc, row) || hasMergeKey(doc, row.get('extraHeaders', true))) conn.merged = true
             if (Object.keys(conn).length > 0) modelConnections[leafKey] = conn
+          }
+          if (hasMergeKey(doc, resolvedVal) || hasMergeKey(doc, resolvedVal.get('extraHeaders', true))) {
+            modelConnections[leafKey] = { ...modelConnections[leafKey], merged: true }
           }
         }
       }

@@ -27,7 +27,7 @@ interface ModelConnectionRowProps {
   rawProvider?: RawProviderInfo
   connection?: ModelConnectionFields
   canMutate: boolean
-  /** A connection field uses a YAML anchor or alias, so only YAML can change it. */
+  /** A connection field uses a YAML anchor, alias or merge key, so only YAML can change it. */
   locked: boolean
   effectiveCurrent: boolean
   rowClass: string
@@ -73,9 +73,11 @@ export default function ModelConnectionRow({
     [submitGuard, testGuard]
   )
 
+  // Main merges `<<` keys before resolving; Setup can't rebuild that connection, so it doesn't test it.
+  const testable = !connection?.merged
   const testBody = useMemo(
     () =>
-      provider
+      provider && testable
         ? buildModelTestRequest({
             providerKey: leaf.providerKey,
             modelId: leaf.modelId,
@@ -85,7 +87,7 @@ export default function ModelConnectionRow({
             connection,
           })
         : null,
-    [provider, leaf.providerKey, leaf.modelId, leaf.upstreamModelId, rawProvider, connection]
+    [provider, testable, leaf.providerKey, leaf.modelId, leaf.upstreamModelId, rawProvider, connection]
   )
   // A result belongs to the exact request it sent; any change to URL, key, headers or model hides it.
   const testKey = testBody ? JSON.stringify(testBody) : ''
@@ -236,6 +238,10 @@ export default function ModelConnectionRow({
         </p>
       )}
     </div>
+  ) : !testable ? (
+    <div data-sheet-connection-merged className="break-all text-fw-text-strong">
+      {extractHostDisplay(leaf.baseUrl || providerUrl) || '—'}
+    </div>
   ) : overridden ? (
     <div className="space-y-1.5 text-xs">
       <div className="flex min-w-0 items-baseline gap-2">
@@ -349,10 +355,8 @@ export default function ModelConnectionRow({
   return (
     <div className={rowClass} data-sheet-row="connection">
       <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.connection')}</div>
-      <div className={editing || overridden ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>{value}</div>
-      <div className={fromCellClass}>
-        <SourcePill source={overridden ? 'model' : 'provider'} />
-      </div>
+      <div className={editing || (overridden && testable) ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>{value}</div>
+      <div className={fromCellClass}>{testable && <SourcePill source={overridden ? 'model' : 'provider'} />}</div>
       <div className={actionCellClass}>{action}</div>
     </div>
   )

@@ -807,3 +807,45 @@ test('latest guards drop work that a newer start, cancel or close superseded', (
   guard.invalidate()
   assert.equal(guard.isCurrent(second), false)
 })
+
+test('model connections flag YAML merge keys on the model, the provider or their headers', () => {
+  const raw = `shared: &shared
+  apiKey: synthetic-model-key
+headers: &headers
+  X-Test: model
+providers:
+  merged-model:
+    baseUrl: https://provider.example/v1
+    models:
+      - id: fast
+        baseUrl: https://model.example/v1
+        <<: *shared
+      - id: headers
+        extraHeaders:
+          <<: *headers
+      - plain
+  merged-provider:
+    <<: *shared
+    baseUrl: https://provider.example/v1
+    models:
+      - bare
+  merged-provider-headers:
+    baseUrl: https://provider.example/v1
+    extraHeaders:
+      <<: *headers
+    models:
+      - bare
+  direct:
+    baseUrl: https://provider.example/v1
+    models:
+      - id: own
+        apiKey: synthetic-own-key
+`
+  const c = mod.inspectModelsYaml(raw).modelConnections
+  assert.equal(c['merged-model/fast'].merged, true)
+  assert.equal(c['merged-model/headers'].merged, true)
+  assert.equal(c['merged-model/plain'], undefined)
+  assert.deepEqual(c['merged-provider/bare'], { merged: true })
+  assert.deepEqual(c['merged-provider-headers/bare'], { merged: true })
+  assert.deepEqual(c['direct/own'], { apiKey: 'synthetic-own-key' })
+})

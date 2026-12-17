@@ -332,6 +332,8 @@ export default function ModelSheet({
   const canMutateField = (name: string): boolean =>
     canMutate && !isFieldSharedLocked(name)
 
+  const connectionLocked = isFieldSharedLocked('baseUrl') || isFieldSharedLocked('apiKey') || connection?.merged === true
+
   const renderAction = (name: EditableField, customActionLabel?: string) => {
     const f = field(name)
     const src = name === 'effort' ? effectiveEffortSource : f?.source ?? 'standard'
@@ -821,8 +823,8 @@ export default function ModelSheet({
             provider={provider}
             rawProvider={rawProvider}
             connection={connection}
-            canMutate={canMutate && !isFieldSharedLocked('baseUrl') && !isFieldSharedLocked('apiKey')}
-            locked={editable && (isFieldSharedLocked('baseUrl') || isFieldSharedLocked('apiKey'))}
+            canMutate={canMutate && !connectionLocked}
+            locked={editable && connectionLocked}
             effectiveCurrent={effectiveCurrent}
             rowClass={rowClass}
             fromCellClass={fromCellClass}
