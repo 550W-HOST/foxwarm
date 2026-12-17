@@ -27,11 +27,13 @@ Group members' messages enter the Session and the agent may use its tools to ans
 
 ## Add a Channel
 
-Open **Setup → Config** and add an entry under `channels` in `state/config.yaml`. The entry's key is its instance ID; `type` selects the adapter. Each example below is a separate starting point. To configure several Channels, put their entries under one `channels` mapping.
+Open **Management › Channels** (in Simple mode, through **Model settings** in the menu), choose **Add channel** and pick a platform. Give each instance a unique **Channel ID**. For Weixin, follow the [QR sign-in steps](#weixin). For other platforms, enter the connection details and choose **Add and enable**. You can select an existing secret or enter a new credential to save as a secret.
 
-Use platform user IDs in `allowedUsers`, not display names. Grant access to the people who should be able to send work to your agent, then check which Session receives the conversation. A connected bot and an authorized sender do not by themselves define the agent's tool permissions.
+For channels that receive messages, enter platform user IDs under **Allowed user IDs**, one per line. To find your own ID, send `/whoami` to the bot once it is connected. You can leave this blank and add users later with **Edit**. Check which Session receives the messages and which tools its agent may use.
 
-Saving Config restarts the managed Channel connections with the new settings. Check the status shown in Setup, or run:
+Use **Edit in config file** for advanced settings or to apply the YAML examples below. Put all instances under a single `channels` mapping. Each key is a Channel ID, and `type` selects the adapter. Save or discard any file edits before returning to the form.
+
+Saving changes, including **Enable** or **Disable**, restarts all enabled external channels. Disabling an instance keeps its settings. Check the save message and the status of each instance in **Channels**, or run:
 
 ```text
 /channel status
@@ -70,9 +72,11 @@ The access token and `botUserId` must belong to the same bot account. Use full M
 
 ## Weixin
 
-Use **Start Weixin login** at the bottom of **Setup → Config**. Scan the QR code or open the pairing link, then select **Check login**. On success, Foxwarm saves the credentials and refreshes the Channel.
+1. In **Management › Channels**, choose **Add channel → Weixin**. For an existing instance, use **Sign in** or **Sign in again** on its row or in the **…** menu.
+2. Scan the QR code with Weixin and confirm on your phone. If the code expires, choose **New code**.
+3. Select **Check sign-in**. If confirmation is still pending, check again after confirming on your phone.
 
-Review the resulting Channel entry and its access settings before using it. Limit `allowedUsers` to the intended users; enable `allowAllUsers` only if you intend to accept messages from everyone who can reach that bot. Do not copy the login token into a public example or repository.
+Once confirmed, Foxwarm saves the token as a secret, enables the instance, adds any user ID returned by Weixin to `allowedUsers` and restarts all enabled external channels. Signing in again replaces the token used by that instance. Review its allow list; `allowAllUsers: true` gives everyone who can reach the bot access.
 
 After a restart, an incoming message may be needed before Foxwarm can send to that user again because the reply context is kept in memory.
 
@@ -117,7 +121,7 @@ channels:
 
 This mode receives messages without a public callback URL. `stream: true` keeps the response and tool progress in a stream card.
 
-For HTTP callbacks instead, configure `token`, `encodingAESKey`, `listenPort`, and `listenPath`, with the same values and reachable callback URL in the platform's bot configuration. Keep `aibot.websocket.enabled` off for that setup. A `webhookUrl` is a separate group-robot delivery option; it is not required just to receive intelligent-bot callbacks.
+To use **HTTP callback** instead, configure `token`, `encodingAESKey`, `listenPort`, and `listenPath`, with the same values and reachable callback URL in the platform's bot configuration. Keep `aibot.websocket.enabled` off for that setup. A `webhookUrl` is a separate group-robot delivery option; it is not required just to receive intelligent-bot callbacks.
 
 When both WebSocket delivery and a webhook are configured, ordinary proactive sends use the enabled WebSocket connection. A failed WebSocket send is not automatically resent through the webhook.
 
@@ -154,7 +158,7 @@ Foxwarm then sends a brief tool-progress update during longer work. The interval
 
 ## Check a connection
 
-1. Check Setup's Channel status and any save/reload error.
+1. Open **Management › Channels** and check any save or reload warnings. Refresh the list to see the latest connection status.
 2. Send a short message from an allowed user in the intended conversation.
 3. Confirm the conversation is attached to the expected Session.
 4. If messages arrive but replies fail, check the platform credentials, destination, and delivery permissions in `state/logs/`.
