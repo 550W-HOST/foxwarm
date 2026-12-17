@@ -8,10 +8,12 @@ import { accountPagesPlugin } from './build/accountPages.ts'
 import { ctlRegistryPlugin } from './build/ctlRegistry.ts'
 import { yamlLanguageServerShims } from './build/yamlLanguageServerShims.ts'
 
-const hostedPages = process.env.FoxwarmHosted === 'false' ? [] : [operatorConsolePlugin(), accountPagesPlugin()]
-
-export default defineConfig({
-  plugins: [ctlRegistryPlugin(), react(), loginHtmlPlugin(), ...hostedPages, bootHtmlPlugin(), startupPreloadPlugin()],
+export const webuiConfig = ({ hosted }: { hosted: boolean }) => defineConfig({
+  plugins: [
+    ctlRegistryPlugin(), react(), loginHtmlPlugin(),
+    ...(hosted ? [operatorConsolePlugin(), accountPagesPlugin()] : []),
+    bootHtmlPlugin(), startupPreloadPlugin(),
+  ],
   base: './', // Use relative paths for assets
   build: {
     // Keep the pre-upgrade syntax target instead of adopting Vite's newer default.
@@ -33,3 +35,5 @@ export default defineConfig({
     }
   }
 })
+
+export default defineConfig(() => webuiConfig({ hosted: process.env.FoxwarmHosted !== 'false' }))
