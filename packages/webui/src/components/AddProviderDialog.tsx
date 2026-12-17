@@ -133,6 +133,8 @@ export default function AddProviderDialog({
   const [listedModels, setListedModels] = useState<ListedProviderModel[] | null>(null)
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
   const [customAddedModels, setCustomAddedModels] = useState<string[]>([])
+  const customAddedRef = useRef(customAddedModels)
+  customAddedRef.current = customAddedModels
   const [modelTab, setModelTab] = useState<'recommended' | 'all'>('recommended')
   const [modelFilter, setModelFilter] = useState('')
   const [defaultModelId, setDefaultModelId] = useState('')
@@ -353,7 +355,9 @@ export default function AddProviderDialog({
     if (svc && !svc.listModels) return
     if (!svcId && !url.trim()) return
 
-    // Abort any previous in-flight /list request and clear stale list state.
+    // Abort any previous in-flight /list request. The last successful listing stays until this one
+    // succeeds, so the rows, the ticks and what is saved keep coming from one candidate set; a
+    // connection change has already dropped it (connectionChanged, enterService).
     listGenRef.current += 1
     const gen = listGenRef.current
     listAbortRef.current?.abort()
@@ -362,7 +366,6 @@ export default function AddProviderDialog({
 
     setListing(true)
     setListError(null)
-    setListedModels(null)
     try {
       const payload: Record<string, unknown> = {}
       if (pKey) payload.providerKey = pKey
@@ -388,10 +391,12 @@ export default function AddProviderDialog({
       if (!res.ok) throw new Error(data.error || `Failed to list models (${res.status})`)
       const models: ListedProviderModel[] = Array.isArray(data.models) ? data.models : []
       setListedModels(models)
+      // Typed IDs read when the response arrives: the user may add one while the listing runs.
+      const typed = customAddedRef.current
       if (existingProvider) {
         // Adding to an existing provider ticks nothing for the user: models they left out of it
         // stay out unless chosen again. A new listing keeps their choices that are still offered.
-        const offered = new Set([...models.map((m) => m.id), ...customAddedModels])
+        const offered = new Set([...models.map((m) => m.id), ...typed])
         setSelectedModelIds((prev) => prev.filter((id) => offered.has(id)))
         return
       }
@@ -409,12 +414,11 @@ export default function AddProviderDialog({
           )
         })
         .map((m) => m.id)
-      setSelectedModelIds(recIds)
-      setDefaultModelId(recIds[0] || '')
+      setSelectedModelIds((prev) => [...recIds, ...prev.filter((id) => typed.includes(id) && !recIds.includes(id))])
+      setDefaultModelId((prev) => recIds[0] || (typed.includes(prev) ? prev : ''))
       setModelTab(recIds.length > 0 ? 'recommended' : 'all')
     } catch (err) {
       if (gen !== listGenRef.current || controller.signal.aborted) return
-      setListedModels(null)
       setListError(err instanceof Error ? err.message : String(err))
     } finally {
       if (gen === listGenRef.current) setListing(false)
@@ -529,6 +533,7 @@ export default function AddProviderDialog({
   const addCustomModelId = (rawId: string) => {
     const id = rawId.trim()
     if (!id) return
+    if (!customAddedRef.current.includes(id)) customAddedRef.current = [...customAddedRef.current, id]
     setCustomAddedModels((prev) => (prev.includes(id) ? prev : [...prev, id]))
     setSelectedModelIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
     if (!defaultModelId) setDefaultModelId(id)
@@ -1061,7 +1066,7 @@ export default function AddProviderDialog({
           )}
 
           {/* List status / error */}
-          {listedModels && (
+          {listedModels && !listError && (
             <div className="flex items-center gap-2 rounded-lg border border-fw-success-border bg-fw-success-surface px-3 py-2 text-xs text-fw-success">
               <Check className="h-3.5 w-3.5 shrink-0" />
               <span>{t('setup.models.add.connectedListed', { count: listedModels.length })}</span>
@@ -1135,6 +1140,7 @@ export default function AddProviderDialog({
               {isAddModelsMode && canListModels && (
                 <button
                   type="button"
+                  data-add-refresh-models
                   disabled={listing}
                   onClick={() => void runListModels()}
                   className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs text-fw-text hover:bg-fw-hover"

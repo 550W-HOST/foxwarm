@@ -10,6 +10,7 @@ import { chooseManagementSection, createHostFixture, until } from './mainHostFix
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import YAML from 'yaml'
 
 async function startLoopbackListServer(handlerOrPayload) {
   const requests = []
@@ -583,10 +584,65 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
     await page.click('[data-provider-test="custom"]')
     const notListed = await page.waitForSelector('[data-provider-not-listed="custom"]')
     assert.equal(await notListed.evaluate((n) => n.textContent), setup.text('setup.models.notListedDetail', { count: 1, listed: listed.length, models: 'gpt-6-luna-typo' }))
+
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error
   } finally {
+    await loopback.close()
+    await fixture.cleanup()
+  }
+})
+
+test('Add models keeps one candidate set across a slow or failed listing, and declared limits are saved', async () => {
+  const fixture = await createHostFixture('setup-models-add-relist')
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  let mode = 'hold'
+  const loopback = await startLoopbackListServer(async (req, res) => {
+    if (mode === 'fail') { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{"error":"not found"}'); return }
+    if (mode === 'hold') await held
+    return [{ id: 'base', object: 'model' }, { id: 'gpt-6.3-astra', object: 'model', context_length: 12345 }]
+  })
+  try {
+    await writeFile(fixture.modelPath, `default: custom/base\nproviders:\n  custom:\n    providerType: openai-responses\n    baseUrl: ${loopback.baseUrl}\n    apiKey: synthetic-key\n    models: [base]\n`)
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const ticked = () => page.$$eval('[data-add-provider-dialog] [data-add-model-row] input:checked:not(:disabled)', (inputs) => inputs.map((input) => input.closest('[data-add-model-row]').dataset.addModelRow).sort())
+    await until(() => page.$eval('[data-provider-add-models="custom"]', (b) => !b.disabled), 'Add models enabled')
+    await page.click('[data-provider-add-models="custom"]')
+    await page.waitForSelector('[data-add-provider-dialog] [data-add-model-filter]')
+
+    // An ID typed while the listing runs stays ticked when the listing arrives.
+    await page.type('[data-add-model-filter]', 'manual')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-add-model-row="manual"]')
+    assert.deepEqual(await ticked(), ['manual'])
+    release()
+    await page.waitForSelector('[data-add-model-row="gpt-6.3-astra"]')
+    assert.deepEqual(await ticked(), ['manual'])
+
+    // A failed refresh keeps the last listing: the ticked model stays visible, and is saved with its declared limit.
+    await page.click('[data-add-model-row="gpt-6.3-astra"] input[type="checkbox"]')
+    mode = 'fail'
+    await page.click('[data-add-refresh-models]')
+    await until(() => page.$eval('[data-add-refresh-models]', (b) => !b.disabled), 'refresh finished')
+    assert(await page.$('[data-add-model-row="gpt-6.3-astra"]'), 'the listed model stays after a failed refresh')
+    assert.deepEqual(await ticked(), ['gpt-6.3-astra', 'manual'])
+    await page.click('[data-add-confirm]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models')?.click())
+    await until(async () => (await readFile(fixture.modelPath, 'utf8')).includes('manual'), 'models saved')
+    const saved = YAML.parse(await readFile(fixture.modelPath, 'utf8'))
+    assert.deepEqual(saved.providers.custom.models, ['base', 'manual', { id: 'gpt-6.3-astra', contextLimit: 12345 }])
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    release()
     await loopback.close()
     await fixture.cleanup()
   }
