@@ -9,7 +9,7 @@ namespace Foxwarm.Hosted.Postgres;
 /// database access while fencing itself. Nothing of the transaction is committed.
 /// </summary>
 internal sealed class TenantFencedException(string message, Exception? inner = null)
-    : Exception(message, inner);
+    : Storage.StorageFencedException(message, inner);
 
 /// <summary>
 /// The connection failed while <c>COMMIT</c> was in flight, so the transaction may or may not

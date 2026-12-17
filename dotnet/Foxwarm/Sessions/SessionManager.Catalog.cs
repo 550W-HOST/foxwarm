@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
+using Foxwarm.Storage;
 
 namespace Foxwarm.Sessions;
 
@@ -126,8 +127,17 @@ internal sealed partial class SessionManager
                     new ParallelOptions { MaxDegreeOfParallelism = 4 },
                     async (owner, _) =>
                     {
-                        if (!owner.Entry.Retired)
+                        if (owner.Entry.Retired)
+                            return;
+                        try
+                        {
                             await owner.Entry.SaveLane.SaveStrictAsync();
+                        }
+                        catch (StorageFencedException)
+                        {
+                            // This owner must keep its last durable checkpoint. Handle the refusal
+                            // per lane so a concurrent, unrelated save failure still fails shutdown.
+                        }
                     }
                 );
             }
@@ -144,6 +154,11 @@ internal sealed partial class SessionManager
             try
             {
                 await Catalog.PublishFinalAuthoritiesAsync(rows.ToArray());
+            }
+            catch (StorageFencedException)
+            {
+                // Ownership can also end between the authority commits and this transaction.
+                // Continue teardown unless a save above failed for another reason.
             }
             catch (Exception error)
             {

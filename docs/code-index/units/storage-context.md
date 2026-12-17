@@ -11,6 +11,8 @@ Domain code reaches persistent state through storage interfaces instead of data-
 
 **Derived design.** [2026-11-26] Each store's interface sits at its existing class boundary, except small whole-document state, which shares one interface ([D-state-documents](#d-state-documents)). The file implementation is today's code, including its failure classification. Interfaces carry no tenant or fencing parameters; a database context binds them per instance. Pure validation and value mapping (`SessionAuthorityCodec`, `SessionQueueJson`, `SessionAuthorityReader.Normalize`, `SessionAuthorityDocument` validation) stay shared static code, so every representation stores and loads the same value.
 
+`StorageFencedException` identifies a transaction refused without a commit because this runtime lost ownership. The [hosted write fence](./hosted-database.md#d-hosted-write-fence) reports it through `TenantFencedException`. [Final Session saves](./session-manager-bootstrap.md#contract-and-side-effects) distinguish this outcome from a failure after commit or an unknown outcome.
+
 `SessionManager` builds a `FileStorageContext` from its data root unless a context is supplied. The atomic-write and canonical-commit test hooks belong to that file context (`FileStorageOptions`). Constructing a file context performs no I/O; `SessionManager` still disposes the catalog when it stops.
 
 File members that exist only for inspection, fixtures and test hooks (the SQLite paths, `SessionCatalog.Upsert`, `QueryObserved`, `BeforeAuthorityProjection`, `Explain`, Vector checkpoints) stay off the interfaces; tests reach them through the casts in `FileAuthorityTestExtensions`.

@@ -2,6 +2,10 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Storage;
 
+/// <summary>The runtime lost ownership and the store refused this transaction without committing it.</summary>
+internal abstract class StorageFencedException(string message, Exception? inner)
+    : Exception(message, inner);
+
 /// <summary>
 /// One runtime's persistent state. It is built once, at the host entry or by a test, and domain
 /// code receives its stores instead of data-root paths. File mode keeps today's files under one
