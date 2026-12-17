@@ -18,9 +18,9 @@ internal static class NodeAppFoxGlyph
     internal readonly record struct Segment(Kind Kind, double X, double Y, double X1 = 0, double Y1 = 0, double X2 = 0, double Y2 = 0);
 
     // The favicon's viewBox: a square whose corner is (OriginX, OriginY).
-    private const double OriginX = 148.41;
-    private const double OriginY = 24.91;
-    private const double Side = 552.17;
+    internal const double OriginX = 148.41;
+    internal const double OriginY = 24.91;
+    internal const double Side = 552.17;
 
     private const string PathData =
         "M411.24,46.65c3.37,8.92,6.55,17.41,9.79,25.88,7.3,19.08,14.73,38.1,21.85,57.25,1.14,3.06,3.17,"

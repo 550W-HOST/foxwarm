@@ -4,10 +4,10 @@ using CoreGraphics;
 namespace Foxwarm.NodeApp;
 
 // Template images for the status item (design 3.1). Every look is the Foxwarm fox with the
-// Node badge, a small monitor in the lower right, so the item reads as Foxwarm Node and not
-// as Foxwarm itself; a pause or exclamation badge in the upper left marks Paused and the
-// attention states, and a dot in the upper right shows that a call or command runs. Dimmed is
-// the same image drawn disabled by the button. Badges clear a margin around themselves, so
+// parts of NodeAppIconParts: the Node badge, a small monitor in the lower right, so the item
+// reads as Foxwarm Node and not as Foxwarm itself; a pause or exclamation badge in the upper
+// left for Paused and the attention states; a dot in the upper right while a call or command
+// runs. Dimmed is the same image drawn disabled by the button. Badges clear a margin around themselves, so
 // they stay legible on the glyph. Geometry is in points of the 18-point square from its top
 // left, on whole or half points so that edges stay sharp at 2x.
 internal static class MacStatusIcon
@@ -19,12 +19,7 @@ internal static class MacStatusIcon
     {
         if (Cache.TryGetValue((icon, active), out var cached))
             return cached;
-        var badge = icon switch
-        {
-            NodeAppIcon.Paused => "pause.circle.fill",
-            NodeAppIcon.Attention => "exclamationmark.circle.fill",
-            _ => null,
-        };
+        var parts = NodeAppIconParts.For(icon, active);
         var image = NSImage.ImageWithSize(
             new CGSize(Size, Size),
             false,
@@ -32,17 +27,25 @@ internal static class MacStatusIcon
             {
                 NSColor.Black.SetFill();
                 Fox().Fill();
-                NodeBadge();
-                if (badge is not null)
+                foreach (var part in parts)
                 {
-                    Clear(NSBezierPath.FromOvalInRect(Rect(-0.5, -0.5, 10, 10)));
-                    Draw(badge, Rect(0, 0, 9, 9), 9);
-                }
-                if (active)
-                {
-                    Clear(NSBezierPath.FromOvalInRect(Rect(12, 0, 7, 7)));
-                    NSColor.Black.SetFill();
-                    NSBezierPath.FromOvalInRect(Rect(13, 1, 5, 5)).Fill();
+                    switch (part)
+                    {
+                        case NodeAppIconPart.NodeBadge:
+                            NodeBadge();
+                            break;
+                        case NodeAppIconPart.PauseBadge:
+                            StateBadge("pause.circle.fill");
+                            break;
+                        case NodeAppIconPart.AttentionBadge:
+                            StateBadge("exclamationmark.circle.fill");
+                            break;
+                        case NodeAppIconPart.ActivityDot:
+                            Clear(NSBezierPath.FromOvalInRect(Rect(12, 0, 7, 7)));
+                            NSColor.Black.SetFill();
+                            NSBezierPath.FromOvalInRect(Rect(13, 1, 5, 5)).Fill();
+                            break;
+                    }
                 }
                 return true;
             }
@@ -100,6 +103,12 @@ internal static class MacStatusIcon
 
     private static NSBezierPath Rounded(CGRect rect, double radius) =>
         NSBezierPath.FromRoundedRect(rect, (System.Runtime.InteropServices.NFloat)radius, (System.Runtime.InteropServices.NFloat)radius);
+
+    private static void StateBadge(string symbol)
+    {
+        Clear(NSBezierPath.FromOvalInRect(Rect(-0.5, -0.5, 10, 10)));
+        Draw(symbol, Rect(0, 0, 9, 9), 9);
+    }
 
     private static void Draw(string symbol, CGRect rect, double points)
     {

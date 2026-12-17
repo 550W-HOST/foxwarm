@@ -28,6 +28,9 @@
     <ProjectReference Include="../Foxwarm.CliNode/Foxwarm.CliNode.csproj" />
     <ProjectReference Include="../Foxwarm.NodeCore/Foxwarm.NodeCore.csproj" />
     <ProjectReference Include="../Foxwarm.NodeApp.Shared/Foxwarm.NodeApp.Shared.csproj" />
+    <!-- The Windows tray art is plain managed code; its layout is tested here without the
+         Windows-only host. -->
+    <Compile Include="../Foxwarm.NodeApp/TrayIconArt.cs" Link="NodeApp/TrayIconArt.cs" />
     <ProjectReference Include="../Foxwarm.DevTools/Foxwarm.DevTools.csproj" />
   </ItemGroup>
 </Project>

@@ -5,8 +5,9 @@ namespace Foxwarm.NodeApp;
 // loading and icon creation in TrayIcons.
 //
 // FoxwarmNode.ico is Foxwarm Desktop's icon, so every look carries the Node badge, a small
-// monitor in the lower right. The other corners hold the states: the activity dot upper
-// left, the pause or attention disc upper right (the two states exclude each other).
+// monitor in the lower right (NodeAppIconParts). The other corners hold the states: the
+// activity dot upper left, the pause or attention disc upper right (the two states exclude
+// each other). Measure places the parts so that none overlaps the monitor.
 internal sealed class TrayIconArt(uint[] pixels, int size)
 {
     private const uint White = 0xFFFFFFFF;
@@ -18,48 +19,25 @@ internal sealed class TrayIconArt(uint[] pixels, int size)
     private const uint PauseDisc = 0xFF3B3B3B;
     private const uint Activity = 0xFF2EA043;
 
-    internal void Draw(NodeAppIcon look, bool active)
+    // A rectangle in pixels from the top left.
+    internal readonly record struct Box(double Left, double Top, double Width, double Height)
     {
-        switch (look)
-        {
-            case NodeAppIcon.Dimmed:
-                Fade(0.5);
-                NodeBadge(faded: true);
-                break;
-            case NodeAppIcon.Paused:
-                Fade(0.6);
-                NodeBadge(faded: true);
-                PauseBadge();
-                break;
-            case NodeAppIcon.Attention:
-                NodeBadge(faded: false);
-                StateBadge(Attention);
-                break;
-            default:
-                NodeBadge(faded: false);
-                break;
-        }
-        if (active)
-            Dot(size * 0.18, size * 0.18, size * 0.17, Activity);
+        internal double Right => Left + Width;
+        internal double Bottom => Top + Height;
     }
 
-    private void Fade(double alpha)
-    {
-        for (var index = 0; index < pixels.Length; index++)
-        {
-            var pixel = pixels[index];
-            var a = (uint)((pixel >> 24) * alpha);
-            var gray = (uint)(0.3 * ((pixel >> 16) & 0xFF) + 0.59 * ((pixel >> 8) & 0xFF) + 0.11 * (pixel & 0xFF));
-            pixels[index] = (a << 24) | (gray << 16) | (gray << 8) | gray;
-        }
-    }
+    // A disc with an optional white ring of width Ring around it.
+    internal readonly record struct Disc(double X, double Y, double Radius, double Ring);
 
-    // A monitor: a rounded screen on a neck and a foot, ringed in white like the state disc, so
-    // the whole shape stands apart from the tile and from a dark taskbar beyond the tile's
-    // corner. Snapped to whole pixels; at 16 pixels the screen is 8 × 5 with a one-pixel
-    // bezel, and the ring is one pixel up to 31 pixels. On the faded looks the screen turns
-    // gray: the shape stays, the color follows the state.
-    private void NodeBadge(bool faded)
+    // Where the parts go at one size. The monitor is the screen (with a bezel of Bezel pixels
+    // and corners of Corner) on a neck and a foot, all ringed by Ring pixels of white.
+    internal sealed record Layout(Box Screen, Box Neck, Box Foot, double Bezel, double Corner, double Ring, Disc State, Disc Activity);
+
+    // The monitor is snapped to whole pixels: at 16 pixels an 8 × 5 screen with a one-pixel
+    // bezel, and a ring of one pixel up to 31 pixels. The state disc is a quarter of the icon
+    // wide; where that would reach the monitor (150 % scaling, 24 pixels) it shrinks until its
+    // ring ends at the screen's top edge, so it never covers the bezel.
+    internal static Layout Measure(int size)
     {
         var unit = size / 16.0;
         int Snap(double value) => Math.Max(1, (int)Math.Round(value * unit, MidpointRounding.AwayFromZero));
@@ -74,44 +52,97 @@ internal sealed class TrayIconArt(uint[] pixels, int size)
             neckWidth++;
         if ((width - footWidth) % 2 != 0)
             footWidth++;
-        var ring = Math.Max(1, (int)unit);
-        var bezel = Snap(1);
         double left = size - width;
         double footTop = size - footHeight;
         var neckTop = footTop - neckHeight;
         var top = neckTop - height;
         var center = left + width / 2.0;
-        var corner = Math.Max(1.0, unit);
+
+        var stateRing = Math.Max(1, size / 16.0);
+        // The disc's center is its radius plus this below the top edge.
+        var drop = size * 0.02 - 0.5;
+        var radius = Math.Min(size * 0.24, (top - drop - stateRing) / 2);
+        return new Layout(
+            new Box(left, top, width, height),
+            new Box(center - neckWidth / 2.0, neckTop, neckWidth, neckHeight),
+            new Box(center - footWidth / 2.0, footTop, footWidth, footHeight),
+            Snap(1),
+            Math.Max(1.0, unit),
+            Math.Max(1, (int)unit),
+            new Disc(size - radius - 0.5, radius + drop, radius, stateRing),
+            new Disc(size * 0.18, size * 0.18, size * 0.17, 0)
+        );
+    }
+
+    internal void Draw(NodeAppIcon look, bool active)
+    {
+        var faded = look is NodeAppIcon.Dimmed or NodeAppIcon.Paused;
+        if (faded)
+            Fade(look == NodeAppIcon.Dimmed ? 0.5 : 0.6);
+        var layout = Measure(size);
+        foreach (var part in NodeAppIconParts.For(look, active))
+        {
+            switch (part)
+            {
+                case NodeAppIconPart.NodeBadge:
+                    NodeBadge(layout, faded);
+                    break;
+                case NodeAppIconPart.PauseBadge:
+                    PauseBadge(layout.State);
+                    break;
+                case NodeAppIconPart.AttentionBadge:
+                    RingedDisc(layout.State, Attention);
+                    break;
+                case NodeAppIconPart.ActivityDot:
+                    Dot(layout.Activity.X, layout.Activity.Y, layout.Activity.Radius, Activity);
+                    break;
+            }
+        }
+    }
+
+    private void Fade(double alpha)
+    {
+        for (var index = 0; index < pixels.Length; index++)
+        {
+            var pixel = pixels[index];
+            var a = (uint)((pixel >> 24) * alpha);
+            var gray = (uint)(0.3 * ((pixel >> 16) & 0xFF) + 0.59 * ((pixel >> 8) & 0xFF) + 0.11 * (pixel & 0xFF));
+            pixels[index] = (a << 24) | (gray << 16) | (gray << 8) | gray;
+        }
+    }
+
+    // The monitor, ringed in white like the state disc, so the whole shape stands apart from
+    // the tile and from a dark taskbar beyond the tile's corner. On the faded looks the screen
+    // turns gray: the shape stays, the color follows the state.
+    private void NodeBadge(Layout layout, bool faded)
+    {
+        var (screen, neck, foot, ring) = (layout.Screen, layout.Neck, layout.Foot, layout.Ring);
         // The tile's corner beside the stand would show as stray specks next to it.
-        Clear(left - ring, neckTop, size - left + ring, size - neckTop);
-        RoundedRectangle(left - ring, top - ring, width + 2 * ring, height + 2 * ring, corner + ring, White);
-        Rectangle(center - neckWidth / 2.0 - ring, neckTop - ring, neckWidth + 2 * ring, neckHeight + 2 * ring, White);
-        Rectangle(center - footWidth / 2.0 - ring, footTop - ring, footWidth + 2 * ring, footHeight + 2 * ring, White);
-        RoundedRectangle(left, top, width, height, corner, BadgeBezel);
-        Rectangle(center - neckWidth / 2.0, neckTop, neckWidth, neckHeight, BadgeBezel);
-        Rectangle(center - footWidth / 2.0, footTop, footWidth, footHeight, BadgeBezel);
-        Rectangle(left + bezel, top + bezel, width - 2 * bezel, height - 2 * bezel, faded ? BadgeScreenFaded : BadgeScreen);
+        Clear(screen.Left - ring, neck.Top, size - screen.Left + ring, size - neck.Top);
+        RoundedRectangle(screen.Left - ring, screen.Top - ring, screen.Width + 2 * ring, screen.Height + 2 * ring, layout.Corner + ring, White);
+        Rectangle(neck.Left - ring, neck.Top - ring, neck.Width + 2 * ring, neck.Height + 2 * ring, White);
+        Rectangle(foot.Left - ring, foot.Top - ring, foot.Width + 2 * ring, foot.Height + 2 * ring, White);
+        RoundedRectangle(screen.Left, screen.Top, screen.Width, screen.Height, layout.Corner, BadgeBezel);
+        Rectangle(neck.Left, neck.Top, neck.Width, neck.Height, BadgeBezel);
+        Rectangle(foot.Left, foot.Top, foot.Width, foot.Height, BadgeBezel);
+        var bezel = layout.Bezel;
+        Rectangle(screen.Left + bezel, screen.Top + bezel, screen.Width - 2 * bezel, screen.Height - 2 * bezel, faded ? BadgeScreenFaded : BadgeScreen);
     }
 
     // The state disc with two light bars.
-    private void PauseBadge()
+    private void PauseBadge(Disc disc)
     {
-        var (cx, cy, radius) = StateBadge(PauseDisc);
+        RingedDisc(disc, PauseDisc);
         var barWidth = Math.Max(1.0, size * 0.07);
-        var barHeight = radius * 1.1;
-        Rectangle(cx - barWidth * 1.4, cy - barHeight / 2, barWidth, barHeight, White);
-        Rectangle(cx + barWidth * 0.4, cy - barHeight / 2, barWidth, barHeight, White);
+        var barHeight = disc.Radius * 1.1;
+        Rectangle(disc.X - barWidth * 1.4, disc.Y - barHeight / 2, barWidth, barHeight, White);
+        Rectangle(disc.X + barWidth * 0.4, disc.Y - barHeight / 2, barWidth, barHeight, White);
     }
 
-    // A disc with a white ring in the upper right.
-    private (double X, double Y, double Radius) StateBadge(uint color)
+    private void RingedDisc(Disc disc, uint color)
     {
-        var radius = size * 0.24;
-        var cx = size - radius - 0.5;
-        var cy = radius - 0.5 + size * 0.02;
-        Dot(cx, cy, radius + Math.Max(1, size / 16.0), White);
-        Dot(cx, cy, radius, color);
-        return (cx, cy, radius);
+        Dot(disc.X, disc.Y, disc.Radius + disc.Ring, White);
+        Dot(disc.X, disc.Y, disc.Radius, color);
     }
 
     private void Dot(double cx, double cy, double radius, uint color)

@@ -1,4 +1,5 @@
-using System.Text.RegularExpressions;
+using System.Globalization;
+using System.Xml.Linq;
 using Foxwarm.NodeApp;
 
 namespace Foxwarm.Tests;
@@ -24,9 +25,12 @@ public sealed class NodeAppFoxGlyphTests
     [Fact]
     public void Glyph_path_data_matches_the_favicon()
     {
-        var svg = File.ReadAllText(Path.Combine(VectorFixture.Repository(), "packages", "webui", "public", "favicon.svg"));
-        var data = Regex.Match(svg, " d=\"([^\"]+)\"").Groups[1].Value;
-        Assert.Equal(NodeAppFoxGlyph.Parse(data), NodeAppFoxGlyph.Segments);
+        var svg = XDocument.Load(Path.Combine(VectorFixture.Repository(), "packages", "webui", "public", "favicon.svg")).Root!;
+        var viewBox = svg.Attribute("viewBox")!.Value.Split(' ').Select(value => double.Parse(value, CultureInfo.InvariantCulture));
+        Assert.Equal([NodeAppFoxGlyph.OriginX, NodeAppFoxGlyph.OriginY, NodeAppFoxGlyph.Side, NodeAppFoxGlyph.Side], viewBox);
+        var path = Assert.Single(svg.Descendants(svg.Name.Namespace + "path"));
+        Assert.Null(path.Attribute("transform"));
+        Assert.Equal(NodeAppFoxGlyph.Parse(path.Attribute("d")!.Value), NodeAppFoxGlyph.Segments);
     }
 
     [Fact]
