@@ -279,7 +279,26 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             Save();
     }
 
+    private volatile bool registryFenced;
+
     private void Save()
+    {
+        if (registryFenced)
+            return;
+        try
+        {
+            ReplaceRegistry();
+        }
+        catch (Storage.StorageFencedException)
+        {
+            // The refusal is final for this generation. Let accepted commands settle in
+            // memory, but leave the last committed registry for its next owner to reconcile.
+            registryFenced = true;
+            closing = true;
+        }
+    }
+
+    private void ReplaceRegistry()
     {
         registryFile.ReplaceText(
             new JsonObject
@@ -363,6 +382,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                 )
                     Remove(record);
             });
+            if (registryFenced)
+                throw new HostShuttingDownException();
         }
         finally
         {

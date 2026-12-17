@@ -1,4 +1,5 @@
 using Foxwarm.Nodes;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Tools;
 
@@ -102,6 +103,9 @@ internal sealed partial class LocalExecManager
                 replaced = true;
             }
         });
+        // A refused stop marker cannot authorize a signal from the retired owner.
+        if (registryFenced)
+            throw new HostShuttingDownException();
         if (!replaced)
             return pending.TryGetValue(execId, out var current) && current.StopRequestedAt is not null
                 ? (StopOutcome.AlreadyRequested, null)

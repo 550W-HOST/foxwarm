@@ -137,6 +137,9 @@ internal sealed partial class SessionManager
                         {
                             // This owner must keep its last durable checkpoint. Handle the refusal
                             // per lane so a concurrent, unrelated save failure still fails shutdown.
+                            Console.Error.WriteLine(
+                                $"Warning: the storage fence refused the final save for Session '{owner.Id}'. Only its last saved state is available."
+                            );
                         }
                     }
                 );
@@ -159,6 +162,10 @@ internal sealed partial class SessionManager
             {
                 // Ownership can also end between the authority commits and this transaction.
                 // Continue teardown unless a save above failed for another reason.
+                foreach (var row in rows)
+                    Console.Error.WriteLine(
+                        $"Warning: the storage fence refused the final catalog update for Session '{row["id"]}'. Its snapshot was saved."
+                    );
             }
             catch (Exception error)
             {

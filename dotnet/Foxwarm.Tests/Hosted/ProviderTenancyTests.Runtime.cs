@@ -15,9 +15,10 @@ namespace Foxwarm.Tests.Hosted;
 public sealed partial class ProviderTenancyTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ConnectedProviderClosesOnSuspendAndDeleteOrIdleRelease(bool suspend)
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task ConnectedProviderClosesOnSuspendAndDeleteOrIdleRelease(bool suspend, bool pendingExec)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var temp = new TempDirectory();
@@ -36,6 +37,7 @@ public sealed partial class ProviderTenancyTests
             s => $"http://{s}.test", timings, TimeSpan.FromSeconds(8), 2)
         {
             Mesh = new(endpoint, "127.0.0.1", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+            MaxInFlight = pendingExec ? 1 : TenantDb.DefaultMaxInFlight,
         };
         MainHostRuntime current = null!;
         var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -64,13 +66,48 @@ public sealed partial class ProviderTenancyTests
             {
                 await using var admin = new PgDatabase(db.OperatorConnectionString, "provider-operator");
                 var store = new OperatorStore(admin, kek);
-                // Suspension can reach renewal while the final save is still queued. Hold the
-                // lane until the real renewal observes the suspended tenant and closes its DB.
                 var fenced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var lost = generation.Fence.Lost.Register(() => fenced.TrySetResult());
-                var held = owner.Entry.SaveLane.MutateIdentityAsync(() => fenced.Task.WaitAsync(token));
-                var suspending = store.SuspendAsync(slug, token);
-                await held;
+                Task<JsonObject> suspending;
+                if (pendingExec)
+                {
+                    // Keep the owner's mutation admitted until the same reconciliation the
+                    // periodic loop runs has observed the foreground-to-background transition.
+                    using var mutation = owner.Entry.AdmitMutation();
+                    var backend = await registry.AdmitExecAsync("shared/one", token);
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var command = owner.Executor.ExecuteAsync(owner.Id,
+                        new JsonObject { ["command"] = "background", ["timeout"] = 30 }, wait.Token, backend: backend);
+                    while (await db.ScalarAsync("SELECT 1 FROM state_documents WHERE name='running-exec'") is null)
+                        await Task.Delay(10, token);
+
+                    // Hold the only tenant database slot until renewal observes suspension.
+                    // The exec has changed in memory, but its registry write is still pending.
+                    var tenant = Assert.IsType<PostgresStorageContext>(sessions.Storage).Database;
+                    var occupied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var slot = tenant.ReadAsync(async (_, ct) =>
+                    {
+                        occupied.TrySetResult();
+                        await fenced.Task.WaitAsync(ct);
+                        return true;
+                    }, token: token);
+                    await occupied.Task.WaitAsync(token);
+                    var cancelled = wait.CancelAsync();
+                    while (!(bool)owner.Executor.Tracked.Single()["notifyOnCompletion"]!)
+                        await Task.Delay(10, token);
+                    Assert.False(command.IsCompleted);
+                    suspending = store.SuspendAsync(slug, token);
+                    await Task.WhenAll(slot, cancelled).WaitAsync(token);
+                    await command.WaitAsync(token);
+                    await owner.Executor.ReconcileNowAsync().WaitAsync(token);
+                }
+                else
+                {
+                    // Hold the final Session save behind renewal's loss of the grant.
+                    var held = owner.Entry.SaveLane.MutateIdentityAsync(() => fenced.Task.WaitAsync(token));
+                    suspending = store.SuspendAsync(slug, token);
+                    await held;
+                }
                 Assert.Equal("suspended", (string?)(await suspending)["state"]);
                 Assert.Equal("deleting", (string?)(await store.DeleteAsync(slug, token))["state"]);
             }
@@ -88,6 +125,39 @@ public sealed partial class ProviderTenancyTests
             stop.Cancel();
             await serving.WaitAsync(TimeSpan.FromSeconds(15));
         }
+    }
+
+    [Fact]
+    public async Task ARefusedExecStopMarkerDoesNotSignalTheProvider()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var temp = new TempDirectory();
+        var deployment = Deployment(temp.Path, ("shared", "extended", true));
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await db.ExecuteOwnerAsync("INSERT INTO provider_grants(tenant_id,provider_id) SELECT tenant_id,'shared' FROM tenants");
+        await using var app = db.OpenApp();
+        var id = await db.TenantIdAsync();
+        var tenant = new TenantDb(app, id, await db.TakeLeaseAsync(id));
+        var drivers = await new ProviderGrants(deployment).LoadAsync(tenant, PostgresServer.Tenant, TenantProfile.Hosted, default);
+        using var hub = new NodeConnectionHub(Path.Combine(temp.Path, "native"));
+        await using var nodes = new NodeProviderRegistry(hub, deployment.Root["nodeProviders"]!.AsObject(), tenant: drivers);
+        await nodes.LifecycleAsync("create", "shared", "shared/job", new(), "s", "main", default);
+        var backend = await nodes.AdmitExecAsync("shared/job", default);
+        await using var manager = new LocalExecManager(temp.Path, _ => temp.Path, (_, _, _) => Task.CompletedTask,
+            documents: new PgStateDocuments(tenant))
+        {
+            ResolveProviderBackend = nodes.ResolveExecBackend,
+            ResolveProviderStop = (_, _, _, _) =>
+            {
+                // Stop was admitted while the lease was live. Fence just its marker write.
+                tenant.Close();
+                return Task.FromResult<ProviderExecBackend?>(backend);
+            },
+        };
+        await manager.ExecuteAsync("s", new() { ["command"] = "held", ["timeout"] = 1 }, default, backend: backend);
+        var job = Assert.Single(manager.Running("s"));
+        await Assert.ThrowsAsync<Foxwarm.Sessions.HostShuttingDownException>(() => manager.StopAsync("s", job.Id, default));
+        Assert.DoesNotContain(Calls(temp.Path), call => (string?)call["operation"] == "exec-stop");
     }
 
     [Fact]
