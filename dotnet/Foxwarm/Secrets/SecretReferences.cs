@@ -163,7 +163,7 @@ internal sealed class SecretUnavailableException(string message)
             consumer
                 + " references secret "
                 + string.Join(", ", missing.Select(name => "`" + name + "`"))
-                + ", which is not available. Check Setup > Secrets."
+                + ", which is not available. Check Management Center › Secrets."
         ) { Names = missing };
     }
 }

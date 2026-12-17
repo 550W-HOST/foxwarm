@@ -208,7 +208,7 @@ Isolation is no longer enforced and can no longer be set. At startup, before it 
 - it sets `defaultNode` to the bound Node when none is set, marks the Agent not inheritable, and records the bound Node on Sessions that had no Node;
 - when it cannot do this safely, for example because the Agent already has local rules, it installs a layer that blocks every call instead.
 
-The System view and the Main log list each migrated Agent. A blocked Agent stays blocked until an administrator replaces its rules. Review a generated layer like any other local layer; `explain_tool_authorization` shows which rule decided a call.
+Management Center › Agents and the Main log list each migrated Agent. A blocked Agent stays blocked until an administrator replaces its rules. Review a generated layer like any other local layer; `explain_tool_authorization` shows which rule decided a call.
 
 Inbound channel files now always land on `master` in the Agent's directory, and channel sends from migrated Agents are denied. Channel guests take their rules from `guestAgent.template`.
 

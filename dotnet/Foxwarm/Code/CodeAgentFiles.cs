@@ -29,7 +29,7 @@ internal sealed class CodeAgentFiles(IAgentStore store, string? agent, string pa
     private void RequireMutable(bool createDirectory = false)
     {
         if (path.Length == 0)
-            throw new CodeServiceException("NoPermissions", "Agent folders are managed in System › Agents.");
+            throw new CodeServiceException("NoPermissions", "Agent folders are managed in Management Center › Agents.");
         if (Shared && path == Skills.SharedDirectory && !createDirectory)
             throw new CodeServiceException("NoPermissions", "Only files and folders inside the shared skills folder can be changed.");
     }

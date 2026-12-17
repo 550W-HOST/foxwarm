@@ -5,7 +5,7 @@
 | Mechanism | What it grants | What it does not grant |
 | --- | --- | --- |
 | Instance token | Existing administrator WebUI/HTTP access | Authentication to inbound MCP |
-| Identity `surfaces.webui.sessions` | Chat, history, live events, and attachment uploads for selected Sessions | Setup, Code, terminal, management, or Agent/tool authority |
+| Identity `surfaces.webui.sessions` | Chat, history, live events, and attachment uploads for selected Sessions | Management Center, Code, terminal, or Agent/tool authority |
 | Identity `surfaces.mcp: {}` | Bearer authentication to the inbound MCP endpoint | Any concrete tool until policy allows it |
 | Identity `surfaces.webhook` | Verified event deliveries from one external service to one fixed Session at `/webhooks/<id>` | Sign-in, MCP, tools, replies, or choosing another Session |
 | Tool authorization policy | Allow/deny decisions for concrete calls | Entry credentials, new Agents/Sessions, or OS/network isolation |
@@ -18,7 +18,7 @@ One configured identity may declare both `webui` and `mcp` with the same token. 
 Resolve the installation's data directory and app configuration first; load the `foxwarm-maintenance` skill when that location is unknown. The default app file is `state/config.yaml` under the data directory. Preserve the existing app settings and identities when merging this example:
 </foxwarm-if>
 <foxwarm-if master-node="false">
-The app configuration is edited in WebUI Setup, on the Config tab. Preserve the existing app settings and identities when merging this example:
+The app configuration is edited in Management Center › Config file. Preserve the existing app settings and identities when merging this example:
 </foxwarm-if>
 
 ```yaml
@@ -61,10 +61,10 @@ Unknown fields are rejected. These tokens are explicit YAML values, not environm
 1. Confirm authority to change entry access and the intended exact Session bindings, Agent scopes, and surfaces. An Agent scope also grants access to future Sessions in that Agent.
 2. Read the current app configuration without disclosing its secret values. Merge only the requested identity changes.
 <foxwarm-if master-node="true">
-3. Save the complete app YAML through WebUI Setup's Config tab, or prepare a private complete candidate on `master` and invoke `set_config` with `target: config` and its `filePath`. The current permissions must allow the setter and reading the candidate. Do not use `mcp_config`: that tool manages outbound connections only. Webhook identities are the exception: `set_config` refuses to add or change them, so ask the user to configure webhooks in Setup.
+3. Save the complete app YAML through Management Center › Config file, or prepare a private complete candidate on `master` and invoke `set_config` with `target: config` and its `filePath`. The current permissions must allow the setter and reading the candidate. Do not use `mcp_config`: that tool manages outbound connections only. Webhook identities are the exception: `set_config` refuses to add or change them, so ask the user to configure webhooks in Management Center › Config file.
 </foxwarm-if>
 <foxwarm-if master-node="false">
-3. Save the complete app YAML through WebUI Setup's Config tab. Do not use `mcp_config`: that tool manages outbound connections only. Configure webhooks in WebUI Setup's Config tab as well.
+3. Save the complete app YAML through Management Center › Config file. Do not use `mcp_config`: that tool manages outbound connections only. Configure webhooks there as well.
 </foxwarm-if>
 4. Inspect the result. Supported saves update running identities and close affected connections on token rotation, deletion, surface removal, or WebUI scope changes. Unrelated identities and MCP contexts are preserved; a WebUI-only scope change does not reset that identity's MCP context. Other app settings remain startup-owned and are reported as requiring restart. If Main has no HTTP listener, adding MCP or a webhook requires an approved restart; an already-running HTTP listener can enable its first MCP or webhook identity immediately. Direct file edits do not trigger a reload.
 5. Check with the identity credential, not the administrator token, that the intended surface works and an unbound Session or undeclared surface is refused. Use a permitted read or another non-mutating operation when checking MCP tools.
@@ -75,7 +75,7 @@ For inbound endpoint/client configuration, follow the `mcp-management` skill and
 
 ## Restricted WebUI behavior
 
-The identity uses the normal WebUI login flow but receives a restricted chat root, not the administrator workbench. It can chat with selected existing Sessions and see their ordinary history and tool results. Setup, Code, terminal, debug, model controls, sidebar, popup/embedded management surfaces, and other unscoped routes remain administrator-only. Slash commands and mention-prefixed slash commands are rejected before command dispatch.
+The identity uses the normal WebUI login flow but receives a restricted chat root, not the administrator workbench. It can chat with selected existing Sessions and see their ordinary history and tool results. The Management Center, Code, terminal, debug, model controls, sidebar, popup/embedded management surfaces, and other unscoped routes remain administrator-only. Slash commands and mention-prefixed slash commands are rejected before command dispatch.
 
 Exact bindings resolve through committed old-to-current Session aliases. A completed move preserves exact-bound access through the old/new IDs when both resolve to the same live Session, including a move to another Agent. Agent scopes instead use the resolved Session's actual current Agent: a move out removes that scope's access, and an old ID prefix does not retain it. Missing or ambiguous references grant nothing. Binding one exact Session does not bind its siblings. Image access also requires a reference in the selected Session's committed history; arbitrary filesystem downloads are not granted.
 
@@ -83,7 +83,7 @@ A WebUI binding is not a safe substitute for limiting the bound Agent's tool pol
 
 ## Troubleshooting
 
-- **Login denied:** check the token's declared surface, privately verify the token, and confirm the change was applied through Setup Config or `set_config`, not only by editing the file.
+- **Login denied:** check the token's declared surface, privately verify the token, and confirm the change was applied through Management Center › Config file or `set_config`, not only by editing the file.
 - **Browser login works but `/mcp` fails:** cookies are not MCP authentication. Send one `Authorization: Bearer <identity-token>` header and declare `mcp: {}`; the instance token is not a valid substitute.
 - **Login succeeds but a Session is absent:** for an exact binding, verify that it and the requested ID resolve to the same live Session. For an Agent scope, check the Session's current Agent membership and refresh the list.
 - **MCP authentication works but calls fail:** entry access and concrete tool permission are separate. Inspect the [ordered policy](tool-policy.md), including earlier identity-neutral rules.

@@ -35,7 +35,7 @@ SOFTWARE.
 
 ## `@lobehub/icons-static-svg` v1.107.0
 
-The provider and model marks in Setup (`packages/webui/src/brandMarks.ts`) embed SVG
+The provider and model marks in Management Center → Models (`packages/webui/src/brandMarks.ts`) embed SVG
 artwork from `@lobehub/icons-static-svg` v1.107.0: the OpenAI, Anthropic, Claude, Gemini,
 DeepSeek, OpenRouter, xAI, Grok, Kimi, Zhipu, Qwen, MiniMax, Mistral, Meta, Groq, Ollama and
 LM Studio marks. The built WebUI carries this notice as `brand-marks.LICENSE.txt`.

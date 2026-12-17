@@ -39,7 +39,7 @@ internal sealed class TextRedactionChatService(
         {
             // Without the instance key no placeholder can be formed; never send the original.
             throw new TextRedactionException(
-                "Text redaction is unavailable because the instance key cannot be read; no model request was sent. Check Setup > Secrets.",
+                "Text redaction is unavailable because the instance key cannot be read; no model request was sent. Check Management Center › Secrets.",
                 false,
                 kind: TextRedactionFailureKind.Config
             );

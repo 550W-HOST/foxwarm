@@ -92,6 +92,10 @@ A **skill** is a reusable instruction/documentation pack. Bundled skills come wi
 
 The prompt contains a catalog of available skills; full skill documents are loaded on demand.
 
+### Management Center
+
+The WebUI's **Management Center** holds installation settings and status; it replaced the earlier Setup and System pages. In full mode, **Manage** at the top of the sidebar opens it with every section, including Agents, Nodes, Timers, Usage and Activity. In simple mode, **Menu › Model settings** opens it with the settings sections only: Models, Channels, MCP, Tool authorization, Secrets, Config file, Appearance and Notifications. Name a place as `Management Center › <section>`. The Chinese WebUI calls these 管理中心, 管理 (sidebar), 菜单 › 模型设置, and the sections 模型, 渠道, MCP, 工具授权, 密钥, 配置文件, Agent, 节点, 定时器, 用量 and 活动.
+
 ### Channel
 
 A **channel** is a user-facing message interface such as WebUI, Telegram, Matrix, WeChat Work, or Weixin.
@@ -103,11 +107,8 @@ Channels are configured in:
 state/config.yaml
 ```
 </foxwarm-if>
-<foxwarm-if master-node="false">
-Channels are configured in WebUI Setup, on the Config tab.
-</foxwarm-if>
 
-In current Foxwarm versions, channel edits from WebUI Setup are hot-reloaded: managed channels are stopped and started again without restarting the Foxwarm process.
+In the WebUI, channels are added and edited in **Management Center › Channels**, including Weixin sign-in; **Config file** shows the same settings as YAML. Saved channel changes are hot-reloaded: managed channels are stopped and started again without restarting the Foxwarm process.
 
 ### Models
 
@@ -118,10 +119,10 @@ Model provider configuration lives in:
 state/models.yaml
 ```
 
-The WebUI OOBE/Setup page can create this file. Foxwarm enters first-time OOBE when `state/models.yaml` is missing.
+The WebUI's first-run screen can create this file; Foxwarm shows it when `state/models.yaml` is missing. Afterwards, **Management Center › Models** edits it.
 </foxwarm-if>
 <foxwarm-if master-node="false">
-Model providers are configured in WebUI Setup, on the Models tab. Until a model is configured, the WebUI opens the model setup first.
+Model providers are configured in **Management Center › Models**. Until a model is configured, the WebUI opens the model setup first.
 </foxwarm-if>
 
 ### Memory
@@ -136,7 +137,7 @@ ToolScript is an automation layer for orchestrating tool calls and managed sessi
 
 ### Access identity and MCP
 
-An **access identity** is a configured entry credential with explicitly declared WebUI and/or MCP surfaces, or only a webhook surface. A WebUI identity can chat with bound existing Sessions without receiving administrator management access. Its browser scope does not grant tools or change those Sessions' Agent authority. A webhook identity lets one external service (GitHub, Cloudflare, monitoring) deliver verified events to one fixed Session, either as untrusted input or to a configured handler script; the user adds it in Setup, and agents cannot create one.
+An **access identity** is a configured entry credential with explicitly declared WebUI and/or MCP surfaces, or only a webhook surface. A WebUI identity can chat with bound existing Sessions without receiving administrator management access. Its browser scope does not grant tools or change those Sessions' Agent authority. A webhook identity lets one external service (GitHub, Cloudflare, monitoring) deliver verified events to one fixed Session, either as untrusted input or to a configured handler script; the user adds it in **Management Center › Config file**, and agents cannot create one.
 
 Foxwarm can connect outward to MCP tool servers and accept permitted external clients at its own `/mcp` endpoint. An MCP identity must also have concrete tool grants. Two Foxwarm instances can exchange explicit text replies when the calling Session starts notifications and the receiving Session sends to a server-provided channel destination; ordinary assistant output is not automatically forwarded.
 

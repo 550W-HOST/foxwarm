@@ -263,7 +263,7 @@ internal sealed record ModelRetryEvent(
         if (Explanation is null)
             return null;
         var response = Status is null ? Reason : Status + ": " + Reason;
-        return $"{Explanation} Check Setup → Models.\nProvider response: {response}";
+        return $"{Explanation} Check Management Center › Models.\nProvider response: {response}";
     }
 }
 

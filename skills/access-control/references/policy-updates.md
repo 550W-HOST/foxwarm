@@ -29,7 +29,7 @@ These examples require the existing permissions; they do not authorize changing 
 <foxwarm-if master-node="false">
 ## Read, merge, review, install
 
-An administrator can read the current tenant policy, preview a proposed replacement, and save it in Setup → Authorization. If another writer changed the policy, reopen it and merge the changes before saving again.
+An administrator can read the current tenant policy, preview a proposed replacement, and save it in Management Center › Tool authorization. If another writer changed the policy, reopen it and merge the changes before saving again.
 
 For an authorized Agent installation, prepare the complete replacement in the Agent folder. Preserve unrelated rules and their order. Compare the candidate against the active policy with `ctl config explain-auth`, then install it with `ctl config set tool-rules <candidate-path>`. The existing policy must permit the setter and the read of that file; the operator ceiling remains in effect. If the current policy is unavailable to you, ask the administrator for it rather than constructing a replacement from an excerpt.
 </foxwarm-if>
@@ -41,17 +41,17 @@ Persisted generic policy and legacy Agent rules naming `set_tool_rules` fail val
 ## Effect timing
 
 <foxwarm-if master-node="true">
-Main invalidates its policy cache immediately after a successful `set_config` or Setup → Authorization save, so the installed policy applies from the next tool call. Direct edits to `state/tool-authorization.yaml` on disk are picked up after the ten-second recheck window.
+Main invalidates its policy cache immediately after a successful `set_config` or Management Center › Tool authorization save, so the installed policy applies from the next tool call. Direct edits to `state/tool-authorization.yaml` on disk are picked up after the ten-second recheck window.
 </foxwarm-if>
 <foxwarm-if master-node="false">
 A successful install applies from the next authorization decision.
 </foxwarm-if>
 
 <foxwarm-if master-node="true">
-Identity edits use `set_config` with `target: config` or WebUI Setup Config and apply supported access changes immediately. Other app settings can require restart, as reported by the save result. Outbound MCP updates through `mcp_config` are different again: they publish live connection configuration without restarting. Do not use one lifecycle as a substitute for another.
+Identity edits use `set_config` with `target: config` or Management Center › Config file and apply supported access changes immediately. Other app settings can require restart, as reported by the save result. Outbound MCP updates through `mcp_config` are different again: they publish live connection configuration without restarting. Do not use one lifecycle as a substitute for another.
 </foxwarm-if>
 <foxwarm-if master-node="false">
-Identity edits are saved in WebUI Setup's Config tab and apply supported access changes immediately. Outbound MCP updates through `mcp_config` publish live connection configuration without a restart. Do not use one lifecycle as a substitute for another.
+Identity edits are saved in Management Center › Config file and apply supported access changes immediately. Outbound MCP updates through `mcp_config` publish live connection configuration without a restart. Do not use one lifecycle as a substitute for another.
 </foxwarm-if>
 
 ## Explain a decision before or without calling
@@ -86,7 +86,7 @@ It explains the active policy, including the operator's restrictions. A candidat
 4. If no rule matches, apply the internal default or external deny fallback.
 5. If policy allows the call, examine Agent-local layers, Node readiness/capabilities, own-attachment restrictions, and tool-local validation. Generic allow cannot override them.
 <foxwarm-if master-node="true">
-6. For a direct edit to `state/tool-authorization.yaml` outside `set_config` or Setup, allow the ten-second recheck window.
+6. For a direct edit to `state/tool-authorization.yaml` outside `set_config` or the Management Center, allow the ten-second recheck window.
 </foxwarm-if>
 
 | Symptom | Checks |

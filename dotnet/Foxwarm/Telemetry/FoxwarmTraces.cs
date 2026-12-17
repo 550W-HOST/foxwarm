@@ -97,7 +97,7 @@ internal sealed partial class FoxwarmTraces : IDisposable
         if (missing.Count != 0)
         {
             Console.Error.WriteLine(
-                "OTLP tracing disabled because a header secret is unavailable. Check Setup and restart Main."
+                "OTLP tracing disabled because a header secret is unavailable. Check Management Center › Secrets and restart the Main server."
             );
             return null;
         }

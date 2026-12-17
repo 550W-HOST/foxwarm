@@ -4159,7 +4159,7 @@
     {
       "path": "secret add",
       "summary": "Store a credential under a new secret name.",
-      "help": "Configuration can then refer to it as `${secret:NAME}`, and its value is hidden from tool output, Session history and model requests. Give exactly one source: --value, --file-path or --from-config. An existing name can't be replaced here; the user replaces values in Setup. Stored values can't be read back.",
+      "help": "Configuration can then refer to it as `${secret:NAME}`, and its value is hidden from tool output, Session history and model requests. Give exactly one source: --value, --file-path or --from-config. An existing name can't be replaced here; the user replaces values in Management Center › Secrets. Stored values can't be read back.",
       "ingress": [
         "model"
       ],
@@ -4179,7 +4179,7 @@
           "name": "description",
           "type": "string",
           "kind": "flag",
-          "help": "Optional one-line description shown in Setup and `ctl secret list`."
+          "help": "Optional one-line description shown in Management Center › Secrets and `ctl secret list`."
         },
         {
           "name": "value",

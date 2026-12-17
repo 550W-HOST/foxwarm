@@ -28,7 +28,7 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
 irm https://foxwarm.net/install-foxwarm.ps1 | iex
 ```
 
-For a new installation, the installer creates `./foxwarm` for the program and `./foxwarm-data` for data, then starts Foxwarm. The program's `data_dir` file remembers the data location. Open the printed WebUI URL and configure your provider in **Setup → Models** to start chatting. `foxwarm/foxwarmctl` (`foxwarmctl.cmd` on Windows) starts, stops and updates the installation.
+For a new installation, the installer creates `./foxwarm` for the program and `./foxwarm-data` for data, then starts Foxwarm. The program's `data_dir` file remembers the data location. Open the printed WebUI URL and configure your provider in **Management Center → Models** to start chatting. `foxwarm/foxwarmctl` (`foxwarmctl.cmd` on Windows) starts, stops and updates the installation.
 
 See the [installation guide](https://foxwarm.net/docs/installing/) for packages, requirements, custom paths, the desktop apps and control commands. The installer scripts are available to inspect: [Bash](install-foxwarm.sh) and [PowerShell](install-foxwarm.ps1).
 
@@ -50,7 +50,7 @@ defaults:
 
 `defaults` supports only these three fields. Each value resolves in order: individual model → concrete provider → `models.yaml.defaults` → legacy `config.yaml.llm` value → built-in default shown above. Context and output limits must be positive integers; configure the context limit to match your endpoint. Input-image optimization accepts `webp` or `jpeg` (with PNG for transparent images), without changing original images or generated-image settings. Provider-specific `extraFields` may still override requested output tokens. Compaction policy remains in `config.yaml.llm`.
 
-Save Models in Setup to apply changes to subsequent requests; an in-flight request retains its resolved configuration.
+Save Models in the Management Center to apply changes to subsequent requests; an in-flight request retains its resolved configuration.
 
 ## Agents, Sessions, and Nodes
 
@@ -62,7 +62,7 @@ Read more about [Agents and Sessions](https://foxwarm.net/docs/agents-sessions-m
 
 ## Channels
 
-Connect messaging platforms such as Telegram, Matrix, WeWork, Weixin, or QQ Bot to Foxwarm Sessions. Configure credentials and allowed users in **Setup → Config**; saving refreshes managed Channels.
+Connect messaging platforms such as Telegram, Matrix, WeWork, Weixin, or QQ Bot to Foxwarm Sessions. Configure credentials and allowed users in **Management Center → Channels**; saving refreshes managed Channels.
 
 See the [Channels guide](https://foxwarm.net/docs/channels/) for setup and access controls.
 

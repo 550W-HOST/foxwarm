@@ -5,7 +5,7 @@ Record the phone model, Android version, display resolution and APK version. Use
 ## Installation and setup
 
 - [ ] Install the APK on Android 11 or later. Launch Foxwarm Node; the setup page fits with status/navigation bars and the keyboard visible.
-- [ ] Create an Android Node in System → Nodes → New nodes. Scan its QR code. Confirm the displayed address and Node ID match. Check manual entry with a separate test Node.
+- [ ] Create an Android Node in Management Center → Nodes → New nodes. Scan its QR code. Confirm the displayed address and Node ID match. Check manual entry with a separate test Node.
 - [ ] Camera permission denial leaves manual entry usable. A non-Foxwarm QR code shows an error without replacing the current connection.
 - [ ] Enable accessibility. On Android 13+, follow Allow restricted settings if Android blocks the sideloaded app. Return to the app and confirm Accessibility enabled.
 - [ ] Open battery settings and select unrestricted battery use. Allow notifications, connect, and confirm the Node appears online in Foxwarm with its 14 base Android tools.

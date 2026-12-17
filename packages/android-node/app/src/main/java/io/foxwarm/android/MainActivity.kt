@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
         text("Connect this phone to your Main server.", 16)
         status = text("Stopped", 18)
         text("1 · Pair this phone", 20)
-        text("In Foxwarm, open System → Nodes → New nodes → Android and create a credential. Scan its QR code or enter the three fields below.")
+        text("In Foxwarm, open Management Center → Nodes → New nodes → Android and create a credential. Scan its QR code or enter the three fields below.")
         scan = button("Scan QR code") {
             scanCode.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                 .setPrompt("Scan the Android Node QR code").setBeepEnabled(false))

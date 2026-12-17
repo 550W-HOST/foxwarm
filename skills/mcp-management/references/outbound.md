@@ -4,7 +4,7 @@ This reference covers Foxwarm connecting to another tool server. It does not con
 
 ## Outbound configuration lifecycle
 
-- Use `ctl mcp set` (the `mcp_config` builtin) for connection settings. The former Setup Authorizations entry is not available; existing OAuth grants and administrator APIs remain intact.
+- Use `ctl mcp set` (the `mcp_config` builtin) for connection settings. The user can also add, edit, check and sign in to servers in Management Center › MCP; existing OAuth grants and administrator APIs remain intact.
 - A successful `mcp_config` call updates the live runtime configuration immediately. Existing HTTP caller connections are closed after the update, and subsequent discovery/calls use the change; **no Foxwarm restart is required**.
 - Do **not** manually edit the MCP state/config file. Manual file edits do not update the live cached configuration immediately and can leave disk and runtime behavior inconsistent.
 - Never print, copy into chat, or commit real tokens, environment secrets, private headers, or credentials. Use values supplied through an approved secret-handling path and keep diagnostic output redacted.
@@ -47,7 +47,7 @@ Pass `--env` and `--headers` as `@name` values or one JSON object text; repeat `
 
 ### Protocol version
 
-Use `ctl mcp set <name> --protocol-version 2025-11-25` for a server that requires the `initialize` handshake. The SDK also supports `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2026-07-28`. Pinning `2026-07-28` requires the peer to support `server/discover`. Omitting the option preserves an existing pin. To restore automatic negotiation, pass `--protocol-version @version` with `values: {"version": null}`, or clear the Protocol version field in Setup → MCP.
+Use `ctl mcp set <name> --protocol-version 2025-11-25` for a server that requires the `initialize` handshake. The SDK also supports `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2026-07-28`. Pinning `2026-07-28` requires the peer to support `server/discover`. Omitting the option preserves an existing pin. To restore automatic negotiation, pass `--protocol-version @version` with `values: {"version": null}`, or clear the Protocol version field in Management Center › MCP.
 
 ### Tool-call timeout
 
@@ -55,9 +55,9 @@ Use `ctl mcp set <name> --protocol-version 2025-11-25` for a server that require
 
 ## Administrator-managed OAuth
 
-The former **Setup → Authorizations** entry has been removed. No replacement MCP management page is currently exposed. Existing OAuth configuration, persisted grants, administrator management APIs and browser callback flow remain intact; authorized connections can continue using their stored grants. Do not direct users to a deleted button or claim that a new MCP page exists.
+**Management Center › MCP** shows each OAuth server's sign-in state and offers **Sign in** for a server that is not signed in. It does not list or revoke grants. Existing OAuth configuration, persisted grants, administrator management APIs and browser callback flow remain intact; authorized connections can continue using their stored grants.
 
-New or replacement browser consent must be arranged by the administrator through the retained administrator APIs, using an approved credential-handling path rather than asking for tokens or client secrets in chat. OAuth still uses startup app Config `url` as its public HTTPS callback/client-metadata prefix; localhost HTTP remains available for development. Static Authorization and OAuth remain mutually exclusive, and ordinary resource headers are not forwarded to authorization-server requests.
+Other browser consent, such as reauthorizing with another account, must be arranged by the administrator through the retained administrator APIs, using an approved credential-handling path rather than asking for tokens or client secrets in chat. OAuth still uses startup app Config `url` as its public HTTPS callback/client-metadata prefix; localhost HTTP remains available for development. Static Authorization and OAuth remain mutually exclusive, and ordinary resource headers are not forwarded to authorization-server requests.
 
 The selected account is deliberately shared by the instance. Existing tool permissions still apply and each caller retains a separate remote MCP context. Same-grant refresh preserves those contexts; explicit reauthorization may select another account and replaces them. Disconnect removes local account authorization without promising upstream revocation or rollback of running effects. Stdio continues to use environment credentials.
 

@@ -17,7 +17,7 @@ internal static class SecretConfigurationChanges
 {
     // Refusal when the secret part of a decision denies and its rule gives no reason.
     internal const string Denied =
-        "Tool authorization rules don't allow this call to send stored secrets ({0}) to a new destination. Ask the user to make this change in Setup or in the configuration file.";
+        "Tool authorization rules don't allow this call to send stored secrets ({0}) to a new destination. Ask the user to make this change in the Management Center or in the configuration file.";
 
     internal static string DeniedMessage(IEnumerable<string> names) =>
         string.Format(Denied, string.Join(", ", names.Select(name => "`" + name + "`")));

@@ -1,6 +1,6 @@
 # WebUI Themes
 
-Foxwarm WebUI themes are portable JSON files. Open **Setup → Appearance** to browse preview cards. Click a card to apply it to its Light/Dark slot; use its separate preview control to inspect its light/dark variants, apply it to either mode, or export it. Custom themes can also be deleted there. Import validates the file and opens its preview before applying. There is no clone action because the UI does not include a theme editor. **Auto** uses independently selected Light and Dark themes; manual **Light** or **Dark** uses the corresponding choice. The compact global settings menu exposes the same color-mode control for quick access and no theme-family/file operations.
+Foxwarm WebUI themes are portable JSON files. Open **Management Center → Appearance** to browse preview cards. Click a card to apply it to its Light/Dark slot; use its separate preview control to inspect its light/dark variants, apply it to either mode, or export it. Custom themes can also be deleted there. Import validates the file and opens its preview before applying. There is no clone action because the UI does not include a theme editor. **Auto** uses independently selected Light and Dark themes; manual **Light** or **Dark** uses the corresponding choice. The compact global settings menu exposes the same color-mode control for quick access and no theme-family/file operations.
 
 Theme packages and the active selection are stored in the current browser. They do not modify Foxwarm server configuration and do not follow an Agent or Session to another browser.
 
@@ -76,7 +76,7 @@ Semantic theme tokens style the WebUI and are adapted to xterm.js, CodeMirror, a
 
 ## Troubleshooting
 
-If a custom theme is malformed, Foxwarm skips it and keeps built-in themes available. If the selected theme no longer exists, the runtime falls back to Default. Use **Setup → Appearance → Export** before replacing or deleting a custom theme that you want to preserve.
+If a custom theme is malformed, Foxwarm skips it and keeps built-in themes available. If the selected theme no longer exists, the runtime falls back to Default. Use **Management Center → Appearance → Export** before replacing or deleting a custom theme that you want to preserve.
 
 ## Color-mode choices and upgrade behavior
 

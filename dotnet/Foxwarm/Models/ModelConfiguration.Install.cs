@@ -251,7 +251,7 @@ internal sealed partial class ModelConfiguration
 
     // Model-facing error copy; the coordinator owns its wording.
     internal const string WebhooksLockedError =
-        "set_config cannot add or change webhook identities. Ask the user to configure webhooks in Setup.";
+        "set_config cannot add or change webhook identities. Ask the user to configure webhooks in Management Center › Config file.";
 
     /// <summary>
     /// Model-reachable saves may keep or remove webhook identities but not add or change one:
