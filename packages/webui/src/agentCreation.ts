@@ -74,6 +74,8 @@ export type AgentSummary = {
   inheritable?: boolean
   defaultNode?: string | null
   defaultCwd?: string | null
+  /** Where a new Session starts as the runtime resolves it; null when it starts without a Node. */
+  startingNode?: string | null
   /** Frozen for an Agent transfer: its Sessions don't start new work until it is unfrozen. */
   frozenForTransfer?: boolean
 }
@@ -115,11 +117,13 @@ export function buildAgentCreationBody(agentId: string, settings?: Partial<Agent
 /**
  * Where a new Session of this Agent starts according to its saved settings: the default Node,
  * else the installation default (master when neither is set). The working directory applies
- * on that Node. Null when nothing chooses placement.
+ * on that Node. Null when nothing chooses placement. Node null: the runtime starts the Session
+ * without a Node (`startingNode: null`, a runtime without master), so no working directory applies.
  */
-export function agentStartLocation(agent: AgentSummary | undefined, installDefaultNode: string | null = null): { node: string; cwd: string | null } | null {
+export function agentStartLocation(agent: AgentSummary | undefined, installDefaultNode: string | null = null): { node: string | null; cwd: string | null } | null {
   const defaultNode = agent?.defaultNode || installDefaultNode
   if (!agent || !(defaultNode || agent.defaultCwd)) return null
+  if (agent.startingNode === null) return { node: null, cwd: null }
   return { node: defaultNode || 'master', cwd: agent.defaultCwd || null }
 }
 

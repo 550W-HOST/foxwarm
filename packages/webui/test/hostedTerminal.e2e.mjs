@@ -12,10 +12,11 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
-import { until } from './mainHostFixture.mjs'
+import { chooseManagementSection, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { INPUT, openPalette } from './globalSearchHelpers.mjs'
+import { readSelectOptions } from './selectDriver.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
@@ -25,6 +26,7 @@ if (missing && process.env.FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED) throw new Error
 const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
 const workbench = { en: await catalog('workbench'), 'zh-CN': await catalog('workbench', 'zh-CN') }
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
+const system = { en: await catalog('system'), 'zh-CN': await catalog('system', 'zh-CN') }
 const node = 'sandbox/svc'
 const WORKBENCH_STATE = 'foxwarm_workbench_state_v4'
 
@@ -226,6 +228,27 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     const agentTerminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal from the Agent files workspace', 30_000)
     await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
     assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(agentTerminal.id))).status, 200)
+
+    // Management › Sessions: the default Session, which still has no Node, is on no Node rather
+    // than master, in its row, its inspector and the Node filter.
+    for (const locale of ['en', 'zh-CN']) {
+      // A fresh layout without the Agent files tab of the step above.
+      await page.evaluate((locale, key) => { localStorage.setItem('foxwarm_locale_v1', locale); localStorage.removeItem(key) }, locale, WORKBENCH_STATE)
+      await page.reload({ waitUntil: 'networkidle0' })
+      await waitForWebUiReady(page)
+      await page.click('[data-sidebar-nav="management"]')
+      await chooseManagementSection(page, 'sessions')
+      await (await page.waitForSelector('[data-system-section="sessions"] [data-architecture-session-id="main"]')).click()
+      const inspector = '[data-architecture-inspector-session-id="main"]'
+      assert.equal(await (await page.waitForSelector(inspector + ' [data-inspector-no-node]')).evaluate(el => el.textContent), system[locale].text('system.sessions.inspector.noNode'))
+      assert.doesNotMatch(await page.$eval(inspector, el => el.textContent), /master/i)
+      assert.doesNotMatch(await page.$eval('[data-architecture-session-id="main"]', el => el.textContent), /master/i)
+      const nodeFilter = `[role="combobox"][aria-label="${system[locale].text('system.sessions.filter.node')}"]`
+      const nodeOptions = (await readSelectOptions(page, nodeFilter)).map(option => option.value)
+      assert.ok(nodeOptions.includes(node) && !nodeOptions.includes('master'), JSON.stringify(nodeOptions))
+      await shot(`hosted-sessions-inspector-no-node-${locale}.png`)
+    }
+    await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'en'))
 
     assert.deepEqual(masterRequests, [])
     assert.deepEqual(errors, [])

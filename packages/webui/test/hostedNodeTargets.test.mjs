@@ -92,3 +92,28 @@ test('a Session without a Node only offers directory launch targets', async () =
   const { orderNodeLaunchTargets } = await loadTypeScriptModule('../src/nodeLaunch.ts')
   assert.deepEqual(orderNodeLaunchTargets([{ id: 'gpu', displayName: 'gpu', online: true, services: {} }], null).map(item => item.id), ['gpu'])
 })
+
+test('the Sessions view places a Session without a Node on no Node only when master is absent', async () => {
+  const { filterArchitectureSessions, getArchitectureSessionNodeId } = await loadTypeScriptModule('../src/architectureOperations.ts')
+  const unset = { id: 'main', currentNode: null }
+  assert.equal(getArchitectureSessionNodeId(unset, false), null)
+  // File mode, and a runtime whose capability isn't known yet: the absent Node is master.
+  assert.equal(getArchitectureSessionNodeId(unset, true), 'master')
+  assert.equal(getArchitectureSessionNodeId(unset, null), 'master')
+  assert.equal(getArchitectureSessionNodeId({ id: 'w', currentNode: 'box' }, false), 'box')
+  assert.equal(getArchitectureSessionNodeId({ id: 'w', currentNode: null, runtimeState: { tool: { executionNode: 'gpu' } } }, false), 'gpu')
+  const sessions = [unset, { id: 'w', currentNode: 'box' }]
+  assert.deepEqual(filterArchitectureSessions(sessions, 'all', 'master', { masterOffered: false }).map(item => item.id), [])
+  assert.deepEqual(filterArchitectureSessions(sessions, 'all', 'master', { masterOffered: true }).map(item => item.id), ['main'])
+  assert.deepEqual(filterArchitectureSessions(sessions, 'all', '', { nodeId: 'master' }).map(item => item.id), ['main'])
+})
+
+test('a new Session the runtime starts without a Node shows no start Node', async () => {
+  const { agentStartLocation } = await loadTypeScriptModule('../src/agentCreation.ts')
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: null }), { node: null, cwd: null })
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultNode: 'gone', startingNode: null }), { node: null, cwd: null })
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultNode: 'box', defaultCwd: '/w', startingNode: 'box' }), { node: 'box', cwd: '/w' })
+  // File mode: no default Node starts on master.
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }), { node: 'master', cwd: '/w' })
+  assert.equal(agentStartLocation({ id: 'a', startingNode: null }), null)
+})

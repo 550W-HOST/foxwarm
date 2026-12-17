@@ -19,6 +19,7 @@ import { getArchitectureSessionNodeId } from '../architectureOperations'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
 import { formatDateTime, formatRelativeTime } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { useMasterNodeOffered } from '../masterNode'
 
 /** Pane width below which the table becomes a two-line list. */
 const NODE_TABLE_MIN_WIDTH = 640
@@ -75,11 +76,12 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   const [missingShown, setMissingShown] = useState(MISSING_PAGE)
   const ownPending = useNodePendingApprovals(!sharedPending)
   const pending = sharedPending ?? ownPending
+  const masterOffered = useMasterNodeOffered()
   const active = useMemo(() => {
     const result = new Map<string, number>()
-    for (const session of sessions) if (isSessionRuntimeActive(session)) { const id = getArchitectureSessionNodeId(session); result.set(id, (result.get(id) || 0) + 1) }
+    for (const session of sessions) if (isSessionRuntimeActive(session)) { const id = getArchitectureSessionNodeId(session, masterOffered); if (id) result.set(id, (result.get(id) || 0) + 1) }
     return result
-  }, [sessions])
+  }, [sessions, masterOffered])
   // Sessions can name a Node the directory no longer lists.
   const { rows, folded, foldedSessions } = useMemo(() => splitNodeRows(nodes, sessionCounts, startNodes, { loaded, directoryLoaded }), [nodes, sessionCounts, startNodes, loaded, directoryLoaded])
   const foldedRows = missingOpen ? folded.slice(0, missingShown) : []

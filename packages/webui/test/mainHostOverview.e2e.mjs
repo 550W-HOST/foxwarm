@@ -229,6 +229,11 @@ try {
   await page.click(`${trace} [data-overview-trace-action="inspect"]`)
   await page.waitForSelector('[data-management-section="sessions"]')
   await page.waitForSelector(`[data-architecture-session-id="${watch}"][data-architecture-session-selected="true"]`)
+  // With master, a Session without a Node is on master.
+  const inspector = `[data-architecture-inspector-session-id="${watch}"]`
+  const placement = await (await page.waitForSelector(inspector)).$$eval('dt', terms => Object.fromEntries(terms.map(term => [term.textContent, term.nextElementSibling.textContent])))
+  assert.deepEqual([placement.Node, placement['Node ID']], ['master', 'master'])
+  assert.equal(await page.$(`${inspector} [data-inspector-no-node]`), null)
 
   // zh-CN, with an approval waiting.
   await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))

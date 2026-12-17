@@ -30,6 +30,7 @@ import { webUiRealtime } from '../realtime'
 import { filterArchitectureSessions, getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
 import { makeVscodeWebUrl } from '../vscodeWeb'
 import { useI18n } from '../i18n/react'
+import { useMasterNodeOffered } from '../masterNode'
 
 // The Timeline shares Chat rendering pieces; load them only when it is opened.
 const SessionSequenceView = lazy(() => import('./SessionSequenceView'))
@@ -116,6 +117,7 @@ export default function SystemView({
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(currentSession || null)
   const visible = targets.some(target => target.active)
   const { nodes: nodeTargets, agentDefaultNode, previewSupport, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory({ enabled: visible })
+  const masterOffered = useMasterNodeOffered()
   // Before the first load completes or fails, Nodes the directory doesn't list yet are loading, not unavailable.
   const nodeTargetsSettled = nodeDirectoryLoaded || !!nodeTargetsError
   const navigateRef = useRef(navigate); navigateRef.current = navigate
@@ -349,9 +351,9 @@ export default function SystemView({
   }
 
   const visibleSessions = useMemo(
-    () => filterArchitectureSessions(sessions, statusFilter, searchQuery, { nodeId: nodeFilter, model: modelFilter })
+    () => filterArchitectureSessions(sessions, statusFilter, searchQuery, { nodeId: nodeFilter, model: modelFilter, masterOffered })
       .sort((left, right) => (right.lastMessageTime || 0) - (left.lastMessageTime || 0) || left.id.localeCompare(right.id)),
-    [sessions, statusFilter, searchQuery, nodeFilter, modelFilter],
+    [sessions, statusFilter, searchQuery, nodeFilter, modelFilter, masterOffered],
   )
   const nodeSessionCounts = useMemo(() => new Map(nodeCounts.map(item => [item.node, Number(item.count) || 0])), [nodeCounts])
   const modelOptions = useMemo(() => {
@@ -371,9 +373,9 @@ export default function SystemView({
   // Loaded Sessions per effective Node, counted once per Session list change.
   const loadedNodeCounts = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const session of sessions) { const nodeId = getArchitectureSessionNodeId(session); counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
+    for (const session of sessions) { const nodeId = getArchitectureSessionNodeId(session, masterOffered); if (nodeId) counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
     return counts
-  }, [sessions])
+  }, [sessions, masterOffered])
 
   const nodeMap = useMemo(() => new Map(displayNodes.map(node => [node.id, node])), [displayNodes])
   // Where Agents start: the installation default and each Agent's own start Node.
@@ -389,7 +391,8 @@ export default function SystemView({
   const inspectedParent = inspectedParentId ? sessionMap.get(inspectedParentId) || null : null
   const inspectedChildren = inspectedSession ? childrenMap.get(inspectedSession.id) || [] : []
   const inspectedChildTotal = inspectedSession ? childTotals.get(inspectedSession.id) ?? inspectedChildren.length : 0
-  const inspectedNode = inspectedSession ? nodeMap.get(getArchitectureSessionNodeId(inspectedSession)) || null : null
+  const inspectedNodeId = inspectedSession ? getArchitectureSessionNodeId(inspectedSession, masterOffered) : null
+  const inspectedNode = inspectedNodeId ? nodeMap.get(inspectedNodeId) || null : null
 
   const loadSessionRelationships = (sessionId: string, increment = 10) => {
     const targets = new Map(branchTargetsRef.current)

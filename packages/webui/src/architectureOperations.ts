@@ -17,7 +17,15 @@ export interface ArchitectureSessionLike {
   runtimeState?: SessionRuntimeState
 }
 
-export const getArchitectureSessionNodeId = (session: ArchitectureSessionLike): string => getResolvedSessionNodeId(session)
+/**
+ * The Node a Session is on in the Sessions view and its counts. A Session without a Node is on
+ * master, except where the runtime has confirmed it has none (`masterOffered === false`): then it
+ * is on no Node (null).
+ */
+export const getArchitectureSessionNodeId = (session: ArchitectureSessionLike, masterOffered: boolean | null): string | null => {
+  const nodeId = getResolvedSessionNodeId(session)
+  return nodeId === 'master' && masterOffered === false ? null : nodeId
+}
 
 export const matchesArchitectureStatus = (session: ArchitectureSessionLike, filter: ArchitectureStatusFilter): boolean => {
   if (filter === 'all') return true
@@ -34,6 +42,8 @@ export const getArchitectureSessionModel = (session: ArchitectureSessionLike): s
 export interface ArchitectureSessionFilters {
   nodeId?: string | null
   model?: string | null
+  /** The runtime's master capability, for Sessions without a Node. */
+  masterOffered?: boolean | null
 }
 
 export const filterArchitectureSessions = <T extends ArchitectureSessionLike>(
@@ -45,14 +55,15 @@ export const filterArchitectureSessions = <T extends ArchitectureSessionLike>(
   const normalizedQuery = query.trim().toLocaleLowerCase()
   return sessions.filter((session) => {
     if (!matchesArchitectureStatus(session, filter)) return false
-    if (filters.nodeId && getArchitectureSessionNodeId(session) !== filters.nodeId) return false
+    const nodeId = getArchitectureSessionNodeId(session, filters.masterOffered ?? true)
+    if (filters.nodeId && nodeId !== filters.nodeId) return false
     if (filters.model && getArchitectureSessionModel(session) !== filters.model) return false
     if (!normalizedQuery) return true
     const fields = [
       session.id,
       session.displayName,
       session.agent || 'main',
-      getArchitectureSessionNodeId(session),
+      nodeId,
       getArchitectureSessionModel(session),
       session.model,
       session.modelKey,

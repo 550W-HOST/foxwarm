@@ -75,6 +75,7 @@ export default {
   'system.sessions.inspector.agent': 'Agent',
   'system.sessions.inspector.node': 'Node',
   'system.sessions.inspector.nodeId': 'Node ID',
+  'system.sessions.inspector.noNode': 'No node',
   'system.sessions.inspector.cwd': 'CWD',
   'system.sessions.inspector.messages': 'Messages',
   'system.sessions.inspector.updated': 'Updated',

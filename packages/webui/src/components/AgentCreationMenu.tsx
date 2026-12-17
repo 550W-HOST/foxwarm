@@ -353,7 +353,7 @@ export default function AgentCreationMenu({
                   )}
                   {startLocation && (
                     <p data-creation-start-location className="mt-2 min-w-0 truncate text-xs text-fw-text-muted" title={startLocation.cwd || undefined}>
-                      {t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}
+                      {startLocation.node === null ? t('composer.node.none') : t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}
                       {startLocation.cwd && <> · <span className="font-mono">{startLocation.cwd}</span></>}
                     </p>
                   )}

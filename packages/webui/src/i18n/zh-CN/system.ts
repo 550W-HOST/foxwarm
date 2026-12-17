@@ -76,6 +76,7 @@ const zh: Translation<typeof en> = {
   'system.sessions.inspector.agent': 'Agent',
   'system.sessions.inspector.node': '节点',
   'system.sessions.inspector.nodeId': '节点 ID',
+  'system.sessions.inspector.noNode': '无节点',
   'system.sessions.inspector.cwd': '工作目录',
   'system.sessions.inspector.messages': '消息',
   'system.sessions.inspector.updated': '更新时间',
