@@ -164,7 +164,7 @@ internal sealed record DeploymentConfiguration(
 
     private static string? ReadOperatorPrompt(JsonObject root)
     {
-        if (!root.Remove("operatorPrompt", out var value))
+        if (!root.Remove("operatorPrompt", out var value) || value is null)
             return null;
         if (SessionWait.Text(value) is not { } text || text.Contains('\0') || Encoding.UTF8.GetByteCount(text) > 16 * 1024)
             throw new InvalidDataException("`operatorPrompt` must be a string of at most 16 KiB in UTF-8 without NUL characters.");

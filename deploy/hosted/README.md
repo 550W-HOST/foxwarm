@@ -130,7 +130,7 @@ A 404 for the tenant does not certify permanent erasure: a PUT accepted earlier 
 
 ## Deployment configuration
 
-The mounted YAML holds deployment settings such as `url`, `bot.httpHost`, `bot.httpPort`, `bot.enableWebUI`, `health.port`, `mesh.port`, `blobs` (required: `backend: s3` with its connection, or `backend: postgres`), `asrService`, `nodeProviders`, `journal.retentionDays`, `egress`, `platformModels` and `platformVector`. Tenant settings are stored in the database and edited through Setup in the WebUI. A replica refuses a tenant setting in this file, naming it. The file is read at start, so a change takes effect through a rolling restart. The keys and the split are described in [hosted configuration](../../docs/code-index/units/hosted-config.md).
+The mounted YAML holds deployment settings such as `url`, `bot.httpHost`, `bot.httpPort`, `bot.enableWebUI`, `health.port`, `mesh.port`, `blobs` (required: `backend: s3` with its connection, or `backend: postgres`), `asrService`, `nodeProviders`, `journal.retentionDays`, `egress`, [`operatorPrompt`](#operator-prompt), `platformModels` and `platformVector`. Tenant settings are stored in the database and edited through Setup in the WebUI. A replica refuses a tenant setting in this file, naming it. The file is read at start, so a change takes effect through a rolling restart. The keys and the split are described in [hosted configuration](../../docs/code-index/units/hosted-config.md).
 
 To offer [platform models](../../docs/code-index/units/hosted-platform-models.md) under one provider name, set the protocol and default connection on the provider. Each model can override `baseUrl` and `apiKeyFile` independently. A URL-only override sends the inherited credential and headers to the new endpoint. Mount each key at an absolute path readable by the runtime. Inline `apiKey` is refused. If every model specifies its own key file, omit the provider's `apiKeyFile`.
 
@@ -155,7 +155,7 @@ platformModels:
 
 To provide semantic history and memory search, set `platformVector.baseUrl` to an OpenAI-compatible base URL serving `qwen3-embedding:0.6b` with 1024 dimensions. If the server requires authentication, set `platformVector.apiKeyFile` to the absolute path of its mounted bearer key. A tenant without its own `vector` setting indexes its existing Archive on its next activation. These requests use deployment egress and do not consume the tenant's model budget. A private embedding service does not need an `egress.allow.hosted` exception; if a deployment deny rule covers it, use `egress.allow.operator` for its host.
 
-### Agent transfers
+### Operator prompt
 
 To add instructions to every tenant's default system prompt, set `operatorPrompt` in `deployment.yaml` (Helm: `deployment.operatorPrompt`). For example:
 
@@ -167,6 +167,8 @@ operatorPrompt: |-
 Use text suitable for all tenants and their model providers. Tenant administrators can read it in Agents → Prompt. The string can contain up to 16 KiB of UTF-8 text, with the same conditional blocks as the framework prompt. It follows the base and any simple-mode section and precedes the tenant's `00_SYSTEM.local.md` additions. A custom selection of prompt files replaces all these layers.
 
 Upgrade readers before adding the setting. Roll the replicas to change it. New snapshots use the current runtime's text; active Sessions pick it up at their usual snapshot refresh. The deployment YAML stays outside tenant exports, while existing Session snapshots and history can retain the rendered text.
+
+### Agent transfers
 
 By default, administrators can start Agent imports and exports. To pause new jobs and retries, set this in `deployment.yaml` and roll the replicas:
 

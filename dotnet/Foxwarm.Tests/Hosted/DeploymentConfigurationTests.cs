@@ -17,10 +17,15 @@ public sealed class DeploymentConfigurationTests
         Assert.Equal("Common guidance\nLiteral {slug}", deployment.ForTenant("example").OperatorPrompt);
         Assert.False(deployment.Root.ContainsKey("operatorPrompt"));
         Assert.Null(DeploymentConfiguration.Parse(prefix).OperatorPrompt);
-        Assert.Null(DeploymentConfiguration.Parse(prefix + "operatorPrompt: '   '").OperatorPrompt);
+        foreach (var blank in new[] { "operatorPrompt:", "operatorPrompt: null", "operatorPrompt: '   '" })
+        {
+            var absent = DeploymentConfiguration.Parse(prefix + blank);
+            Assert.Null(absent.OperatorPrompt);
+            Assert.False(absent.Root.ContainsKey("operatorPrompt"));
+        }
         var limit = new string('é', 8192);
         Assert.Equal(limit, DeploymentConfiguration.Parse(prefix + "operatorPrompt: " + limit).OperatorPrompt);
-        foreach (var invalid in new[] { limit + "x", "false", "null", "{}", "[]", "\"zero\\0byte\"" })
+        foreach (var invalid in new[] { limit + "x", "false", "123", "{}", "[]", "\"zero\\0byte\"" })
             Assert.Contains("operatorPrompt", Assert.Throws<HostedBootstrapException>(() =>
                 DeploymentConfiguration.Parse(prefix + "operatorPrompt: " + invalid)).Message);
         foreach (var profile in new[] { TenantProfile.Hosted, TenantProfile.Operator })
