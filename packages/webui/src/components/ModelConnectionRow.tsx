@@ -69,7 +69,8 @@ export default function ModelConnectionRow({
   }, [connectionSignature])
 
   const providerUrl = provider?.baseUrl ?? rawProvider?.baseUrl ?? ''
-  const providerHasKey = Boolean(rawProvider?.apiKey?.trim())
+  // Includes keys Main fills in from app settings, and references it couldn't resolve.
+  const providerHasKey = Boolean(provider?.hasKey || rawProvider?.apiKey?.trim())
 
   const startEdit = () => {
     setUrlDraft(connection?.baseUrl ?? '')
