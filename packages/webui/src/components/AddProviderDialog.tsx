@@ -379,6 +379,13 @@ export default function AddProviderDialog({
       if (!res.ok) throw new Error(data.error || `Failed to list models (${res.status})`)
       const models: ListedProviderModel[] = Array.isArray(data.models) ? data.models : []
       setListedModels(models)
+      if (existingProvider) {
+        // Adding to an existing provider ticks nothing for the user: models they left out of it
+        // stay out unless chosen again. A new listing keeps their choices that are still offered.
+        const offered = new Set([...models.map((m) => m.id), ...customAddedModels])
+        setSelectedModelIds((prev) => prev.filter((id) => offered.has(id)))
+        return
+      }
       // Pre-tick ONLY recommended models returned by the endpoint; when none are recommended,
       // leave selection and default empty until the user chooses.
       const recSet = new Set((svc?.recommendedModels ?? []).map((id) => id.toLowerCase()))
@@ -486,6 +493,17 @@ export default function AddProviderDialog({
         void runListModels({ serviceId: null, providerType: pType, baseUrl: nextUrl, apiKey: nextKey })
       }
     }
+  }
+
+  // A connection change (key, URL, API type) drops the listing. The selection keeps what the
+  // dialog still offers without it, the service's built-in models and IDs typed in, and drops
+  // models only the old listing offered, so nothing hidden is added.
+  const connectionChanged = () => {
+    invalidateListing()
+    const remaining = new Set([...knownForService.map((m) => m.id), ...customAddedModels])
+    const next = selectedModelIds.filter((id) => remaining.has(id))
+    setSelectedModelIds(next)
+    setDefaultModelId(next.includes(defaultModelId) ? defaultModelId : next[0] || '')
   }
 
   const toggleModel = (id: string) => {
@@ -692,9 +710,7 @@ export default function AddProviderDialog({
     (detected?.kind === 'env-ambiguous' && detected.choices.some((c) => Boolean(c.apiKey)))
 
   const changeProtocol = (value: string) => {
-    invalidateListing()
-    setSelectedModelIds([])
-    setDefaultModelId('')
+    connectionChanged()
     setProviderType(value)
   }
 
@@ -940,9 +956,7 @@ export default function AddProviderDialog({
                   data-add-base-url
                   value={baseUrl}
                   onChange={(e) => {
-                    invalidateListing()
-                    setSelectedModelIds([])
-                    setDefaultModelId('')
+                    connectionChanged()
                     // Changing endpoint URL clears any previously entered key so it cannot be sent elsewhere.
                     if (apiKey.trim()) setApiKey('')
                     setBaseUrl(e.target.value)
@@ -995,9 +1009,7 @@ export default function AddProviderDialog({
                   type={showKey ? 'text' : 'password'}
                   value={apiKey}
                   onChange={(e) => {
-                    invalidateListing()
-                    setSelectedModelIds([])
-                    setDefaultModelId('')
+                    connectionChanged()
                     setApiKey(e.target.value)
                   }}
                   placeholder={t('setup.models.add.apiKeyPlaceholder')}

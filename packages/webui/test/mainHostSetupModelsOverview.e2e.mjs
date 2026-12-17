@@ -469,7 +469,8 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
     const initiallyDisabled = await page.$eval('[data-add-confirm]', (b) => b.disabled)
     assert.equal(initiallyDisabled, true, 'no non-recommended models preselected')
 
-    // Tick a model, then change API key: selection and default must be cleared immediately.
+    // Tick a listed model, then change API key: the listing goes, and with it the tick on a model
+    // only that listing offered.
     await page.click('[data-add-model-row="custom-chat-model"] input[type="checkbox"]')
     assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), false)
     await page.type('[data-add-api-key]', 'x')
