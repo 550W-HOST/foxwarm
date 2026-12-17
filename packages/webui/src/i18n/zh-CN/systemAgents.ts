@@ -110,6 +110,7 @@ const zh: Translation<typeof en> = {
   'systemAgents.skills.new.invalid': '只能使用字母、数字、连字符和下划线。',
   'systemAgents.skills.new.reserved': '“{name}”不能用作技能名称。',
   'systemAgents.skills.new.exists': '这里已有 {name}。',
+  'systemAgents.skills.new.nested': '技能不能嵌套：这里已有 {name}。',
   'systemAgents.skills.template.description': '说明此技能做什么、何时使用。',
   'systemAgents.skills.error.load': '无法加载技能（{status}）',
   'systemAgents.skills.error.view': '无法加载此技能（{status}）',

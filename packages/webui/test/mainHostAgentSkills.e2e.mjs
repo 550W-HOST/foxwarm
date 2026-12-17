@@ -150,7 +150,7 @@ test('New skill in Shared creates the shared folder and opens the skill in Code'
   await shoot('skills-new-dialog-light.png', '[data-new-skill-dialog]')
   const file = join(agents, '@skills/handbook/SKILL.md')
   await opensInCode(() => page.click('[data-new-skill-create]'), file)
-  assert.equal(await readFile(file, 'utf8'), `---\nname: handbook\ndescription: ${en.text('systemAgents.skills.template.description')}\n---\n\n# handbook\n`)
+  assert.equal(await readFile(file, 'utf8'), `---\nname: "handbook"\ndescription: ${en.text('systemAgents.skills.template.description')}\n---\n\n# handbook\n`)
 
   await showSkills('main')
   await page.waitForSelector(row('shared', 'handbook'))
@@ -162,7 +162,7 @@ test('New skill in this Agent creates its skills folder; an existing name is ref
   await create('checklist', 'own')
   const file = join(agents, 'main/skills/checklist/SKILL.md')
   await opensInCode(() => page.click('[data-new-skill-create]'), file)
-  assert.match(await readFile(file, 'utf8'), /^---\nname: checklist\n/)
+  assert.match(await readFile(file, 'utf8'), /^---\nname: "checklist"\n/)
 
   await showSkills('main')
   await page.waitForSelector(row('own', 'checklist'))
@@ -213,6 +213,30 @@ test('an inheriting Agent lists skills by source, with overrides and rule access
   assert.equal(await text('[data-new-skill-error]'), en.text('systemAgents.skills.new.exists', { name: 'timer-automation' }))
   await page.click('[data-new-skill-name]', { clickCount: 3 }); await page.type('[data-new-skill-name]', 'notes')
   await page.waitForSelector('[data-new-skill-conflict="overridden"]')
+  // A skill can't sit inside another one in the same place.
+  await page.click('[data-new-skill-target="own"]')
+  await page.click('[data-new-skill-name]', { clickCount: 3 }); await page.type('[data-new-skill-name]', 'notes/today')
+  await page.click('[data-new-skill-create]')
+  assert.equal(await text('[data-new-skill-error]'), en.text('systemAgents.skills.new.nested', { name: 'notes' }))
+
+  // A failed refresh keeps the list and the open dialog with its draft.
+  const faults = await page.createCDPSession()
+  let refused = 0
+  faults.on('Fetch.requestPaused', ({ requestId }) => {
+    refused++
+    return faults.send('Fetch.fulfillRequest', { requestId, responseCode: 503, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from('{"error":"Service unavailable."}').toString('base64') })
+  })
+  await faults.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/agents/worker/skills' }] })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.waitForSelector('[data-skill-refresh-error]', { visible: true })
+  assert.equal(refused, 1)
+  assert.equal(await text('[data-skill-refresh-error] span'), 'Service unavailable.')
+  assert.deepEqual(await rowNames('own'), ['deploy', 'notes', 'private-notes'])
+  assert.equal(await page.$eval('[data-new-skill-name]', input => input.value), 'notes/today')
+  await faults.send('Fetch.disable'); await faults.detach()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.waitForSelector('[data-skill-refresh-error]', { hidden: true })
+  assert.equal(await page.$eval('[data-new-skill-name]', input => input.value), 'notes/today')
   await page.keyboard.press('Escape')
 
   if (screenshots) {

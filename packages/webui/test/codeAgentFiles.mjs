@@ -77,7 +77,7 @@ export async function checkHostedAgentSkills(page, api) {
     const frame = await active.contentFrame()
     await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('SKILL.md')), { timeout: 60_000 })
     const text = await page.evaluate(async path => (await fetch(`api/vscode-web/fs/read-file?${new URLSearchParams({ agentFiles: path })}`)).text(), file)
-    assert.match(text, new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n`))
+    assert.match(text, new RegExp(`^---\\nname: "${name}"\\ndescription: .+\\n---\\n`))
   }
   await create('[data-skill-group="shared"] [data-skill-group-new]', 'team-handbook', '/@skills/team-handbook/SKILL.md')
   await showSkills()

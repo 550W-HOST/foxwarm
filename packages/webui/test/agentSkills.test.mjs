@@ -15,7 +15,7 @@ async function loadAgentSkills() {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { groupAgentSkills, skillNameProblem, skillNameConflict, skillTemplate, skillCreationPlan, createSkill, SkillExistsError } = await loadAgentSkills()
+const { groupAgentSkills, skillNameProblem, skillNameConflict, nestedSkill, skillTemplate, skillCreationPlan, createSkill, SkillExistsError } = await loadAgentSkills()
 
 const skill = (name, sourceType, sourceAgent = null, overriddenBy = null) => ({
   name, description: null, sourceType, sourceAgent, runnable: false, access: 'load', overriddenBy, target: null,
@@ -66,8 +66,22 @@ test('a same-named skill already in the target, below it or above it is reported
   assert.equal(skillNameConflict(catalog, 'fresh', 'own'), null)
 })
 
-test('the template has the frontmatter the catalog reads', () => {
-  assert.equal(skillTemplate('team/research', 'Describe it.'), '---\nname: team/research\ndescription: Describe it.\n---\n\n# team/research\n')
+test('a skill cannot sit inside another skill in the same place', () => {
+  const skills = [skill('team/research', 'agent-local', 'worker'), skill('tools', 'shared'), skill('team', 'agent-inherited', 'base'), skill('docs', 'global')]
+  assert.equal(nestedSkill(skills, 'team', 'own'), 'team/research')
+  assert.equal(nestedSkill(skills, 'team/research/deep', 'own'), 'team/research')
+  assert.equal(nestedSkill(skills, 'tools/lint', 'shared'), 'tools')
+  // `/` boundaries: siblings and shared prefixes that aren't folders are fine.
+  for (const name of ['team/other', 'teams', 'team-research', 'team/researcher', 'team/research']) assert.equal(nestedSkill(skills, name, 'own'), null, name)
+  // Other places never conflict.
+  assert.equal(nestedSkill(skills, 'team', 'shared'), null)
+  assert.equal(nestedSkill(skills, 'tools/lint', 'own'), null)
+  assert.equal(nestedSkill(skills, 'docs/guide', 'shared'), null)
+})
+
+test('the template has the frontmatter the catalog reads, with the name quoted', () => {
+  assert.equal(skillTemplate('team/research', 'Describe it.'), '---\nname: "team/research"\ndescription: Describe it.\n---\n\n# team/research\n')
+  assert.match(skillTemplate('-', 'Describe it.'), /^---\nname: "-"\n/)
 })
 
 const physical = { workspace: { nodeId: 'master', path: '/data/agents/worker/skills' }, path: '/data/agents/worker/skills', exists: false }

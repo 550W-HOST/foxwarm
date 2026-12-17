@@ -110,6 +110,7 @@ export default {
   'systemAgents.skills.new.invalid': 'Use letters, digits, hyphens and underscores.',
   'systemAgents.skills.new.reserved': '“{name}” can’t be used as a skill name.',
   'systemAgents.skills.new.exists': '{name} already exists here.',
+  'systemAgents.skills.new.nested': 'Skills can’t be nested: {name} is already here.',
   'systemAgents.skills.template.description': 'Describe what this skill does and when to use it.',
   'systemAgents.skills.error.load': "Couldn't load the skills ({status})",
   'systemAgents.skills.error.view': "Couldn't load the skill ({status})",

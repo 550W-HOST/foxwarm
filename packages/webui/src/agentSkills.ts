@@ -107,9 +107,25 @@ export function skillNameConflict(skills: AgentSkill[], name: string, target: Sk
   return result
 }
 
-/** The `SKILL.md` a new skill starts with. */
+/**
+ * The skill in the chosen place that a new one would sit inside, or that would sit inside it: a
+ * skill folder can't hold another skill, so `team` and `team/research` can't both exist in one
+ * place. Skills in other places don't matter.
+ */
+export function nestedSkill(skills: AgentSkill[], name: string, target: SkillCreationTarget): string | null {
+  for (const skill of skills) {
+    if (skillSourceKind(skill) !== target) continue
+    if (skill.name.startsWith(name + '/') || name.startsWith(skill.name + '/')) return skill.name
+  }
+  return null
+}
+
+/**
+ * The `SKILL.md` a new skill starts with. The name is quoted: a valid name such as `-` isn't a
+ * YAML string on its own, and the quotes need no escaping for the characters a name may use.
+ */
 export function skillTemplate(name: string, description: string): string {
-  return `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`
+  return `---\nname: "${name}"\ndescription: ${description}\n---\n\n# ${name}\n`
 }
 
 const join = (root: string, relative: string) => `${root.replace(/\/+$/, '')}/${relative}`

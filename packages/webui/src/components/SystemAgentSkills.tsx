@@ -11,7 +11,7 @@ import { API_BASE_PATH } from '../config'
 import { t as translate } from '../i18n/core'
 import { useI18n } from '../i18n/react'
 import {
-  createSkill, groupAgentSkills, skillNameConflict, skillNameProblem, skillSourceKind, skillTemplate, SkillExistsError,
+  createSkill, groupAgentSkills, nestedSkill, skillNameConflict, skillNameProblem, skillSourceKind, skillTemplate, SkillExistsError,
   type AgentSkill, type AgentSkillCatalog, type AgentSkillGroup, type AgentSkillRoot, type SkillCreationTarget,
 } from '../agentSkills'
 
@@ -19,11 +19,12 @@ const linkButton = 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap ro
 
 /**
  * The Agent's skills, read again whenever the tab becomes visible or the window regains focus:
- * skills are edited in Code, which hides this section or takes another window.
+ * skills are edited in Code, which hides this section or takes another window. A failed refresh
+ * keeps the list it had, with the error beside it.
  */
 function useAgentSkills(agentId: string) {
   const visible = useContext(OverlayOwnerVisible)
-  const [state, setState] = useState<{ catalog: AgentSkillCatalog } | { error: string } | null>(null)
+  const [state, setState] = useState<{ catalog: AgentSkillCatalog | null; error: string } | null>(null)
   const [generation, setGeneration] = useState(0)
   useEffect(() => {
     const refresh = () => setGeneration(value => value + 1)
@@ -36,8 +37,10 @@ function useAgentSkills(agentId: string) {
     void fetch(`${API_BASE_PATH}/agents/${encodeURIComponent(agentId)}/skills`).then(async response => {
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error || translate('systemAgents.skills.error.load', { status: response.status }))
-      return { catalog: { skills: Array.isArray(payload.skills) ? payload.skills : [], local: payload.local, shared: payload.shared } as AgentSkillCatalog }
-    }).then(next => { if (live) setState(next) }, cause => { if (live) setState({ error: cause instanceof Error ? cause.message : String(cause) }) })
+      return { skills: Array.isArray(payload.skills) ? payload.skills : [], local: payload.local, shared: payload.shared } as AgentSkillCatalog
+    }).then(catalog => { if (live) setState({ catalog, error: '' }) }, cause => {
+      if (live) setState(current => ({ catalog: current?.catalog ?? null, error: cause instanceof Error ? cause.message : String(cause) }))
+    })
     return () => { live = false }
   }, [agentId, visible, generation])
   return { state, reload: () => setGeneration(value => value + 1) }
@@ -86,13 +89,16 @@ function NewSkillDialog({ agentId, catalog, initialTarget, onClose, onCreated }:
     return () => { window.clearTimeout(timer); document.removeEventListener('keydown', keydown) }
   }, [visible, creating])
   const trimmed = name.trim()
-  const conflict = trimmed && !skillNameProblem(trimmed) ? skillNameConflict(catalog.skills, trimmed, target) : null
+  const valid = !!trimmed && !skillNameProblem(trimmed)
+  const conflict = valid ? skillNameConflict(catalog.skills, trimmed, target) : null
   const exists = t('systemAgents.skills.new.exists', { name: trimmed })
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const problem = skillNameProblem(trimmed)
     if (problem) return setError(problem === 'required' ? t('systemAgents.skills.new.required') : problem === 'reserved' ? t('systemAgents.skills.new.reserved', { name: trimmed }) : t('systemAgents.skills.new.invalid'))
     if (conflict === 'exists') return setError(exists)
+    const nested = nestedSkill(catalog.skills, trimmed, target)
+    if (nested) return setError(t('systemAgents.skills.new.nested', { name: nested }))
     setCreating(true); setError('')
     try {
       const root = target === 'own' ? catalog.local : catalog.shared
@@ -224,11 +230,13 @@ export function SkillLayers({ agentId, onOpen, onShowAgent }: { agentId: string;
   const [viewing, setViewing] = useState<string | null>(null)
   const [creating, setCreating] = useState<SkillCreationTarget | null>(null)
   if (!state) return <div className="text-xs text-fw-text-muted">{t('common.loading')}</div>
-  if ('error' in state) return <div role="alert" className="rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{state.error}</div>
+  const retry = <button type="button" data-skill-retry className="shrink-0 font-medium underline-offset-2 hover:underline" onClick={reload}>{t('common.retry')}</button>
+  if (!state.catalog) return <div role="alert" data-skill-load-error className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger"><span>{state.error}</span>{retry}</div>
   const { catalog } = state
   const groups = groupAgentSkills(catalog.skills, agentId)
   return (
     <div data-skill-layers>
+      {state.error ? <div role="alert" data-skill-refresh-error className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-fw-danger-surface px-3 py-1.5 text-xs text-fw-danger"><span>{state.error}</span>{retry}</div> : null}
       <div className="mb-3 flex items-start justify-between gap-3">
         <p className="text-xs leading-5 text-fw-text-muted">{t('systemAgents.skills.intro')}</p>
         <button type="button" data-skill-new onClick={() => setCreating('own')} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"><Plus className="h-3.5 w-3.5" />{t('systemAgents.skills.new')}</button>
