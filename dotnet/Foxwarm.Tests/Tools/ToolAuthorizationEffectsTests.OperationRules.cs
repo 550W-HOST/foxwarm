@@ -69,6 +69,7 @@ public sealed partial class ToolAuthorizationEffectsTests
         );
         // An unavailable policy rejects them.
         var policyPath = manager.Authorization.PolicyPath;
+        Assert.NotNull(policyPath);
         await File.WriteAllTextAsync(policyPath, "version: 1\nrules: [{op: no.such, action: deny}]\n");
         manager.Authorization.Invalidate();
         Assert.Equal(

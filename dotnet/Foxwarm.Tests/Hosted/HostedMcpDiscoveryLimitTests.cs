@@ -19,7 +19,7 @@ public sealed class HostedMcpDiscoveryLimitTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var result = await fixture.CallAsync(fixture.First, "result", new() { ["kind"] = "large", ["length"] = 8192 }, deadline.Token);
         Assert.Contains("The response from peer was too large to process.", result!.ToJsonString());
-        Assert.Single((await peer.EventsAsync()).Where(item => (string?)item["kind"] == "effect"));
+        Assert.Single(await peer.EventsAsync(), item => (string?)item["kind"] == "effect");
     }
 
     [Fact]

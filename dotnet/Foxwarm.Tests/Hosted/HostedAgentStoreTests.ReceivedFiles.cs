@@ -34,7 +34,7 @@ public sealed partial class HostedAgentStoreTests
             document["document"] = new JsonObject { ["file_id"] = "note", ["file_name"] = "a.txt", ["mime_type"] = "text/plain" };
             peer.Push("a", document);
             await TelegramChannelTests.Until(() => f.Manager.Owners().Any(owner => owner.Entry.Snapshot().Queue.Any(item => item.Source?.ChannelId == "named")));
-            var receiver = Assert.Single(f.Manager.Owners().Where(owner => owner.Entry.Snapshot().Queue.Any(item => item.Source?.ChannelId == "named")));
+            var receiver = Assert.Single(f.Manager.Owners(), owner => owner.Entry.Snapshot().Queue.Any(item => item.Source?.ChannelId == "named"));
             Assert.NotEqual("main", receiver.Agent);
             var file = Assert.Single(f.Store.List(receiver.Agent, ".temp/channel-files/telegram"));
             var path = ".temp/channel-files/telegram/" + file.Name;

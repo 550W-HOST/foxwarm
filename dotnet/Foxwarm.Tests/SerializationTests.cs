@@ -35,7 +35,7 @@ public sealed class SerializationTests
         Assert.Equal(attack, JsonNode.Parse(literal)!.GetValue<string>());
         var html = McpOAuthRoutes.CallbackDocument(attack, attack);
         Assert.DoesNotContain("<img", html);
-        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(html, "</script>").Count);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "</script>"));
         Assert.Contains(literal, html);
     }
 

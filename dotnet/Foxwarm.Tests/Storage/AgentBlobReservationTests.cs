@@ -71,7 +71,7 @@ public sealed class AgentBlobReservationTests
         var head = SchemaMigrator.Embedded.Where(m => m.Version <= 1201).ToArray();
         var previous = head.Where(m => m.Version is not (1102 or 1103)).ToArray();
         await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, previous);
-        Assert.True(previous.Any(m => m.Version == 1201));
+        Assert.Contains(previous, m => m.Version == 1201);
         var applied = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, head);
         Assert.Equal(new[] { 1102, 1103 }, applied.Select(m => m.Version));
     }

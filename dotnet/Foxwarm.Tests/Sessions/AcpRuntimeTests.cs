@@ -151,8 +151,9 @@ public sealed partial class AcpRuntimeTests
         var beforeTool = history.First(row =>
             row["parts"]!.AsArray().Any(p => SessionWait.Text(p?["text"]) == "Writing the file.")
         );
-        Assert.True(
-            beforeTool["parts"]!.AsArray().Any(p => SessionWait.Text(p?["thinking"]) == "Thinking")
+        Assert.Contains(
+            beforeTool["parts"]!.AsArray(),
+            p => SessionWait.Text(p?["thinking"]) == "Thinking"
         );
         Assert.True(
             SessionWait.Number(beforeTool["__meta"]!["seq"])

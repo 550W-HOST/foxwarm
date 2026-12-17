@@ -52,7 +52,7 @@ public sealed partial class NodePreviewTests
             request.Headers.Add("Cookie", "foxwarm_token=" + Token);
             using var response = await browser.SendAsync(request);
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-            Assert.Equal(0, (await response.Content.ReadAsByteArrayAsync()).Length);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync());
         }
         // Unknown or malformed preview hosts are 404, never the WebUI.
         foreach (var host in new[] { $"abcdefghij.{Domain}", Domain, $"x.y.{Domain}", $"{((string)preview["id"]!)}--alpha.{Domain}" })

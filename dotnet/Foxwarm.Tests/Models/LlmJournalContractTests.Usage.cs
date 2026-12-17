@@ -59,7 +59,7 @@ public abstract partial class LlmJournalContractTests
         Assert.Equal(["<none>", "s-1", "s-gone"], sessions.Keys.Order().ToArray());
         Assert.Equal(["s-1", "s-gone"], store.UsageSessions(0, long.MaxValue).Order().ToArray());
 
-        var purposes = store.QueryUsage(Everything, "purpose").Select(cell => cell.Key).Order().ToArray();
+        var purposes = store.QueryUsage(Everything, "purpose").Select(cell => cell.Key).Order();
         Assert.Equal(["compact-plan", "normal-turn", "setup-test"], purposes);
         var providers = store.QueryUsage(Everything, "provider_key").ToDictionary(cell => cell.Key!);
         Assert.Equal(2, providers["prov"].Requests);

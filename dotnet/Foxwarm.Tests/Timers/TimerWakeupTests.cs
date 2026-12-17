@@ -62,7 +62,7 @@ public sealed class TimerWakeupTests
         await using var third = await Open(temp.Path, nomination, Deliver);
         Assert.Equal(1, calls);
         Assert.Equal(nomination, third.NextWakeup()!.Value.Cron);
-        Assert.Equal(1, third.Detail(nomination.TimerId, "main")["recentRuns"]!.AsArray().Count);
+        Assert.Single(third.Detail(nomination.TimerId, "main")["recentRuns"]!.AsArray());
     }
 
     [Fact]

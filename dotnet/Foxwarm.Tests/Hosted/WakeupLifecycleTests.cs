@@ -129,8 +129,10 @@ public sealed partial class WakeupLifecycleTests
             Assert.Equal(2, starts);
             Assert.Null(await db.ScalarAsync("SELECT 1 FROM tenant_wakeups"));
             var delivered = (await runtime!.Host.Sessions.GetExistingAsync(owner.Id))!.Entry.Snapshot();
-            Assert.Single(delivered.Queue.Select(Foxwarm.Sessions.SessionQueueJson.ToJson).Concat(delivered.History.Select(item => item.ToJson()))
-                .Where(item => item.ToJsonString().Contains("scheduled delivery", StringComparison.Ordinal)));
+            Assert.Single(
+                delivered.Queue.Select(Foxwarm.Sessions.SessionQueueJson.ToJson).Concat(delivered.History.Select(item => item.ToJson())),
+                item => item.ToJsonString().Contains("scheduled delivery", StringComparison.Ordinal)
+            );
             await scanner.DiscoverAsync(default);
                 await scanner.DrainAsync();
             Assert.Equal(2, starts);

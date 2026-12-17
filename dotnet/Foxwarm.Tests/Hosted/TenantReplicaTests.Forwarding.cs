@@ -113,11 +113,12 @@ public sealed partial class TenantReplicaTests
             var context = new DefaultHttpContext();
             var request = context.Request;
             request.Method = activate ? "POST" : "GET";
-            request.Host = new HostString(tenant + ".test");
+            var authority = tenant + ".test";
+            request.Host = new HostString(authority);
             request.Path = "/";
             context.Features.Get<IHttpRequestFeature>()!.RawTarget = "/";
             request.Headers[MeshAuthentication.Header] = edge.Sign(activate ? "activate" : "dispatch", boot,
-                tenant, active.Current(tenant)!.Id.TenantId, activate ? null : active.Current(tenant)!.Id.Epoch, request.Method, request.Host.Value, "/").Header;
+                tenant, active.Current(tenant)!.Id.TenantId, activate ? null : active.Current(tenant)!.Id.Epoch, request.Method, authority, "/").Header;
             await router.MeshAsync(context);
             return context.Response.StatusCode;
         }

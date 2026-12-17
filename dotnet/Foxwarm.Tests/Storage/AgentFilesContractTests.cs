@@ -359,7 +359,7 @@ public abstract class AgentFilesContractTests
             names.Order(StringComparer.Ordinal),
             files.List("alpha", "").Select(entry => entry.Name).Where(name => name is not "memory")
         );
-        Assert.Empty(files.List("beta", "").Where(entry => entry.Name != "memory"));
+        Assert.DoesNotContain(files.List("beta", ""), entry => entry.Name != "memory");
     }
 }
 

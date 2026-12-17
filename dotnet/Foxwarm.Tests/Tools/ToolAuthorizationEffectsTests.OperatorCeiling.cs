@@ -150,7 +150,7 @@ public sealed partial class ToolAuthorizationEffectsTests
         );
         Assert.Equal(
             [OperatorCeiling.Layer, null],
-            read.Assessment.Asking.Select(layer => layer.Layer).ToArray()
+            read.Assessment.Asking.Select(layer => layer.Layer)
         );
         Assert.Equal(600, read.Approval.TimeoutSeconds);
         Assert.Equal(["ops"], read.Approval.Approvers);
