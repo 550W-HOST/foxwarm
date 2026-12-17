@@ -201,17 +201,18 @@ try {
   holds.get('hold-watch')?.()
   await Promise.all([idle(main), idle(watch), idle(helper)])
 
-  // Idle, the page asks for no animation frames.
-  await sleep(4000)
-  const frameRequests = await page.evaluate(async () => {
-    let count = 0
+  // Idle rows linger before leaving the diagram. Once they leave, a workbench layout pass
+  // can still request a frame, but there must be a full 1.5 s without any animation frames.
+  await page.waitForFunction(() => !document.querySelector('[data-overview-session]'), { polling: 'mutation', timeout: 30000 })
+  await until(() => page.evaluate(async () => {
+    let requested = false
     const original = window.requestAnimationFrame
-    window.requestAnimationFrame = callback => { count++; return original.call(window, callback) }
-    await new Promise(done => setTimeout(done, 1500))
-    window.requestAnimationFrame = original
-    return count
-  })
-  assert.equal(frameRequests, 0)
+    window.requestAnimationFrame = callback => { requested = true; return original.call(window, callback) }
+    try {
+      await new Promise(done => setTimeout(done, 1500))
+      return !requested
+    } finally { window.requestAnimationFrame = original }
+  }), '1.5 seconds without frame requests on idle Overview', 10000)
 
   // Hidden, the page drops the topic; shown again, it starts from a fresh snapshot.
   const snapshots = received('overview-snapshot')
