@@ -2,6 +2,8 @@
 
 For developers and Agents changing shell execution, file-copy transfers, turn controls, or explicit waits. This page owns their observable meanings; [ToolScript and scheduled work](./automation-and-scheduled-work.md) owns program results, continuations and scheduled invocation. A Session turn, a shell process, a persisted script run, and a wait are different lifetimes; ending one does not imply that the others ended. [Messages and turns](./messages-and-turns.md) owns input/request boundaries, while [Nodes, workspaces, and permissions](./nodes-workspaces-and-permissions.md) owns placement and path authority.
 
+Product atlas journeys that show this behavior: [J03 conversation](../units/product-atlas.md#j03-conversation), [J05 background-work](../units/product-atlas.md#j05-background-work), [J15 tool-activity](../units/product-atlas.md#j15-tool-activity).
+
 ## Exec waits for a process; it does not lease its lifetime
 
 **Governing lifetime constraint; directly requested.** A tool wait may finish or be interrupted while its process continues. Foreground/background exec, completion events and log inspection derive from that separation; transport timeouts must not silently become process termination.

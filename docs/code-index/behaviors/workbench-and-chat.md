@@ -2,6 +2,8 @@
 
 For developers and Agents changing browser navigation, pane layouts, Chat reading, Code, or Terminal. A tab record, a mounted component, a backend Session, a Code iframe, and a PTY have different lifetimes. Layout visibility is not a command to stop background work.
 
+Product atlas journeys that show this behavior: [J03 conversation](../units/product-atlas.md#j03-conversation), [J10 settings](../units/product-atlas.md#j10-settings), [J11 mobile](../units/product-atlas.md#j11-mobile), [J12 simple-full](../units/product-atlas.md#j12-simple-full), [J14 files-code](../units/product-atlas.md#j14-files-code), [J16 workbench](../units/product-atlas.md#j16-workbench).
+
 ## Tabs select surfaces; panes arrange them
 
 The Workbench keeps browser-local tab records, each pane's ordered tabs and active selection, focused pane, split sizes, and collapse state. Reload restores the supported layout, not a snapshot of every component or runtime. Chat drafts, reader positions, Code preferences, and backend state have their own owners.

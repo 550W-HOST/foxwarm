@@ -2,6 +2,8 @@
 
 For developers and Agents changing history, working instructions, or Chat. This page owns the observable distinction between the current conversation, model context, historical originals, and durable Agent memory, including when instruction changes reach the model. It is not a transcript format specification. [Sessions and Agents](./sessions-and-agents.md) owns choosing, creating, and reorganizing the lifetime that uses this context.
 
+Product atlas journeys that show this behavior: [J04 session-list](../units/product-atlas.md#j04-session-list), [J07 memory](../units/product-atlas.md#j07-memory), [J15 tool-activity](../units/product-atlas.md#j15-tool-activity).
+
 ## Four things that are not interchangeable
 
 **Governing requirements; directly requested.** Keep historical originals retrievable after clear/deletion, let active context evolve independently, and distinguish reusable Agent instructions from conversation state. The storage, compaction and display designs linked below implement those separate lifetimes; their current file or cache layout is not the requirement.

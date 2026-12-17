@@ -2,6 +2,8 @@
 
 For developers and Agents changing execution placement, filesystem access, or Node lifecycle. A Node names an execution environment; a Session selects one, and a Provider exposes or manages it. None of these facts alone grants permission, creates an exclusive workspace, or establishes an operating-system sandbox.
 
+Product atlas journeys that show this behavior: [J08 agents](../units/product-atlas.md#j08-agents), [J13 nodes](../units/product-atlas.md#j13-nodes), [J14 files-code](../units/product-atlas.md#j14-files-code).
+
 ## Selection routes operations, not the whole Session
 
 **Governing placement constraint; directly selected.** A Node is an execution environment for supported capabilities, not a replacement Session owner or a permission identity. Provider composition and authenticated transports implement that distinction while Session history/control stay with their exact owner.

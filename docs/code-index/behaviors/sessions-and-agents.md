@@ -2,6 +2,8 @@
 
 For developers and Agents changing how work starts, is organized, or is retired. An Agent supplies a workspace and instruction sources; a Session owns a conversation and its work/settings. Opening a Chat, creating a Session, and creating an Agent are different actions. Neither Agent membership nor a parent link grants tool or environment authority.
 
+Product atlas journeys that show this behavior: [J04 session-list](../units/product-atlas.md#j04-session-list), [J07 memory](../units/product-atlas.md#j07-memory), [J08 agents](../units/product-atlas.md#j08-agents).
+
 ## Use an existing lifetime, start fresh, or fork
 
 Opening an existing Session selects its browser conversation; it does not allocate another Session or submit model work. Several Chats can observe the same backend lifetime. Browser tab/component behavior belongs to [Workbench and Chat](./workbench-and-chat.md#tabs-select-surfaces-panes-arrange-them).

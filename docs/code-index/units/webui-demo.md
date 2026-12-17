@@ -34,6 +34,8 @@ Builds a static, read-only copy of the real WebUI that the project website serve
 
 Regenerate after changes to the gallery script, showcase fixtures, or WebUI requests/responses that the snapshot must answer. The demo e2e test fails on any unrecorded request.
 
+The [product atlas](./product-atlas.md) reuses steps 1 and 2 through `generateData`: its `extraTurns` option adds the tours' scripted turns to the gallery's, and the result returns the driving context. `startMain({ models: false })` starts a Main with Models unconfigured, as a new installation is.
+
 ## Website integration
 
 `website/scripts/build-demo.mjs` runs from the website `prebuild` script. It installs `packages/webui` dependencies with `npm ci` when they are absent, builds the demo into ignored `website/public/demo/`, and Astro copies it to `dist/demo/`. Shared sources' package imports (such as `js-yaml`) fall back to the WebUI or website installs when the repository root has no install. Crawlers may fetch it (`robots.txt` has no disallow); the robots meta keeps it out of search results and the sitemap excludes it. The homepage links to it publicly ([D-website-public-demo](../modules/website.md#d-website-public-demo), user, 2026-11-15): its navigation opens `/demo/`, and the hero and feature sections open showcase Sessions directly through the WebUI's inbound `#session/<id>` route. Renaming or removing a linked showcase Session when regenerating the fixture breaks the website check.

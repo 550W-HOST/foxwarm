@@ -2,6 +2,8 @@
 
 For developers and Agents changing messaging adapters, conversation bindings, triggers, or reply delivery. A Channel translates platform input/output; a Session owns conversation processing. The Session does not choose a single reply destination from the message that started its turn. Use the linked technical owners for protocol and configuration details rather than treating this page as a platform setup guide.
 
+Product atlas journeys that show this behavior: [J06 channels](../units/product-atlas.md#j06-channels).
+
 ## Which identity or binding should I change?
 
 **Governing identity distinction; directly selected as channels gained multiple connections and bindings.** Protocol type, configured instance, platform conversation and attached Session are different identities. Routing/configuration designs below must preserve the intended target instead of inferring it from a similarly named field.

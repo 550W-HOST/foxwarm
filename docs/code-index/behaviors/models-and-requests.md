@@ -2,6 +2,8 @@
 
 For developers and Agents changing model selection, provider requests, or request attribution. This page describes the current TypeScript request path; sharing a model name or protocol with another runtime does not establish behavioral parity. [Messages and turns](./messages-and-turns.md) owns input/turn/request boundaries, [conversation and history](./conversation-and-history.md) owns what context contains, and [execution and waiting](./execution-and-waiting.md) owns turn controls.
 
+Product atlas journeys that show this behavior: [J01 first-run](../units/product-atlas.md#j01-first-run), [J02 models](../units/product-atlas.md#j02-models), [J09 usage-cost](../units/product-atlas.md#j09-usage-cost).
+
 ## Selection is not execution identity
 
 **Governing distinction; directly requested for virtual routing and trustworthy attribution.** A saved choice expresses intent; a concrete attempt records what ran. Routing, conditional instructions, usage and replay designs must preserve both without replacing historical evidence with a later configuration value.

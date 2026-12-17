@@ -2,6 +2,8 @@
 
 For developers and Agents changing Setup, configuration tools, or reload behavior. This page describes managed Main. Saving a file, publishing a live snapshot, updating a connection, and restarting a process are different outcomes; do not describe one as proof of all the others.
 
+Product atlas journeys that show this behavior: [J01 first-run](../units/product-atlas.md#j01-first-run), [J02 models](../units/product-atlas.md#j02-models), [J10 settings](../units/product-atlas.md#j10-settings), [J18 accounts](../units/product-atlas.md#j18-accounts).
+
 ## Supported saves install a complete validated candidate
 
 **Selected configuration contract; directly clarified for supported live saves.** Validate and persist the candidate before applying the affected runtime settings. Installer coordination implements that behavior while existing connections and in-flight work keep their separately defined lifetimes; file persistence and every downstream runtime effect are not one transaction.

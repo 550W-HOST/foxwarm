@@ -40,7 +40,9 @@ async function waitFor(check, label, timeoutMs = 60000, intervalMs = 150) {
   }
 }
 
-export async function generateData({ root, log = console.log }) {
+// extraTurns({ workspace }) adds scripted model turns for later callers, such as the product
+// atlas tours, which keep driving the same Main after the gallery.
+export async function generateData({ root, log = console.log, extraTurns }) {
   const dataRoot = root
   const startedAt = Date.now()
   await cp(join(demoRoot, 'fixtures/showcase'), dataRoot, { recursive: true })
@@ -48,7 +50,7 @@ export async function generateData({ root, log = console.log }) {
   await createWorkspace(workspace)
   const providerLog = []
   const model = await startScriptedModel({
-    turns: gallery.turns({ workspace }),
+    turns: [...gallery.turns({ workspace }), ...(extraTurns?.({ workspace }) || [])],
     log: line => { providerLog.push(line); if (verbose) log(`  model: ${line}`) },
   })
   Object.assign(process.env, gitIdentity)
@@ -125,7 +127,7 @@ export async function generateData({ root, log = console.log }) {
   if (model.unmatched.length) {
     log(`Unscripted model requests:\n${model.unmatched.join('\n---\n')}`)
   }
-  return { host, model, matrix, providerLog, dataRoot, startedAt }
+  return { host, model, matrix, providerLog, dataRoot, startedAt, ctx }
 }
 
 export async function generateSnapshot({ root, log = console.log }) {

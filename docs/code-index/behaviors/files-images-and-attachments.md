@@ -2,6 +2,8 @@
 
 For developers and Agents changing attachment ingress, model image input, file delivery, or file-backed published content and previews. Selecting a browser File, uploading bytes, saving a file, storing an image in history, showing a thumbnail, sending visual input to a model, and delivering a downloadable file are separate effects. Success at one boundary does not prove the others occurred.
 
+Product atlas journeys that show this behavior: [J03 conversation](../units/product-atlas.md#j03-conversation), [J14 files-code](../units/product-atlas.md#j14-files-code).
+
 ## From draft to retained input
 
 | Stage | Owned state and observable consequence |

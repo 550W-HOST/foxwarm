@@ -2,6 +2,8 @@
 
 For developers and Agents changing durable state, restart behavior, or failure handling. This page describes managed Main. Persistence preserves particular committed records; it does not preserve every in-memory phase, prove external side effects, or make all stores one transaction.
 
+Product atlas journeys that show this behavior: [J05 background-work](../units/product-atlas.md#j05-background-work).
+
 ## Identify the authority before interpreting a restart
 
 **Governing data-integrity boundary.** Direct decisions preserve separate active Session, historical Archive, catalog and derived-index roles; existing stored data independently constrains their readers. Recovery mechanisms must use the appropriate authority rather than treating whichever copy is available as interchangeable.
