@@ -27,6 +27,7 @@ const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
 const workbench = { en: await catalog('workbench'), 'zh-CN': await catalog('workbench', 'zh-CN') }
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
 const system = { en: await catalog('system'), 'zh-CN': await catalog('system', 'zh-CN') }
+const agentCreation = { en: await catalog('agentCreation'), 'zh-CN': await catalog('agentCreation', 'zh-CN') }
 const node = 'sandbox/svc'
 const WORKBENCH_STATE = 'foxwarm_workbench_state_v4'
 
@@ -247,6 +248,15 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
       const nodeOptions = (await readSelectOptions(page, nodeFilter)).map(option => option.value)
       assert.ok(nodeOptions.includes(node) && !nodeOptions.includes('master'), JSON.stringify(nodeOptions))
       await shot(`hosted-sessions-inspector-no-node-${locale}.png`)
+      // Agent settings: unset means no Node, master isn't a choice and the directory names no Node.
+      await chooseManagementSection(page, 'agents')
+      await (await page.waitForSelector('[data-architecture-agent-id="main"]')).click()
+      await (await page.waitForSelector('[data-agent-tab="settings"]')).click()
+      const defaultNode = '[data-agent-default-node]'
+      assert.equal(await (await page.waitForSelector(defaultNode + ' [data-select-value]')).evaluate(el => el.textContent), agentCreation[locale].text('agentCreation.settings.noDefaultNode'))
+      assert.equal(await page.$eval('[data-agent-default-cwd]', el => el.placeholder), '')
+      assert.ok(!(await readSelectOptions(page, defaultNode)).some(option => option.value === 'master'))
+      await shot(`hosted-agent-settings-no-node-${locale}.png`)
     }
     await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'en'))
 

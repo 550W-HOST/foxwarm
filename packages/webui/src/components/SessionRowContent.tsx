@@ -5,7 +5,8 @@ import type { Session } from './SessionListCore'
 import RuntimeBusySpinner from './RuntimeBusySpinner'
 import WaitReasonText from './WaitReasonText'
 import { getSessionRuntimeActivity, getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionRuntimeTone, getSessionWaitReason } from '../sessionRuntimeState'
-import { getResolvedSessionNodeId } from '../sessionNode'
+import { getSessionPlacementNodeId, getToolPlacementNodeId } from '../sessionNode'
+import { useMasterNodeOffered } from '../masterNode'
 import { getSessionQuestionAttention, questionAttentionLabel } from '../sessionQuestions'
 import { formatDateTime, formatRelativeTime } from '../i18n'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
@@ -171,7 +172,8 @@ export default function SessionRowContent({
   const hook = (name: string, value: string | true = true) => preview ? {} : { [name]: value }
   const runtimeStateName = getSessionRuntimeStateName(session)
   const showRuntimeBadge = session.runtimeState ? runtimeStateName !== 'idle' || !!session.runtimeState.compaction : !!session.busy
-  const resolvedNodeId = getResolvedSessionNodeId(session)
+  const masterOffered = useMasterNodeOffered()
+  const resolvedNodeId = getSessionPlacementNodeId(session, masterOffered)
   // The owner's live activity names what the Session is doing, and a wait's stated reason what it
   // waits for; the runtime summary keeps the operation, tool, Node or wait kind, and is the only
   // text for states with their own labels.
@@ -201,7 +203,7 @@ export default function SessionRowContent({
     </span>
   )
 
-  const nodeBadge = resolvedNodeId !== 'master' && (
+  const nodeBadge = resolvedNodeId && resolvedNodeId !== 'master' && (
     <span
       role="img"
       aria-label={t('common.nodeLabel', { node: resolvedNodeId })}
@@ -263,7 +265,7 @@ export default function SessionRowContent({
         key: field,
         node: <span {...hook('data-session-field', 'model')} title={t('sessionRow.model', { model: modelKey })}>{modelKey}</span>,
       })
-    } else if (field === 'node' && (session.currentNode !== null || session.runtimeState?.tool?.executionNode)) {
+    } else if (field === 'node' && resolvedNodeId && (session.currentNode !== null || getToolPlacementNodeId(session, masterOffered))) {
       fieldItems.push({
         key: field,
         node: (

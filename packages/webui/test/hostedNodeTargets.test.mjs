@@ -101,19 +101,46 @@ test('the Sessions view places a Session without a Node on no Node only when mas
   assert.equal(getArchitectureSessionNodeId(unset, true), 'master')
   assert.equal(getArchitectureSessionNodeId(unset, null), 'master')
   assert.equal(getArchitectureSessionNodeId({ id: 'w', currentNode: 'box' }, false), 'box')
-  assert.equal(getArchitectureSessionNodeId({ id: 'w', currentNode: null, runtimeState: { tool: { executionNode: 'gpu' } } }, false), 'gpu')
   const sessions = [unset, { id: 'w', currentNode: 'box' }]
   assert.deepEqual(filterArchitectureSessions(sessions, 'all', 'master', { masterOffered: false }).map(item => item.id), [])
   assert.deepEqual(filterArchitectureSessions(sessions, 'all', 'master', { masterOffered: true }).map(item => item.id), ['main'])
   assert.deepEqual(filterArchitectureSessions(sessions, 'all', '', { nodeId: 'master' }).map(item => item.id), ['main'])
 })
 
-test('a new Session the runtime starts without a Node shows no start Node', async () => {
+test('a running tool places a Session only on a real Node', async () => {
+  const { getSessionPlacementNodeId, getToolPlacementNodeId } = await loadTypeScriptModule('../src/sessionNode.ts')
+  const running = (currentNode, executionNode) => ({ currentNode, runtimeState: { tool: { name: 'tool', executionNode } } })
+  // Without master: an inline builtin or MCP call reports master, an Agent-folder read @agent.
+  assert.equal(getSessionPlacementNodeId(running(null, 'master'), false), null)
+  assert.equal(getSessionPlacementNodeId(running('box', 'master'), false), 'box')
+  assert.equal(getSessionPlacementNodeId(running(null, '@agent'), false), null)
+  assert.equal(getSessionPlacementNodeId(running('box', '@agent'), false), 'box')
+  assert.equal(getToolPlacementNodeId(running(null, 'master'), false), null)
+  // A real remote tool still wins over the Session's own Node.
+  assert.equal(getSessionPlacementNodeId(running('box', 'gpu'), false), 'gpu')
+  assert.equal(getToolPlacementNodeId(running('box', 'gpu'), false), 'gpu')
+  // File mode and an unknown capability: a master tool is on master, as before.
+  assert.equal(getSessionPlacementNodeId(running('box', 'master'), true), 'master')
+  assert.equal(getSessionPlacementNodeId(running('box', 'master'), null), 'master')
+  assert.equal(getSessionPlacementNodeId(running(null, '@agent'), true), 'master')
+  const { filterArchitectureSessions } = await loadTypeScriptModule('../src/architectureOperations.ts')
+  assert.deepEqual(filterArchitectureSessions([{ id: 'w', ...running('box', 'master') }], 'all', '', { nodeId: 'box', masterOffered: false }).map(item => item.id), ['w'])
+})
+
+test('New session starts on the Agent default, then the read installation default, then the resolved Node', async () => {
   const { agentStartLocation } = await loadTypeScriptModule('../src/agentCreation.ts')
-  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: null }), { node: null, cwd: null })
-  assert.deepEqual(agentStartLocation({ id: 'a', defaultNode: 'gone', startingNode: null }), { node: null, cwd: null })
-  assert.deepEqual(agentStartLocation({ id: 'a', defaultNode: 'box', defaultCwd: '/w', startingNode: 'box' }), { node: 'box', cwd: '/w' })
-  // File mode: no default Node starts on master.
-  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }), { node: 'master', cwd: '/w' })
-  assert.equal(agentStartLocation({ id: 'a', startingNode: null }), null)
+  // Before the directory answers, the registry's resolved Node stands in for the installation default.
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'box' }, undefined, false), { node: 'box', cwd: '/w' })
+  assert.deepEqual(agentStartLocation({ id: 'a', startingNode: 'box' }, undefined, false), { node: 'box', cwd: null })
+  // Once read, the live installation default decides, even against an older registry row.
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: null }, 'box', false), { node: 'box', cwd: '/w' })
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'box' }, null, false), { node: null, cwd: null })
+  assert.equal(agentStartLocation({ id: 'a', startingNode: 'box' }, null, false), null)
+  // The Agent's own default comes first.
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultNode: 'gpu', startingNode: 'box' }, 'box', false), { node: 'gpu', cwd: null })
+  // Master is no Node only when master is confirmed absent; file mode and unknown keep master.
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultNode: 'master', defaultCwd: '/w', startingNode: null }, undefined, false), { node: null, cwd: null })
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }, null, true), { node: 'master', cwd: '/w' })
+  assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }, undefined, null), { node: 'master', cwd: '/w' })
+  assert.equal(agentStartLocation({ id: 'a', startingNode: null }, undefined, false), null)
 })

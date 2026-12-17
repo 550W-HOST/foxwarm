@@ -115,16 +115,19 @@ export function buildAgentCreationBody(agentId: string, settings?: Partial<Agent
 }
 
 /**
- * Where a new Session of this Agent starts according to its saved settings: the default Node,
- * else the installation default (master when neither is set). The working directory applies
- * on that Node. Null when nothing chooses placement. Node null: the runtime starts the Session
- * without a Node (`startingNode: null`, a runtime without master), so no working directory applies.
+ * Where a new Session of this Agent starts: the Agent's own default Node, else the installation
+ * default once it has been read (`undefined` until then), else, before that read, the registry's
+ * resolved `startingNode`. With none of these it starts on master. Master means no Node (`node:
+ * null`, and no working directory) once the runtime has confirmed it has no master. The working
+ * directory applies on that Node. Null when nothing chooses placement.
  */
-export function agentStartLocation(agent: AgentSummary | undefined, installDefaultNode: string | null = null): { node: string | null; cwd: string | null } | null {
-  const defaultNode = agent?.defaultNode || installDefaultNode
-  if (!agent || !(defaultNode || agent.defaultCwd)) return null
-  if (agent.startingNode === null) return { node: null, cwd: null }
-  return { node: defaultNode || 'master', cwd: agent.defaultCwd || null }
+export function agentStartLocation(agent: AgentSummary | undefined, installDefaultNode: string | null | undefined, masterOffered: boolean | null): { node: string | null; cwd: string | null } | null {
+  if (!agent) return null
+  const resolved = installDefaultNode === undefined && agent.startingNode !== 'master' ? agent.startingNode : null
+  const chosen = agent.defaultNode || installDefaultNode || resolved
+  if (!chosen && !agent.defaultCwd) return null
+  const node = chosen || 'master'
+  return node === 'master' && masterOffered === false ? { node: null, cwd: null } : { node, cwd: agent.defaultCwd || null }
 }
 
 export function validateAgentId(agentId: string): string | null {

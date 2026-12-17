@@ -1,5 +1,5 @@
 import { getSessionRuntimeStateName, isSessionRuntimeActive, type SessionRuntimeState } from './sessionRuntimeState'
-import { getResolvedSessionNodeId } from './sessionNode'
+import { getSessionPlacementNodeId } from './sessionNode'
 
 export type ArchitectureStatusFilter = 'all' | 'active' | 'waiting' | 'queued'
 
@@ -17,15 +17,9 @@ export interface ArchitectureSessionLike {
   runtimeState?: SessionRuntimeState
 }
 
-/**
- * The Node a Session is on in the Sessions view and its counts. A Session without a Node is on
- * master, except where the runtime has confirmed it has none (`masterOffered === false`): then it
- * is on no Node (null).
- */
-export const getArchitectureSessionNodeId = (session: ArchitectureSessionLike, masterOffered: boolean | null): string | null => {
-  const nodeId = getResolvedSessionNodeId(session)
-  return nodeId === 'master' && masterOffered === false ? null : nodeId
-}
+/** The Node a Session is on in the Sessions view and its counts (`getSessionPlacementNodeId`). */
+export const getArchitectureSessionNodeId = (session: ArchitectureSessionLike, masterOffered: boolean | null): string | null =>
+  getSessionPlacementNodeId(session, masterOffered)
 
 export const matchesArchitectureStatus = (session: ArchitectureSessionLike, filter: ArchitectureStatusFilter): boolean => {
   if (filter === 'all') return true

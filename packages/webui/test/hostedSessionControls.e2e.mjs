@@ -19,6 +19,28 @@ before(async () => {
     import { InterleavedToolGroup } from './src/components/ToolTimelineItems'
     import { ApprovalDecisionForm } from './src/components/ApprovalCard'
     import { activityRuleLabel } from './src/activity'
+    import SessionRowContent from './src/components/SessionRowContent'
+    import { useNodeDirectory } from './src/useNodeDirectory'
+    import { setMasterNodeOffered, useMasterNodeOffered } from './src/masterNode'
+    function Directory() {
+      React.useState(() => { setMasterNodeOffered(null); return null })
+      const { reload, error } = useNodeDirectory()
+      const offered = useMasterNodeOffered()
+      window.reloadDirectory = reload
+      return <span id="directory" data-offered={String(offered)} data-error={error ? 'yes' : 'no'} />
+    }
+    // Detailed Sidebar rows without master: a running tool places the Session only on a real Node.
+    const placementRows = [
+      { id: 'inline', currentNode: null, tool: { name: 'run_script', executionNode: 'master' } },
+      { id: 'mcp', currentNode: 'box', tool: { name: 'search', executionNode: 'master' } },
+      { id: 'folder', currentNode: null, tool: { name: 'read', executionNode: '@agent' } },
+      { id: 'remote', currentNode: null, tool: { name: 'exec', executionNode: 'gpu' } },
+    ]
+    function PlacementRows() {
+      React.useState(() => { setMasterNodeOffered(false); return null })
+      return placementRows.map(row => <div key={row.id} data-row={row.id}><SessionRowContent title={row.id} detailedFields={{ node: true }} now={0}
+        session={{ id: row.id, currentNode: row.currentNode, busy: true, runtimeState: { state: 'running', processing: true, tool: row.tool } }} /></div>)
+    }
     const options = [{ id: 'box', label: 'box', online: true, selectable: true }]
     function Picker() {
       const [node, setNode] = React.useState(null)
@@ -28,6 +50,7 @@ before(async () => {
     let processing = false, stopping = false
     const session = () => ({ id: 'fixture/status', busy: false, messageCount: 1, historyVersion: 1, runtimeState: { state: 'idle', processing, stopping } })
     window.commands = []
+    window.directoryFails = false
     window.fetch = async (url, init) => {
       url = String(url)
       if (init?.method === 'POST' && url.includes('/message')) {
@@ -40,6 +63,7 @@ before(async () => {
         })
         return Response.json({accepted:true})
       }
+      if (url.endsWith('/nodes') && window.directoryFails) return Response.json({ error: 'unavailable' }, { status: 503 })
       return Response.json(url.includes('/history') ? { session: session(), messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.endsWith('/nodes') ? { nodes: options, masterNode: false } : url.includes('/models') ? { models: [] } : {})
     }
@@ -63,6 +87,8 @@ before(async () => {
     }
     const root = createRoot(document.getElementById('root'))
     if (location.search === '?picker') root.render(<Picker />)
+    else if (location.search === '?directory') { window.directoryFails = true; root.render(<Directory />) }
+    else if (location.search === '?rows') root.render(<PlacementRows />)
     else if (location.search === '?ceiling') {
       const rule = { layer: 'ceiling', id: 'operator-exec', reason: 'Operator review of commands', effect: 'ask' }
       root.render(<><span id="activity-rule">{activityRuleLabel(rule)}</span><ApprovalDecisionForm sessionId="s" onDecide={async () => {}} record={{ id:'a', status:'pending', canDecide:true, tool:{source:'builtin',name:'exec'}, approvers:[], rules:[rule] }} /></>)
@@ -95,6 +121,24 @@ test('a Session without a Node shows no selection and can be placed on a listed 
   assert.equal(await page.$('[data-node-picker-popup] [aria-pressed="true"]'), null)
   await page.click('[data-node-option="box"]')
   await page.waitForSelector(trigger + '[aria-label="Execution node: box"]')
+})
+
+test('a Management directory read records whether master exists; a failed one leaves it as it was', async () => {
+  await page.goto(fixtureUrl + '/?directory')
+  await page.waitForSelector('#directory[data-error="yes"]')
+  assert.equal(await page.$eval('#directory', el => el.dataset.offered), 'null')
+  await page.evaluate(() => { window.directoryFails = false; return window.reloadDirectory() })
+  await page.waitForSelector('#directory[data-offered="false"][data-error="no"]')
+  await page.evaluate(() => { window.directoryFails = true; return window.reloadDirectory() })
+  await page.waitForSelector('#directory[data-error="yes"]')
+  assert.equal(await page.$eval('#directory', el => el.dataset.offered), 'false')
+})
+
+test('without master a detailed Sidebar row names only a real running Node, else the Session Node', async () => {
+  await page.goto(fixtureUrl + '/?rows')
+  await page.waitForSelector('[data-row="remote"] [data-session-field="node"]')
+  const fields = await page.$$eval('[data-row]', rows => Object.fromEntries(rows.map(row => [row.dataset.row, row.querySelector('[data-session-field="node"]')?.textContent ?? null])))
+  assert.deepEqual(fields, { inline: null, mcp: 'box', folder: null, remote: 'gpu' })
 })
 
 test('an Agent-relative path with no master stays plain in the expanded tool row', async () => {

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews'
+import { recordDirectoryMasterNode } from './masterNode'
 
 /**
  * Directory/status only; pending approvals and setup credentials have separate owners.
- * `enabled: false` performs no reads and keeps the last published result.
+ * `enabled: false` performs no reads and keeps the last published result. A successful read also
+ * records the runtime's master capability (`masterNode.ts`); a failed one leaves it as it was.
  */
 export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {}) {
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>([])
@@ -24,6 +26,7 @@ export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {})
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || 'Could not load Nodes.')
       if (requestRef.current === request) {
+        recordDirectoryMasterNode(payload)
         setNodes(parseWebUiNodeTargets(payload))
         setAgentDefaultNode(parseAgentDefaultNode(payload))
         setPreviewSupport(current => {

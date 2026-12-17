@@ -1,3 +1,4 @@
+import { AGENT_FILES_WORKSPACE } from '../../shared/src/codeFileTarget'
 import type { SessionRuntimeState } from './sessionRuntimeState'
 
 export interface SessionNodeLike {
@@ -6,15 +7,24 @@ export interface SessionNodeLike {
 }
 
 /**
- * Effective execution node for a session: the node of the tool that is currently
- * running wins, then the session default node, then the built-in `master` node.
- * This mirrors the placement rule used by the Architecture view.
+ * The running tool's Node when it places the Session: the Agent folder endpoint never does, and
+ * `master` doesn't once the runtime has confirmed it has no master (`masterOffered === false`), where
+ * it only marks a builtin or MCP call that runs on no Node. Null when no tool places the Session.
  */
-export const getResolvedSessionNodeId = (session: SessionNodeLike): string => (
-  session.runtimeState?.tool?.executionNode
-  || session.currentNode
-  || 'master'
-)
+export const getToolPlacementNodeId = (session: SessionNodeLike, masterOffered: boolean | null): string | null => {
+  const node = session.runtimeState?.tool?.executionNode
+  if (!node || node === AGENT_FILES_WORKSPACE || (node === 'master' && masterOffered === false)) return null
+  return node
+}
 
-/** True when the session resolves to an execution node other than `master`. */
-export const isRemoteSessionNode = (session: SessionNodeLike): boolean => getResolvedSessionNodeId(session) !== 'master'
+/**
+ * Where a Session runs: the Node of a running tool that places it, then the Session's own Node,
+ * then `master`, except where the runtime has confirmed it has no master: then it is on no Node
+ * (null). While that is unknown, and in file mode, an absent Node is master. This mirrors the
+ * placement rule used by the Architecture view.
+ */
+export const getSessionPlacementNodeId = (session: SessionNodeLike, masterOffered: boolean | null): string | null => (
+  getToolPlacementNodeId(session, masterOffered)
+  || session.currentNode
+  || (masterOffered === false ? null : 'master')
+)

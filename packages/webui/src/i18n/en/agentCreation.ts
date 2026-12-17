@@ -42,6 +42,7 @@ export default {
   'agentCreation.settings.node': 'Node',
   'agentCreation.settings.installationDefault': 'Installation default ({node})',
   'agentCreation.settings.defaultNode': '{node} (default)',
+  'agentCreation.settings.noDefaultNode': 'No node (default)',
   'agentCreation.settings.offlineNode': '{node} · offline',
   'agentCreation.settings.cwd': 'Working directory',
   'agentCreation.settings.cwdPlaceholder': 'Absolute path on {node}',

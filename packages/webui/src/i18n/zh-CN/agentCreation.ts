@@ -43,6 +43,7 @@ const zh: Translation<typeof en> = {
   'agentCreation.settings.node': '节点',
   'agentCreation.settings.installationDefault': '实例默认（{node}）',
   'agentCreation.settings.defaultNode': '{node}（默认）',
+  'agentCreation.settings.noDefaultNode': '无节点（默认）',
   'agentCreation.settings.offlineNode': '{node} · 离线',
   'agentCreation.settings.cwd': '工作目录',
   'agentCreation.settings.cwdPlaceholder': '{node} 上的绝对路径',

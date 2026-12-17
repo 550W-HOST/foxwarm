@@ -9,6 +9,7 @@ import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } fr
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
 import { useI18n } from '../i18n/react'
+import { recordDirectoryMasterNode, useMasterNodeOffered } from '../masterNode'
 
 type CreationMode = 'agent' | 'session'
 /** Opens the New session dialog for a child of an existing Session. */
@@ -55,7 +56,9 @@ export default function AgentCreationMenu({
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
-  const [installDefaultNode, setInstallDefaultNode] = useState<string | null>(null)
+  // Undefined until the Node directory has answered.
+  const [installDefaultNode, setInstallDefaultNode] = useState<string | null | undefined>(undefined)
+  const masterOffered = useMasterNodeOffered()
   const [sessionAgent, setSessionAgent] = useState('')
   const [sessionId, setSessionId] = useState('')
   const [runtime, setRuntime] = useState<SessionRuntimeSelection>('foxwarm')
@@ -115,6 +118,7 @@ export default function AgentCreationMenu({
       .then(response => response.ok ? response.json() : null)
       .then(payload => {
         if (!payload || controller.signal.aborted) return
+        recordDirectoryMasterNode(payload)
         setNodes(parseWebUiNodeTargets(payload))
         setInstallDefaultNode(parseAgentDefaultNode(payload))
       })
@@ -248,7 +252,7 @@ export default function AgentCreationMenu({
 
   const selectedAgentDescription = mode === 'session' ? agents.find(agent => agent.id === sessionAgent)?.description?.trim() || '' : ''
   const selectedAgentFrozen = mode === 'session' && !!agents.find(agent => agent.id === sessionAgent)?.frozenForTransfer
-  const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode) : null
+  const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode, masterOffered) : null
 
   return (
     <div className="relative flex">
