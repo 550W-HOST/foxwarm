@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import type { EffectiveModelLeaf, EffectivePreview, ModelsYamlOutline } from '../setupModels'
+import { modelKeyChoices, type EffectivePreview, type ModelsYamlOutline } from '../setupModels'
 import { modelFieldClass, modelInlineFieldClass } from './modelUiHelpers'
 import Select, { type SelectOption } from './Select'
 
@@ -15,7 +15,10 @@ const VALID_ALIAS_NAME = /^[A-Za-z0-9._-]+$/
 export interface ModelKeysCardProps {
   outline: Extract<ModelsYamlOutline, { ok: true }>
   platformKeys: readonly string[]
-  effective: EffectivePreview | null
+  /** The latest `/effective` answer and the YAML it was computed from; it labels own models only for `yaml`. */
+  preview: { yaml: string; data: EffectivePreview } | null
+  /** The current models YAML, which `outline` describes. */
+  yaml: string
   onChangeDefaultModel: (modelKey: string) => void
   onChangeAdvisorModel: (modelKey: string | null) => void
   onSetAlias: (aliasKey: string, targetKey: string) => void
@@ -27,38 +30,15 @@ export interface ModelKeysCardProps {
  * own models file and can point at its own or at platform models, so both Models views show this
  * card. Hidden while there is no model to choose.
  */
-export default function ModelKeysCard({ outline, platformKeys, effective, onChangeDefaultModel, onChangeAdvisorModel, onSetAlias, onRemoveAlias }: ModelKeysCardProps) {
+export default function ModelKeysCard({ outline, platformKeys, preview, yaml, onChangeDefaultModel, onChangeAdvisorModel, onSetAlias, onRemoveAlias }: ModelKeysCardProps) {
   const { t } = useI18n()
   const [addingAlias, setAddingAlias] = useState(false)
   const [newAliasName, setNewAliasName] = useState('')
   const [newAliasTarget, setNewAliasTarget] = useState('')
   const [aliasError, setAliasError] = useState<string | null>(null)
 
-  const leavesByProvider = useMemo(() => {
-    const map = new Map<string, EffectiveModelLeaf[]>()
-    for (const leaf of effective?.models ?? []) {
-      const list = map.get(leaf.providerKey) ?? []
-      list.push(leaf)
-      map.set(leaf.providerKey, list)
-    }
-    return map
-  }, [effective])
-
   // Read-only platform models are valid destinations, never editable provider rows.
-  const concreteOptions = useMemo(() => {
-    const own = outline.providerOrder.flatMap((key) => {
-      const leaves = leavesByProvider.get(key)
-      if (leaves?.length) {
-        return leaves.map((leaf) => ({
-          value: leaf.key,
-          label: leaf.displayName && leaf.displayName !== leaf.modelId
-            ? `${leaf.key} · ${leaf.displayName}` : leaf.key,
-        }))
-      }
-      return outline.providers[key].modelIds.map((id) => ({ value: `${key}/${id}`, label: `${key}/${id}` }))
-    })
-    return own.concat(platformKeys.map(key => ({ value: key, label: key })))
-  }, [leavesByProvider, outline, platformKeys])
+  const concreteOptions = useMemo(() => modelKeyChoices(outline, preview, yaml, platformKeys), [outline, preview, yaml, platformKeys])
 
   // Only the default picker accepts aliases and virtual routes. With platform models, an unset
   // default leaves the choice to the platform.

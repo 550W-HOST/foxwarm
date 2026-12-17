@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -32,7 +32,6 @@ import {
 } from '../setupModels'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
 import { ApiKeyChip, ModelDialog, useModelFormatters } from './modelUiHelpers'
-import ModelKeysCard from './ModelKeysCard'
 
 type ConnectionState =
   | { kind: 'idle' }
@@ -42,7 +41,6 @@ type ConnectionState =
 
 interface ModelsOverviewProps {
   outline: ModelsYamlOutline
-  platformKeys: string[]
   effective: EffectivePreview | null
   effectiveCurrent: boolean
   effectiveLoading: boolean
@@ -56,10 +54,8 @@ interface ModelsOverviewProps {
   onOpenProviderSettings: (providerKey: string) => void
   onSelectModel: (leafKey: string) => void
   onRemoveModel: (providerKey: string, modelId: string) => void
-  onChangeDefaultModel: (modelKey: string) => void
-  onChangeAdvisorModel: (modelKey: string | null) => void
-  onSetAlias: (aliasKey: string, targetKey: string) => void
-  onRemoveAlias: (aliasKey: string) => void
+  /** The shared default model and aliases card, placed after the providers. */
+  keysCard: ReactNode
   onApplyCleanup: (items: readonly RedundantSetting[]) => Promise<boolean>
   onRemovePricingNote: (note: PricingNote) => void
 }
@@ -67,7 +63,6 @@ interface ModelsOverviewProps {
 
 export default function ModelsOverview({
   outline,
-  platformKeys,
   effective,
   effectiveCurrent,
   effectiveLoading,
@@ -81,10 +76,7 @@ export default function ModelsOverview({
   onOpenProviderSettings,
   onSelectModel,
   onRemoveModel,
-  onChangeDefaultModel,
-  onChangeAdvisorModel,
-  onSetAlias,
-  onRemoveAlias,
+  keysCard,
   onApplyCleanup,
   onRemovePricingNote,
 }: ModelsOverviewProps) {
@@ -701,15 +693,7 @@ export default function ModelsOverview({
         )}
       </div>
 
-      <ModelKeysCard
-        outline={outline}
-        platformKeys={platformKeys}
-        effective={effective}
-        onChangeDefaultModel={onChangeDefaultModel}
-        onChangeAdvisorModel={onChangeAdvisorModel}
-        onSetAlias={onSetAlias}
-        onRemoveAlias={onRemoveAlias}
-      />
+      {keysCard}
 
       {/* Also in this file */}
       {outline.otherEntries.length > 0 && (

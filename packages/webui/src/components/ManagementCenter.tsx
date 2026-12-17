@@ -279,7 +279,8 @@ export default function ManagementCenter({
     setSwitcherOpen(false)
     setQuery('')
     setAppearanceFocus(row.focus ?? null)
-    if (row.models && platform) writeModelsSource(row.models)
+    // Also while the catalog answer is pending: Models applies it if a catalog arrives.
+    if (row.models && platform !== null) writeModelsSource(row.models)
     onSelect(row.section)
   }
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {

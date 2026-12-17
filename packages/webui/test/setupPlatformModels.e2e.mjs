@@ -44,7 +44,7 @@ function status() {
     oobe: false,
     models: {
       exists, path: 'models.yaml', templatePath: 'models.template.yaml', providerCount: exists ? 1 : 0, defaultModel: exists ? 'mine/model' : null,
-      rawYaml: exists ? 'default: mine/model\nproviders:\n  mine:\n    providerType: openai-responses\n    baseUrl: https://models.example/v1\n    apiKey: key\n    models:\n      - model\n' : '',
+      rawYaml: scenario.rawYaml ?? (exists ? 'default: mine/model\nproviders:\n  mine:\n    providerType: openai-responses\n    baseUrl: https://models.example/v1\n    apiKey: key\n    models:\n      - model\n' : ''),
       hasPlaceholderSecrets: false, placeholderProviders: [],
       ...(scenario.collisions ? { platformNameCollisions: scenario.collisions } : {}),
     },
@@ -83,6 +83,12 @@ before(async () => {
   server = createServer((request, response) => {
     const path = new URL(request.url, 'http://fixture').pathname
     if (path === '/api/setup/status') return json(response, 200, status())
+    if (path === '/api/setup/models' && request.method === 'POST') {
+      let body = ''
+      request.on('data', (chunk) => { body += chunk })
+      request.on('end', () => { scenario.rawYaml = JSON.parse(body).yaml; scenario.saved = scenario.rawYaml; json(response, 200, {}) })
+      return
+    }
     // Models Overview loads these independently of platform usage. A missing preview
     // route would raise a second, unrelated alert after the editor's debounce.
     if (path === '/api/setup/models/services') return json(response, 200, { services: [], models: [] })
@@ -190,7 +196,9 @@ test('a tenant with only platform models starts on the platform view, read-only 
   await shoot(page, 'models-own-narrow')
   // The tenant editor scrolls above its Save action.
   await page.setViewport({ width: 880, height: 440 })
-  await page.click('[data-models-view="yaml"]')
+  // Leaving the phone layout moves the header actions; click whichever button is current.
+  await page.waitForSelector('[data-models-view="yaml"]', { visible: true })
+  await page.$eval('[data-models-view="yaml"]', (button) => button.click())
   await page.waitForSelector('[data-editor-ready="true"]', { visible: true })
   assert.ok(await page.evaluate(() => {
     const scroller = document.querySelector('[data-models-scroll]')
@@ -274,5 +282,17 @@ test('a platform budget of zero leaves an unconfigured tenant with something to 
   assert.equal(await text(page, '[data-setup-section="models"] [role="alert"]'), en.text('platformModels.loadFailed'))
   assert.equal(await page.$('[data-models-source]'), null)
   assert.ok(await page.$('[data-models-view="overview"]'))
+  await page.close()
+})
+
+test('removing the last alias of a platform-only file saves an empty mapping and keeps Add alias', async () => {
+  const page = await open({ platform: usage, ownModels: true, rawYaml: 'providers:\n  only: openai/gpt-6-luna\n' })
+  await page.waitForSelector('[data-platform-models]')
+  await page.click('[data-alias-row="only"] > button:last-child')
+  await page.waitForSelector('[data-alias-row="only"]', { hidden: true })
+  assert.ok(await page.$('[data-add-alias-btn]'), 'Add alias stays available')
+  await page.click('[data-models-save-bar] button')
+  await page.waitForSelector('[data-models-save-bar] [role="status"]')
+  assert.equal(scenario.saved, 'providers: {}\n')
   await page.close()
 })

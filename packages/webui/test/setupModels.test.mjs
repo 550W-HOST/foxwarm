@@ -849,3 +849,31 @@ providers:
   assert.deepEqual(c['merged-provider-headers/bare'], { merged: true })
   assert.deepEqual(c['direct/own'], { apiKey: 'synthetic-own-key' })
 })
+
+test('removing the last entry of a nested block map keeps an explicit empty mapping', () => {
+  // The last alias of a platform-only file: `providers:` alone would be null, which Main rejects.
+  assert.equal(mod.setAliasInYaml('providers:\n  only: cloud/gpt-6-luna\n', 'only', null), 'providers: {}\n')
+  assert.equal(mod.setAliasInYaml('default: only\nproviders:\n  advisor: cloud/gpt-6-luna\n', 'advisor', null), 'default: only\nproviders: {}\n')
+  assert.equal(mod.setAliasInYaml('providers:\r\n  only: cloud/gpt-6-luna\r\n', 'only', null), 'providers: {}\r\n')
+  // A comment between the key and the entry stays where it is.
+  assert.equal(mod.setAliasInYaml('providers:\n  # kept\n  only: cloud/gpt-6-luna\n', 'only', null), 'providers:\n  # kept\n  {}\n')
+  assert.equal(mod.removeProviderFromYaml('providers:\n  local:\n    baseUrl: http://127.0.0.1:9/v1\n    models: [m]\n', 'local'), 'providers: {}\n')
+  // Other entries are removed by their lines only, as before.
+  assert.equal(mod.setAliasInYaml('providers:\n  a: x/y\n  b: x/z\n', 'a', null), 'providers:\n  b: x/z\n')
+  // The emptied document stays editable: a new alias can be added.
+  const empty = mod.setAliasInYaml('providers:\n  only: cloud/gpt-6-luna\n', 'only', null)
+  assert.ok(mod.inspectModelsYaml(empty).ok)
+  assert.match(mod.setAliasInYaml(empty, 'fast', 'cloud/gpt-6-luna'), /fast: cloud\/gpt-6-luna/)
+})
+
+test('model key choices use the /effective preview only for the YAML it was computed from', () => {
+  const before = 'providers:\n  mine:\n    baseUrl: http://127.0.0.1:9/v1\n    models: [model]\n'
+  const after = 'providers:\n  mine:\n    baseUrl: http://127.0.0.1:9/v1\n    models: [changed]\n'
+  const preview = { yaml: before, data: { models: [{ key: 'mine/model', providerKey: 'mine', modelId: 'model', displayName: 'Model', fields: {} }] } }
+  const outline = mod.inspectModelsYaml(after)
+  assert.deepEqual(mod.modelKeyChoices(outline, preview, after, ['cloud/gpt-6-luna']).map((choice) => choice.value), ['mine/changed', 'cloud/gpt-6-luna'])
+  // The preview of the current text labels its models.
+  const current = { yaml: after, data: { models: [{ key: 'mine/changed', providerKey: 'mine', modelId: 'changed', displayName: 'Changed', fields: {} }] } }
+  assert.deepEqual(mod.modelKeyChoices(outline, current, after, []), [{ value: 'mine/changed', label: 'mine/changed · Changed' }])
+  assert.deepEqual(mod.modelKeyChoices(outline, null, after, []), [{ value: 'mine/changed', label: 'mine/changed' }])
+})

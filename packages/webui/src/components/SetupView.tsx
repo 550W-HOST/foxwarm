@@ -666,6 +666,20 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     </div>
   )
 
+  // Default model and aliases: one card, shown by the platform view and by Overview.
+  const keysCard = modelsOutline.ok ? (
+    <ModelKeysCard
+      outline={modelsOutline}
+      platformKeys={platformKeys}
+      preview={effectiveState}
+      yaml={rawModelsYaml}
+      onChangeDefaultModel={(modelKey) => updateModelsYaml(setDefaultModelInYaml(rawModelsYamlRef.current, modelKey))}
+      onChangeAdvisorModel={(modelKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, 'advisor', modelKey))}
+      onSetAlias={(aliasKey, targetKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, targetKey))}
+      onRemoveAlias={(aliasKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, null))}
+    />
+  ) : null
+
   const modelsBody = (
     <div className={modelsYamlShown && !forced ? 'foxwarm-setup-editor-section' : 'mx-auto flex w-full max-w-5xl flex-col'}>
       <div className={`flex shrink-0 flex-wrap items-start gap-3 ${forced ? 'justify-end' : 'justify-between'}`}>
@@ -752,23 +766,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       ) : platform && !showOwnModels ? (
         <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
           <PlatformModelsSection usage={platform} />
-          {modelsOutline.ok && <div className="mt-4">
-            <ModelKeysCard
-              outline={modelsOutline}
-              platformKeys={platformKeys}
-              effective={effectivePreview}
-              onChangeDefaultModel={(modelKey) => updateModelsYaml(setDefaultModelInYaml(rawModelsYamlRef.current, modelKey))}
-              onChangeAdvisorModel={(modelKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, 'advisor', modelKey))}
-              onSetAlias={(aliasKey, targetKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, targetKey))}
-              onRemoveAlias={(aliasKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, null))}
-            />
-          </div>}
+          {keysCard && <div className="mt-4">{keysCard}</div>}
         </div>
       ) : (
         modelsView === 'overview' && (
           <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
             <ModelsOverview
-              platformKeys={platformKeys}
               outline={modelsOutline}
               effective={effectivePreview}
               effectiveCurrent={isEffectiveCurrent}
@@ -785,18 +788,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
               onRemoveModel={(pKey, modelId) =>
                 updateModelsYaml(removeModelFromProviderInYaml(rawModelsYamlRef.current, pKey, modelId))
               }
-              onChangeDefaultModel={(modelKey) =>
-                updateModelsYaml(setDefaultModelInYaml(rawModelsYamlRef.current, modelKey))
-              }
-              onChangeAdvisorModel={(modelKey) =>
-                updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, 'advisor', modelKey))
-              }
-              onSetAlias={(aliasKey, targetKey) =>
-                updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, targetKey))
-              }
-              onRemoveAlias={(aliasKey) =>
-                updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, null))
-              }
+              keysCard={keysCard}
               onApplyCleanup={handleApplyCleanup}
               onRemovePricingNote={handleRemovePricingNote}
             />

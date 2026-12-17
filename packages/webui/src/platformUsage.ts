@@ -10,17 +10,23 @@ export type ModelsSource = 'platform' | 'own'
 const MODELS_SOURCE_KEY = 'foxwarm_models_source_v1'
 const MODELS_SOURCE_EVENT = 'foxwarm-models-source'
 
+// This page's latest choice, so the switch works even when storage refuses the write.
+let chosenSource: ModelsSource | null = null
+
 export const readModelsSource = (): ModelsSource => {
+  if (chosenSource) return chosenSource
   try { return localStorage.getItem(MODELS_SOURCE_KEY) === 'own' ? 'own' : 'platform' } catch { return 'platform' }
 }
 
 export const writeModelsSource = (source: ModelsSource) => {
+  chosenSource = source
   try { localStorage.setItem(MODELS_SOURCE_KEY, source) } catch { /* storage unavailable: the choice lasts until reload */ }
   window.dispatchEvent(new Event(MODELS_SOURCE_EVENT))
 }
 
 const subscribeModelsSource = (notify: () => void) => {
-  const storage = (event: StorageEvent) => { if (event.key === null || event.key === MODELS_SOURCE_KEY) notify() }
+  // Another window's choice replaces this page's.
+  const storage = (event: StorageEvent) => { if (event.key === null || event.key === MODELS_SOURCE_KEY) { chosenSource = null; notify() } }
   window.addEventListener(MODELS_SOURCE_EVENT, notify)
   window.addEventListener('storage', storage)
   return () => {

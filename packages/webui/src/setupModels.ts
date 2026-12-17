@@ -1508,6 +1508,16 @@ function trySpliceDeleteMapField(raw: string, map: YAMLMap, field: string): stri
   const valNode = pair.value as { range?: [number, number, number] } | null
   const endPos = valNode?.range ? valNode.range[1] : pair.key.range[1]
   const deleteEnd = lineEndOf(raw, Math.max(kStart, endPos - 1))
+  // An emptied nested block map would read as null, which the models document doesn't accept
+  // where it expects a mapping (`providers:` with its last alias removed): keep an explicit `{}`.
+  if (map.items.length === 1 && beforeKey.length > 0) {
+    const before = raw.slice(0, kLineStart)
+    const parentLine = /:[ \t]*(\r?\n)$/.exec(before)
+    if (parentLine) return verifySplicedYaml(`${before.slice(0, parentLine.index)}: {}${parentLine[1]}${raw.slice(deleteEnd)}`)
+    // Comments between the parent key and the entry stay; the value moves onto the entry's line.
+    const eol = raw.slice(Math.max(kStart, deleteEnd - 2), deleteEnd).match(/\r?\n$/)?.[0] ?? ''
+    return verifySplicedYaml(`${raw.slice(0, kStart)}{}${eol}${raw.slice(deleteEnd)}`)
+  }
   return verifySplicedYaml(raw.slice(0, kLineStart) + raw.slice(deleteEnd))
 }
 
@@ -2230,6 +2240,35 @@ export function applyRedundantCleanupInYaml(raw: string, items: readonly Redunda
  * values for every field. Used before applying redundant cleanup to guard against YAML anchors
  * or indirect dependencies causing an unintended change on another model.
  */
+/**
+ * Concrete model keys the default, advisor and alias pickers offer: the tenant's own models, then
+ * the read-only platform keys. A `/effective` preview only labels own models while it was
+ * computed from exactly `yaml`; otherwise the members come from `yaml` itself, so a renamed or
+ * removed model is never offered.
+ */
+export function modelKeyChoices(
+  outline: Extract<ModelsYamlOutline, { ok: true }>,
+  preview: { yaml: string; data: EffectivePreview } | null,
+  yaml: string,
+  platformKeys: readonly string[],
+): Array<{ value: string; label: string }> {
+  const leaves = new Map<string, EffectiveModelLeaf[]>()
+  if (preview && preview.yaml === yaml) {
+    for (const leaf of preview.data.models) leaves.set(leaf.providerKey, [...(leaves.get(leaf.providerKey) ?? []), leaf])
+  }
+  const own = outline.providerOrder.flatMap((key) => {
+    const current = leaves.get(key)
+    if (current?.length) {
+      return current.map((leaf) => ({
+        value: leaf.key,
+        label: leaf.displayName && leaf.displayName !== leaf.modelId ? `${leaf.key} · ${leaf.displayName}` : leaf.key,
+      }))
+    }
+    return outline.providers[key].modelIds.map((id) => ({ value: `${key}/${id}`, label: `${key}/${id}` }))
+  })
+  return own.concat(platformKeys.map((key) => ({ value: key, label: key })))
+}
+
 export function effectiveValuesIdentical(before: EffectivePreview, after: EffectivePreview): boolean {
   if (before.defaultKey !== after.defaultKey) return false
   if (before.models.length !== after.models.length) return false
