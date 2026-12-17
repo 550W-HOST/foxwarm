@@ -742,3 +742,24 @@ test('model test requests merge the model connection over the provider draft', (
   })
   assert.equal(mod.secretNameForModel('Relay', 'gpt-5.1/fast'), 'relay-gpt-5-1-fast-key')
 })
+
+test('unique secret names keep room for the numeric suffix', async () => {
+  const urls = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    urls.push(url)
+    const taken = urls.length < 3
+    return new Response(JSON.stringify(taken ? { code: 'secret_exists' } : {}), { status: taken ? 409 : 200 })
+  }
+  try {
+    const base = mod.secretNameForModel('relay-provider-with-a-long-name', 'vendor/some-really-long-model-identifier-2026')
+    assert(base.length >= 64)
+    const result = await mod.createUniqueSecret('/api', base, 'sk-synthetic')
+    assert.equal(result.ok, true)
+    assert.equal(new Set(urls).size, 3)
+    assert.match(result.name, /-3$/)
+    assert(result.name.length <= 64)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})

@@ -403,7 +403,9 @@ export async function createUniqueSecret(
 ): Promise<CreateSecretResult> {
   const safeBase = baseName.replace(/[^a-z0-9._-]+/gi, '-').toLowerCase().replace(/^[^a-z0-9]+/, '') || 'provider-key'
   for (let suffix = 1; suffix <= 50; suffix++) {
-    const candidate = (suffix === 1 ? safeBase : `${safeBase}-${suffix}`).slice(0, 64)
+    // Trim the base, not the suffix, so long names still step to distinct candidates.
+    const tail = suffix === 1 ? '' : `-${suffix}`
+    const candidate = safeBase.slice(0, 64 - tail.length) + tail
     try {
       const res = await fetch(`${apiBasePath}/setup/secrets/${encodeURIComponent(candidate)}`, {
         method: 'PUT',
