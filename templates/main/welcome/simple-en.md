@@ -2,7 +2,7 @@ Hi, I'm Foxwarm 🦊. Just tell me what you need: research, writing, organising 
 
 - I answer quick things straight away. Longer work runs in the background; you'll see its progress above the message box, and I'll tell you the results here.
 - Anything that needs your confirmation or answer also appears above the message box.
-- To talk about something else, choose **New topic** at the top right. I'll still remember the preferences you've told me.
+- To talk about something else, start a **New topic** with the pen button at the top right. I'll still remember the preferences you've told me.
 
 Things to try:
 

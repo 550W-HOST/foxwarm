@@ -3,7 +3,7 @@ Hi, I'm Foxwarm 🦊. I can research, write and debug code, work with files, run
 **How it fits together**
 
 - You're in `main`, the default Session of the default Agent `main`.
-- A **Session** is one conversation for one piece of work. Start another with **+** above the Session list.
+- A **Session** is one conversation for one piece of work. Start another with **New session** (the **+** button).
 - An **Agent** keeps long-term memory and files for its Sessions. One is enough to start with.
 - Commands and file work run on a **Node**. Ask me to create a sandbox, an isolated environment just for you, or connect your own computer as a Node. On your own computer, commands run without asking you first; if you'd like to confirm them, tell me and I'll add an approval rule.
 
