@@ -90,6 +90,7 @@ cp "$TEST_WORK/assets/\${url##*/}" "$out"`)
 for (const framework of [false, true]) test(`Darwin installer ${framework ? 'installs the chosen framework-dependent' : 'defaults to the native'} asset and verifies it with shasum`, unix, t => {
   const f = installer(t, framework), result = f.run(framework ? ['--framework-dependent'] : [])
   assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.doesNotMatch(result.stdout + result.stderr, /Checking existing data/)
   if (!framework) assert.match(result.stdout, /native package/)
   assert.equal(fs.readFileSync(path.join(f.work, 'downloads'), 'utf8'), assetName(f.target) + '\nSHA256SUMS\n')
   assert.equal(fs.readFileSync(path.join(f.work, 'inspected'), 'utf8'), 'inspected')

@@ -13,6 +13,19 @@ internal sealed record SessionUpgradeReport(
 )
 {
     internal bool CanSelect => !Issues.Any(issue => issue.Blocking);
+
+    internal void WriteTo(TextWriter output)
+    {
+        if (Sessions == 0 && Issues.Count == 0)
+            return;
+        foreach (var issue in Issues)
+            output.WriteLine(
+                $"Upgrade {(issue.Blocking ? "blocked" : "warning")}: {issue.Category}: {issue.Detail}"
+            );
+        output.WriteLine(
+            $"Upgrade inspection: sessions={Sessions}, historicalWorkerCursors={HistoricalCursors}, warnings={Issues.Count(issue => !issue.Blocking)}, blockers={Issues.Count(issue => issue.Blocking)}."
+        );
+    }
 }
 
 // One-shot inspection before source output selection. This never composes Main,
@@ -132,13 +145,7 @@ internal static partial class SessionUpgradeInspection
                 HostPaths.Capture(applicationRoot)
             );
             var report = Inspect(configuration.Paths, configuration.Access);
-            foreach (var issue in report.Issues)
-                Console.Error.WriteLine(
-                    $"Upgrade {(issue.Blocking ? "blocked" : "warning")}: {issue.Category}: {issue.Detail}"
-                );
-            Console.Error.WriteLine(
-                $"Upgrade inspection: sessions={report.Sessions}, historicalWorkerCursors={report.HistoricalCursors}, warnings={report.Issues.Count(issue => !issue.Blocking)}, blockers={report.Issues.Count(issue => issue.Blocking)}."
-            );
+            report.WriteTo(Console.Error);
             return report.CanSelect ? 0 : 1;
         }
         catch (Exception error)
