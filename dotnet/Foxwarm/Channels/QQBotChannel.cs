@@ -77,7 +77,7 @@ internal sealed partial class QQBotChannel : IManagedChannel
         this.sessions = sessions;
         this.router = router;
         this.health = health;
-        egress = sessions?.Capabilities.Egress ?? Foxwarm.Net.EgressPolicy.Unguarded;
+        egress = sessions.Capabilities.Egress;
         partTimeout = dependencies?.QQBotPartTimeout;
         now = dependencies?.Now ?? (() => DateTimeOffset.UtcNow);
         delay = dependencies?.Delay ?? Task.Delay;

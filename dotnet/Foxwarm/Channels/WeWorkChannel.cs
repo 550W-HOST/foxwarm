@@ -66,7 +66,9 @@ internal sealed partial class WeWorkChannel : IManagedChannel
             (int)Math.Clamp(requestedBytes == 0 ? 20000 : requestedBytes, 1, 20480),
             now,
             Text(config["aibot"]?["streamThinkFrame"]),
-            previous => SessionWait.Text(sessions.Catalog.Resolve(previous)["sessionId"])
+            sessions is null
+                ? null
+                : previous => SessionWait.Text(sessions.Catalog.Resolve(previous)["sessionId"])
         );
         websocketConfig = config["aibot"]?["websocket"] as JsonObject ?? new();
     }
