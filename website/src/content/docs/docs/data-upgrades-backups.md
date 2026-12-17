@@ -29,7 +29,7 @@ Changing the pointer selects a directory; it does not copy or move data. To move
 
 Back up the whole data directory as one restore set. Along with YAML configuration, it contains:
 
-- `agents/` memory and workspaces;
+- `agents/` memory and workspaces, and shared skills in `agents/@skills/`;
 - `state/models.yaml` and `state/config.yaml`;
 - access and Node tokens;
 - Session histories, archives, and recovery data;
@@ -38,6 +38,8 @@ Back up the whole data directory as one restore set. Along with YAML configurati
 Include Agent workspaces or other writable paths you have configured outside that directory. Keep credentials private in the backup as well as in the running installation.
 
 A live instance needs a SQLite-consistent online backup. A simpler option is to stop Foxwarm cleanly, confirm that it has stopped, and copy the complete data directory. Stop independent jobs that are still writing into the backup set as well. Copying only a `.sqlite` file while its writer is active can omit committed data still in the WAL. Restore databases and the rest of the state from the same snapshot.
+
+To back up or move a single Agent, see [Export and convert an Agent](/docs/agent-transfers/).
 
 ## Update a release installation
 

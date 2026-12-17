@@ -39,9 +39,15 @@ When the installer finishes, it starts Foxwarm and prints a sign-in link such as
 
 ## 2. Add a model
 
-Open the sign-in link. A new installation asks you to connect a model first. Choose your service, paste your API key, add a model (**Load models** lists what the service offers) and select **Test connection**. Then select **Save and continue**. You can change models later in **Setup → Models**.
+Open the sign-in link. A new installation first shows **Connect a model**:
 
-Prefer YAML? Switch the Models view to **YAML** and paste a provider configuration, for example:
+1. Choose your service, for example **OpenAI** or **Anthropic**. For a local server, a gateway or any other compatible endpoint, choose **Other service** and enter its **Base URL** and **API type**.
+2. Paste your API key and select **List models**. Foxwarm checks the key, shows **Connected** with the number of models found and selects the recommended ones.
+3. Check the **Default model**, then select **Save and continue**.
+
+Foxwarm then asks how you want to use it. **Simple** is one conversation where longer work runs in the background; **Full** is the complete workspace with several conversations side by side, files, terminals and every setting. You can switch later from the menu. To change models later, open **Model settings** from the menu (☰) in Simple mode, or **Management › Models** in Full mode.
+
+Prefer YAML? Choose **Edit YAML instead** on the first page and paste a provider configuration, for example:
 
 ```yaml
 default: my-provider/my-model

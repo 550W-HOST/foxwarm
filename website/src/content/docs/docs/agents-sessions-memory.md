@@ -15,7 +15,9 @@ agents/<agent>/memory/
 
 Every Markdown file there is added to the prompt of the Agent's Sessions. Use it for things that should hold across conversations: preferences, conventions, project facts, confirmed decisions. Common file names are `MEMORY.md`, `SOUL.md` (personality and working style) and `USER.md` (about you), but any `.md` file works.
 
-You can edit these files yourself or ask the agent to; it has dedicated memory tools. Keep routine progress in the conversation rather than in memory. Long conversations are [compacted and remain recallable](/docs/history-search/), so memory does not need to be a log.
+To see them in the WebUI, switch to Full mode, open **Management › Agents**, select the Agent and choose **Prompt**. It lists everything the Agent's Sessions receive in order: the Foxwarm framework prompt, your instance additions (`agents/00_SYSTEM.local.md`), memory inherited from other Agents and the Agent's own memory files. Selecting a file opens it in Code, which on a server installation needs an [optional download](/docs/installing/#optional-components).
+
+You can edit these files yourself or ask the agent to; it has dedicated memory tools. To find out what it remembers about something, or to change or remove an entry, you can also simply ask it. Keep routine progress in the conversation rather than in memory. Long conversations are [compacted and remain recallable](/docs/history-search/), so memory does not need to be a log.
 
 A file can apply to only some Sessions with frontmatter:
 
@@ -29,7 +31,7 @@ Only for main Sessions, except the experiments thread.
 
 Patterns match full Session IDs; `exclude-session` wins.
 
-`agents/00_SYSTEM.md` is a framework-wide prompt added to every Agent. Put instructions for all agents of the instance there, not in a single Agent's memory.
+`agents/00_SYSTEM.local.md` is added to the prompt of every Agent, after Foxwarm's own framework prompt. Put instructions for all agents of the instance there, not in a single Agent's memory.
 
 ### Sharing memory between Agents
 
@@ -92,6 +94,10 @@ Create an agent called ci-runner that can only run commands on build-box and rep
 ```
 
 The agent uses its `create_agent` tool with suitable rules and default Node. See [Delegate work](/docs/delegation/) for how Sessions in different Agents work together, and [Access control](/docs/access-control/) for the rule format.
+
+## Export an Agent
+
+To keep a copy of an Agent with its Sessions and files, or to move it to a new installation, export it from **Management › Agent transfers**. See [Export and convert an Agent](/docs/agent-transfers/).
 
 ## Where context lives
 

@@ -1,27 +1,40 @@
 ---
 title: Set up your first model
-description: Configure an OpenAI-compatible or Anthropic model provider in Foxwarm first-run Setup.
+description: Connect an OpenAI-compatible or Anthropic model provider during first-run setup, and change models later.
 sidebar:
   order: 2
 ---
 
-When the active data directory has no `state/models.yaml`, Foxwarm opens first-run Setup and keeps it open until you save a valid model configuration.
+When the active data directory has no `state/models.yaml`, Foxwarm opens first-run setup (**Connect a model**) and keeps it open until you save a valid model configuration.
 
 Open the WebUI using the installer's login URL. If you need to recover it, follow [Open the WebUI](/docs/installing/#open-the-webui).
 
 ## Add a provider
 
-First-run Setup opens on **Setup → Models** with a short form:
+First-run setup shows **Connect a model**:
 
-1. **Service** — pick OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, or **Other service** for any compatible endpoint. A service fills in the API type and base URL; you can change both.
-2. **API type** — `OpenAI-compatible (Chat Completions)`, `OpenAI Responses`, or `Anthropic Messages`.
-3. **API key** — required for hosted services. A local server such as Ollama can leave it empty.
-4. **Models** — select **Load models** to fetch the service's model list, then pick one, or type an exact model ID and press Enter. When the service reports a model's context and output limits, or that it can't read images, Setup saves that with the model.
-5. **Default model** — the model new conversations use.
+1. **Service.** Pick a hosted service such as OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter or xAI; **More services** lists further providers. Under **On this computer**, Ollama and LM Studio point at their usual local addresses, and **Other service** takes any compatible endpoint. A listed service fills in its address and API type.
+2. **Base URL and API type** (Other service only). Enter the API base, for example `https://api.example.com/v1`, and choose **Chat Completions**, **Responses**, **Responses over WebSocket** or **Anthropic Messages**. To reach a listed service through a proxy or gateway, use **Other service** with that address.
+3. **API key.** Required for hosted services; a local server can leave it empty. With **Save as secret** selected, Foxwarm keeps the key in its secret store and writes only a reference such as `${secret:openai-key}` into `models.yaml`.
+4. **Models.** Select **List models**. Foxwarm checks the key and address, shows **Connected** with the number of models it found and selects the recommended ones; **All** shows the rest. You can also type an exact model ID and press Enter. When the service reports a model's context and output limits, or that it can't read images, Foxwarm saves that with the model.
+5. **Default model.** The model new conversations use.
 
-Select **Test connection** to send one short message to the default model, then **Save models**. First-run Setup will not finish while the API key is still a placeholder or missing for a hosted service that needs one.
+**Advanced** sets the provider name and, for a listed service, the API type. **Adds to your configuration** previews the YAML that will be written. Select **Save and continue**. First-run setup will not finish while the API key is still a placeholder or missing for a hosted service that needs one.
 
-The form writes `models.yaml` for you. Switch to **YAML** at any time to see or edit the file directly. The YAML view is also where aliases, failover, several providers and other model options live. When a saved file uses settings like these, Setup opens it in YAML so nothing is lost.
+Next, Foxwarm asks whether you want **Simple** or **Full** mode. Simple is one conversation where longer work runs in the background; Full is the complete workspace with several conversations, files, terminals and every setting. You can switch at any time: in Simple mode from the menu (☰), in Full mode from the settings menu next to the gear button at the top of the sidebar.
+
+## Change models later
+
+Model settings live in **Management › Models**. In Simple mode, open the menu (☰) and choose **Model settings**. In Full mode, choose **Manage** at the top of the sidebar, then **Models**.
+
+- **Add provider** connects another service, with the same form as first-run setup.
+- Each provider lists its models with their context and output limits, reasoning effort, input types and prices. **Add models**, **Test connection** and **Provider settings** are under the list.
+- **Default model and aliases** sets the default model, the **Advisor** model and short alias names.
+- **Save models** applies the changes to the next request.
+
+**Test connection** checks that Foxwarm can reach the provider with its key, by listing the provider's models. It does not check every model ID you entered; a mistyped ID shows up when you send a message with that model.
+
+Switch to the **YAML** tab to see or edit the file directly; on the first-run page, choose **Edit YAML instead**. The YAML view is also where failover, several endpoints of one provider and other model options live. When a saved file uses settings like these, the model page opens it in YAML so nothing is lost.
 
 The same configuration in YAML looks like this:
 
@@ -36,13 +49,13 @@ providers:
       - my-model
 ```
 
-Use `openai-responses` for an endpoint implementing the Responses API, or `anthropic` for an Anthropic-compatible endpoint. A local OpenAI-compatible gateway can leave `apiKey` empty when the gateway does not require one. **Save models** validates the YAML and resolves the model entries; only **Test connection** or your first message sends a live request.
+Use `openai-responses` for an endpoint implementing the Responses API, or `anthropic` for an Anthropic-compatible endpoint. A local OpenAI-compatible gateway can leave `apiKey` empty when the gateway does not require one. Saving validates the YAML and resolves the model entries; only **List models**, **Test connection** or your first message contacts the provider.
 
 :::caution
 Keep real API keys in your own `foxwarm-data/state/models.yaml`. Do not commit that file or paste credentials into public issues, docs, or screenshots.
 :::
 
-## Files used by Setup
+## Files used by model and app settings
 
 - Model configuration: `foxwarm-data/state/models.yaml`
 - Application and Channel configuration: `foxwarm-data/state/config.yaml`
@@ -50,22 +63,22 @@ Keep real API keys in your own `foxwarm-data/state/models.yaml`. Do not commit t
 
 These paths follow the custom data directory if you chose one.
 
-On a new installation, saving models in first-run Setup also creates `state/config.yaml` with `sessionAutoTitle: true`, which names each new Session after its first reply. An existing `config.yaml` is never edited, including one you created beforehand (for example, to set `httpPort`). If you skip first-run Setup by creating `models.yaml` yourself, the file is not created; add `sessionAutoTitle: true` to `config.yaml` to turn automatic titles on. Without the key, Sessions keep their ID until you rename them.
+A new installation turns on `sessionAutoTitle: true` in `state/config.yaml`, which names each new Session after its first reply. The installer writes this file; without one, first-run setup creates it when it saves your models. An existing `config.yaml` is never edited, including one you created beforehand (for example, to set `httpPort`). If you skip first-run setup by creating `models.yaml` yourself, add `sessionAutoTitle: true` to `config.yaml` to turn automatic titles on. Without the key, Sessions keep their ID until you rename them.
 
 ## Try a first conversation
 
-When first-run Setup saves the model configuration, Foxwarm creates the `main` Agent's default Session `main` and opens it when you close Setup. It starts with a prepared welcome in your browser's language (English or Chinese; other languages get English), so it appears even before the provider has answered anything. Reply to it with a small question or with the name you want to be called. That first reply is a simple live check of the provider connection. You can then try a scoped file or shell task in a directory you are comfortable giving the Agent access to.
+When first-run setup saves the model configuration, Foxwarm creates the `main` Agent's default Session `main` and opens it after you choose a mode. It starts with a prepared welcome in your browser's language (English or Chinese; other languages get English), so it appears even before the provider has answered anything. Reply to it with a small question or with the name you want to be called. That first reply is a simple live check of the provider connection. You can then try a scoped file or shell task in a directory you are comfortable giving the Agent access to.
 
-Installations that already have Sessions, and later model saves, do not create or change any Session. To start another conversation, use **+** above the Session list.
+Installations that already have Sessions, and later model saves, do not create or change any Session. To start another conversation, choose **New topic** at the top right in Simple mode, or **New session** (the **+** button) in Full mode.
 
 The bundled `about-foxwarm` Skill can explain concepts and point to deeper features after model setup is complete.
 
 ## Troubleshooting
 
-- If the API key is rejected or the model ID is unknown, the reply fails right away with the cause and a link to the model settings. Fix the key or model in **Setup → Models**.
-- If the first prompt fails for another reason, check the provider type, API base URL, model ID, and credentials. **Test connection** shows the provider's response.
+- If the API key is rejected or the model ID is unknown, the reply fails right away with the cause and an **Open model settings** button. Fix the key or model in **Management › Models**.
+- If the first prompt fails for another reason, check the API type, base URL, model ID, and credentials. **Test connection** shows the provider's response.
 - In Docker, `localhost` refers to the container. Use a host-reachable address such as `host.docker.internal` where supported.
-- If a manually edited config blocks setup, fix or remove `state/models.yaml` in the data directory to return to first-run Setup.
+- If a manually edited config blocks setup, fix or remove `state/models.yaml` in the data directory to return to first-run setup.
 - If WebUI shows no response, inspect `foxwarm-data/state/logs/`.
 
 Once basic chat works, see [Model options and routing](/docs/model-options/) for reasoning effort, aliases, failover, hosted search, and image generation.

@@ -9,29 +9,28 @@ A Node only carries out file, shell and browser operations. The conversation, me
 
 Selecting a Node changes where tools execute. It does not move the Session's conversation history or the Agent's memory to that Node.
 
-## Pair a client on another machine
+## Add a Node
 
-From a Foxwarm Session, request bootstrap instructions:
+Nodes are managed in Full mode. If you use Simple mode, switch with **Switch to full mode** in its menu (☰).
 
-```text
-/node bootstrap-info
-```
+1. Open **New nodes**: choose **Nodes** at the top of the sidebar, then **New nodes**, or open **Management › Nodes** and choose **New nodes**.
+2. Choose the platform: **Windows**, **macOS**, **Linux**, **Android** or **Browser**. Each platform shows a **Recommended** setup method; **Other methods** lists the alternatives.
+3. Check the fields and copy the command or pairing code:
+   - **Reachable address** is the address of your Foxwarm server as the new Node will see it. It starts out as the address of your current browser tab, so if you opened the WebUI as `127.0.0.1` or `localhost`, replace it with an address the other computer can reach. A new installation also accepts only connections from its own computer; see [Open the WebUI](/docs/installing/#open-the-webui) to allow other devices.
+   - **Node name** becomes the Node's ID.
+   - **Installation directory** (CLI methods) must be writable by the user who runs the command. Choose **Update command** after changing a field.
+   - **Authentication**: with **Pairing approval**, the Node asks to join and you approve it; **Pre-created token** creates its credential in advance so no approval is needed.
+4. Run the command on the new computer, or follow the app's steps. A CLI Node started this way runs in the foreground of that terminal and stops when you close it; select **Start automatically with systemd** on Linux to keep it running.
+5. Under **Pending approvals**, choose **Approve** for the request from the Node you just started. Approve only requests you recognize.
 
-Run the appropriate bootstrap on the target machine. Use a master URL that the target can actually reach; its `localhost` is usually not the Foxwarm server. Keep the pairing token private.
+The setup command contains a credential; keep it private. The approved Node receives its own credentials for later connections.
 
-Back in Foxwarm, inspect the pending request and approve the Node you intended to add:
-
-```text
-/node list
-/node approve <pending-id> --node-id worker-one
-```
-
-The approved Node receives its own credentials for subsequent connections. Save any credentials shown by the pairing flow securely.
+You can do the same from a Session with commands: `/node bootstrap-info` prints the setup instructions, and `/node list` and `/node approve <pending-id> --node-id worker-one` approve the request.
 
 ### Client choices
 
 - The Foxwarm Node app for Windows and Apple Silicon Macs installs like other apps and connects from **New nodes** with one click; see [Foxwarm Node for Windows](/docs/installing/#node-app-windows) and [for macOS](/docs/installing/#node-app-macos).
-- The standard CLI client runs directly on Linux, macOS, or Windows. Linux x64 onboarding downloads the standalone native client; it needs no Node.js or .NET runtime. Other platforms keep the Node.js client.
+- The standard CLI client runs directly on Linux, macOS, or Windows. Linux x64 onboarding downloads the standalone native client; it needs no Node.js or other runtime. Other platforms keep the Node.js client.
 - The interactive client adds a local approval interface for tool calls.
 - The Docker bootstrap selects the native client for Linux x64 containers and the Node.js client for other supported container architectures. Credentials and Agent files persist through data mounts.
 - The Browser Node extension provides supported browser operations.
@@ -44,17 +43,19 @@ See the repository's [Node client guide](https://github.com/550W-HOST/foxwarm/bl
 
 ## Share your existing browser
 
-Open **Nodes → New nodes → Browser**, download the extension ZIP and extract it. In Chrome or Chromium, open `chrome://extensions`, enable Developer mode and use **Load unpacked** to select the extracted folder. The setup page provides your Main address and private pairing token; enter them in the extension, Connect, then approve its request in Foxwarm.
+In **New nodes**, choose **Browser**, download the extension ZIP and extract it. In Chrome or Chromium, open `chrome://extensions`, enable Developer mode and use **Load unpacked** to select the extracted folder. In Firefox, open `about:debugging`, choose **This Firefox → Load Temporary Add-on** and select `manifest.json` in the extracted folder; Firefox removes a temporary add-on when it restarts, so load it again after each restart. The dialog shows your **Main server address** and a private **Pairing token**; enter them in the extension, choose **Connect**, then approve its request under **Pending approvals**.
 
 Use the extension popup to share a tab or an entire window with **Ask** or **Auto**. New installations share nothing. A shared window includes current, new and moved-in HTTP(S) tabs; an explicit tab **Off** excludes it. **Clear** restores inheritance. Tab/window sharing lasts for the browser session; remembered site rules persist.
 
-Page operations show Chrome's debugging banner. Pressing **Cancel** or the extension's **Stop** stops Browser Node until you deliberately Connect again. Debugger permission is broad and the extension enforces sharing; Chrome does not isolate this permission by window. Avoid editing the same tab at the same time as an Agent. The first distribution supports unpacked Chrome/Chromium, not Firefox or a browser store.
+Page operations show Chrome's debugging banner. Pressing **Cancel** or the extension's **Stop** stops Browser Node until you deliberately Connect again. Debugger permission is broad and the extension enforces sharing; Chrome does not isolate this permission by window. Avoid editing the same tab at the same time as an Agent. The extension is installed from its folder as described above; it is not in a browser store yet.
 
 Browser Node uses the same `browser_*` tools as a machine's headless browser (`browser_tabs`, `browser_read`, `browser_fill`, `browser_screenshot` and so on). They control your shared logged-in tabs. You can leave a development Node selected and explicitly target Browser Node with `ctl tool search` and `ctl tool call`.
 
 ## Select the execution Node
 
-To select an approved or provider-created Node for the current Session:
+In Full mode, the Node button in the message box (**Execution node**) shows the Session's current Node and switches it; the Node also appears next to the Session name in the header. An agent can switch its own Session's Node too, for example when you ask it to run something on another machine, and the choice stays until it is changed again. The **Nodes** button at the top of the sidebar lists every Node with its status.
+
+To select an approved or provider-created Node for the current Session with a command:
 
 ```text
 /node select worker-one
@@ -69,6 +70,10 @@ To return to local execution:
 Tools that use the Session's current Node will execute there. A tool with an explicit Node argument can target a different permitted Node. An Agent's rules still decide which Nodes it may use; selecting a Node does not grant access to it. An Agent's default Node only sets where its new Sessions start.
 
 `/node list` shows the local Node, approved clients, and pending pairings. Provider-created Nodes use the model-facing `node` tool for discovery and lifecycle operations; they are not pending clients to approve.
+
+## Open web apps running on a Node
+
+When an agent starts a web server on a Node, you can open it in your browser through Foxwarm without exposing the Node. See [Node previews](/docs/node-previews/).
 
 ## Provider-created Nodes
 

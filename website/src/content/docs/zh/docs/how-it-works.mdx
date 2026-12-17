@@ -8,7 +8,7 @@ import { strings } from '../../../../i18n/home';
 
 Foxwarm 把 Agent 负责思考的部分和负责动手的部分分开。**大脑**是你的 Foxwarm 服务器：它运行 Agent loop，保存对话和记忆，持有模型和工具配置。**手**是节点：执行大脑下发命令的机器和环境。
 
-<HandsDiagram d={strings.zh.diagram} alt="示意图：Foxwarm 服务器上有会话运行器、记忆、模型、MCP 服务器和 Skill，凭据也只在这里。Linux 服务器、Windows 笔记本、Docker 容器和浏览器标签页等节点只和它交换指令与结果。" />
+<HandsDiagram d={strings.zh.diagram} alt="示意图：Foxwarm 服务器上有会话运行器、记忆、模型、MCP 服务器和技能，凭据也只在这里。Linux 服务器、Windows 笔记本、Docker 容器和浏览器标签页等节点只和它交换指令与结果。" />
 
 ## 服务器
 
@@ -16,7 +16,7 @@ Foxwarm 把 Agent 负责思考的部分和负责动手的部分分开。**大脑
 
 - **会话运行器**：把对话发给模型，并执行模型要求的工具调用；
 - **对话历史**及其归档，包括[压缩后的摘要](/zh/docs/history-search/)；
-- **Agent 记忆**、[Skill](/zh/docs/tools-skills-mcp/) 和[授权规则](/zh/docs/access-control/)；
+- **Agent 记忆**、[技能](/zh/docs/tools-skills-mcp/) 和[授权规则](/zh/docs/access-control/)；
 - **模型服务商**及其 API Key；
 - **MCP 服务器连接**及其凭据；
 - [渠道](/zh/docs/channels/)、[定时任务](/zh/docs/timers/)和 Task。
@@ -32,13 +32,13 @@ Foxwarm 把 Agent 负责思考的部分和负责动手的部分分开。**大脑
 - 通过 Browser Node 扩展接入的你自己的浏览器；
 - 由已配置的节点 Provider 创建的环境。
 
-新增一台机器，只需运行一个小客户端并批准它，不用在上面配置 API Key、Skill 或 MCP。详见[节点](/zh/docs/nodes/)。
+新增一台机器，只需运行一个小客户端并批准它，不用在上面配置 API 密钥、技能或 MCP。详见[节点](/zh/docs/nodes/)。
 
 每个会话都有一个**当前节点**。切换后，接下来的文件和命令工具就在新节点上执行；对话、记忆和配置仍留在服务器上。工具调用也可以显式指定另一个节点。如果节点离线或不支持某项能力，调用会直接失败，不会悄悄换到别处执行。
 
 ## Agent 和会话
 
-**Agent** 是一个长期身份：它的记忆、Skill、规则和默认节点。**会话**是 Agent 的一段对话，有自己的历史、模型选择和当前节点。一个 Agent 可以有很多会话；一个会话也可以为任务的某一部分启动子会话，子会话可以属于同一个 Agent，也可以属于另一个 Agent。
+**Agent** 是一个长期身份：它的记忆、技能、规则和默认节点。**会话**是 Agent 的一段对话，有自己的历史、模型选择和当前节点。一个 Agent 可以有很多会话；一个会话也可以为任务的某一部分启动子会话，子会话可以属于同一个 Agent，也可以属于另一个 Agent。
 
 Agent 还可以创建其他 Agent。被创建的 Agent 会记录创建者，它的规则只能在创建者允许的范围内再收窄。这样，Agent 可以给自己配一些权限更小的帮手。详见 [Agent、会话和记忆](/zh/docs/agents-sessions-memory/)和[委派与协作](/zh/docs/delegation/)。
 
