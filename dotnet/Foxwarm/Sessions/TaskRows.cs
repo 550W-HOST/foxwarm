@@ -101,7 +101,7 @@ internal static class TaskRowValues
 {
     // Task columns are text and integers. Build the DOM primitive from its actual type so a
     // row clone or save never needs runtime-type serialization in a native publication.
-    internal static JsonValue Value(object value) =>
+    internal static JsonValue? Value(object value) =>
         value switch
         {
             string text => JsonValue.Create(text),

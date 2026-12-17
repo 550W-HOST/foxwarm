@@ -920,7 +920,7 @@ internal static class ArchiveToolEffects
 
     internal static void WriteMetadata(
         SqliteConnection connection,
-        SqliteTransaction transaction,
+        SqliteTransaction? transaction,
         string key,
         long value
     )
