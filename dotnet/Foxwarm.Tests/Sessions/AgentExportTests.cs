@@ -188,10 +188,45 @@ public sealed class AgentExportTests
     }
 
     [Fact]
-    public async Task One_agent_export_boots_and_the_source_remains_frozen_across_restart()
+    public async Task Direct_export_rejects_a_linked_Agent_root()
     {
+        if (OperatingSystem.IsWindows())
+            return;
         using var temp = new TempDirectory();
         var source = Path.Combine(temp.Path, "source");
+        var output = Path.Combine(temp.Path, "output");
+        await using var host = await Host(source);
+        var agent = host.Sessions.AgentDirectory("main");
+        var target = Path.Combine(temp.Path, "outside");
+        Directory.CreateDirectory(agent);
+        Directory.Move(agent, target);
+        Directory.CreateSymbolicLink(agent, target);
+
+        var error = await Assert.ThrowsAsync<IOException>(() =>
+            host.Sessions.ExportAgentAsync("main", output, false, TimeSpan.Zero, default)
+        );
+        Assert.Contains("Agent directory changed", error.Message);
+        Assert.False(Path.Exists(output));
+        Assert.False(Path.Exists(output + ".report.json"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task One_agent_export_boots_and_the_source_remains_frozen_across_restart(
+        bool linkedParent
+    )
+    {
+        if (linkedParent && OperatingSystem.IsWindows())
+            return;
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        var dataRoot = source;
+        if (linkedParent)
+        {
+            dataRoot = Path.Combine(temp.Path, "data");
+            Directory.CreateSymbolicLink(dataRoot, "source");
+        }
         var output = Path.Combine(temp.Path, "output");
         Directory.CreateDirectory(Path.Combine(source, "state"));
         await File.WriteAllTextAsync(
@@ -217,7 +252,7 @@ public sealed class AgentExportTests
         );
         await Models(source, peer.BaseUri);
         string child;
-        await using (var original = await Host(source))
+        await using (var original = await Host(dataRoot))
         {
             var manager = original.Sessions;
             await manager.CreateAgentAsync(
@@ -345,6 +380,10 @@ public sealed class AgentExportTests
                 await File.ReadAllBytesAsync(
                     Path.Combine(output, "state", "sessions", child + ".json")
                 )
+            );
+            Assert.Equal(
+                "Selected memory.",
+                File.ReadAllText(Path.Combine(output, "agents", "writer", "memory", "MEMORY.md"))
             );
             foreach (var id in blobs)
                 Assert.True(File.Exists(Path.Combine(output, "state", "image-blobs", id[..2], id)));

@@ -85,8 +85,9 @@ internal sealed partial class SessionManager
             );
         if (!agents.Exists(name))
             throw new InvalidDataException($"Agent '{name}' does not exist.");
-        var folder = agents.SourceDirectory(name);
-        var output = AgentExportFiles.Destination(destination, root, folder);
+        var source = AuthorizationPaths.CanonicalPotential(root);
+        var folder = AgentExportFiles.ResolveParent(agents.SourceDirectory(name));
+        var output = AgentExportFiles.Destination(destination, source, folder);
         var lane = transferLanes.GetOrAdd(name, _ => new(1, 1));
         await lane.WaitAsync(token);
         try
@@ -136,7 +137,7 @@ internal sealed partial class SessionManager
                     token
                 );
             }
-            var run = new AgentExport(root, folder, name, output, journal, token);
+            var run = new AgentExport(source, folder, name, output, journal, token);
             void RequireCreatorPolicy()
             {
                 var restrictedAncestors = agents
