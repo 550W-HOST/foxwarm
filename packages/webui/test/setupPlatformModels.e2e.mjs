@@ -1,7 +1,8 @@
 // Management › Models with and without hosted platform models, against a mock API: the platform /
 // own models switch and its remembered choice, the read-only model list with family marks, this
 // week's budget and reset time, the Models tab state for a tenant with only platform models,
-// reserved-name diagnostics, the Chinese catalog and file mode (404).
+// the own view's empty state, reserved-name diagnostics, the Chinese catalog and file mode (404).
+// Management › Usage shows the same budget, and its This week is the budget week.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -16,13 +17,15 @@ import { chooseSelectOption } from './selectDriver.mjs'
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const setupEntry = fileURLToPath(new URL('../src/management/StandaloneManagement.tsx', import.meta.url))
+const usageEntry = fileURLToPath(new URL('../src/components/SystemUsage.tsx', import.meta.url))
 const i18nEntry = fileURLToPath(new URL('../src/i18n/index.ts', import.meta.url))
 const themeEntry = fileURLToPath(new URL('../src/theme/index.ts', import.meta.url))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
 const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
 // Expected text comes from the catalog, so copy edits don't break these behavior and language checks.
 const en = await catalog('platformModels'),
-  zh = await catalog('platformModels', 'zh-CN')
+  zh = await catalog('platformModels', 'zh-CN'),
+  enSetup = await catalog('setup')
 
 const usage = {
   budgetUsd: 20,
@@ -53,16 +56,18 @@ function status() {
   }
 }
 
-async function fixtureBundle() {
+async function fixtureBundle(usageView = false) {
+  const view = usageView
+    ? `React.createElement('div', { style: { padding: 16 } }, React.createElement(View, { onOpenSession() {} }))`
+    : `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'models' }))`
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
-    import StandaloneManagement from ${JSON.stringify(setupEntry)}
+    import View from ${JSON.stringify(usageView ? usageEntry : setupEntry)}
     import { initializeLocale } from ${JSON.stringify(i18nEntry)}
     import { initializeThemeRuntime } from ${JSON.stringify(themeEntry)}
     initializeThemeRuntime()
-    void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-      React.createElement('div', { style: { height: '100vh' } }, React.createElement(StandaloneManagement, { initialSection: 'models' }))))
+    void initializeLocale().then(() => createRoot(document.getElementById('root')).render(${view}))
   `
   const result = await build({
     absWorkingDir: packageRoot,
@@ -80,8 +85,22 @@ before(async () => {
   assert.ok(cssAsset, 'build packages/webui before running the Setup platform models test')
   const css = await readFile(new URL(cssAsset, assetsDirectory), 'utf8')
   const bundle = await fixtureBundle()
+  const usageBundle = await fixtureBundle(true)
   server = createServer((request, response) => {
-    const path = new URL(request.url, 'http://fixture').pathname
+    const url = new URL(request.url, 'http://fixture')
+    const path = url.pathname
+    if (path === '/api/usage') {
+      // One Agent's recorded usage, all on the period's first day.
+      const boundaries = url.searchParams.get('boundaries').split(',').map(Number)
+      scenario.usageRequests.push(boundaries)
+      const used = { requests: 6, cachedTokens: 1000, inputTokens: 20000, outputTokens: 3000, unpricedRequests: 0, cost: 4.1 }
+      const empty = { requests: 0, cachedTokens: 0, inputTokens: 0, outputTokens: 0, unpricedRequests: 0 }
+      const buckets = boundaries.slice(1).map((_, index) => index === 0 ? used : empty)
+      return json(response, 200, {
+        version: 1, boundaries, groupBy: url.searchParams.get('groupBy'), agent: null, total: used, buckets,
+        groups: [{ key: 'main', kind: 'agent', usage: used, buckets }], groupCount: 1, coverage: { earliest: null, complete: true },
+      })
+    }
     if (path === '/api/setup/status') return json(response, 200, status())
     if (path === '/api/setup/models' && request.method === 'POST') {
       let body = ''
@@ -102,7 +121,7 @@ before(async () => {
     if (path === '/api/setup/authorization') return json(response, 200, { exists: false, yaml: '', revision: 'absent' })
     if (path.startsWith('/api/')) return json(response, 404, { error: 'Not found' })
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${bundle}</script></body></html>`)
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${url.searchParams.get('view') === 'usage' ? usageBundle : bundle}</script></body></html>`)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${server.address().port}`
@@ -154,9 +173,13 @@ test('a tenant with only platform models starts on the platform view, read-only 
   await page.waitForSelector('[data-platform-models]')
   assert.deepEqual(await page.$$eval('[data-models-source]', (buttons) => buttons.map((button) => [button.textContent, button.getAttribute('aria-pressed')])),
     [[en.text('platformModels.title'), 'true'], [en.text('platformModels.ownTitle'), 'false']])
-  assert.equal(await text(page, '[data-platform-budget] span'), en.text('platformModels.usage', { spent: '$3.42', budget: '$20.00' }))
+  assert.equal(await text(page, '[data-platform-budget-used]'), en.text('platformModels.usage', { spent: '$3.42', budget: '$20.00' }))
   // The reset time is the period end in the browser's time zone (UTC+8 here).
-  assert.equal(await text(page, '[data-platform-budget] span:nth-child(2)'), en.text('platformModels.resets', { time: 'Mon, Dec 14, 12:00 PM' }))
+  assert.equal(await text(page, '[data-platform-budget-reset]'), en.text('platformModels.resets', { time: 'Mon, Dec 14, 12:00 PM' }))
+  // The same week Usage calls This week.
+  assert.equal(await text(page, '[data-platform-budget-left]'), en.text('platformModels.left', { amount: '$16.58' }))
+  assert.equal(await text(page, '[data-platform-budget-start]'), en.text('platformModels.weekStart', { time: 'Mon, Dec 7, 12:00 PM' }))
+  assert.equal(await page.$('[data-platform-budget-title]'), null)
   assert.deepEqual(
     await page.$$eval('[data-platform-model]', (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent))),
     [
@@ -189,6 +212,9 @@ test('a tenant with only platform models starts on the platform view, read-only 
   assert.equal(await page.$('[data-platform-models]'), null)
   assert.equal(await page.$('[data-provider-row]'), null, 'the starter example is not a tenant provider')
   assert.ok(await page.$('[data-add-provider-btn]'))
+  // Platform models already work, so the empty list says adding a service is optional and still offers it.
+  assert.equal(await text(page, '[data-providers-empty] p'), en.text('platformModels.ownEmpty'))
+  assert.equal(await text(page, '[data-providers-empty] button'), enSetup.text('setup.models.addProvider'))
   assert.ok(await page.$('[data-model-keys]'), 'platform models are choices for the default and aliases')
   await page.waitForSelector('[data-models-save-bar]')
   await shoot(page, 'models-own-desktop')
@@ -239,9 +265,9 @@ test('an exhausted budget, reserved names and the Chinese catalog', async () => 
   await page.waitForSelector('[data-platform-models]')
   assert.equal(await page.$eval('html', (e) => e.lang), 'zh-CN')
   assert.deepEqual(await page.$$eval('[data-models-source]', (buttons) => buttons.map((button) => button.textContent)), [zh.text('platformModels.title'), zh.text('platformModels.ownTitle')])
-  assert.equal(await text(page, '[data-platform-budget] span'), zh.text('platformModels.usage', { spent: '$20.40', budget: '$20.00' }))
+  assert.equal(await text(page, '[data-platform-budget-used]'), zh.text('platformModels.usage', { spent: '$20.40', budget: '$20.00' }))
   // Dates follow the Chinese formatting locale; token counts match the own models table.
-  assert.equal(await text(page, '[data-platform-budget] span:nth-child(2)'), zh.text('platformModels.resets', { time: '12月14日周一 12:00' }))
+  assert.equal(await text(page, '[data-platform-budget-reset]'), zh.text('platformModels.resets', { time: '12月14日周一 12:00' }))
   assert.equal(await text(page, '[data-platform-budget] [role="status"]'), zh.text('platformModels.exhausted'))
   assert.deepEqual(
     await page.$$eval('[data-platform-models] th', (cells) => cells.map((cell) => cell.textContent)),
@@ -267,6 +293,7 @@ test('without platform models (404, as in file mode) Management › Models is un
   }
   assert.ok(await page.$('[data-models-save-bar]'))
   assert.equal(await hasAttention(page), true)
+  assert.equal(await text(page, '[data-providers-empty] p'), enSetup.text('setup.models.noProviders'))
   await shoot(page, 'models-file-mode')
   await page.close()
 })
@@ -294,5 +321,75 @@ test('removing the last alias of a platform-only file saves an empty mapping and
   await page.click('[data-models-save-bar] button')
   await page.waitForSelector('[data-models-save-bar] [role="status"]')
   assert.equal(scenario.saved, 'providers: {}\n')
+  await page.close()
+})
+
+/** Opens Management › Usage alone in a fresh browser context. */
+async function openUsage(next, locale) {
+  scenario = { usageRequests: [], ...next }
+  const page = await (await browser.createBrowserContext()).newPage()
+  await page.emulateTimezone('Asia/Shanghai')
+  await page.setViewport({ width: 1100, height: 900 })
+  await page.evaluateOnNewDocument((value) => { if (value) localStorage.setItem('foxwarm_locale_v1', value) }, locale ?? null)
+  // The WebUI derives its API base from the path, so the view is chosen by query.
+  await page.goto(`${origin}/?view=usage`)
+  await page.waitForSelector('[data-usage-total-cost]')
+  return page
+}
+
+/** Selects This week and returns the boundaries Usage asked for. */
+async function showWeek(page) {
+  await page.click('[data-usage-period-option="week"]')
+  await page.waitForFunction(() => document.querySelector('[data-system-usage]')?.dataset.usagePeriod === 'week' && !document.querySelector('[data-usage-stale]'))
+  return scenario.usageRequests.at(-1)
+}
+
+const chartLabels = page => page.$$eval('[data-usage-chart] > div:nth-child(2) > span', spans => spans.map(span => span.textContent))
+
+test('Usage shows the platform budget, and its This week is the budget week', async () => {
+  const page = await openUsage({ platform: usage })
+  await page.waitForSelector('[data-platform-budget]')
+  // Platform spend against the budget, what is left, and the week's start and reset in the browser's time zone.
+  assert.equal(await text(page, '[data-platform-budget-title]'), en.text('platformModels.budgetTitle'))
+  assert.equal(await text(page, '[data-platform-budget-used]'), en.text('platformModels.usage', { spent: '$3.42', budget: '$20.00' }))
+  assert.equal(await text(page, '[data-platform-budget-left]'), en.text('platformModels.left', { amount: '$16.58' }))
+  assert.equal(await text(page, '[data-platform-budget-reset]'), en.text('platformModels.resets', { time: 'Mon, Dec 14, 12:00 PM' }))
+  assert.equal(await text(page, '[data-platform-budget-start]'), en.text('platformModels.weekStart', { time: 'Mon, Dec 7, 12:00 PM' }))
+  // Usage totals include the tenant's own models; the budget doesn't.
+  assert.equal(await text(page, '[data-platform-budget-scope]'), en.text('platformModels.budgetScope'))
+
+  const boundaries = await showWeek(page)
+  assert.equal(await page.$eval('[data-system-usage]', (e) => e.dataset.usageWeek), 'budget')
+  // Noon Dec 7 to noon Dec 14 (UTC+8), cut at local midnight: partial first and last days.
+  assert.equal(boundaries[0], Date.parse(usage.periodStart))
+  assert.equal(boundaries.at(-1), Date.parse(usage.periodEnd))
+  assert.equal(boundaries.length, 9)
+  assert.deepEqual(await chartLabels(page), ['Dec 7', 'Dec 8', 'Dec 9', 'Dec 10', 'Dec 11', 'Dec 12', 'Dec 13', 'Dec 14'])
+  await shoot(page, 'usage-platform-week-en')
+  await page.close()
+})
+
+test('Usage in Chinese with an exhausted budget', async () => {
+  const page = await openUsage({ platform: { ...usage, spentUsd: 20.4 } }, 'zh-CN')
+  await page.waitForSelector('[data-platform-budget]')
+  assert.equal(await text(page, '[data-platform-budget-title]'), zh.text('platformModels.budgetTitle'))
+  assert.equal(await text(page, '[data-platform-budget-used]'), zh.text('platformModels.usage', { spent: '$20.40', budget: '$20.00' }))
+  assert.equal(await text(page, '[data-platform-budget] [role="status"]'), zh.text('platformModels.exhausted'))
+  assert.equal(await page.$('[data-platform-budget-left]'), null)
+  assert.equal(await text(page, '[data-platform-budget-start]'), zh.text('platformModels.weekStart', { time: '12月7日周一 12:00' }))
+  const boundaries = await showWeek(page)
+  assert.equal(boundaries[0], Date.parse(usage.periodStart))
+  await shoot(page, 'usage-platform-week-zh-CN')
+  await page.close()
+})
+
+test('without platform models (404, as in file mode) Usage keeps the calendar week and shows no budget', async () => {
+  const page = await openUsage({ platform: null })
+  const boundaries = await showWeek(page)
+  assert.equal(await page.$('[data-platform-budget]'), null)
+  assert.equal(await page.$eval('[data-system-usage]', (e) => e.dataset.usageWeek), 'calendar')
+  // Monday to Monday at local midnight.
+  assert.equal(boundaries.length, 8)
+  assert.deepEqual(await page.evaluate((times) => times.map((time) => { const date = new Date(time); return [date.getDay(), date.getHours(), date.getMinutes()] }), [boundaries[0], boundaries.at(-1)]), [[1, 0, 0], [1, 0, 0]])
   await page.close()
 })

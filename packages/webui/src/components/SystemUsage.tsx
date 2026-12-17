@@ -5,10 +5,12 @@ import { useMobileChatViewport } from '../chatPreferences'
 import { formatUsdCost } from '../usageCost'
 import TokenUsageDetails, { formatUsageNumber } from './TokenUsageDetails'
 import SystemUsageRedaction from './SystemUsageRedaction'
+import PlatformBudget from './PlatformBudget'
+import { usePlatformBudget } from '../platformUsage'
 import Select from './Select'
 import { USAGE_TABLE_FIRST_COLUMN as STICKY_FIRST } from './SystemShared'
 import {
-  MAX_USAGE_DAYS, USAGE_GROUPINGS, USAGE_PERIODS, toDateInput, usageBucketLabel, usageGroupDetail,
+  MAX_USAGE_DAYS, USAGE_GROUPINGS, USAGE_PERIODS, budgetWeekRange, toDateInput, usageBucketLabel, usageGroupDetail,
   usageGroupLabel, usageMetricValue, usageQuery, usageRange, usageRecordsBegin, usageSeries, usageTokens,
   type UsageGroup, type UsageGrouping, type UsageMetric, type UsagePeriod, type UsageReport,
 } from '../usageOverview'
@@ -105,9 +107,19 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
     setPeriod(request.period)
   }, [request?.nonce])
 
-  const range = useMemo(() => usageRange(period, new Date(), custom), [period, custom.from, custom.to, day])
+  // With platform models, This week is the budget week, so Usage and Models mean the same days.
+  // The budget reloads with each new report, since a report follows recorded usage.
+  const [budgetRevision, setBudgetRevision] = useState<UsageReport | null>(null)
+  const platform = usePlatformBudget(budgetRevision)
+  const weekPending = period === 'week' && platform === undefined
+  const budgetRange = useMemo(() => platform ? budgetWeekRange(platform.periodStart, platform.periodEnd) : null, [platform?.periodStart, platform?.periodEnd])
+  const budgetWeek = period === 'week' && !!budgetRange
+  const range = useMemo(
+    () => weekPending ? null : budgetWeek ? budgetRange : usageRange(period, new Date(), custom),
+    [period, custom.from, custom.to, day, weekPending, budgetWeek, budgetRange])
   const url = range ? usageQuery(range, { groupBy: grouping, agent, limit: 100 }) : null
   const { report, error, loading, reload } = useUsageReport(url)
+  useEffect(() => { if (report) setBudgetRevision(report) }, [report])
   const current = report && range && report.groupBy === grouping && (report.agent ?? null) === agent && report.boundaries.join() === range.boundaries.join() ? report : null
   // The previous report stays visible, dimmed, until the new selection's report arrives.
   const shownRef = useRef<{ report: UsageReport; unit: 'hour' | 'day' } | null>(null)
@@ -130,7 +142,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
   const unpriced = shown?.report.total.unpricedRequests || 0
 
   return (
-    <div className="space-y-4" data-system-usage data-usage-period={period} data-usage-grouping={grouping}>
+    <div className="space-y-4" data-system-usage data-usage-period={period} data-usage-grouping={grouping} data-usage-week={period === 'week' ? (budgetWeek ? 'budget' : 'calendar') : undefined}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="inline-flex h-9 items-stretch rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label={t('systemUsage.period')}>
@@ -158,7 +170,8 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
         </div>
         {coverageNote ? <span className="text-xs text-fw-text-muted" data-usage-coverage>{coverageNote}</span> : null}
       </div>
-      {!range ? <div className="rounded-xl border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">{t('systemUsage.rangeLimit', { count: MAX_USAGE_DAYS })}</div> : null}
+      {platform ? <PlatformBudget usage={platform} usageView /> : null}
+      {!range && !weekPending ? <div className="rounded-xl border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">{t('systemUsage.rangeLimit', { count: MAX_USAGE_DAYS })}</div> : null}
       {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
 
       {shown ? <div className={`space-y-4 transition-opacity ${stale ? 'opacity-60' : ''}`} aria-busy={stale} data-usage-stale={stale || undefined}>

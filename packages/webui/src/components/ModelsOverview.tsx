@@ -58,6 +58,8 @@ interface ModelsOverviewProps {
   keysCard: ReactNode
   onApplyCleanup: (items: readonly RedundantSetting[]) => Promise<boolean>
   onRemovePricingNote: (note: PricingNote) => void
+  /** The tenant also has platform models, so its own providers are optional. */
+  platformModels?: boolean
 }
 
 
@@ -79,6 +81,7 @@ export default function ModelsOverview({
   keysCard,
   onApplyCleanup,
   onRemovePricingNote,
+  platformModels = false,
 }: ModelsOverviewProps) {
   const { t } = useI18n()
   const { protocolLabel, formatEffortRange, formatInputModalities, sourceLabel } = useModelFormatters()
@@ -348,8 +351,8 @@ export default function ModelsOverview({
         </div>
 
         {providerKeys.length === 0 ? (
-          <div className="px-4 py-8 text-center text-sm text-fw-text-muted">
-            <p>{t('setup.models.noProviders')}</p>
+          <div data-providers-empty className="px-4 py-8 text-center text-sm text-fw-text-muted">
+            <p>{t(platformModels ? 'platformModels.ownEmpty' : 'setup.models.noProviders')}</p>
             {outline.providersEditability.editable ? (
               <button
                 type="button"

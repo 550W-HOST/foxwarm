@@ -9,6 +9,10 @@ const zh: Translation<typeof en> = {
   'platformModels.defaultModel': '平台默认模型',
   'platformModels.usage': '本周已用 {spent}，预算 {budget}',
   'platformModels.resets': '{time} 重置',
+  'platformModels.left': '剩余 {amount}',
+  'platformModels.weekStart': '本周从 {time} 开始',
+  'platformModels.budgetTitle': '平台模型每周预算',
+  'platformModels.budgetScope': '只有平台模型计入此预算。',
   'platformModels.exhausted': '本周预算已用完。',
   'platformModels.off': '平台模型当前不可用。',
   'platformModels.model': '模型',
@@ -20,6 +24,7 @@ const zh: Translation<typeof en> = {
   'platformModels.prices': '价格单位：美元 / 百万 token。',
   'platformModels.loadFailed': '无法加载平台模型。',
   'platformModels.ownTitle': '你自己的模型',
+  'platformModels.ownEmpty': '平台模型已可直接使用，添加你自己的服务是可选的。',
   'platformModels.ownSubtitle': '使用你自己的 API 密钥添加服务。这些模型不计入每周预算。',
   'platformModels.collisions': '以下名称已被平台模型使用，你配置中的同名条目不会生效：{names}',
 }

@@ -1,5 +1,5 @@
-// Setup › Models for a hosted tenant with platform models: the read-only list, this week's budget,
-// the heading of the tenant's own models and reserved-name diagnostics.
+// Setup › Models for a hosted tenant with platform models: the read-only list, this week's budget
+// (also shown by Management › Usage), the tenant's own models and reserved-name diagnostics.
 export default {
   'platformModels.title': 'Platform models',
   'platformModels.subtitle': 'Ready to use. No API key needed.',
@@ -8,6 +8,10 @@ export default {
   'platformModels.defaultModel': 'Platform default',
   'platformModels.usage': '{spent} of {budget} used this week',
   'platformModels.resets': 'Resets {time}',
+  'platformModels.left': '{amount} left',
+  'platformModels.weekStart': 'This week began {time}',
+  'platformModels.budgetTitle': 'Weekly budget for platform models',
+  'platformModels.budgetScope': 'Only platform models count toward this budget.',
   'platformModels.exhausted': 'This week’s budget is used up.',
   'platformModels.off': 'Platform models aren’t available.',
   'platformModels.model': 'Model',
@@ -19,6 +23,7 @@ export default {
   'platformModels.prices': 'Prices in USD per million tokens.',
   'platformModels.loadFailed': 'Couldn’t load platform models.',
   'platformModels.ownTitle': 'Your own models',
+  'platformModels.ownEmpty': 'Platform models are ready to use. Adding your own service is optional.',
   'platformModels.ownSubtitle': 'Add a service with your own API key. These models don’t count toward the weekly budget.',
   'platformModels.collisions': 'Platform models use these names, so your entries with the same names are ignored: {names}',
 } as const

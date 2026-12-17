@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
 
 /**
@@ -95,4 +95,32 @@ export async function loadPlatformUsage(): Promise<PlatformUsage | null> {
   const data = await response.json().catch(() => null)
   if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${response.status})`)
   return readPlatformUsage(data)
+}
+
+/**
+ * The platform budget for Management › Usage: undefined until the first answer, null without
+ * platform models or when it can't be loaded. It reloads when `revision` changes (a new usage
+ * report) and when the budget week ends. A 404 is final: the deployment has no platform models.
+ */
+export function usePlatformBudget(revision: unknown): PlatformUsage | null | undefined {
+  const [usage, setUsage] = useState<PlatformUsage | null>()
+  const [rollover, setRollover] = useState(0)
+  const none = useRef(false)
+  useEffect(() => {
+    if (none.current) return
+    let current = true
+    void loadPlatformUsage().then(next => {
+      if (!current) return
+      if (!next) none.current = true
+      setUsage(next)
+    }, () => { if (current) setUsage(previous => previous ?? null) })
+    return () => { current = false }
+  }, [revision, rollover])
+  const periodEnd = usage?.periodEnd
+  useEffect(() => {
+    if (!periodEnd) return
+    const timer = window.setTimeout(() => setRollover(value => value + 1), Math.max(0, Date.parse(periodEnd) - Date.now()) + 1000)
+    return () => window.clearTimeout(timer)
+  }, [periodEnd])
+  return usage
 }

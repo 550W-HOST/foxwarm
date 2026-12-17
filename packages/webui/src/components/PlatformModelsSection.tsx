@@ -1,11 +1,8 @@
 import { useI18n } from '../i18n/react'
-import { formatDateTime } from '../i18n/format'
 import type { PlatformUsage } from '../platformUsage'
 import { formatTokenCount } from '../setupModels'
 import { ModelFamilyMark } from './BrandMarks'
-
-const usd = (value: number, maximumFractionDigits = 2) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits }).format(value)
+import PlatformBudget, { formatPlatformUsd as usd } from './PlatformBudget'
 
 /**
  * Management › Models, platform view: this week's budget and the deployment's models for this
@@ -13,31 +10,12 @@ const usd = (value: number, maximumFractionDigits = 2) =>
  */
 export default function PlatformModelsSection({ usage }: { usage: PlatformUsage }) {
   const { t } = useI18n()
-  const off = usage.budgetUsd <= 0
-  const exhausted = !off && usage.spentUsd >= usage.budgetUsd
-  const share = off ? 0 : Math.min(1, usage.spentUsd / usage.budgetUsd)
-  const reset = formatDateTime(new Date(usage.periodEnd), { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
   // Prices are per million tokens; show cents, or the fraction a cheap rate needs.
   const price = (value: number | null) => (value === null ? '—' : usd(value, 4))
   const numeric = 'whitespace-nowrap py-2.5 pl-3 text-right tabular-nums text-fw-text'
   return (
     <div data-platform-models className="mt-4 space-y-4">
-      <div data-platform-budget className="rounded-xl border border-fw-border bg-fw-surface px-4 py-3">
-        {off ? (
-          <p className="text-sm text-fw-text">{t('platformModels.off')}</p>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <span className="text-sm font-semibold tabular-nums text-fw-text-strong">{t('platformModels.usage', { spent: usd(usage.spentUsd), budget: usd(usage.budgetUsd) })}</span>
-              <span className="text-xs text-fw-text-muted">{t('platformModels.resets', { time: reset })}</span>
-            </div>
-            <div aria-hidden="true" className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-fw-surface-sunken">
-              <div className={`h-full rounded-full ${share > 0 ? 'min-w-1.5' : ''} ${exhausted ? 'bg-fw-warning' : 'bg-fw-accent'}`} style={{ width: `${share * 100}%` }} />
-            </div>
-            {exhausted && <p role="status" className="mt-2 text-xs font-medium text-fw-warning">{t('platformModels.exhausted')}</p>}
-          </>
-        )}
-      </div>
+      <PlatformBudget usage={usage} />
 
       {usage.models.length > 0 && (
         <div className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">
