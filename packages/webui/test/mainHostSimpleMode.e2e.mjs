@@ -66,6 +66,15 @@ async function shot(page, name) {
 async function setLocale(page, locale) {
   await page.evaluate(value => value ? localStorage.setItem('foxwarm_locale_v1', value) : localStorage.removeItem('foxwarm_locale_v1'), locale)
   await page.reload({ waitUntil: 'networkidle0' })
+  await waitForWebUiReady(page)
+}
+
+// Switching between touch and desktop emulation reloads the page. The finished list starts
+// collapsed again, and the entry splash takes clicks until it has gone.
+const MOBILE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+async function switchViewport(page, viewport) {
+  await page.setViewport(viewport)
+  await waitForWebUiReady(page)
 }
 
 const settingsFile = async fixture => JSON.parse(await readFile(join(fixture.data, 'state/webui.json'), 'utf8').catch(() => '{}'))
@@ -296,10 +305,10 @@ test('topics, progress cards and one dock for the whole topic', async () => {
       await setLocale(page, null)
       await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item]').length === 2, { timeout: 15_000 })
     }
-    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await switchViewport(page, MOBILE)
     await sleep(500)
     await shot(page, 'en-simple-page-mobile')
-    await page.setViewport({ width: 1280, height: 800 })
+    await switchViewport(page, { width: 1280, height: 800 })
     await sleep(300)
 
     // A card opens that conversation read-only: no composer, no dock, nothing that acts on it.
@@ -404,11 +413,12 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     await page.click('[data-simple-menu-trigger]')
     await page.waitForSelector('[data-simple-topics]')
     await shot(page, 'zh-CN-topic-list-menu')
-    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
-    await page.keyboard.press('Escape')
+    await switchViewport(page, MOBILE)
+    await page.waitForSelector('[data-progress-finished]', { timeout: 15_000 })
     await sleep(400)
     await shot(page, 'zh-CN-simple-page-mobile')
-    if (!await page.$(`[data-progress-card="${research}"]`)) await page.click('[data-progress-finished]')
+    if (await page.$eval('[data-progress-finished]', chip => chip.getAttribute('aria-expanded')) !== 'true') await page.click('[data-progress-finished]')
+    await page.waitForSelector(`[data-progress-card="${research}"]`, { timeout: 15_000 })
     await page.click(`[data-progress-card="${research}"]`)
     await page.waitForSelector(`[data-child-view="${research}"]`)
     await shot(page, 'zh-CN-child-view-mobile')
