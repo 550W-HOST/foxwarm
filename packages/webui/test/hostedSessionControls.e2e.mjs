@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { catalog } from './i18nCatalog.mjs'
 import { readdir, readFile } from 'node:fs/promises'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
@@ -20,15 +21,14 @@ before(async () => {
     import { ApprovalDecisionForm } from './src/components/ApprovalCard'
     import { activityRuleLabel } from './src/activity'
     import SessionRowContent from './src/components/SessionRowContent'
-    import { refreshNodeDirectory, useNodeDirectory } from './src/useNodeDirectory'
+    import { refreshNodeDirectory, useNodeDirectory, useNodeDirectoryState } from './src/useNodeDirectory'
     import { setMasterNodeOffered, useMasterNodeOffered } from './src/masterNode'
     function Directory() {
       React.useState(() => { setMasterNodeOffered(null); return null })
-      const { reload, error } = useNodeDirectory()
+      const { reload, error, loaded, nodes } = useNodeDirectory()
       const offered = useMasterNodeOffered()
       window.reloadDirectory = reload
-      window.refreshTargets = refreshNodeDirectory
-      return <span id="directory" data-offered={String(offered)} data-error={error ? 'yes' : 'no'} />
+      return <span id="directory" data-offered={String(offered)} data-error={error ? 'yes' : 'no'} data-loaded={String(loaded)} data-nodes={nodes.map(node => node.id).join(',')} />
     }
     // Detailed Sidebar rows without master: a running tool places the Session only on a real Node.
     const placementRows = [
@@ -87,6 +87,9 @@ before(async () => {
       emit({type:'session-state', session:session()})
     }
     const root = createRoot(document.getElementById('root'))
+    window.refreshTargets = refreshNodeDirectory
+    window.targets = useNodeDirectoryState.getState
+    window.showDirectory = () => root.render(<Directory />)
     if (location.search === '?picker') root.render(<Picker />)
     else if (location.search === '?directory') { window.directoryFails = true; root.render(<Directory />) }
     else if (location.search === '?rows') root.render(<PlacementRows />)
@@ -122,6 +125,54 @@ test('a Session without a Node shows no selection and can be placed on a listed 
   assert.equal(await page.$('[data-node-picker-popup] [aria-pressed="true"]'), null)
   await page.click('[data-node-option="box"]')
   await page.waitForSelector(trigger + '[aria-label="Execution node: box"]')
+})
+
+test('the picker waits for its first directory read before showing the remote Node status', async () => {
+  await page.goto(fixtureUrl + '/?picker')
+  const trigger = '.foxwarm-node-picker-trigger'
+  await page.waitForSelector(trigger)
+  await page.evaluate(async () => {
+    const fetch = window.fetch
+    window.fetch = async () => Response.json({ masterNode: false, nodes: [] })
+    await window.refreshTargets()
+    window.fetch = url => String(url).includes('/sessions/') ? fetch(url) : new Promise(resolve => {
+      window.releaseDirectory = () => resolve(Response.json({ masterNode: false, nodes: [{ id: 'box', online: false }] }))
+    })
+  })
+  await page.click(trigger)
+  await page.waitForSelector('[data-node-option="box"]')
+  await page.click('[data-node-option="box"]')
+  await page.waitForFunction(() => !!window.releaseDirectory)
+  assert.equal(await page.$eval(trigger, button => button.getAttribute('aria-label')), 'Execution node: box')
+  await page.evaluate(() => window.releaseDirectory())
+  await page.waitForSelector(trigger + '[aria-label*="Offline"]')
+})
+
+test('Management waits for its first read and keeps a failed refresh local', async () => {
+  await page.goto(fixtureUrl + '/?picker')
+  await page.evaluate(async () => {
+    await window.refreshTargets()
+    window.fetch = () => new Promise(resolve => {
+      window.releaseDirectory = () => resolve(Response.json({ error: 'unavailable' }, { status: 503 }))
+    })
+    window.showDirectory()
+  })
+  await page.waitForFunction(() => !!window.releaseDirectory)
+  const initial = await page.$eval('#directory', el => [el.dataset.loaded, el.dataset.nodes])
+  await page.evaluate(() => window.releaseDirectory())
+  await page.waitForSelector('#directory[data-error="yes"]')
+  assert.deepEqual(await page.evaluate(() => [window.targets().error, window.targets().nodes.map(node => node.id)]), ['', ['box']])
+  assert.deepEqual(initial, ['false', ''])
+})
+
+test('an HTML gateway failure has a readable workbench directory error', async () => {
+  await page.goto(fixtureUrl + '/?picker')
+  const error = await page.evaluate(async () => {
+    window.fetch = async () => new Response('<html>Gateway error</html>', { status: 502 })
+    await window.refreshTargets()
+    return window.targets().error
+  })
+  assert.equal(error, (await catalog('composer')).text('composer.node.loadFailed'))
 })
 
 test('a late workbench directory response cannot undo a newer Management read', async () => {
