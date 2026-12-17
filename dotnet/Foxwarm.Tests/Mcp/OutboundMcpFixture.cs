@@ -263,8 +263,6 @@ internal sealed class StatelessSdkPeer : IAsyncDisposable
     private readonly WebApplication app;
     internal readonly ConcurrentQueue<JsonObject> Requests = new();
     internal string Url { get; private set; } = "";
-    internal string? ExpectedAuthorization;
-    internal string? ExpectedHeader;
 
     internal StatelessSdkPeer(WebApplication app) => this.app = app;
 
@@ -357,14 +355,6 @@ internal sealed class StatelessSdkPeer : IAsyncDisposable
                             ?? JsonValue.Create(context.Request.Method),
                         ["protocol"] = context.Request.Headers["Mcp-Protocol-Version"].ToString(),
                         ["session"] = context.Request.Headers["Mcp-Session-Id"].ToString(),
-                        ["authorizationMatched"] =
-                            peer.ExpectedAuthorization is null
-                            || context.Request.Headers.Authorization.ToString()
-                                == peer.ExpectedAuthorization,
-                        ["headerMatched"] =
-                            peer.ExpectedHeader is null
-                            || context.Request.Headers["X-Qualification"].ToString()
-                                == peer.ExpectedHeader,
                     }
                 );
                 await next(context);

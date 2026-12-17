@@ -44,10 +44,8 @@ internal sealed class WsPeer : IAsyncDisposable
     private readonly Func<JsonObject, int, JsonObject> response;
     private int connections;
     internal Func<JsonObject, int, Func<JsonObject, Task>, Task>? Exchange;
-    internal Func<JsonObject, Task>? BeforeResponse;
     internal bool ReplyToClose = true;
     internal WebSocketCloseStatus CloseReplyStatus = WebSocketCloseStatus.NormalClosure;
-    internal WebSocketCloseStatus? CloseAfterRequest;
     internal Uri Uri { get; private set; } = null!;
     internal int Connections => Volatile.Read(ref connections);
     internal List<JsonObject> Requests { get; } = [];
@@ -141,13 +139,6 @@ internal sealed class WsPeer : IAsyncDisposable
                                 )
                                 .AsTask()
                     );
-                    continue;
-                }
-                if (BeforeResponse is not null)
-                    await BeforeResponse(wire);
-                if (CloseAfterRequest is { } closeStatus)
-                {
-                    await socket.CloseOutputAsync(closeStatus, "fixture-close", stop.Token);
                     continue;
                 }
                 var completed = new JsonObject
