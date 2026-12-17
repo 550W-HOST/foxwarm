@@ -24,6 +24,7 @@ Console and optional Desktop dispatch the private child branch before ordinary M
 
 ## Main caller map
 
+- `VectorWire.Json` binds the [generated Main metadata](./dotnet-serialization.md) to a copy of the Web options. Both ends use the same camel-case DTOs and text encoder for configuration, search options and results, and Archive blocks.
 - `SessionManager.LoadOwnersAsync` starts Vector after committed identity recovery; shutdown settles Session work and accepted indexing hooks before disposing Vector.
 - `PersistentSessionAuthorityStore` notifies only after active authority publication, including a post-rename durability error. Precommit Archive staging/compensation does not notify. Notification is best effort and cannot change the commit result. Compaction supplies the Archive writer's owned inserted block values, not borrowed mutable proposal objects.
 - `OnArchiveCommitted` computes bounded hints and schedules raw/block work, then indexes committed memory facts asynchronously. It does not replace the save lane, Archive writer, journal or projection owner.

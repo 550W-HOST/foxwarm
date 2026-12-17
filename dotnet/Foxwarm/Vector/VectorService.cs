@@ -192,9 +192,9 @@ internal sealed class VectorService : IAsyncDisposable
                     new()
                     {
                         ["root"] = root,
-                        ["configuration"] = JsonData.SerializeToNode(
+                        ["configuration"] = JsonSerializer.SerializeToNode(
                             Configuration,
-                            VectorWire.Json
+                            VectorWire.Json.VectorConfiguration
                         ),
                     }
                 )
@@ -503,11 +503,16 @@ internal sealed class VectorService : IAsyncDisposable
                 {
                     ["query"] = query,
                     ["limit"] = limit,
-                    ["options"] = JsonData.SerializeToNode(options, VectorWire.Json),
+                    ["options"] = options is null
+                        ? null
+                        : JsonSerializer.SerializeToNode(
+                            options,
+                            VectorWire.Json.VectorSearchOptions
+                        ),
                 },
                 cancellationToken
             )
-        )!.Deserialize<VectorSearchResult>(VectorWire.Json)!;
+        )!.Deserialize(VectorWire.Json.VectorSearchResult)!;
 
     internal async Task<JsonObject> StatusAsync(string id) =>
         (await CallAsync("status", new() { ["sessionId"] = id }))!.AsObject();
@@ -549,7 +554,10 @@ internal sealed class VectorService : IAsyncDisposable
             return;
         await MutateAsync(
             "facts",
-            new() { ["record"] = JsonData.SerializeToNode(block, VectorWire.Json) }
+            new()
+            {
+                ["record"] = JsonSerializer.SerializeToNode(block, VectorWire.Json.ArchiveBlockRecord),
+            }
         );
     }
 

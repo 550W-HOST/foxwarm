@@ -34,7 +34,7 @@ internal static class VectorChild
         )
             throw new InvalidDataException("Invalid Vector owner initialization.");
         var root = VectorText.Text(init["root"]);
-        var config = init["configuration"]!.Deserialize<VectorConfiguration>(VectorWire.Json)!;
+        var config = init["configuration"]!.Deserialize(VectorWire.Json.VectorConfiguration)!;
         if (!Path.IsPathFullyQualified(root) || !config.Enabled)
             throw new InvalidDataException("Invalid enabled Vector owner configuration.");
         var runtime = new VectorRuntime(root, config);
