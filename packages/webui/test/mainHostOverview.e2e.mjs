@@ -41,7 +41,8 @@ const peer = createServer(async (request, response) => {
     const key = [...user.matchAll(/OV:([a-z0-9-]+)/g)].at(-1)?.[1] || 'none'
     const outputs = new Set(body.input.filter(item => item.type === 'function_call_output').map(item => item.call_id))
     const attempt = requests.filter(item => item.key === key).length + 1
-    requests.push({ key, attempt, outputs: [...outputs] })
+    const record = { key, attempt, outputs: [...outputs] }
+    requests.push(record)
     if (key.startsWith('turn') && attempt === 1) {
       await sleep(700)
       response.writeHead(503, { 'content-type': 'application/json' })
@@ -72,6 +73,7 @@ const peer = createServer(async (request, response) => {
     }
     event(response, { type: 'response.completed', response: { id, status: 'completed', output: [message, ...calls], usage: { input_tokens: 10, output_tokens: 3 } } })
     response.end()
+    record.calls = calls.map(call => call.name)
   } catch (error) { errors.push(error.stack); response.destroy() }
 })
 peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
@@ -138,11 +140,16 @@ try {
   }
   await send(main, 'OV:turn')
   const row = `[data-overview-session="${main}"]`
+  const waitForAsk = async key => {
+    // Queue admission, the scripted 503 and its retry precede the response that can trigger an ask.
+    await until(() => requests.some(request => request.key === key && request.calls?.includes('write')), `${key} write response`)
+    await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  }
   await page.waitForSelector(`${row}[data-overview-activity="input"], ${row}[data-overview-activity="model"]`, { timeout: 10000 })
   await page.waitForSelector('[data-overview-provider="local"] .ov-pill.ov-tone-err', { timeout: 10000 })
   await page.waitForSelector(`${row}[data-overview-activity="model"]`, { timeout: 10000 })
   await page.waitForSelector(`[data-wire^="sm|${main}|"][data-state="flow"]`, { timeout: 10000 })
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 15000 })
+  await waitForAsk('turn')
   await page.waitForSelector('.ov-mark-ask')
   await page.waitForSelector(`[data-wire="sr|${main}"][data-state="lit"]`)
   await sleep(1600)
@@ -162,11 +169,13 @@ try {
   assert.ok(latest.includes('deny'), latest.join(' '))
 
   // Three Sessions at once: an approval pending, a held request in another Agent, a command running.
-  await send(helper, 'OV:helper')
-  await send(watch, 'OV:hold-watch')
+  // Start the short-lived command last so a slow retry or approval save cannot outlast it.
   await send(main, 'OV:turn-two')
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await waitForAsk('turn-two')
+  await send(watch, 'OV:hold-watch')
+  await until(() => holds.has('hold-watch'), 'the held request')
   await page.waitForSelector(`[data-overview-session="${watch}"][data-overview-activity="model"]`, { timeout: 10000 })
+  await send(helper, 'OV:helper')
   await page.waitForSelector(`[data-overview-session="${helper}"][data-overview-activity="tool"]`, { timeout: 10000 })
   // The exec gives master a card with its kind and what runs there.
   await page.waitForSelector('[data-ov-anchor="node:master"]')
@@ -241,7 +250,7 @@ try {
   await send(main, 'OV:turn-three')
   await page.waitForSelector('[data-status-running]')
   await page.click('[data-status-running]')
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await waitForAsk('turn-three')
   await page.click(row)
   await page.waitForSelector(`[data-overview-trace="${main}"]`)
   assert.match(await page.$eval('.ov-rules header', node => node.textContent), /1 个等待审批|等待审批/)
