@@ -747,19 +747,21 @@ test('a quick Resume while the first topic request is still loading starts exact
   await freezeElsewhere('main')
   assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
   await page.evaluate(() => localStorage.removeItem('foxwarm_simple_topic_v1'))
-  // The server answers the first topic request now (no topic yet); the page gets it only later.
-  let deliver
-  const delivered = new Promise(resolve => { deliver = resolve })
-  let held = false, responded = Promise.resolve()
+  // The server answers the topic lists the page reads as it starts now (no topic yet); the page
+  // gets them only later. Besides the first topic request, the menu's topic marks read the same
+  // list, in either order. The look for an empty topic that starts one isn't held, so a Resume
+  // that started a topic itself would show at once.
+  let deliver, released = false
+  const delivered = new Promise(resolve => { deliver = () => { released = true; resolve() } })
+  const held = []
   const intercept = async request => {
-    if (!held && new URL(request.url()).pathname.endsWith('/session-list/topics')) {
-      held = true
-      responded = (async () => {
-        const url = new URL(request.url())
+    const url = new URL(request.url())
+    if (!released && url.pathname.endsWith('/session-list/topics') && url.searchParams.get('empty') !== 'only') {
+      held.push((async () => {
         const answer = await host.api('GET', url.pathname + url.search)
         await delivered
         await request.respond({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) })
-      })()
+      })())
       return
     }
     await request.continue()
@@ -769,7 +771,7 @@ test('a quick Resume while the first topic request is still loading starts exact
   try {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForSelector('[data-simple-app] [data-simple-paused]', { timeout: 15000 })
-    await until(() => held, 'topic request held')
+    await until(() => held.length > 0, 'topic request held')
     // The boot splash leaves on its own timer once the page has mounted.
     await page.waitForFunction(() => !document.querySelector('[data-fox-splash]'), { timeout: 15000 })
     const question = confirmNext(true)
@@ -787,7 +789,7 @@ test('a quick Resume while the first topic request is still loading starts exact
     assert.equal(await page.$eval('[data-simple-app] [data-chat-session-id]', element => element.getAttribute('data-chat-session-id')), started[0].id)
   } finally {
     deliver()
-    await responded.catch(() => {})
+    await Promise.allSettled(held)
     page.off('request', intercept)
     await page.setRequestInterception(false)
   }
