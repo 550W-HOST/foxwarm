@@ -1,8 +1,7 @@
-import { memo, useMemo } from 'react'
+import { memo } from 'react'
 import { Check, CircleAlert, CircleSlash, LoaderCircle } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { plainActivitySteps, type PlainStepState } from './plainActivity'
-import type { Message } from './chatShared'
+import type { PlainStep, PlainStepState } from './plainActivity'
 
 const STATE = {
   done: { Icon: Check, tone: 'text-fw-success', key: 'timeline.plain.state.done', note: false },
@@ -12,9 +11,8 @@ const STATE = {
 } as const satisfies Record<PlainStepState, unknown>
 
 /** An Activity's plain steps (Simple mode): what was done, in order, and how each went. */
-const PlainActivitySteps = memo(function PlainActivitySteps({ messages, live }: { messages: readonly Message[]; live: boolean }) {
+const PlainActivitySteps = memo(function PlainActivitySteps({ steps }: { steps: readonly PlainStep[] }) {
   const { t } = useI18n()
-  const steps = useMemo(() => plainActivitySteps(messages, live), [messages, live])
   if (!steps.length) return null
   return (
     <ol aria-label={t('timeline.plain.steps')} data-plain-steps className="my-1 flex min-w-0 list-none flex-col gap-1.5 pl-2">

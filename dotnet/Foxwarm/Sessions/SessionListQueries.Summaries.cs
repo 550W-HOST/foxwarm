@@ -67,12 +67,24 @@ internal sealed partial class SessionListQueries
 
     public Task<JsonArray> NodeCountsAsync() => Catalog.QueryAsync(Catalog.NodeCounts);
 
-    public Task<Dictionary<string, int>> DescendantActivityAsync(string[] ids)
+    public Task<Dictionary<string, DescendantActivity>> DescendantActivityAsync(string[] ids)
     {
         var local = runtime.LocalProjections();
         var busy = local.Where(row => SessionCatalog.Flag(row["busy"])).Select(Id).ToArray();
+        // An open question or pending approval: the Session waits for the user.
+        var waiting = local
+            .Where(row => (SessionCatalog.Number(row["meta"]?["questions"]?["open"]) ?? 0) > 0)
+            .Select(Id)
+            .ToArray();
         // Every busy Main-local owner is maintained in the visible overlay; no owner scan.
-        return Catalog.QueryAsync(() => Catalog.BusyDescendants(ids.Distinct(StringComparer.Ordinal).ToArray(), busy));
+        return Catalog.QueryAsync(() =>
+            Catalog.DescendantActivity(
+                ids.Distinct(StringComparer.Ordinal).ToArray(),
+                busy,
+                waiting,
+                local.Select(Id).ToArray()
+            )
+        );
     }
 
     public async Task<JsonObject> DescendantsAsync(string requested, int limit, int offset = 0)

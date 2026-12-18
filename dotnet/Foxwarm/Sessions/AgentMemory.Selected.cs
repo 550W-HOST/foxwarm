@@ -47,6 +47,7 @@ internal sealed partial class AgentMemory
         string sessionId,
         string modelId,
         string runtime,
+        bool webSearch,
         IReadOnlyList<string> selection,
         CancellationToken token
     )
@@ -56,7 +57,7 @@ internal sealed partial class AgentMemory
             token.ThrowIfCancellationRequested();
             if (!agents.PhysicalFolders)
             {
-                await AppendStoredSelectionAsync(blocks, agentName, sessionId, modelId, runtime, reference, token);
+                await AppendStoredSelectionAsync(blocks, agentName, sessionId, modelId, runtime, webSearch, reference, token);
                 continue;
             }
             var path = ResolveSelectedPath(agentName, reference);
@@ -74,7 +75,7 @@ internal sealed partial class AgentMemory
                     agentName,
                     "self",
                     path,
-                    FilterSource(body, modelId, runtime)
+                    FilterSource(body, modelId, runtime, webSearch)
                 );
         }
     }
@@ -87,6 +88,7 @@ internal sealed partial class AgentMemory
         string sessionId,
         string modelId,
         string runtime,
+        bool webSearch,
         string reference,
         CancellationToken token
     )
@@ -103,7 +105,7 @@ internal sealed partial class AgentMemory
                 agentName,
                 "self",
                 path,
-                FilterSource(body, modelId, runtime)
+                FilterSource(body, modelId, runtime, webSearch)
             );
     }
 

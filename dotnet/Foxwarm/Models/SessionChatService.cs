@@ -105,11 +105,14 @@ internal sealed class SessionChatService(
             var (value, current) = hosted.Entry.WithState(state =>
                 (
                     SessionWait.Text(state.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "",
-                    memory.SnapshotCurrent(state.AuthorityEnvelope, leaf.Key)
+                    memory.SnapshotCurrent(state.AuthorityEnvelope, leaf)
                 )
             );
             if (!current)
             {
+                // Read once from the leaf this request selected, so the prompt and the request's
+                // tools agree.
+                var webSearch = AgentMemory.WebSearch(leaf);
                 value = await memory.BuildAsync(
                     hosted.Agent,
                     hosted.Id,
@@ -118,9 +121,14 @@ internal sealed class SessionChatService(
                     hosted.Entry.WithState(state => AgentMemory.Selection(state.AuthorityEnvelope)),
                     topLevel: hosted.Entry.WithState(state =>
                         AgentMemory.TopLevel(state.AuthorityEnvelope)
-                    )
+                    ),
+                    webSearch: webSearch
                 );
-                await hosted.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile);
+                await hosted.Entry.SaveLane.CommitMemorySnapshotAsync(
+                    value,
+                    memory.Profile,
+                    webSearch
+                );
             }
             capturedSnapshot = value;
             return baseOptions.Instructions.Length == 0

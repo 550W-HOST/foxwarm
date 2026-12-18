@@ -30,14 +30,14 @@ const HEADING = 'Inspecting directory setup'
 const CONTENT = {
   en: {
     topics: { mail: 'Friendlier email', think: 'Weekly report', hold: 'Food essay', stopped: 'Reading notes', trip: 'Weekend trip page' },
-    asks: { mail: 'Make this email friendlier.', mailAgain: 'Now make it a little shorter.', think: "Sort out this week's report.", hold: 'Write a long essay about regional food.', stopped: 'Tidy up my reading notes.', trip: 'Make a small page for a weekend trip to Shaoxing, with an itinerary and a budget.' },
+    asks: { colour: 'Pick colours for the page.', colourQuestion: 'Which colours should the page use?', mail: 'Make this email friendlier.', mailAgain: 'Now make it a little shorter.', think: "Sort out this week's report.", hold: 'Write a long essay about regional food.', stopped: 'Tidy up my reading notes.', trip: 'Make a small page for a weekend trip to Shaoxing, with an itinerary and a budget.' },
     steps: ['Check the working folder', 'See which computers are available', 'Look up train fares', 'Check that the page opens'],
     collecting: 'Collect the recipes',
     replies: { mail: 'Done, the email is friendlier now.', trip: 'The page is ready: a two-day trip with an itinerary and a budget.', held: 'All done.', partial: 'Here is what I finished: the recipe list. The essay itself is still missing.' },
   },
   'zh-CN': {
     topics: { mail: '请假邮件改客气', think: '整理周报', hold: '中国各地美食长文', stopped: '读书笔记整理', trip: '绍兴周末小网页' },
-    asks: { mail: '帮我把这封请假邮件改得客气一点。', mailAgain: '再改短一点。', think: '帮我整理这周的周报。', hold: '写一篇介绍中国各地美食的长文。', stopped: '帮我整理读书笔记。', trip: '帮我做一个小网页，介绍从上海出发的绍兴两天一夜周末行程和预算。' },
+    asks: { colour: '给网页挑一套配色。', colourQuestion: '网页用哪套配色？', mail: '帮我把这封请假邮件改得客气一点。', mailAgain: '再改短一点。', think: '帮我整理这周的周报。', hold: '写一篇介绍中国各地美食的长文。', stopped: '帮我整理读书笔记。', trip: '帮我做一个小网页，介绍从上海出发的绍兴两天一夜周末行程和预算。' },
     steps: ['查看工作文件夹', '查看有哪些电脑可用', '查询上海到绍兴的高铁票价', '检查网页能否正常打开'],
     collecting: '收集各地菜谱',
     replies: { mail: '好的，邮件已经改得更客气了。', trip: '网页做好了：两天一夜的行程、交通和预算都在里面。', held: '都做好了。', partial: '这是已经做好的部分：各地菜谱清单。长文本身还没写。' },
@@ -62,7 +62,8 @@ function mockProvider(content, askForResults) {
     ],
     think: ['hold'],
     slow: ['hold'],
-    quick: [[message(content.replies.mail)]],
+    quick: [[reasoning('rq', `**${HEADING}**\n\nRead the email first.`), message(content.replies.mail)]],
+    ask: [[functionCall('a1', 'ask_user', { questions: [{ question: content.asks.colourQuestion, options: [{ label: 'A' }, { label: 'B' }] }] })]],
   }
   const server = createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk
@@ -194,10 +195,20 @@ async function scenario(locale) {
     }
     await shifted.close()
 
-    // Another topic finishing: it shows as working, then as new with a notice, a dot and a count.
-    await open(think)
+    // A reply without steps keeps its line and its text, with nothing to open.
+    await open(mail)
+    await page.waitForSelector('[data-timeline-activity]')
+    assert.equal(await page.$('[data-timeline-activity] [data-activity-toggle]'), null)
+
+    // Work started in one topic that finishes while another is open: it shows as working, then
+    // as new with a notice, a dot and a count. The topic was seen up to the request.
     await send(mail, 'slow', content.asks.mailAgain)
     await until(async () => provider.heldCount('slow') === 1, 'mail is working')
+    const latest = async () => (await fixture.api('GET', '/api/session-list/topics?limit=20')).body.sessions.find(row => row.id === mail).latestMessageSeq
+    await until(async () => await page.evaluate((key, id) => JSON.parse(localStorage.getItem(key) || '{}')[id], 'foxwarm_simple_seen_seq_v1', mail) === await latest(), 'mail is seen up to the request')
+    await page.click('[data-simple-menu-trigger]')
+    await page.click(`[data-simple-topic="${think}"]`)
+    await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${think}"]`)
     await page.click('[data-simple-menu-trigger]')
     await until(async () => await page.$eval(`[data-simple-topic="${mail}"] [data-simple-topic-mark]`, node => node.getAttribute('data-simple-topic-mark')).catch(() => null) === 'running', 'mail is marked working', 20000)
     assert.equal(await page.$eval(`[data-simple-topic="${hold}"] [data-simple-topic-mark]`, node => node.getAttribute('data-simple-topic-mark')), 'running')
@@ -252,6 +263,17 @@ async function scenario(locale) {
     await open(stopped)
     await page.click('[data-ask-for-results]')
     await said(stopped, content.replies.partial)
+
+    // Background work that waits for an answer: its topic needs the user, ahead of working.
+    const asking = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'trip-colours', parentSessionId: trip })
+    assert.equal(asking.status, 200, JSON.stringify(asking.body))
+    await send(asking.body.sessionId, 'ask', content.asks.colour)
+    await page.waitForSelector('[data-simple-topic-notice="waiting"]', { timeout: 25000 })
+    assert(await page.$eval('[data-simple-topic-notice]', (node, text) => node.textContent.includes(text), simple.text('simple.notice.waiting', { name: content.topics.trip })))
+    await page.click('[data-simple-menu-trigger]')
+    await page.waitForSelector(`[data-simple-topic="${trip}"] [data-simple-topic-mark="waiting"]`)
+    await shot(page, `${locale}-desktop-topic-waiting`)
+    await page.keyboard.press('Escape')
     // An ordinary message the person sent, in its channel wrapper.
     const typed = (await history(stopped)).messages.filter(row => row.role === 'user' && row.__meta?.clientMessageId).at(-1)
     assert.equal(typed.__meta.sender.kind, 'administrator')

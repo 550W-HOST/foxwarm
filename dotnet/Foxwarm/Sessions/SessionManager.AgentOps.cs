@@ -705,14 +705,16 @@ internal sealed partial class SessionManager
                 return null;
             modelId = model.Key;
         }
+        var webSearch = memory.WebSearchFor(modelId);
         var value = await memory.BuildAsync(
             session.Agent,
             session.Id,
             modelId,
             selection: AgentMemory.Selection(snapshot.AuthorityEnvelope),
-            topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
+            topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope),
+            webSearch: webSearch
         );
-        await session.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile);
+        await session.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile, webSearch);
         return modelId;
     }
 
@@ -794,6 +796,9 @@ internal sealed partial class SessionManager
                     selectedModel is null || selectedModel.IsVirtual ? null : selectedModel.Key;
                 if (ExternalRuntimeState.IsExternalSelection(runtime))
                     snapshotModel = "";
+                bool? snapshotWebSearch = string.IsNullOrEmpty(snapshotModel)
+                    ? null
+                    : memory.WebSearchFor(snapshotModel);
                 var snapshotText = snapshotModel is null
                     ? ""
                     : await memory.BuildAsync(
@@ -804,7 +809,8 @@ internal sealed partial class SessionManager
                         externalRuntime: ExternalRuntimeState.IsExternalSelection(runtime)
                             ? runtime
                             : null,
-                        topLevel: parentId is null
+                        topLevel: parentId is null,
+                        webSearch: snapshotWebSearch
                     );
                 var store = MakeStore(id, agentName);
                 var hosted = MakeSession(id, agentName, store);
@@ -845,6 +851,7 @@ internal sealed partial class SessionManager
                     state.AuthorityEnvelope["persistentMemorySnapshot"] = snapshotText;
                     if (memory.Profile is { } profile)
                         state.AuthorityEnvelope[AgentMemory.ProfileKey] = profile;
+                    AgentMemory.RecordWebSearch(state.AuthorityEnvelope, snapshotWebSearch);
                     if (selectedFiles is not null)
                         state.AuthorityEnvelope["systemPromptFiles"] = new JsonArray(
                             selectedFiles

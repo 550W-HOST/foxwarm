@@ -311,8 +311,13 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(["one", "two", "three"], catalog.Paths(["three"])["three"]);
         Assert.Equal(["three", "two"], catalog.FilterDescendants("one", ["two", "three", "one", "absent"]).Order(StringComparer.Ordinal));
         Assert.Equal(
-            new Dictionary<string, int> { ["one"] = 1, ["two"] = 1, ["three"] = 0 },
-            catalog.BusyDescendants(["one", "two", "three"], ["three"])
+            new Dictionary<string, DescendantActivity>
+            {
+                ["one"] = new(1, 0),
+                ["two"] = new(1, 0),
+                ["three"] = new(0, 0),
+            },
+            catalog.DescendantActivity(["one", "two", "three"], ["three"], [], ["three"])
         );
         Assert.Equal(["two"], Ids(catalog.IdentityChildren("first")));
         Assert.Equal(
@@ -542,6 +547,30 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(1, summary["queued"]!.GetValue<long>());
         Assert.Equal(1, summary["managed"]!.GetValue<long>());
         AssertMaintained(subject);
+    }
+
+    [Fact]
+    public void Descendant_activity_counts_work_and_requests_waiting_for_the_user()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        var asking = Row("asking", 2, "topic");
+        asking["meta"]!["questions"] = new JsonObject { ["open"] = 1, ["revision"] = 1 };
+        var approving = Row("approving", 3, "asking");
+        approving["meta"]!["questions"] = new JsonObject { ["open"] = 1, ["revision"] = 1, ["approvals"] = 1 };
+        var answered = Row("answered", 4, "other");
+        answered["meta"]!["questions"] = new JsonObject { ["open"] = 1, ["revision"] = 2 };
+        catalog.Upsert([Row("topic", 1), asking, approving, Row("other", 5), answered, Row("fresh", 6, "other"), Row("quiet", 7)]);
+        // Persisted requests count; a local owner's own state replaces its persisted one.
+        Assert.Equal(
+            new Dictionary<string, DescendantActivity>
+            {
+                ["topic"] = new(1, 2),
+                ["other"] = new(0, 1),
+                ["quiet"] = new(0, 0),
+            },
+            catalog.DescendantActivity(["topic", "other", "quiet"], ["approving"], ["approving", "fresh"], ["approving", "answered", "fresh"])
+        );
     }
 
     [Fact]

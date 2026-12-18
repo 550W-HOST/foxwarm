@@ -93,13 +93,15 @@ export function plainActivitySteps(messages: readonly Message[], live: boolean):
       if (response?.tool_use_id) responses.set(response.tool_use_id, response)
     }
   }
+  // A hosted search's result can arrive in another part or message; its tool ID pairs them.
+  const parts = messages.flatMap(message => message.parts)
   const steps: PlainStep[] = []
   const seen = new Set<string>()
   messages.forEach((message, messageIndex) => {
     if (!isCommittedHistoryMessage(message) || message.__meta?.queuedPreview) return
     message.parts.forEach((part, partIndex) => {
       const key = `${messageIndex}:${partIndex}`
-      const action = getPartWebSearchAction(part)
+      const action = getPartWebSearchAction(part, parts)
       if (action && getPartWebSearchOutputItem(part)?.type !== 'web_search_tool_result') {
         const id = String(record(getPartWebSearchOutputItem(part)).id || key)
         if (seen.has(id)) return

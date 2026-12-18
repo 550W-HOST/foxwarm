@@ -932,7 +932,7 @@ internal sealed partial class SessionCompactor
         }
     }
 
-    private async Task<string?> RefreshCommitMemoryAsync(
+    private async Task<(string Snapshot, bool WebSearch)?> RefreshCommitMemoryAsync(
         SessionSnapshot live,
         CancellationToken token
     )
@@ -947,13 +947,16 @@ internal sealed partial class SessionCompactor
                 return null;
             modelId = model.Key;
         }
-        return await memory.BuildAsync(
+        var webSearch = memory.WebSearchFor(modelId);
+        var snapshot = await memory.BuildAsync(
             hosted.Agent,
             hosted.Id,
             modelId,
             token,
             AgentMemory.Selection(live.AuthorityEnvelope),
-            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope)
+            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope),
+            webSearch: webSearch
         );
+        return (snapshot, webSearch);
     }
 }

@@ -152,8 +152,13 @@ public sealed partial class SessionSaveLane
 
     /// <summary>Persist one owner snapshot before a model request; no request is sent on failure.</summary>
     // `profile` is the hosted profile the snapshot was built under (AgentMemory.Profile); file
-    // mode passes none and records none.
-    public Task CommitMemorySnapshotAsync(string snapshot, string? profile = null) =>
+    // mode passes none and records none. `webSearch` is the capability it was built for; none
+    // (an external runtime) records none.
+    public Task CommitMemorySnapshotAsync(
+        string snapshot,
+        string? profile = null,
+        bool? webSearch = null
+    ) =>
         EnqueueOperationAsync(async () =>
         {
             void Record(JsonObject envelope)
@@ -161,6 +166,7 @@ public sealed partial class SessionSaveLane
                 envelope["persistentMemorySnapshot"] = snapshot;
                 if (profile is not null)
                     envelope[AgentMemory.ProfileKey] = profile;
+                AgentMemory.RecordWebSearch(envelope, webSearch);
             }
             var staged = entry.WithState(state =>
             {
@@ -381,7 +387,11 @@ public sealed partial class SessionSaveLane
     public Task CommitCompactionAsync(
         Func<SessionState, CompactionPreparation> prepare,
         CancellationToken cancellationToken = default,
-        Func<SessionSnapshot, CancellationToken, Task<string?>>? refreshMemory = null
+        Func<
+            SessionSnapshot,
+            CancellationToken,
+            Task<(string Snapshot, bool WebSearch)?>
+        >? refreshMemory = null
     ) =>
         EnqueueOperationAsync(async () =>
         {
@@ -400,10 +410,11 @@ public sealed partial class SessionSaveLane
                 operation.Publish
             );
             operation = operation with { StagedSnapshot = redacted, Publish = redactedPublish };
-            if (memory is not null)
+            if (memory is { } refreshed)
             {
                 var envelope = (JsonObject)operation.StagedSnapshot.AuthorityEnvelope.DeepClone();
-                envelope["persistentMemorySnapshot"] = memory;
+                envelope["persistentMemorySnapshot"] = refreshed.Snapshot;
+                AgentMemory.RecordWebSearch(envelope, refreshed.WebSearch);
                 var publish = operation.Publish;
                 operation = operation with
                 {
@@ -411,7 +422,8 @@ public sealed partial class SessionSaveLane
                     Publish = state =>
                     {
                         publish(state);
-                        state.AuthorityEnvelope["persistentMemorySnapshot"] = memory;
+                        state.AuthorityEnvelope["persistentMemorySnapshot"] = refreshed.Snapshot;
+                        AgentMemory.RecordWebSearch(state.AuthorityEnvelope, refreshed.WebSearch);
                     },
                 };
             }

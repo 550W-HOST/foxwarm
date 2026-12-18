@@ -79,6 +79,7 @@ function readModel(value: unknown): PlatformModel | null {
     maxContextLimit: finite(model.maxContextLimit),
     pricing: { cached: finite(pricing.cached), input, output },
     longContext: above !== null && longInput !== null && longOutput !== null ? { aboveInputTokens: above, input: longInput, output: longOutput } : null,
+    ...(model.webSearch === true ? { webSearch: true } : {}),
   }
 }
 

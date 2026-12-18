@@ -165,7 +165,14 @@ internal sealed partial class SessionManager
                     ["nextBlockId"] = original.AuthorityEnvelope["nextBlockId"]?.DeepClone(),
                 };
                 foreach (
-                    var field in new[] { "systemPromptFiles", "verbose", "currentNode", AgentMemory.ProfileKey }
+                    var field in new[]
+                    {
+                        "systemPromptFiles",
+                        "verbose",
+                        "currentNode",
+                        AgentMemory.ProfileKey,
+                        AgentMemory.WebSearchKey,
+                    }
                 )
                     if (original.AuthorityEnvelope.ContainsKey(field))
                         envelope[field] = original.AuthorityEnvelope[field]?.DeepClone();

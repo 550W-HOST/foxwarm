@@ -35,7 +35,7 @@ const usage = {
   periodEnd: '2026-12-14T04:00:00Z',
   models: [
     { key: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', contextLimit: 272000, defaultContextLimit: 272000, maxContextLimit: 272000, pricing: { cached: 0.1, input: 2, output: 10, cacheWrite: 2.5, cacheWrite12h: 4, futureRate: 1, longContext: { aboveInputTokens: 272000, cached: 0.2, input: 4, output: 15, cacheWrite: 5 } } },
-    { key: 'openai/gpt-6-luna', label: 'GPT-6 Luna', contextLimit: 128000, defaultContextLimit: 128000, maxContextLimit: 128000, pricing: { cached: 0.0125, input: 0.125, output: 1 } },
+    { key: 'openai/gpt-6-luna', label: 'GPT-6 Luna', contextLimit: 128000, defaultContextLimit: 128000, maxContextLimit: 128000, webSearch: true, pricing: { cached: 0.0125, input: 0.125, output: 1 } },
     { key: 'cloud/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', contextLimit: 300000, defaultContextLimit: 300000, maxContextLimit: 1000000, pricing: { cached: 0.006, input: 0.3, output: 1.2 } },
     { key: 'cloud/house-model', label: 'cloud/house-model', contextLimit: null, pricing: { cached: null, input: 1, output: 2 } },
   ],
@@ -207,11 +207,13 @@ test('a tenant with only platform models starts on the platform view with this w
     await page.$$eval('[data-platform-model]', (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent))),
     [
       ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), en.text('platformModels.contextMax', { max: '272,000' }), '$2.00', '$0.10', '$10.00'],
-      ['GPT-6 Lunaopenai/gpt-6-luna', en.text('platformModels.contextMax', { max: '128,000' }), '$0.125', '$0.0125', '$1.00'],
+      ['GPT-6 Luna' + enSetup.text('setup.models.badge.webSearch') + 'openai/gpt-6-luna', en.text('platformModels.contextMax', { max: '128,000' }), '$0.125', '$0.0125', '$1.00'],
       ['DeepSeek V4.1 Flashcloud/deepseek-v4.1-flash', en.text('platformModels.contextRange', { standard: '300,000', max: '1,000,000' }), '$0.30', '$0.006', '$1.20'],
       ['cloud/house-model', '—', '$1.00', '—', '$2.00'],
     ],
   )
+  // The model that searches the web says so, as the server reports it.
+  assert.deepEqual(await page.$$eval('[data-platform-model]', (rows) => rows.filter((row) => row.querySelector('[data-model-web-search]')).map((row) => row.dataset.platformModel)), ['openai/gpt-6-luna'])
   // Each model shows its family mark by ID; platform connections have no service mark.
   assert.deepEqual(await page.$$eval('[data-platform-model] [data-model-mark]', (marks) => marks.map((mark) => mark.dataset.modelMark)), ['openai', 'openai', 'deepseek', 'generic'])
   assert.equal(await page.$('[data-platform-models] [data-service-mark]'), null)

@@ -2,6 +2,9 @@ using System.Text.Json.Nodes;
 
 namespace Foxwarm.Sessions;
 
+/// <summary>A root's busy descendants and those waiting for the user.</summary>
+internal readonly record struct DescendantActivity(int Busy, int Waiting);
+
 /// <summary>
 /// Main's Session catalog: the queryable projection of every Session's authority and Main-owned
 /// fields (name, parent, pins, archive state, last channel), identity aliases, and the topology,
@@ -93,7 +96,17 @@ internal interface ISessionCatalogStore : IDisposable
         int offset = 0
     );
     HashSet<string> FilterDescendants(string id, string[] candidates);
-    Dictionary<string, int> BusyDescendants(string[] roots, string[] busy);
+    /// <summary>
+    /// Per root, its busy descendants and those with an open question or pending approval.
+    /// <paramref name="busy"/> and <paramref name="waiting"/> come from the Main-local overlay
+    /// rows <paramref name="local"/>; persisted requests count for the other Sessions.
+    /// </summary>
+    Dictionary<string, DescendantActivity> DescendantActivity(
+        string[] roots,
+        string[] busy,
+        string[] waiting,
+        string[] local
+    );
     Dictionary<string, long> GroupCounts(string by, bool tree);
     CatalogPage GroupPage(
         string by,

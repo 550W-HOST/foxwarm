@@ -82,7 +82,12 @@ internal sealed partial class SessionManager
                 : "current-agent",
             resolved,
             bounded: true,
-            cancellationToken: cancellationToken
+            cancellationToken: cancellationToken,
+            // Simple mode shows and opens what people and the assistant wrote: a hit anchors on
+            // such a message in its range, and a range without one isn't listed.
+            readable: topics
+                ? record => HistorySearchSnippet.Readable(record.Message, record.Seq)
+                : null
         );
         var sources = search.Sources.OfType<JsonObject>().ToArray();
         if (topicOf is not null)
@@ -104,34 +109,7 @@ internal sealed partial class SessionManager
                 ) ?? messages.FirstOrDefault();
             if (anchorMessage is not null)
             {
-                var snippet = HistorySearchSnippet.For(anchorMessage, query);
-                // Simple mode shows and opens what people and the assistant wrote: a hit anchored
-                // on a tool call or an event moves to the nearest such message in its range, and a
-                // range without one isn't listed.
-                if (topics && source["blockId"] is null && !Readable(snippet))
-                {
-                    var nearest = messages
-                        .Select(message =>
-                            (message, snippet: HistorySearchSnippet.For(message, query))
-                        )
-                        .Where(candidate => Readable(candidate.snippet))
-                        .OrderBy(candidate =>
-                            Math.Abs(
-                                (SessionWait.Number(candidate.message["__meta"]?["seq"]) ?? 0)
-                                    - (anchor ?? 0)
-                            )
-                        )
-                        .FirstOrDefault();
-                    if (nearest.message is null)
-                    {
-                        search.Sources.Remove(source);
-                        continue;
-                    }
-                    anchorMessage = nearest.message;
-                    snippet = nearest.snippet;
-                    source["anchorSeq"] = anchorMessage["__meta"]?["seq"]?.DeepClone();
-                }
-                source["snippet"] = snippet;
+                source["snippet"] = HistorySearchSnippet.For(anchorMessage, query);
                 source["anchorTime"] = anchorMessage["__meta"]?["timestamp"]?.DeepClone();
             }
             else if (VectorText.Text(source["fallbackExcerpt"]) is { Length: > 0 } excerpt)
@@ -200,11 +178,6 @@ internal sealed partial class SessionManager
         await Images.ExternalizeTreeAsync(result, strict: false);
         return result;
     }
-
-    // Words a person or the assistant wrote, which Simple mode's conversation view shows.
-    private static bool Readable(JsonObject snippet) =>
-        VectorText.Text(snippet["text"]).Length > 0
-        && VectorText.Text(snippet["speaker"]) is "user" or "assistant";
 
     // Simple mode's topics and everything under them, in any Agent: Session ID → its topic. A
     // topic is a top-level, unarchived Session of the default Agent.

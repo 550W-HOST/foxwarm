@@ -99,7 +99,8 @@ internal static class VectorRecall
         Func<string, bool>? sourceAllowed = null,
         bool filterSources = false,
         RecallNavigation? navigation = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        Func<ArchiveMessageRecord, bool>? readable = null
     )
     {
         if (Trim(query).Length == 0)
@@ -181,7 +182,8 @@ internal static class VectorRecall
             sourceAllowed,
             filterSources,
             navigation: navigation,
-            cancellationToken: cancellationToken
+            cancellationToken: cancellationToken,
+            readable: readable
         );
         return selected with { SearchLabel = labelText };
     }
@@ -200,7 +202,11 @@ internal static class VectorRecall
         bool filterSources = false,
         bool strict = false,
         RecallNavigation? navigation = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        // Bounded only: a message source is anchored on a message this accepts, and a source
+        // without one, including one that can't be read any more, is skipped before it counts
+        // toward the limit or a rank.
+        Func<ArchiveMessageRecord, bool>? readable = null
     )
     {
         var renderer = new ContextPreviewRenderer(filters ?? new(), 1000);
@@ -421,7 +427,8 @@ internal static class VectorRecall
                             rawRange.Last,
                             query,
                             Text(hit["chunk_text"]),
-                            cancellationToken
+                            cancellationToken,
+                            readable
                         )
                     : hit["selected_seqs"] is JsonArray && records.Count > 0
                         ? new VectorRawSelection(records, records[0].Seq, records[^1].Seq, 0, [])
@@ -434,6 +441,8 @@ internal static class VectorRecall
                     );
                 if (activeCount > 0)
                     window = window with { OmittedCount = window.OmittedCount + activeCount };
+                if (readable is not null && window.Records.Count == 0)
+                    dropped = !leftOut;
                 if (window.Records.Count > 0)
                 {
                     var messageItems = window
@@ -517,6 +526,9 @@ internal static class VectorRecall
                     throw new InvalidDataException(
                         "A recalled source is no longer available; start a new search."
                     );
+                // Nothing readable to show or open.
+                if (readable is not null)
+                    continue;
                 try
                 {
                     var warning = new JsonObject

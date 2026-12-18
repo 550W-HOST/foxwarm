@@ -12,7 +12,7 @@ globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' },
 const { plainActivitySteps, plainCallText } = await loadTypeScriptModule('../src/components/plainActivity.ts')
 const { buildConversationActivitySummary } = await loadTypeScriptModule('../src/components/conversationActivity.ts')
 const { getRuntimeActivityText, getRuntimeStatusView, plainRuntimeLabel } = await loadTypeScriptModule('../src/runtimeStatus.ts')
-const { topicMark, updateSeen, topicNotices } = await loadTypeScriptModule('../src/topicActivity.ts')
+const { topicMark, updateSeen, topicNotices, mergeSeen } = await loadTypeScriptModule('../src/topicActivity.ts')
 
 const call = (id, name, args) => ({ role: 'model', parts: [{ functionCall: { id, name, args } }], __meta: { timestamp: 1 } })
 const result = (id, name, response) => ({ role: 'user', parts: [{ functionResponse: { tool_use_id: id, name, response } }], __meta: { timestamp: 2 } })
@@ -53,6 +53,28 @@ test('steps keep their order and say how each went', () => {
   assert.equal(plainActivitySteps(messages, false).at(-1).state, 'unfinished')
 })
 
+test('a hosted search that failed reads as failed, wherever its result arrived', () => {
+  const block = (type, extra) => ({ providerMeta: { anthropic: { contentBlocks: [{ type, ...extra }] } } })
+  const use = block('server_tool_use', { id: 'srv1', name: 'web_search', input: { query: 'train fares' } })
+  const failed = block('web_search_tool_result', { tool_use_id: 'srv1', content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } })
+  const model = parts => ({ role: 'model', parts, __meta: { timestamp: 1 } })
+  const same = plainActivitySteps([model([use, failed])], false)
+  assert.deepEqual(same.map(step => [step.text, step.state]), [['Search the web: train fares', 'failed']])
+  // A deferred result in a later message pairs by its tool ID too.
+  assert.deepEqual(plainActivitySteps([model([use]), model([failed])], false).map(step => step.state), ['failed'])
+  const found = block('web_search_tool_result', { tool_use_id: 'srv1', content: [{ type: 'web_search_result', url: 'https://example.com', title: 'Fares' }] })
+  assert.deepEqual(plainActivitySteps([model([use, found])], false).map(step => step.state), ['done'])
+})
+
+test('platform models keep whether they search the web', async () => {
+  const { readPlatformUsage } = await loadTypeScriptModule('../src/platformUsage.ts')
+  const usage = readPlatformUsage({ budgetUsd: 20, spentUsd: 1, periodStart: '2026-12-14T00:00:00Z', periodEnd: '2026-12-21T00:00:00Z', models: [
+    { key: 'cloud/searching', webSearch: true, pricing: { input: 1, output: 2 } },
+    { key: 'cloud/plain', pricing: { input: 1, output: 2 } },
+  ] })
+  assert.deepEqual(usage.models.map(model => [model.key, model.webSearch ?? false]), [['cloud/searching', true], ['cloud/plain', false]])
+})
+
 test('a plain Activity summary counts steps and leaves out communication', () => {
   const messages = [
     call('a', 'exec', { summary: 'Check', command: 'pwd' }),
@@ -78,24 +100,35 @@ test('the plain status shows tool summaries and plain stages, not reasoning head
 })
 
 test('topic marks: waiting first, then working, then a reply not yet seen', () => {
-  const idle = { id: 't', runtimeState: { state: 'idle' }, lastMessageTime: 200 }
+  // A reply moves the sequence number, not the topic's last activity time.
+  const idle = { id: 't', runtimeState: { state: 'idle' }, lastMessageTime: 100, latestMessageSeq: 4 }
   assert.equal(topicMark({ ...idle, runtimeState: { state: 'running-tool' } }, 0), 'running')
-  assert.equal(topicMark({ ...idle, backgroundBusy: 2 }, 300), 'running')
-  assert.equal(topicMark({ ...idle, questions: { open: 1 } }, 300), 'waiting')
-  assert.equal(topicMark(idle, 100), 'new')
-  assert.equal(topicMark(idle, 200), null)
+  assert.equal(topicMark({ ...idle, backgroundBusy: 2 }, 9), 'running')
+  assert.equal(topicMark({ ...idle, questions: { open: 1 } }, 9), 'waiting')
+  // Background work waiting for the user outranks other background work.
+  assert.equal(topicMark({ ...idle, backgroundBusy: 1, backgroundWaiting: 1 }, 9), 'waiting')
+  assert.equal(topicMark(idle, 3), 'new')
+  assert.equal(topicMark(idle, 4), null)
   // A topic never recorded isn't new.
   assert.equal(topicMark(idle, undefined), null)
 })
 
-test('seen moves with the open, visible topic and starts at a new topic\'s current activity', () => {
-  const topics = [{ id: 'a', lastMessageTime: 50 }, { id: 'b', lastMessageTime: 80 }]
+test('seen moves with the open, visible topic and starts at a new topic\'s latest message', () => {
+  const topics = [{ id: 'a', latestMessageSeq: 5 }, { id: 'b', latestMessageSeq: 8 }]
   const first = updateSeen({}, topics, 'a', true)
-  assert.deepEqual(first, { a: 50, b: 80 })
-  const later = [{ id: 'a', lastMessageTime: 90 }, { id: 'b', lastMessageTime: 120 }]
-  assert.deepEqual(updateSeen(first, later, 'a', true), { b: 80, a: 90 })
+  assert.deepEqual(first, { a: 5, b: 8 })
+  const later = [{ id: 'a', latestMessageSeq: 9 }, { id: 'b', latestMessageSeq: 12 }]
+  assert.deepEqual(updateSeen(first, later, 'a', true), { b: 8, a: 9 })
   // A hidden page sees nothing.
   assert.equal(updateSeen(first, later, 'a', false), first)
+})
+
+test('tabs share seen positions, which only move forward', () => {
+  const here = { a: 9, b: 3 }
+  // Another tab saw more of b, and less of a: b moves forward, a stays.
+  assert.deepEqual(mergeSeen(here, { a: 5, b: 7, c: 2 }), { a: 9, b: 7, c: 2 })
+  // Nothing further on: the same record, so nothing is written or rendered.
+  assert.equal(mergeSeen(here, { a: 9, b: 1 }), here)
 })
 
 test('a notice when another topic finishes or starts waiting, not for the open one', () => {

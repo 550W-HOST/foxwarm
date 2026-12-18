@@ -610,27 +610,46 @@ internal sealed partial class PgSessionCatalog
             });
     }
 
-    public Dictionary<string, int> BusyDescendants(string[] roots, string[] busy)
+    public Dictionary<string, DescendantActivity> DescendantActivity(
+        string[] roots,
+        string[] busy,
+        string[] waiting,
+        string[] local
+    )
     {
-        var result = roots.ToDictionary(id => id, _ => 0, StringComparer.Ordinal);
-        var busyKeys = StorableIds(busy);
+        var result = roots.ToDictionary(id => id, _ => default(DescendantActivity), StringComparer.Ordinal);
         var rootKeys = StorableIds(roots);
-        if (rootKeys.Length == 0 || busyKeys.Length == 0)
+        if (rootKeys.Length == 0)
             return result;
+        // Local owners report their own state; persisted open requests count for the others.
         const string sql = """
-            WITH RECURSIVE ancestors(busy_id,session_id,parent_session_id,trail) AS (
-            SELECT session_id,session_id,parent_session_id,ARRAY[session_id] FROM session_catalog WHERE session_id = ANY($1)
-            UNION ALL SELECT a.busy_id,p.session_id,p.parent_session_id,a.trail||p.session_id FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
+            WITH RECURSIVE start(id,parent,is_busy,is_waiting) AS (
+            SELECT session_id,parent_session_id,session_id = ANY($1),session_id = ANY($2) FROM session_catalog WHERE session_id = ANY($1) OR session_id = ANY($2)
+            UNION ALL SELECT session_id,parent_session_id,false,true FROM session_catalog WHERE question_open>0 AND NOT (session_id = ANY($3))),
+            ancestors(start_id,is_busy,is_waiting,session_id,parent_session_id,trail) AS (
+            SELECT id,is_busy,is_waiting,id,parent,ARRAY[id] FROM start
+            UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,p.session_id,p.parent_session_id,a.trail||p.session_id FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
             WHERE p.session_id <> ALL(a.trail))
-            SELECT session_id,count(DISTINCT busy_id) FROM ancestors WHERE session_id<>busy_id AND session_id = ANY($2) GROUP BY session_id
+            SELECT session_id,count(DISTINCT start_id) FILTER (WHERE is_busy),count(DISTINCT start_id) FILTER (WHERE is_waiting) FROM ancestors
+            WHERE session_id<>start_id AND session_id = ANY($4) GROUP BY session_id
             """;
         using (ReadGate())
             return Read(tx =>
             {
-                using var command = Command(tx, sql, TextArray(busyKeys), TextArray(rootKeys));
+                using var command = Command(
+                    tx,
+                    sql,
+                    TextArray(StorableIds(busy)),
+                    TextArray(StorableIds(waiting)),
+                    TextArray(StorableIds(local)),
+                    TextArray(rootKeys)
+                );
                 using var reader = command.ExecuteReader();
                 while (reader.Read())
-                    result[reader.GetString(0)] = checked((int)reader.GetInt64(1));
+                    result[reader.GetString(0)] = new DescendantActivity(
+                        checked((int)reader.GetInt64(1)),
+                        checked((int)reader.GetInt64(2))
+                    );
                 return result;
             });
     }

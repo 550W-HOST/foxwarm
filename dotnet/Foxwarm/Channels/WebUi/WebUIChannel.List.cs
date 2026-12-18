@@ -400,7 +400,7 @@ internal sealed partial class WebUIChannel
                         SessionListQueries.Keys(body.Select(pair => pair.Key), "ids");
                         var ids = SessionListQueries.Ids(body["ids"]);
                         var view = new SessionListQueries(runtime);
-                        var counts = await view.DescendantActivityAsync(ids);
+                        var activity = await view.DescendantActivityAsync(ids);
                         return new JsonObject
                         {
                             ["version"] = 1,
@@ -411,7 +411,8 @@ internal sealed partial class WebUIChannel
                                             new JsonObject
                                             {
                                                 ["sessionId"] = id,
-                                                ["busy"] = counts.GetValueOrDefault(id),
+                                                ["busy"] = activity.GetValueOrDefault(id).Busy,
+                                                ["waiting"] = activity.GetValueOrDefault(id).Waiting,
                                             }
                                     )
                                     .ToArray()
