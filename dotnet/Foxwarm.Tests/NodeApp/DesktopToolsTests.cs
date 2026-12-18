@@ -537,6 +537,59 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
+    public async Task Scopes_share_the_toggle_but_keep_their_own_frames()
+    {
+        var driver = new FakeDriver();
+        var first = Tools(driver);
+        var second = first.Scope();
+        var frame = (await Call(first, "desktop_screenshot"))["frame"]!.ToString();
+        // Another scope's screenshots don't push this scope's frame out, and it can't use it.
+        for (var index = 0; index < DesktopTools.KeptFrames + 1; index++)
+            await Call(second, "desktop_screenshot");
+        Assert.Equal("frame_expired", (await Fails(second, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
+        Assert.Equal(1, (int)(await Call(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 })))["performed"]!);
+        // Turning it off in one scope turns it off for all and forgets every scope's frames.
+        second.Enabled = false;
+        Assert.False(first.Enabled);
+        Assert.Equal("desktop_off", (await Fails(first, "desktop_screenshot", new JsonObject())).Code);
+        first.Enabled = true;
+        Assert.True(second.Enabled);
+        Assert.Equal("frame_expired", (await Fails(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
+    }
+
+    [Fact]
+    public async Task Scopes_share_one_input_lane()
+    {
+        var driver = new FakeDriver();
+        var release = new TaskCompletionSource();
+        var waiting = new TaskCompletionSource();
+        var first = Tools(
+            driver,
+            async (ms, token) =>
+            {
+                if (ms == 500)
+                {
+                    waiting.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                }
+            }
+        );
+        var second = first.Scope();
+        var frame = (await Call(first, "desktop_screenshot"))["frame"]!.ToString();
+        var other = (await Call(second, "desktop_screenshot"))["frame"]!.ToString();
+        var holding = Call(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 500 }));
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var queued = Call(second, "desktop_action", Action(other, new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1 }));
+        await Task.Delay(100);
+        Assert.False(queued.IsCompleted);
+        Assert.Empty(driver.Sent);
+        release.SetResult();
+        await holding;
+        await queued;
+        Assert.NotEmpty(driver.Sent);
+    }
+
+    [Fact]
     public void Definitions_are_stable_schemas_for_the_three_tools()
     {
         var tools = Tools(new FakeDriver());
