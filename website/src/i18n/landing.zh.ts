@@ -273,7 +273,7 @@ export const landingZh = {
     sub: '从今天的一台电脑开始。',
     steps: [
       { title: '安装', body: '下载桌面版，或在服务器上运行一行安装命令。' },
-      { title: '添加模型', body: '打开 Setup → Models，填写服务商、模型 ID 和 API Key。' },
+      { title: '添加模型', body: '首次打开时选择服务商并填写 API Key，之后可在「管理 › 模型」中修改。' },
       { title: '开始会话', body: '和默认 Agent 对话；需要时再添加节点、渠道和更多 Agent。' }
     ],
     actions: { download: '下载 Foxwarm', docs: '阅读文档', github: 'GitHub' }

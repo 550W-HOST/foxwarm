@@ -234,7 +234,7 @@ export const landingEn: LandingStrings = {
     sub: 'Start with one computer.',
     steps: [
       { title: 'Install Foxwarm', body: 'Get the desktop app or run the install command on your server.' },
-      { title: 'Connect a model', body: 'Open Setup → Models and enter your provider, model ID and API key.' },
+      { title: 'Connect a model', body: 'On first launch, choose a provider and enter your API key. Change models later in Management › Models.' },
       { title: 'Start a session', body: 'Talk to the default agent. Add Nodes, chat channels and more agents as you go.' }
     ],
     actions: { download: 'Download Foxwarm', docs: 'Read the docs', github: 'GitHub' }
