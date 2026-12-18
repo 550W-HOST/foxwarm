@@ -33,7 +33,7 @@ Provides shared file system tools, shell execution and utility functions used by
 - `formatToolArguments`, `formatToolArgumentValue` — display text of tool-call arguments, expanded or one-line; [D-tool-call-argument-text](#d-tool-call-argument-text)
 - `formatCompactObjectPreview` — WebUI previews of compact result values (unwraps any single-key object)
 - `dumpToolYaml`, `containsMultilineString` — the YAML emitter behind both formatters (`toolResponseYaml.ts`)
-- `formatToolScriptExecutionResponse` — literal print/return sections and block-YAML metadata at the exact outer execution presentation boundary; a returned `content` that `output` already starts with is shown once; [canonical contract](../threads/tool-dispatch-node-execution.md#d-dispatch-toolscript-execution-projection)
+- `formatToolScriptExecutionResponse` — literal print/return sections and block-YAML metadata at the exact outer execution presentation boundary; a returned `content` that `output` already repeats or shortens is shown once; [canonical contract](../threads/tool-dispatch-node-execution.md#d-dispatch-toolscript-execution-projection)
 - `escapeFoxwarmAttributeValue`, `escapeFoxwarmTextContent`, `formatFoxwarmAttributes`, `formatFoxwarmAttachmentTag`, `buildFoxwarmAttachmentText` — browser/server parity helpers for safe ordered Foxwarm metadata attributes, explicitly structured nested text, and attachment descriptors
 - Shared patch parsing, line-count, and per-operation summary helpers are re-exported from the package index.
 - `truncateOutputForDisplay` — line-aware excerpt helper used by tool-output guard and persistent exec output formatting
