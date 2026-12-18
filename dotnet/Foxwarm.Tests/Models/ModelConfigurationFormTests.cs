@@ -129,7 +129,7 @@ public sealed class ModelConfigurationFormTests
                 {"default":"b/m","providers":{
                   "a":{"idleCompactSessions":["*/main"],"models":[{"id":"m","idleCompactSessions":[]},"n"]},
                   "b":{"providerType":"openai-ws","sameProviderAs":"a","models":["m"],
-                       "idleCompactSessions":["team/*"],
+                       "idleCompactSessions":["team/*"],"maxRequestImages":32,"maxRequestImageBytes":65536,
                        "wsKeepAliveMs":0,"wsIdleTimeoutMs":5000,"wsMaxAgeMs":6000,"wsMaxIdleConnections":2},
                   "c":{"providerType":"anthropic","baseUrl":"http://localhost","messageThreads":true,"models":["m"]}
                 }}
@@ -160,6 +160,8 @@ public sealed class ModelConfigurationFormTests
         );
         Assert.Null(saved["providers"]!["b"]!["sameProviderAs"]);
         Assert.False(saved["providers"]!["b"]!.AsObject().ContainsKey("idleCompactSessions"));
+        Assert.Null(saved["providers"]!["b"]!["maxRequestImages"]);
+        Assert.Null(saved["providers"]!["b"]!["maxRequestImageBytes"]);
         Assert.False(saved["providers"]!["c"]!.AsObject().ContainsKey("messageThreads"));
         Assert.True(configuration.Capture().Resolve("c").IsVirtual);
         Assert.Null(saved["providers"]!["b"]!["models"]);

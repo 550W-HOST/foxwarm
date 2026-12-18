@@ -138,6 +138,9 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
   for (const doc of valid) assert.equal(validate(doc), true, `${JSON.stringify(doc)}: ${JSON.stringify(validate.errors)}`)
   const invalid = [
     { defaults: { idleCompactSessions: ['*/other'] }, providers: { a: { models: ['m'] } } },
+    { defaults: { maxRequestImageBytes: 0 }, providers: { a: { models: ['m'] } } },
+    { providers: { a: { models: [{ id: 'm', maxRequestImages: 2.5 }] } } },
+    { providers: { a: { providerType: 'failover', targets: ['x/a', 'x/b'], maxRequestImages: 100 } } },
     { providers: { a: { idleCompactSessions: ['a/test*'], models: ['m'] } } },
     { providers: { a: { models: [{ id: 'm', idleCompactSessions: '*' }] } } },
     { providers: { a: { providerType: 'session-hash', targets: ['x/a'], idleCompactSessions: [] } } },

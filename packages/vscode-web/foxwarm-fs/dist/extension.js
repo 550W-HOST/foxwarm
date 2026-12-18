@@ -1170,6 +1170,8 @@ var modelDefaultProperties = {
   },
   maxOutput: { ...positiveInteger, description: "Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value." },
   providerImageOutputFormat: { enum: ["webp", "jpeg"], description: "Format used for optimized input images: webp, or jpeg with PNG for transparent images." },
+  maxRequestImageBytes: { type: "integer", minimum: 1, maximum: 2147483647, description: "Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority." },
+  maxRequestImages: { type: "integer", minimum: 1, maximum: 2147483647, description: "Maximum number of distinct input images from Session history in a Responses or Chat Completions request." },
   imageInput: { type: "boolean", default: true, description: "Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead." },
   audioInput: { type: "boolean", default: false, description: "Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio." }
 };
@@ -1351,7 +1353,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1359,7 +1361,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
       }
     },
     {

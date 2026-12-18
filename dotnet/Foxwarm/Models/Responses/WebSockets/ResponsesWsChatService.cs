@@ -112,7 +112,8 @@ internal sealed class ResponsesWsChatService(
                         backgroundPlanner: scope
                             is ModelRequestScope.BackgroundCompactPlan
                                 or ModelRequestScope.Review,
-                        steering: steering
+                        steering: steering,
+                        wireSize: options.WireSize
                     )
                     .ConfigureAwait(false);
             }

@@ -21,6 +21,7 @@ internal sealed class ModelAttemptFailure(
     internal bool Retryable { get; } = retryable;
     internal bool Countable { get; } = countable;
     internal string? Status { get; } = status;
+    internal string? LimitCode { get; init; }
 
     /// <summary>
     /// A provider configuration problem that repeating the same request cannot repair:

@@ -89,7 +89,7 @@ Failures that are retryable and count toward failover health:
 - HTTP 404 without a model-not-found body;
 - malformed or unusable successful responses.
 
-HTTP 400, 413, and 422 are terminal and do not affect route health unless the body identifies model-not-found. Other HTTP statuses preserve the prior retry behavior but do not affect shared route health until explicitly classified.
+HTTP 400, 413, and 422 are terminal and do not affect route health unless the body identifies model-not-found. Equivalent [structured request body rejections](./image-blob-lifecycle.md#d-image-request-budget) for Responses and Chat Completions Session requests are also terminal and uncounted. The planner may recover with a smaller input. Other HTTP statuses preserve the prior retry behavior but do not affect shared route health until explicitly classified.
 
 Configuration failures count toward failover health but are never repeated on the same target ([D-model-routing-configuration-failures](#d-model-routing-configuration-failures)):
 

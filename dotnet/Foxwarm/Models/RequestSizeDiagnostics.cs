@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
@@ -6,6 +7,84 @@ namespace Foxwarm.Models;
 
 internal static class RequestSizeDiagnostics
 {
+    internal sealed class WireSize
+    {
+        internal int? JsonBytes { get; set; }
+        internal int? CompressedBytes { get; set; }
+        internal bool Suffix { get; set; }
+
+        internal string Summary() => JsonBytes is null ? ""
+            : $" {(Suffix ? "Suffix" : "Full")} request: {JsonBytes} UTF-8 bytes"
+                + (CompressedBytes is { } compressed ? $", {compressed} compressed" : "") + ".";
+    }
+
+    // Only a protocol signal permits replacing images in a compact plan. The older
+    // text heuristic below also covers context-window errors and only drops the tail.
+    internal static string? LimitCode(Exception error) => error switch
+    {
+        ResponsesHttpException http => HttpLimitCode(http),
+        OpenAiResponsesTerminalException terminal =>
+            terminal.Status == "413" ? "413" : LimitCode(terminal.Details) ?? Recognized(terminal.Code),
+        ModelAttemptFailure failure => failure.LimitCode,
+        _ => null,
+    };
+
+    private static string? HttpLimitCode(ResponsesHttpException error)
+    {
+        try
+        {
+            var code = LimitCode(JsonNode.Parse(error.ClassificationBody) as JsonObject);
+            if (code is not null)
+                return code;
+        }
+        catch (JsonException) { }
+        return error.StatusCode == System.Net.HttpStatusCode.RequestEntityTooLarge ? "413" : null;
+    }
+
+    private static string? Recognized(string? value)
+    {
+        if (value is null or { Length: > 48 })
+            return null;
+        return value.Replace("_", "").Replace("-", "").ToLowerInvariant() switch
+        {
+            "413" or "requesttoolarge" or "requestbodytoolarge" or "requestentitytoolarge"
+                or "payloadtoolarge" or "requestpayloadtoolarge" or "requestsizelimitexceeded"
+                or "requestsizeexceeded" => value,
+            "toomanyimages" => "too_many_images",
+            _ => null,
+        };
+    }
+
+    internal static string? LimitCode(JsonObject? envelope)
+    {
+        static string? Code(JsonObject? error)
+        {
+            if (error is null)
+                return null;
+            foreach (var name in new[] { "code", "type", "status", "status_code" })
+            {
+                if (error[name] is JsonValue value && Recognized(value.ToString()) is { } code)
+                    return code;
+            }
+            return null;
+        }
+
+        return Code(envelope) ?? Code(envelope?["error"] as JsonObject);
+    }
+
+    internal static string Details(
+        WireSize wire,
+        Foxwarm.Images.ImageRequestBudget? budget,
+        CompactPlannerHistory? planner,
+        string? status,
+        string? code
+    ) => "\n"
+        + (status is null ? "" : $"HTTP {status}. ")
+        + (code is null || code == status ? "" : $"Request size rejection: {code}. ")
+        + budget?.Summary()
+        + wire.Summary()
+        + (planner is null ? "" : $" Planner tail: {planner.IncludesTail}, labels only: {planner.OmitImages}.");
+
     internal static bool IsSizeFailure(ModelAttemptFailure failure) =>
         failure.Status == "413"
         || Regex.IsMatch(

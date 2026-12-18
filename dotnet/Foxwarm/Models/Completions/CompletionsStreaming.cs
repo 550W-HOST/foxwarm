@@ -19,11 +19,14 @@ internal sealed class CompletionsEventAccumulator(ResponsesStreamCallbacks? call
     internal void Consume(JsonObject item)
     {
         if (CompletionsRequestSerializer.Truthy(item["error"]))
-            throw new InvalidDataException(
-                SessionWait.Text((item["error"] as JsonObject)?["message"]) is { Length: > 0 } error
-                    ? error
-                    : "OpenAI chat stream error."
-            );
+        {
+            var message = SessionWait.Text((item["error"] as JsonObject)?["message"]) is { Length: > 0 } error
+                ? error
+                : "OpenAI chat stream error.";
+            if (RequestSizeDiagnostics.LimitCode(item) is { } code)
+                throw new ModelAttemptFailure(message, "request-error", true, true) { LimitCode = code };
+            throw new InvalidDataException(message);
+        }
         if (CompletionsRequestSerializer.Truthy(item["usage"]))
             usage = item["usage"]?.DeepClone();
         foreach (var rawChoice in item["choices"] as JsonArray ?? [])

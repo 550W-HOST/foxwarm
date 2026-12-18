@@ -47,7 +47,7 @@ public sealed class PlatformModelTests
         await File.WriteAllTextAsync(key, "deployment-test-token");
         var deployment = DeploymentConfiguration.Parse(Definition(key)
             .Replace("https://upstream.example/v1", "https://api.openai.com/v1")
-            .Replace("id: chat,", "id: chat, upstreamModelId: operator-private-id,"));
+            .Replace("id: chat,", "id: chat, upstreamModelId: operator-private-id, maxRequestImages: 35,"));
         var paths = HostPaths.ForDataRoot(temp.Path);
         var docs = new FileConfigDocuments(paths);
         var sources = new ConfigurationSources(docs, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)) { Platform = deployment.Platform };
@@ -58,7 +58,7 @@ public sealed class PlatformModelTests
         Assert.False((bool)config.Diagnostics()["oobe"]!);
         var candidate = """
             default: mixed
-            defaults: {contextLimit: 1234, maxOutput: 123}
+            defaults: {contextLimit: 1234, maxOutput: 123, maxRequestImages: 2}
             providers:
               mine: {providerType: openai-responses, baseUrl: 'https://mine.example', model: own}
               shortcut: shared/chat
@@ -77,6 +77,8 @@ public sealed class PlatformModelTests
         Assert.True(leaf.IsPlatform);
         Assert.Equal("openai", leaf.Resolution?.EndpointService?.Id);
         Assert.Equal("operator-private-id", leaf.UpstreamModelId);
+        Assert.Equal(35, leaf.MaxRequestImages);
+        Assert.Equal(2, catalog.Resolve("mine/own").MaxRequestImages);
         var options = WebUiContract.Models(catalog)["models"]!.AsArray();
         Assert.DoesNotContain("operator-private-id", options.ToJsonString());
         Assert.DoesNotContain("deployment-test-token", options.ToJsonString());

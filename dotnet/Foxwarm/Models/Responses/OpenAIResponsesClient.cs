@@ -55,6 +55,7 @@ public sealed record ResponsesClientOptions(
     internal JsonObject? ImageGeneration { get; init; }
     internal bool ImageGenerationOnly { get; init; }
     internal Foxwarm.Images.ImageBlobStore? Images { get; init; }
+    internal RequestSizeDiagnostics.WireSize? WireSize { get; init; }
     public Uri ResponsesUri =>
         new($"{BaseUri.ToString().TrimEnd('/')}/responses", UriKind.Absolute);
 }
@@ -195,6 +196,7 @@ public static partial class ResponsesRequestSerializer
                 if (
                     role == "assistant"
                     && outputItem is not null
+                    && !ProviderImageParts.IsBudgetOmitted(part)
                     && (compatibility ?? ModelHistoryCompatibility.Exact).Matches(
                         sourceModelId,
                         concreteModelId

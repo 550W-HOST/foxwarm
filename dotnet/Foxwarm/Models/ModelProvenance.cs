@@ -75,6 +75,8 @@ internal static class ModelEffectivePreview
         MessageEffort.Option,
         "historyReasoningField",
         "providerImageOutputFormat",
+        "maxRequestImageBytes",
+        "maxRequestImages",
         "asyncCompact",
         "disallowEmptyResponse",
         "idleCompactMinutes",
@@ -685,6 +687,8 @@ internal static class ModelEffectivePreview
             Math.Abs(left.ContextLimit - right.ContextLimit) > 1e-12
             || Math.Abs(left.MaxOutput - right.MaxOutput) > 1e-12
             || left.ProviderImageOutputFormat != right.ProviderImageOutputFormat
+            || left.MaxRequestImageBytes != right.MaxRequestImageBytes
+            || left.MaxRequestImages != right.MaxRequestImages
             || left.ImageInput != right.ImageInput
             || left.AudioInput != right.AudioInput
             || left.DefaultEffort != right.DefaultEffort

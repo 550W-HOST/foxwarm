@@ -66,6 +66,8 @@ internal static class ProviderHttpRequest
         try
         {
             var bytes = Encoding.UTF8.GetBytes(body.ToJsonText());
+            if (options.WireSize is { } size)
+                size.JsonBytes = bytes.Length;
             if (options.RequestCompression is string compression)
             {
                 using var buffer = new MemoryStream();
@@ -85,6 +87,8 @@ internal static class ProviderHttpRequest
                 )
                     encoder.Write(bytes);
                 bytes = buffer.ToArray();
+                if (options.WireSize is { } wire)
+                    wire.CompressedBytes = bytes.Length;
             }
             request = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {

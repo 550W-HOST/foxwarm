@@ -28,10 +28,12 @@ internal sealed partial class ImageBlobStore
         string? concreteModelId = null,
         ModelHistoryCompatibility? compatibility = null,
         bool imageInput = true,
-        bool audioInput = false
+        bool audioInput = false,
+        ImageRequestBudget? imageBudget = null
     )
     {
         var result = new List<JsonObject>();
+        var dedup = new ProviderImageDedup(protocol, imageBudget);
         var sentAudio = new HashSet<string>(StringComparer.Ordinal);
         foreach (var source in history)
         {
@@ -174,6 +176,15 @@ internal sealed partial class ImageBlobStore
                     }
                 }
                 token.ThrowIfCancellationRequested();
+                if (nativeReplay && imageBudget is not null)
+                {
+                    imageBudget.Native(part, variant.Bytes.Length);
+                    if (imageBudget.LabelsOnly)
+                    {
+                        parts.Add(part);
+                        continue;
+                    }
+                }
                 part["inlineData"] = new JsonObject
                 {
                     ["mimeType"] = variant.MimeType,
@@ -219,9 +230,10 @@ internal sealed partial class ImageBlobStore
             // Retain request-local metadata on the already cloned parts.
             (message["parts"] as JsonArray)?.Clear();
             message["parts"] = new JsonArray(parts.Select(part => (JsonNode)part).ToArray());
+            dedup.Apply(message);
             result.Add(message);
         }
-        ProviderImageDedup.Apply(result, protocol);
+        imageBudget?.Finish();
         return result;
     }
 

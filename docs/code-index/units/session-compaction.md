@@ -131,7 +131,7 @@ Historical compact completions and Goal reminders remain separately identifiable
 
 Compact operations publish planning/enqueueing/ready/committing metadata and request retries without acquiring foreground runtime ownership. Owner-safe failure application emits a typed display-only event; temporary planner transcripts are not foreground conversation content.
 
-`CompactPlannerHistory.NeedsShorterInput` checks the concrete leaf’s window before masking and serialization, counting visible message parts, instructions, declarations and planner exchanges with 5% headroom.
+`CompactPlannerHistory.NeedsShorterInput` checks the concrete leaf’s window before masking and serialization, counting visible message parts, instructions, declarations and planner exchanges with 5% headroom. `CompactPlannerHistory` also carries the [image-label recovery mode](../threads/image-blob-lifecycle.md#d-image-request-budget) across repair rounds. `RequestPrefixTests` exercises a real HTTP size rejection and successful shorter plan commit in both foreground and background modes.
 
 ## Tests
 

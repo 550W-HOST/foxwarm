@@ -805,6 +805,19 @@ internal sealed class ModelRequestOwner(
                     options.HistoryCompatibility,
                     websocket: leaf.ProviderType == "openai-ws"
                 );
+                var sizeAware = scope != ModelRequestScope.LowLevel && leaf.ProviderType != "anthropic";
+                if (sizeAware)
+                    options = options with { WireSize = new() };
+                var historyOverridden = sizeAware && options.ExtraFields?.ContainsKey(
+                    leaf.ProviderType == "openai-completions" ? "messages" : "input"
+                ) == true;
+                var imageBudget = sizeAware && images is not null && !historyOverridden
+                    ? new Foxwarm.Images.ImageRequestBudget(
+                        leaf.MaxRequestImageBytes,
+                        leaf.MaxRequestImages,
+                        plannerHistory?.OmitImages == true
+                    )
+                    : null;
                 if (images is not null)
                 {
                     try
@@ -820,7 +833,8 @@ internal sealed class ModelRequestOwner(
                             concreteModelId: leaf.Key,
                             compatibility: options.HistoryCompatibility,
                             imageInput: leaf.ImageInput,
-                            audioInput: leaf.AudioInput
+                            audioInput: leaf.AudioInput,
+                            imageBudget: imageBudget
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)
@@ -862,6 +876,7 @@ internal sealed class ModelRequestOwner(
                 cancellationToken.ThrowIfCancellationRequested();
                 ModelAttemptFailure failure;
                 string? sizeDiagnostic = null;
+                var bodyLimit = false;
                 ChatResult? result = null;
                 var succeeded = false;
                 try
@@ -960,10 +975,19 @@ internal sealed class ModelRequestOwner(
                         _ => new ModelAttemptFailure(error.Message, "request-error", true, true),
                     };
                     FoxwarmTraces.End(attemptSpan, "failed", failure.Kind);
+                    var limitCode = sizeAware ? RequestSizeDiagnostics.LimitCode(error) : null;
+                    bodyLimit = sizeAware && failure.Cause is null
+                        && (failure.Status == "413" || limitCode is not null and not "too_many_images");
+                    if (bodyLimit && (failure.Retryable || failure.Countable))
+                        failure = new ModelAttemptFailure(
+                            failure.Message, failure.Kind, false, false, failure.Status
+                        );
                     if (
                         journalPurpose == "compact-plan"
+                        || limitCode is not null
                         || RequestSizeDiagnostics.IsSizeFailure(failure)
                     )
+                    {
                         sizeDiagnostic = RequestSizeDiagnostics.Breakdown(
                             instructions,
                             requestDefaults.Instructions,
@@ -971,6 +995,11 @@ internal sealed class ModelRequestOwner(
                             history,
                             ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
+                        if (options.WireSize is { } wire)
+                            sizeDiagnostic += RequestSizeDiagnostics.Details(
+                                wire, imageBudget, plannerHistory, failure.Status, limitCode
+                            );
+                    }
                     await RecordFailedAttemptAsync(
                         "failure",
                         new JsonObject
@@ -991,15 +1020,20 @@ internal sealed class ModelRequestOwner(
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (
-                    plannerHistory?.IncludesTail == true
+                    plannerHistory is not null
+                    && !historyOverridden
                     && failure.Cause is null
                     && failure.Kind != "text-redaction"
-                    && RequestSizeDiagnostics.IsSizeFailure(failure)
+                    && (
+                        plannerHistory.IncludesTail
+                            && (bodyLimit || RequestSizeDiagnostics.IsSizeFailure(failure))
+                        || bodyLimit && imageBudget is { LabelsOnly: false, HasImages: true }
+                    )
                 )
                 {
                     // Preserve the route and redaction requirement. The rejected input is already
-                    // journaled; the next physical attempt needs a manifest for the shorter form.
-                    history = plannerHistory.OmitTail();
+                    // journaled. Dropping the tail alone could bring older images back into view.
+                    history = plannerHistory.OmitTail(omitImages: bodyLimit);
                     journalRequestId = null;
                     journalAttempt = 0;
                     if (attempt == maxAttempts)

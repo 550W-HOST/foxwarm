@@ -208,6 +208,20 @@ internal sealed partial class HostModels
             FallbackSource: imgFmtPick.FallbackSource
         );
 
+        // Request limits belong to the endpoint. A relay serving a known model can have
+        // a much smaller envelope than the model's first-party service.
+        if (type != "anthropic")
+        {
+            var (mib, count) = endpointService?.Id switch
+            {
+                "openai" => (128, 1500),
+                "google" => (12, 3600),
+                _ => (24, 600),
+            };
+            ResolveSetting("maxRequestImageBytes", mib * 1024 * 1024);
+            ResolveSetting("maxRequestImages", count);
+        }
+
         var detector = TextRedactionOptions.Resolve(defaults, provider, model);
         if (
             lookupSecret is not null
@@ -300,7 +314,7 @@ internal sealed partial class HostModels
             FallbackSource: asyncCompactPick.FallbackSource
         );
 
-        void ResolveIdleSetting(string field, JsonNode standard)
+        void ResolveSetting(string field, JsonNode standard)
         {
             var pick = Pick(
                 (model?[field], "model"),
@@ -316,9 +330,9 @@ internal sealed partial class HostModels
                 FallbackSource: pick.FallbackSource
             );
         }
-        ResolveIdleSetting("idleCompactMinutes", 0);
-        ResolveIdleSetting("idleCompactMinContextPercent", .5);
-        ResolveIdleSetting("idleCompactSessions", new JsonArray("*"));
+        ResolveSetting("idleCompactMinutes", 0);
+        ResolveSetting("idleCompactMinContextPercent", .5);
+        ResolveSetting("idleCompactSessions", new JsonArray("*"));
 
         var disallowEmptyPick = Pick(
             (model?["disallowEmptyResponse"]?.DeepClone(), "model"),
@@ -803,6 +817,8 @@ internal sealed partial class HostModels
                             "contextLimit"
                             or "maxOutput"
                             or "providerImageOutputFormat"
+                            or "maxRequestImageBytes"
+                            or "maxRequestImages"
                             or "imageInput"
                             or "audioInput"
                             or "retryIntervalsMs"
@@ -815,7 +831,12 @@ internal sealed partial class HostModels
                 )
                     throw new InvalidDataException(label + " has unsupported field " + field + ".");
         if (modelsScope)
+        {
             ValidateIdleCompact(scope);
+            foreach (var name in new[] { "maxRequestImageBytes", "maxRequestImages" })
+                if (scope.ContainsKey(name))
+                    _ = Integer(scope[name], label + "." + name, 1);
+        }
         if (modelsScope && scope.ContainsKey("retryIntervalsMs"))
             _ = ReadRetryIntervals(scope);
         if (modelsScope && scope.ContainsKey("textRedaction"))

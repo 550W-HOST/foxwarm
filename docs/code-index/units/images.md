@@ -1,6 +1,6 @@
 # Unit: Image and audio blobs, codecs, transport, and provider parts
 
-Files: `dotnet/Foxwarm/Images/ImageBlobStore.Audio.cs`, `dotnet/Foxwarm/Images/AudioBudget.cs`, `dotnet/Foxwarm/Models/ProviderAudioParts.cs`, `dotnet/Foxwarm/Images/HeifDecoder.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.Provider.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.cs`, `dotnet/Foxwarm/Images/ImageTokenEstimate.cs`, `dotnet/Foxwarm/Images/ImageTransport.cs`, `dotnet/Foxwarm/Images/ProviderImageDedup.cs`, `dotnet/Foxwarm/Images/RasterCodec.cs`, `dotnet/Foxwarm/Images/ImageInputPolicy.cs`, `dotnet/Foxwarm/Images/TiffMetadata.cs`, `dotnet/Foxwarm/Images/RasterCrop.cs`
+Files: `dotnet/Foxwarm/Images/ImageBlobStore.Audio.cs`, `dotnet/Foxwarm/Images/AudioBudget.cs`, `dotnet/Foxwarm/Models/ProviderAudioParts.cs`, `dotnet/Foxwarm/Images/HeifDecoder.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.Provider.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.cs`, `dotnet/Foxwarm/Images/ImageTokenEstimate.cs`, `dotnet/Foxwarm/Images/ImageTransport.cs`, `dotnet/Foxwarm/Images/ProviderImageDedup.cs`, `dotnet/Foxwarm/Images/ImageRequestBudget.cs`, `dotnet/Foxwarm/Images/RasterCodec.cs`, `dotnet/Foxwarm/Images/ImageInputPolicy.cs`, `dotnet/Foxwarm/Images/TiffMetadata.cs`, `dotnet/Foxwarm/Images/RasterCrop.cs`
 
 ## Purpose
 
@@ -10,6 +10,7 @@ Storage: originals go through the context's image `IBlobStore` ([storage context
 
 ## Stable methods and callers
 
+- `ImageRequestBudget` replays [message-level budget crossings](../threads/image-blob-lifecycle.md#d-image-request-budget) in `ProviderImageDedup` order. Hydration releases evicted payloads in the request clone. `ImageRequestBudgetTests` covers retained representatives, wire sizes, re-encoding, tool grouping, prefix stability and original validation.
 - `ImageBlobStore` owns canonical blob paths, session references, cleanup/export, and hydration of inline/ref image parts.
 - Shared [native primitives](./dotnet-node-primitives.md) own `RasterImageMime.Detect`, which recognizes PNG/JPEG/WebP/GIF/BMP from at most twelve header bytes without decoding or validating the file. Native/provider file reads and hosted Responses image classification share it; hosted generation still excludes BMP.
 - `RasterCodec.Inspect` and `HeifDecoder` probe source images. Both the in-process and isolated decoders use `RasterCodec.Optimize` for [provider resize, re-encoding and pass-through](../threads/image-blob-lifecycle.md#d-image-provider-request-optimization). Change the policy version in `ImageBlobStore.OptimizeAsync` when those decisions or encoded outputs change.

@@ -238,7 +238,8 @@ internal sealed class ResponsesWsTransport(
         CancellationToken? lifetimeCaller = null,
         ResponsesWsSettings? capturedSettings = null,
         bool backgroundPlanner = false,
-        ResponsesWsSteering? steering = null
+        ResponsesWsSteering? steering = null,
+        RequestSizeDiagnostics.WireSize? wireSize = null
     )
     {
         caller.ThrowIfCancellationRequested();
@@ -421,9 +422,15 @@ internal sealed class ResponsesWsTransport(
             resource.ConnectionMode = matched is null ? "fresh" : "reused";
             resource.MarkSent();
             Log(resource, "dispatch", resource.ConnectionMode);
+            var encoded = Encoding.UTF8.GetBytes(EcmaJson.Stringify(envelope));
+            if (wireSize is not null)
+            {
+                wireSize.JsonBytes = encoded.Length;
+                wireSize.Suffix = matched is not null;
+            }
             await resource
                 .Socket.SendAsync(
-                    Encoding.UTF8.GetBytes(EcmaJson.Stringify(envelope)).AsMemory(),
+                    encoded.AsMemory(),
                     WebSocketMessageType.Text,
                     WebSocketMessageFlags.EndOfMessage | WebSocketMessageFlags.DisableCompression,
                     deadline.Token

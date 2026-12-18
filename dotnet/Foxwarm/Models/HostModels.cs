@@ -24,6 +24,10 @@ internal sealed record ConcreteHostModel(
         HostModels.PositiveSetting(Configuration["maxOutput"], 32768, "maxOutput");
     internal string ProviderImageOutputFormat =>
         HostModels.Text(Configuration, "providerImageOutputFormat") ?? "webp";
+    internal int MaxRequestImageBytes =>
+        HostModels.Positive(Configuration["maxRequestImageBytes"], 24 * 1024 * 1024, "maxRequestImageBytes");
+    internal int MaxRequestImages =>
+        HostModels.Positive(Configuration["maxRequestImages"], 600, "maxRequestImages");
     internal bool ImageInput => !ModelRoutingFingerprint.False(Configuration["imageInput"]);
 
     // Unlike images, audio is opt-in: a wrong true is a hard provider rejection.
@@ -99,6 +103,8 @@ internal sealed partial class HostModels
         "contextLimit",
         "maxOutput",
         "providerImageOutputFormat",
+        "maxRequestImageBytes",
+        "maxRequestImages",
         "imageInput",
         "audioInput",
         "textRedaction",
