@@ -149,9 +149,20 @@ internal sealed class SessionMcpPending(SessionMcpMount mount)
 /// Session-scoped MCP servers. Mounts live only in the owner's in-memory state: they are
 /// never persisted, and a restart, identity move or deletion drops them.
 /// </summary>
+/// <summary>A channel is restoring a Session's mount: new turns wait until it settles or the deadline.</summary>
+internal sealed class SessionMcpHold(string grantKey, long deadline)
+{
+    internal string GrantKey { get; } = grantKey;
+    /// <summary><see cref="Environment.TickCount64"/> after which turns start without the mount.</summary>
+    internal long Deadline { get; } = deadline;
+    internal TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
 internal sealed class SessionMcpServers
 {
     internal const string ConfigurationMarker = "sessionMcp";
+    /// <summary>Upper bound of <see cref="Hold"/>, whatever the channel asks for.</summary>
+    internal static readonly TimeSpan MaxHold = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan SecretRetention = TimeSpan.FromHours(24);
 
     private readonly Func<IEnumerable<string>> installedNames;
@@ -221,6 +232,7 @@ internal sealed class SessionMcpServers
         Admit(mount);
         var renewed = owner.Entry.WithState(state =>
         {
+            EndHold(state, mount.GrantKey);
             var changed = false;
             if (
                 state.SessionMcp is { } active
@@ -257,6 +269,7 @@ internal sealed class SessionMcpServers
         var at = now();
         var restored = owner.Entry.WithState(state =>
         {
+            EndHold(state, mount.GrantKey);
             if (state.SessionMcp?.Live(at) == true || NewestPending(state) is not null)
                 return false;
             state.SessionMcp = mount;
@@ -272,6 +285,7 @@ internal sealed class SessionMcpServers
     {
         var cleared = owner.Entry.WithState(state =>
         {
+            EndHold(state, grantKey);
             var changed = false;
             if (state.SessionMcp?.GrantKey == grantKey)
             {
@@ -296,17 +310,88 @@ internal sealed class SessionMcpServers
         owner.Entry.WithState(state =>
         {
             state.SessionMcp = null;
+            EndHold(state, null);
             foreach (var item in state.Queue)
                 if (item.SessionMcp is { } holder)
                     holder.Mount = null;
         });
 
-    /// <summary>A live mount or one still waiting in the queue keeps the owner resident.</summary>
+    /// <summary>
+    /// Holds the owner's new turns while a channel restores this grant, for at most
+    /// <paramref name="limit"/> (capped at <see cref="MaxHold"/>). Refused when the Session has a live mount or input waiting to
+    /// mount one; an existing hold of the same grant keeps its deadline. Restore, Renew and Clear
+    /// of the grant end it.
+    /// </summary>
+    internal bool Hold(SessionOwner owner, string grantKey, TimeSpan limit) =>
+        owner.Entry.WithState(state =>
+        {
+            if (Current(state) is { } held && held.GrantKey == grantKey)
+                return true;
+            if (state.SessionMcp?.Live(now()) == true || NewestPending(state) is not null)
+                return false;
+            EndHold(state, null);
+            state.SessionMcpHold = new SessionMcpHold(
+                grantKey,
+                Environment.TickCount64
+                    + (long)Math.Clamp(limit.TotalMilliseconds, 0, MaxHold.TotalMilliseconds)
+            );
+            return true;
+        });
+
+    /// <summary>The channel gave up restoring: turns start without the mount.</summary>
+    internal bool Release(SessionOwner owner, string grantKey) =>
+        owner.Entry.WithState(state => EndHold(state, grantKey));
+
+    /// <summary>
+    /// Completes when no hold applies: none was placed, it ended or expired, or a live mount or
+    /// an input carrying its own mount arrived. Never longer than the hold's deadline.
+    /// </summary>
+    /// <summary>Ends a hold that a live mount or newly queued mount input has superseded.</summary>
+    internal void Recheck(SessionOwner owner) => owner.Entry.WithState(Current);
+
+    internal Task WaitForMountAsync(SessionOwner owner) =>
+        owner.Entry.WithState(Current) is null ? Task.CompletedTask : WaitHeldAsync(owner);
+
+    private async Task WaitHeldAsync(SessionOwner owner)
+    {
+        while (owner.Entry.WithState(Current) is { } hold)
+        {
+            var remaining = hold.Deadline - Environment.TickCount64;
+            if (remaining > 0)
+                await Task.WhenAny(hold.Ended.Task, Task.Delay(TimeSpan.FromMilliseconds(remaining)))
+                    .ConfigureAwait(false);
+        }
+    }
+
+    private SessionMcpHold? Current(SessionState state)
+    {
+        if (state.SessionMcpHold is not { } hold)
+            return null;
+        if (
+            hold.Deadline > Environment.TickCount64
+            && state.SessionMcp?.Live(now()) != true
+            && NewestPending(state) is null
+        )
+            return hold;
+        EndHold(state, null);
+        return null;
+    }
+
+    private static bool EndHold(SessionState state, string? grantKey)
+    {
+        if (state.SessionMcpHold is not { } hold || grantKey is not null && hold.GrantKey != grantKey)
+            return false;
+        state.SessionMcpHold = null;
+        hold.Ended.TrySetResult();
+        return true;
+    }
+
+    /// <summary>A live, pending or restoring mount keeps the owner resident.</summary>
     internal bool Holds(SessionOwner owner)
     {
         var at = now();
         return owner.Entry.WithState(state =>
-            state.SessionMcp?.Live(at) == true || NewestPending(state) is not null
+            state.SessionMcp?.Live(at) == true || NewestPending(state) is not null || Current(state) is not null
         );
     }
 

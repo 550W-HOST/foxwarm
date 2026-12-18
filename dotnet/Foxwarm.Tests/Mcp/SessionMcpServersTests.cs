@@ -289,6 +289,118 @@ public sealed class SessionMcpServersTests
     }
 
     [Fact]
+    public async Task A_pending_restore_holds_only_its_Session_new_turns_for_at_most_the_limit()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        SessionMcpServers? mcp = null;
+        SessionOwner? held = null;
+        var seen = new ConcurrentQueue<(string Body, string? Grant, long Revision)>();
+        await using var provider = new ScriptedResponsesSequenceServer(
+            4,
+            async (_, stream, request) =>
+            {
+                var active = mcp!.Active(held!);
+                seen.Enqueue((request.Body, active?.GrantKey, active?.Revision ?? 0));
+                await LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(new JsonArray(ExternalChannelFixture.Output("ok")))
+                );
+            }
+        );
+        await using var f = await ExternalChannelFixture.CreateAsync(provider: provider.BaseUri);
+        mcp = f.Manager.OutboundMcp.SessionServers;
+        held = await f.Manager.CreateNamedAsync("main", "held", null, null);
+        var other = await f.Manager.CreateNamedAsync("main", "other", null, null);
+        async Task Send(SessionOwner owner, string text) =>
+            Assert.Equal(202, (await f.Router.HandleMessageAsync(new(owner.Id, "webui"), new(text, text))).Status);
+        async Task<long> Elapsed(Func<Task> action)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await action();
+            return clock.ElapsedMilliseconds;
+        }
+
+        // Restore lands: the held turn starts afterwards, with the restored credentials.
+        Assert.True(mcp.Hold(held, "g1", TimeSpan.FromSeconds(30)));
+        await Send(held, "case-restore");
+        await Send(other, "case-other");
+        Assert.Contains("case-other", (await provider.RequestAt(0).WaitAsync(TimeSpan.FromSeconds(10))).Body);
+        await other.DrainForegroundAsync();
+        await Task.Delay(300);
+        Assert.Equal(1, provider.RequestCount);
+        Assert.False(held.Metadata().Busy);
+        Assert.Single(held.Entry.Snapshot().Queue);
+        Assert.True(mcp.Restore(held, Mount("g1", "http://127.0.0.1:9/mcp", Token("restored"), revision: 2)));
+        Assert.Contains("case-restore", (await provider.RequestAt(1).WaitAsync(TimeSpan.FromSeconds(10))).Body);
+        await held.DrainForegroundAsync();
+        Assert.Equal("g1", seen.Last().Grant);
+        Assert.Equal(2, seen.Last().Revision);
+
+        // A live mount needs no hold.
+        Assert.False(mcp.Hold(held, "g1", TimeSpan.FromSeconds(30)));
+
+        // Unreachable workbench: the turn starts without servers once the limit passes.
+        Assert.True(mcp.Clear(held, "g1"));
+        Assert.True(mcp.Hold(held, "g1", TimeSpan.FromMilliseconds(600)));
+        var timedOut = await Elapsed(async () =>
+        {
+            await Send(held, "case-timeout");
+            await provider.RequestAt(2).WaitAsync(TimeSpan.FromSeconds(10));
+        });
+        await held.DrainForegroundAsync();
+        Assert.InRange(timedOut, 500, 9_000);
+        Assert.Null(seen.Last().Grant);
+
+        // A final refusal clears the grant and releases the turn at once.
+        Assert.True(mcp.Hold(held, "g1", TimeSpan.FromSeconds(30)));
+        await Send(held, "case-final");
+        await Task.Delay(200);
+        Assert.Equal(3, provider.RequestCount);
+        var released = await Elapsed(async () =>
+        {
+            mcp.Clear(held, "g1");
+            await provider.RequestAt(3).WaitAsync(TimeSpan.FromSeconds(10));
+        });
+        await held.DrainForegroundAsync();
+        Assert.InRange(released, 0, 5_000);
+        Assert.Contains("case-final", seen.Last().Body);
+    }
+
+    [Fact]
+    public async Task A_dispatch_with_its_own_mount_ends_the_hold_and_holds_are_capped()
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() }
+        );
+        var mcp = f.Manager.OutboundMcp.SessionServers;
+        var owner = await DispatchAsync(f, "start", null);
+        await AppendQueuedAsync(owner);
+
+        Assert.True(mcp.Hold(owner, "g1", TimeSpan.FromHours(1)));
+        Assert.True(mcp.Holds(owner));
+        var waiting = mcp.WaitForMountAsync(owner);
+        Assert.False(waiting.IsCompleted);
+        await DispatchAsync(f, "newer", Mount("g2", "http://127.0.0.1:9/mcp", Token("newer")));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        // Input waiting to mount its own servers refuses a new hold.
+        Assert.False(mcp.Hold(owner, "g1", TimeSpan.FromSeconds(30)));
+        await AppendQueuedAsync(owner);
+
+        // A hold never outlasts MaxHold, and Release lets the turn start without servers.
+        mcp.Clear(owner, "g2");
+        Assert.True(mcp.Hold(owner, "g1", TimeSpan.FromHours(1)));
+        var hold = owner.Entry.WithState(state => state.SessionMcpHold)!;
+        Assert.InRange(hold.Deadline - Environment.TickCount64, 1, (long)SessionMcpServers.MaxHold.TotalMilliseconds);
+        waiting = mcp.WaitForMountAsync(owner);
+        Assert.False(mcp.Release(owner, "other"));
+        Assert.True(mcp.Release(owner, "g1"));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task A_restart_starts_without_mounts()
     {
         using var temp = new TempDirectory();

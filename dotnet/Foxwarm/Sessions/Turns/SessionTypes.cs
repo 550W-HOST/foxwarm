@@ -152,6 +152,7 @@ public sealed class SessionState
     // they changed. The notice runs under the state gate and must only schedule work.
     internal Foxwarm.SessionMcpMount? SessionMcp { get; set; }
     internal Action? SessionMcpActivated { get; set; }
+    internal Foxwarm.SessionMcpHold? SessionMcpHold { get; set; }
 
     // Invoked only after the staged Archive→JSON rewrite has committed, while
     // SessionEntry owns the short publication gate. Queue/Stop/model metadata

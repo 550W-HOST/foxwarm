@@ -195,6 +195,9 @@ public sealed class SessionRegistry
 
     internal Action? SessionMcpActivated { get; set; }
 
+    /// <summary>Completes when no channel is still restoring the Session's MCP mount (bounded).</summary>
+    internal Func<Task>? MountGate { get; set; }
+
     public SessionEntry Add(string sessionId, SessionSnapshot? snapshot = null)
     {
         var state = new SessionState(sessionId)

@@ -195,6 +195,33 @@ public sealed class SessionTurnRunner
         }
     }
 
+    // The gate is bounded by its own deadline; Stop and shutdown only stop this wait for it.
+    private async Task<bool> AwaitMountAsync(SessionEntry entry)
+    {
+        if (registry.MountGate?.Invoke() is not { IsCompleted: false } mount)
+            return true;
+        var waiting = new CancellationTokenSource();
+        CancellationHandle handle;
+        try
+        {
+            handle = entry.RegisterCancellation(waiting)!;
+        }
+        catch (OperationCanceledException)
+        {
+            waiting.Dispose();
+            return false;
+        }
+        try
+        {
+            await Task.WhenAny(mount, Task.Delay(Timeout.Infinite, handle.Token)).ConfigureAwait(false);
+            return !handle.Token.IsCancellationRequested;
+        }
+        finally
+        {
+            entry.ClearCancellation(handle);
+        }
+    }
+
     private async Task RunProcessorAsync(
         string sessionId,
         SessionEntry entry,
@@ -238,10 +265,14 @@ public sealed class SessionTurnRunner
                         throw new SessionContinuationUnavailableException();
                 });
             var host = hosts.For(entry);
-            // The tenant's busy-turn limit, before the busy claim: a waiting Session stays not
-            // busy and keeps its queued input; Stop and shutdown end the wait.
-            var entered = registry.TurnAdmission is not { } admitTurn
-                || (turnSlot = await AdmitTurnAsync(entry, admitTurn).ConfigureAwait(false)) is not null;
+            // A Session MCP mount being restored, then the tenant's busy-turn limit, both before
+            // the busy claim: a waiting Session stays not busy and keeps its queued input; Stop
+            // and shutdown end the wait.
+            var entered = await AwaitMountAsync(entry).ConfigureAwait(false)
+                && (
+                    registry.TurnAdmission is not { } admitTurn
+                    || (turnSlot = await AdmitTurnAsync(entry, admitTurn).ConfigureAwait(false)) is not null
+                );
             if (turnSlot is not null)
                 turnScope.AttachSlot(turnSlot);
             claimed = entered && await host.TryClaimBusyAsync(continuing: retry).ConfigureAwait(false);

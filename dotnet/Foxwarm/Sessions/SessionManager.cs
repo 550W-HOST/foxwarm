@@ -1112,6 +1112,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             // matcher there. Queue admission (outside the gate) refreshes it.
             registry.HistoryRedaction = (sessionId, message, source) =>
                 owner.RedactMessage(owner.Redactor, message, source, sessionId);
+        registry.MountGate = () => mcp.SessionServers.WaitForMountAsync(hosted);
         // Runs under the Session state gate: connection cleanup happens afterwards.
         registry.SessionMcpActivated = () =>
             ThreadPool.QueueUserWorkItem(_ =>

@@ -106,6 +106,9 @@ internal sealed partial class MessageRouter
                     : null
             );
             runtime.Manager.Overview.InputAdmitted(owner.Id, "channel", source.Instance);
+            // Input bringing its own mount supersedes a restore the next turn is waiting for.
+            if (item.SessionMcp is not null)
+                runtime.Manager.OutboundMcp.SessionServers.Recheck(owner);
         }
         catch (AgentFrozenException error)
         {
