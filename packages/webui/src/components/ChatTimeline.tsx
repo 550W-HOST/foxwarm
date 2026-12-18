@@ -1066,6 +1066,7 @@ const MessageRow = memo(function MessageRow({
     const source = getUserMessageSource(msg)
     return source ? formatUserMessageSource(source) : null
   }, [msg, locale])
+  const hasUserAttachments = hasInlineAttachmentFlow || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
   if (surface === 'grouped' && msg.role === 'model' && groupedParts.length === 0 && !msg.parts.some(part => part.functionCall || part.functionResponse)) return null
@@ -1117,9 +1118,9 @@ const MessageRow = memo(function MessageRow({
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
+          {userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 max-w-full [overflow-wrap:anywhere] text-right text-[11px] leading-4 text-fw-text-subtle">{userSource.text}</div>}
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && userSource && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 max-w-full [overflow-wrap:anywhere] text-right text-[11px] leading-4 text-fw-text-subtle">{userSource.text}</div>}
           {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
             {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">
               {userReference && <MessageReferenceButton reference={userReference} />}

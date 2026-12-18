@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import sharp from 'sharp'
 import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat over a scripted history at a wide desktop pane: non-user messages fill the timeline's
@@ -21,6 +22,7 @@ before(async () => {
   const cssName = (await readdir(assets)).find(name => /^index-.*\.css$/.test(name))
   assert.ok(cssName, 'build packages/webui before running the full-width timeline browser test')
   const css = await readFile(new URL(cssName, assets), 'utf8')
+  const photo = await sharp({ create: { width: 90, height: 60, channels: 3, background: '#2563eb' } }).png().toBuffer()
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
@@ -55,6 +57,21 @@ before(async () => {
       messages.push(
         row('user', [{ system: '<foxwarm-message type="channel" channelType="matrix" sender="@' + 'a'.repeat(80) + ':example.org">\\nHello\\n</foxwarm-message>' }]),
         row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\nThanks\\n</foxwarm-message>' }]),
+      )
+    }
+    if (params.has('media')) {
+      const media = (type, sender, descriptor, part) => row('user', [
+        { system: '<foxwarm-message type="channel" channelType="' + type + '" sender="' + sender + '">' },
+        { text: descriptor }, part, { system: '</foxwarm-message>' },
+      ])
+      const image = () => ({ inlineData: { data: '${photo.toString('base64')}', mimeType: 'image/png' } })
+      const descriptor = '<foxwarm-image name="photo.png" node="master" path="photo.png" />'
+      messages.length = 0
+      messages.push(
+        media('matrix', '@dana:example.org', descriptor, image()),
+        media('telegram', 'Alex', '<foxwarm-audio name="voice.ogg" node="master" path="voice.ogg" mime="audio/ogg" duration="0:08" />',
+          { audioRef: { blobId: 'voice.ogg', mimeType: 'audio/ogg', durationMs: 8000 } }),
+        media('matrix', '@lee:example.org', 'Another photo\\n\\n' + descriptor, image()),
       )
     }
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
@@ -142,6 +159,26 @@ test('a long channel sender stays in the user column on a phone; plain WebUI inp
   }))
   assert.deepEqual(sources, [{ text: `Matrix · @${'a'.repeat(80)}:example.org`, fits: true }])
   await rowWith('Thanks')
+})
+
+for (const view of ['conversation', 'grouped', 'detailed']) test(`channel sources precede photos, voice messages and captions (${view})`, async () => {
+  await page.setViewport({ width: 1000, height: 844 })
+  await page.goto(`${fixtureUrl}/?view=${view}&media=1&lang=zh-CN`)
+  await page.waitForSelector('[data-audio-card]')
+  const rows = await page.$$eval('[data-chat-timeline="committed"] [data-search-row]', elements => elements.map(row => {
+    const source = row.querySelector('[data-user-message-source]')
+    const media = row.querySelector('.foxwarm-history-attachment-grid, [data-audio-card]')
+    const bubble = row.querySelector('.foxwarm-user-message-bubble')
+    const above = element => !!source && !!element && source.getBoundingClientRect().bottom <= element.getBoundingClientRect().top
+    return [source?.textContent, above(media), !bubble || above(bubble)]
+  }))
+  assert.deepEqual(rows, [
+    ['Matrix · @dana:example.org', true, true],
+    ['Telegram · Alex', true, true],
+    ['Matrix · @lee:example.org', true, true],
+  ])
+  await rowWith('Another photo')
+  if (shots && view === 'grouped') await page.screenshot({ path: join(shots, 'grouped-channel-media.png'), captureBeyondViewport: false })
 })
 
 test('a Conversation reply fills the timeline width', async () => {

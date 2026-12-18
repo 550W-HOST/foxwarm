@@ -18,7 +18,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 - `getMessageViewportAnchorKey(message)` — returns a stable viewport identity for non-temporary committed rows
 - `ImageParts` — renders safe raster inline data or authenticated blob URLs and exposes unsafe formats as download-only attachments
 - `getToolCallSearchText` / `getToolResponseSearchText` — the text shown by expanded Tool argument/result renderers, including full results beyond the collapsed preview limit; pane-local Search consumes these helpers.
-- `getUserMessageSource` / `formatUserMessageSource` — reads a direct user message's channel envelope and sender evidence and formats the informative source line above its bubble ([D-webui-user-message-source](#d-webui-user-message-source)).
+- `getUserMessageSource` / `formatUserMessageSource` — reads a direct user message's channel envelope and sender evidence and formats the informative source line above its attachments and text ([D-webui-user-message-source](#d-webui-user-message-source)).
 
 ## Function Index
 
@@ -104,7 +104,7 @@ When the Session's model redacts text, message actions include `Sent version` (`
 
 ### D-webui-user-message-source
 
-[2026-12-15, user decision] A direct user bubble shows a faint right-aligned source line above it only when it adds information; messages without a channel envelope show nothing. External channel envelopes show the localized channel type, a distinct `channelInstanceId` and the envelope sender, omitting empty or repeated fields, with `conversationId` and `channelTargetId` on hover. WebUI input shows `WebUI · <identityId>` only when `__meta.sender` names a scoped identity; administrator input, older input without sender evidence and scoped projections (which strip `__meta.sender`) show nothing. The header wraps long sender IDs within the user column. Text-backed envelopes are recognized only for whole legacy input as classified by [the timeline rows](./webui-timeline-rows.md), so literal tags in optimistic WebUI messages stay authored text. The header is presentation-only and never rewrites history or changes the envelope metadata toggle.
+[2026-12-15, user decision] A direct user message shows a faint right-aligned source line above its attachments and text, including photo-only and audio-only messages in all three views, only when it adds information; messages without a channel envelope show nothing. External channel envelopes show the localized channel type, a distinct `channelInstanceId` and the envelope sender, omitting empty or repeated fields, with `conversationId` and `channelTargetId` on hover. WebUI input shows `WebUI · <identityId>` only when `__meta.sender` names a scoped identity; administrator input, older input without sender evidence and scoped projections (which strip `__meta.sender`) show nothing. The header wraps long sender IDs within the user column. Text-backed envelopes are recognized only for whole legacy input as classified by [the timeline rows](./webui-timeline-rows.md), so literal tags in optimistic WebUI messages stay authored text. The header is presentation-only and never rewrites history or changes the envelope metadata toggle.
 
 ### D-webui-timeline-audio-cards
 
