@@ -311,6 +311,8 @@ internal sealed partial class ModelConfiguration
         var document = ConfigurationYaml.Parse(raw, "models config");
         Platform?.RemoveCollisions(document, install);
         var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
+        if (Platform?.IgnoredContextLimits(document) is { Length: > 0 } ignored)
+            Console.Error.WriteLine($"Warning: ignoring platformContextLimits for unlisted models: {string.Join(", ", ignored)}.".ReplaceLineEndings(" "));
         next.LogPricingWarnings();
         next.PlatformBudget = PlatformBudget;
         return next;
@@ -337,12 +339,15 @@ internal sealed partial class ModelConfiguration
                 resolvedWhileLocked = savedLocked;
             }
         }
-        return ModelEffectivePreview.Build(
+        var preview = ModelEffectivePreview.Build(
             rawRoot,
             catalog,
             app: app,
             includeRedundant: includeRedundant
         );
+        if (Platform?.IgnoredContextLimits(rawRoot) is { Length: > 0 } ignored)
+            preview["ignoredPlatformContextLimits"] = Strings(ignored);
+        return preview;
     }
 
     private static object? JsonNodeToObject(JsonNode? node)
@@ -551,7 +556,11 @@ internal sealed partial class ModelConfiguration
             ["oobe"] = !exists && Platform is null,
         };
         if (Platform is not null)
+        {
             diagnostics["platformNameCollisions"] = Strings(Platform.RemoveCollisions(parsed, install: false));
+            if (Platform.IgnoredContextLimits(parsed) is { Length: > 0 } ignored)
+                diagnostics["ignoredPlatformContextLimits"] = Strings(ignored);
+        }
         return diagnostics;
     }
 

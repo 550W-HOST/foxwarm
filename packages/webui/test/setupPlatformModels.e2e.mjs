@@ -51,6 +51,7 @@ function status() {
       rawYaml: scenario.rawYaml ?? (exists ? 'default: mine/model\nproviders:\n  mine:\n    providerType: openai-responses\n    baseUrl: https://models.example/v1\n    apiKey: key\n    models:\n      - model\n' : ''),
       hasPlaceholderSecrets: false, placeholderProviders: [],
       ...(scenario.collisions ? { platformNameCollisions: scenario.collisions } : {}),
+      ignoredPlatformContextLimits: scenario.ignoredLimits,
     },
     config: { appConfigPath: 'config.yaml', rawYaml: '', channelsYaml: '', channelCount: 0 },
     channels: [],
@@ -131,6 +132,7 @@ before(async () => {
     if (path === '/api/setup/models/services') return json(response, 200, { services: [], models: [] })
     if (path === '/api/setup/models/effective') return json(response, 200, {
       defaultKey: status().models.defaultModel, providers: {}, models: [], redundant: [], defaultsShadowing: [],
+      ignoredPlatformContextLimits: scenario.ignoredLimits,
     })
     if (path === '/api/platform-usage') {
       scenario.platformReads = (scenario.platformReads ?? 0) + 1
@@ -292,6 +294,24 @@ for (const [locale, strings] of [['en', en], ['zh-CN', zh]]) test(`platform cont
   await page.click('[data-models-save-bar] button')
   await page.waitForSelector('[data-models-save-bar] [role="status"]')
   assert.equal(scenario.saved, 'providers: {}\n')
+  await page.close()
+})
+
+test('a retired model shows a warning in Models and YAML without preventing other changes', async () => {
+  const rawYaml = 'providers: {}\nplatformContextLimits:\n  old/retired: 80000\n'
+  const page = await open({ platform: usage, ownModels: true, rawYaml, ignoredLimits: ['old/retired'] })
+  const warning = '[data-ignored-context-limits]'
+  await page.waitForSelector(warning)
+  assert.equal(await text(page, warning), en.text('platformModels.ignoredContext', { names: 'old/retired' }))
+  await page.type(contextInput, '90000')
+  await choose(page, 'own')
+  await page.click('[data-models-view="yaml"]')
+  await page.waitForSelector('[data-editor-ready="true"]')
+  assert.match(await text(page, warning), /old\/retired/)
+  await page.click('[data-models-save-bar] button')
+  await page.waitForSelector('[data-models-save-bar] [role="status"]')
+  assert.ok(scenario.saved.startsWith(rawYaml))
+  assert.match(scenario.saved, /90000/)
   await page.close()
 })
 

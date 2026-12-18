@@ -146,7 +146,8 @@ public sealed partial class HostedStartupTests
             var history = (await client.GetFromJsonAsync<JsonNode>("api/sessions/budget/history"))!;
             var reply = history["messages"]!.AsArray().Single(row => (string?)row?["role"] == "model");
             Assert.Equal(expectedCost, (decimal)reply!["__meta"]!["usage"]!["cost"]!);
-            var budget = ((MainHostRuntime)replica.Runtimes.Single()).Host.Sessions.Models.ConfigurationOwner!.PlatformBudget!;
+            var configuration = ((MainHostRuntime)replica.Runtimes.Single()).Host.Sessions.Models.ConfigurationOwner!;
+            var budget = configuration.PlatformBudget!;
             await budget.FlushAsync();
             await using var op = new PgDatabase(database.OperatorConnectionString, "platform-test");
             var store = new OperatorStore(op, HostedTestBackend.Kek, deployment: deployment);
@@ -186,6 +187,21 @@ public sealed partial class HostedStartupTests
             // Only the runtime clock advanced. The operator projection uses the database's current week.
             Assert.Equal(.000053m, await database.ScalarAsync(
                 "SELECT spent_usd FROM tenant_platform_spend WHERE period_start=$1", initialEnd));
+
+            // Simulate a lower deployment maximum, then a retired alias target, on a stored document.
+            async Task<JsonNode> WithStoredModels(string yaml)
+            {
+                await configuration.Documents.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(yaml), default);
+                var current = (await Status())!;
+                Assert.Equal(.000053m, (decimal)current["spentUsd"]!);
+                return current["models"]!.AsArray().Single(row => (string?)row!["key"] == "shared/other")!;
+            }
+            var clamped = await WithStoredModels("providers: {}\nplatformContextLimits: {shared/other: 1200000}");
+            Assert.Equal(1000000, (int)clamped["contextLimit"]!);
+            var fallbackModel = await WithStoredModels("providers: {shortcut: shared/retired}\nplatformContextLimits: {shared/other: 180000}");
+            Assert.Equal(300000, (int)fallbackModel["contextLimit"]!);
+            other["contextLimit"] = 300000;
+            Assert.True(JsonNode.DeepEquals(other, fallbackModel));
         }
         finally
         {

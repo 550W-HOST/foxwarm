@@ -256,6 +256,7 @@ export type PricingNote = {
 export type EffectivePreview = {
   asOf: string
   defaultKey: string | null
+  ignoredPlatformContextLimits?: string[]
   providers: Record<string, EffectiveProvider>
   models: EffectiveModelLeaf[]
   redundant: RedundantSetting[]

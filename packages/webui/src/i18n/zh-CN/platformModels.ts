@@ -37,6 +37,7 @@ const zh: Translation<typeof en> = {
   'platformModels.ownTitle': '你自己的模型',
   'platformModels.ownEmpty': '平台模型已可直接使用，添加你自己的服务是可选的。',
   'platformModels.ownSubtitle': '使用你自己的 API 密钥添加服务。这些模型不计入每周预算。',
+  'platformModels.ignoredContext': '以下模型不在平台模型列表中，设置的上下文大小不会生效：{names}',
   'platformModels.collisions': '以下名称已被平台模型使用，你配置中的同名条目不会生效：{names}',
 }
 

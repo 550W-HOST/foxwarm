@@ -36,5 +36,6 @@ export default {
   'platformModels.ownTitle': 'Your own models',
   'platformModels.ownEmpty': 'Platform models are ready to use. Adding your own service is optional.',
   'platformModels.ownSubtitle': 'Add a service with your own API key. These models don’t count toward the weekly budget.',
+  'platformModels.ignoredContext': 'These models aren’t in the platform catalog, so their context settings are ignored: {names}',
   'platformModels.collisions': 'Platform models use these names, so your entries with the same names are ignored: {names}',
 } as const

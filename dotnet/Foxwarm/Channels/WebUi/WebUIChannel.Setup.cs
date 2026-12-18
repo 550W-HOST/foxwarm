@@ -16,8 +16,18 @@ internal sealed partial class WebUIChannel
         {
             if (configuration.PlatformBudget is not { } budget || configuration.Platform is not { } platform)
                 return Results.NotFound();
+            HostModels catalog;
+            try
+            {
+                catalog = await configuration.CaptureAsync(token);
+            }
+            catch (InvalidDataException)
+            {
+                // Keep the platform choices visible while the tenant repairs invalid model references.
+                catalog = platform.Catalog;
+            }
             var status = budget.Status();
-            status["models"] = platform.PublicModels(await configuration.CaptureAsync(token));
+            status["models"] = platform.PublicModels(catalog);
             return Results.Ok(status);
         });
         app.MapGet(

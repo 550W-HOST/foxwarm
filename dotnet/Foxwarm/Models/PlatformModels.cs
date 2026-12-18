@@ -22,6 +22,11 @@ internal sealed record PlatformModels(
         ["imageGeneration"] = m.Configuration["imageGeneration"]?["enabled"]?.GetValue<bool>() == true,
     }).ToArray());
 
+    internal string[] IgnoredContextLimits(JsonObject root) =>
+        root["platformContextLimits"] is JsonObject limits
+            ? limits.Select(p => p.Key).Except(Catalog.Options.Select(m => m.Key), StringComparer.Ordinal).ToArray()
+            : [];
+
     // Bind each override to one canonical platform leaf before expanding tenant aliases and routes.
     internal Dictionary<string, ConcreteHostModel> TenantEntries(JsonObject root, bool install)
     {
@@ -32,13 +37,9 @@ internal sealed record PlatformModels(
                 throw new InvalidDataException("platformContextLimits must be a mapping of platform model keys to token counts.");
             foreach (var (key, raw) in limits)
             {
+                // Retiring a platform model must not prevent unrelated tenant edits.
                 if (!leaves.TryGetValue(key, out var leaf))
-                {
-                    // A deployment may have retired the model since this document was saved.
-                    if (install)
-                        throw new InvalidDataException($"platformContextLimits requires a listed platform model key: {key}.");
                     continue;
-                }
                 var label = $"platformContextLimits.{key}";
                 var value = HostModels.PositiveSetting(raw, label);
                 var maximum = Maximum(leaf);

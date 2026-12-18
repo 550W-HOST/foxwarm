@@ -74,6 +74,7 @@ type SetupStatus = {
     placeholderProviders: string[]
     /** Hosted: names in the tenant's file that platform models reserve. */
     platformNameCollisions?: string[]
+    ignoredPlatformContextLimits?: string[]
   }
   config: {
     appConfigPath: string
@@ -569,6 +570,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const catalogServices = servicesCatalog?.services ?? []
   const catalogKnownModels = servicesCatalog?.models ?? []
   const platformKeys = useMemo(() => platform?.models.map(model => model.key) ?? [], [platform])
+  // The YAML editor does not send drafts for preview. Match its literal keys locally while typing.
+  const ignoredLimits = !hasUnsavedModels ? status?.models.ignoredPlatformContextLimits
+    : effectiveMatchesYaml ? effectivePreview?.ignoredPlatformContextLimits
+    : modelsOutline.ok && modelsOutline.platformContextLimits
+      ? [...modelsOutline.platformContextLimits.keys()].filter(key => !platformKeys.includes(key)) : undefined
   const reservedProviders = platformKeys.map(key => key.split('/')[0])
   const allEntryKeys = [...(modelsOutline.ok ? modelsOutline.allEntryKeys : []), ...reservedProviders]
   const existingServiceIds = useMemo(() => {
@@ -699,6 +705,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             : modelsView === 'overview'
               ? platform ? t('platformModels.ownSubtitle') : t('setup.models.subtitleOverview')
               : t('setup.models.subtitleYaml')}</p>
+          {!!ignoredLimits?.length && <p data-ignored-context-limits role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.ignoredContext', { names: ignoredLimits.join(', ') })}</p>}
           {showOwnModels && platformCollisions.length > 0 && <p data-platform-collisions role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.collisions', { names: platformCollisions.join(', ') })}</p>}
         </div>}
         {forced ? (
