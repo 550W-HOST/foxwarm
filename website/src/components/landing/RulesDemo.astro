@@ -1,0 +1,52 @@
+---
+import type { LandingStrings } from '../../i18n/landing.zh';
+interface Props { t: LandingStrings['rules'] }
+const { t } = Astro.props;
+// A few example per-Agent rules, evaluated only for the depicted exec call.
+const policies: Record<string, { node: string; action: 'allow' | 'ask' }[]> = {
+  frontend: [{ node: 'dev-sandbox', action: 'allow' }, { node: 'production', action: 'ask' }],
+  qa: [{ node: 'dev-sandbox', action: 'allow' }, { node: 'test-win', action: 'allow' }],
+  support: []
+};
+const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
+  const id = `${agent.id}/${node.id}`;
+  const action = policies[agent.id].find(rule => rule.node === node.id)?.action ?? 'deny';
+  const css = `.policy:has(#agent-${agent.id}:checked):has(#node-${node.id}:checked) [data-case="${id}"]{display:block}`;
+  return { agent, node, id, action, css };
+}));
+---
+<div class="policy">
+  <style is:inline set:html={outcomes.map(item => item.css).join('\n')} />
+  <fieldset class="tree">
+    <legend>{t.agentLabel}</legend>
+    <p>{t.admin}</p>
+    <p class="tree-branch">{t.dev}</p>
+    {t.agents.map(({ id, parent, name }, i) => (
+      <label class={`policy-opt child-of-${parent}`}>
+        <input type="radio" name="agent" id={`agent-${id}`} checked={i === 0} />
+        <img src="/favicon.svg" width="21" height="21" alt="" />{name}
+      </label>
+    ))}
+  </fieldset>
+  <fieldset class="policy-nodes">
+    <legend>{t.nodeLabel}</legend>
+    {t.nodes.map(({ id, name }, i) => (
+      <label class="policy-opt">
+        <input type="radio" name="node" id={`node-${id}`} checked={i === 0} />
+        <span>{name}<code>{id}</code></span>
+      </label>
+    ))}
+  </fieldset>
+  <div class="verdict" aria-live="polite" aria-atomic="true">
+    {outcomes.map(({ agent, node, id, action }) => (
+      <div data-case={id} class={action}>
+        <small>{t.example} · {t.tool}</small>
+        <code>{agent.id} → {node.id}</code>
+        <h3><span aria-hidden="true">{action === 'ask' ? '?' : action === 'allow' ? '✓' : '×'}</span>{t.results[action]}</h3>
+        <p>{t.reasons[id as keyof typeof t.reasons]}</p>
+        {action === 'ask' && <small>{t.approval.reason}</small>}
+      </div>
+    ))}
+  </div>
+</div>
+<p class="policy-note">{t.note} <a class="more" href={t.link.href}>{t.link.label} →</a></p>

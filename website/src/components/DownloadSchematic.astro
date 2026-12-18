@@ -1,7 +1,7 @@
 ---
 // A small drawing beside each way to run Foxwarm. The orange part is where Foxwarm runs; gray lines are
 // the devices that can reach it. Decorative: the text beside it says the same.
-interface Props { kind: 'desktop' | 'server' | 'android' }
+interface Props { kind: 'desktop' | 'server' | 'cloud' | 'android' }
 const { kind } = Astro.props;
 ---
 <svg class:list={['schematic', `schematic-${kind}`]} viewBox="0 0 240 120" width="240" height="120" aria-hidden="true" focusable="false">
@@ -37,6 +37,21 @@ const { kind } = Astro.props;
       <path class="sch-detail" d="m184 24 5 4-5 4M193 33h8" />
       <path class="sch-device" d="M178 73h44v22h-30l-8 7v-7h-6z" />
       <path class="sch-detail" d="M186 81h28M186 87h18" />
+    </>
+  )}
+  {kind === 'cloud' && (
+    <>
+      <rect class="sch-foxwarm" x="28" y="14" width="184" height="68" rx="8" />
+      <path class="sch-foxwarm-line" d="M28 32h184" />
+      <circle class="sch-dot" cx="40" cy="23" r="3" />
+      {[66,120,174].map(x => (
+        <g transform={`translate(${x} 55)`}>
+          <rect class="sch-device" x="-21" y="-15" width="42" height="30" rx="4" />
+          <path class="sch-detail" d="M-12-5h16M-12 3h24" />
+          <path class="sch-wire" d="M0 27v18" />
+          <circle class="sch-wire-end" cy="45" r="3" />
+        </g>
+      ))}
     </>
   )}
   {kind === 'android' && (
