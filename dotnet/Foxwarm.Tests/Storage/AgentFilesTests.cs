@@ -4,9 +4,8 @@ namespace Foxwarm.Tests;
 
 public sealed class AgentFilesTests
 {
-    // Locators name physical file locations; memory blocks show model-relative paths instead.
     [Fact]
-    public async Task Locators_are_the_existing_prompt_paths()
+    public async Task Locators_name_the_physical_agent_file_paths()
     {
         using var temp = new TempDirectory();
         var work = Path.Combine(temp.Path, "work");

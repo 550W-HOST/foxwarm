@@ -80,23 +80,6 @@ internal sealed partial class AgentMemory
         }
     }
 
-    // A selected file in the Agent's folder, shown relative to its memory directory or folder.
-    // A file outside the folder gets no path.
-    private string? SelectedModelPath(string agentName, string path)
-    {
-        var directory = Path.GetFullPath(agents.AgentDirectory(agentName));
-        var relative = Path
-            .GetRelativePath(directory, Path.GetFullPath(path))
-            .Replace('\\', '/');
-        if (
-            relative is "." or ".."
-            || relative.StartsWith("../", StringComparison.Ordinal)
-            || Path.IsPathRooted(relative)
-        )
-            return null;
-        return PromptPath(relative);
-    }
-
     private async Task AppendStoredSelectionAsync(
         StringBuilder blocks,
         string agentName,
@@ -119,9 +102,37 @@ internal sealed partial class AgentMemory
                 blocks,
                 agentName,
                 "self",
-                PromptPath(path),
+                StoredSelectedModelPath(path),
                 FilterSource(body, modelId, runtime, webSearch)
             );
+    }
+
+    // A memory file under memory/ keeps its memory-relative path; another selected file has no
+    // hosted path.
+    private static string? StoredSelectedModelPath(string path) =>
+        path.StartsWith("memory/", StringComparison.Ordinal)
+            ? MemoryPromptPath(path["memory/".Length..])
+            : null;
+
+    // A selected file in the Agent's folder: a memory file shows its path relative to the memory
+    // directory; a non-memory file shows $fw_agentdir/<folder-relative> in file mode and no path
+    // in hosted. A link or a file outside the folder gets no path.
+    private string? SelectedModelPath(string agentName, string path)
+    {
+        var full = Path.GetFullPath(path);
+        if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+            return null;
+        var memory = Path.GetFullPath(agents.MemoryDirectory(agentName));
+        if (Inside(memory, full, out var memoryRelative))
+            return MemoryPromptPath(memoryRelative);
+        if (!masterNode)
+            return null;
+        var directory = Path.GetFullPath(agents.AgentDirectory(agentName));
+        return Inside(directory, full, out var agentRelative)
+            ? Foxwarm.Tools.AgentFolderPaths.Variable
+                + "/"
+                + agentRelative.Replace(Path.DirectorySeparatorChar, '/')
+            : null;
     }
 
     /// <summary>

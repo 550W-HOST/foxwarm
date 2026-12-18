@@ -203,7 +203,7 @@ internal sealed partial class AgentMemory(
                     blocks,
                     replacementAgent ?? "framework",
                     replacementAgent is null || agentName != "main" ? "inherited" : "self",
-                    null,
+                    FrameworkReplacementModelPath(replacementAgent, replacement),
                     FilterSource(
                         await files.ReadTextAsync(replacementAgent, replacement, cancellationToken),
                         concreteModelId,
@@ -236,7 +236,11 @@ internal sealed partial class AgentMemory(
                     blocks,
                     "framework",
                     "inherited",
-                    InstallationPromptModelPath(),
+                    EditableFileModelPath(
+                        null,
+                        FrameworkPrompt.LocalFileName,
+                        InstallationPromptPath
+                    ),
                     FilterSource(
                         await files.ReadTextAsync(
                             null,
@@ -258,7 +262,7 @@ internal sealed partial class AgentMemory(
                 )
                 {
                     var fileName = entry.Name;
-                    var path = fileName; // Relative to the Agent's memory directory.
+                    var path = MemoryPromptPath(fileName);
                     if (
                         fileName == FrameworkPrompt.FileName
                         || fileName.Equals("ONBOOT.md", StringComparison.OrdinalIgnoreCase)
@@ -363,15 +367,13 @@ internal sealed partial class AgentMemory(
     // Relative to the installation root, matching the framework prompt's own spelling.
     internal const string InstallationPromptPath = "agents/" + FrameworkPrompt.LocalFileName;
 
-    // The installation addition's path when it is a regular editable file; a link or other
-    // special file gets none.
-    private string? InstallationPromptModelPath()
+    // The installation addition's or retained framework copy's path when it is a regular
+    // editable file; a link or other special file gets none.
+    private string? EditableFileModelPath(string? agent, string path, string modelPath)
     {
         try
         {
-            return files.Kind(null, FrameworkPrompt.LocalFileName) is { Kind: "file" }
-                ? InstallationPromptPath
-                : null;
+            return files.Kind(agent, path) is { Kind: "file" } ? modelPath : null;
         }
         catch (IOException)
         {
@@ -379,14 +381,33 @@ internal sealed partial class AgentMemory(
         }
     }
 
-    // The path a memory block shows the model: relative to the Agent's memory directory for a
-    // file under memory/ (the form `ctl memory` takes), otherwise relative to the Agent folder.
-    private static string PromptPath(string agentRelative)
+    private string? FrameworkReplacementModelPath(string? replacementAgent, string path) =>
+        replacementAgent is null
+            ? EditableFileModelPath(null, path, "agents/" + FrameworkPrompt.FileName)
+            : EditableFileModelPath(
+                replacementAgent,
+                path,
+                MemoryPromptPath(FrameworkPrompt.FileName)
+            );
+
+    // Relative to the Agent's memory directory (the form `ctl memory` takes). A name that still
+    // looks like its optional `memory/` prefix is shown with `./` so ctl memory reads the same file.
+    private static string MemoryPromptPath(string memoryRelative)
     {
-        const string memory = "memory/";
-        return agentRelative.StartsWith(memory, StringComparison.Ordinal)
-            ? agentRelative[memory.Length..]
-            : agentRelative;
+        var path = memoryRelative.Replace(Path.DirectorySeparatorChar, '/');
+        return path == "memory" || path.StartsWith("memory/", StringComparison.Ordinal)
+            ? "./" + path
+            : path;
+    }
+
+    // Whether `full` is inside `root`, and its relative path when it is.
+    internal static bool Inside(string root, string full, out string relative)
+    {
+        relative = Path.GetRelativePath(root, full);
+        return relative != "."
+            && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !Path.IsPathRooted(relative);
     }
 
     private void AppendBlock(
