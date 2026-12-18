@@ -1,6 +1,6 @@
 # Unit: webui-timeline-rows
 
-Files: packages/webui/src/components/timelineRows.ts, packages/webui/src/components/reasoningParts.ts, packages/webui/src/components/conversationActivity.ts
+Files: packages/webui/src/components/timelineRows.ts, packages/webui/src/components/conversationInput.ts, packages/webui/src/components/reasoningParts.ts, packages/webui/src/components/conversationActivity.ts
 Secondary files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/chatViewportState.ts
 
 ## Purpose
@@ -24,6 +24,7 @@ Owns the pure timeline row model. `buildTimelineRows` derives groups, tool-run m
 | `getValidMessageSeq(msg)` | `timelineRows.ts` | Accepts only persisted positive safe-integer model-message sequences for usage attribution. |
 | `buildConversationActivitySummary` | `conversationActivity.ts` | Scoped counts from direct committed calls/results, hosted search items, actual Task notification receipts, and communication sources; script tools remain ordinary top-level invocations. "Sent" counts recorded delivery records where a call, subcall or background finish event has them, including deliveries before a script failed; older rows fall back to receipts. Script subcalls never add invocation counts; a completed scripted `create_child_session` adds a child session when its delivery record names the created Session. |
 | `applyConversationTimeMarkers` | `timelineRows.ts` | Assigns one clock before an Activity/ordinary-body or standalone Activity unit from reliable leading evidence, linking loaded logical-request segments within CTX scope and starting continuations at their own visible boundary; preserves raw baselines, row/cache identity, and independent user/CTX surfaces. |
+| `getConversationInputKind` | `conversationInput.ts` | Classifies user-role input; the source header shares the whole-message legacy wrapper test. |
 | `getHistoryTailLlmError` | `timelineRows.ts` | Selects a retry/error at the full committed active-history tail regardless of final status, excluding queued/provisional rows and effort-change records. |
 | `getGroupContentPartIndex(message)` | `timelineRows.ts` | Locates the first ordinary model text/system or independent visible image boundary for tool-run scanning and folded-thinking ownership. |
 | `deriveReasoningPresentation` / `sameReasoningPresentation` | `reasoningParts.ts` | Derives empty-run hiding and next text/call badge ownership, retaining actual first-run tokens and unchanged row identity. |

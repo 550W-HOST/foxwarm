@@ -69,6 +69,15 @@ test('legacy text-backed channel envelope still shows its source', () => {
   assert.deepEqual(displayOf(message), { text: 'Telegram · Alice' })
 })
 
+test('an example channel envelope in authored text is not sender evidence', () => {
+  const text = '<foxwarm-message type="channel" channelType="matrix" sender="@quoted:example.org">\nExample\n</foxwarm-message>'
+  const message = { role: 'user', parts: [{ text }] }
+  assert.equal(displayOf({ ...message, __meta: { clientMessageId: 'local', optimistic: true } }), null)
+  assert.equal(displayOf({ ...message, __meta: { queuedPreview: true, queueType: 'user' } }), null)
+  assert.equal(displayOf({ role: 'user', parts: [{ text: 'Example:' }, { text }] }), null)
+  assert.equal(displayOf(webuiEnvelope(text)), null)
+})
+
 test('external channel input shows localized type, instance and sender', () => {
   const message = channelEnvelope('channelInstanceId="wecom-main" channelType="wework" conversationId="chat-1" channelTargetId="wecom-main:chat-1" sender="Alice"')
   assert.deepEqual(displayOf(message), {

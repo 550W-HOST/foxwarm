@@ -1,5 +1,6 @@
 import { t } from '../i18n/core'
 import { parseFoxwarmMetadataLine, type Message } from './chatShared'
+import { getConversationInputKind } from './conversationInput'
 
 /** Where one direct user message came from, read from its trusted channel envelope and sender meta. */
 export type UserMessageSource =
@@ -25,14 +26,12 @@ const channelEnvelope = (message: Message): Record<string, string> | null => {
     const tag = parseFoxwarmMetadataLine(part.system)
     if (tag?.tagName === 'foxwarm-message' && !tag.closing && tag.attrs.type === 'channel') return tag.attrs
   }
-  for (const part of message.parts) {
-    if (part.system || typeof part.text !== 'string') continue
-    const text = part.text.trim()
-    if (!text.startsWith('<foxwarm-message') || !text.endsWith('</foxwarm-message>')) continue
-    const tag = parseFoxwarmMetadataLine(text)
-    if (tag?.tagName === 'foxwarm-message' && !tag.closing && tag.attrs.type === 'channel') return tag.attrs
-  }
-  return null
+  // Current WebUI previews can contain a literal example of a channel envelope.
+  if (getConversationInputKind(message) !== 'legacy-user') return null
+  const text = message.parts.find(part => part.text?.trim())?.text?.trim()
+  if (!text?.endsWith('</foxwarm-message>')) return null
+  const tag = parseFoxwarmMetadataLine(text)
+  return tag?.tagName === 'foxwarm-message' && !tag.closing && tag.attrs.type === 'channel' ? tag.attrs : null
 }
 
 /**

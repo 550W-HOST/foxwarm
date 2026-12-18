@@ -1061,6 +1061,11 @@ const MessageRow = memo(function MessageRow({
       .replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (tag, ref: string) => attachmentCorrelations.has(ref) ? 'FILE' : tag)
       .split('\n').some(line => !!line.trim() && (row.literalUserText && !!part.text || showUserMessageMetadata || !parseFoxwarmMetadataLine(line.trim()))))
   })
+  const userSource = useMemo(() => {
+    if (msg.role !== 'user') return null
+    const source = getUserMessageSource(msg)
+    return source ? formatUserMessageSource(source) : null
+  }, [msg, locale])
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
   if (surface === 'grouped' && msg.role === 'model' && groupedParts.length === 0 && !msg.parts.some(part => part.functionCall || part.functionResponse)) return null
@@ -1090,11 +1095,6 @@ const MessageRow = memo(function MessageRow({
   // A user bubble's actions sit beside it, like the assistant card's hover actions (none on phones).
   const userReference = msg.role === 'user' && !hideMetrics ? getMessageReference(sessionId, msg) : null
   const userSentVersion = sentVersionAvailable && !msg.__meta?.queuedPreview
-  const userSource = useMemo(() => {
-    if (msg.role !== 'user') return null
-    const source = getUserMessageSource(msg)
-    return source ? formatUserMessageSource(source) : null
-  }, [msg, locale])
 
   return (
     <div
@@ -1119,7 +1119,7 @@ const MessageRow = memo(function MessageRow({
           <>
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && userSource && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 text-right text-[11px] leading-4 text-fw-text-subtle">{userSource.text}</div>}
+          {hasUserBody && userSource && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 max-w-full [overflow-wrap:anywhere] text-right text-[11px] leading-4 text-fw-text-subtle">{userSource.text}</div>}
           {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
             {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">
               {userReference && <MessageReferenceButton reference={userReference} />}

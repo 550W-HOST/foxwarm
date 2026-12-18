@@ -50,6 +50,13 @@ before(async () => {
       row('tool', [{ functionResponse: { tool_use_id: 'call-ask', name: 'ask_user', response: { questionId: 'q-1' } } }]),
       row('model', [{ text: '[CTX-BLOCK L1 B#7 raw#1-#8] Checked the build and read the timeline file.' }], { contextBlock: { id: 7, level: 1, rawStartSeq: 1, rawEndSeq: 8 } }),
     ]
+    if (params.has('sources')) {
+      messages.length = 0
+      messages.push(
+        row('user', [{ system: '<foxwarm-message type="channel" channelType="matrix" sender="@' + 'a'.repeat(80) + ':example.org">\\nHello\\n</foxwarm-message>' }]),
+        row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\nThanks\\n</foxwarm-message>' }]),
+      )
+    }
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
     window.fetch = async input => {
       const url = String(input)
@@ -122,6 +129,19 @@ test('non-user messages fill the timeline width; user bubbles keep the 80% cap (
     return { right: bubble.right, width: bubble.width }
   })
   assert.ok(near(user.right, timeline.right) && user.width <= timeline.width * 0.8 + 1, JSON.stringify({ user, timeline }))
+})
+
+test('a long channel sender stays in the user column on a phone; plain WebUI input has no source', async () => {
+  await page.setViewport({ width: 390, height: 844 })
+  await page.goto(`${fixtureUrl}/?view=conversation&sources=1`)
+  await page.waitForSelector('[data-user-message-source]')
+  const sources = await page.$$eval('[data-user-message-source]', elements => elements.map(element => {
+    const box = element.getBoundingClientRect()
+    const column = element.parentElement.getBoundingClientRect()
+    return { text: element.textContent, fits: box.left >= column.left && box.right <= column.right && element.scrollWidth <= element.clientWidth }
+  }))
+  assert.deepEqual(sources, [{ text: `Matrix · @${'a'.repeat(80)}:example.org`, fits: true }])
+  await rowWith('Thanks')
 })
 
 test('a Conversation reply fills the timeline width', async () => {
