@@ -20,12 +20,7 @@ export default defineConfig({
       title: 'Foxwarm',
       description: 'Self-hosted AI agents with persistent sessions, tools, and optional nodes and channels.',
       favicon: '/favicon.svg',
-      logo: {
-        light: './src/assets/foxwarm-wordmark-light.svg',
-        dark: './src/assets/foxwarm-wordmark-dark.svg',
-        alt: 'Foxwarm',
-        replacesTitle: true
-      },
+      components: { SiteTitle: './src/components/DocsSiteTitle.astro' },
       customCss: ['@fontsource-variable/ibm-plex-sans/wght.css', '@fontsource/ibm-plex-mono/400.css', '@fontsource/ibm-plex-mono/500.css', './src/styles/diagram.css', './src/styles/docs.css'],
       social: [{ icon: 'github', label: 'GitHub', href: github }],
       editLink: { baseUrl: `${github}/edit/main/website/` },
@@ -37,6 +32,9 @@ export default defineConfig({
         zh: { label: '简体中文', lang: 'zh-CN' }
       },
       sidebar: [
+        { label: 'Foxwarm Cloud', items: [
+          { label: 'Using Foxwarm Cloud', translations: { 'zh-CN': '使用帮助' }, slug: 'docs/cloud' }
+        ] },
         { label: 'Get started', translations: { 'zh-CN': '开始' }, items: [
           { label: 'Overview', translations: { 'zh-CN': '概览' }, slug: 'docs' },
           { label: 'Quick start', translations: { 'zh-CN': '快速开始' }, slug: 'docs/quick-start' },
