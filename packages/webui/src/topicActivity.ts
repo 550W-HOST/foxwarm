@@ -26,6 +26,8 @@ export const SIMPLE_SEEN_STORAGE_KEY = 'foxwarm_simple_seen_seq_v1'
 const MAX_SEEN = 100
 const REFRESH_DELAY_MS = 400
 const POLL_MS = 15_000
+/** The sidebar lists the newest topics the server returns at most; older ones are found by Search. */
+export const SIDEBAR_TOPIC_LIMIT = 50
 
 /** The stored record, or null where this browser keeps no storage. */
 export function loadSeen(): Record<string, number> | null {
@@ -111,7 +113,7 @@ export function topicNotices(previous: ReadonlyMap<string, TopicMark | null>, ma
 
 // The topics the menu lists: the same read, without empty topics other than the open one.
 async function fetchTopicActivity(openTopicId: string | null, signal: AbortSignal): Promise<TopicActivityRow[]> {
-  const topics = await fetchTopics(20, signal, { empty: 'hide', current: openTopicId }) as TopicActivityRow[]
+  const topics = await fetchTopics(SIDEBAR_TOPIC_LIMIT, signal, { empty: 'hide', current: openTopicId }) as TopicActivityRow[]
   if (!topics.length) return topics
   const busy = await fetch(`${API_BASE_PATH}/session-list/descendant-activity`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: topics.map(topic => topic.id) }), signal,
@@ -128,6 +130,7 @@ async function fetchTopicActivity(openTopicId: string | null, signal: AbortSigna
  */
 export function useTopicActivity(openTopicId: string | null) {
   const [topics, setTopics] = useState<TopicActivityRow[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [seen, setSeen] = useState<Record<string, number>>(() => loadSeen() ?? {})
   const seenRef = useRef(seen)
   // The one path for the record: this tab keeps what `nextSeen` returns and writes it only when
@@ -152,7 +155,7 @@ export function useTopicActivity(openTopicId: string | null) {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchTopicActivity(openTopicId, controller.signal).then(setTopics).catch(() => { /* Keep the last read. */ })
+    fetchTopicActivity(openTopicId, controller.signal).then(rows => { setTopics(rows); setLoaded(true) }).catch(() => { /* Keep the last read. */ })
     return () => controller.abort()
   }, [nonce, openTopicId])
 
@@ -193,5 +196,5 @@ export function useTopicActivity(openTopicId: string | null) {
   const attention = [...marks.values()].filter(mark => mark === 'new' || mark === 'waiting').length
   const dismissNotice = useCallback(() => setNotice(null), [])
   const topicMarks = useMemo(() => Object.fromEntries([...marks].filter(([, mark]) => mark)) as Record<string, TopicMark>, [marks])
-  return { topicMarks, attention, notice, dismissNotice }
+  return { topics, loaded, topicMarks, attention, notice, dismissNotice, reload }
 }

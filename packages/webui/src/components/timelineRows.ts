@@ -156,6 +156,8 @@ export interface TimelineRowsInput {
   readonly reasoningPresentation?: ReasoningPresentation
   readonly isRunningTool?: boolean
   readonly showInterAgentMessages?: boolean
+  /** With inter-Session messages hidden, still show those exchanged with this Session (a child view's parent). */
+  readonly communicationPeer?: string | null
   readonly showCommentary?: boolean
   /** Simple mode: Activity summaries count steps and leave out communication facts. */
   readonly plainActivity?: boolean
@@ -711,7 +713,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     messages: input.messages.filter(message => !preview(message)),
     ...(input.historyMessages ? { historyMessages: input.historyMessages.filter(message => !preview(message)) } : {}),
   }
-  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, showCommentary = true, plainActivity = false, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
+  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, communicationPeer = null, showCommentary = true, plainActivity = false, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
   const grouped = timelineView === 'grouped'
   const reasoningPresentation = input.reasoningPresentation || deriveReasoningPresentation(messages, message => (
     !!getContextBlockMetaFromMessage(message) || message.role === 'user' && !isGroupableSystemMessage(message)
@@ -806,13 +808,14 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     const requests = conversationRequests(historyMessages || messages, messages)
     const summaryForActivity = buildConversationActivitySummary(messages, historyMessages, plainActivity)
     const communications = projectSessionCommunications([...new Set([...(historyMessages || messages), ...messages])])
+    const shownDeliveries = (list: readonly SessionCommunication[] | undefined) => !list ? [] : showInterAgentMessages ? list : communicationPeer ? list.filter(item => item.peerSessionId === communicationPeer) : []
     // Retry cards use the active-history tail rule, not the general event escape hatch.
     const isStandaloneNotice = (msg: Message): boolean => !!getSessionNotice(msg) && !getLlmErrorMessageDetails(msg)
     // Explicit phase wins; otherwise only this loaded logical request's actual tools justify folding.
     const visibleText = (msg: Message, part: Message['parts'][number]) => hasConversationText(part)
       && (showCommentary || (part.phase ? part.phase !== 'commentary' : !requests.get(msg)?.tools))
     const boundary = (msg: Message, partIndex?: number): 'visible' | 'context' | undefined => {
-      if (communications.has(msg)) return showInterAgentMessages ? 'visible' : undefined
+      if (communications.has(msg)) return shownDeliveries(communications.get(msg)).length ? 'visible' : undefined
       if (isStandaloneNotice(msg)) return 'visible'
       if (getContextBlockMetaFromMessage(msg)) return 'context'
       if (msg.role === 'user' && getConversationInputKind(msg) !== 'activity') return 'visible'
@@ -889,7 +892,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       }
       const deliveries = communications.get(msg)
       if (deliveries?.[0]?.direction === 'received') {
-        if (!showInterAgentMessages) { addActivity(index, msg); return }
+        if (!shownDeliveries(deliveries).length) { addActivity(index, msg); return }
         flushActivity()
         emitRow(index, null, false, null, { key: messageKeys[index], communication: deliveries[0] })
         return
@@ -899,9 +902,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         // A background run's finish event carries what the run delivered after its hand-off.
         if (inputKind === 'activity' && deliveries?.length) {
           addActivity(index, msg)
-          if (showInterAgentMessages) {
+          if (shownDeliveries(deliveries).length) {
             flushActivity()
-            for (const communication of deliveries) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
+            for (const communication of shownDeliveries(deliveries)) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
           }
         } else if (inputKind === 'activity') addActivity(index, msg)
         else {
@@ -912,9 +915,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       }
       if (msg.role === 'tool' || getLlmErrorMessageDetails(msg)) {
         addActivity(index, msg)
-        if (showInterAgentMessages && deliveries?.length) {
+        if (shownDeliveries(deliveries).length) {
           flushActivity()
-          for (const communication of deliveries) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
+          for (const communication of shownDeliveries(deliveries)) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
         }
         if (msg.__meta?.retry?.final === true) flushActivity()
         return

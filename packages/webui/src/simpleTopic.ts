@@ -212,3 +212,24 @@ export function chooseTopic(topics: readonly TopicSummary[], remembered: string 
   if (remembered && topics.some(topic => topic.id === remembered)) return remembered
   return topics[0]?.id ?? null
 }
+
+export type TopicDayGroup = 'today' | 'yesterday' | 'earlier'
+
+/**
+ * The sidebar's topics by the local calendar day of their last activity: today, yesterday and
+ * earlier, each kept in the given (newest first) order. The open topic counts as today's while
+ * it has no activity yet.
+ */
+export function groupTopics<T extends { id: string; lastMessageTime?: number }>(topics: readonly T[], now = Date.now(), openTopicId: string | null = null): Array<{ group: TopicDayGroup; topics: T[] }> {
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  const today = start.getTime()
+  start.setDate(start.getDate() - 1)
+  const yesterday = start.getTime()
+  const groups: Record<TopicDayGroup, T[]> = { today: [], yesterday: [], earlier: [] }
+  for (const topic of topics) {
+    const at = topic.lastMessageTime ?? (topic.id === openTopicId ? now : 0)
+    groups[at >= today ? 'today' : at >= yesterday ? 'yesterday' : 'earlier'].push(topic)
+  }
+  return (['today', 'yesterday', 'earlier'] as const).filter(group => groups[group].length).map(group => ({ group, topics: groups[group] }))
+}

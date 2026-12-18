@@ -52,6 +52,25 @@ export const SECTION_TEXT = {
 
 export const sectionLabel = (section: ManagementSection) => SECTION_TEXT[section].label
 
+/**
+ * Simple mode's Settings: the Management center's `simple` presentation offers only these
+ * sections, in one list without groups, and names some of them as simple mode does.
+ */
+export const SIMPLE_SECTION_IDS = ['models', 'channels', 'appearance', 'notifications'] as const satisfies readonly ManagementSection[]
+const SIMPLE_SECTION_TEXT: Partial<Record<ManagementSection, { label: PlainMessageKey; description?: PlainMessageKey }>> = {
+  models: { label: 'simple.menu.model', description: 'simple.settings.modelsDescription' },
+  channels: { label: 'simple.menu.chatApps', description: 'simple.settings.channelsDescription' },
+  appearance: { label: 'management.section.appearance', description: 'simple.settings.appearanceDescription' },
+  notifications: { label: 'management.section.notifications', description: 'simple.settings.notificationsDescription' },
+}
+export const SIMPLE_GROUPS: typeof MANAGEMENT_GROUPS = [{ id: 'simple', label: null, sections: SIMPLE_SECTION_IDS }]
+
+/** A section's label and description keys in the given presentation. */
+export function sectionText(section: ManagementSection, simple = false): { label: PlainMessageKey; description: PlainMessageKey } {
+  const own = simple ? SIMPLE_SECTION_TEXT[section] : undefined
+  return { label: own?.label ?? SECTION_TEXT[section].label, description: own?.description ?? SECTION_TEXT[section].description }
+}
+
 export const SYSTEM_SECTION_IDS = ['overview', 'sessions', 'agents', 'nodes', 'timers', 'webhooks', 'usage', 'activity'] as const
 export type SystemSectionId = typeof SYSTEM_SECTION_IDS[number]
 export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'authorization', 'secrets', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const

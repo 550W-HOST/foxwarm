@@ -6,7 +6,7 @@ import { useWorkbenchContentActivation } from './WorkbenchContentHost'
 import MobilePageHeader from './MobilePageHeader'
 import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n/core'
-import { sectionLabel, SECTION_TEXT, MANAGEMENT_GROUPS, type ManagementSection } from '../management/sections'
+import { sectionText, SECTION_TEXT, MANAGEMENT_GROUPS, SIMPLE_GROUPS, type ManagementSection } from '../management/sections'
 import { AppearanceSearch, useManagementHost, type AppearanceTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, useOfferedSections, type ManagementAvailability } from '../management/offered'
 import { writeModelsSource, type ModelsSource } from '../platformUsage'
@@ -25,6 +25,7 @@ const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSectio
   { label: 'management.anchor.instanceName', section: 'appearance', keywords: 'name general', focus: 'instanceName' },
   { label: 'management.anchor.tabIcon', section: 'appearance', keywords: 'icon favicon', focus: 'tabIcon' },
   { label: 'appearance.timeZone', section: 'appearance', keywords: 'time zone timezone 时区', focus: 'timeZone' },
+  { label: 'appearance.interfaceMode', section: 'appearance', keywords: 'simple full mode interface 简洁 完整 模式', focus: 'interfaceMode' },
   { label: 'management.anchor.weixin', section: 'channels', keywords: 'weixin wechat qr' },
   { label: 'management.anchor.oauth', section: 'mcp', keywords: 'oauth' },
   { label: 'management.anchor.agentRules', section: 'agents', keywords: 'rules' },
@@ -66,22 +67,26 @@ function writeStored(key: string, value: string | null) {
 
 type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: AppearanceTarget; models?: ModelsSource }
 
-function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean) {
+function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean, simple: boolean) {
   const { t, locale } = useI18n()
-  const { timeZone } = useWebUiMode()
+  const { timeZone, switchable } = useWebUiMode()
   return useMemo(() => {
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return null
     const offered = new Set(sections)
-    const groupOf = (section: ManagementSection) => MANAGEMENT_GROUPS.find(group => group.sections.includes(section))?.label
+    const groupOf = (section: ManagementSection) => (simple ? SIMPLE_GROUPS : MANAGEMENT_GROUPS).find(group => group.sections.includes(section))?.label
     const matches = (texts: string[]) => { const haystack = texts.join(' ').toLocaleLowerCase(); return words.every(word => haystack.includes(word)) }
     const rows: NavRow[] = []
     for (const section of sections) {
       const group = groupOf(section)
-      if (matches([section, t(sectionLabel(section)), t(SECTION_TEXT[section].description), t(SECTION_TEXT[section].keywords), group ? t(group) : ''])) rows.push({ key: section, section })
+      const text = sectionText(section, simple)
+      if (matches([section, t(text.label), t(text.description), t(SECTION_TEXT[section].keywords), group ? t(group) : ''])) rows.push({ key: section, section })
     }
     for (const anchor of ANCHORS) {
       if (anchor.focus === 'timeZone' && !timeZone) continue
+      if (anchor.focus === 'interfaceMode' && !switchable) continue
+      // Simple mode's Appearance leaves out the instance identity.
+      if (simple && (anchor.focus === 'instanceName' || anchor.focus === 'tabIcon')) continue
       if (anchor.label === 'management.anchor.weixin' && !availability?.weixin) continue
       if (anchor.label === 'management.anchor.exportAgent' && !availability?.transfers?.export) continue
       if (anchor.label === 'management.anchor.importAgent' && !availability?.transfers?.import) continue
@@ -93,7 +98,7 @@ function useNavSearch(query: string, sections: readonly ManagementSection[], ava
     }
     return rows
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, sections, locale, availability, platform, timeZone])
+  }, [query, sections, locale, availability, platform, timeZone, switchable, simple])
 }
 
 function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }: {
@@ -113,7 +118,7 @@ function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }:
   </label>
 }
 
-function NavList({ section, sections, rows, highlighted, onSelect, badges, elsewhere, variant, collapsedGroups, onToggleGroup }: {
+function NavList({ section, sections, rows, highlighted, onSelect, badges, elsewhere, variant, collapsedGroups, onToggleGroup, simple }: {
   section: ManagementSection | null
   sections: readonly ManagementSection[]
   rows: NavRow[] | null
@@ -124,10 +129,13 @@ function NavList({ section, sections, rows, highlighted, onSelect, badges, elsew
   variant: 'column' | 'popover' | 'phone'
   collapsedGroups: ReadonlySet<string>
   onToggleGroup: (id: string) => void
+  simple: boolean
 }) {
   const { t } = useI18n()
   const phone = variant === 'phone'
-  const groupLabel = (id: ManagementSection) => MANAGEMENT_GROUPS.find(group => group.sections.includes(id))?.label
+  const groups = simple ? SIMPLE_GROUPS : MANAGEMENT_GROUPS
+  const sectionLabel = (id: ManagementSection) => sectionText(id, simple).label
+  const groupLabel = (id: ManagementSection) => groups.find(group => group.sections.includes(id))?.label
   const item = (row: NavRow, index = -1) => {
     const Icon = SECTION_ICONS[row.section]
     const current = row.section === section && !row.label
@@ -159,7 +167,7 @@ function NavList({ section, sections, rows, highlighted, onSelect, badges, elsew
   }
   const offered = new Set(sections)
   return <div className={phone ? 'space-y-5 pb-8' : 'space-y-2'}>
-    {MANAGEMENT_GROUPS.map(group => {
+    {groups.map(group => {
       const items = group.sections.filter(id => offered.has(id))
       if (!items.length) return null
       const collapsed = !phone && !!group.label && collapsedGroups.has(group.id)
@@ -200,6 +208,10 @@ export interface ManagementCenterProps {
   /** Phone: returns to the index. */
   onBack?: () => void
   visible?: boolean
+  /** Simple mode's Settings: its section whitelist and names, titled Settings. */
+  simple?: boolean
+  /** Shown below the navigation (column, switcher and phone index). */
+  footer?: ReactNode
 }
 
 /**
@@ -209,11 +221,12 @@ export interface ManagementCenterProps {
  */
 export default function ManagementCenter({
   hostId, variant, section, availability, settingsOnly = false, onSelect, badges = {}, elsewhere = new Set(), onOpenBeside, onMoveBack, onBack,
-  visible = true,
+  visible = true, simple = false, footer,
 }: ManagementCenterProps) {
   const { t } = useI18n()
   const phone = variant === 'phone'
-  const sections = useOfferedSections(section, availability, settingsOnly)
+  const sections = useOfferedSections(section, availability, settingsOnly, simple)
+  const title = t(simple ? 'simple.settings.title' : 'management.title')
   const rootRef = useRef<HTMLDivElement>(null)
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
@@ -265,7 +278,7 @@ export default function ManagementCenter({
     return next
   })
   const { platform, platformFailed } = useContext(ManagementOffers)
-  const rows = useNavSearch(query, sections, availability, !!platform)
+  const rows = useNavSearch(query, sections, availability, !!platform, simple)
   // No own catalog is needed where the platform supplies a usable model budget.
   const modelsAttention = availability?.ownModels ? availability.placeholderKeys
     : availability?.ownModels === false && (platformFailed || platform !== undefined) && !((platform?.budgetUsd ?? 0) > 0)
@@ -323,17 +336,18 @@ export default function ManagementCenter({
     return () => document.removeEventListener('pointerdown', close)
   }, [switcherOpen])
 
-  const label = section ? t(sectionLabel(section)) : t('management.title')
+  const label = section ? t(sectionText(section, simple).label) : title
   const body = <div ref={setSlot} data-management-slot={section || ''} className="flex min-h-0 min-w-0 flex-1 flex-col" />
 
   if (phone) {
     return <div ref={rootRef} data-management-center="phone" data-management-section={section || undefined} className="h-full min-h-0 overflow-hidden bg-fw-canvas">
       <div hidden={!!section} data-management-index className="mobile-page-root h-full min-h-0 overflow-hidden">
-        <MobilePageHeader title={t('sidebar.nav.management')}>
+        <MobilePageHeader title={simple ? title : t('sidebar.nav.management')}>
           <SearchField phone value={query} onChange={setQuery} inputRef={searchRef} onKeyDown={onSearchKey} />
         </MobilePageHeader>
         <div className="h-full overflow-y-auto px-4" style={{ paddingTop: 'calc(var(--mobile-page-header-height, 120px) + 8px)', paddingBottom: 'calc(var(--foxwarm-app-safe-area-bottom) + 96px)' }}>
-          <NavList section={null} sections={sections} rows={rows} highlighted={-1} onSelect={select} badges={badges} elsewhere={elsewhere} variant="phone" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} />
+          <NavList section={null} sections={sections} rows={rows} highlighted={-1} onSelect={select} badges={badges} elsewhere={elsewhere} variant="phone" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} simple={simple} />
+          {footer && <div data-management-footer className="mt-5 overflow-hidden rounded-2xl bg-fw-surface">{footer}</div>}
         </div>
       </div>
       {section && <div className="mobile-page-root mobile-management-section flex h-full min-h-0 flex-col overflow-hidden">
@@ -350,7 +364,7 @@ export default function ManagementCenter({
   const switcher = <div ref={switcherRef} className="relative min-w-0">
     <button type="button" data-management-switcher aria-expanded={switcherOpen} aria-haspopup="dialog" aria-label={t('management.switchSection')}
       onClick={() => setSwitcherOpen(open => !open)} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left hover:bg-fw-hover">
-      {width >= 570 && <><span className="shrink truncate text-[13px] text-fw-text-muted">{t('management.title')}</span>
+      {width >= 570 && <><span className="shrink truncate text-[13px] text-fw-text-muted">{title}</span>
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" aria-hidden="true" /></>}
       <span className="truncate text-[15px] font-semibold text-fw-text-strong">{label}</span>
       <ChevronDown className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
@@ -359,8 +373,9 @@ export default function ManagementCenter({
       className="absolute left-0 top-full z-30 mt-1 flex max-h-[min(640px,calc(100vh-140px))] w-[260px] flex-col rounded-xl border border-fw-border bg-fw-surface p-2 shadow-xl">
       <SearchField value={query} onChange={setQuery} onKeyDown={onSearchKey} inputRef={searchRef} autoFocus />
       <nav aria-label={t('management.navigation')} className="mt-2 min-h-0 flex-1 overflow-y-auto pr-0.5">
-        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="popover" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} />
+        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="popover" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} simple={simple} />
       </nav>
+      {footer && <div data-management-footer className="mt-2 border-t border-fw-border-muted pt-2">{footer}</div>}
       {navHidden && width >= NAVIGATION_MIN_WIDTH && <button type="button" onClick={() => { setNavHidden(false); setSwitcherOpen(false); writeStored(NAV_HIDDEN_KEY, null) }}
         className="mt-2 flex h-8 items-center gap-2 rounded-md border-t border-fw-border-muted px-2 pt-2 text-[12px] text-fw-text-muted hover:text-fw-text"><PanelLeftOpen className="h-4 w-4" />{t('management.pinNavigation')}</button>}
     </div>}
@@ -373,14 +388,15 @@ export default function ManagementCenter({
       <WorkbenchHeaderDragArea className="flex h-12 shrink-0 items-center gap-1.5 px-2.5">
         {workbench && tabClose}
         {tabIcon(<LayoutDashboard className="h-4 w-4" />)}
-        <span data-workbench-pane-drag-blank className="min-w-0 flex-1 text-[13px] font-semibold leading-4 text-fw-text-strong">{t('management.title')}</span>
+        <span data-workbench-pane-drag-blank className="min-w-0 flex-1 text-[13px] font-semibold leading-4 text-fw-text-strong">{title}</span>
         <button type="button" title={t('management.collapseNavigation')} aria-label={t('management.collapseNavigation')} onClick={() => { setNavHidden(true); writeStored(NAV_HIDDEN_KEY, '1') }}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><PanelLeftClose className="h-4 w-4" /></button>
       </WorkbenchHeaderDragArea>
       <div className="px-2.5 pb-2"><SearchField value={query} onChange={setQuery} onKeyDown={onSearchKey} inputRef={searchRef} /></div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="column" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} />
+        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="column" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} simple={simple} />
       </div>
+      {footer && <div data-management-footer className="shrink-0 border-t border-fw-border-muted px-2 py-2">{footer}</div>}
     </nav>}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <WorkbenchHeaderDragArea data-management-header className="flex h-12 shrink-0 items-center gap-2 border-b border-fw-border-muted px-3 md:px-4">
@@ -392,7 +408,7 @@ export default function ManagementCenter({
           <h1 className="min-w-0 truncate text-[15px] font-semibold text-fw-text-strong">{label}</h1>
         </> : navVisible ? <>
           <h1 className="shrink-0 text-[15px] font-semibold text-fw-text-strong">{label}</h1>
-          {section && <span data-workbench-pane-drag-blank className="hidden min-w-0 truncate text-[13px] text-fw-text-muted lg:block">{t(SECTION_TEXT[section].description)}</span>}
+          {section && <span data-workbench-pane-drag-blank className="hidden min-w-0 truncate text-[13px] text-fw-text-muted lg:block">{t(sectionText(section, simple).description)}</span>}
         </> : <>
           {workbench && tabClose}
           {workbench && tabIcon(<LayoutDashboard className="h-4 w-4" />)}

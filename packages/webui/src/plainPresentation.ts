@@ -9,3 +9,11 @@ import { createContext, useContext } from 'react'
 export const PlainPresentationContext = createContext(false)
 
 export const usePlainPresentation = () => useContext(PlainPresentationContext)
+
+/**
+ * A background-work view: the messages exchanged with the topic (`parentSessionId`) show as the
+ * brief it got and the result or updates it sent back, and its steps start open unless it is done.
+ */
+export interface ChildViewPresentation { parentSessionId: string | null; activitiesExpanded: boolean }
+export const ChildViewContext = createContext<ChildViewPresentation | null>(null)
+export const useChildView = () => useContext(ChildViewContext)

@@ -12,7 +12,7 @@ The browser side of [portable Agent export](./agent-transfer.md#d-portable-agent
 
 - Management shows the **Agent transfers** section only when `GET ./api/setup/status` carries `capabilities.agentTransfers`, and never in forced first run. Setup is administrator-only, so a scoped identity's WebUI never reaches it; a route answering 403 (a principal that isn't an administrator any more) replaces the panel with the forbidden line. The panel mounts on first open and stays mounted, like MCP, so a job it shows keeps updating while another tab is active.
 - The panel offers export; `export:false` shows that section as unavailable. `admissions:false` shows a notice and disables Export and Retry; download, discard, cancel and Unfreeze stay.
-- The Simple mode overlay uses the same settings sections. Returning to a retained transfers panel rereads the server's jobs and occupied slot, which another administrator may have freed or used.
+- Simple mode's Settings offer only their own four sections ([simple settings](./webui-simple-sidebar.md#settings)), so transfers are reached from full mode. Returning to a retained transfers panel rereads the server's jobs and occupied slot, which another administrator may have freed or used.
 
 ## Behavior
 

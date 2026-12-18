@@ -5,6 +5,9 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'appearance.identity': '实例标识',
   'appearance.timeZone': '空间时区',
+  'appearance.interfaceMode': '界面模式',
+  'appearance.interfaceMode.simple': '简洁',
+  'appearance.interfaceMode.full': '完整',
   'appearance.timeZoneHint': '更改后，助手和重复定时器立即按新时区计时；已有的沙箱保持原来的时区。',
   'appearance.timeZoneSearch': '搜索城市或时区',
   'appearance.timeZoneDevice': '此设备',

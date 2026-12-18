@@ -1,12 +1,44 @@
 import { createContext, useContext, useId, useState, type ReactNode } from 'react'
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, ClipboardList, MessagesSquare } from 'lucide-react'
 import { clampContentStyle, SessionHashLink } from './chatShared'
-import { taskEventLabel, taskMessageLayout, type SessionCommunication } from './sessionCommunications'
+import { plainCommunicationText, taskEventLabel, taskMessageLayout, type SessionCommunication } from './sessionCommunications'
 import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
 import { useI18n } from '../i18n/react'
+import { useChildView } from '../plainPresentation'
 
 export const SessionMessageNamesContext = createContext<Record<string, string>>({})
+
+/**
+ * Simple mode's background-work view: the brief from the topic and what the work sent back,
+ * without Session names, Task IDs or the notification's generated lines. A result starts open;
+ * a brief or an update shows three lines until expanded.
+ */
+function PlainSessionMessageCard({ communication, renderPreview }: { communication: SessionCommunication; children: ReactNode; renderPreview?: (text: string) => ReactNode }) {
+  const { t } = useI18n()
+  const sent = communication.direction === 'sent'
+  const result = sent && communication.task?.event === 'completed'
+  const [revealed, setRevealed] = useState(result)
+  const fade = useThreadCardOverflowFade<HTMLDivElement>('bottom', !revealed)
+  const bodyId = useId()
+  const text = plainCommunicationText(communication)
+  const body = renderPreview ? renderPreview(text) : text
+  const label = !sent ? t('simple.child.brief') : result ? t('simple.child.result') : t('simple.child.report')
+  return <div role="region" data-session-communication={communication.direction} data-plain-communication={!sent ? 'brief' : result ? 'result' : 'report'} aria-label={label}
+    className={`my-1 min-w-0 rounded-lg border px-3 py-2.5 ${result ? 'border-fw-success-border bg-fw-success-surface/40 dark:bg-fw-success-surface/10' : 'border-fw-system-border bg-fw-system-surface/35 dark:bg-fw-system-surface/10'}`}>
+    <header className="mb-1.5 flex min-w-0 items-center gap-1.5 text-xs font-medium text-fw-text-muted">
+      {sent ? <ArrowUpRight size={13} aria-hidden="true" className="shrink-0" /> : <ClipboardList size={14} aria-hidden="true" className="shrink-0" />}
+      <span>{label}</span>
+    </header>
+    <div id={bodyId} ref={fade.ref} {...fade.overflowFadeProps} className="min-w-0 max-w-full [&>p]:my-1"
+      style={revealed ? undefined : { ...clampContentStyle(3), ...fade.overflowFadeProps.style }}>{body}</div>
+    {(revealed ? !result : !!fade.overflowFadeProps['data-overflow-fade']) && <button type="button" aria-expanded={revealed} aria-controls={bodyId}
+      className="mt-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs text-fw-text-muted hover:bg-fw-hover focus-visible:outline focus-visible:outline-fw-focus-ring"
+      onClick={() => setRevealed(value => !value)}>
+      <ChevronDown size={13} aria-hidden="true" className={revealed ? 'rotate-180' : ''} />{revealed ? t('timeline.communication.collapse') : t('timeline.communication.expand')}
+    </button>}
+  </div>
+}
 
 /** Opens Tasks with one Task selected; absent where Tasks is unavailable, such as scoped identities. */
 export const TaskLinkContext = createContext<((taskId: string) => void) | null>(null)
@@ -15,7 +47,11 @@ export const TaskLinkContext = createContext<((taskId: string) => void) | null>(
  * `children` renders the full body. `renderPreview` renders another text, used while collapsed when a
  * Task notification starts with generated lead lines, so the preview starts at its content.
  */
-export default function SessionMessageCard({ communication, children, renderPreview, searchReveal = false }: { communication: SessionCommunication; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
+export default function SessionMessageCard(props: { communication: SessionCommunication; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
+  return useChildView() ? <PlainSessionMessageCard {...props} /> : <FullSessionMessageCard {...props} />
+}
+
+function FullSessionMessageCard({ communication, children, renderPreview, searchReveal = false }: { communication: SessionCommunication; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
   const { t } = useI18n()
   // Retain the control after a manual collapse, including its keyboard focus.
   const [expanded, setExpanded] = useState<boolean | null>(null)

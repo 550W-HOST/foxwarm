@@ -2,6 +2,9 @@
 export default {
   'appearance.identity': 'Instance identity',
   'appearance.timeZone': 'Space time zone',
+  'appearance.interfaceMode': 'Interface mode',
+  'appearance.interfaceMode.simple': 'Simple',
+  'appearance.interfaceMode.full': 'Full',
   'appearance.timeZoneHint': 'Changes apply to the assistant and repeating timers right away. Existing sandboxes keep their current time zone.',
   'appearance.timeZoneSearch': 'Search by city or time zone',
   // Marks the device's own zone at the top of the list.

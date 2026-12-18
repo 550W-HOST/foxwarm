@@ -28,6 +28,11 @@ test('a call reads as its stated summary, otherwise as the kind of thing it did'
   assert.equal(plainCallText({ name: 'exec', args: { command: 'curl https://www.bing.com/search?q=x' } }), 'Run a command')
   assert.equal(plainCallText({ name: 'ctl', args: { command: 'skill load web-search' } }), 'Take an action')
   assert.equal(plainCallText({ name: 'create_child_session', args: { name: 'x' } }), 'Arrange background work')
+  assert.equal(plainCallText({ name: 'task', args: { action: 'create', title: 'x' } }), 'Arrange background work')
+  // Background work hands back its result and notes progress; a message is a message either way.
+  assert.equal(plainCallText({ name: 'task', args: { action: 'complete', taskId: 'task_1', result: 'x' } }), 'Hand back the result')
+  assert.equal(plainCallText({ name: 'task', args: { action: 'update', taskId: 'task_1', note: 'x' } }), 'Note progress')
+  assert.equal(plainCallText({ name: 'send_to_session', args: { sessionId: 'main/x', message: 'x' } }), 'Send a message')
   assert.equal(plainCallText({ name: 'mcp:github/list_issues', args: {} }), 'Take an action')
 })
 

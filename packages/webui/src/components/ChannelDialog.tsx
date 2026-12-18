@@ -29,7 +29,9 @@ interface Props {
   guard: 'management.channels.changed' | 'management.channels.dirty' | null
   saving: boolean
   save: ChannelSave
-  openFile: () => void
+  openFile?: () => void
+  /** The picker's title: the Add button's label. */
+  addTitle?: string
   open: (action: ChannelAction) => void
   close: () => void
   onSaved: (id: string, data: ChannelReceipt) => void
@@ -156,7 +158,7 @@ function WeixinLogin({ id, editId, saving, check, clearCheckError, inherited, re
   </>
 }
 
-export default function ChannelDialog({ action, baseline, callback, channels, sharedAccess, guard, saving, save, open, openFile, close, onSaved }: Props) {
+export default function ChannelDialog({ action, baseline, callback, channels, sharedAccess, guard, saving, save, open, openFile, addTitle, close, onSaved }: Props) {
   const { t, locale } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null)
   const visible = useContext(OverlayOwnerVisible)
@@ -206,7 +208,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
   const name = type ? t(channelNames[type]) : ''
   const withLeadingSpace = (text: string) => locale === 'zh-CN' && /^[a-z]/i.test(text) ? ` ${text}` : text
   const titleName = withLeadingSpace(name)
-  const title = discard ? t('management.channels.discardTitle') : kind === 'pick' ? t('management.channels.add')
+  const title = discard ? t('management.channels.discardTitle') : kind === 'pick' ? addTitle ?? t('management.channels.add')
     : kind === 'qr' ? t(row?.configured ? 'management.channels.weixin.reconnect' : 'management.channels.weixin.title')
     : kind === 'toggle' ? t(disabled ? 'management.channels.enableTitle' : 'management.channels.disableTitle', { name: titleName })
     : t(instance ? 'management.channels.editTitle' : 'management.channels.newTitle', { name: titleName })
@@ -291,7 +293,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
       <div className="body">{t(guard)}</div>
       <footer>{guard === 'management.channels.changed'
         ? <button className="channel-button primary" onClick={close}>{t('common.close')}</button>
-        : <>{cancel}<button className="channel-button primary" onClick={() => { close(); openFile() }}>{t('management.channels.openFile')}</button></>}
+        : <>{cancel}{openFile && <button className="channel-button primary" onClick={() => { close(); openFile() }}>{t('management.channels.openFile')}</button>}</>}
       </footer>
     </> : !type ? <div className="chooser">{adapters.map(key => <button key={key} data-channel-pick={key} onClick={() => open({ kind: key === 'weixin' ? 'qr' : 'form', type: key })}>
       <ChannelMark kind={key} /><span className="flex-1"><strong>{t(channelNames[key])}</strong>

@@ -55,7 +55,7 @@ function commandFailed(call: FunctionCall, response: FunctionResponse): boolean 
   return code !== undefined && code !== '0'
 }
 const CHANGE = new Set(['write', 'edit', 'apply_patch', 'delete', 'move', 'rename', 'copy', 'mkdir'])
-const BACKGROUND = new Set(['create_child_session', 'task', 'send_to_session'])
+const BACKGROUND = new Set(['create_child_session', 'task'])
 
 /** A call in plain words: its stated summary, otherwise the kind of action and its file. */
 export function plainCallText(stored: FunctionCall): string {
@@ -76,6 +76,10 @@ export function plainCallText(stored: FunctionCall): string {
   if (COMMAND.has(name)) return t('timeline.plain.command')
   if (name === 'ask_user') return t('timeline.plain.question')
   if (name === 'wait') return t('timeline.plain.wait')
+  // Background work hands its result back with `task` complete; `send_to_session` is a message either way.
+  if (name === 'task' && args.action === 'complete') return t('timeline.plain.handBack')
+  if (name === 'task' && args.action === 'update') return t('timeline.plain.progressNote')
+  if (name === 'send_to_session') return t('timeline.plain.message')
   if (BACKGROUND.has(name)) return t('timeline.plain.background')
   if (name === 'generate_image') return t('timeline.plain.image')
   return t('timeline.plain.other')

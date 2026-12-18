@@ -70,6 +70,28 @@ export interface TaskMessageLayout {
   preview: string | null
 }
 
+const ADDITIONAL = '\n\nAdditional instruction:\n'
+const OWNER_USAGE = /\n*Task owner usage: [^\n]*\s*$/
+
+/**
+ * A Task notification's content for a background-work view (simple mode): an assignment's
+ * description, with the `Additional instruction` the creator added after it unless it repeats the
+ * description, and a completion's result without the owner usage line the framework appends.
+ * Other messages are their text unchanged.
+ */
+export function plainCommunicationText(communication: SessionCommunication): string {
+  const layout = taskMessageLayout(communication)
+  if (!layout) return communication.message
+  const content = layout.preview ?? ''
+  if (communication.task?.event === 'completed') return content.replace(OWNER_USAGE, '')
+  const split = content.indexOf(ADDITIONAL)
+  if (split < 0) return content
+  const description = content.slice(0, split).trim()
+  const extra = content.slice(split + ADDITIONAL.length).trim()
+  if (!description || extra === description) return extra || description
+  return extra ? `${description}\n\n${extra}` : description
+}
+
 /**
  * Splits the first-party Task notification body into its title and the content after the generated
  * lead (`<lead><taskId> — <title>`, then `Status: …` for assignments and completions). A body in any
