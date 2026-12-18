@@ -182,6 +182,91 @@ public sealed class VectorHistorySearchViewTests
     }
 
     [Fact]
+    public async Task A_topic_search_shows_words_people_and_the_assistant_wrote_not_command_reports()
+    {
+        static JsonObject Event(string body) =>
+            new()
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["system"] =
+                            "<foxwarm-system kind=\"event\" type=\"background-process-finished\">\n"
+                            + body
+                            + "\n</foxwarm-system>",
+                    }
+                ),
+            };
+        static JsonObject Call() =>
+            new()
+            {
+                ["role"] = "model",
+                ["parts"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["functionCall"] = new JsonObject
+                        {
+                            ["id"] = "call-1",
+                            ["name"] = "exec",
+                            ["args"] = new JsonObject { ["command"] = "curl violet" },
+                        },
+                    }
+                ),
+            };
+        await using var f = await VectorFixture.CreateAsync();
+        await using (var seed = await f.ManagerAsync(lexical: true))
+        {
+            var page = await seed.CreateNamedAsync("main", "page", "Page topic", null);
+            await ForkClearLifecycleTests.AppendAsync(
+                page,
+                [
+                    VectorFixture.Message("Please make the violet page"),
+                    Call(),
+                    Event("[solar-bell] Finished: exit code 0 violet violet HTTPError 403"),
+                    VectorFixture.Message("The violet page is ready.", "model"),
+                ]
+            );
+            await seed.ForceVectorIndexAsync(page);
+            // A topic whose only matching content is a command and its report.
+            var logs = await seed.CreateNamedAsync("main", "logs", "Logs topic", null);
+            await ForkClearLifecycleTests.AppendAsync(
+                logs,
+                [Call(), Event("[misty-beacon] Finished: exit code 1 violet violet violet")]
+            );
+            await seed.ForceVectorIndexAsync(logs);
+        }
+        var (host, admin) = await HostAsync(f);
+        await using var _ = host;
+        using var __ = admin;
+
+        var found = JsonNode.Parse(
+            await admin.GetStringAsync(
+                "api/history/search?query=violet&limit=10&view=compact&scope=topics"
+            )
+        )!;
+        var hits = found["results"]!.AsArray().OfType<JsonObject>().ToArray();
+        Assert.NotEmpty(hits);
+        Assert.All(hits, hit => Assert.Equal("page", hit["sessionId"]!.GetValue<string>()));
+        foreach (var hit in hits)
+        {
+            var snippet = hit["snippet"]!;
+            Assert.Contains("violet page", snippet["text"]!.GetValue<string>());
+            Assert.Contains(snippet["speaker"]!.GetValue<string>(), new[] { "user", "assistant" });
+        }
+
+        // Elsewhere hits stay where the scorer put them, without the report's text.
+        var everywhere = JsonNode.Parse(
+            await admin.GetStringAsync("api/history/search?query=violet&limit=10&view=compact")
+        )!;
+        Assert.All(
+            everywhere["results"]!.AsArray().OfType<JsonObject>(),
+            hit =>
+                Assert.DoesNotContain("Finished", hit["snippet"]?["text"]?.GetValue<string>() ?? "")
+        );
+    }
+
+    [Fact]
     public async Task A_topic_search_finds_a_topic_behind_closer_hits_outside_the_topics()
     {
         await using var f = await VectorFixture.CreateAsync();

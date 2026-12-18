@@ -76,6 +76,8 @@ export default {
   'setup.models.col.price': 'Price per 1M (in / out)',
   'setup.models.asModel': 'as {name}',
   'setup.models.badge.default': 'Default',
+  'setup.models.badge.webSearch': 'Web search',
+  'setup.models.badge.webSearchTitle': 'This model can search the web for current information',
   'setup.models.badge.noInfo': 'No built-in info',
   'setup.models.badge.recommended': 'Recommended',
   'setup.models.badge.older': 'Older',

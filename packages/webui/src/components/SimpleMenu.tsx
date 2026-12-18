@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, CircleHelp, LayoutPanelLeft, LogOut, Menu, SlidersHorizontal } from 'lucide-react'
+import { Check, CircleHelp, LayoutPanelLeft, LoaderCircle, LogOut, Menu, SlidersHorizontal } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import { LOCALE_NAMES, type LocalePreference } from '../i18n'
 import { useI18n, useLocalePreference } from '../i18n/react'
 import { formatRelativeTime } from '../i18n/format'
 import { fetchTopics, type TopicSummary } from '../simpleTopic'
+import type { TopicMark } from '../topicActivity'
 import { canSignOut, signedInAccount, signOutAccount } from '../accountLogin'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import { refreshPlatformUsage, usePlatformUsageSnapshot } from '../platformUsage'
@@ -17,14 +18,38 @@ const COLOR_MODE_KEYS = {
   dark: 'sidebar.settings.colorMode.dark',
 } as const
 
+const MARKS = {
+  running: { key: 'simple.menu.mark.running', tone: 'text-fw-text-muted' },
+  waiting: { key: 'simple.menu.mark.waiting', tone: 'text-fw-warning' },
+  new: { key: 'simple.menu.mark.new', tone: 'text-fw-accent' },
+} as const
+
+/** A topic row's state, in place of its time: working, waiting for an answer, or a new reply. */
+function TopicMarkLabel({ mark }: { mark: TopicMark }) {
+  const { t } = useI18n()
+  const { key, tone } = MARKS[mark]
+  return (
+    <span data-simple-topic-mark={mark} className={`inline-flex shrink-0 items-center gap-1 text-xs ${tone}`}>
+      {mark === 'running'
+        ? <LoaderCircle className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
+        : <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />}
+      {t(key)}
+    </span>
+  )
+}
+
 /**
  * Simple mode's header menu: earlier topics (newest first), this week's free allowance on a
  * Cloud space with platform models, appearance and language, model settings, help on a Cloud
  * space, the switch to full mode, and the signed-in account with Sign out. Nothing here names
  * Sessions, Agents, Nodes or Tasks.
  */
-export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, onSwitchToFull }: {
+export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, onSwitchToFull, topicMarks = {}, attention = 0 }: {
   currentTopicId: string | null
+  /** Other topics that are working, wait for the user, or have a reply the user hasn't seen. */
+  topicMarks?: Readonly<Record<string, TopicMark>>
+  /** How many topics wait for the user or have something new; the trigger shows a dot. */
+  attention?: number
   onOpenTopic: (sessionId: string) => void
   onOpenModels: () => void
   onSwitchToFull: () => Promise<void>
@@ -81,9 +106,10 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
   return (
     <div ref={rootRef} className="relative">
       <button ref={triggerRef} type="button" data-simple-menu-trigger onClick={() => setOpen(value => !value)}
-        aria-label={t('simple.header.menu')} title={t('simple.header.menu')} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
-        className={`inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover ${open ? 'bg-fw-hover' : ''}`}>
+        aria-label={attention > 0 ? t('simple.header.menuAttention', { count: attention }) : t('simple.header.menu')} title={t('simple.header.menu')} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
+        className={`relative inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover ${open ? 'bg-fw-hover' : ''}`}>
         <Menu className="h-5 w-5" aria-hidden="true" />
+        {attention > 0 && <span data-simple-menu-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-canvas" />}
       </button>
       {open && (
         <div id={menuId} role="dialog" aria-label={t('simple.header.menu')} data-simple-menu
@@ -99,9 +125,10 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
                         <li key={topic.id}>
                           <button type="button" data-simple-topic={topic.id} aria-current={topic.id === currentTopicId ? 'true' : undefined}
                             onClick={() => { setOpen(false); onOpenTopic(topic.id) }} className={`${item} ${topic.id === currentTopicId ? 'bg-fw-selected' : ''}`}>
-                            <span className="min-w-0 flex-1 truncate">{topic.displayName?.trim() || t('simple.header.untitled')}</span>
+                            <span className={`min-w-0 flex-1 truncate ${topicMarks[topic.id] === 'new' ? 'font-semibold text-fw-text-strong' : ''}`}>{topic.displayName?.trim() || t('simple.header.untitled')}</span>
                             {topic.id === currentTopicId
                               ? <span className="inline-flex shrink-0 items-center gap-1 text-xs text-fw-accent"><Check className="h-3.5 w-3.5" aria-hidden="true" />{t('simple.menu.current')}</span>
+                              : topicMarks[topic.id] ? <TopicMarkLabel mark={topicMarks[topic.id]} />
                               : topic.lastMessageTime ? <span className="shrink-0 text-xs text-fw-text-muted">{formatRelativeTime(topic.lastMessageTime)}</span> : null}
                           </button>
                         </li>

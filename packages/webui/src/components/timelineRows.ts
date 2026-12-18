@@ -157,6 +157,8 @@ export interface TimelineRowsInput {
   readonly isRunningTool?: boolean
   readonly showInterAgentMessages?: boolean
   readonly showCommentary?: boolean
+  /** Simple mode: Activity summaries count steps and leave out communication facts. */
+  readonly plainActivity?: boolean
   readonly timelineView: TimelineView
   readonly showUsageBadge: boolean
   readonly showTimeDividers: boolean
@@ -709,7 +711,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     messages: input.messages.filter(message => !preview(message)),
     ...(input.historyMessages ? { historyMessages: input.historyMessages.filter(message => !preview(message)) } : {}),
   }
-  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
+  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, showCommentary = true, plainActivity = false, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
   const grouped = timelineView === 'grouped'
   const reasoningPresentation = input.reasoningPresentation || deriveReasoningPresentation(messages, message => (
     !!getContextBlockMetaFromMessage(message) || message.role === 'user' && !isGroupableSystemMessage(message)
@@ -802,7 +804,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     const authoritativeHistory = input.currentHistoryMessages ?? historyMessages
     const historyTailLlmError = authoritativeHistory ? getHistoryTailLlmError(authoritativeHistory) : undefined
     const requests = conversationRequests(historyMessages || messages, messages)
-    const summaryForActivity = buildConversationActivitySummary(messages, historyMessages)
+    const summaryForActivity = buildConversationActivitySummary(messages, historyMessages, plainActivity)
     const communications = projectSessionCommunications([...new Set([...(historyMessages || messages), ...messages])])
     // Retry cards use the active-history tail rule, not the general event escape hatch.
     const isStandaloneNotice = (msg: Message): boolean => !!getSessionNotice(msg) && !getLlmErrorMessageDetails(msg)

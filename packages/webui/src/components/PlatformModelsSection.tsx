@@ -3,7 +3,7 @@ import { useId } from 'react'
 import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import type { PlatformModel, PlatformUsage } from '../platformUsage'
-import { modelInlineFieldClass } from './modelUiHelpers'
+import { modelInlineFieldClass, WebSearchBadge } from './modelUiHelpers'
 import { formatTokenCount } from '../setupModels'
 import { ModelFamilyMark } from './BrandMarks'
 import PlatformBudget, { formatPlatformUsd as usd } from './PlatformBudget'
@@ -104,9 +104,10 @@ export default function PlatformModelsSection({ usage, limits, onLimitChange, on
                   <tr key={model.key} data-platform-model={model.key}>
                     <td className="min-w-[10rem] py-2.5 pl-9 pr-3 sm:min-w-[13rem]">
                       {/* Platform connections show no service mark: only the model's family, by its ID. */}
-                      <div className="relative font-medium text-fw-text-strong">
+                      <div className="relative flex flex-wrap items-center gap-1.5 font-medium text-fw-text-strong">
                         <ModelFamilyMark modelId={model.key} className="absolute -left-6 top-0" />
-                        {model.label}
+                        <span>{model.label}</span>
+                        {model.webSearch && <WebSearchBadge />}
                       </div>
                       {model.label !== model.key && <div className="mt-0.5 font-mono text-[11px] text-fw-text-muted">{model.key}</div>}
                       {model.longContext && (

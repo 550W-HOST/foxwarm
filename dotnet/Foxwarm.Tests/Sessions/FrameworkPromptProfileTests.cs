@@ -111,6 +111,30 @@ public sealed class FrameworkPromptProfileTests
     }
 
     [Fact]
+    public async Task The_web_search_note_reaches_only_models_without_hosted_search()
+    {
+        using var temp = new TempDirectory();
+        var paths = HostPaths.ForDataRoot(temp.Path, resourceRoot: VectorFixture.Repository());
+        Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
+        await File.WriteAllTextAsync(
+            Path.Combine(temp.Path, "state", "models.yaml"),
+            "default: local/plain\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic\n"
+                + "    models:\n      - id: plain\n      - id: searching\n        webSearch: true\n"
+        );
+        var config = new ModelConfiguration(paths);
+        var agents = new AgentCatalog(temp.Path, Path.Combine(temp.Path, "work"));
+        var memory = new AgentMemory(
+            agents, new Skills(agents, Path.Combine(temp.Path, "skills")),
+            FrameworkPrompt.TemplatePath(paths.ResourceRoot), config.Models
+        );
+        const string note = "this model has no web search";
+        Assert.Contains(note, await memory.BuildAsync("main", "main/main", "local/plain"));
+        Assert.DoesNotContain(note, await memory.BuildAsync("main", "main/main", "local/searching"));
+        // Claude Code brings its own tools.
+        Assert.DoesNotContain(note, await memory.BuildAsync("main", "main/main", "local/plain", externalRuntime: ExternalRuntimeState.ClaudeCode));
+    }
+
+    [Fact]
     public async Task The_operator_layer_follows_simple_mode_and_precedes_installation_and_Agent_text()
     {
         using var temp = new TempDirectory();

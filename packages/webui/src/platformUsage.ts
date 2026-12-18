@@ -47,6 +47,8 @@ export type PlatformModel = {
   pricing: { cached: number | null; input: number; output: number }
   /** A higher rate above an input size, when the provider bills one. */
   longContext: { aboveInputTokens: number; input: number; output: number } | null
+  /** The model searches the web itself. */
+  webSearch?: boolean
 }
 
 /** This budget period of a hosted tenant's platform models (`GET /platform-usage`). */

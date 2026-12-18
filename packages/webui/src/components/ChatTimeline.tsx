@@ -13,6 +13,9 @@ import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
+import { usePlainPresentation } from '../plainPresentation'
+import { isRuntimeStateInactiveName } from '../sessionRuntimeState'
+import PlainActivitySteps from './PlainActivitySteps'
 import { t } from '../i18n/core'
 import { formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
@@ -960,6 +963,8 @@ interface MessageRowProps {
   groupFirst?: boolean
   surface?: 'all' | 'ordinary' | 'grouped'
   searchTarget?: SessionSearchMatch | null
+  /** The Session is working, so the open Activity's calls without a result are still running. */
+  activityLive?: boolean
 }
 
 const MessageRow = memo(function MessageRow({
@@ -1331,6 +1336,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   rowProps: Omit<MessageRowProps, 'row'>
 }) {
   useI18n()
+  const plain = usePlainPresentation()
   const { ref, prepare } = useThreadCardHeightTransition(expanded)
   const detailsId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -1347,7 +1353,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
       data-chat-history-start-key={rowProps.nestedDepth === 0 ? getMessageViewportAnchorKey(row.msg) || undefined : undefined}
       data-chat-history-end-key={getMessageViewportAnchorKey(activity.sources?.at(-1) || activity.messages.at(-1) || row.msg)}
       className={`min-w-0 ${row.widthClass} ${row.marginClass}`}>
-      <ConversationUsage badge={activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
+      <ConversationUsage badge={plain ? null : activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
         {activity.runtimeOnly ? <div className="px-2 py-1 text-left text-xs text-fw-text-muted">{activity.summary}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
           className={`flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring ${activity.switchedNode ? 'flex-wrap gap-y-0.5' : ''}`}
           onClick={() => { prepare(); onToggle(identityKey, !expanded) }}>
@@ -1356,7 +1362,9 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
         </button>}
       </ConversationUsage>
       {expanded && !activity.runtimeOnly && <div id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
-        {rowProps.renderNestedMessages(activity.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', previewSearch)}
+        {plain
+          ? <PlainActivitySteps messages={activity.messages} live={!!rowProps.activityLive && !activity.closedAt} />
+          : rowProps.renderNestedMessages(activity.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', previewSearch)}
       </div>}
       {expanded && !activity.runtimeOnly && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label={t('timeline.activity.collapse')}
         className="mt-1 inline-flex items-center gap-2 rounded px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
@@ -1470,6 +1478,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
 
 const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState }: ChatTimelineProps) {
   const { locale } = useI18n()
+  const plainActivity = usePlainPresentation()
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
@@ -1508,7 +1517,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   ), [timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, timelineView, showInterAgentMessages, showCommentary, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, timelineView, showInterAgentMessages, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1523,7 +1532,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
     rowsCacheRef.current = result.cache
     return result.rows
-  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
+  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, plainActivity, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
   // A loaded predecessor can change the projected first row without changing the process being read.
@@ -1694,7 +1703,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
   })
 
-  const rowProps = { hideMetrics, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget }
+  const activityLive = !!runtimeState && !isRuntimeStateInactiveName(runtimeState.state)
+  const rowProps = { hideMetrics, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
 
   const timeline = (
     <div className="foxwarm-chat-timeline min-w-0 max-w-full">

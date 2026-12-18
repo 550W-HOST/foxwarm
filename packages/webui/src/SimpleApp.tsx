@@ -19,6 +19,8 @@ import { saveWebUiMode } from './webUiMode'
 import { confirmDiscardModels } from './management/modelsDraft'
 import { chooseTopic, createTopic, fetchTopics, reusableTopic, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
+import { useTopicActivity, type TopicNotice } from './topicActivity'
+import { PlainPresentationContext } from './plainPresentation'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
 import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
 
@@ -78,6 +80,27 @@ function PausedNotice() {
   )
 }
 
+/** Another topic finished or waits for the user: a short notice that opens it, and goes by itself. */
+function TopicNoticeToast({ notice, onOpen, onDismiss }: { notice: TopicNotice; onOpen: (topicId: string) => void; onDismiss: () => void }) {
+  const { t } = useI18n()
+  useEffect(() => {
+    const timer = window.setTimeout(onDismiss, 10_000)
+    return () => window.clearTimeout(timer)
+  }, [notice, onDismiss])
+  const name = notice.name?.trim() || t('simple.header.untitled')
+  return (
+    <div role="status" data-simple-topic-notice={notice.kind}
+      className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
+      <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${notice.kind === 'waiting' ? 'bg-fw-warning' : 'bg-fw-accent'}`} />
+      <span className="min-w-0 truncate">{t(notice.kind === 'waiting' ? 'simple.notice.waiting' : 'simple.notice.done', { name })}</span>
+      <button type="button" data-simple-topic-notice-open onClick={() => { onDismiss(); onOpen(notice.topicId) }} className="shrink-0 rounded-full px-2.5 py-0.5 text-sm font-medium text-fw-accent hover:bg-fw-hover">{t('simple.notice.open')}</button>
+      <button type="button" onClick={onDismiss} aria-label={t('common.close')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover">
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
 const STATE_KEYS = {
   running: 'simple.background.state.running',
   waiting: 'simple.background.state.waiting',
@@ -106,6 +129,7 @@ export default function SimpleApp() {
   // Setup edits the browser name and icon only once the saved values are known.
   const [brandingLoaded, setBrandingLoaded] = useState(false)
   const { subtree, reload } = useSessionSubtree(topicId)
+  const { topicMarks, attention, notice, dismissNotice } = useTopicActivity(topicId)
   const paused = useTopicsPaused()
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
   useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
@@ -188,9 +212,11 @@ export default function SimpleApp() {
 
   const rootName = subtree?.root?.displayName?.trim() || topicName?.trim() || ''
   const title = rootName || t('simple.header.untitled')
+  // Topics that finished or wait for the user count in the tab title, as in a mail client.
   useEffect(() => {
-    document.title = webUiTitle(branding.instanceName)
-  }, [branding.instanceName])
+    const base = webUiTitle(branding.instanceName)
+    document.title = attention > 0 ? `(${attention}) ${base}` : base
+  }, [branding.instanceName, attention])
   useEffect(() => { applyCustomTabIcon(branding.tabIcon) }, [branding.tabIcon])
 
   // A card's view follows the card: it closes when that work leaves the topic.
@@ -255,6 +281,7 @@ export default function SimpleApp() {
   ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
 
   return (
+    <PlainPresentationContext.Provider value={true}>
     <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col overflow-hidden bg-fw-canvas">
       <header data-simple-header data-frame-row="inline" data-frame-drag className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2">
         <FoxwarmMark className="h-6 w-6 shrink-0" />
@@ -268,7 +295,8 @@ export default function SimpleApp() {
           <SquarePen className="h-4 w-4" aria-hidden="true" />
           {!isMobile && <span>{t('simple.header.newTopic')}</span>}
         </button>
-        <SimpleMenu currentTopicId={topicId} onOpenTopic={sessionId => { openTopic(sessionId); setTopicName(null) }} onOpenModels={() => setSetupNonce(value => value + 1)} onSwitchToFull={switchToFull} />
+        <SimpleMenu currentTopicId={topicId} onOpenTopic={sessionId => { openTopic(sessionId); setTopicName(null) }} onOpenModels={() => setSetupNonce(value => value + 1)} onSwitchToFull={switchToFull}
+          topicMarks={topicMarks} attention={attention} />
       </header>
       {paused && <PausedNotice />}
       {/* While paused, the notice above explains why no topic could start. */}
@@ -294,6 +322,7 @@ export default function SimpleApp() {
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>}
+      {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
       {searchOpen && <GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)}
         onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setOpenChild(null) }}
         onOpenHit={openHit} />}
@@ -313,5 +342,6 @@ export default function SimpleApp() {
         </div>
       )}
     </div>
+    </PlainPresentationContext.Provider>
   )
 }

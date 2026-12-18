@@ -31,7 +31,7 @@ import {
   type RedundantSetting,
 } from '../setupModels'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
-import { ApiKeyChip, ModelDialog, useModelFormatters } from './modelUiHelpers'
+import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
 type ConnectionState =
   | { kind: 'idle' }
@@ -600,6 +600,7 @@ export default function ModelsOverview({
                                             {t('setup.models.badge.noInfo')}
                                           </span>
                                         )}
+                                        {leaf.webSearch && <WebSearchBadge />}
                                         {leaf.match.step === 'family' && leaf.match.name && (
                                           <span className="whitespace-nowrap rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
                                             {t('setup.models.badge.family', { family: leaf.match.name })}

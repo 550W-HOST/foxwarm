@@ -248,6 +248,10 @@ internal static class ModelEffectivePreview
                 leaf.MissingSecrets.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
             ),
             ["displayName"] = leaf.DisplayName,
+            // Whether the model searches the web itself (hosted web search), which Models shows.
+            ["webSearch"] = leaf.Configuration["webSearch"]?["enabled"] is JsonValue search
+                && search.TryGetValue<bool>(out var searching)
+                && searching,
             ["match"] = (info?.Match ?? KnownModelMatch.None).ToJson(),
             ["fields"] = fieldsJson,
             ["suggestions"] = new JsonArray(

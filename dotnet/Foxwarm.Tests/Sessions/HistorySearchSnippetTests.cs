@@ -65,6 +65,29 @@ public sealed class HistorySearchSnippetTests
     }
 
     [Fact]
+    public void Event_reports_never_reach_a_snippet_but_messages_do()
+    {
+        JsonObject Wrapped(string system) =>
+            new()
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(new JsonObject { ["system"] = system }),
+            };
+        var finished = Wrapped(
+            "<foxwarm-system kind=\"event\" type=\"background-process-finished\">\n"
+                + "[solar-bell] Finished: exit code 0, 18.5s\ncommand: `python3 fetch.py` HTTPError 403\n</foxwarm-system>"
+        );
+        Assert.Equal("", HistorySearchSnippet.For(finished, "python3")["text"]!.GetValue<string>());
+        var message = Wrapped(
+            "<foxwarm-message type=\"inter-agent\" sourceSessionId=\"main/a\">\nThe report is ready.\n</foxwarm-message>"
+        );
+        Assert.Equal(
+            "The report is ready.",
+            HistorySearchSnippet.For(message, "report")["text"]!.GetValue<string>()
+        );
+    }
+
+    [Fact]
     public void Every_snippet_keeps_at_most_the_length_ellipses_included()
     {
         var words = string.Join(' ', Enumerable.Range(0, 200).Select(index => $"word{index}"));

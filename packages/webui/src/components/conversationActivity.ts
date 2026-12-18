@@ -46,8 +46,11 @@ export function activityNodeSwitch(messages: readonly Message[]): string | null 
   return to && to !== from ? to : null
 }
 
-/** One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment. */
-export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages) {
+/**
+ * One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment.
+ * `plain` (Simple mode) counts calls as steps and leaves out child Sessions and messages, which that mode doesn't show.
+ */
+export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages, plain = false) {
   const calls = new Map<string, FunctionCall>()
   const countedCalls = new Set<string>()
   const countedCallObjects = new WeakSet<FunctionCall>()
@@ -163,7 +166,8 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
     }
     const facts: string[] = []
     if (requestFailed) facts.push(t('runtimeStatus.failed'))
-    if (called) facts.push(t('timeline.activity.calls', { count: called }))
+    if (called) facts.push(t(plain ? 'timeline.activity.steps' : 'timeline.activity.calls', { count: called }))
+    if (plain) return facts.join(' · ') || t('timeline.activity.label')
     if (created) facts.push(t('timeline.activity.childSessions', { count: created }))
     if (sent) facts.push(t('timeline.activity.sent', { count: sent }))
     if (received) facts.push(t('timeline.activity.received', { count: received }))

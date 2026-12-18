@@ -8,8 +8,8 @@ namespace Foxwarm.Sessions;
 /// <summary>
 /// A short plain-text excerpt of a History search hit, for result lists that don't render the
 /// message (global search), and who wrote it: a person, the assistant or another source. One
-/// rule for every hit: the words people and the assistant wrote (no reasoning, tool calls or
-/// tool output, no framing tags), whitespace collapsed, starting a little before the first
+/// rule for every hit: the words people and the assistant wrote (no reasoning, tool calls,
+/// tool output or event reports, no framing tags), whitespace collapsed, starting a little before the first
 /// query token, at most <see cref="Length"/> text elements including ellipses. A message with
 /// no such words has an empty snippet.
 /// </summary>
@@ -84,9 +84,17 @@ internal static class HistorySearchSnippet
             var value = SessionWait.Text(part["text"]);
             if (SessionWait.Text(part["system"]) is { } system)
                 value =
-                    SessionSequenceProjection.ParseWrapper(system) is { } wrapper ? wrapper.Body
-                    : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal) ? null
-                    : system;
+                    // An event (a finished command, script or transfer, a wait ending) reports
+                    // output nobody wrote.
+                    SessionSequenceProjection.ParseWrapper(system)
+                        is { } wrapper
+                        ? wrapper.Tag == "foxwarm-system"
+                        && wrapper.Attributes.GetValueOrDefault("kind") == "event"
+                            ? null
+                            : wrapper.Body
+                        : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal)
+                            ? null
+                            : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
             text.Append(' ').Append(value);

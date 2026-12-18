@@ -152,6 +152,26 @@ public class ConditionalMemoryTests
     }
 
     [Theory]
+    [InlineData(true, "search\n")]
+    [InlineData(false, "no search\nfoxwarm without search\n")]
+    public void Web_search_selects_whether_the_model_searches(bool webSearch, string expected)
+    {
+        const string source = "<foxwarm-if web-search=\"true\">\nsearch\n</foxwarm-if>\n"
+            + "<foxwarm-if web-search=\"false\">\nno search\n</foxwarm-if>\n"
+            + "<foxwarm-if runtime=\"foxwarm\" web-search=\"false\">\nfoxwarm without search\n</foxwarm-if>\n"
+            + "<foxwarm-if runtime=\"claude-code\" web-search=\"false\">\nclaude without search\n</foxwarm-if>\n";
+        Assert.Equal(expected, ConditionalMemory.FilterConditionalMemorySource(source, "x", webSearch: webSearch));
+    }
+
+    [Fact]
+    public void Web_search_defaults_to_searching_when_the_caller_does_not_know()
+    {
+        const string source = "<foxwarm-if web-search=\"false\">\nno search\n</foxwarm-if>\n";
+        Assert.Equal("", ConditionalMemory.FilterConditionalMemorySource(source, "x"));
+    }
+
+    [Theory]
+    [InlineData("<foxwarm-if web-search=\"true\" web-search=\"false\">")]
     [InlineData("<foxwarm-if node-previews=\"true\" node-previews=\"false\">")]
     [InlineData("<foxwarm-if node-previews='true'>")]
     [InlineData("<foxwarm-if model-id=\"x\" model-id=\"x\">")]

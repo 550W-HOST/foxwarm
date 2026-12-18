@@ -46,8 +46,30 @@ internal sealed partial class AgentMemory(
 
     private string FilterSource(string source, string modelId, string runtime) =>
         ConditionalMemory.FilterConditionalMemorySource(
-            source, modelId, runtime, masterNode, nodePreviews: models?.ConfigurationOwner?.PreviewDomain is not null
+            source, modelId, runtime, masterNode, nodePreviews: models?.ConfigurationOwner?.PreviewDomain is not null,
+            webSearch: HostedWebSearch(modelId)
         );
+
+    // Whether the configuration gives this concrete model hosted web search. A model the
+    // configuration doesn't list counts as searching: web-search="false" blocks claim only
+    // what the configuration says. The snapshot is built per concrete model, so a model change
+    // rebuilds it once (D-request-prefix-stability).
+    private bool HostedWebSearch(string modelId)
+    {
+        try
+        {
+            if (models is null || !models.Contains(modelId))
+                return true;
+            return models.Resolve(modelId).Configuration["webSearch"]?["enabled"] is JsonValue enabled
+                && enabled.TryGetValue<bool>(out var on)
+                && on;
+        }
+        catch (InvalidDataException)
+        {
+            // An unreadable models configuration says nothing about this model.
+            return true;
+        }
+    }
 
     private readonly IAgentFileStore files = files ?? new FileAgentFiles(agents);
     private (string? Agent, string Path)? FrameworkReplacement()
@@ -113,7 +135,7 @@ internal sealed partial class AgentMemory(
         // Model conditions are `<foxwarm-if model-id="...">` blocks; runtime-only blocks are not.
         return (
             text,
-            Regex.IsMatch(source, "<foxwarm-if[^>]* model-id=\"", RegexOptions.CultureInvariant)
+            Regex.IsMatch(source, "<foxwarm-if[^>]* (?:model-id|web-search)=\"", RegexOptions.CultureInvariant)
         );
     }
 

@@ -188,6 +188,8 @@ export type EffectiveModelLeaf = {
   requiresKey?: boolean
   keyPlaceholder?: boolean
   missingSecrets?: string[]
+  /** The model searches the web itself (hosted web search). */
+  webSearch?: boolean
 }
 
 /** A model object's own connection fields as written in YAML. */

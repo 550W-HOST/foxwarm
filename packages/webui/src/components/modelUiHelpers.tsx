@@ -1,5 +1,5 @@
 import { useContext, useEffect, type ReactNode } from 'react'
-import { AlertTriangle, KeyRound } from 'lucide-react'
+import { AlertTriangle, Globe, KeyRound } from 'lucide-react'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n/react'
@@ -153,6 +153,17 @@ export function SourcePill({
 }
 
 /** The key of a connection: missing secrets first, then the secret name, a placeholder, a masked key or none. */
+/** Marks a model that searches the web itself, so a user looking for one can find it. */
+export function WebSearchBadge() {
+  const { t } = useI18n()
+  return (
+    <span data-model-web-search title={t('setup.models.badge.webSearchTitle')}
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-fw-border bg-fw-surface-sunken px-1.5 py-0.5 text-[10px] font-medium text-fw-text">
+      <Globe className="h-3 w-3" aria-hidden="true" />{t('setup.models.badge.webSearch')}
+    </span>
+  )
+}
+
 export function ApiKeyChip({ apiKey, missingSecrets = [] }: { apiKey: string | undefined; missingSecrets?: readonly string[] }) {
   const { t } = useI18n()
   const masked = maskApiKey(apiKey)

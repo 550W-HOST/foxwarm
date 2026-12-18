@@ -38,6 +38,7 @@ import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
 import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
 import { useI18n } from '../i18n/react'
+import { usePlainPresentation } from '../plainPresentation'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
@@ -241,6 +242,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const workbench = surface === 'workbench'
   // Controls that act on the Session: none for a scoped identity or a read-only view.
   const noControls = webUiIdentityMode || readOnly
+  const plainPresentation = usePlainPresentation()
   // Administrator only: a compaction card's review action goes to this Session's review bar.
   const reviewBlock = useMemo(() => webUiIdentityMode || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
   const shouldAutoScrollRef = useRef(true)
@@ -252,6 +254,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
   } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
   const historyMode = windowedHistory ? 'continuous' : sourceMode
+  // Plain presentation: after an interruption, one action asks for what is done so far, as an ordinary message.
+  const askForResults = useCallback(() => { void handleSend({ text: t('status.plain.askForResultsMessage'), attachments: [] }) }, [handleSend, t])
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
   useEffect(() => {
     if (!onLatestUserInput) return
@@ -2437,6 +2441,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onContinue={noControls ? undefined : handleContinue}
               onRetryNow={noControls ? undefined : handleRetryNow}
               backgroundControl={!webUiIdentityMode && workbench && (sessionRecord?.runningExecs ?? 0) > 0 ? <RunningCommands sessionId={sessionId} count={sessionRecord!.runningExecs!} /> : undefined}
+              busyStartedAt={sessionRecord?.busyStartedAt}
+              onAskForResults={plainPresentation && !noControls ? askForResults : undefined}
             />}
             {displayingLatest && queuedMessages.length > 0 && (
               <div className="foxwarm-queued-preview min-w-0 max-w-full" data-queued-preview="true" aria-label={t('chat.queued.label')}>

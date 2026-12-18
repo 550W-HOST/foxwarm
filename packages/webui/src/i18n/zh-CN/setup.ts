@@ -67,6 +67,8 @@ const setup: Translation<typeof en> = {
   'setup.models.col.price': '每百万 token 价格（输入 / 输出）',
   'setup.models.asModel': '即 {name}',
   'setup.models.badge.default': '默认',
+  'setup.models.badge.webSearch': '联网搜索',
+  'setup.models.badge.webSearchTitle': '这个模型能联网搜索最新信息',
   'setup.models.badge.noInfo': '无内置信息',
   'setup.models.badge.recommended': '推荐',
   'setup.models.badge.older': '旧版本',

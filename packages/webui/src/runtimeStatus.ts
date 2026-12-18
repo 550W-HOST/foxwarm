@@ -135,9 +135,33 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
  * of the reasoning heading and tool summary. Waiting, approval, retry, compaction, stopping and
  * failure keep their own labels.
  */
-export function getRuntimeActivityText(runtime: SessionRuntimeState | undefined, view: RuntimeStatusView | null): string | undefined {
+export function getRuntimeActivityText(runtime: SessionRuntimeState | undefined, view: RuntimeStatusView | null, { plain = false } = {}): string | undefined {
   const activity = runtime?.activity
   if (!activity || !view || !(view.playful || view.kind === 'tool')) return undefined
+  // Plain presentation (Simple mode) shows what the model wrote for the user, its tool summaries,
+  // never reasoning headings, which providers often write in another language.
+  if (plain) return activity.tool?.trim() || undefined
   const text = activity.latest === 'reasoning' ? activity.reasoning ?? activity.tool : activity.tool ?? activity.reasoning
   return text?.trim() || undefined
+}
+
+/**
+ * The status in plain words (Simple mode) when there is no live activity text or wait reason:
+ * thinking, working, waiting for the user or for background work, instead of decorative
+ * captions, tool names and wait mechanics. Retry, failure, stopping and interruption keep their
+ * own labels.
+ */
+export function plainRuntimeLabel(view: RuntimeStatusView, runtime: SessionRuntimeState | undefined): string {
+  if (view.kind === 'request') return view.playful ? t('status.plain.thinking') : view.label
+  if (view.kind === 'tool') return t('status.plain.working')
+  if (view.kind === 'compact') return t('status.plain.tidying')
+  if (view.kind !== 'waiting') return view.label
+  if (runtime?.state === 'running-tool') return t('status.plain.approval')
+  switch (runtime?.waiting?.waitingFor) {
+    case 'question': return view.label
+    case 'all-sessions':
+    case 'any-session': return t('status.plain.backgroundWork')
+    case 'exec': return t('status.plain.step')
+    default: return t('status.plain.waiting')
+  }
 }

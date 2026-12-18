@@ -32,7 +32,7 @@ internal static class UnifiedToolDefinitions
         },
         "summary": {
           "type": "string",
-          "description": "Briefly describe what this call is for; shown to the user while it runs. State its purpose, not an expected result. Omit it when the called tool takes its own summary."
+          "description": "Briefly describe what this call is for, in the user's language; shown to the user while it runs. State its purpose, not an expected result. Omit it when the called tool takes its own summary."
         }
       },
       "required": ["command"],
