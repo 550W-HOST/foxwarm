@@ -76,7 +76,10 @@ try {
   const auth = { authorization: 'Bearer ' + viewer, 'content-type': 'application/json' }
   const scoped = await fetch(fixture.origin + route + '/history', { headers: auth })
   assert.equal(scoped.status, 200)
-  assert.equal((await scoped.json()).session.externalRuntime, undefined)
+  const scopedSession = (await scoped.json()).session
+  assert.equal(scopedSession.externalRuntime, undefined)
+  // The agent owns its context: no compaction threshold presents the Session as native.
+  assert.equal(scopedSession.effectiveCompactThresholdTokens, undefined)
   assert.equal((await fetch(fixture.origin + route + '/acp-model', { method: 'POST', headers: auth, body: JSON.stringify({ model: 'atlas' }) })).status, 403)
   for (const body of [{ mode: 'plan' }, { model: 'hidden' }, { thoughtLevel: 'high' }, { model: 'atlas', thoughtLevel: 'low' }]) {
     assert.equal((await fixture.api('POST', route + '/acp-model', body)).status, 400)

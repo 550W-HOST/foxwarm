@@ -30,9 +30,11 @@ const legendLabels = {
  * Native usage is measured against the Session's automatic compaction threshold, so 100% is
  * where it compacts; an external runtime reports usage against its own context size.
  */
-const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, contextUsage: nativeUsage, contextWindow, reportedContext, memorySize }: {
+const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, contextUsage: nativeUsage, compaction = false, contextWindow, reportedContext, memorySize }: {
   legendStats: ContextScrollbarLegendStat[]
   contextUsage: ContextScrollbarContextUsage | null
+  /** The capacity is the Session's automatic compaction threshold. */
+  compaction?: boolean
   contextWindow?: number | null
   reportedContext?: ContextScrollbarContextUsage | null
   memorySize?: MemorySize | null
@@ -41,6 +43,7 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
   // An external runtime owns its context. The rows in Chat cannot tell us its composition.
   const external = reportedContext !== undefined
   const contextUsage = external ? reportedContext : nativeUsage
+  const measuresCompaction = compaction && !external
   const usedFraction = contextUsage ? clamp(contextUsage.usedTokens / contextUsage.capacityTokens) : null
   // With provider usage, the estimated category split is scaled to the measured used share.
   const tooltipLegendStats = useMemo(() => {
@@ -52,7 +55,8 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
       return { ...stat, estimatedTokens: tokens, percentage: tokens / contextUsage.capacityTokens * 100 }
     })
   }, [contextUsage, legendStats, reportedContext])
-  const usagePercent = usedFraction === null ? null : Math.round(usedFraction * 100)
+  // Rounded down: 100% only once usage has reached the capacity. The epsilon absorbs float error.
+  const usagePercent = usedFraction === null ? null : Math.floor(usedFraction * 100 + 1e-9)
   const formatTokens = (tokens: number) => `${formatCount(tokens / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}K`
 
   return (
@@ -69,7 +73,7 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
         onClick={(event) => event.stopPropagation()}
         onDragStart={(event) => event.preventDefault()}
       >
-        {usagePercent === null ? '–' : formatCount(usedFraction!, { style: 'percent', maximumFractionDigits: 0 })}
+        {usagePercent === null ? '–' : formatCount(usagePercent / 100, { style: 'percent', maximumFractionDigits: 0 })}
       </button>
       <div className="foxwarm-context-scrollbar-tooltip" role="tooltip">
         {memorySize && <div className={`foxwarm-memory-size mb-2 text-xs leading-5 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
@@ -83,7 +87,7 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
             {reportedContext && <span className="bg-fw-accent" style={{ width: `${usedFraction! * 100}%` }} />}
             {tooltipLegendStats.map(stat => stat.percentage > 0 && <span key={stat.category} className={`foxwarm-context-scrollbar-category-${stat.category}`} style={{ width: `${stat.percentage}%` }} />)}
           </div>
-          {!external && <div className="foxwarm-context-scrollbar-usage-note" data-context-compaction-note>
+          {measuresCompaction && <div className="foxwarm-context-scrollbar-usage-note" data-context-compaction-note>
             {contextWindow ? t('contextScrollbar.compactsAtFullWindow', { window: formatTokens(contextWindow) }) : t('contextScrollbar.compactsAtFull')}
           </div>}
         </>}
@@ -96,7 +100,7 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
         ))}
         <div className="foxwarm-context-scrollbar-legend-row">
           <span className="foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-free" />
-          <span className="foxwarm-context-scrollbar-legend-label">{t(external ? legendLabels.free : 'contextScrollbar.legend.untilCompaction')}</span>
+          <span className="foxwarm-context-scrollbar-legend-label">{t(measuresCompaction ? 'contextScrollbar.legend.untilCompaction' : legendLabels.free)}</span>
           <span className="foxwarm-context-scrollbar-legend-value">{contextUsage ? formatTooltipValue(contextUsage.freeTokens, (1 - usedFraction!) * 100) : t('contextScrollbar.unknown')}</span>
         </div>
       </div>
@@ -119,7 +123,7 @@ export const ActiveContextUsageLabel = memo(function ActiveContextUsageLabel({ a
 }) {
   const legendStats = useMemo(() => getContextScrollbarLegendStats(buildContextScrollbarSegments(activeMessages, persistentMemorySnapshot)), [activeMessages, persistentMemorySnapshot])
   const contextUsage = useMemo(() => getContextScrollbarContextUsage(activeMessages, compactThreshold), [activeMessages, compactThreshold])
-  return <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />
+  return <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} compaction={!!compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />
 })
 
 export default ContextUsageLabel

@@ -335,7 +335,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         )}
       </div>
       <ContextMenu open={scaleMenu !== null} point={scaleMenu} entries={scaleMenuEntries} onClose={() => setScaleMenu(null)} />
-      <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />
+      <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} compaction={!!compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />
     </div>
   )
 })

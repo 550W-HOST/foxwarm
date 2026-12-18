@@ -2107,6 +2107,23 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const currentModelKey = sessionRecord?.modelKey
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
   }, [modelOptions, sessionRecord?.modelKey, sessionRecord?.runtime])
+  // Saving a new context window for the current model moves its derived threshold, but a model
+  // configuration save sends no Session state; read the threshold once when the window changes.
+  const thresholdWindowRef = useRef<{ modelKey?: string; window: number | null } | null>(null)
+  useEffect(() => {
+    const previous = thresholdWindowRef.current
+    thresholdWindowRef.current = { modelKey: sessionRecord?.modelKey, window: contextWindow }
+    if (webUiIdentityMode || !previous || previous.modelKey !== sessionRecord?.modelKey || previous.window === null || contextWindow === null || previous.window === contextWindow) return
+    const controller = new AbortController()
+    fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/state`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        const threshold = data?.session?.effectiveCompactThresholdTokens
+        if (typeof threshold === 'number') mergeConfirmedSettings({ effectiveCompactThresholdTokens: threshold })
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [contextWindow, mergeConfirmedSettings, sessionId, sessionRecord?.modelKey, webUiIdentityMode])
 
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 

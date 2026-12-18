@@ -338,6 +338,10 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         )
             if (source.ContainsKey(key))
                 result[key] = source[key]?.DeepClone();
+        // An ACP agent owns its context; the scoped view hides the runtime, so it gets no
+        // compaction threshold that would present the Session as native.
+        if (ExternalRuntimeState.IsExternalKind(SessionCatalog.Text(source["runtime"])))
+            result.Remove("effectiveCompactThresholdTokens");
         var id = SessionCatalog.Text(source["id"]);
         var row = id is null ? null : runtime.Catalog.Get(id);
         result["aliases"] = row?["aliases"]?.DeepClone() ?? new JsonArray();

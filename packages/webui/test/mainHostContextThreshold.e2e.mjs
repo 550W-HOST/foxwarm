@@ -6,9 +6,9 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { shot } from './screenshots.mjs'
 
 const options = { env: {} }
@@ -85,18 +85,47 @@ try {
   await until(async () => (await state()).effectiveCompactThresholdTokens === 85000, 'the cleared override')
   await label('60%')
 
+  // Saving a new window for the current model in Models beside the Chat moves the derived
+  // threshold; the open Chat reads it again when its model options refresh.
+  // Wide enough for the Chat beside Models to keep its overview column.
+  await page.setViewport({ width: 1920, height: 900 })
+  await page.evaluate(() => { location.hash = 'setup' })
+  await chooseManagementSection(page, 'models')
+  await page.click('[data-management-open-beside]')
+  await page.waitForSelector('[data-management-center="detached"]', { visible: true })
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+  await page.waitForSelector(`${chat} form`, { visible: true })
+  await label('60%')
+  await page.$eval(chat, el => { el.dataset.testMounted = 'kept' })
+  await page.waitForSelector('[data-model-row="local/narrow"]', { visible: true })
+  await page.click('[data-model-row="local/narrow"]')
+  await page.waitForSelector('[data-sheet-row="contextLimit"] [data-sheet-edit="contextLimit"]', { visible: true })
+  await page.click('[data-sheet-row="contextLimit"] [data-sheet-edit="contextLimit"]')
+  const windowInput = '[data-sheet-row="contextLimit"] input'
+  await page.$eval(windowInput, el => el.select())
+  await page.type(windowInput, '120000')
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save models').click())
+  await page.waitForFunction(() => document.querySelector('[data-save-feedback="models"]')?.textContent.includes('Models saved'))
+  assert.match(await readFile(host.modelPath, 'utf8'), /120000/)
+  await label('50%')
+  assert.equal(await page.$eval(chat, el => el.dataset.testMounted), 'kept')
+  const saved = await legend()
+  assert.match(saved.summary, /^51\.\dK of 102\.0K used$/)
+  assert.equal(saved.note, 'Auto-compacts at 100% · 120.0K context window')
+
   // A scoped viewer receives the threshold with the rest of the Session's model state.
   const scoped = await fetch(host.origin + route + '/history', { headers: { authorization: 'Bearer ' + viewer } })
   assert.equal(scoped.status, 200)
-  assert.equal((await scoped.json()).session.effectiveCompactThresholdTokens, 85000)
+  assert.equal((await scoped.json()).session.effectiveCompactThresholdTokens, 102000)
 
   if (process.env.FOXWARM_SCREENSHOT_DIR) {
     await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
     await page.reload({ waitUntil: 'networkidle0' })
     await page.waitForFunction(() => !!window.foxwarmTest)
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
-    await label('60%')
-    assert.equal((await legend()).note, '达到 100% 时自动压缩 · 上下文窗口 100.0K')
+    await label('50%')
+    assert.equal((await legend()).note, '达到 100% 时自动压缩 · 上下文窗口 120.0K')
     await page.focus(button)
     await page.waitForSelector(`${chat} .foxwarm-context-scrollbar-tooltip`, { visible: true })
     await legendShot('上下文用量以自动压缩阈值为上限')
