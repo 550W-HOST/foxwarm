@@ -153,6 +153,8 @@ export interface FunctionResponse {
     exec?: { nodeId?: string; cwd?: string; sessionCwd?: string; finalCwd?: string }
     /** The Session's Node and cwd once the call settled, as later file links resolve. */
     placementAfter?: { node?: string; cwd?: string }
+    /** Present only when the call moved the Session to another Node: its Node before the call. */
+    placementBefore?: { node?: string }
   }
   name: string
   response: any

@@ -30,18 +30,19 @@ test('a network address keeps the scheme, port and path of the entered address',
   assert.equal(addressWithHost('not a url', '10.0.0.5'), 'not a url')
 })
 
-const select = (id, before, after, extra = {}) => ({ role: 'tool', parts: [{ functionResponse: { tool_use_id: id, name: 'ctl', response: {}, __meta: { target: { source: 'builtin', name: 'node', action: 'select', node: before, ...extra }, placementAfter: after ? { node: after } : undefined } } }] })
-const exec = (id, node, after) => ({ role: 'tool', parts: [{ functionResponse: { tool_use_id: id, name: 'ctl', response: {}, __meta: { target: { source: 'node', name: 'exec', node }, placementAfter: { node: after } } } }] })
+// Main records placementBefore only on a call that moved the Session; real dispatch, including
+// repeated and failed selections and ToolScript, is covered by mainHostSecondDevice.e2e.mjs.
+const moved = (id, before, after) => ({ role: 'tool', parts: [{ functionResponse: { tool_use_id: id, name: 'ctl', response: {}, __meta: { placementBefore: before ? { node: before } : {}, placementAfter: after ? { node: after } : {} } } }] })
+const stayed = (id, node) => ({ role: 'tool', parts: [{ functionResponse: { tool_use_id: id, name: 'exec', response: {}, __meta: { target: { source: 'node', name: 'exec', node: 'elsewhere' }, placementAfter: { node } } } }] })
 
-test('an Activity reports the Node its own selections moved the Session to', () => {
-  assert.equal(activityNodeSwitch([select('a', 'master', 'worker-one'), exec('b', 'worker-one', 'worker-one')]), 'worker-one')
-  assert.equal(activityNodeSwitch([select('a', 'master', 'one'), select('b', 'one', 'two')]), 'two')
-  // A failed selection leaves the Session where it was; moving away and back is no move.
-  assert.equal(activityNodeSwitch([select('a', 'master', 'master')]), null)
-  assert.equal(activityNodeSwitch([select('a', 'master', 'one'), select('b', 'one', 'master')]), null)
-  // A tool run on another Node by ID names that Node as its target without moving the Session.
-  assert.equal(activityNodeSwitch([exec('a', 'worker-one', 'master')]), null)
-  assert.equal(activityNodeSwitch([select('a', 'master', 'one', { action: 'list' })]), null)
-  // A runtime without master records no Node after a call while the Session has none.
-  assert.equal(activityNodeSwitch([select('a', 'one', undefined)]), null)
+test('an Activity reports the Node its calls moved the Session to', () => {
+  assert.equal(activityNodeSwitch([moved('a', 'master', 'worker-one'), stayed('b', 'worker-one')]), 'worker-one')
+  assert.equal(activityNodeSwitch([moved('a', 'worker-one', 'master')]), 'master')
+  assert.equal(activityNodeSwitch([moved('a', 'master', 'one'), moved('b', 'one', 'two')]), 'two')
+  // Moving away and back is no move; calls that didn't move the Session say nothing.
+  assert.equal(activityNodeSwitch([moved('a', 'master', 'one'), moved('b', 'one', 'master')]), null)
+  assert.equal(activityNodeSwitch([stayed('a', 'master')]), null)
+  // A runtime without master: a move to no Node isn't shown, a move from none is.
+  assert.equal(activityNodeSwitch([moved('a', 'one', undefined)]), null)
+  assert.equal(activityNodeSwitch([moved('a', undefined, 'one')]), 'one')
 })

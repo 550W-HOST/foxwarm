@@ -19,7 +19,9 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
 }) {
   const { t, rich } = useI18n()
   const host = loopbackHost(address)
-  const localOnly = !!listener?.localOnly
+  const publicAddress = listener?.publicAddress || null
+  // Behind a configured public address (a proxy or tunnel), a local-only listener is intended.
+  const localOnly = !!listener?.localOnly && !publicAddress
   if (!host && !localOnly) return null
   const configurable = !!listener?.configurable
   const code = (text: string) => <code className="rounded bg-fw-surface px-1 font-mono text-xs text-fw-text-strong">{text}</code>
@@ -29,20 +31,24 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
   const open = { config, setting: code('bot.httpHost'), value: code('0.0.0.0') }
   const title = host ? t('nodeSetup.address.loopbackTitle') : configurable ? t('nodeSetup.address.localOnlyTitle') : t('nodeSetup.address.appLocalOnlyTitle')
   const body = host
-    ? localOnly && configurable ? rich('nodeSetup.address.loopbackLocalOnly', { host: code(host), ...open })
-      : localOnly ? rich('nodeSetup.address.loopbackApp', { host: code(host) })
-        : rich('nodeSetup.address.loopback', { host: code(host) })
+    ? publicAddress ? rich('nodeSetup.address.loopbackPublic', { host: code(host) })
+      : listener?.container ? rich('nodeSetup.address.loopbackContainer', { host: code(host) })
+        : localOnly && configurable ? rich('nodeSetup.address.loopbackLocalOnly', { host: code(host), ...open })
+          : localOnly ? rich('nodeSetup.address.loopbackApp', { host: code(host) })
+            : rich('nodeSetup.address.loopback', { host: code(host) })
     : configurable ? rich('nodeSetup.address.localOnly', open) : null
-  const addresses = host && editable ? listener?.networkAddresses ?? [] : []
+  // The public address replaces the whole address; network addresses replace only its host.
+  const addresses = !host || !editable ? []
+    : publicAddress ? [publicAddress]
+      : (listener?.networkAddresses ?? []).map(item => addressWithHost(address, item))
   return (
     <div role="note" data-node-address-notice={host ? 'loopback' : 'local-only'} className="mt-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface/50 px-3 py-2.5 text-sm text-fw-text dark:bg-fw-warning-surface-strong/20">
       <p className="flex items-start gap-2 font-medium text-fw-text-strong"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-fw-warning" aria-hidden="true" />{title}</p>
       {body ? <p className="mt-1 pl-6 leading-6">{body}</p> : null}
       {addresses.length ? <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
-        <span className="text-xs text-fw-text-muted">{t('nodeSetup.address.networkAddresses')}</span>
-        {addresses.map(item => {
-          const next = addressWithHost(address, item)
-          return <button key={item} type="button" data-node-network-address={next} aria-label={t('nodeSetup.address.use', { address: next })} title={t('nodeSetup.address.use', { address: next })} onClick={() => onUseAddress(next)} className="rounded-md border border-fw-border bg-fw-surface px-2 py-0.5 font-mono text-xs text-fw-text-strong hover:bg-fw-hover">{next}</button>
+        <span className="text-xs text-fw-text-muted">{publicAddress ? t('nodeSetup.address.publicAddress') : t('nodeSetup.address.networkAddresses')}</span>
+        {addresses.map(next => {
+          return <button key={next} type="button" data-node-network-address={next} aria-label={t('nodeSetup.address.use', { address: next })} title={t('nodeSetup.address.use', { address: next })} onClick={() => onUseAddress(next)} className="rounded-md border border-fw-border bg-fw-surface px-2 py-0.5 font-mono text-xs text-fw-text-strong hover:bg-fw-hover">{next}</button>
         })}
       </div> : null}
     </div>

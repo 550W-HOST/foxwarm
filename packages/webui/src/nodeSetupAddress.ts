@@ -6,6 +6,10 @@ export type NodeSetupListener = {
   localOnly: boolean
   /** The listener follows `bot.httpHost`; the Desktop app's doesn't. */
   configurable: boolean
+  /** Main runs in a container; its own interface addresses aren't offered. */
+  container?: boolean
+  /** The configured public address (`url`), which reaches Main through a proxy or tunnel. */
+  publicAddress?: string | null
   /** Hosts of this computer that another computer could use, without scheme or port. */
   networkAddresses: string[]
 }

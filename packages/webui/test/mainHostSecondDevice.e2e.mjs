@@ -20,12 +20,13 @@ import { functionCall } from './ctlModelCalls.mjs'
 const host = await createHostFixture('second-device')
 await writeFile(join(host.data, 'state/config.yaml'), (await readFile(join(host.data, 'state/config.yaml'), 'utf8')).replace('bot:\n', 'bot:\n  httpHost: 127.0.0.1\n'))
 const shots = process.env.FOXWARM_SECOND_DEVICE_SHOTS
-const scripts = new Map(), rounds = new Map(), errors = [], pageErrors = []
+const scripts = new Map(), rounds = new Map(), errors = [], pageErrors = [], requestBodies = []
 let page, client, second, sessionId
 
 const model = createServer(async (request, response) => {
   try {
     let text = ''; for await (const chunk of request) text += chunk
+    requestBodies.push(text)
     const body = JSON.parse(text)
     const prompt = (body.input || []).filter(row => row.role === 'user').flatMap(row => row.content || []).map(part => part.text || '').join('\n')
     const key = [...prompt.matchAll(/KEY:([\w-]+)/g)].at(-1)?.[1] || 'background'
@@ -119,6 +120,57 @@ test('the Nodes menu approves a pending request in place', async () => {
   await page.keyboard.press('Escape')
 })
 
+test("the app method warns too, and the config link waits for the unused Node's check", async () => {
+  await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
+  await page.waitForSelector('[data-node-platform="windows"]'); await page.click('[data-node-platform="windows"]')
+  await page.waitForSelector('[data-node-app-connect]')
+  assert.equal(await page.$eval('[data-node-address-notice]', node => node.getAttribute('data-node-address-notice')), 'loopback')
+  // Headless Chromium would hold the app link's external-protocol request open and swallow the
+  // page's later input; the link is recorded instead of opened.
+  await page.evaluate(() => { const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('foxwarm-node:')) window.appLink = this.href; else click.call(this) } })
+  await page.click('[data-node-app-connect]')
+  await page.waitForFunction(() => window.appLink?.startsWith('foxwarm-node://pair?p='))
+  await page.waitForSelector('[data-node-app-status="waiting"]')
+  // The created Node never comes online; leaving for the config file offers to remove it first.
+  await page.click('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-address-config]')
+  await page.click('[data-node-address-config]')
+  await page.waitForSelector('[data-node-app-unused]')
+  assert.equal(await page.$('[data-management-section-content="config"]'), null)
+  const [, remove] = await page.$$('[data-node-app-unused] button'); await remove.click()
+  await page.waitForSelector('[data-management-section-content="config"]', { visible: true })
+  assert.ok(!(await host.api('GET', '/api/nodes')).body.nodes.some(node => node.id.startsWith('windows-pc')))
+  await openSession()
+})
+
+test('behind a public address or in a container, the notice points there', async () => {
+  // The listener facts come from the deployment; this fixture's are replaced in the response.
+  let listener
+  const patch = async request => {
+    if (request.method() !== 'POST' || !request.url().endsWith('/api/nodes/onboarding/commands') || !listener) return request.continue()
+    const response = await fetch(request.url(), { method: 'POST', headers: request.headers(), body: request.postData() })
+    const body = await response.json()
+    request.respond({ status: response.status, contentType: 'application/json', body: JSON.stringify({ ...body, listener: { ...body.listener, ...listener } }) })
+  }
+  await page.setRequestInterception(true); page.on('request', patch)
+  try {
+    listener = { publicAddress: 'https://foxwarm.example.com/app' }
+    await openNewNodes()
+    let notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
+    assert.ok(notice.includes("Use this server's public address") && !notice.includes('bot.httpHost'), notice)
+    assert.deepEqual(await page.$$eval('[data-node-network-address]', items => items.map(item => item.getAttribute('data-node-network-address'))), ['https://foxwarm.example.com/app'])
+    await page.click('[data-node-network-address]')
+    // The public address reaches Main through its proxy, so the local-only listener is fine.
+    await until(async () => !(await page.$('[data-node-address-notice]')), 'no notice for the public address')
+    await page.keyboard.press('Escape')
+    listener = { localOnly: false, container: true, networkAddresses: [] }
+    await openNewNodes()
+    notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
+    assert.ok(notice.includes("the computer that runs Foxwarm's container") && !notice.includes('bot.httpHost'), notice)
+    assert.equal(await page.$('[data-node-network-address]'), null)
+    await page.keyboard.press('Escape')
+  } finally { page.off('request', patch); await page.setRequestInterception(false) }
+})
+
 test('the composer names master, except in a narrow chat', async () => {
   assert.equal(await page.$eval('[data-node-picker-name]', node => node.textContent), 'master')
   await phone(); await openSession()
@@ -132,7 +184,7 @@ test("an Activity shows the Node its own selection moved the Session to", async 
   scripts.set('switch', [[functionCall('select', 'node', { action: 'select', nodeId: 'worker-one' }), functionCall('pwd', 'exec', { command: 'pwd', summary: 'Print the working directory' })]])
   assert.equal((await host.api('POST', route(sessionId) + '/message', { text: 'Run pwd on the other computer KEY:switch' })).status, 202)
   await page.waitForSelector('[data-activity-node-switch="worker-one"]', { timeout: 30000 })
-  assert.equal(await page.$eval('[data-activity-node-switch]', node => node.textContent.trim()), '·Execution node switched to worker-one')
+  assert.equal(await page.$eval('[data-activity-node-switch]', node => node.textContent.trim()), 'Execution node switched to worker-one')
   await page.waitForFunction(() => document.querySelector('[data-node-picker-name]')?.textContent === 'worker-one')
   // Another turn on the same Node doesn't repeat it.
   scripts.set('stay', [[functionCall('again', 'exec', { command: 'pwd', summary: 'Print the working directory' })]])
@@ -140,6 +192,41 @@ test("an Activity shows the Node its own selection moved the Session to", async 
   await page.waitForFunction(() => document.querySelectorAll('[data-timeline-activity]').length >= 2 && [...document.querySelectorAll('.foxwarm-chat-root, body')].some(root => root.textContent.includes('DONE-stay')), { timeout: 30000 })
   assert.equal((await page.$$('[data-activity-node-switch]')).length, 1)
   await shot('switch-desktop-en')
+})
+
+// Each turn's calls run through the real dispatch on a real CLI Node; the Activity shows only an
+// actual move, in either direction and from a ToolScript.
+test('Activities show real Node moves only', async () => {
+  const moves = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'node-moves' })).body.sessionId
+  const select = (id, node) => functionCall(id, 'ctl', { command: 'node select ' + node, summary: 'Select ' + node })
+  const turns = [
+    ['to-remote', [select('a', 'worker-one')], 'worker-one'],
+    ['again', [select('b', 'worker-one')], null],
+    ['fails', [select('c', 'missing-node')], null],
+    ['to-master', [select('d', 'master')], 'master'],
+    ['tool-call', [functionCall('e', 'node', { action: 'select', nodeId: 'worker-one' })], 'worker-one'],
+    ['script', [functionCall('f', 'run_script', { summary: 'Select master', code: "return call_tool('ctl', {'command': 'node select master', 'summary': 'Select'})" })], 'master'],
+    ['round-trip', [select('g', 'worker-one'), select('h', 'master')], null],
+  ]
+  for (const [key, calls] of turns) {
+    scripts.set(key, [calls])
+    assert.equal((await host.api('POST', route(moves) + '/message', { text: 'Move KEY:' + key })).status, 202)
+    await until(async () => {
+      if (errors.length) throw new Error(errors.join('\n'))
+      const { body } = await host.api('GET', route(moves) + '/history')
+      return !body.session.busy && JSON.stringify(body.messages ?? body.history ?? body).includes('DONE-' + key)
+    }, 'turn ' + key, 30000)
+  }
+  const { body } = await host.api('GET', route(moves) + '/history')
+  assert.equal(body.session.currentNode ?? 'master', 'master')
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), moves)
+  await until(async () => (await page.$$('[data-timeline-activity]')).length === turns.length, 'every Activity rendered', 30000)
+  const shown = await page.$$eval('[data-timeline-activity]', rows => rows.map(row => row.querySelector('[data-activity-node-switch]')?.getAttribute('data-activity-node-switch') ?? null))
+  assert.deepEqual(shown, turns.map(turn => turn[2]))
+  // The record is display metadata: no model request carries it.
+  assert.ok(requestBodies.length > turns.length)
+  assert.ok(requestBodies.every(text => !text.includes('placementBefore') && !text.includes('placementAfter')))
+  await openSession()
 })
 
 test('screenshots in both languages and on a phone', { skip: !shots }, async () => {

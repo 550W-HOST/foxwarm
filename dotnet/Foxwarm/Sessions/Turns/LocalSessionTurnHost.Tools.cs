@@ -18,6 +18,9 @@ public sealed partial class LocalSessionTurnHost
         var results = new TurnToolExecution?[planned.Count];
         // The Session's Node and cwd once each call settled, including a cwd it changed.
         var placements = new (string? Node, string? Cwd)?[planned.Count];
+        // The Session's Node before each call that isn't part of an exec segment (exec never
+        // selects a Node): a call that moved the Session, directly or from a ToolScript, records it.
+        var nodesBefore = new (string? Node, bool Known)[planned.Count];
         (string? Node, string? Cwd)? Placement() =>
             tools is SessionToolExecutor executor ? executor.SessionPlacement : null;
         var cursor = 0;
@@ -40,6 +43,8 @@ public sealed partial class LocalSessionTurnHost
             }
             if (SessionWait.Text(planned[cursor].Call["name"]) != "exec")
             {
+                if (Placement() is { } before)
+                    nodesBefore[cursor] = (before.Node, true);
                 results[cursor] = await ExecutePlannedToolAsync(
                         planned[cursor],
                         token,
@@ -160,6 +165,12 @@ public sealed partial class LocalSessionTurnHost
                 if (after.Cwd is { Length: > 0 } cwd)
                     value["cwd"] = cwd;
                 meta["placementAfter"] = value;
+                // Only a call that moved the Session to another Node records where it was, so the
+                // WebUI can show the move; like placementAfter it never reaches a model request.
+                if (nodesBefore[index] is { Known: true } before && before.Node != after.Node)
+                    meta["placementBefore"] = before.Node is null
+                        ? new JsonObject()
+                        : new JsonObject { ["node"] = before.Node };
                 response["__meta"] = meta;
             }
             if (result.ExecPlacement is { } placement)

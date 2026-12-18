@@ -118,7 +118,7 @@ internal static class NodeRoutes
                 );
                 result["appDownloads"] = NodeBootstrap.AppDownloads();
                 if (listener is not null)
-                    result["listener"] = listener.ToJson();
+                    result["listener"] = listener.ToJson(configuredBaseUrl);
                 return Task.FromResult(result);
             }
         );

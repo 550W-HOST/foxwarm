@@ -495,7 +495,11 @@ internal sealed class HttpServer
             sessions,
             address,
             usePublicTemplateUrl: publicOriginOnly,
-            listener: publicOriginOnly ? null : new Foxwarm.Nodes.NodeListener(bindAddress, Configurable: !desktop)
+            listener: publicOriginOnly ? null : new Foxwarm.Nodes.NodeListener(
+                    bindAddress,
+                    Configurable: !desktop,
+                    Container: !desktop && Foxwarm.Nodes.NodeListener.DetectContainer()
+                )
         );
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);

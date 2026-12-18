@@ -103,9 +103,11 @@ internal sealed partial class NodeBootstrap
         var method = SessionWait.Text(launch["method"]);
         if (IsApp(launch) || method is "shell" or "windowsShell" || OptionalDirectory(method))
             return launch;
-        // A Node that never reported its launch facts was installed with the earlier Linux default.
+        // A Node that connected without reporting launch facts was installed with the earlier
+        // Linux default; one that has never connected uses the current one.
         launch["installDir"] ??= method == "windows" ? @"C:\foxwarm-node"
-            : reported is null && !switching ? EarlierLinuxInstallDirectory
+            : reported is null && !switching && record["lastSeenAt"] is not null
+                ? EarlierLinuxInstallDirectory
             : LinuxInstallDirectory;
         return launch;
     }

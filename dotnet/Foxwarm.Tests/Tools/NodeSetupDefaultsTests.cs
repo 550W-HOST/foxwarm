@@ -24,7 +24,8 @@ public sealed class NodeSetupDefaultsTests
     public void ReconnectingANodeWithoutLaunchFactsKeepsTheEarlierLinuxDirectory()
     {
         var bootstrap = new NodeBootstrap(null!, PublicWebAddress.Capture(3001));
-        var unreported = new JsonObject { ["nodeType"] = "cli-node" };
+        // It connected before launch facts were reported.
+        var unreported = new JsonObject { ["nodeType"] = "cli-node", ["lastSeenAt"] = 1 };
         Assert.Equal(
             "/opt/foxwarm-node",
             bootstrap.ExistingLaunch(unreported, new JsonObject())["installDir"]!.GetValue<string>()
@@ -36,6 +37,12 @@ public sealed class NodeSetupDefaultsTests
                 unreported,
                 new JsonObject { ["method"] = "bareMetalInstall" }
             )["installDir"]!.GetValue<string>()
+        );
+        // A Node created now that hasn't connected yet uses the current default.
+        var created = new JsonObject { ["nodeType"] = "cli-node", ["createdAt"] = 1 };
+        Assert.Equal(
+            "~/foxwarm-node",
+            bootstrap.ExistingLaunch(created, new JsonObject())["installDir"]!.GetValue<string>()
         );
         // Reported facts name the directory the Node actually uses.
         var reported = new JsonObject
@@ -99,17 +106,34 @@ public sealed class NodeSetupDefaultsTests
         Assert.Empty(
             new NodeListener("127.0.0.1", Configurable: false).NetworkAddresses(() => interfaces)
         );
+        // A container's interfaces are its own; other computers use its host's address.
+        Assert.Empty(
+            new NodeListener("0.0.0.0", Configurable: true, Container: true).NetworkAddresses(() =>
+                interfaces
+            )
+        );
     }
 
     [Fact]
     public void TheCommandsResponseDescribesTheListener()
     {
-        var json = new NodeListener("127.0.0.1", Configurable: true).ToJson(() =>
+        var json = new NodeListener("127.0.0.1", Configurable: true).ToJson(interfaces: () =>
             [Interface("eth0", "192.168.1.20")]
         );
         Assert.True(json["localOnly"]!.GetValue<bool>());
         Assert.True(json["configurable"]!.GetValue<bool>());
+        Assert.False(json["container"]!.GetValue<bool>());
+        Assert.Null(json["publicAddress"]);
         Assert.Equal("192.168.1.20", json["networkAddresses"]![0]!.GetValue<string>());
         Assert.Single(json["networkAddresses"]!.AsArray());
+        // Behind a proxy or tunnel, the configured public address is the one to use.
+        var proxied = new NodeListener("127.0.0.1", Configurable: true).ToJson(
+            "https://foxwarm.example.com/app/",
+            () => []
+        );
+        Assert.Equal(
+            "https://foxwarm.example.com/app",
+            proxied["publicAddress"]!.GetValue<string>()
+        );
     }
 }

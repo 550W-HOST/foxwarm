@@ -25,26 +25,22 @@ const target = (original: FunctionCall) => {
 }
 
 /**
- * The Node an Activity's own Node selections moved the Session to, or null. A builtin `node`
- * select, in whatever form the model called it (`ctl node select`, `ctl tool call builtin:node`),
- * moved it when the Session's Node at the call (`__meta.target.node`) differs from its Node once
- * the call settled (`__meta.placementAfter.node`); a failed selection leaves them equal. Other
- * tools are skipped: their target Node is where they ran, not the Session's Node. Moving away
- * and back within the Activity is no move.
+ * The Node an Activity's own tool calls moved the Session to, or null. Main records
+ * `__meta.placementBefore` only on a top-level call after which the Session is on another Node
+ * (`placementAfter`): a Node selection in any form, including one inside a ToolScript. A repeated
+ * or failed selection records nothing. Moving away and back within the Activity is no move; a
+ * move to no Node (a runtime without master) isn't shown.
  */
 export function activityNodeSwitch(messages: readonly Message[]): string | null {
+  let first = true
   let from: string | undefined
   let to: string | undefined
   for (const message of messages) {
     for (const part of message.parts) {
       const meta = part.functionResponse?.__meta
-      const selection = meta?.target as { source?: string; name?: string; node?: string; action?: string } | undefined
-      if (selection?.source !== 'builtin' || selection.name !== 'node' || selection.action !== 'select') continue
-      const before = selection.node
-      const after = meta?.placementAfter?.node
-      if (!before || !after || before === after) continue
-      from ??= before
-      to = after
+      if (!meta?.placementBefore) continue
+      if (first) { from = meta.placementBefore.node; first = false }
+      to = meta.placementAfter?.node
     }
   }
   return to && to !== from ? to : null

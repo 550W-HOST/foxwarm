@@ -12,8 +12,18 @@ namespace Foxwarm.Nodes;
 /// </summary>
 /// <param name="BindAddress">The address Main listens on, as <see cref="HttpServerSettings.ListenAddress"/> gives it.</param>
 /// <param name="Configurable">The listener follows <c>bot.httpHost</c> (not Desktop, which ignores it).</param>
-internal sealed record NodeListener(string BindAddress, bool Configurable)
+/// <param name="Container">Main runs in a container, whose interface addresses other computers can't use.</param>
+internal sealed record NodeListener(string BindAddress, bool Configurable, bool Container = false)
 {
+    /// <summary>
+    /// Main runs in a container: Docker's <c>/.dockerenv</c>, Podman's <c>/run/.containerenv</c>,
+    /// or the official image's entry point.
+    /// </summary>
+    internal static bool DetectContainer() =>
+        File.Exists("/.dockerenv")
+        || File.Exists("/run/.containerenv")
+        || File.Exists("/usr/local/bin/foxwarm-entrypoint");
+
     private const int MaxAddresses = 3;
 
     // Container and virtual-machine bridges are addresses of this computer that another
@@ -43,11 +53,19 @@ internal sealed record NodeListener(string BindAddress, bool Configurable)
         IReadOnlyList<IPAddress> Addresses
     );
 
-    internal JsonObject ToJson(Func<IEnumerable<Interface>>? interfaces = null) =>
+    /// <param name="publicAddress">The configured public <c>url</c>, which reaches Main through a proxy or tunnel.</param>
+    internal JsonObject ToJson(
+        string? publicAddress = null,
+        Func<IEnumerable<Interface>>? interfaces = null
+    ) =>
         new()
         {
             ["localOnly"] = LocalOnly,
             ["configurable"] = Configurable,
+            ["container"] = Container,
+            ["publicAddress"] = string.IsNullOrEmpty(publicAddress)
+                ? null
+                : publicAddress.TrimEnd('/'),
             ["networkAddresses"] = new JsonArray(
                 NetworkAddresses(interfaces ?? SystemInterfaces)
                     .Select(item => (JsonNode?)JsonValue.Create(item))
@@ -59,11 +77,11 @@ internal sealed record NodeListener(string BindAddress, bool Configurable)
     /// Hosts another computer could use: the listen address itself when it is one specific
     /// address; otherwise (wildcard, or loopback, which <c>0.0.0.0</c> would open) the IPv4
     /// addresses of active non-loopback interfaces, without link-local and bridge addresses.
-    /// Desktop can't open its listener, so it lists none.
+    /// Desktop can't open its listener and a container's addresses are its own, so they list none.
     /// </summary>
     internal IReadOnlyList<string> NetworkAddresses(Func<IEnumerable<Interface>> interfaces)
     {
-        if (!Configurable)
+        if (!Configurable || Container)
             return [];
         if (
             IPAddress.TryParse(BindAddress, out var bound)

@@ -298,17 +298,22 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
    * Closing after the app method created a Node that never came online offers to remove it; any
    * close while that offer is shown keeps the Node.
    */
+  // An action that waits for the dialog to close, such as opening the config file; it runs
+  // only once the dialog has closed through the usual flow below.
+  const afterClose = useRef<(() => void) | null>(null)
+  const finish = () => { const next = afterClose.current; afterClose.current = null; onClose(); next?.() }
   const requestClose = async () => {
     const candidate = appCreated && !appConnected && !unused ? created?.nodeId : undefined
-    if (!candidate) { onClose(); return }
+    if (!candidate) { finish(); return }
     if (closeCheck.current) return
     closeCheck.current = true
     try {
-      if (await nodeOnline(candidate)) { onClose(); return }
+      if (await nodeOnline(candidate)) { finish(); return }
     } catch { /* Offer removal; the user decides. */ } finally { closeCheck.current = false }
     if (mounted.current) { setUnused(candidate); setUnusedError('') }
   }
   closeRef.current = () => { void requestClose() }
+  const openConfig = listener?.configurable && onOpenConfig ? () => { afterClose.current = onOpenConfig; void requestClose() } : undefined
   const removeUnused = async () => {
     if (!unused) return
     setBusy(true); setUnusedError('')
@@ -318,7 +323,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error || t('nodeSetup.app.removeFailed'))
       await onNodesChanged()
-      if (mounted.current) onClose()
+      if (mounted.current) finish()
     } catch (failure) { if (mounted.current) setUnusedError(failure instanceof Error ? failure.message : t('nodeSetup.app.removeFailed')) }
     finally { requests.current.delete(controller); if (mounted.current) setBusy(false) }
   }
@@ -380,6 +385,8 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
       <label className="text-xs font-medium">{t('nodeSetup.reachableAddress')}<input aria-label={t('nodeSetup.reachableAddress')} disabled={busy || !!created} value={created ? created.baseUrl : baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setCopied(false) }} className={fieldClass} /></label>
       <label className="text-xs font-medium">{t('nodeSetup.nodeName')}<input aria-label={t('nodeSetup.nodeName')} disabled={busy || !!created} value={created ? created.nodeId : appNodeName} onChange={event => setAppName(event.target.value)} className={fieldClass} /></label>
     </div>
+    {/* The pairing code carries this address, and the code can be pasted on another computer. */}
+    <NodeAddressNotice address={created ? created.baseUrl : baseUrl} listener={listener} editable={!busy && !created} onUseAddress={next => { setBaseUrl(next); setCommands({}); setCopied(false) }} onOpenConfig={openConfig} />
     {existsNotice}
     {!created ? <div className="mt-3 flex items-center gap-2">
       <button type="button" data-node-app-connect disabled={busy || !baseUrl || !appNodeName || !!existingId} onClick={() => void connectApp()} className="inline-flex items-center gap-2 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"><Link className="h-4 w-4" />{t('nodeSetup.app.connectButton')}</button>
@@ -410,7 +417,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.app.unusedTitle')}</h3>
           <p className="text-sm">{t('nodeSetup.app.unused', { node: unused })}</p>
           {unusedError ? <p role="alert" className="text-sm text-fw-danger">{unusedError}</p> : null}
-          <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.keep')}</button><button type="button" disabled={busy} onClick={() => void removeUnused()} className="rounded-lg border border-fw-border px-3 py-2 text-sm text-fw-danger hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.remove')}</button></div>
+          <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={finish} className="rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.keep')}</button><button type="button" disabled={busy} onClick={() => void removeUnused()} className="rounded-lg border border-fw-border px-3 py-2 text-sm text-fw-danger hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.remove')}</button></div>
         </div> : replaceCandidate ? <div className="mt-4 space-y-3" data-node-replace-offer>
           <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.replace.title', { node: replaceCandidate.id })}</h3>
           <p className="text-sm">{t('nodeSetup.replace.body', { node: replaceCandidate.id })}</p>
@@ -438,6 +445,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           <div>
             <div className="flex items-center justify-between gap-2"><label htmlFor="browser-main-address" className="text-xs font-medium">{t('nodeSetup.mainAddress')}</label><button type="button" aria-label={t('nodeSetup.browser.copyAddress')} disabled={busy || !baseUrl} onClick={() => void copyBrowserDetail('address')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'address' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'address' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
             <input id="browser-main-address" aria-label={t('nodeSetup.browser.address')} disabled={busy} value={baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setBrowserCopied(null) }} className={fieldClass} />
+            <NodeAddressNotice address={baseUrl} listener={listener} editable={!busy} onUseAddress={next => { setBaseUrl(next); setCommands({}); setBrowserCopied(null) }} onOpenConfig={openConfig} />
           </div>
           <div>
             <div className="flex items-center justify-between gap-2"><label htmlFor="browser-pairing-token" className="text-xs font-medium">{t('nodeSetup.browser.token')}</label><button type="button" aria-label={t('nodeSetup.browser.copyToken')} disabled={!pairingToken} onClick={() => void copyBrowserDetail('token')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'token' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'token' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
@@ -461,7 +469,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')}<input aria-label={method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')} readOnly={method === 'android' && !!created} value={name} onChange={event => { setNodeId(event.target.value); setCommands({}); setCopied(false) }} disabled={busy || (direct && !!created && method !== 'android')} className={fieldClass} /></label>
           {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={directory} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '', macos: '', macosBackground: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
         </div>
-        <NodeAddressNotice address={address} listener={listener} editable={!busy && !(direct && created)} onUseAddress={next => { setBaseUrl(next); setCommands({}); setCopied(false) }} onOpenConfig={listener?.configurable && onOpenConfig ? () => { onClose(); onOpenConfig() } : undefined} />
+        <NodeAddressNotice address={address} listener={listener} editable={!busy && !(direct && created)} onUseAddress={next => { setBaseUrl(next); setCommands({}); setCopied(false) }} onOpenConfig={openConfig} />
         {existsNotice}
         {selected.options.includes('systemd') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
         {selected.options.includes('background') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={background} onChange={event => { setBackground(event.target.checked); setCopied(false) }} />{t('nodeSetup.background')}</label> : null}
