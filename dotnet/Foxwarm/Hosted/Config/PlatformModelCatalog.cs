@@ -17,8 +17,10 @@ internal static class PlatformModelCatalog
         var maxima = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var (name, raw) in document["providers"]!.AsObject())
         {
+            if (raw is JsonValue alias && alias.TryGetValue<string>(out _))
+                continue; // HostModels.Parse resolves and validates string aliases.
             if (raw is not JsonObject provider)
-                throw new InvalidDataException($"Platform provider {name} must be an object.");
+                throw new InvalidDataException($"Platform provider {name} must be an object or alias string.");
             LoadKey(provider, $"Platform provider {name}");
             // Deployment prices are mandatory even for known models. Never fill a missing
             // tariff from the built-in table or apply a tenant's list-price policy.
@@ -39,7 +41,7 @@ internal static class PlatformModelCatalog
             }
         }
         var parsed = HostModels.Parse(document, new());
-        foreach (var leaf in parsed.Options)
+        foreach (var leaf in parsed.NonAliasOptions)
         {
             if (maxima.TryGetValue(leaf.Key, out var max) && max < leaf.ContextLimit)
                 throw new InvalidDataException($"Platform model {leaf.Key} contextLimit exceeds maxContextLimit ({max}).");
@@ -73,7 +75,7 @@ internal static class PlatformModelCatalog
         var requested = HostModels.Text(root, "default");
         if (requested is null || !parsed.Contains(requested))
         {
-            var matches = parsed.Options.Where(m => m.ModelId == requested).ToArray();
+            var matches = parsed.NonAliasOptions.Where(m => m.ModelId == requested).ToArray();
             if (matches.Length != 1)
                 throw new InvalidDataException("platformModels.default must name one platform model.");
             document["default"] = matches[0].Key;

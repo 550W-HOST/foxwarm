@@ -56,8 +56,6 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         "foxwarm-maintenance",
         // Runs a speech service beside the Main server and sets the deployment's `asrService`.
         "asr-service",
-        // Runs the bundled CLI on a trusted host with local search credentials.
-        "web-search",
     };
 
     /// <summary>

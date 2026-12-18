@@ -106,6 +106,33 @@ public sealed class PlatformModelTests
     }
 
     [Fact]
+    public void PlatformAliasesKeepTheirSelectionKeyAndShareOnePricedLeaf()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "fixture");
+        var yaml = Definition(key).Replace("default: chat", "default: web-search")
+            .Replace("providers:", "providers:\n    web-search: shared/chat");
+        var platform = DeploymentConfiguration.Parse(yaml).Platform!;
+        var root = ConfigurationYaml.Parse("providers: {}\nplatformContextLimits: {shared/chat: 40000, web-search: 50000}", "models");
+        var catalog = HostModels.Parse(root, new(), platform: platform);
+        Assert.Equal("web-search", catalog.DefaultKey);
+        Assert.Equal("web-search", catalog.Canonical("web-search"));
+        Assert.Equal("shared/chat", catalog.Resolve("web-search").Key);
+        Assert.True(catalog.Resolve("web-search").IsPlatform);
+        Assert.Equal(40000, catalog.Resolve("web-search").ContextLimit);
+        Assert.Equal(["web-search"], platform.IgnoredContextLimits(root));
+        Assert.Equal("shared/chat", (string?)Assert.Single(platform.PublicModels(catalog))!["key"]);
+        var alias = Assert.Single(catalog.Options, model => model.ProviderType == "alias");
+        Assert.Equal(["shared/chat"], alias.Targets);
+        var shadow = ConfigurationYaml.Parse("providers: {web-search: shared}", "models");
+        Assert.Throws<InvalidDataException>(() => platform.RemoveCollisions(shadow, install: true));
+        var nested = ConfigurationYaml.Parse("providers: {indirect: web-search}", "models");
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(nested, new(), platform: platform));
+        Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(yaml + "\n    indirect: web-search"));
+    }
+
+    [Fact]
     public async Task PlatformContextIsTenantLocalAndReachesAliasesRoutesAndCompaction()
     {
         using var temp = new TempDirectory();

@@ -12,7 +12,7 @@ internal sealed record PlatformModels(
 {
     private double Maximum(ConcreteHostModel model) => MaxContextLimits.GetValueOrDefault(model.Key, model.ContextLimit);
 
-    internal JsonArray PublicModels(HostModels tenant) => new(Catalog.Options.Select(m => (JsonNode?)new JsonObject
+    internal JsonArray PublicModels(HostModels tenant) => new(Catalog.NonAliasOptions.Select(m => (JsonNode?)new JsonObject
     {
         ["key"] = m.Key, ["label"] = m.ModelId.Length == 0 ? m.Key : m.ModelId,
         ["contextLimit"] = tenant.Resolve(m.Key).ContextLimit,
@@ -24,13 +24,13 @@ internal sealed record PlatformModels(
 
     internal string[] IgnoredContextLimits(JsonObject root) =>
         root["platformContextLimits"] is JsonObject limits
-            ? limits.Select(p => p.Key).Except(Catalog.Options.Select(m => m.Key), StringComparer.Ordinal).ToArray()
+            ? limits.Select(p => p.Key).Except(Catalog.NonAliasOptions.Select(m => m.Key), StringComparer.Ordinal).ToArray()
             : [];
 
     // Bind each override to one canonical platform leaf before expanding tenant aliases and routes.
     internal Dictionary<string, ConcreteHostModel> TenantEntries(JsonObject root, bool install)
     {
-        var leaves = Catalog.Options.ToDictionary(m => m.Key, m => m with { IsPlatform = true }, StringComparer.Ordinal);
+        var leaves = Catalog.NonAliasOptions.ToDictionary(m => m.Key, m => m with { IsPlatform = true }, StringComparer.Ordinal);
         if (root.ContainsKey("platformContextLimits"))
         {
             if (root["platformContextLimits"] is not JsonObject limits)

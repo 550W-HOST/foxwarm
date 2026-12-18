@@ -437,6 +437,8 @@ internal sealed partial class SessionManager
     {
         budget.JsonValue(message);
         var parts = new JsonArray();
+        var sources = new JsonArray();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var text = new System.Text.StringBuilder();
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
         {
@@ -451,12 +453,16 @@ internal sealed partial class SessionManager
             {
                 projected["text"] = content;
                 text.Append(content);
+                HostedSearchSources.AddCitations(part, sources, seen);
             }
             if (Foxwarm.Images.ImageBlobStore.NormalizeToolReference(part) is JsonObject reference)
                 projected["inlineDataRef"] = reference.DeepClone();
             if (projected.Count > 0)
                 parts.Add(projected);
         }
-        return new JsonObject { ["text"] = text.ToString(), ["parts"] = parts };
+        var result = new JsonObject { ["text"] = text.ToString(), ["parts"] = parts };
+        if (sources.Count > 0)
+            result["sources"] = sources;
+        return result;
     }
 }

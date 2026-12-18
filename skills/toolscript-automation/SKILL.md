@@ -130,7 +130,7 @@ Common shapes:
 | `edit` with `apply_patch` | dictionary whose `output` summarizes the changed files |
 | `ctl` with `tool search` | dictionary with `tools` rows (`toolId`, `kind`, `summary`, `description`; `command` and `usage` for commands; `inputSchema` unless `--no-schema`) and actual warnings when present |
 | `ctl` with another command | the native value of the tool the command runs |
-| `request_model_without_context` | dictionary containing `text` and `parts` (text and stored-image references) |
+| `request_model_without_context` | dictionary containing `text` and `parts` (text and stored-image references), plus `sources` (`url`, optional `title`) when available |
 | `request_model` | dictionary containing `text`, `toolCalls`, `message`, `usage` and `model` |
 
 Use `ctl tool search` in the normal agent loop before scripting an unfamiliar tool. Tool discovery describes inputs; it does not guarantee a uniform output schema.
@@ -232,7 +232,7 @@ continue_script({runId: "...", continuationId: "...", input: "yes"})
 
 ### `request_model_without_context(...)`
 
-This performs one model request without the owner's conversation history and without tools:
+This performs one model request without the owner's conversation history or Foxwarm tools. The model can use its configured native tools, including web search:
 
 ```python
 summary = request_model_without_context(
@@ -243,7 +243,7 @@ return summary
 
 Pass `model="provider/model"` to select a model. If omitted, the owner session's selected model is used.
 
-The result contains `text` and `parts`. Image parts reference stored bytes rather than containing base64. Reasoning, tool calls, and provider metadata are not included. To return images to the calling session, return the result object, or an object containing its `parts`:
+The result contains `text` and `parts`. When the model cites web pages, the optional `sources` list contains their URLs and available titles. Image parts reference stored bytes rather than containing base64. Reasoning, tool calls, and provider metadata are not included. To return images to the calling session, return the result object, or an object containing its `parts`:
 
 ```python
 result = request_model_without_context(args["prompt"])

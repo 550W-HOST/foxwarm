@@ -9,7 +9,7 @@ public sealed partial class RequestPrefixTests
     [Fact]
     public async Task A_web_search_change_on_the_same_model_rebuilds_the_prompt_once()
     {
-        const string note = "this model has no web search";
+        const string note = "ctl skill run web-search";
         using var temp = new TempDirectory();
         var captures = new List<JsonObject>();
         await using var peer = new ScriptedResponsesSequenceServer(

@@ -23,7 +23,7 @@ const reasoning = (id, text) => ({ type: 'reasoning', id, summary: [{ type: 'sum
 const message = text => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] })
 const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1 }
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-const NO_SEARCH = 'this model has no web search'
+const SEARCH_FALLBACK = 'ctl skill run web-search'
 const HEADING = 'Inspecting directory setup'
 
 // What the people and the model say, per language; the model's own summaries follow the user.
@@ -133,8 +133,8 @@ async function scenario(locale) {
     await said(trip, content.replies.trip)
     await until(async () => provider.heldCount('hold') === 2 && provider.heldCount('think') === 1, 'held requests')
 
-    // The prompt of a model without web search says so (D-request-prefix-stability: once, in the snapshot).
-    assert(provider.prompts.some(prompt => prompt.includes(NO_SEARCH)), 'the no-search note reaches the model')
+    // The fallback command reaches a model without native search in its memory snapshot.
+    assert(provider.prompts.some(prompt => prompt.includes(SEARCH_FALLBACK)), 'the search fallback reaches the model')
 
     const page = await fixture.openApp()
     page.on('dialog', dialog => { void dialog.accept() })
