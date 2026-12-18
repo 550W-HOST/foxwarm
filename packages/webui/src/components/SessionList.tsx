@@ -1,5 +1,6 @@
-import { Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
-import { accountLoginId, signOutAccount } from '../accountLogin'
+import { CircleHelp, Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
+import { canSignOut, signOutAccount } from '../accountLogin'
+import { cloudHelpUrl, isCloudSpace } from '../cloudSpace'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
 import { ProposalCount } from './ProposalCount'
@@ -88,7 +89,7 @@ export default function SessionList({
   onToggleIdleNotificationMode,
   bounded,
 }: SessionListProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const defaultNodeId = defaultNodeTarget(nodeTargets, currentSessionRecord?.currentNode, 'vscode-pty')
   const defaultPath = currentSessionRecord?.cwd || '/'
 
@@ -129,7 +130,9 @@ export default function SessionList({
         setMenuFailure(null)
         saveWebUiMode('simple').catch(() => setMenuFailure(t('simple.menu.switchFailed')))
       } }] : []),
-    ...(accountLoginId() !== null ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
+    ...(isCloudSpace() ? [{ key: 'help', label: t('sidebar.settings.help'), icon: <CircleHelp size={16} />,
+      onSelect: () => { window.open(cloudHelpUrl(locale), '_blank', 'noopener,noreferrer') } }] : []),
+    ...(canSignOut() ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
       onSelect: () => {
         if (!confirmDiscardModels()) return
         setMenuFailure(null)

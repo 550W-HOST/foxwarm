@@ -128,6 +128,9 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
 
     public byte[]? LoginDigest(HttpContext context) => context.Features.Get<TenantAccounts.Login>()?.Digest;
 
+    public Task<JsonObject?> SignedInAccountAsync(HttpContext context) =>
+        accounts?.SignedInAccountAsync(context) ?? Task.FromResult<JsonObject?>(null);
+
     public Task<IDisposable?> TrackPreviewAsync(HttpContext context, byte[] digest) =>
         accounts?.TrackPreviewAsync(context, digest) ?? Task.FromResult<IDisposable?>(null);
 }

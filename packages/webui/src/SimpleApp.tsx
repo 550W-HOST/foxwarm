@@ -17,7 +17,7 @@ import { API_BASE_PATH } from './config'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
 import { confirmDiscardModels } from './management/modelsDraft'
-import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
+import { chooseTopic, createTopic, emptyTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
 import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
@@ -133,7 +133,14 @@ export default function SimpleApp() {
   const newTopic = useCallback(async () => {
     setCreating(true)
     setStartError(null)
-    try { openTopic(await createTopic()); setTopicName(null) }
+    try {
+      // A topic nobody has written in yet is reused, so the pen doesn't pile up empty "New
+      // conversation" entries; the composer takes focus either way.
+      const empty = emptyTopic(await fetchTopics(20).catch(() => []))
+      openTopic(empty ?? await createTopic())
+      setTopicName(null)
+      window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
+    }
     catch { setStartError(t('simple.newTopicFailed')) }
     finally { setCreating(false) }
   }, [openTopic, t])

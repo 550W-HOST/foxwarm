@@ -1,0 +1,23 @@
+// Management › Notifications (NotificationSettings.tsx): browser-local notification preferences.
+export default {
+  'notifications.permission.title': 'Browser permission',
+  'notifications.permission.lead': 'Notifications appear while Foxwarm is open in this browser. These settings apply to this browser only.',
+  'notifications.permission.status': 'Status: {state}',
+  'notifications.permission.granted': 'Allowed',
+  'notifications.permission.denied': 'Blocked',
+  'notifications.permission.default': 'Not requested yet',
+  'notifications.permission.unsupported': 'Not supported',
+  'notifications.permission.allow': 'Allow notifications',
+  'notifications.permission.blocked': 'Notifications are blocked for this site. Allow them in your browser’s site settings.',
+  'notifications.permission.noSupport': 'This browser does not support notifications.',
+  'notifications.questions.title': 'Questions from agents',
+  'notifications.questions.lead': 'Get notified when an agent asks you a question in a session you are not viewing.',
+  'notifications.questions.all': 'All sessions',
+  'notifications.questions.allHint': 'Notify when any session asks you a question.',
+  'notifications.questions.watched': 'Only sessions with notifications on',
+  'notifications.questions.watchedHint': 'Notify only for sessions with Notify on idle turned on in the session menu.',
+  'notifications.questions.off': 'Off',
+  'notifications.questions.offHint': 'Questions still appear in the session list and the conversation.',
+  'notifications.idle.title': 'Idle sessions',
+  'notifications.idle.lead': 'To be notified when a session finishes its work, turn on Notify on idle from that session’s menu.',
+} as const

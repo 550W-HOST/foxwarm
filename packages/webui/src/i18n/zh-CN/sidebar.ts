@@ -35,6 +35,7 @@ const zh: Translation<typeof en> = {
   'sidebar.settings.reloadTitle': '清除缓存后重新加载应用',
   'sidebar.settings.openLogs': '打开日志',
   'sidebar.settings.signOut': '退出登录',
+  'sidebar.settings.help': '帮助',
   'sidebar.settings.signOutFailed': '无法退出登录，请重试。',
 }
 

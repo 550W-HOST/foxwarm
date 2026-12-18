@@ -9,7 +9,9 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
 
-const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic, emptyTopic, visibleTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { allowanceUsedShare } = await loadTypeScriptModule('../src/platformUsage.ts')
+const { readSignedInAccount } = await loadTypeScriptModule('../src/accountLogin.ts')
 const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule('../src/sessionApprovals.ts')
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
 
@@ -101,6 +103,39 @@ test('the remembered topic opens while it is still a topic, otherwise the newest
   assert.equal(chooseTopic(topics, 'gone'), 'new')
   assert.equal(chooseTopic(topics, null), 'new')
   assert.equal(chooseTopic([], 'old'), null)
+})
+
+test('empty topics are reused by New topic and left out of the menu, except the open one', () => {
+  const topics = [
+    { id: 'sending', messageCount: 0, busy: true },
+    { id: 'queued', messageCount: 0, queueLength: 1 },
+    { id: 'empty', messageCount: 0 },
+    { id: 'talked', messageCount: 3 },
+    { id: 'older-empty', messageCount: 0 },
+    { id: 'unknown' },
+  ]
+  assert.equal(emptyTopic(topics), 'empty')
+  assert.equal(emptyTopic([{ id: 'talked', messageCount: 1 }]), null)
+  assert.deepEqual(visibleTopics(topics, null).map(topic => topic.id), ['sending', 'queued', 'talked', 'unknown'])
+  assert.deepEqual(visibleTopics(topics, 'older-empty').map(topic => topic.id), ['sending', 'queued', 'talked', 'older-empty', 'unknown'])
+})
+
+test('the allowance share rounds down and stops at all of it', () => {
+  assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 0.32 }), 0.06)
+  assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 4.999 }), 0.99)
+  assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 5.2 }), 1)
+  assert.equal(allowanceUsedShare({ budgetUsd: 0, spentUsd: 0 }), 0)
+})
+
+test('the signed-in account reads its name, picture and sign-in', () => {
+  assert.deepEqual(readSignedInAccount({ id: 'a1', displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/a.png', identities: [{ provider: 'github', value: 'alice', emailVerified: false }] }),
+    { displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/a.png', provider: 'github', handle: 'alice' })
+  // Without a name, the handle stands in; an unknown provider shows no sign-in.
+  assert.deepEqual(readSignedInAccount({ displayName: ' ', avatarUrl: null, identities: [{ provider: 'google', value: 'bob@example.test' }] }),
+    { displayName: 'bob@example.test', avatarUrl: null, provider: 'google', handle: 'bob@example.test' })
+  assert.deepEqual(readSignedInAccount({ displayName: 'Carol', identities: [{ provider: 'other', value: 'c' }] }), { displayName: 'Carol', avatarUrl: null, provider: null, handle: 'c' })
+  assert.equal(readSignedInAccount({ identities: [] }), null)
+  assert.equal(readSignedInAccount(undefined), null)
 })
 
 test('an absent or unknown mode is full, and only a pending full mode shows the choice', () => {

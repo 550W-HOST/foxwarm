@@ -89,6 +89,12 @@ export function readPlatformUsage(value: unknown): PlatformUsage | null {
   return { budgetUsd, spentUsd, periodStart: data.periodStart, periodEnd: data.periodEnd, models }
 }
 
+/** The share of this week's allowance already used, rounded down so it reads 100% only when used up. */
+export function allowanceUsedShare(usage: Pick<PlatformUsage, 'budgetUsd' | 'spentUsd'>): number {
+  if (usage.budgetUsd <= 0) return 0
+  return Math.min(1, Math.floor((usage.spentUsd / usage.budgetUsd) * 100) / 100)
+}
+
 /**
  * The tenant's platform models and budget, or null where the deployment has none (404, and file
  * mode, which has no such route). Other failures throw.

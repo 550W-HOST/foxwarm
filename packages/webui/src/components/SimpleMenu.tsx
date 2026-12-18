@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, LayoutPanelLeft, LogOut, Menu, SlidersHorizontal } from 'lucide-react'
+import { Check, CircleHelp, LayoutPanelLeft, LogOut, Menu, SlidersHorizontal } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import { LOCALE_NAMES, type LocalePreference } from '../i18n'
 import { useI18n, useLocalePreference } from '../i18n/react'
 import { formatRelativeTime } from '../i18n/format'
-import { fetchTopics, type TopicSummary } from '../simpleTopic'
-import { accountLoginId, signOutAccount } from '../accountLogin'
+import { fetchTopics, visibleTopics, type TopicSummary } from '../simpleTopic'
+import { canSignOut, signedInAccount, signOutAccount } from '../accountLogin'
+import { cloudHelpUrl, isCloudSpace } from '../cloudSpace'
+import { refreshPlatformUsage, usePlatformUsageSnapshot } from '../platformUsage'
+import SimpleAllowance from './SimpleAllowance'
 
 const COLOR_MODES = ['auto', 'light', 'dark'] as const
 const COLOR_MODE_KEYS = {
@@ -15,8 +18,10 @@ const COLOR_MODE_KEYS = {
 } as const
 
 /**
- * Simple mode's header menu: earlier topics (newest first), appearance and language, model
- * settings, and the switch to full mode. Nothing here names Sessions, Agents, Nodes or Tasks.
+ * Simple mode's header menu: earlier topics (newest first), this week's free allowance on a
+ * Cloud space with platform models, appearance and language, model settings, help on a Cloud
+ * space, the switch to full mode, and the signed-in account with Sign out. Nothing here names
+ * Sessions, Agents, Nodes or Tasks.
  */
 export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, onSwitchToFull }: {
   currentTopicId: string | null
@@ -24,8 +29,11 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
   onOpenModels: () => void
   onSwitchToFull: () => Promise<void>
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const theme = useTheme()
+  const usage = usePlatformUsageSnapshot()
+  const cloud = isCloudSpace()
+  const account = signedInAccount()
   const [language, setLanguage] = useLocalePreference()
   const [open, setOpen] = useState(false)
   const [topics, setTopics] = useState<TopicSummary[] | null>(null)
@@ -44,6 +52,8 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
     const controller = new AbortController()
     setTopicsFailed(false)
     fetchTopics(20, controller.signal).then(setTopics).catch(() => { if (!controller.signal.aborted) setTopicsFailed(true) })
+    // The allowance shows what this read finds; without platform models (404) it stays hidden.
+    if (usage !== null) void refreshPlatformUsage().catch(() => undefined)
     const handlePointer = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false) }
     const handleKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); triggerRef.current?.focus() } }
     document.addEventListener('mousedown', handlePointer)
@@ -80,7 +90,7 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
                 : topics.length === 0 ? <div className="px-1 text-sm text-fw-text-muted">{t('simple.menu.noTopics')}</div>
                   : (
                     <ul data-simple-topics className="flex flex-col gap-0.5">
-                      {topics.map(topic => (
+                      {visibleTopics(topics, currentTopicId).map(topic => (
                         <li key={topic.id}>
                           <button type="button" data-simple-topic={topic.id} aria-current={topic.id === currentTopicId ? 'true' : undefined}
                             onClick={() => { setOpen(false); onOpenTopic(topic.id) }} className={`${item} ${topic.id === currentTopicId ? 'bg-fw-selected' : ''}`}>
@@ -94,6 +104,7 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
                     </ul>
                   )}
           </div>
+          {usage && <SimpleAllowance usage={usage} onOpen={() => { setOpen(false); onOpenModels() }} />}
           <div className="border-b border-fw-border px-4 py-3">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('simple.menu.appearance')}</div>
             <div className="flex gap-1">
@@ -112,6 +123,9 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
             <button type="button" data-simple-menu-models className={item} onClick={() => { setOpen(false); onOpenModels() }}>
               <SlidersHorizontal className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.models')}
             </button>
+            {cloud && <a data-simple-menu-help href={cloudHelpUrl(locale)} target="_blank" rel="noopener noreferrer" className={item} onClick={() => setOpen(false)}>
+              <CircleHelp className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.help')}
+            </a>}
             <button type="button" data-simple-menu-full className={item} disabled={switching} onClick={async () => {
               setSwitching(true)
               setSwitchError(false)
@@ -120,14 +134,24 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
               <LayoutPanelLeft className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.switchToFull')}
             </button>
             {switchError && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
-            {accountLoginId() !== null && <button type="button" data-account-sign-out className={item} disabled={signingOut} onClick={async () => {
-              setSigningOut(true)
-              setSignOutFailed(false)
-              if (!await signOutAccount()) { setSignOutFailed(true); setSigningOut(false) }
-            }}>
-              <LogOut className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.signOut')}
-            </button>}
-            {signOutFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.signOutFailed')}</div>}
+            {canSignOut() && <div data-simple-account className="mt-1 space-y-0.5 border-t border-fw-border pt-2">
+              {account && <div data-simple-account-name className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-sm text-fw-text">
+                {account.avatarUrl
+                  ? <img src={account.avatarUrl} alt="" width={20} height={20} referrerPolicy="no-referrer" className="h-5 w-5 shrink-0 rounded-full" />
+                  : <span aria-hidden="true" className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-fw-accent text-[10px] font-semibold text-fw-accent-text">{account.displayName.slice(0, 1).toUpperCase()}</span>}
+                <span className="min-w-0 flex-1 truncate">{account.displayName}
+                  {account.provider && account.handle && <span className="text-xs text-fw-text-muted"> · {t('simple.menu.accountHandle', { provider: account.provider === 'github' ? 'GitHub' : 'Google', handle: account.handle })}</span>}
+                </span>
+              </div>}
+              <button type="button" data-account-sign-out className={item} disabled={signingOut} onClick={async () => {
+                setSigningOut(true)
+                setSignOutFailed(false)
+                if (!await signOutAccount()) { setSignOutFailed(true); setSigningOut(false) }
+              }}>
+                <LogOut className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.signOut')}
+              </button>
+              {signOutFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.signOutFailed')}</div>}
+            </div>}
           </div>
         </div>
       )}

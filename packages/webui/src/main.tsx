@@ -77,7 +77,7 @@ function AuthenticatedWebUiRoot() {
         setAuth({ role: 'webui', identityId: data.identityId, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
-        setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null)
+        setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null, data.account)
         // Only a Cloud space has account logins; the next start says it is opening the space.
         if (typeof data.accountId === 'string') rememberCloudSpace(true)
         setAuth({ role: 'admin' })

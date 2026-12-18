@@ -23,6 +23,7 @@ import previews from './previews'
 import management from './management'
 import nodeSetup from './nodeSetup'
 import nodes from './nodes'
+import notifications from './notifications'
 import operator from './operator'
 import platformModels from './platformModels'
 import proposals from './proposals'
@@ -54,6 +55,6 @@ import workbench from './workbench'
 import type { EnglishCatalog } from '../en'
 import type { Translation } from '../types'
 
-const zhCN: Translation<EnglishCatalog> = { ...accounts, ...agentCreation, ...agentTransfers, ...agentTransferImport, ...appearance, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...login, ...management, ...members, ...previews, ...nodeSetup, ...nodes, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
+const zhCN: Translation<EnglishCatalog> = { ...accounts, ...agentCreation, ...agentTransfers, ...agentTransferImport, ...appearance, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...login, ...management, ...members, ...previews, ...nodeSetup, ...nodes, ...notifications, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
 
 export default zhCN

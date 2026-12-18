@@ -43,6 +43,10 @@ export async function fetchSignInMethods(url: string, signal: AbortSignal): Prom
   return answer
 }
 
+/** Foxwarm Cloud's help page on the website, in the page's language. */
+export const cloudHelpUrl = (locale: string) =>
+  locale === 'zh-CN' ? 'https://foxwarm.net/zh/docs/cloud/' : 'https://foxwarm.net/docs/cloud/'
+
 export function rememberCloudSpace(cloud: boolean): void {
   try {
     if (cloud) localStorage.setItem(CLOUD_SPACE_STORAGE_KEY, '1')

@@ -81,6 +81,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `sessionSelector`, `editor` | The Session picker used in forms; the shared code editor |
 | `operator` | The hosted operator console (`src/operator`, a standalone page on the operator origin). It bundles only this area and `language`, resolves the language with `locale.ts` and has its own language selector; see [the console](./hosted-operator.md#console). |
 | `accounts` | The Foxwarm Cloud account pages (`src/accounts`, a standalone page on the account origin). Like the console, it bundles only this area and `language` and has its own language selector; see [account pages](./hosted-accounts.md#account-pages). |
+| `notifications` | Management › Notifications: browser permission, question notification modes and the idle-notification hint |
 | `members` | Management › Members: the section, members and invitations, the invite form, confirmations and the backend's refusals |
 | `agentTransfers` | [Management › Agent transfers](./webui-agent-transfers.md): export, progress and the export's report, frozen Agents and Unfreeze (also used by Management › Agents, the session list and New session), and the backend's refusals |
 | `agentTransferImport` | [Agent import](./webui-agent-transfer-import.md) in Management › Agent transfers, where the server offers it: the section, upload, preview, review, import progress and receipt, and the import's refusals |

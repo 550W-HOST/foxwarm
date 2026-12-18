@@ -33,5 +33,6 @@ export default {
   'sidebar.settings.reloadTitle': 'Reload app and clear service-worker/cache state first',
   'sidebar.settings.openLogs': 'Open logs',
   'sidebar.settings.signOut': 'Sign out',
+  'sidebar.settings.help': 'Help',
   'sidebar.settings.signOutFailed': 'Couldn’t sign out. Try again.',
 } as const

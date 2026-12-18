@@ -461,7 +461,24 @@ internal sealed class HttpServer
         {
             app.MapGet(
                 "/api/auth/session",
-                (HttpContext context) => Results.Ok(JsonData.WebNode(WebUiAccess.AuthPayload(context)))
+                async (HttpContext context) =>
+                {
+                    var payload = WebUiAccess.AuthPayload(context);
+                    if (payload["accountId"] is not null && authentication is not null)
+                    {
+                        // The profile only labels the menu; sign-in doesn't depend on it.
+                        try
+                        {
+                            if (await authentication.SignedInAccountAsync(context) is { } account)
+                                payload["account"] = account;
+                        }
+                        catch (Exception error) when (!context.RequestAborted.IsCancellationRequested)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("Signed-in account profile unavailable: {0}", error.Message);
+                        }
+                    }
+                    return Results.Ok(JsonData.WebNode(payload));
+                }
             );
             code?.Register(app);
         }

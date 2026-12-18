@@ -47,7 +47,17 @@ export interface TopicSubtree {
   requests: SubtreeRequests[]
 }
 
-export interface TopicSummary { id: string; displayName?: string | null; lastMessageTime?: number }
+export interface TopicSummary { id: string; displayName?: string | null; lastMessageTime?: number; messageCount?: number; busy?: boolean; queueLength?: number }
+
+/** A topic nobody has written in: no messages and nothing on the way. */
+export const isEmptyTopic = (topic: TopicSummary) => topic.messageCount === 0 && !topic.busy && !(topic.queueLength ?? 0)
+
+/** The newest empty topic, which New topic opens instead of starting another one. */
+export const emptyTopic = (topics: readonly TopicSummary[]): string | null => topics.find(isEmptyTopic)?.id ?? null
+
+/** The menu's topics: empty ones are left out, except the one that is open. */
+export const visibleTopics = (topics: readonly TopicSummary[], currentId: string | null) =>
+  topics.filter(topic => topic.id === currentId || !isEmptyTopic(topic))
 
 /**
  * A background Session's card state. Failures come first, then anything that waits on the user,
