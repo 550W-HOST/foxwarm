@@ -2,8 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
+using Foxwarm.Limits;
 using Foxwarm.Sessions;
-using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Sessions;
 
@@ -22,7 +22,7 @@ internal sealed class CommittedSessionCreationException(
 
 internal sealed partial class SessionManager
 {
-    internal JsonObject AgentMetadata => agents.MetadataSnapshot();
+    internal JsonObject AgentMetadataSnapshot => agents.MetadataSnapshot();
 
     public string[] Agents() => agents.List();
 
@@ -111,7 +111,7 @@ internal sealed partial class SessionManager
             try
             {
                 if (inheritMemory)
-                    agents.CopyIdentityMemory(
+                    await agents.CopyIdentityMemoryAsync(
                         SessionCreationDefaults.MemorySourceAgent(sourceSession?.Agent),
                         agentName
                     );
@@ -236,7 +236,8 @@ internal sealed partial class SessionManager
     {
         using var operation = TrackCreation();
         // The parent is stored by its canonical ID, as its authorization target names it.
-        var parent = parentSessionId is null ? null : await RequiredAsync(parentSessionId);
+        using var parentUse = parentSessionId is null ? null : await UseRequiredAsync(parentSessionId);
+        var parent = parentUse?.Owner;
         parentSessionId = parent?.Id;
         using var parentMutation = parent is null ? null : BeginOwnerMutation(parent);
         while (true)
@@ -342,6 +343,7 @@ internal sealed partial class SessionManager
                 "Child suffix must use only letters, numbers, hyphens and underscores."
             );
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
+        RequireRuntimeAvailable(runtime);
         if (
             fork
             && (
@@ -437,7 +439,7 @@ internal sealed partial class SessionManager
                             parentId,
                             child.Id,
                             inherited: false,
-                            ExecutionPlacement(child)
+                            child.Entry.WithState(SessionBoundary.Placement)
                         )
                         + "\nYou are a child session (new, empty context). "
                         + SessionBoundary.Completion(
@@ -542,7 +544,8 @@ internal sealed partial class SessionManager
     )
     {
         var targetId = ResolveSessionReference(source, requestedTarget);
-        var target = await RequiredAsync(targetId);
+        using var targetUse = await UseRequiredAsync(targetId);
+        var target = targetUse.Owner;
         if (toolArgs is not null)
             await AuthorizeToolAsync(
                 source,
@@ -574,7 +577,10 @@ internal sealed partial class SessionManager
         var taskRecipient = taskNotification?["recipient"]?.GetValue<string>();
         var taskHint =
             taskRecipient == "new"
-                ? "Task assignment from Foxwarm, not direct user input. Complete this task with the task tool when the assigned work is finished; completion automatically notifies the task creator. Do not send a separate routine completion message."
+                ? "Task assignment from Foxwarm, not direct user input. "
+                    + SessionBoundary.TaskCompletionGuidance(
+                        ExternalRuntimeState.IsExternal(target.Entry.Snapshot().AuthorityEnvelope)
+                    )
                 : "task notification from Foxwarm; not direct user input";
         var deliverySeq = selfSend ? null : DeliverySeqFor(source);
         var deliveryAttribute = deliverySeq is null
@@ -627,6 +633,13 @@ internal sealed partial class SessionManager
             && target.Registry.HasRunnableWork(target.Entry)
         )
             target.Registry.Trigger(target.Id);
+        if (!selfSend)
+            Overview.MessageDelivered(
+                target.Id,
+                source.Id,
+                taskId.Length > 0 ? taskId : null,
+                taskEvent.Length > 0 ? taskEvent : null
+            );
         // Only a send that wakes the parent is the child's report.
         if (
             relation == "direct-child"
@@ -676,7 +689,7 @@ internal sealed partial class SessionManager
                 externalRuntime: ExternalRuntimeState.ConditionName(snapshot.AuthorityEnvelope),
                 topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
             );
-            await session.Entry.SaveLane.CommitMemorySnapshotAsync(externalMemory);
+            await session.Entry.SaveLane.CommitMemorySnapshotAsync(externalMemory, memory.Profile);
             return ExternalRuntimeState.ConditionName(snapshot.AuthorityEnvelope);
         }
         var modelId = ConditionalMemory.ReadCurrentModelSnapshotId(
@@ -699,7 +712,7 @@ internal sealed partial class SessionManager
             selection: AgentMemory.Selection(snapshot.AuthorityEnvelope),
             topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
         );
-        await session.Entry.SaveLane.CommitMemorySnapshotAsync(value);
+        await session.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile);
         return modelId;
     }
 
@@ -721,6 +734,7 @@ internal sealed partial class SessionManager
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
+        RequireRuntimeAvailable(runtime);
         if (ExternalRuntimeState.IsExternalSelection(runtime) && forceModel is not null)
         {
             var name = ExternalRuntimeState.SelectionDisplayName(runtime);
@@ -753,9 +767,10 @@ internal sealed partial class SessionManager
         // User decision 2026-11-06: explicit or same-Agent parent (supplied by the caller as
         // initialNode; a timer's stored owner Node counts as one), Agent default, installation
         // default, then master. Legacy isolation bindings no longer place Sessions (R2).
-        var selectedNode = SessionCreationDefaults.PlacedNode(
-            timerCreation ? timerNode : initialNode,
-            agents.EffectiveDefaultNode(agentName)
+        var placedNode = timerCreation ? timerNode : initialNode;
+        var selectedNode = StartingNode(
+            SessionCreationDefaults.PlacedNode(placedNode, agents.EffectiveDefaultNode(agentName)),
+            placedNode is not null
         );
         return await WithCreationIdentityAsync(
             id,
@@ -810,8 +825,12 @@ internal sealed partial class SessionManager
                         state.AuthorityEnvelope["parentSessionId"] = parentId;
                     if (displayName is not null)
                         state.AuthorityEnvelope["displayName"] = displayName;
-                    state.AuthorityEnvelope["currentNode"] = selectedNode;
-                    if (agents.DefaultCwdFor(agentName, selectedNode) is { } defaultCwd)
+                    if (selectedNode is not null)
+                        state.AuthorityEnvelope["currentNode"] = selectedNode;
+                    if (
+                        selectedNode is not null
+                        && agents.DefaultCwdFor(agentName, selectedNode) is { } defaultCwd
+                    )
                         state.AuthorityEnvelope["cwd"] = defaultCwd;
                     if (model is not null)
                         state.AuthorityEnvelope["model"] = models.Canonical(model);
@@ -824,6 +843,8 @@ internal sealed partial class SessionManager
                     if (childDefaults?.Effort is string childEffort)
                         state.AuthorityEnvelope["childEffortDefault"] = childEffort;
                     state.AuthorityEnvelope["persistentMemorySnapshot"] = snapshotText;
+                    if (memory.Profile is { } profile)
+                        state.AuthorityEnvelope[AgentMemory.ProfileKey] = profile;
                     if (selectedFiles is not null)
                         state.AuthorityEnvelope["systemPromptFiles"] = new JsonArray(
                             selectedFiles
@@ -879,7 +900,33 @@ internal sealed partial class SessionManager
             slot =
                 identities.GetValueOrDefault(session.Id)
                 ?? throw new InvalidOperationException("Creation identity was not claimed.");
-        PublishOwner(session, slot);
+        HotOwnerBudget.Charge? charge = null;
+        if (Admission is { } admission)
+        {
+            try
+            {
+                using var immediate = HotOwnerBudget.WithoutWaiting();
+                charge = await admission.HotOwners.ReserveAsync(HotOwnerBudget.Estimate(
+                    HistoryJsonBytes(session.Entry.WithState(state => state.History.Snapshot()))));
+            }
+            catch (TenantLimitException)
+            {
+                await session.Entry.SaveLane.RetireAsync(session.AuthorityStore.Retire);
+                slot.CreatedCold = true;
+                TopologyChanged?.Invoke();
+                return;
+            }
+        }
+        try
+        {
+            PublishOwner(session, slot, charge: charge);
+        }
+        finally
+        {
+            // Returned only when the owner didn't become resident.
+            if (charge is not null && !OwnsHotCharge(charge))
+                charge.Dispose();
+        }
     }
 
     private (string? Model, string? Effort) ValidateModelSettings(
@@ -951,7 +998,7 @@ internal sealed partial class SessionManager
     private async Task<bool> IdReservedAsync(string id)
     {
         await EnsureIdentityStartupAsync();
-        if (archiveIdentities.IsReserved(id))
+        if (Storage.Identities.IsReserved(id))
             return true;
         lock (lifecycle)
             if (
@@ -971,35 +1018,7 @@ internal sealed partial class SessionManager
             || Storage.Authority.Exists(id)
         )
             return true;
-        var archive = Path.Combine(root, "state", "archive-store.sqlite");
-        if (!File.Exists(archive))
-            return false;
-        await using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = archive,
-                Mode = SqliteOpenMode.ReadOnly,
-                // A pool's prune timer would capture this caller's async context.
-                Pooling = false,
-            }.ToString()
-        );
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='archive_branches'";
-        var hasBranches = await command.ExecuteScalarAsync() is not null;
-        var hasReservations = SqliteArchiveMessageStore.HasReservationTable(connection);
-        command.CommandText =
-            "SELECT 1 FROM archive_messages WHERE session_id=$id UNION SELECT 1 FROM archive_blocks WHERE session_id=$id"
-            + (hasBranches ? " UNION SELECT 1 FROM archive_branches WHERE session_id=$id" : "")
-            + (
-                hasReservations
-                    ? " UNION SELECT 1 FROM archive_session_id_reservations WHERE session_id=$id OR canonical_session_id=$id"
-                    : ""
-            )
-            + " LIMIT 1";
-        command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteScalarAsync() is not null;
+        return await Storage.Archive.HasLifetimeRowsAsync(id);
     }
 
     private ISessionAuthority MakeStore(string id, string agent)
@@ -1014,7 +1033,7 @@ internal sealed partial class SessionManager
             id,
             agent,
             new SessionAuthorityCallbacks(
-                PublishProjection: snapshot => PublishCatalogSnapshot(snapshot, slot),
+                PublishProjection: snapshot => PublishCatalogSnapshotAsync(snapshot, slot),
                 MainFields: current => Catalog.Get(current),
                 CheckLifetime: current =>
                 {
@@ -1028,7 +1047,8 @@ internal sealed partial class SessionManager
                                 "Session authority lifetime has retired."
                             );
                 },
-                ArchiveCommitted: OnArchiveCommitted
+                ArchiveCommitted: OnArchiveCommitted,
+                ImageBlobs: limitedImageBlobs
             )
         );
     }

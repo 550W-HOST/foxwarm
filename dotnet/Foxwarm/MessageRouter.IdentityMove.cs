@@ -79,7 +79,8 @@ internal sealed partial class MessageRouter
             );
         }
         catch (Exception error)
-            when (error is InvalidDataException or InvalidOperationException or IOException)
+            when ((error is InvalidDataException or InvalidOperationException or IOException)
+                && (!publishReply || error is not AgentFrozenException))
         {
             var reply = "Move failed: " + error.Message;
             if (publishReply)

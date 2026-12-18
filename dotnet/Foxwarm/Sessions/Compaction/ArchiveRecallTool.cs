@@ -20,7 +20,11 @@ internal static class ArchiveRecallTool
                     "properties": {
                       "sessionId": {
                         "type": "string",
-                        "description": "Session for exact lookup or literal search. Defaults to this Session."
+                        "description": "Session for exact lookup, literal search or semantic search in one Session. Defaults to this Session."
+                      },
+                      "agentName": {
+                        "type": "string",
+                        "description": "Agent whose Sessions a semantic search covers; `*` for every Agent. Omit for this Agent."
                       },
                       "target": {
                         "type": "string",
@@ -225,6 +229,7 @@ internal static class ArchiveRecallTool
             var allowed = new[]
             {
                 "sessionId",
+                "agentName",
                 "target",
                 "vector_query",
                 "text_query",
@@ -268,6 +273,7 @@ internal static class ArchiveRecallTool
                 )
             )
                 throw new InvalidDataException("text_query must be a nonempty literal string.");
+            SessionManager.ValidateVectorScopeArguments(args);
             var id = SessionGoal.Trim(SessionWait.Text(args["sessionId"]) ?? source.Id);
             if (id.Length == 0)
                 id = source.Id;
@@ -718,7 +724,7 @@ internal static class ArchiveRecallTool
     }
 
     private static JsonObject Literal(
-        SqliteArchiveMessageStore archive,
+        IArchiveSession archive,
         string id,
         JsonObject args,
         RecallActiveContext? active,

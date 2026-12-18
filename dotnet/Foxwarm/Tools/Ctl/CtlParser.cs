@@ -84,10 +84,26 @@ internal static partial class CtlParser
     internal static CtlDescription? Describe(JsonObject args) =>
         Parse(args) switch
         {
+            CtlTarget { Source: "node" } target => DescribeCall(NodeToolCall(target)),
             CtlTarget target => new(target.Source, target.Name, target.Args, null, null),
             CtlCall call => DescribeCall(call.Descriptor),
             _ => null,
         };
+
+    // A command naming a Node tool takes the Node from its `nodeId` argument (the Session's
+    // current Node when omitted) and passes the rest as the tool's arguments.
+    internal static JsonObject NodeToolCall(CtlTarget target)
+    {
+        var args = (JsonObject)target.Args.DeepClone();
+        var descriptor = new JsonObject { ["source"] = "node", ["name"] = target.Name };
+        if (args["nodeId"] is { } node)
+        {
+            args.Remove("nodeId");
+            descriptor["nodeId"] = node;
+        }
+        descriptor["args"] = args;
+        return descriptor;
+    }
 
     // The name a ctl call is shown under: the command path (noun verb) of a command naming a
     // capability; for `tool call`, the command path of a builtin target (its name when it has
@@ -526,6 +542,18 @@ internal static partial class CtlParser
     // changes what an existing command means.
     private static string OptionSuggestion(CtlCommand command, string flag)
     {
+        if (command.Path == "history recall")
+        {
+            switch (flag)
+            {
+                case "literal" or "literal-query":
+                    return " Use `--text-query` for a literal search in one Session.";
+                case "query":
+                    return " Use `--text-query` for a literal search in one Session or `--vector-query` for semantic search.";
+                case "count":
+                    return " Use `--limit` for search results only.";
+            }
+        }
         var names = command
             .Parameters.Select(parameter => parameter.FlagName)
             .Where(name =>
@@ -678,7 +706,11 @@ internal static partial class CtlParser
             if (command is { Source: "builtin", Name: "run_skill" } && assigned.ContainsKey("skillName"))
             {
                 var skill = new JsonObject();
-                foreach (var parameter in command.Parameters.Where(parameter => parameter.Name is "skillName" or "agentName"))
+                foreach (
+                    var parameter in command.Parameters.Where(parameter =>
+                        parameter.Name is "skillName" or "agentName" or "grant"
+                    )
+                )
                     if (assigned.TryGetPropertyValue(parameter.Name, out var value))
                         SetPath(skill, parameter.Arg, value?.DeepClone());
                 return new CtlSkillHelp(command, skill);
@@ -696,9 +728,24 @@ internal static partial class CtlParser
         if (bound.Literal)
             return new CtlUser(command, assigned);
         var mapped = command.Fixed is { } fixedArgs ? (JsonObject)fixedArgs.DeepClone() : [];
+        // Options that fill the same argument (`--agent` and `--all-agents`) exclude each other.
+        var filled = new Dictionary<string, CtlParameter>(StringComparer.Ordinal);
         foreach (var parameter in command.Parameters)
             if (assigned.TryGetPropertyValue(parameter.Name, out var value))
+            {
+                if (parameter.Const is { } constant)
+                {
+                    if (value?.GetValueKind() != System.Text.Json.JsonValueKind.True)
+                        continue;
+                    value = constant;
+                }
+                if (filled.TryGetValue(parameter.Arg, out var other))
+                    throw new InvalidDataException(
+                        $"`{Label(other)}` and `{Label(parameter)}` cannot be combined."
+                    );
+                filled[parameter.Arg] = parameter;
                 SetPath(mapped, parameter.Arg, value?.DeepClone());
+            }
         return command.Local switch
         {
             "tool-search" => new CtlSearch(command, mapped),

@@ -1,17 +1,16 @@
+import type { CodeFileOwner } from '../../../shared/src/codeFileTarget';
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity';
-export type FoxwarmOpenRequest =
-  | { kind: 'addFolder'; nodeId: string; path: string }
-  | { kind: 'openFile'; nodeId: string; path: string; cwd?: string; startLine?: number; startColumn?: number; endLine?: number }
+export type FoxwarmOpenRequest = CodeFileOwner & (
+  | { kind: 'addFolder'; path: string }
+  | { kind: 'openFile'; path: string; cwd?: string; startLine?: number; startColumn?: number; endLine?: number }
+)
+export type NormalizedFoxwarmOpenRequest = FoxwarmOpenRequest
 
-export type NormalizedFoxwarmOpenRequest =
-  | { kind: 'addFolder'; nodeId: string; path: string }
-  | { kind: 'openFile'; nodeId: string; path: string; cwd?: string; startLine?: number; startColumn?: number; endLine?: number }
-
-export function normalizeFoxwarmAbsolutePath(value: unknown): string {
+export function normalizeFoxwarmAbsolutePath(value: unknown, preserveSpacing = false): string {
   if (typeof value !== 'string') {
     throw new Error('Foxwarm path must be a string.')
   }
-  const trimmed = value.trim()
+  const trimmed = preserveSpacing ? value : value.trim()
   if (!trimmed.startsWith('/') || trimmed.includes('\0')) {
     throw new Error('Foxwarm path must be an absolute POSIX path.')
   }
@@ -41,14 +40,14 @@ export function normalizeFoxwarmOpenRequest(value: unknown): NormalizedFoxwarmOp
     throw new Error('Invalid Foxwarm open request.')
   }
   const request = value as Record<string, unknown>
-  if (typeof request.nodeId !== 'string' || !isCoreNodeId(request.nodeId)) {
+  if (request.agentFiles === true ? request.nodeId !== undefined : !isCoreNodeId(request.nodeId)) {
     throw new Error('Foxwarm node id is invalid.')
   }
-  const nodeId = request.nodeId
-  const path = normalizeFoxwarmAbsolutePath(request.path)
+  const owner: CodeFileOwner = request.agentFiles === true ? { agentFiles: true } : { nodeId: request.nodeId as string }
+  const path = normalizeFoxwarmAbsolutePath(request.path, owner.agentFiles)
 
   if (request.kind === 'addFolder') {
-    return { kind: 'addFolder', nodeId, path }
+    return { kind: 'addFolder', ...owner, path }
   }
   if (request.kind === 'openFile') {
     const startLine = normalizeLine(request.startLine, 'startLine')
@@ -62,9 +61,9 @@ export function normalizeFoxwarmOpenRequest(value: unknown): NormalizedFoxwarmOp
     }
     return {
       kind: 'openFile',
-      nodeId,
+      ...owner,
       path,
-      ...(request.cwd !== undefined ? { cwd: normalizeFoxwarmAbsolutePath(request.cwd) } : {}),
+      ...(request.cwd !== undefined ? { cwd: normalizeFoxwarmAbsolutePath(request.cwd, owner.agentFiles) } : {}),
       ...(startLine !== undefined ? { startLine } : {}),
       ...(startColumn !== undefined ? { startColumn } : {}),
       ...(endLine !== undefined ? { endLine } : {}),

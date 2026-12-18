@@ -332,14 +332,14 @@ internal static class SessionBoundary
         string parent,
         string current,
         bool inherited,
-        (string Node, string? Cwd) placement
+        string placement
     ) => Opening(inherited ? "history-inherited" : "new-child", parent, current, placement);
 
     /// <summary>Opening marker for a fresh Session the user created under a parent.</summary>
     internal static string UserChildCreated(
         string parent,
         string current,
-        (string Node, string? Cwd) placement
+        string placement
     ) => Opening("user-child-created", parent, current, placement);
 
     internal static string UserChildNotice(string parent) =>
@@ -350,32 +350,36 @@ internal static class SessionBoundary
     /// welcome so provider history starts with a user turn and the welcome reads as
     /// the model's own answer to it.
     /// </summary>
-    internal static string FirstRunOpening(string current, (string Node, string? Cwd) placement) =>
-        $"<foxwarm-system kind=\"session-boundary\" event=\"first-run\" currentSessionId=\"{Escape(current)}\"{Placement(placement.Node, placement.Cwd)} time=\"{LocalTime()}\" />\n"
+    internal static string FirstRunOpening(string current, string placement) =>
+        $"<foxwarm-system kind=\"session-boundary\" event=\"first-run\" currentSessionId=\"{Escape(current)}\"{placement} time=\"{LocalTime()}\" />\n"
         + "Foxwarm's first-run setup has just finished, and the user is opening this default Session for the first time. Welcome them, briefly explain how Foxwarm works, and ask what to call them and what they mainly want to use Foxwarm for.";
 
     private static string Opening(
         string boundary,
         string parent,
         string current,
-        (string Node, string? Cwd) placement
+        string placement
     ) =>
-        $"<foxwarm-system kind=\"session-boundary\" event=\"{boundary}\" parentSessionId=\"{Escape(parent)}\" currentSessionId=\"{Escape(current)}\"{Placement(placement.Node, placement.Cwd)} time=\"{LocalTime()}\" />";
+        $"<foxwarm-system kind=\"session-boundary\" event=\"{boundary}\" parentSessionId=\"{Escape(parent)}\" currentSessionId=\"{Escape(current)}\"{placement} time=\"{LocalTime()}\" />";
 
     internal static string Placement(SessionState state) =>
-        Placement(
-            SessionManager.ResolveExecutionNode(state.AuthorityEnvelope),
-            SessionWait.Text(state.AuthorityEnvelope["cwd"])
-        );
+        Placement(state.AuthorityEnvelope, state.MasterNode);
+
+    internal static string NodeLabel(string resolved, bool masterNode) =>
+        SessionManager.PresentedNode(resolved, masterNode) ?? "(none)";
 
     /// <summary>Execution placement attributes shared by opening and compaction markers.</summary>
-    internal static string Placement(string node, string? cwd) =>
-        $" currentNode=\"{PlacementValue(node)}\""
-        + (string.IsNullOrEmpty(cwd) ? "" : $" cwd=\"{PlacementValue(cwd)}\"");
+    internal static string Placement(JsonObject authority, bool masterNode)
+    {
+        var node = NodeLabel(SessionManager.ResolveExecutionNode(authority), masterNode);
+        var cwd = SessionWait.Text(authority["cwd"]);
+        return $" currentNode=\"{PlacementValue(node)}\""
+            + (string.IsNullOrEmpty(cwd) ? "" : $" cwd=\"{PlacementValue(cwd)}\"");
+    }
 
     // Node IDs and paths are locators: escape without normalizing whitespace so the
     // decoded attribute equals the stored value. Control characters use references.
-    private static string PlacementValue(string value)
+    internal static string PlacementValue(string value)
     {
         var escaped = new StringBuilder(value.Length);
         foreach (var character in value)
@@ -394,6 +398,16 @@ internal static class SessionBoundary
         return escaped.ToString();
     }
 
+    // Shared by the Task assignment hint and a Task-linked child's boundary. External runtimes
+    // accept only currentSessionTurnAction=continue, so they don't get the end_turn sentence.
+    internal static string TaskCompletionGuidance(bool externalRuntime) =>
+        "Complete this task with the task tool when the assigned work is finished; completion automatically notifies the task creator, so don't send a separate completion message or restate the result in a reply."
+        + (
+            externalRuntime
+                ? ""
+                : " If no other assigned work remains, pass currentSessionTurnAction=\"end_turn\" with the completion."
+        );
+
     internal static string Completion(
         string parent,
         string? taskId = null,
@@ -401,7 +415,8 @@ internal static class SessionBoundary
     )
     {
         if (taskId is not null)
-            return $"This Session is linked to task {Escape(taskId)}. When the work is complete, complete the task with the task tool; completion automatically notifies the task creator. Do not send a separate routine completion message.";
+            return $"This Session is linked to task {Escape(taskId)}. "
+                + TaskCompletionGuidance(externalRuntime);
         var args =
             $"sessionId: `{parent}`, message: \"...\", currentSessionTurnAction: \"{(externalRuntime ? "continue" : "end_turn")}\"";
         if (externalRuntime)

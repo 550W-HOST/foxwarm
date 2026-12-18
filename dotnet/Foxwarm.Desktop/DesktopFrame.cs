@@ -26,6 +26,7 @@ internal sealed class DesktopFrame
     private readonly Func<string, bool> isAppUri;
     private readonly bool codeWindow;
     private readonly Action<FrameRect>? instanceMenu;
+    private readonly Action? closeWindow;
     private CoreWebView2? core;
     private Uri? scope;
     private string? scriptId;
@@ -38,13 +39,15 @@ internal sealed class DesktopFrame
         WebView2 view,
         Func<string, bool> isAppUri,
         DesktopWindowFrame frameKind = DesktopWindowFrame.WebUi,
-        Action<FrameRect>? instanceMenu = null
+        Action<FrameRect>? instanceMenu = null,
+        Action? closeWindow = null
     )
     {
         this.window = window;
         this.view = view;
         this.isAppUri = isAppUri;
         this.instanceMenu = instanceMenu;
+        this.closeWindow = closeWindow;
         codeWindow = frameKind == DesktopWindowFrame.Code;
         var bar = window.AppWindow.TitleBar;
         bar.ExtendsContentIntoTitleBar = true;
@@ -92,9 +95,11 @@ internal sealed class DesktopFrame
             var message = DesktopFrameRegions.Parse(json);
             if (message is null)
             {
-                // Only while the window is active, so a page in the background can't pop it up.
+                // Only while the window is active, so a page in the background can't pop it up or close it.
                 if (active && instanceMenu is not null && DesktopInstanceMenuRequest.Parse(json) is { } request)
                     instanceMenu(request.Anchor);
+                else if (active && closeWindow is not null && DesktopCloseWindowRequest.Matches(json))
+                    closeWindow();
                 return;
             }
             regions = message;
@@ -102,8 +107,12 @@ internal sealed class DesktopFrame
             ApplyButtonColors(message.Dark);
             ApplyRegions();
         };
+        // The blank page behind a native message (stopped, unreachable) is titled with its URL.
         core.DocumentTitleChanged += (_, _) =>
-            window.Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "Foxwarm" : core.DocumentTitle;
+            window.Title =
+                string.IsNullOrWhiteSpace(core.DocumentTitle) || DesktopNavigation.IsBlank(core.Source)
+                    ? "Foxwarm"
+                    : core.DocumentTitle;
         core.NavigationStarting += (_, _) =>
         {
             // A new document has no drag surfaces until it reports them.

@@ -50,6 +50,7 @@ public sealed class ResponsesStreamCallbacks
     public Action<ResponsesStreamProgress>? OnProgress { get; init; }
     public Action<int, JsonObject>? OnOutputItemDone { get; init; }
     public Action? OnResponseCompleted { get; init; }
+    internal Action<JsonObject>? ReportPlatformUsage { get; init; }
     public Action? OnMeaningfulProgress { get; init; }
     public Action? OnImageGenerationActivity { get; init; }
     public Action<JsonObject>? OnSafetyBuffering { get; init; }
@@ -116,6 +117,20 @@ public sealed class ResponsesEventAccumulator
     private readonly SortedDictionary<int, JsonObject> outputItems = new();
     private readonly Dictionary<(int Output, int Summary), string> summaryParts = new();
     private JsonObject? completedResponse;
+    private int remainingSparseSlots = 4096;
+    private void GrowTo(JsonArray array, int index)
+    {
+        var missing = (long)index - array.Count;
+        if (index < 0 || missing > remainingSparseSlots)
+        {
+            MainLog.Diagnostic("Responses stream exceeded its sparse array position allowance.", failure: true);
+            throw new InvalidDataException("The model's response was too large to process.");
+        }
+        if (missing < 0) return;
+        remainingSparseSlots -= (int)missing;
+        while (array.Count <= index) array.Add(null);
+    }
+
     private string lastSummaryText = "";
 
     public ResponsesEventAccumulator(ResponsesStreamCallbacks? callbacks = null) =>
@@ -129,6 +144,10 @@ public sealed class ResponsesEventAccumulator
     {
         var eventNode = (JsonObject)input.DeepClone();
         var type = String(eventNode, "type");
+        if (type is "response.completed" or "response.failed" or "response.incomplete"
+            && eventNode["response"] is JsonObject terminal
+            && (terminal["usage"] is JsonObject || terminal["tool_usage"] is JsonObject))
+            callbacks?.ReportPlatformUsage?.Invoke(terminal);
         var outputIndex = Int(eventNode, "output_index");
         var contentIndex = Int(eventNode, "content_index");
         var summaryIndex = Int(eventNode, "summary_index") ?? 0;
@@ -259,8 +278,7 @@ public sealed class ResponsesEventAccumulator
                             annotationPart["annotations"] = annotations;
                         }
                         var index = Int(eventNode, "annotation_index") ?? annotations.Count;
-                        while (annotations.Count <= index)
-                            annotations.Add(null);
+                        GrowTo(annotations, index);
                         annotations[index] = annotation.DeepClone();
                         EmitProgress();
                     }
@@ -494,8 +512,7 @@ public sealed class ResponsesEventAccumulator
             content = new JsonArray();
             item["content"] = content;
         }
-        while (content.Count <= contentIndex)
-            content.Add(null);
+        GrowTo(content, contentIndex);
         content[contentIndex] = MergeContent(content[contentIndex] as JsonObject, incoming);
         return content[contentIndex] as JsonObject;
     }
@@ -865,7 +882,8 @@ public static class ResponsesSseCollector
     {
         var accumulator = new ResponsesEventAccumulator(callbacks);
         await OpenAISseReader
-            .ReadAsync(stream, cancellationToken, accumulator.Consume, callbacks, ownership)
+            .ReadAsync(stream, cancellationToken, accumulator.Consume, callbacks, ownership,
+                eventBytes: HostedResponsesTools.MaxWireEventBytes, responseBytes: HostedResponsesTools.MaxWireResponseBytes)
             .ConfigureAwait(false);
         return accumulator.CompleteAtEof();
     }

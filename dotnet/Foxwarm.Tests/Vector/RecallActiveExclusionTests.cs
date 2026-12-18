@@ -4,6 +4,7 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Tests;
 
 [Collection("Vector native")]
+[Trait("Backend", "neutral")]
 public sealed class RecallActiveExclusionTests
 {
     private static async Task<string> Recall(
@@ -54,19 +55,7 @@ public sealed class RecallActiveExclusionTests
             2000
         );
         owner.Archive.WriteBlocks([block]);
-        var active = new[] { block.ToMessage(), owner.History()[^1] };
-        await owner.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
-        {
-            var history = SessionHistory.FromJson(active);
-            return new CanonicalAppendPreparation(
-                state.Snapshot() with
-                {
-                    History = history,
-                },
-                [],
-                live => live.History.Reset(history)
-            );
-        });
+        await VectorFixture.ReplaceActiveAsync(owner, block.ToMessage(), owner.History()[^1].AsObject());
     }
 
     [Fact]

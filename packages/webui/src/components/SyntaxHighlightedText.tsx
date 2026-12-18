@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { inferSimpleLanguage, type SimpleLanguage } from '../utils/languages'
+import { tokenizeYaml } from './yamlTokens'
 
 const tokenClass = {
   comment: 'text-fw-syntax-comment italic',
@@ -31,9 +32,8 @@ function buildCodeRegex(language: SimpleLanguage): RegExp | null {
   if (language === 'plaintext') return null
   if (language === 'html' || language === 'xml') return /(<!--[\s\S]*?-->|<\/?[A-Za-z][^>\s/]*(?:\s+[^>]*)?\/?>|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g
   if (language === 'json') return /("(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b(?:true|false|null)\b)/g
-  if (language === 'css') return /(\/\*[\s\S]*?\*\/|#[0-9a-fA-F]{3,8}\b|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[.#]?[A-Za-z_-][\w-]*(?=\s*:)|-?\b\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|s|ms)?\b|\b(?:important|inherit|initial|unset|auto|none|block|inline|flex|grid|absolute|relative|fixed|sticky)\b)/g
+  if (language === 'css') return /(\/\*[\s\S]*?\*\/|#[0-9a-fA-F]{3,8}\b|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<![\w.#-])[.#]?[A-Za-z_-][\w-]*(?=\s*:)|-?\b\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|s|ms)?\b|\b(?:important|inherit|initial|unset|auto|none|block|inline|flex|grid|absolute|relative|fixed|sticky)\b)/g
   if (language === 'markdown') return /(<!--[\s\S]*?-->|`[^`]*`|\*\*[^*]+\*\*|^\s{0,3}#{1,6}\s.*$|\[[^\]]+\]\([^)]*\))/gm
-  if (language === 'yaml') return /(#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|^\s*[A-Za-z0-9_.-]+(?=\s*:)|\b(?:true|false|null|yes|no|on|off)\b|-?\b\d+(?:\.\d+)?\b)/gm
   if (language === 'shell' || language === 'dockerfile') return /(#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\$\{?[A-Za-z_][\w]*\}?|\b(?:ARG|CMD|COPY|DO|ELSE|ENV|EXPOSE|FI|FOR|FROM|RUN|WORKDIR|case|do|done|elif|else|esac|export|fi|for|function|if|in|local|then|while)\b|-?\b\d+(?:\.\d+)?\b)/gm
 
   const keywords = language === 'python'
@@ -50,8 +50,10 @@ function buildCodeRegex(language: SimpleLanguage): RegExp | null {
               ? SQL_KEYWORDS
               : JS_TS_KEYWORDS
 
+  // Python and Ruby comment with `#`; in Python `//` is floor division.
+  const comments = language === 'python' || language === 'ruby' ? '#.*$' : '//.*$|/\\*[\\s\\S]*?\\*/'
   return new RegExp(
-    '(//.*$|/\\*[\\s\\S]*?\\*/|"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|`(?:\\\\.|[^`\\\\])*`|' +
+    '(' + comments + '|"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|`(?:\\\\.|[^`\\\\])*`|' +
       keywordPattern(keywords) +
       '|-?\\b\\d+(?:\\.\\d+)?\\b)',
     'gm'
@@ -68,14 +70,22 @@ function classifyToken(language: SimpleLanguage, value: string): TokenKind {
   if (/^-?\d/.test(value) || /^#[0-9a-fA-F]/.test(value)) return 'number'
   if (/^<\/?/.test(value)) return 'tag'
   if (language === 'css' && /^[.#]?[A-Za-z_-][\w-]*$/.test(value)) return 'property'
-  if (language === 'yaml' && /^[\sA-Za-z0-9_.-]+$/.test(value) && value.trim() === value) return 'property'
   if (/^(?:true|false|null|yes|no|on|off)$/i.test(value)) return 'literal'
   if (/^\$/.test(value)) return 'property'
   return 'keyword'
 }
 
-export function SyntaxHighlightedText({ text, filePath }: { text: string; filePath?: string }): ReactNode {
-  const language = inferSimpleLanguage(filePath)
+/**
+ * Lexically highlighted text in the language of `filePath`, or of `language` when given. Memoized:
+ * a long source or argument text is tokenized again only when it changes.
+ */
+export const SyntaxHighlightedText = memo(function SyntaxHighlightedText({ text, filePath, language: explicit }: { text: string; filePath?: string; language?: SimpleLanguage }): ReactNode {
+  const language = explicit ?? inferSimpleLanguage(filePath)
+  if (language === 'yaml' && text) {
+    return <>{tokenizeYaml(text).map((token, index) => token.kind
+      ? <span key={index} className={tokenClass[token.kind]}>{token.text}</span>
+      : token.text)}</>
+  }
   const regex = buildCodeRegex(language)
 
   if (!regex || !text) return <>{text}</>
@@ -97,4 +107,4 @@ export function SyntaxHighlightedText({ text, filePath }: { text: string; filePa
 
   if (lastIndex < text.length) nodes.push(text.slice(lastIndex))
   return <>{nodes}</>
-}
+})

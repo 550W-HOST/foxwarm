@@ -12,8 +12,11 @@ internal sealed partial class TextRedactor
     // A detection service may accept only a few requests at a time and answer 429 beyond that
     // instead of queueing. Requests from every Session share one limit per endpoint
     // (`maxConcurrency`), so they wait for each other here rather than failing each other's
-    // attempts. Changing the limit starts a new queue; calls already admitted finish.
-    private static readonly ConcurrentDictionary<
+    // attempts. Changing the limit starts a new queue; calls already admitted finish. The
+    // queues belong to the installation's redactor (InstanceSecrets.TextRedactor), so hosted
+    // tenants in one process never wait for each other's detection calls, and a retired tenant's
+    // queues go with it.
+    private readonly ConcurrentDictionary<
         (Uri Endpoint, int Limit),
         SemaphoreSlim
     > EndpointQueues = new();
@@ -133,7 +136,7 @@ internal sealed partial class TextRedactor
                     "Bearer",
                     options.ApiKey
                 );
-            using var response = await http.SendAsync(request, deadline.Token)
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -146,7 +149,7 @@ internal sealed partial class TextRedactor
                     kind: TextRedactionFailureKind.ForStatus(status)
                 );
             }
-            var result = JsonNode.Parse(await response.Content.ReadAsStringAsync(deadline.Token));
+            var result = JsonNode.Parse(await Net.BoundedResponse.ReadTextAsync(response.Content, Net.BoundedResponse.JsonBytes, "text detection", deadline.Token));
             if (
                 result is not JsonObject data
                 || SessionWait.Text(data["offset_unit"]) != "utf8_bytes"
@@ -196,6 +199,15 @@ internal sealed partial class TextRedactor
                 kind: TextRedactionFailureKind.Timeout
             );
         }
+        catch (HttpRequestException error)
+            when (Foxwarm.Net.EgressFailure.Reason(error) is { } reason)
+        {
+            throw new TextRedactionException(
+                "Text detection connection failed; no model request was sent. " + reason,
+                Foxwarm.Net.EgressDeniedException.Find(error) is null,
+                kind: TextRedactionFailureKind.Connection
+            );
+        }
         catch (HttpRequestException)
         {
             throw new TextRedactionException(
@@ -203,6 +215,10 @@ internal sealed partial class TextRedactor
                 true,
                 kind: TextRedactionFailureKind.Connection
             );
+        }
+        catch (InvalidDataException error)
+        {
+            throw new TextRedactionException(error.Message, false, kind: TextRedactionFailureKind.InvalidResponse);
         }
         catch (IOException)
         {

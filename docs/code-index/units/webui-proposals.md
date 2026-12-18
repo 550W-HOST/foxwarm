@@ -9,7 +9,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 
 ## Placement
 
-- **Proposals tab.** A singleton workbench tab (`system:proposals`, type `proposals`) beside Tasks, opened from the Sidebar navigation row (`Lightbulb`, with the open count as trailing text), the collapsed rail (count shown as a dot), the mobile More menu and popups (`foxwarmPopup=proposals`). Proposals are decisions waiting for the administrator across Agents, like Tasks, so they get their own entry rather than a System section; the count makes waiting decisions visible.
+- **Proposals** is a [Management](./webui-management.md) section with shortcuts in the Sidebar navigation row (open count), collapsed rail (dot) and mobile More menu, plus the `foxwarmPopup=proposals` leaf. The count makes decisions waiting for the administrator visible across Agents.
 - **Per-Agent settings** are a side panel of the same view (header button, a group's settings button, a proposal's target Agent link), not part of Agent settings, so turning review on happens where its results appear.
 - **Review** starts from a Session's sidebar menu (`Review recent work`, from the watermark) and from a compaction card's header button (`B#id`; hidden for inherited blocks). Both hand a request to the Session's review bar (`requestSessionReview`), which shows progress, cancel and the result above that Session's conversation.
 
@@ -21,7 +21,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 | `useProposalChanges` / `useProposalRead` | Reread (debounced) on the realtime `proposals-changed` notice and on reconnect; latest request wins |
 | `useProposalSummary` / `useOpenProposalCount` / `refreshProposalSummary` | One shared installation-wide summary (open count, Sessions with a running review) for the navigation entries and every review bar: read with the first subscriber, reread on `proposals-changed` and reconnect; reads are numbered so a bar can wait for one issued after its own start or cancel |
 | `requestSessionReview` / `useSessionReviewRequests` | Hand a review request to a Session's review bar, kept until the bar mounts |
-| `openProposals` / `OPEN_PROPOSALS_EVENT` | Ask App to open the view on a run's proposals, one proposal or an Agent's settings |
+| `openProposals` / `OPEN_PROPOSALS_EVENT` | Ask App to open the view on a run's proposals, one proposal or an Agent's settings. The view consumes the jump once, so reopening the section does not reapply it |
 | `ProposalsView` | Status tabs (Open with count, Accepted, Rejected, Stale), Agent filter, a run filter, groups by target Agent with each Agent's review state and a Turn on action, empty states that say when review is off and offer to turn it on |
 | `ProposalDetailPanel` | Rule, reason, file, the Agents the change reaches, source, changes with three lines of current-file context, evidence that opens the source Session at the cited message or block start, decisions, and the actions |
 | `AgentReviewPanel` | Review and weekly fact-promotion switches, Agent family, run now / cancel, recent runs with status, Session and produced proposals |
@@ -40,6 +40,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 
 ## Behavior
 
+- **Shared skills.** The `@skills` group shows [installation-wide proposals](./proposals.md#shared-skill-proposals) without Agent settings. Direct submissions identify the source Session and the reason. Source-Agent filters and the existing decision flow apply.
 - **Accept.** A `rebase` preview shows a warning in the detail and Accept opens a confirmation dialog with the change in its current-file context; confirming sends `rebase: true`. A `needs-rebase` outcome (the file changed after the detail loaded) opens the same dialog. A stale proposal shows why and offers only Reject.
 - **Note.** Accept becomes Hand off as a task, with a Session selector defaulting to `<agent>/main` and an optional note.
 - **Edit and accept.** Each replacement shows the text it replaces and an editable replacement (a new skill file: its content); the server revalidates and an error stays in the panel. Edited decisions show an Edited chip and the applied version.
@@ -53,7 +54,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 
 ## Copy and i18n
 
-All strings are in the `proposals` catalog area and `sidebar.nav.proposals*`; the Chinese terms for Proposal, Review, Fact promotion and Stale are in the glossary ([WebUI i18n](./webui-i18n.md)). Workbench tab titles stay as stored, like the other singleton tabs.
+All strings are in the `proposals` catalog area and `sidebar.nav.proposals*`; the Chinese terms for Proposal, Review, Fact promotion and Stale are in the glossary ([WebUI i18n](./webui-i18n.md)). Management updates detached tab titles on locale change.
 
 ## Tests
 

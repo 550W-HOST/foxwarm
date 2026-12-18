@@ -206,6 +206,56 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.click(statusButton)
     await page.waitForSelector(PANEL)
 
+    // Ctrl+B collapses and expands the sidebar, also from the composer.
+    const sidebarShortcut = async () => { await page.keyboard.down('Control'); await page.keyboard.press('KeyB'); await page.keyboard.up('Control') }
+    const composer = `.foxwarm-chat-root[data-chat-session-id="${coord}"] .foxwarm-chat-composer-textarea`
+    await page.focus(composer)
+    assert.equal(await page.$eval(composer, element => element === document.activeElement), true)
+    await sidebarShortcut()
+    await page.waitForSelector('.foxwarm-sidebar-rail')
+    await sidebarShortcut()
+    await page.waitForSelector('[data-sidebar-brand]')
+    // A held key acts once.
+    await page.evaluate(() => { window.__repeats = 0; window.addEventListener('keydown', event => { if (event.repeat) window.__repeats++ }, true) })
+    await page.keyboard.down('Control')
+    for (let i = 0; i < 4; i++) await page.keyboard.down('KeyB')
+    await page.keyboard.up('KeyB')
+    await page.keyboard.up('Control')
+    await page.waitForSelector('.foxwarm-sidebar-rail')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(await page.evaluate(() => window.__repeats), 3)
+    assert.ok(await page.$('.foxwarm-sidebar-rail'), 'repeats toggle nothing')
+    // The expanded sidebar mounts the creation menu again. With only the main Agent it asks the
+    // server whether New session creates directly (no other runtime available) and opens the
+    // dialog until the answer arrives. Choose the control that opens the dialog from that answer,
+    // so the click doesn't race it.
+    const setupStatus = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/setup/status'))
+    await sidebarShortcut()
+    await page.waitForSelector('[data-sidebar-brand]')
+    const { capabilities } = await (await setupStatus).json()
+    const direct = ![capabilities?.claudeCode, ...(capabilities?.acpRuntimes ?? [])].some(runtime => runtime?.available === true)
+    // While a modal dialog is open the layout shortcuts do nothing, so the form keeps its draft:
+    // right after it opens, before it moves focus into itself; with focus on one of its controls;
+    // and after a click on its blank space, which moves focus to the body.
+    const creation = await page.waitForSelector(`.foxwarm-sidebar-panel button[aria-label="${direct ? 'New session options' : 'New session'}"]`)
+    await creation.click()
+    await page.waitForSelector('form[role="dialog"]')
+    const layoutKeys = async () => {
+      await sidebarShortcut()
+      await shortcut()
+      await new Promise(resolve => setTimeout(resolve, 300))
+      assert.deepEqual(await page.evaluate(() => [!!document.querySelector('form[role="dialog"]'), !!document.querySelector('[data-sidebar-brand]'), !!document.querySelector('[data-session-panel]')]), [true, true, true])
+    }
+    await layoutKeys()
+    await page.focus('form[role="dialog"] button[data-creation-agent]')
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('form[role="dialog"]')), true)
+    await layoutKeys()
+    await page.click('#creation-dialog-title')
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true)
+    await layoutKeys()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('form[role="dialog"]'))
+
     // The separator resizes it from the keyboard; width and open state survive a reload.
     const width = () => page.$eval('[data-session-panel-frame]', element => Math.round(element.getBoundingClientRect().width))
     assert.equal(await width(), 340)
@@ -280,6 +330,17 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.waitForSelector(`[data-session-panel="${research}"]`)
     await shot(page, 'split-light')
     await page.click(messagesOf(coord))
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    // The mouse's back and forward buttons over the other pane step through history without
+    // activating that pane first, which would add its route and drop the forward entries.
+    const hash = () => page.evaluate(() => decodeURIComponent(location.hash))
+    assert.equal(await hash(), `#tab/chat:${coord}`)
+    const right = await page.$eval(messagesOf(research), element => { const box = element.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 } })
+    const sideButton = async button => { await page.mouse.move(right.x, right.y); await page.mouse.down({ button }); await page.mouse.up({ button }) }
+    await sideButton('back')
+    await page.waitForFunction(id => decodeURIComponent(location.hash) === `#tab/chat:${id}`, {}, research)
+    await sideButton('forward')
+    await page.waitForFunction(id => decodeURIComponent(location.hash) === `#tab/chat:${id}`, {}, coord)
     await page.waitForSelector(`[data-session-panel="${coord}"]`)
     if (shots) {
       await page.evaluate(() => localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'dark' })))

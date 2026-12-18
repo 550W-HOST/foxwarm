@@ -57,7 +57,13 @@ internal sealed partial class MessageRouter
             output +=
                 $"`{sid}`"
                 + (SessionWait.Text(row["displayName"]) is { } display ? " (" + display + ")" : "")
-                + $" - {row["messageCount"]} msgs - node: `{SessionWait.Text(row["currentNode"]) ?? "master"}`"
+                + $" - {row["messageCount"]} msgs - node: "
+                // Null without a master Node is a Session without a Node.
+                + (
+                    SessionWait.Text(row["currentNode"]) is { } node ? $"`{node}`"
+                    : manager.Capabilities.MasterNode ? "`master`"
+                    : "none"
+                )
                 + "\n";
             var channels = bindings
                 .Where(pair =>
@@ -93,7 +99,7 @@ internal sealed partial class MessageRouter
             throw new UserCommandException("❌ No active session. Specify the target session explicitly.");
         await ReplyRouteAsync(
             command.Source,
-            HandlePresentationCommand(
+            await HandlePresentationCommandAsync(
                 new(command.CurrentId ?? "", command.Source.Type),
                 command.Verb,
                 id,
@@ -221,7 +227,8 @@ internal sealed partial class MessageRouter
             );
             return;
         }
-        if (!owner.Metadata().Busy)
+        // A turn waiting for its busy-turn slot isn't busy yet, but its processor runs.
+        if (!owner.Metadata().Busy && !owner.Processing)
         {
             await command.Reply("⚠️ Session is not currently running.");
             return;
@@ -398,7 +405,7 @@ internal sealed partial class MessageRouter
         {
             throw;
         }
-        catch (Exception error)
+        catch (Exception error) when (!command.FromWebUi || error is not AgentFrozenException)
         {
             throw new UserCommandException("❌ Fork failed: " + error.Message);
         }
@@ -449,6 +456,25 @@ internal sealed partial class MessageRouter
             );
         var deleted = await owner.Entry.SaveLane.DeleteMessagesAsync(count);
         await command.Reply($"✅ Deleted {deleted.Deleted} messages. Remaining: {deleted.Remaining}.");
+    }
+
+    private async Task SessionClearReasoningAsync(UserCommand command)
+    {
+        var owner = await command.TargetAsync();
+        var cleared = await owner.Entry.SaveLane.ClearReasoningAsync();
+        var external = owner.Entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope));
+        if (cleared.Messages == 0)
+        {
+            await command.Reply(external ? "No reasoning found in this conversation." : "No reasoning found in active history.");
+            return;
+        }
+        var dropped =
+            cleared.Dropped > 0
+                ? $", {cleared.Dropped} reasoning-only message(s) dropped"
+                : "";
+        await command.Reply(
+            $"✅ Cleared reasoning from {cleared.Messages} message(s) ({cleared.Items} item(s) removed{dropped}). {(external ? "Conversation" : "Active history")}: {cleared.Remaining} message(s). Archive is unchanged."
+        );
     }
 
     private async Task SessionVerboseAsync(UserCommand command)

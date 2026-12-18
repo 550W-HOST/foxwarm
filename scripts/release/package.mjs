@@ -164,7 +164,7 @@ function checkWindowsImports(directory) {
 function publish(name, directory, nativeLibraries) {
   const target = TARGETS[name]
   const common = ['-c', 'Release', '-r', target.rid, '--self-contained', String(target.selfContained),
-    '-p:DebugType=None', '-p:DebugSymbols=false', '-p:FoxwarmPackAssets=true', '-o', directory]
+    '-p:DebugType=None', '-p:DebugSymbols=false', '-p:FoxwarmPackAssets=true', '-p:FoxwarmHosted=false', '-o', directory]
   if (includesCode(name)) { validateCodeAssets(); common.push('-p:FoxwarmBundleCodeAssets=true') }
   // Release builds ship the libraries built from pinned, patched source (see Foxwarm.csproj).
   if (nativeLibraries) {
@@ -325,7 +325,9 @@ function main(argv) {
     if (TARGETS[name].rid === 'win-x64' && !nativeLibraries) usage(`${name} needs --native-libraries DIR`)
   }
   if (selected.some(includesCode)) validateCodeAssets()
-  if (buildAssets) run('npm', ['run', 'build:assets'], { shell: process.platform === 'win32' })
+  if (buildAssets) run('npm', ['run', 'build:assets'], {
+    shell: process.platform === 'win32', env: { ...process.env, FoxwarmHosted: 'false' },
+  })
   fs.mkdirSync(output, { recursive: true })
   const work = path.join(output, '.work')
   for (const name of selected) {

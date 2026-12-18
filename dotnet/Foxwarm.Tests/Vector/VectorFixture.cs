@@ -19,7 +19,11 @@ internal sealed class VectorEmbeddingPeer : IAsyncDisposable
 {
     private readonly WebApplication app;
     internal readonly ConcurrentQueue<(string Path, string Model, string Input)> Requests = new();
+
+    // Inputs whose request the caller abandoned while it was being answered.
+    internal readonly ConcurrentQueue<string> Aborted = new();
     internal Func<string, Task>? BeforeResponse { get; set; }
+    internal string? ExpectedAuthorization { get; set; }
     internal bool Fail { get; set; }
     internal string BaseUrl => app.Urls.Single() + "/v1";
 
@@ -36,10 +40,15 @@ internal sealed class VectorEmbeddingPeer : IAsyncDisposable
             "/v1/embeddings",
             async (HttpContext context) =>
             {
+                if (context.Request.Headers.Authorization.FirstOrDefault() != peer.ExpectedAuthorization)
+                    return Results.Unauthorized();
                 var body = (await context.Request.ReadFromJsonAsync<JsonObject>())!;
                 var input = body["input"]!.GetValue<string>();
                 peer.Requests.Enqueue(
                     (context.Request.Path, body["model"]!.GetValue<string>(), input)
+                );
+                using var aborted = context.RequestAborted.Register(() =>
+                    peer.Aborted.Enqueue(input)
                 );
                 if (peer.BeforeResponse is not null)
                     await peer.BeforeResponse(input);
@@ -151,6 +160,27 @@ internal sealed class VectorFixture : IAsyncDisposable
         fixture.Peer = await VectorEmbeddingPeer.StartAsync();
         fixture.Archive().Initialize();
         return fixture;
+    }
+
+    // Synthetic compaction must publish the block frontier that ForceVectorIndexAsync requests.
+    internal static Task ReplaceActiveAsync(SessionOwner owner, params JsonObject[] rows)
+    {
+        var nextBlockId = owner.Archive.EffectiveBlockHighWater() + 1;
+        return owner.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+        {
+            var history = SessionHistory.FromJson(rows);
+            var envelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
+            envelope["nextBlockId"] = nextBlockId;
+            return new CanonicalAppendPreparation(
+                state.Snapshot() with { History = history, AuthorityEnvelope = envelope },
+                [],
+                live =>
+                {
+                    live.History.Reset(history);
+                    live.AuthorityEnvelope["nextBlockId"] = nextBlockId;
+                }
+            );
+        });
     }
 
     internal async Task<SessionManager> ManagerAsync(

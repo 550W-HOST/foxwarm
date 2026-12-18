@@ -34,7 +34,7 @@ internal static class VectorChild
         )
             throw new InvalidDataException("Invalid Vector owner initialization.");
         var root = VectorText.Text(init["root"]);
-        var config = init["configuration"]!.Deserialize<VectorConfiguration>(VectorWire.Json)!;
+        var config = init["configuration"]!.Deserialize(VectorWire.Json.VectorConfiguration)!;
         if (!Path.IsPathFullyQualified(root) || !config.Enabled)
             throw new InvalidDataException("Invalid enabled Vector owner configuration.");
         var runtime = new VectorRuntime(root, config);
@@ -43,6 +43,8 @@ internal static class VectorChild
                 "Vector " + code + (session.Length == 0 ? "" : " session=" + session)
             );
         var active = new ConcurrentDictionary<long, Task>();
+        // A request the parent stopped waiting for: its `cancel` message cancels the work.
+        var cancellations = new ConcurrentDictionary<long, CancellationTokenSource>();
         var drained = false;
         using var initialization = new CancellationTokenSource();
         Task initializing = Task.CompletedTask;
@@ -81,6 +83,21 @@ internal static class VectorChild
                     return true;
                 }
                 nextRequest = VectorWire.ReadAsync(pipe);
+                if (method == "cancel")
+                {
+                    if (
+                        cancellations.TryGetValue(
+                            VectorRuntime.Integer(request["input"]?["requestId"]),
+                            out var cancelled
+                        )
+                    )
+                        try
+                        {
+                            cancelled.Cancel();
+                        }
+                        catch (ObjectDisposedException) { }
+                    continue;
+                }
                 if (active.Count >= 256)
                 {
                     await ReplyAsync(
@@ -95,16 +112,19 @@ internal static class VectorChild
                     );
                     continue;
                 }
+                var cancellation = new CancellationTokenSource();
+                cancellations[id] = cancellation;
                 var call = ExecuteAsync(
                     pipe,
                     sending,
                     runtime,
                     id,
                     method,
-                    request["input"]?.AsObject() ?? new()
+                    request["input"]?.AsObject() ?? new(),
+                    cancellation.Token
                 );
                 active[id] = call;
-                _ = RemoveAsync(active, id, call);
+                _ = RemoveAsync(active, cancellations, id, call);
             }
         }
         finally
@@ -149,14 +169,15 @@ internal static class VectorChild
         VectorRuntime runtime,
         long id,
         string method,
-        JsonObject input
+        JsonObject input,
+        CancellationToken cancellationToken
     )
     {
         JsonNode? value = null;
         Exception? failure = null;
         try
         {
-            value = await VectorWire.DispatchAsync(runtime, method, input);
+            value = await VectorWire.DispatchAsync(runtime, method, input, cancellationToken);
         }
         catch (Exception error)
         {
@@ -171,6 +192,7 @@ internal static class VectorChild
 
     private static async Task RemoveAsync(
         ConcurrentDictionary<long, Task> active,
+        ConcurrentDictionary<long, CancellationTokenSource> cancellations,
         long id,
         Task task
     )
@@ -182,6 +204,8 @@ internal static class VectorChild
         finally
         {
             active.TryRemove(id, out _);
+            if (cancellations.TryRemove(id, out var cancellation))
+                cancellation.Dispose();
         }
     }
 

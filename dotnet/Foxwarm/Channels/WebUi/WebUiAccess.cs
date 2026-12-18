@@ -5,6 +5,13 @@ using Microsoft.AspNetCore.Routing;
 
 namespace Foxwarm.Channels.WebUi;
 
+internal sealed record BrowserPrincipal(string Kind, string? Id, string Role)
+{
+    internal static readonly BrowserPrincipal Instance = new("instance", null, "admin");
+    internal static BrowserPrincipal Identity(string id) => new("identity", id, "guest");
+    internal static BrowserPrincipal Account(Guid id) => new("account", id.ToString(), "admin");
+}
+
 internal sealed class WebUiAccessException()
     : InvalidOperationException("WebUI identity session binding changed.");
 
@@ -28,11 +35,21 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
 
     internal static WebUiRequest? Request(HttpRequest request) => Request(request.HttpContext);
 
-    // Who is sending WebUI input or answers: a scoped identity, otherwise the administrator.
+    internal static JsonObject AuthPayload(HttpContext context)
+    {
+        if (Request(context) is { } scoped) return scoped.AuthPayload();
+        var payload = new JsonObject { ["role"] = "admin", ["features"] = Features(true) };
+        if (context.Features.Get<BrowserPrincipal>() is { Kind: "account" } account)
+            payload["accountId"] = account.Id;
+        return payload;
+    }
+
     internal static JsonObject Sender(HttpRequest request) =>
-        Request(request) is { } scoped
-            ? InputSender.Identity(scoped.IdentityId)
-            : InputSender.Administrator();
+        request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "account", Id: { } id }
+            ? InputSender.Account(id)
+            : Request(request) is { } scoped
+                ? InputSender.Identity(scoped.IdentityId)
+                : InputSender.Administrator();
 
     internal void Start()
     {
@@ -88,10 +105,11 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 .StartsWith("Bearer ", StringComparison.Ordinal)
         )
             token = context.Request.Headers.Authorization.ToString()[7..].Trim();
+        var fromCookie = token is null;
         token ??= context.Request.Cookies["foxwarm_token"];
         if (configuration.Authenticate(token) is not { } verified)
             return null;
-        var request = new WebUiRequest(this, configuration, verified.Id, verified.Identity);
+        var request = new WebUiRequest(this, configuration, verified.Id, verified.Identity, fromCookie);
         context.Items[RequestKey] = request;
         return request;
     }
@@ -102,7 +120,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         if (
             context.Request.Method == "GET"
             && (
-                context.Request.Path is { Value: "/" or "/login.html" }
+                context.Request.Path is { Value: "/" or "/login.html" or Foxwarm.Previews.PreviewHttp.EnterPage }
                 || context.Request.Path.StartsWithSegments("/assets")
                 || HttpServer.IsBrandAsset(context.Request.Path)
             )
@@ -136,6 +154,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                     or "/api/sessions/{id}/approvals/{approvalId}"
                     or "/api/sessions/{id}/blobs/{blobId}/download"
             ) => true,
+            ("CONNECT", "/api/webui/stream") => true,
             ("GET" or "HEAD", "/api/sessions/{id}/blobs/{blobId}") => true,
             _ => false,
         };
@@ -171,9 +190,28 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
 
     private void CheckBindings()
     {
-        foreach (var (registration, request) in requests)
-            if (!request.Current || !request.BindingsCurrent())
+        var tracked = requests.ToArray();
+        if (tracked.Length == 0)
+            return;
+        runtime.QueueBindingCheck(() => CheckBindingsAsync(tracked));
+    }
+
+    private async Task CheckBindingsAsync(KeyValuePair<Registration, WebUiRequest>[] tracked)
+    {
+        foreach (var (registration, request) in tracked)
+        {
+            bool valid;
+            try
+            {
+                valid = request.Current && await runtime.Catalog.QueryAsync(request.BindingsCurrent);
+            }
+            catch (Exception)
+            {
+                valid = false;
+            }
+            if (!valid)
                 Abort(registration);
+        }
     }
 
     private void Abort(Registration registration)
@@ -202,7 +240,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
             if (uploads.TryRemove(path, out _))
                 try
                 {
-                    File.Delete(path);
+                    new WebUiUploadedFiles(runtime.Manager).DeleteStaged(path);
                 }
                 catch (Exception error)
                 {
@@ -222,7 +260,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         if (!request.Current)
         {
             uploads.TryRemove(path, out _);
-            File.Delete(path);
+            new WebUiUploadedFiles(runtime.Manager).DeleteStaged(path);
             throw new WebUiAccessException();
         }
     }
@@ -271,6 +309,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "busyStartedAt",
                 "queueLength",
                 "messageCount",
+                "latestMessageSeq",
                 "historyVersion",
                 "runtimeState",
                 "displayName",
@@ -310,10 +349,12 @@ internal sealed class WebUiRequest(
     WebUiAccess access,
     AccessConfiguration configuration,
     string identityId,
-    AccessIdentity identity
+    AccessIdentity identity,
+    bool fromCookie
 )
 {
     private readonly ConcurrentDictionary<string, string> bindings = new(StringComparer.Ordinal);
+    internal bool FromCookie => fromCookie;
     internal string IdentityId => identityId;
     internal AccessIdentity Identity => identity;
     internal bool Current => configuration.Current(identityId, identity);

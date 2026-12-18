@@ -52,8 +52,8 @@ internal static class JsonData
     private static JsonNode? Value(object? value, JsonSerializerOptions? options) =>
         value as JsonNode ?? Node(value, options);
 
-    private static JsonTypeInfo<JsonNode> NodeInfo(JsonSerializerOptions? options) =>
-        (JsonTypeInfo<JsonNode>)(options ?? Options).GetTypeInfo(typeof(JsonNode));
+    private static JsonTypeInfo<JsonNode?> NodeInfo(JsonSerializerOptions? options) =>
+        (JsonTypeInfo<JsonNode?>)(options ?? Options).GetTypeInfo(typeof(JsonNode));
 
     internal static string Serialize(object? value, JsonSerializerOptions? options = null) =>
         JsonSerializer.Serialize(Value(value, options), NodeInfo(options));

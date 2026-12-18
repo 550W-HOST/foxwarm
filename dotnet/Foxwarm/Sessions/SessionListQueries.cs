@@ -12,7 +12,7 @@ internal sealed class SessionListQueryException(string code, string message) : E
 internal sealed partial class SessionListQueries
 {
     private readonly SessionRuntime runtime;
-    private SessionCatalog Catalog => runtime.Catalog;
+    private ISessionCatalogStore Catalog => runtime.Catalog;
     public string Revision => runtime.PresentationRevision;
 
     private readonly Func<long> clock;
@@ -30,11 +30,11 @@ internal sealed partial class SessionListQueries
     }
 
     public static string Mode(string? value) =>
-        value is null or "default" ? "default"
+        value is null ? "time"
         : value is "time" or "flat-time" ? value
         : throw new SessionListQueryException(
             "SESSION_LIST_MODE_INVALID",
-            "mode must be default, time, or flat-time."
+            "mode must be time or flat-time."
         );
 
     /// <summary>Whether a request asks for the recent-activity initial child window.</summary>
@@ -107,17 +107,14 @@ internal sealed partial class SessionListQueries
 
     public JsonObject? Projection(string id) => runtime.Projection(id);
 
-    internal JsonArray ProjectionRows(string[] ids) => Array(runtime.Projections(ids));
+    internal async Task<JsonArray> ProjectionRowsAsync(string[] ids) => Array(await runtime.ProjectionsAsync(ids));
 
-    /// <summary>Sessions with open ask_user questions, most recent first; the Sidebar elevates them above pinned rows.</summary>
-    public JsonArray QuestionSessions(int limit) =>
-        ProjectionRows(
-            runtime
-                .Catalog.QuestionRows(limit)
-                .Select(row => SessionCatalog.Text(row["id"]))
-                .OfType<string>()
-                .ToArray()
-        );
+    /// <summary>Sessions with open questions, most recent first, for the Sidebar.</summary>
+    public async Task<JsonArray> QuestionSessionsAsync(int limit)
+    {
+        var ids = await Catalog.QueryAsync(() => Catalog.QuestionRows(limit).Select(Id).ToArray());
+        return await ProjectionRowsAsync(ids);
+    }
 
     private static JsonArray Array(IEnumerable<JsonObject> rows) =>
         new(rows.Select(row => (JsonNode?)row).ToArray());
@@ -126,28 +123,12 @@ internal sealed partial class SessionListQueries
 
     // Tree-mode Sidebar rows rank by subtree activity (own time or any descendant's, whichever
     // is newest); Flat and Architecture rank by the row's own last message time.
-    private static JsonArray Key(
-        JsonObject row,
-        string mode,
-        bool child = false,
-        bool activity = false
-    )
+    private static JsonArray Key(JsonObject row, bool child = false, bool activity = false)
     {
         var key = new JsonArray();
         if (!child)
             key.Add((System.Text.Json.Nodes.JsonNode?)(SessionCatalog.Flag(row["pinned"]) ? 0 : 1));
         key.Add((System.Text.Json.Nodes.JsonNode?)(SessionCatalog.Flag(row["archived"]) ? 1 : 0));
-        if (mode == "default")
-        {
-            key.Add(
-                (System.Text.Json.Nodes.JsonNode?)(
-                    SessionCatalog.Number(row["sidebarOrder"]) is null ? 1 : 0
-                )
-            );
-            key.Add(
-                (System.Text.Json.Nodes.JsonNode?)(SessionCatalog.Number(row["sidebarOrder"]) ?? 0)
-            );
-        }
         var own = SessionCatalog.Number(row["lastMessageTime"]) ?? 0;
         key.Add(
             (System.Text.Json.Nodes.JsonNode?)(
@@ -221,14 +202,7 @@ internal sealed partial class SessionListQueries
             var text = raw.Replace('-', '+').Replace('_', '/');
             text = text.PadRight((text.Length + 3) / 4 * 4, '=');
             var node = JsonNode.Parse(Convert.FromBase64String(text)) as JsonObject;
-            var length =
-                mode == "default"
-                    ? child
-                        ? 5
-                        : 6
-                    : child
-                        ? 3
-                        : 4;
+            var length = child ? 3 : 4;
             if (
                 node?["v"]?.GetValue<int>() != 1
                 || node["kind"]?.GetValue<string>() != "page"
@@ -281,11 +255,11 @@ internal sealed partial class SessionListQueries
                 ["mode"] = mode,
                 ["scope"] = scope,
                 ["revision"] = Revision,
-                ["key"] = Key(last, mode, child, activity),
+                ["key"] = Key(last, child, activity),
             }
         );
 
-    public JsonObject Page(
+    public async Task<JsonObject> PageAsync(
         string mode,
         int limit,
         string? cursor = null,
@@ -301,13 +275,13 @@ internal sealed partial class SessionListQueries
             : "flat";
         var decoded = Decode(cursor, mode, scope, false);
         var activity = mode != "flat-time" && agent is null;
-        (CatalogPage Page, JsonObject[] Candidates) Read(JsonArray? after)
+        async Task<(CatalogPage Page, JsonObject[] Candidates)> ReadAsync(JsonArray? after)
         {
-            var page = Catalog.Page(mode, limit, after, roots, agent, pinnedOnly);
-            var candidates = runtime.Projections(page.Rows.Select(Id).ToArray(), true);
+            var page = await Catalog.QueryAsync(() => Catalog.Page(mode, limit, after, roots, agent, pinnedOnly));
+            var candidates = await runtime.ProjectionsAsync(page.Rows.Select(Id).ToArray(), true);
             var scopes = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
             foreach (var chunk in candidates.Select(Id).Chunk(200))
-            foreach (var pair in Catalog.Scopes(chunk))
+            foreach (var pair in await Catalog.QueryAsync(() => Catalog.Scopes(chunk)))
                 scopes[pair.Key] = pair.Value;
             var ordered = candidates
                 .Where(row =>
@@ -315,15 +289,15 @@ internal sealed partial class SessionListQueries
                         ? SessionCatalog.Flag(row["pinned"])
                         : InScope(row, mode, roots, agent, scopes.GetValueOrDefault(Id(row)))
                 )
-                .Where(row => after is null || Compare(Key(row, mode, false, activity), after) > 0)
-                .OrderBy(row => Key(row, mode, false, activity), Comparer<JsonArray>.Create(Compare))
+                .Where(row => after is null || Compare(Key(row, false, activity), after) > 0)
+                .OrderBy(row => Key(row, false, activity), Comparer<JsonArray>.Create(Compare))
                 .ToArray();
             return (page, ordered);
         }
-        var result = Read(decoded?["key"] as JsonArray);
+        var result = await ReadAsync(decoded?["key"] as JsonArray);
         var reset = decoded is not null && SessionCatalog.Text(decoded["revision"]) != Revision;
         if (reset)
-            result = Read(null);
+            result = await ReadAsync(null);
         var selected = result.Candidates.Take(limit).ToArray();
         return new JsonObject
         {
@@ -340,7 +314,7 @@ internal sealed partial class SessionListQueries
         };
     }
 
-    public JsonObject[] ChildPages(
+    public async Task<JsonObject[]> ChildPagesAsync(
         (string Id, string? Cursor)[] requests,
         string mode,
         int limit,
@@ -368,13 +342,13 @@ internal sealed partial class SessionListQueries
         // A flagged parent's first page holds as many children as were active within the last
         // 24 hours, at most the smaller of `limit` and five and possibly none; continuations are
         // sized by `limit` as usual.
-        var limits = RecentWindows(
+        var limits = await Catalog.QueryAsync(() => RecentWindows(
             recentWindow is null || agent is not null
                 ? []
                 : first.Where(recentWindow.Contains).ToArray(),
             Math.Min(limit, RecentChildWindowMax)
-        );
-        var baseRows = Catalog.Children(
+        ));
+        var baseRows = await Catalog.QueryAsync(() => Catalog.Children(
             requests
                 .Select(
                     (request, index) =>
@@ -385,8 +359,8 @@ internal sealed partial class SessionListQueries
             limit,
             agent,
             limits
-        );
-        var candidates = runtime.Projections(
+        ));
+        var candidates = await runtime.ProjectionsAsync(
             baseRows
                 .SelectMany(group => group.Rows.Select(Id))
                 .Distinct(StringComparer.Ordinal)
@@ -409,10 +383,10 @@ internal sealed partial class SessionListQueries
                             )
                         )
                         .Where(row =>
-                            after is null || Compare(Key(row, mode, true, activity), after) > 0
+                            after is null || Compare(Key(row, true, activity), after) > 0
                         )
                         .OrderBy(
-                            row => Key(row, mode, true, activity),
+                            row => Key(row, true, activity),
                             Comparer<JsonArray>.Create(Compare)
                         )
                         .ToArray();
@@ -463,22 +437,22 @@ internal sealed partial class SessionListQueries
                 .ToArray()
         );
 
-    public JsonObject Exact(string[] ids, bool includePaths)
+    public async Task<JsonObject> ExactAsync(string[] ids, bool includePaths)
     {
         var resolved = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var chunk in ids.Distinct(StringComparer.Ordinal).Chunk(200))
-        foreach (var pair in Catalog.ResolveMany(chunk))
+        foreach (var pair in await Catalog.QueryAsync(() => Catalog.ResolveMany(chunk)))
             resolved[pair.Key] = pair.Value;
         var canonical = resolved
             .Values.Select(row => SessionCatalog.Text(row["sessionId"]))
             .OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var projected = runtime.Projections(canonical).ToDictionary(Id, StringComparer.Ordinal);
+        var projected = (await runtime.ProjectionsAsync(canonical)).ToDictionary(Id, StringComparer.Ordinal);
         var paths = new Dictionary<string, string[]>(StringComparer.Ordinal);
         if (includePaths)
             foreach (var chunk in canonical.Chunk(100))
-            foreach (var pair in Catalog.Paths(chunk))
+            foreach (var pair in await Catalog.QueryAsync(() => Catalog.Paths(chunk)))
                 paths[pair.Key] = pair.Value;
         var results = new JsonArray();
         var pathJson = new JsonObject();

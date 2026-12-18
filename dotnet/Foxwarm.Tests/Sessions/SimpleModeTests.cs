@@ -12,6 +12,7 @@ namespace Foxwarm.Tests;
 public sealed class SimpleModeTests
 {
     [Fact]
+    [Trait("Backend", "neutral")]
     public async Task Subtree_lists_descendants_with_tasks_and_every_open_request_of_the_subtree()
     {
         await using var f = await ScriptFixture.Create();
@@ -120,7 +121,7 @@ public sealed class SimpleModeTests
         );
 
         // Topics are the default Agent's top-level Sessions only.
-        var topics = manager.TopicRows(20).Select(row => row["id"]!.GetValue<string>()).ToArray();
+        var topics = (await manager.TopicRowsAsync(20)).Select(row => row["id"]!.GetValue<string>()).ToArray();
         Assert.Contains(topic.Id, topics);
         Assert.Contains(unrelated.Id, topics);
         Assert.DoesNotContain(child.Id, topics);
@@ -128,6 +129,7 @@ public sealed class SimpleModeTests
     }
 
     [Fact]
+    [Trait("Backend", "neutral")]
     public async Task Task_lookup_prefers_the_attached_task_then_the_newest_owned_one()
     {
         await using var f = await ScriptFixture.Create();
@@ -146,7 +148,7 @@ public sealed class SimpleModeTests
             );
             await Task.Delay(5);
         }
-        var tasks = f.Manager.Tasks.SessionTasks([owner.Id, f.Owner.Id, "missing"]);
+        var tasks = await f.Manager.Tasks.SessionTasksAsync([owner.Id, f.Owner.Id, "missing"]);
         Assert.Equal("Newer", tasks[owner.Id]["title"]!.GetValue<string>());
         Assert.False(tasks.ContainsKey(f.Owner.Id));
         Assert.False(tasks.ContainsKey("missing"));
@@ -412,7 +414,7 @@ public sealed class SimpleModeTests
             Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
             File.WriteAllText(WebUiMode.SettingsPath(temp.Path), content);
         }
-        Assert.Equal(expected, WebUiMode.Read(temp.Path));
+        Assert.Equal(expected, WebUiMode.Read(new Foxwarm.Storage.FileConfigDocuments(temp.Path)));
     }
 
     private static async Task<string> Ask(SessionOwner owner, string text)

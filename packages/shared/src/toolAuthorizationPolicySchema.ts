@@ -27,6 +27,7 @@ export const TOOL_AUTHORIZATION_OPERATIONS = [
   'history.search',
   'agent.list',
   'agent.view',
+  'skill.run_as',
   'agent.create',
   'agent.manage',
   'task.create',
@@ -171,6 +172,7 @@ const sessionCondition = {
   properties: {
     self: { const: true, description: 'The calling Session.' },
     sameAgent: { const: true, description: 'A Session of the caller\'s Agent.' },
+    agent: { type: 'string', pattern: '^[a-zA-Z0-9_-]+$', description: 'A Session of the named Agent.' },
     relation: {
       anyOf: [sessionRelation, { type: 'array', minItems: 1, maxItems: 2, uniqueItems: true, items: sessionRelation }],
     },
@@ -375,6 +377,34 @@ export const TOOL_AUTHORIZATION_POLICY_SCHEMA = {
   properties: {
     version: { const: 1 },
     defaultAction: { ...action, default: 'allow', description: 'Decision for internal calls no rule matches. Unmatched external calls are always denied.' },
+    skillRunGrants: {
+      type: 'array', maxItems: 64,
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['id', 'skill', 'runAs', 'timeoutSecs', 'callers'],
+        properties: {
+          id: nonBlank,
+          skill: { type: 'string', pattern: '^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$' },
+          runAs: nonBlank,
+          timeoutSecs: { type: 'number', exclusiveMinimum: 0, maximum: 4294967.294 },
+          callers: {
+            type: 'array', minItems: 1, maxItems: 64,
+            items: {
+              oneOf: [
+                {
+                  type: 'object', additionalProperties: false, required: ['agent'],
+                  properties: { agent: { type: 'string', pattern: '^[A-Za-z0-9_-]+$' }, session: nonBlank },
+                },
+                {
+                  type: 'object', additionalProperties: false, required: ['externalId'],
+                  properties: { externalId: nonBlank },
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
     rules: {
       type: 'array',
       maxItems: 256,

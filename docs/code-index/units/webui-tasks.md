@@ -5,7 +5,7 @@ Secondary files: packages/webui/src/index.css, packages/webui/src/components/Wor
 
 ## Purpose
 
-Provides a Tasks singleton workbench tab with Table and Board views, manual Refresh, task details, and the three authenticated user actions: create, comment and owner change/release. It observes tasks independently of Session history and does not add realtime subscriptions, card dragging or account/role controls.
+Provides Management's Session tasks section with Table and Board views, manual Refresh, task details, and the three authenticated user actions: create, comment and owner change/release. It observes tasks independently of Session history and does not add realtime subscriptions, card dragging or account/role controls.
 
 ## Key exports and function index
 
@@ -29,14 +29,14 @@ Provides a Tasks singleton workbench tab with Table and Board views, manual Refr
 - Clicking a title or card reads `GET /api/tasks/:id`. The detail response is `{ task, children, childrenOmitted, notes, notesOmitted }`; the panel shows description, immutable parent ID, owner, result, bounded children and notes. Note authors display `User` or the canonical Session ID from the explicit author projection. A child title selects that child's details. Text is rendered as React text, not HTML. On narrow viewports, selected details use a fixed full-screen dialog so they are immediately visible instead of being placed after a long list and can be closed with the existing close control; desktop keeps the side-panel layout without modal semantics.
 - `New task` is the primary header action and opens a controlled form for title, description, optional owner Session and notification. Its full-page form and the narrow detail dialog portal to document.body under the [Workbench overlay boundary](./webui-workbench-content.md#d-workbench-stable-content); desktop details remain in the pane. The owner selector remembers the last successfully submitted owner in Tasks-local browser storage; failed or cancelled submissions do not change that default. Creation is a User action and never sends a selected Session as the creator.
 - Task details provide a controlled owner selector with release, notification checkbox, and save action, plus a User comment form that may notify the current owner. Comments remain allowed for completed/cancelled tasks; owner changes follow the server terminal-state rule. User mutations refresh the selected detail/list after success and display delivery warnings/errors without pretending the selected Session authored the action.
-- `SessionSelector` searches `/api/session-list/search` through bounded catalog projections, hydrates a selected ID through `/api/session-list/by-id`, shows real Agent metadata and canonical IDs, and uses latest-request cancellation. It is independent of the Sidebar tree and contains no authorization or account semantics.
+- `SessionSelector` searches `/api/session-list/search` (ranked, [global search backend](./webui-global-search.md#backend-contracts)) through bounded catalog projections, hydrates a selected ID through `/api/session-list/by-id`, shows real Agent metadata and canonical IDs, and uses latest-request cancellation. It is independent of the Sidebar tree and contains no authorization or account semantics.
 - Each list/detail effect cancels its previous request on refresh, selection change or unmount. An obsolete response cannot publish state. Refresh rereads both the bounded list and the selected detail. Loading, empty and failure states remain visible and a later Refresh retries failed reads.
 - URLs use `makeApiUrl`, including encoded detail IDs, preserving deployment prefixes. No task or note is copied into Chat history.
 
-- Detail width responds to the actual Tasks pane through ResizeObserver: wide panes use a side inspector and narrow panes use a focused modal with Tab containment. Escape/outside pointer dismiss transient controls and restores list focus. Obsolete reads and mutations cannot replace another task's draft or details.
+- Detail width responds to the actual Tasks pane through ResizeObserver: at least 760 px gives a side inspector and narrow panes use a focused modal with Tab containment. Escape/outside pointer dismiss transient controls and restores list focus. Obsolete reads and mutations cannot replace another task's draft or details.
 - Completed bounded status reads publish exact `open`/`active` API totals to the desktop status bar through a same-page count event; this does not add task realtime subscriptions.
 
-Table/Board and the filter row use the shared centered reading column and outer gutter without reserving minimap space. Desktop filters retain the same main-column clearance as the side inspector, and can wrap when its remaining width is narrow. The pane-wide heading/actions and independently sized modal dialogs keep their existing roles. Geometry is canonical in [D-webui-shared-content-width](../modules/webui.md#d-webui-shared-content-width).
+Table/Board and the filter row use the shared centered reading column and outer gutter without reserving minimap space. Filters use the full section width. The table adapts to the actual list column left beside the inspector (compact below 570 px). The pane-wide heading/actions and independently sized modal dialogs keep their existing roles. Geometry is canonical in [D-webui-shared-content-width](../modules/webui.md#d-webui-shared-content-width).
 
 ### Shared status badges
 
@@ -46,20 +46,20 @@ Node status labels reuse that visual component with Online/Offline wording and a
 
 ## Workbench integration
 
-`system:tasks` uses the existing singleton activation, hash restoration, storage normalization, close fallback, split panes, tab menus and top-level popup flow. Navigation placement is defined by [D-webui-tasks-navigation](#d-webui-tasks-navigation). Code's embedded Sidebar opens the same-origin Tasks popup without adding a host bridge or embedded target kind. The sole-tab heading uses the ordinary Workbench icon/Close controls and [empty-header pane movement](./webui-workbench.md#d-workbench-pane-drag); popup leaves have no Workbench controls.
+The [Management Center](./webui-management.md) owns the section's slots, tab placement, legacy links and popup behavior. `active` gates the full-window detail and new-task portals; hidden pages leave focus to the foreground. Header actions use the active host, including the mobile page header.
 
 ## Design decisions
 
 ### D-webui-tasks-user-actions
 
-[2026-10-07] Tasks is a singleton workbench tab offering Table, Board, task details, manual Refresh, and only create/comment/owner user actions. User author identity is distinct from owner Session identity; no selected Session is used as the User actor. The UI adds no claim/complete/cancel controls, card dragging, account/role platform or task-specific realtime transport. Ordinary authenticated WebUI access retains its existing full-access contract.
+[2026-10-07] Session tasks offers Table, Board, task details, manual Refresh, and only create/comment/owner user actions. User author identity is distinct from owner Session identity; no selected Session is used as the User actor. The UI adds no claim/complete/cancel controls, card dragging, account/role platform or task-specific realtime transport. Ordinary authenticated WebUI access retains its existing full-access contract.
 
 ### D-webui-tasks-navigation
 
-[2026-10-11] Tasks has a persistent direct entry rather than a settings-menu row. [Updated 2026-11-03] The expanded desktop sidebar shows `Tasks` as an icon + text navigation row after `System` ([D-sidebar-navigation](./webui-sidebar-navigation.md#d-sidebar-navigation)); there is no sidebar footer. Mobile primary navigation is separately owned by the [mobile shell contract](../threads/webui-mobile-shell.md#d-mobile-shell-presentation) and does not activate desktop singleton tabs. The collapsed rail shows the Tasks icon between System and Search at the top. These entries reuse the ordinary singleton activation callback and are omitted when that callback is unavailable. The Code-embedded Sidebar shows a direct Tasks icon beside its header settings button, retaining its same-origin popup behavior and blocked-popup feedback.
+[2026-12-16, user decision] Session tasks is next to Sessions in Management on desktop and phone. The desktop Sidebar, rail and phone bottom bar have no separate Tasks entry. The [status bar](./webui-workbench.md) keeps a preview with clickable Task rows and a link to the list. Task cards, Session panel and search results use the same `openTask` path to reveal the section, switch to All and select the requested Task. The embedded Sidebar reaches Session tasks through Manage.
 
 ## Tests
 
-- Existing workbench normalization and popup URL/parser tests preserve old system tabs while accepting Tasks.
+- `mainHostManagement.e2e.mjs` covers status-bar detail navigation, split layout and phone detail, `mainHostSearchTab.e2e.mjs` and `mainHostSessionPanel.e2e.mjs` exercise linked Tasks, and `sessionListAndWorkbenchState.test.mjs` restores old tabs.
 
 Mobile-specific navigation, headers, and preferences follow the [mobile shell contract](../threads/webui-mobile-shell.md); desktop data and workbench owners remain unchanged.

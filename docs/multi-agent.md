@@ -103,7 +103,7 @@ send_to_session({
 })
 ```
 
-只有确实需要目标后续回复时才使用 `currentSessionTurnAction:'wait'`；它会记录已解析目标作为预期来源，但不按目标 session 过滤，也不等待任务完成。`currentSessionTurnAction:'continue'` 发送后继续当前工具循环。显式 `wait` 必须声明 `waitAllSessions`、`waitAnySessions`、精确的 `waitExecIds`、`waitForInput:true` 或正数 `wakeIfNoActivityAfterSeconds` 之一；不要调用 `wait({})`。
+只有确实需要目标后续回复时才使用 `currentSessionTurnAction:'wait'`；它会记录已解析目标作为预期来源，但不按目标 session 过滤，也不等待任务完成。`currentSessionTurnAction:'continue'` 发送后继续当前工具循环。`task` 工具也接受同一个 `currentSessionTurnAction`（`continue` / `end_turn`）：完成最后一项分配的 Task 时，可以随 `task complete` 传 `end_turn` 直接结束本回合。显式 `wait` 必须声明 `waitAllSessions`、`waitAnySessions`、精确的 `waitExecIds`、`waitForInput:true` 或正数 `wakeIfNoActivityAfterSeconds` 之一；不要调用 `wait({})`。
 
 ### `wait`
 

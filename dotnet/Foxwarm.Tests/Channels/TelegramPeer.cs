@@ -13,7 +13,9 @@ internal sealed record TelegramPeerCall(
     string Bot,
     string Method,
     JsonObject Body,
-    byte[]? Bytes = null
+    byte[]? Bytes = null,
+    // The request's abort signal: the client closed the connection.
+    CancellationToken Aborted = default
 );
 
 // An actual local Bot API HTTP peer; no vendor credentials or production endpoint setting.
@@ -25,7 +27,6 @@ internal sealed class TelegramPeer : IAsyncDisposable
     internal readonly ConcurrentQueue<TimeSpan> Delays = new();
     internal Func<TelegramPeerCall, (int Code, string Error)?>? Fail;
     internal Func<TelegramPeerCall, Task<IResult?>>? Respond;
-    internal Func<string, IResult?>? FileResponse;
     internal readonly Dictionary<string, byte[]> Files = new(StringComparer.Ordinal);
     internal Uri Address = null!;
     private long update;
@@ -42,12 +43,9 @@ internal sealed class TelegramPeer : IAsyncDisposable
         peer.app.MapGet(
             "/file/bot{bot}/{**path}",
             (string path) =>
-                peer.FileResponse?.Invoke(path)
-                ?? (
-                    peer.Files.TryGetValue(path, out var bytes)
-                        ? Results.Bytes(bytes)
-                        : Results.NotFound()
-                )
+                peer.Files.TryGetValue(path, out var bytes)
+                    ? Results.Bytes(bytes)
+                    : Results.NotFound()
         );
         await peer.app.StartAsync();
         peer.Address = new Uri(peer.app.Urls.Single() + "/");
@@ -69,15 +67,13 @@ internal sealed class TelegramPeer : IAsyncDisposable
     private Channel<JsonObject> Queue(string bot) =>
         updates.GetOrAdd(bot, _ => Channel.CreateUnbounded<JsonObject>());
 
-    internal void Push(string bot, JsonObject message) =>
-        Queue(bot)
-            .Writer.TryWrite(
-                new JsonObject
-                {
-                    ["update_id"] = Interlocked.Increment(ref update),
-                    ["message"] = message.DeepClone(),
-                }
-            );
+    internal void Push(string bot, JsonObject message)
+    {
+        var id = Interlocked.Increment(ref update);
+        var copy = (JsonObject)message.DeepClone();
+        copy["message_id"] ??= id;
+        Queue(bot).Writer.TryWrite(new JsonObject { ["update_id"] = id, ["message"] = copy });
+    }
 
     internal static JsonObject Text(string chat, string sender, string text, bool bot = false) =>
         new()
@@ -117,7 +113,7 @@ internal sealed class TelegramPeer : IAsyncDisposable
         }
         else
             body = (await request.ReadFromJsonAsync<JsonObject>())!;
-        var call = new TelegramPeerCall(bot, method, body, upload);
+        var call = new TelegramPeerCall(bot, method, body, upload, request.HttpContext.RequestAborted);
         Calls.Enqueue(call);
         if (Respond is { } respond && await respond(call) is { } response)
             return response;

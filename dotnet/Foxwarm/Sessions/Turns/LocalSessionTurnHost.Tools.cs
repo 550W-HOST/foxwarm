@@ -17,8 +17,8 @@ public sealed partial class LocalSessionTurnHost
     {
         var results = new TurnToolExecution?[planned.Count];
         // The Session's Node and cwd once each call settled, including a cwd it changed.
-        var placements = new (string Node, string? Cwd)?[planned.Count];
-        (string Node, string? Cwd)? Placement() =>
+        var placements = new (string? Node, string? Cwd)?[planned.Count];
+        (string? Node, string? Cwd)? Placement() =>
             tools is SessionToolExecutor executor ? executor.SessionPlacement : null;
         var cursor = 0;
         var selectionFailed = false;
@@ -26,10 +26,14 @@ public sealed partial class LocalSessionTurnHost
         {
             if (selectionFailed)
             {
-                results[cursor++] = new(
-                    ToolFailure.Result(
-                        "Tool call was not started because Node selection failed.",
-                        "tool_call_skipped"
+                var call = planned[cursor].Call;
+                results[cursor++] = TraceUnstarted(
+                    call,
+                    new(
+                        ToolFailure.Result(
+                            "Tool call was not started because Node selection failed.",
+                            "tool_call_skipped"
+                        )
                     )
                 );
                 continue;
@@ -145,11 +149,14 @@ public sealed partial class LocalSessionTurnHost
                 response["__meta"] = meta;
             }
             // Display base for file links the model writes after this call: the Session's Node
-            // and cwd once the call settled, including a cwd the call itself changed.
+            // and cwd once the call settled, including a cwd the call itself changed. Without a
+            // Node (a runtime without master, Node unset) it records none, so later links stay plain.
             if (placements[index] is { } after)
             {
                 var meta = response["__meta"] as JsonObject ?? new JsonObject();
-                var value = new JsonObject { ["node"] = after.Node };
+                var value = new JsonObject();
+                if (after.Node is not null)
+                    value["node"] = after.Node;
                 if (after.Cwd is { Length: > 0 } cwd)
                     value["cwd"] = cwd;
                 meta["placementAfter"] = value;
@@ -190,7 +197,8 @@ public sealed partial class LocalSessionTurnHost
                 {
                     await persistent.Images.ExternalizeMessageAsync(wrapper);
                 }
-                catch (Foxwarm.Images.ImageInputException error)
+                catch (Exception error)
+                    when (error is Foxwarm.Images.ImageInputException or Foxwarm.Limits.TenantLimitException)
                 {
                     response["response"] = ToolFailure.Result(
                         error.Message + " The tool call completed; its effects were not reversed."
@@ -235,10 +243,13 @@ public sealed partial class LocalSessionTurnHost
     {
         var call = planned.Call;
         // A prepared approval of a call skipped before it starts ends with the call.
-        Task<TurnToolExecution> Skipped(TurnToolExecution value) =>
-            tools is SessionToolExecutor approving
-                ? approving.SkippedPrepared(value, prepared, token)
-                : Task.FromResult(value);
+        async Task<TurnToolExecution> Skipped(TurnToolExecution value) =>
+            TraceUnstarted(
+                call,
+                tools is SessionToolExecutor approving
+                    ? await approving.SkippedPrepared(value, prepared, token)
+                    : value
+            );
         if (token.IsCancellationRequested || Closing)
             return await Skipped(
                 new(
@@ -252,7 +263,7 @@ public sealed partial class LocalSessionTurnHost
                 )
             );
         if (planned.Preset is JsonObject preset)
-            return new((JsonObject)preset.DeepClone());
+            return TraceUnstarted(call, new((JsonObject)preset.DeepClone()));
         if (tools is ITurnToolControl fatal && fatal.PolicyUnavailable)
             return await Skipped(
                 new(
@@ -280,10 +291,10 @@ public sealed partial class LocalSessionTurnHost
                     index,
                     total
                 );
-            return new(ToolFailure.Result(error));
+            return TraceUnstarted(call, new(ToolFailure.Result(error)));
         }
         if (prepared?.Response is not null && tools is SessionToolExecutor executor)
-            return executor.PreparedFailure(prepared);
+            return TraceUnstarted(call, executor.PreparedFailure(prepared));
         entry.ToolProgress?.Invoke(call, true);
         try
         {
@@ -312,5 +323,12 @@ public sealed partial class LocalSessionTurnHost
         {
             entry.ToolProgress?.Invoke(call, false);
         }
+    }
+
+    private TurnToolExecution TraceUnstarted(JsonObject call, TurnToolExecution result)
+    {
+        if (tools is SessionToolExecutor executor)
+            executor.TraceUnstarted(call, result);
+        return result;
     }
 }

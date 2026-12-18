@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // Optional evidence: loading and error states in light and dark.
@@ -61,7 +61,7 @@ function assertNothingEditable(state, label) {
 }
 
 async function openSection(page, section) {
-  await page.click(`#setup-tab-${section}`)
+  await chooseManagementSection(page, section)
   await page.waitForSelector(`[data-setup-section="${section}"]`, { visible: true })
 }
 
@@ -91,25 +91,24 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     // Slow loads: each panel shows its loading state with nothing to edit or save.
     loads.mode = 'hold'
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models')
     await openSection(page, 'models')
-    await until(() => loads.held.length >= 2, 'setup loads held')
     for (const section of ['models', 'config', 'authorization']) {
       if (section !== 'models') await openSection(page, section)
       const state = await panelState(page, section)
       assert.equal(state.loading, true, section + ' shows loading')
       assertNothingEditable(state, section + ' while loading')
     }
+    await until(() => loads.held.length >= 2, 'status and first visit to authorization held')
     await openSection(page, 'models')
     await capture(page, 'setup-loading')
 
     // The responses arrive: the saved files appear.
     loads.mode = 'pass'
     await loads.release()
-    await page.waitForSelector('[data-setup-section="models"] [data-models-view]')
+    await page.waitForSelector('[data-management-actions] [data-models-view]')
     let models = await panelState(page, 'models')
     assert.equal(models.loading, false)
-    assert(models.inputValues.includes('loadprobe'), 'the saved provider is in the form')
+    assert(models.text.includes('loadprobe'), 'the saved provider is in the overview')
     assert(!models.text.includes(templateModel))
     await openSection(page, 'config')
     await until(async () => (await editorText(page, 'Application config YAML editor')).includes('setup-loading-probe'), 'saved config shown')
@@ -119,24 +118,22 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     // A later Refresh keeps the loaded content while it reloads, and a failed reload doesn't replace it.
     await openSection(page, 'models')
     loads.mode = 'hold'
-    await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Refresh')?.click())
-    await until(() => loads.held.length >= 2, 'refresh loads held')
+    await page.click('[data-setup-refresh]')
+    await until(() => loads.held.length === 1, 'Models refresh only reloads the status, leaving authorization alone')
     models = await panelState(page, 'models')
     assert.equal(models.loading, false, 'no loading state on Refresh')
-    assert(models.inputValues.includes('loadprobe'), 'content kept during Refresh')
+    assert(models.text.includes('loadprobe'), 'content kept during Refresh')
     loads.mode = 'fail'
     await loads.failHeld()
-    await page.waitForSelector('.foxwarm-setup-root [role="tablist"]')
     await until(async () => (await page.$eval('.foxwarm-setup-root', node => node.textContent || '')).includes('Synthetic setup load failure'), 'refresh failure reported')
     models = await panelState(page, 'models')
     assert.equal(models.error, false, 'a failed Refresh keeps the panel content')
-    assert(models.inputValues.includes('loadprobe'), 'content kept after a failed Refresh')
+    assert(models.text.includes('loadprobe'), 'content kept after a failed Refresh')
 
     // A failed first load: an error with Retry, never the defaults, and no Save.
     await page.reload({ waitUntil: 'domcontentloaded' })
     await waitForWebUiReady(page)
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models')
     await openSection(page, 'models')
     for (const section of ['models', 'config', 'authorization']) {
       if (section !== 'models') await openSection(page, section)
@@ -151,8 +148,8 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     // Retry loads the real content.
     loads.mode = 'pass'
     await page.click('[data-setup-section="models"] [data-setup-load-retry]')
-    await page.waitForSelector('[data-setup-section="models"] [data-models-view]')
-    assert((await panelState(page, 'models')).inputValues.includes('loadprobe'))
+    await page.waitForSelector('[data-management-actions] [data-models-view]')
+    assert((await panelState(page, 'models')).text.includes('loadprobe'))
     await openSection(page, 'authorization')
     await page.click('[data-setup-section="authorization"] [data-setup-load-retry]')
     await page.waitForSelector('[aria-label="Tool authorization YAML editor"]', { visible: true })
@@ -173,7 +170,14 @@ test('first run waits for its status, retries a failure and then offers the defa
     await page.waitForSelector('[data-setup-first-run]')
     const loads = await interceptSetupLoads(page)
 
-    // The page root and App learn that this is first run; the Models step's own load is held.
+    // A saved Management link must not start normal section loads in the gap between
+    // the root's first-run check and the Models step's own request.
+    const sectionRequests = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (['/api/agent-transfers', '/api/setup/members', '/api/webhooks', '/api/platform-usage'].includes(path)) sectionRequests.push(path)
+    })
+    await page.evaluate(() => { location.hash = 'tab/manage:members' })
     loads.setupViewOnly = true
     loads.mode = 'hold'
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -187,15 +191,16 @@ test('first run waits for its status, retries a failure and then offers the defa
     assertNothingEditable(await panelState(page, 'models'), 'first run after a failed load')
     await capture(page, 'first-run-load-error')
 
-    // Retry: the server reports no models file, so the default template is offered with Save.
+    // Retry: the server reports no models file, so the first-run add-provider flow is offered.
     loads.mode = 'pass'
     // The failure can show while the entry splash still covers the page after the reload.
     await waitForWebUiReady(page)
     await page.click('[data-setup-load-retry]')
     await page.waitForSelector('[data-setup-first-run] [data-models-view]')
     const state = await panelState(page, 'models')
-    assert(state.text.includes(templateModel), 'the default template is offered')
-    assert(state.actions > 0 && state.fields > 0, 'the form and Save are available')
+    assert(await page.$('[data-first-run-add-flow]'), 'the first-run add-provider flow is offered')
+    assert.deepEqual(sectionRequests, [])
+    assert(state.actions > 0 && state.fields > 0, 'the add-provider flow and actions are available')
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error

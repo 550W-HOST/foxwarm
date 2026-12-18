@@ -28,7 +28,7 @@ internal sealed partial class WebUIChannel
     {
         app.MapGet(
             "/api/tasks",
-            (HttpRequest request) =>
+            async (HttpRequest request) =>
             {
                 try
                 {
@@ -48,7 +48,7 @@ internal sealed partial class WebUIChannel
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                         // Through the catalog, so a Session nobody has opened since a restart
                         // resolves too.
-                        var resolution = sessions.Catalog.Resolve(requested);
+                        var resolution = await sessions.Catalog.QueryAsync(() => sessions.Catalog.Resolve(requested));
                         sessionId =
                             SessionCatalog.Text(resolution["kind"]) is "exact" or "alias"
                                 ? SessionCatalog.Text(resolution["sessionId"])
@@ -82,10 +82,7 @@ internal sealed partial class WebUIChannel
                     }
                     return Results.Ok(
                         JsonData.WebNode(
-                            sessions
-                                .Tasks.ExecuteForWebUiAsync(args, sessionId, limit, offset)
-                                .GetAwaiter()
-                                .GetResult()
+                            await sessions.Tasks.ExecuteForWebUiAsync(args, sessionId, limit, offset)
                         )
                     );
                 }

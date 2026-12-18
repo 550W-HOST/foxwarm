@@ -17,7 +17,7 @@ internal static class SecretConfigurationChanges
 {
     // Refusal when the secret part of a decision denies and its rule gives no reason.
     internal const string Denied =
-        "Tool authorization rules don't allow this call to send stored secrets ({0}) to a new destination. Ask the user to make this change in Setup or in the configuration file.";
+        "Tool authorization rules don't allow this call to send stored secrets ({0}) to a new destination. Ask the user to make this change in the Management Center or in the configuration file.";
 
     internal static string DeniedMessage(IEnumerable<string> names) =>
         string.Format(Denied, string.Join(", ", names.Select(name => "`" + name + "`")));
@@ -59,7 +59,7 @@ internal static class SecretConfigurationChanges
         var before = new HashSet<Route>();
         foreach (var app in apps.OfType<JsonObject>())
         {
-            Include(before, () => ModelRoutes(models, app));
+            Include(before, () => ModelRoutes(models, app, configuration.Platform));
             Include(before, () => AppRoutes(app));
         }
         var after = new HashSet<Route>();
@@ -67,10 +67,10 @@ internal static class SecretConfigurationChanges
         {
             if (target == "models")
                 foreach (var app in apps.OfType<JsonObject>())
-                    after.UnionWith(ModelRoutes(candidate, app));
+                    after.UnionWith(ModelRoutes(candidate, app, configuration.Platform));
             else
             {
-                after.UnionWith(ModelRoutes(models, candidate));
+                after.UnionWith(ModelRoutes(models, candidate, configuration.Platform));
                 after.UnionWith(AppRoutes(candidate));
             }
         }
@@ -166,14 +166,19 @@ internal static class SecretConfigurationChanges
     // family) receive the effective API key (its own, or the inherited llm key) and the merged
     // extra headers. Text redaction sends its key to the detector endpoint, resolved field by
     // field from defaults, provider and model.
-    private static HashSet<Route> ModelRoutes(JsonObject? models, JsonObject app)
+    private static HashSet<Route> ModelRoutes(JsonObject? models, JsonObject app, PlatformModels? platform)
     {
         var routes = new HashSet<Route>();
         if (models is null)
             return routes;
-        foreach (var (_, leaf) in HostModels.Parse(models, app).Entries)
+        if (platform is not null)
         {
-            if (leaf.IsVirtual)
+            models = models.DeepClone().AsObject();
+            platform.RemoveCollisions(models, install: false);
+        }
+        foreach (var (_, leaf) in HostModels.Parse(models, app, platform: platform?.Catalog).Entries)
+        {
+            if (leaf.IsVirtual || leaf.IsPlatform)
                 continue;
             if (leaf.BaseUrl is { } url)
             {
@@ -220,6 +225,13 @@ internal static class SecretConfigurationChanges
             && SessionWait.Text(asr["url"])?.Trim().TrimEnd('/') is { Length: > 0 } service
         )
             Add(routes, "asr " + service, "key", SessionWait.Text(asr["key"]));
+        if (
+            app["otlp"] is JsonObject otlp
+            && SessionWait.Text(otlp["endpoint"]) is { } endpoint
+            && otlp["headers"] is JsonObject headers
+        )
+            foreach (var (name, value) in headers)
+                Add(routes, "otlp " + endpoint, name, SessionWait.Text(value));
         if (app["channels"] is not JsonObject channels)
             return routes;
         foreach (var (id, value) in channels)

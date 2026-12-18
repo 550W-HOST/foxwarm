@@ -79,6 +79,8 @@
 }
 .fw-fox-splash[data-state='leaving'] { opacity: 0; visibility: hidden; pointer-events: none; }
 @keyframes fw-fox-fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* An inline loader that stays out of sight when loading is quick. */
+.fw-fox-delayed-in { animation: fw-fox-fade-in 200ms ease-out 300ms both; }
 
 /* ---- Static / reduced motion ---- */
 .fw-fox-static *,
@@ -86,7 +88,8 @@
 .fw-fox-static .fw-fox-draw { stroke-dashoffset: 0; }
 @media (prefers-reduced-motion: reduce) {
   .fw-fox *,
-  .fw-fox-splash * { animation: none !important; }
+  .fw-fox-splash *,
+  .fw-fox-delayed-in { animation: none !important; }
   .fw-fox .fw-fox-draw { stroke-dashoffset: 0; }
 }
 

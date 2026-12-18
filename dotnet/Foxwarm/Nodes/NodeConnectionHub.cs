@@ -49,10 +49,14 @@ internal sealed partial class NodeConnectionHub : IDisposable
         Action<JsonNode?>? PathMetadata
     );
 
-    internal NodeConnectionHub(string root)
+    internal NodeConnectionHub(
+        string root,
+        Foxwarm.Storage.IStateDocuments? documents = null,
+        Foxwarm.Storage.IInstanceCredentials? credentials = null
+    )
     {
-        Registry = new(root);
-        ExecClaims = new(root);
+        Registry = new(root, documents, credentials);
+        ExecClaims = new(root, credentials);
         ExternalExec = new(ExecClaims);
         Registry.Expired += id => RejectSocket(id, "Pairing request expired after 1 hour");
         expiry = new Timer(
@@ -127,10 +131,18 @@ internal sealed partial class NodeConnectionHub : IDisposable
             );
     }
 
+    // RuntimeCapabilities.MasterNode: whether master is a Node of this runtime.
+    internal bool MasterNode { get; init; } = true;
+
+    internal bool HasConnections
+    {
+        get { lock (gate) return nodes.Count != 0 || !pending.IsEmpty; }
+    }
+
     internal bool Connected(string id)
     {
         if (id == "master")
-            return true;
+            return MasterNode;
         lock (gate)
             return nodes.TryGetValue(id, out var connection)
                 && !connection.Retired
@@ -140,7 +152,7 @@ internal sealed partial class NodeConnectionHub : IDisposable
     internal bool Online(string id)
     {
         if (id == "master")
-            return true;
+            return MasterNode;
         lock (gate)
             return nodes.TryGetValue(id, out var connection)
                 && !connection.Retired

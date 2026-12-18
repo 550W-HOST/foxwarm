@@ -1,6 +1,6 @@
 # Unit: webui-i18n
 
-Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/src/i18n/locale.ts, packages/webui/src/i18n/bootText.ts
+Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/src/i18n/locale.ts, packages/webui/src/i18n/bootText.ts, packages/webui/src/i18n/standalone.ts, packages/webui/src/operator/text.ts
 Secondary files: packages/webui/src/i18n/en, packages/webui/src/i18n/zh-CN, packages/webui/src/main.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/usageCost.ts, packages/webui/src/runtimeStatus.ts, packages/webui/src/activity.ts, packages/webui/src/usageOverview.ts, packages/webui/src/systemTimers.ts, packages/webui/src/systemWebhooks.ts, packages/webui/src/textRedaction.ts, packages/webui/src/agentCreation.ts, packages/webui/src/boot.ts, packages/webui/src/components/dragAccessibility.ts, packages/webui/src/bootPreload.ts
 
 ## Purpose
@@ -15,6 +15,8 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `initializeLocale()` | core.ts | Resolves the language, loads its catalog and sets `<html lang>` before `main.tsx` renders; follows `storage` events and `languagechange`. |
 | `setLocalePreference(choice)` / `getLocalePreference()` / `getLocale()` / `subscribeLocale(listener)` | core.ts | The stored choice (`auto`, `en`, `zh-CN`), the active language and change notification. |
 | `resolveLocale(choice, languages)` / `localeForLanguage(language)` / `currentLocale()` | locale.ts (re-exported by core.ts) | The resolution rules below, without any catalog; `currentLocale()` reads the stored choice and the browser language now. |
+| `standaloneText(english, translations)` | standalone.ts | `text`, the stored language choice, refresh and date formatting for a standalone page that bundles its own areas (the operator console, the account pages). |
+| `text(key, params?)` / `setConsolePreference(choice)` | operator/text.ts | The operator console's `t` over the `operator` and `language` areas, and its stored language choice. |
 | `bootText(key, params?)` | bootText.ts | Startup and recovery screen text from the `boot` area alone, for the inline boot script and the reload confirmation. |
 | `useDragAccessibility()` | components/dragAccessibility.ts | dnd-kit's screen reader instructions and drag announcements from the catalog, for the workbench `DndContext`s. |
 | `LOCALE_NAMES` | core.ts | Each language named in its own language. |
@@ -22,7 +24,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `formatRelativeTime` / `formatAge` / `formatDuration` / `formatPhraseDuration` / `formatDetailedPhraseDuration` / `formatDateTime` / `formatCount` / `formattingLocale` | format.ts | Relative time (`Now`, `5m ago`, then the date), compact age, running duration, a duration inside a phrase (with exact milliseconds for timing tooltips), dates and times, counts. |
 | `Message` / `Translation<Source>` / `MessageArgs<M>` | types.ts | Catalog value types; the parameters of `t` derive from the English template. |
 | `PlainMessageKey` | core.ts | Keys whose message takes no parameters, for label tables indexed at runtime (`Record<string, PlainMessageKey>`). |
-| `LanguageSettings` | LanguageSettings.tsx | The Language control in Setup › Appearance. |
+| `LanguageSettings` | LanguageSettings.tsx | The Language control in Management › Appearance. |
 | `checkCatalogs()` | scripts/check-i18n.mjs | Catalog completeness check, also run by `npm run check:i18n`. |
 
 ## Design Decisions
@@ -31,7 +33,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 
 [2026-12-03] User request and decisions; coordinator decisions are marked. **Scope:** generic framework capability for the browser WebUI, in English and Simplified Chinese (`zh-CN`). Not included: model-facing text (tool descriptions, prompts, notifications, Task usage lines), Code/VS Code (it has its own localization), error text produced by the backend (shown as received; a later phase), the website, and hosted-only surfaces, which the hosted branch translates itself (coordinator decision).
 
-**Language selection** (user decision): a browser-local choice in WebUI settings, otherwise the browser language, otherwise English; there is no server-configured default language. The browser language is the first entry of `navigator.languages`; any `zh*` tag maps to `zh-CN`, everything else to English (coordinator decision). The choice is stored in `localStorage` under `foxwarm_locale_v1` (`en` or `zh-CN`; `Follow browser` removes the key). Setup › Appearance holds the `Language` control with `Follow browser`, `English` and the Chinese option, each language named in its own language, beside the other browser-local appearance choices ([D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement)); there is no other entry point.
+**Language selection** (user decision): a browser-local choice in WebUI settings, otherwise the browser language, otherwise English; there is no server-configured default language. The browser language is the first entry of `navigator.languages`; any `zh*` tag maps to `zh-CN`, everything else to English (coordinator decision). The choice is stored in `localStorage` under `foxwarm_locale_v1` (`en` or `zh-CN`; `Follow browser` removes the key). Management › Appearance holds the `Language` control with `Follow browser`, `English` and the Chinese option, each language named in its own language, beside the other browser-local appearance choices ([D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement)); there is no other entry point.
 
 **Switching and fallback:** the language resolves once before the first render, so a Chinese page never flashes English. A change applies live without a reload, in this window and, through `storage` events, in other windows and embedded roots of the same origin; a `Follow browser` page also follows `languagechange`. `<html lang>` names the active language. The English catalog is bundled; the Chinese catalog is a separate chunk imported only when Chinese becomes active, so English pages never download it; if it fails to load at startup, startup recovery handles it like any other missing chunk. An inline step in the built HTML preloads the catalog the page will use, chosen with the same `locale.ts` rules, so it downloads alongside the entry chunk ([startup preload](./webui-fox-loaders.md#startup-preload)). A key missing from the Chinese catalog shows its English message with English plural rules. The startup and recovery screen, including the new-version notice, is drawn by the inline boot script before any app chunk loads, so it bundles only the two `boot` area files and resolves the language with the same rules (`locale.ts`) each time it shows text, following a choice made later in the app.
 
@@ -46,22 +48,26 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | Area file | UI |
 | --- | --- |
 | `sidebar` | Brand row controls, navigation row, collapsed rail, the global settings split button and its menu, the New session triggers, the mobile home tabs and tools menu |
-| `nodes` | The Nodes popover, Node status badges, launch tooltips and availability reasons (shared with System › Nodes), the running-terminal list and the kill confirmation |
+| `management` | Management Center navigation, groups, settings search, badges, section actions and channel status |
+| `appearance` | Management › Appearance: shared instance identity and device controls for themes and loading animations |
+| `nodes` | The Nodes popover, Node status badges, launch tooltips and availability reasons (shared with Management › Nodes), the running-terminal list and the kill confirmation |
 | `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs and alerts, `Show N more`, empty states, the question hint |
 | `sessionRow` | Normal and Detailed row content, question labels |
 | `runtimeStatus` | Runtime status labels (the rows' status text, also used by Chat) and the rows of Chat's runtime details popover |
 | `system` | System page frame, section tabs and subtitles, Sessions section (filters, rows, inspector, timeline switch), the token usage pie |
-| `systemAgents` | System › Agents: rows, inspector tabs (Overview, Prompt, Rules, Settings), prompt and rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
+| `systemAgents` | Management › Agents: rows, inspector tabs (Overview, Prompt, Skills, Rules, Settings), prompt layers, skills and New skill, rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
 | `agentCreation` | New session / New agent dialog, its validation messages and the shared Agent settings fields |
-| `systemNodes` | System › Nodes table, cards and row actions |
+| `systemOverview` | Management › Overview: inputs, the Main server's Session rows and hubs, targets, the selected Session's trace, Latest and the counters |
+| `systemNodes` | Management › Nodes table, cards and row actions |
 | `nodeSetup` | New nodes dialog (platforms and methods, Browser and Android steps, pending approvals), its reconnect mode for an existing Node and Node deletion |
-| `systemTimers` | System › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |
-| `systemWebhooks` | System › Webhooks: summary, verification and action labels, deliveries, inspector |
+| `systemTimers` | Management › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |
+| `systemWebhooks` | Management › Webhooks: summary, verification and action labels, deliveries, inspector |
 | `proposals` | [Proposals](./webui-proposals.md): list, detail, decisions, review settings and runs, a Session's review bar, and the review actions of the Session menu and compaction cards |
-| `systemUsage` | System › Usage: periods, groupings, purposes, totals, charts, tables, text redaction statistics and failure reasons |
-| `systemActivity` | System › Activity: periods, kinds, outcomes, sources, initiators, approval and rule labels, scope chips, rows and details |
+| `systemUsage` | Management › Usage: periods, groupings, purposes, totals, charts, tables, text redaction statistics and failure reasons |
+| `systemActivity` | Management › Activity: periods, kinds, outcomes, sources, initiators, approval and rule labels, scope chips, rows and details |
 | `tasks` | Tasks list, Board, filters, details, comments, owner changes, the New task dialog, and the Task status labels (`taskStatusLabel`) also shown by the status bar's task preview |
-| `historySearch` | Search: form, availability hints, result range rows, errors |
+| `globalSearch` | [Global search](./webui-global-search.md): the sidebar search field, the rail tooltip, the palette's groups, rows, states and key hints |
+| `historySearch` | Search tab and mobile Search page: box, scope chips, result cards, availability hints, range rows, errors |
 | `chat` | The Chat frame: header, connection and history notices, find in chat, Code launch, usage totals, the sent version and debug dialogs |
 | `timeline` | Timeline cards: messages and their actions, time separators, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks |
 | `tools` | Tool cards, exec and file links, diffs and tool results |
@@ -73,9 +79,18 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `sequence` | The Session sequence view |
 | `workbench` | Tabs, panes, the tab menu, the terminal create menu, the workbench status bar, drag announcements and the Node target labels |
 | `sessionSelector`, `editor` | The Session picker used in forms; the shared code editor |
+| `operator` | The hosted operator console (`src/operator`, a standalone page on the operator origin). It bundles only this area and `language`, resolves the language with `locale.ts` and has its own language selector; see [the console](./hosted-operator.md#console). |
+| `accounts` | The Foxwarm Cloud account pages (`src/accounts`, a standalone page on the account origin). Like the console, it bundles only this area and `language` and has its own language selector; see [account pages](./hosted-accounts.md#account-pages). |
+| `members` | Management › Members: the section, members and invitations, the invite form, confirmations and the backend's refusals |
+| `agentTransfers` | [Management › Agent transfers](./webui-agent-transfers.md): export, progress and the export's report, frozen Agents and Unfreeze (also used by Management › Agents, the session list and New session), and the backend's refusals |
+| `agentTransferImport` | [Agent import](./webui-agent-transfer-import.md) in Management › Agent transfers, where the server offers it: the section, upload, preview, review, import progress and receipt, and the import's refusals |
+| `platformModels` | Hosted Management › Models: the platform models section, budget and reset, the own-models heading and reserved-name diagnostics |
+| `login` | Standalone sign-in, setup-token errors and the one-time access token. The generated page embeds only this area in both languages; with JavaScript disabled it shows both no-script messages. |
+| `previews` | Management › Nodes › Ports, preview grants, and the preview-enter page |
 | `boot` | The startup and recovery screen and the reload confirmation |
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
 | `simple` | [Simple mode](./webui-simple-mode.md): the first-run mode choice, the header and its menu, progress cards, the read-only view, the mode switch in the UI settings menu. Copy for non-technical users without Session, Agent, Node or Task wording |
+| `setup` | [Management › Models](./webui-setup-view.md): Overview, redundant-setting cleanup review, model override sheet, provider settings dialog, add-provider flow and first-run connect screen |
 
 In extracted areas these stay as they are in every language: content from the model, tools, Sessions and the backend (messages, tool names, arguments and results, error text received from the server, Session and model names); protocol names shown as tags (system message kinds such as `event` or `wait-timeout`); compact unit-letter durations in standalone timing badges (tool cards, usage badges, the sequence view: `5m3s`, `450ms`), while a duration inside a translated phrase uses the localized `formatPhraseDuration` (`Elapsed 7m 3s`); key names in shortcuts (`Ctrl+Enter`); LaTeX and Mermaid source labels; `ctl` command syntax; and the debug snapshot's JSON.
 
@@ -84,8 +99,8 @@ In extracted areas these stay as they are in every language: content from the mo
 1. Add `en/<area>.ts` (`export default { '<area>.<name>': 'English', ... } as const`) and include it in `en/index.ts`. Plurals are `{ one, other }` objects selected by `count`.
 2. Replace the area's visible strings, tooltips, `aria-label`s and frontend-authored alerts with `t('<area>.<name>', params)`. Components call `useI18n()` (also when they only show text from a helper that calls `t`), so a language switch re-renders them. Keep keys literal in the source, or in `as const` key maps, so the check finds them.
 3. Add `zh-CN/<area>.ts` typed `Translation<typeof en>` and include it in `zh-CN/index.ts`; follow and extend `glossary.md`.
-4. Run `npm run check:i18n`, `tsc`, the area's tests (in English, unchanged) and extend a Chinese rendering test.
+4. Run `npm run check:i18n`, `tsc`, the area's tests (in English, unchanged) and extend a Chinese rendering test. A browser test that checks which language shows takes its expected text from the catalogs (`test/i18nCatalog.mjs`: `text(key, params)` and `pattern(key, params)`), so copy edits don't break it.
 
 ## Open Questions
 
-- Backend error text, Setup, Logs, the workbench tab titles and the remaining dialogs are English until their batches. Within the extracted areas, the Session inspector's raw runtime state and phase, rule action values (`allow`, `deny`, `ask`) and redaction detector labels stay as stored.
+- Backend error text, the remaining Setup tabs (Appearance, Config, Authorization, MCP, Secrets, Notifications), Logs, the workbench tab titles and the remaining dialogs are English until their batches. Within the extracted areas, the Session inspector's raw runtime state and phase, rule action values (`allow`, `deny`, `ask`) and redaction detector labels stay as stored.

@@ -57,6 +57,9 @@ const zh: Translation<typeof en> = {
   'systemActivity.detail.session': '会话',
   'systemActivity.detail.deleted': '已删除',
   'systemActivity.detail.scriptRun': '脚本运行',
+  'systemActivity.detail.requester': '委托方',
+  'systemActivity.detail.connection': 'MCP 连接',
+  'systemActivity.detail.runner': '执行会话',
   'systemActivity.detail.duration': '耗时',
 
   'systemActivity.kind.changes': '更改',
@@ -87,6 +90,7 @@ const zh: Translation<typeof en> = {
   'systemActivity.origin.model': '会话轮次',
   'systemActivity.origin.timerScript': '定时器脚本',
   'systemActivity.origin.webhookScript': 'Webhook 脚本',
+  'systemActivity.origin.grantScript': '委托技能',
   'systemActivity.origin.externalMcp': '外部 MCP 客户端',
 
   'systemActivity.outcome.ok': '已完成',
@@ -114,6 +118,8 @@ const zh: Translation<typeof en> = {
   'systemActivity.initiator.timer': '定时器',
   'systemActivity.initiator.webhookNamed': 'Webhook {webhook}',
   'systemActivity.initiator.webhook': 'Webhook',
+  'systemActivity.initiator.grantNamed': '技能授权 {grant}',
+  'systemActivity.initiator.grant': '技能授权',
   'systemActivity.initiator.mcpClientNamed': 'MCP 客户端 {client}',
   'systemActivity.initiator.mcpClient': 'MCP 客户端',
   'systemActivity.initiator.mcpServerNamed': 'MCP 服务器 {server}',
@@ -129,6 +135,7 @@ const zh: Translation<typeof en> = {
   'systemActivity.initiatorKind.task': '任务',
   'systemActivity.initiatorKind.timer': '定时器',
   'systemActivity.initiatorKind.webhook': 'Webhook',
+  'systemActivity.initiatorKind.grant': '技能授权',
   'systemActivity.initiatorKind.mcpClient': 'MCP 客户端',
   'systemActivity.initiatorKind.mcpServer': 'MCP 服务器',
   'systemActivity.initiatorKind.trigger': '触发器',
@@ -154,6 +161,7 @@ const zh: Translation<typeof en> = {
   'systemActivity.rule.global': '全局规则',
   'systemActivity.rule.agent': 'Agent {agent} 的规则',
   'systemActivity.rule.defaultAction': '默认动作',
+  'systemActivity.rule.ceiling': '运营方限制',
 }
 
 export default zh

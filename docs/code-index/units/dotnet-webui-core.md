@@ -8,7 +8,11 @@ Registers the .NET WebUI route surface and defines shared request/response/event
 
 ## Stable methods and callers
 
+[WebUI Agent exports](./agent-transfer-export.md) register administrator-only jobs and resumable downloads. Setup publishes `capabilities.agentTransfers`; the Agent list owns frozen state.
+
 Session creation accepts the creation-only `runtime` selector. Hot and snapshot Session DTOs share the [external runtime presentation](./session-claude-runtime.md), showing the observed CLI model/source, source-labeled usage estimate and Continue capability rather than a Foxwarm model default.
+
+Administrator `POST /api/sessions/{id}/acp-model` changes one [ACP selection](./session-acp-runtime.md#model-and-usage-controls) (`model` or `thoughtLevel`, value ID or null) on the exact owner and returns `{session}`. History, live and reconnect Session DTOs carry the controls; the scoped WebUI allowlist excludes the route and its Session view omits `externalRuntime`.
 
 `POST /api/sessions/{id}/retry-now` (`{ waitId }`) asks the exact owner to end the named retry backoff ([Retry now](../threads/session-runtime-presentation.md#d-session-retry-now)) and answers `{ retried }`; with Session Stop's route resolution, administrator only.
 
@@ -18,7 +22,11 @@ Session creation accepts the creation-only `runtime` selector. Hot and snapshot 
 
 ## Contract and side effects
 
-Ordinary Session creation and Agent-main creation place the newly committed root first in the sidebar. Session IDs supplied to the HTTP creation route are not trimmed into a different identity; invalid new leaves fail before allocation. Explicit reserved-ID creation reports a conflict rather than creating a replacement lifetime. Agent creation checks an archived main identity before creating its directory, and the WebUI does not offer a non-inheritable Agent as an inheritance source.
+`WebUiContract.Models` supplies administrator `GET /api/models` and the Models save receipt. `modelId` remains the configured ID used for selection display. For the [Chat picker](./webui-chat-composer.md#d-composer-model-option-identity), only tenant-owned concrete entries can also carry the built-in endpoint `service` and a differing `upstreamModelId`, as in Setup's effective preview. [Platform entries](./hosted-platform-models.md), aliases and virtual routes omit both fields. The list never includes connection URLs or credentials.
+
+When Agent membership or user input admission encounters a [transfer freeze](./agent-export.md#d-agent-export), the WebUI returns HTTP 409 with `code: "agent_frozen"` and `error`, including for Session creation, child creation, forks, questions and messages. Already saved message attachments remain in `savedFiles`.
+
+Ordinary Session creation and Agent-main creation write no Sidebar order; the new Session's own activity lists it first in the time-ordered Sidebar ([D-sidebar-time-order](./webui-session-list.md#d-sidebar-time-order)). Session IDs supplied to the HTTP creation route are not trimmed into a different identity; invalid new leaves fail before allocation. Explicit reserved-ID creation reports a conflict rather than creating a replacement lifetime. Agent creation checks an archived main identity before creating its directory, and the WebUI does not offer a non-inheritable Agent as an inheritance source.
 
 The authenticated model-settings HTTP boundary normalizes trimmed model selections and case-insensitive trimmed effort selections before entering the existing strict settings owner. Empty/default/unset effort clears the raw setting; model selections also recognize clear. Child settings accept `childModelDefault`/`model` and `childEffortDefault`/`effort`, with canonical child fields taking precedence even when null. An explicit model takes precedence over `clear=true`. Unknown fields and invalid values retain validation errors; this does not loosen internal settings DTOs or model/runtime effort validation.
 

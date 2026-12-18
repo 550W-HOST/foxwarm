@@ -179,6 +179,11 @@ internal static class AgentToolDefinitions
                             "For create, the optional existing Session ID to receive the Task. For assign, the existing Session ID to receive the Task, or null to release the current owner.",
                     },
                     ["reason"] = String("Short reason for cancelling a Task."),
+                    ["currentSessionTurnAction"] = Choice(
+                        "Controls the current Session's turn after this call: continue (default) if you still have work to do, or end_turn to end this turn without another model request. If any tool in the same batch returns an error, the current Session continues instead.",
+                        "continue",
+                        "end_turn"
+                    ),
                 },
                 "action"
             )

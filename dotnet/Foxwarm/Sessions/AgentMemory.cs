@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Collections;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -15,10 +16,54 @@ internal sealed partial class AgentMemory(
     // What the catalog may show of each skill for (Agent, Session), evaluated once per build;
     // null, or a null result, lists every skill as it is.
     Func<string, string, Func<SkillInfo, SkillAccess>?>? skillAccess = null,
-    // Whether the installation is in simple mode, read at each build (WebUiMode).
-    Func<bool>? simpleMode = null
+    IAgentFileStore? files = null,
+    // RuntimeCapabilities.MasterNode. Without master, the prompt names no Main-local paths: memory
+    // blocks have no path and there is no agent_folder line.
+    bool masterNode = true,
+    // The hosted tenant profile the runtime builds prompts for, recorded beside each persisted
+    // snapshot (persistentMemoryProfile); null in file mode, which records none.
+    string? profile = null,
+    Func<bool>? simpleMode = null,
+    string? operatorPrompt = null
 )
 {
+    internal const string ProfileKey = "persistentMemoryProfile";
+
+    internal string? Profile => profile;
+
+    // Whether the persisted snapshot was built under this runtime's profile. A hosted runtime
+    // rebuilds one built under another profile (the tenant moved) or with none recorded, once;
+    // file mode never compares.
+    internal bool ProfileCurrent(JsonObject envelope) =>
+        profile is null || SessionWait.Text(envelope[ProfileKey]) == profile;
+
+    // Whether the persisted snapshot can be sent to `modelKey` as it is.
+    internal bool SnapshotCurrent(JsonObject envelope, string modelKey) =>
+        ConditionalMemory.ReadCurrentModelSnapshotId(
+            SessionWait.Text(envelope["persistentMemorySnapshot"]) ?? ""
+        ) == modelKey
+        && ProfileCurrent(envelope);
+
+    private string FilterSource(string source, string modelId, string runtime) =>
+        ConditionalMemory.FilterConditionalMemorySource(
+            source, modelId, runtime, masterNode, nodePreviews: models?.ConfigurationOwner?.PreviewDomain is not null
+        );
+
+    private readonly IAgentFileStore files = files ?? new FileAgentFiles(agents);
+    private (string? Agent, string Path)? FrameworkReplacement()
+    {
+        const string mainCopy = "memory/" + FrameworkPrompt.FileName;
+        if (files.FileExists(null, FrameworkPrompt.FileName)) return (null, FrameworkPrompt.FileName);
+        if (files.FileExists("main", mainCopy)) return ("main", mainCopy);
+        return null;
+    }
+
+    internal JsonObject InstallationPromptSource() => new()
+    {
+        ["path"] = files.Locator(null, FrameworkPrompt.LocalFileName),
+        ["exists"] = files.FileExists(null, FrameworkPrompt.LocalFileName),
+    };
+
     internal const string SimpleModeFileName = "simple-mode.md";
 
     // The bundled simple-mode section beside the framework template.
@@ -40,13 +85,6 @@ internal sealed partial class AgentMemory(
     internal static bool TopLevel(System.Text.Json.Nodes.JsonObject envelope) =>
         SessionWait.Text(envelope["parentSessionId"]) is null;
 
-    // The framework prompt file that applies: a legacy copy still present at startup was edited
-    // and keeps replacing the bundled base.
-    private string? FrameworkSourcePath() =>
-        File.Exists(agents.FrameworkSystemPath) ? agents.FrameworkSystemPath
-        : File.Exists(agents.MainFallbackSystemPath) ? agents.MainFallbackSystemPath
-        : File.Exists(frameworkTemplatePath) ? frameworkTemplatePath
-        : null;
 
     /// <summary>
     /// The framework prompt text an Agent's Sessions receive for <paramref name="modelId"/>, as
@@ -57,10 +95,21 @@ internal sealed partial class AgentMemory(
         CancellationToken cancellationToken = default
     )
     {
-        if (FrameworkSourcePath() is not { } path)
-            return null;
-        var source = await File.ReadAllTextAsync(path, cancellationToken);
-        var text = ConditionalMemory.FilterConditionalMemorySource(source, modelId);
+        var source = FrameworkReplacement() is { } replacement
+            ? await files.ReadTextAsync(replacement.Agent, replacement.Path, cancellationToken)
+            : File.Exists(frameworkTemplatePath) ? await File.ReadAllTextAsync(frameworkTemplatePath, cancellationToken) : null;
+        return PreviewSource(source, modelId);
+    }
+
+    internal bool HasOperatorPrompt => operatorPrompt is not null;
+
+    internal (string Text, bool ModelDependent)? OperatorPrompt(string modelId) =>
+        PreviewSource(operatorPrompt, modelId);
+
+    private (string Text, bool ModelDependent)? PreviewSource(string? source, string modelId)
+    {
+        if (source is null) return null;
+        var text = FilterSource(source, modelId, ConditionalMemory.FoxwarmRuntime);
         // Model conditions are `<foxwarm-if model-id="...">` blocks; runtime-only blocks are not.
         return (
             text,
@@ -92,43 +141,50 @@ internal sealed partial class AgentMemory(
             );
         else
         {
-            var frameworkPath = FrameworkSourcePath();
-            if (frameworkPath is not null)
+            // A legacy copy still present at startup was edited and keeps replacing the bundled base.
+            if (FrameworkReplacement() is (var replacementAgent, var replacement))
                 AppendBlock(
                     blocks,
-                    frameworkPath == agents.MainFallbackSystemPath ? "main" : "framework",
-                    frameworkPath != agents.MainFallbackSystemPath || agentName != "main"
-                        ? "inherited"
-                        : "self",
-                    frameworkPath,
-                    ConditionalMemory.FilterConditionalMemorySource(
-                        await File.ReadAllTextAsync(frameworkPath, cancellationToken),
+                    replacementAgent ?? "framework",
+                    replacementAgent is null || agentName != "main" ? "inherited" : "self",
+                    files.Locator(replacementAgent, replacement),
+                    FilterSource(
+                        await files.ReadTextAsync(replacementAgent, replacement, cancellationToken),
                         concreteModelId,
                         runtime
                     )
                 );
-            // Simple mode adds its framework section after the base, so the base block keeps
-            // its bytes; it changes only when the mode changes (D-request-prefix-stability).
+            else if (File.Exists(frameworkTemplatePath))
+                // The bundled base is a program resource, not Agent state.
+                AppendBlock(
+                    blocks,
+                    "framework",
+                    "inherited",
+                    frameworkTemplatePath,
+                    FilterSource(
+                        await File.ReadAllTextAsync(frameworkTemplatePath, cancellationToken),
+                        concreteModelId,
+                        runtime
+                    )
+                );
             if (SimpleModeApplies(agentName, topLevel) && SimpleModeSectionPath() is { } simplePath)
+                AppendBlock(blocks, "framework", "inherited", simplePath,
+                    FilterSource(await File.ReadAllTextAsync(simplePath, cancellationToken), concreteModelId, runtime));
+            if (operatorPrompt is not null)
+                AppendBlock(blocks, "framework", "inherited", null,
+                    FilterSource(operatorPrompt, concreteModelId, runtime));
+            if (files.FileExists(null, FrameworkPrompt.LocalFileName))
                 AppendBlock(
                     blocks,
                     "framework",
                     "inherited",
-                    simplePath,
-                    ConditionalMemory.FilterConditionalMemorySource(
-                        await File.ReadAllTextAsync(simplePath, cancellationToken),
-                        concreteModelId,
-                        runtime
-                    )
-                );
-            if (File.Exists(agents.FrameworkLocalPath))
-                AppendBlock(
-                    blocks,
-                    "framework",
-                    "inherited",
-                    agents.FrameworkLocalPath,
-                    ConditionalMemory.FilterConditionalMemorySource(
-                        await File.ReadAllTextAsync(agents.FrameworkLocalPath, cancellationToken),
+                    files.Locator(null, FrameworkPrompt.LocalFileName),
+                    FilterSource(
+                        await files.ReadTextAsync(
+                            null,
+                            FrameworkPrompt.LocalFileName,
+                            cancellationToken
+                        ),
                         concreteModelId,
                         runtime
                     )
@@ -136,41 +192,40 @@ internal sealed partial class AgentMemory(
 
             foreach (var sourceAgent in agents.InheritanceChain(agentName))
             {
-                var memoryDir = Path.Combine(agents.SourceDirectory(sourceAgent), "memory");
-                if (Directory.Exists(memoryDir))
-                    foreach (
-                        var path in Directory
-                            .EnumerateFiles(memoryDir, "*.md", SearchOption.TopDirectoryOnly)
-                            .OrderBy(path => Path.GetFileName(path), StringComparer.Ordinal)
+                foreach (
+                    var entry in files
+                        .List(sourceAgent, "memory", "*.md")
+                        .OrderBy(item => item.Name, StringComparer.Ordinal)
+                )
+                {
+                    var fileName = entry.Name;
+                    var path = entry.Locator;
+                    if (
+                        fileName == FrameworkPrompt.FileName
+                        || fileName.Equals("ONBOOT.md", StringComparison.OrdinalIgnoreCase)
                     )
-                    {
-                        var fileName = Path.GetFileName(path);
-                        if (
-                            fileName == FrameworkPrompt.FileName
-                            || fileName.Equals("ONBOOT.md", StringComparison.OrdinalIgnoreCase)
-                        )
-                            continue;
-                        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                            throw new InvalidDataException(
-                                "Agent memory file cannot be a symbolic link."
-                            );
-                        var (visible, body) = FilterFrontMatter(
-                            await File.ReadAllTextAsync(path, cancellationToken),
-                            sessionId
+                        continue;
+                    if (entry.IsLink)
+                        throw new InvalidDataException(
+                            "Agent memory file cannot be a symbolic link."
                         );
-                        if (visible)
-                            AppendBlock(
-                                blocks,
-                                sourceAgent,
-                                sourceAgent == agentName ? "self" : "inherited",
-                                path,
-                                ConditionalMemory.FilterConditionalMemorySource(
-                                    body,
-                                    concreteModelId,
-                                    runtime
-                                )
-                            );
-                    }
+                    var (visible, body) = FilterFrontMatter(
+                        await files.ReadTextAsync(
+                            sourceAgent,
+                            "memory/" + fileName,
+                            cancellationToken
+                        ),
+                        sessionId
+                    );
+                    if (visible)
+                        AppendBlock(
+                            blocks,
+                            sourceAgent,
+                            sourceAgent == agentName ? "self" : "inherited",
+                            path,
+                            FilterSource(body, concreteModelId, runtime)
+                        );
+                }
             }
         }
         var listed = await skills.ListAsync(agentName);
@@ -217,14 +272,17 @@ internal sealed partial class AgentMemory(
             }
             blocks.Append("</available_skills>\n");
         }
-        var directory = $"--- DIRECTORIES ---\n- agent_folder: {agents.AgentDirectory(agentName)}";
+        var directory = masterNode
+            ? $"--- DIRECTORIES ---\n- agent_folder: {agents.AgentDirectory(agentName)}"
+            : "";
         var bodyText = blocks.ToString().Trim();
+        var composed =
+            directory.Length == 0 ? bodyText
+            : bodyText.Length == 0 ? directory
+            : bodyText + "\n\n" + directory;
         if (externalRuntime is not null)
-            return bodyText.Length == 0 ? directory : bodyText + "\n\n" + directory;
-        var snapshot = ConditionalMemory.BuildCurrentModelSnapshot(
-            concreteModelId,
-            bodyText.Length == 0 ? directory : bodyText + "\n\n" + directory
-        );
+            return composed;
+        var snapshot = ConditionalMemory.BuildCurrentModelSnapshot(concreteModelId, composed);
         var size = MemorySize.Measure(snapshot, models?.Capture());
         if (!size.OverThreshold)
             return snapshot;
@@ -243,23 +301,19 @@ internal sealed partial class AgentMemory(
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal);
 
-    private static void AppendBlock(
+    private void AppendBlock(
         StringBuilder output,
         string agent,
         string ownership,
-        string path,
+        string? path,
         string body
-    ) =>
-        output
-            .Append("\n<memory_file agent=")
-            .Append(agent)
-            .Append("; ownership=")
-            .Append(ownership)
-            .Append("; path=")
-            .Append(path)
-            .Append(">\n")
-            .Append(body)
-            .Append("\n</memory_file>");
+    )
+    {
+        output.Append("\n<memory_file agent=").Append(agent).Append("; ownership=").Append(ownership);
+        if (masterNode && path is not null)
+            output.Append("; path=").Append(path);
+        output.Append(">\n").Append(body).Append("\n</memory_file>");
+    }
 
     private static (bool Visible, string Body) FilterFrontMatter(string content, string sessionId)
     {

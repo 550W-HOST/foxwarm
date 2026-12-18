@@ -23,6 +23,29 @@ public sealed class CtlCommandTests
         Assert.IsType<CtlError>(CtlParser.Parse(Args(command, values)));
 
     [Fact]
+    public void Runtime_copy_applies_to_usage_without_changing_the_shared_command()
+    {
+        var (_, commands, _) = CtlRegistry.Load(
+            """
+            {"version":1,"nouns":[{"name":"sample","summary":"Sample"}],"commands":[{
+              "path":"sample read","ingress":["model"],"target":{"source":"builtin","name":"read"},
+              "summary":"Local","help":"Local details","params":[{"name":"path","type":"string","help":"Local file"}],
+              "withoutMaster":{"summary":"Stored","help":"Stored details","params":{"path":"Stored file"}}
+            }]}
+            """
+        );
+        var command = commands.Single().View("model");
+        var stored = CtlHelp.Command(command.ForRuntime(false));
+        Assert.Contains("Stored details", stored);
+        Assert.Contains("Stored file", stored);
+        Assert.DoesNotContain("Local", stored);
+        var local = CtlHelp.Command(command.ForRuntime(true));
+        Assert.Contains("Local details", local);
+        Assert.Contains("Local file", local);
+        Assert.DoesNotContain("Stored", local);
+    }
+
+    [Fact]
     public void Words_split_like_a_shell_without_expansion()
     {
         var target = Target(
@@ -181,6 +204,30 @@ public sealed class CtlCommandTests
         Assert.Equal("'x'", timer.Text("message"));
     }
 
+    // A boolean flag with a constant (`--all-agents`) fills the same argument as `--agent`.
+    [Fact]
+    public void Constant_flags_fill_their_argument_exclusively_and_read_back()
+    {
+        Assert.Equal(
+            "*",
+            Target("history recall --vector-query x --all-agents").Args["agentName"]!.GetValue<string>()
+        );
+        Assert.False(Target("history recall --vector-query x --no-all-agents").Args.ContainsKey("agentName"));
+        Assert.Contains(
+            "`--agent` and `--all-agents` cannot be combined",
+            Error("history recall --vector-query x --agent beta --all-agents").Message
+        );
+        foreach (var agent in new[] { "*", "beta" })
+        {
+            var written = CtlCommandText.For(
+                "recall",
+                new JsonObject { ["vector_query"] = "x", ["agentName"] = agent }
+            );
+            Assert.Equal(agent, Target(written).Args["agentName"]!.GetValue<string>());
+            Assert.Equal(agent == "*", written.Contains("--all-agents"));
+        }
+    }
+
     // Selection intent is read from the command words, even when the call is invalid.
     [Theory]
     [InlineData("node select box", null, true)]
@@ -298,6 +345,9 @@ public sealed class CtlCommandTests
             var properties = schema["properties"] as JsonObject ?? new JsonObject();
             foreach (var parameter in command.Parameters)
             {
+                // A Node tool's command takes its target Node from `nodeId`, not a tool argument.
+                if (command.Source == "node" && parameter.Arg == "nodeId")
+                    continue;
                 // A dotted Arg names a field of an object argument.
                 var path = parameter.Arg.Split('.');
                 Assert.True(properties.ContainsKey(path[0]), command.Path + " " + parameter.Arg);
@@ -349,7 +399,7 @@ public sealed class CtlCommandTests
         var args = Args($"agent export {f.Owner.Agent} --out @out", new JsonObject { ["out"] = path });
         var denied = await Run(Executor(f), "ctl", args);
         Assert.NotNull(denied.Response!.FailureMessage());
-        Assert.False(f.Manager.AgentStore.FrozenForTransfer(f.Owner.Agent));
+        Assert.False(f.Manager.AgentMetadata.FrozenForTransfer(f.Owner.Agent));
         Assert.False(Directory.Exists(path));
     }
 
@@ -358,6 +408,119 @@ public sealed class CtlCommandTests
             new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["name"] = name, ["args"] = args },
             default
         );
+
+    [Fact]
+    public async Task Node_list_filters_visible_rows_before_the_cap_and_keeps_protocol_problems()
+    {
+        await using var f = await ScriptFixture.Create();
+        var tools = Executor(f);
+        var registry = f.Manager.Nodes.Registry;
+        for (var i = 0; i < 100; i++)
+            registry.Create($"client-{i}");
+        foreach (var (id, version) in new[] { ("lab-a", 3), ("lab-b", 999), ("lab-hidden", 3) })
+        {
+            var credential = registry.Create(id);
+            var registration = new JsonObject
+            {
+                ["nodeType"] = "workstation",
+                ["capabilities"] = new JsonObject { ["tools"] = new JsonArray() },
+                ["nodeProtocol"] = new JsonObject { ["min"] = version, ["max"] = version },
+            };
+            registry.Touch(
+                id,
+                credential["authToken"]!.GetValue<string>(),
+                registration,
+                Foxwarm.Nodes.NodeConnectionHub.Protocol(registration)
+            );
+        }
+        await f.Manager.Authorization.InstallAsync(
+            Encoding.UTF8.GetBytes("version: 1\nrules:\n- {action: deny, node: {exact: lab-hidden}}\n"),
+            default
+        );
+        async Task<JsonObject> List(string options) =>
+            (await Run(tools, "ctl", Args("node list " + options))).Response!.AsObject();
+
+        var all = await List("");
+        Assert.Equal(100, all["nodes"]!.AsArray().Count);
+        var result = await List("--query ORKsta --availability offline");
+        var rows = result["nodes"]!.AsArray();
+        Assert.Equal(new[] { "lab-a", "lab-b" }, rows.Select(row => SessionWait.Text(row!["id"])));
+        Assert.False(rows[0]!.AsObject().ContainsKey("protocolCompatibility"));
+        Assert.Equal("upgrade-required", SessionWait.Text(rows[1]!["protocolCompatibility"]!["status"]));
+        var empty = await List("--query lab --availability ready");
+        Assert.Empty(empty["nodes"]!.AsArray());
+        Assert.Equal("master", SessionWait.Text(empty["currentNode"]));
+        Assert.True(JsonNode.DeepEquals(all["providers"], empty["providers"]));
+        Assert.Empty((await List("--query lab-hidden"))["nodes"]!.AsArray());
+        Assert.Equal(100, (await List("--query AUTHENTICATED"))["nodes"]!.AsArray().Count);
+        _ = Error("node list --availability online");
+    }
+
+    [Fact]
+    public async Task Recall_guesses_fail_with_search_options_only_when_the_command_is_visible()
+    {
+        await using var f = await ScriptFixture.Create();
+        async Task<string> Failure(string command)
+        {
+            var result = await f.Call("ctl", Args(command));
+            return Assert.IsType<string>(result.FailureMessage());
+        }
+
+        // Check the diagnostic itself, before the appended usage lists all the options.
+        foreach (var guess in new[] { "--literal text", "--literal-query=text", "--query text" })
+        {
+            var first = (await Failure("history recall " + guess)).Split('\n')[0];
+            Assert.Contains("--text-query", first);
+            Assert.Equal(guess == "--query text", first.Contains("--vector-query"));
+        }
+        Assert.Contains("--limit", (await Failure("history recall --count 3")).Split('\n')[0]);
+        Assert.DoesNotContain("--text-query", await Failure("session view --query text"));
+
+        await f.Manager.Authorization.InstallAsync(
+            Encoding.UTF8.GetBytes("version: 1\nrules: [{tool: recall, action: deny}]\n"),
+            default
+        );
+        var hidden = await Failure("history recall --query text");
+        Assert.DoesNotContain("--text-query", hidden);
+        Assert.DoesNotContain("--vector-query", hidden);
+    }
+
+    [Fact]
+    public async Task Copy_conflicts_use_the_callers_syntax_and_require_explicit_replacement()
+    {
+        await using var f = await ScriptFixture.Create();
+        var target = Path.Combine(f.Work, "target file");
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "source"), "new");
+        await File.WriteAllTextAsync(target, "old");
+        const string command = "node copy master source master './target file'";
+        var conflict = (await f.Call("ctl", Args(command))).FailureMessage();
+        Assert.Contains("--overwrite", conflict);
+        Assert.DoesNotContain("overwrite=true", conflict);
+        var script = await f.Call("run_script", new JsonObject
+        {
+            ["code"] = """
+                try:
+                    ctl("node copy master source master './target file'")
+                except RuntimeError as e:
+                    hint = str(e)
+                try:
+                    call_tool('copy_between_nodes', {'sourceNode': 'master', 'sourcePath': 'source', 'targetNode': 'master', 'targetPath': './target file'})
+                except RuntimeError as e:
+                    return [hint, str(e)]
+                """,
+        });
+        Assert.Null(script["error"]);
+        var errors = script["result"]!.AsArray();
+        Assert.Equal(conflict, errors[0]!.GetValue<string>());
+        Assert.Contains("overwrite=true", errors[1]!.GetValue<string>());
+        Assert.DoesNotContain("--overwrite", errors[1]!.GetValue<string>());
+        Assert.Equal("old", await File.ReadAllTextAsync(target));
+
+        var copied = await f.Call("ctl", Args(command + " --overwrite"));
+        Assert.Null(copied["error"]);
+        Assert.DoesNotContain("--overwrite", copied.ToJsonString());
+        Assert.Equal("new", await File.ReadAllTextAsync(target));
+    }
 
     [Fact]
     public async Task Help_and_discovery_follow_each_target_policy_and_targets_keep_their_checks()

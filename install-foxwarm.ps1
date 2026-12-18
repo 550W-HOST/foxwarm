@@ -246,7 +246,7 @@ try {
   $Data = (Resolve-Path $Data).Path
   [System.IO.File]::WriteAllText($Pointer, $Data, $Utf8)
   $env:FOXWARM_DATA_DIR = $Data
-  Write-Step "Checking existing data in $Data"
+  if (-not $Loopback) { Write-Step "Checking existing data in $Data" }
   if ($manifest.selfContained) {
     & (Join-Path $staging.FullName 'Foxwarm.exe') --installation-root $Dir --inspect-upgrade
   } else {

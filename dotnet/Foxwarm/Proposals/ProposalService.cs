@@ -81,10 +81,11 @@ internal sealed partial class ProposalService : IAsyncDisposable
 {
     private readonly SessionManager manager;
 
-    internal ProposalService(SessionManager manager, string root)
+    internal ProposalService(SessionManager manager)
     {
         this.manager = manager;
-        Store = new ProposalStore(root) { Changed = RaiseChanged };
+        Store = manager.Storage.Proposals;
+        Store.Changed = RaiseChanged;
         Targets = new ProposalTargets(manager);
     }
 
@@ -107,13 +108,13 @@ internal sealed partial class ProposalService : IAsyncDisposable
     }
 
     internal ReviewSettings Settings(string agent) =>
-        ReviewSettings.From(manager.AgentStore.ReviewSettings(agent));
+        ReviewSettings.From(manager.AgentMetadata.ReviewSettings(agent));
 
     internal async Task<ReviewSettings> SetSettingsAsync(string agent, bool? enabled, string? facts)
     {
         var current = Settings(agent);
         var next = new ReviewSettings(enabled ?? current.Enabled, facts ?? current.Facts);
-        await manager.AgentStore.SetReviewSettingsAsync(agent, next.ToJson());
+        await manager.AgentMetadata.SetReviewSettingsAsync(agent, next.ToJson());
         RaiseChanged();
         return next;
     }
@@ -122,7 +123,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
     // facts and memory one fact-promotion run reads, and whose proposals a Session may see.
     internal IReadOnlyList<string> Family(string agent)
     {
-        var snapshot = manager.AgentStore.MetadataSnapshot();
+        var snapshot = manager.AgentMetadata.MetadataSnapshot();
         var edges = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         void Link(string left, string right)
         {
@@ -138,7 +139,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
             foreach (var next in edges.TryGetValue(queue.Dequeue(), out var linked) ? linked : [])
                 if (seen.Add(next))
                     queue.Enqueue(next);
-        return seen.Where(name => name == agent || manager.AgentStore.Exists(name))
+        return seen.Where(name => name == agent || manager.AgentMetadata.Exists(name))
             .Order(StringComparer.Ordinal)
             .ToArray();
     }
@@ -149,12 +150,12 @@ internal sealed partial class ProposalService : IAsyncDisposable
         family.Contains(proposal.TargetAgent) || family.Contains(proposal.SourceAgent);
 
     // Every Agent a memory or skill edit reaches: the owner and the Agents inheriting from it.
-    // Null for the framework addition, which reaches every Agent.
+    // Null for installation-wide targets. A higher-priority skill may shadow a shared one.
     internal IReadOnlyList<string>? Reaches(ProposalDraft draft)
     {
-        if (draft.Target.Agent == ProposalTargets.Framework)
+        if (draft.Target.Agent is ProposalTargets.Framework or Skills.SharedDirectory)
             return null;
-        var agents = manager.AgentStore;
+        var agents = manager.AgentMetadata;
         var seen = new List<string> { draft.Target.Agent };
         for (var index = 0; index < seen.Count; index++)
             foreach (var inheritor in agents.Inheritors(seen[index]))
@@ -204,7 +205,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
                 draft.Edits,
                 null
             );
-        var current = await MemoryTools.ReadText(file.FullPath, token);
+        var (current, _) = await file.ReadAsync(token);
         if (!undecided)
             return new(PreviewStates.Decided, null, current, draft.Edits, null);
         try
@@ -294,6 +295,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
         var edited = edits is not null || content is not null;
         var file = Targets.Resolve(draft.Kind, draft.Target);
         string updated;
+        long generation = 0;
         if (draft.Creates)
         {
             if (file.Exists)
@@ -301,14 +303,13 @@ internal sealed partial class ProposalService : IAsyncDisposable
             if (edited)
                 ValidateEdited(draft, null, edits, content);
             updated = content ?? draft.Content!;
-            // Resolve checked that no existing component is a link.
-            Directory.CreateDirectory(Path.GetDirectoryName(file.FullPath)!);
         }
         else
         {
             if (!file.Exists)
                 return MarkStale(proposal, "The target file no longer exists.");
-            var current = await MemoryTools.ReadText(file.FullPath, token);
+            string current;
+            (current, generation) = await file.ReadAsync(token);
             if (edited)
             {
                 // Replacements the person wrote are checked against the current file; a
@@ -337,7 +338,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
                     );
             }
         }
-        await MemoryTools.WriteAtomic(file.FullPath, updated, token);
+        await file.WriteAsync(updated, generation, token);
         var accepted = proposal with
         {
             Status = ProposalStatuses.Accepted,

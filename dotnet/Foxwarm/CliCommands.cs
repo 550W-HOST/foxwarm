@@ -55,10 +55,23 @@ internal static class CliCommands
                 var modelId = entry.ProviderType == "alias" ? entry.Targets[0] : entry.ModelId;
                 var model = modelId.Length == 0 ? "" : " -> " + modelId;
                 Console.WriteLine($"  {entry.Key}{marker}{model}");
+                if (!string.IsNullOrEmpty(entry.DisplayName))
+                    Console.WriteLine("    name:     " + entry.DisplayName);
                 if (entry.ProviderType.Length > 0)
                     Console.WriteLine("    provider: " + entry.ProviderType);
                 if (entry.ProviderType != "alias" && !string.IsNullOrEmpty(entry.BaseUrl))
                     Console.WriteLine("    baseUrl:  " + entry.BaseUrl);
+                var contextText = HostModels.FormatTokens(entry.ContextLimit);
+                if (!entry.IsVirtual)
+                    contextText += " (maxOutput: " + HostModels.FormatTokens(entry.MaxOutput) + ")";
+                Console.WriteLine("    context:  " + contextText);
+                if (entry.AllowedEfforts.Length > 0)
+                {
+                    var effortRange = FormatEffortRange(entry.AllowedEfforts);
+                    if (!string.IsNullOrEmpty(entry.DefaultEffort))
+                        effortRange += " (default: " + entry.DefaultEffort + ")";
+                    Console.WriteLine("    effort:   " + effortRange);
+                }
             }
             return;
         }
@@ -77,8 +90,9 @@ internal static class CliCommands
         var root = configuration.Paths.DataRoot;
         await using var journal = new LlmRequestJournalStore(root);
         await SqliteOnlyArchivesMigration.RunAsync(root, journal);
-        using var http = ProviderHttpRequest.CreateClient();
-        await using var websockets = new ResponsesWsTransport(configuration: configuration);
+        // The local `foxwarm model` command is file mode.
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        await using var websockets = new ResponsesWsTransport(Foxwarm.Net.EgressPolicy.Unguarded, configuration: configuration);
         var defaults = new ResponsesClientOptions(
             new Uri("http://localhost"),
             "",
@@ -95,6 +109,7 @@ internal static class CliCommands
             http,
             defaults,
             new ModelRouting(),
+            Foxwarm.Net.EgressPolicy.Unguarded,
             websockets: websockets,
             journal: journal,
             diagnostics: new ModelInteractionDiagnostics(root),
@@ -148,6 +163,21 @@ internal static class CliCommands
             if (!text.EndsWith('\n'))
                 Console.WriteLine();
         }
+    }
+
+    private static string FormatEffortRange(string[] allowed)
+    {
+        if (allowed.Length <= 1)
+            return string.Join(", ", allowed);
+        var indices = allowed
+            .Select(level => Array.IndexOf(HostModels.Efforts, level))
+            .ToArray();
+        var contiguous =
+            indices.All(index => index >= 0)
+            && Enumerable
+                .Range(1, indices.Length - 1)
+                .All(i => indices[i] == indices[i - 1] + 1);
+        return contiguous ? $"{allowed[0]}..{allowed[^1]}" : string.Join(", ", allowed);
     }
 
     private static async Task ArchiveAsync(string root, JsonObject input)

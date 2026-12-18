@@ -1,11 +1,11 @@
-import { formatUsdCostCompact } from '../usageCost'
-import { isExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Hourglass, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
+import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Globe, Hourglass, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
@@ -22,6 +22,7 @@ import {
 } from './chatShared'
 import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
 import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
+import { ModelFamilyMark, ServiceMark } from './BrandMarks'
 import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineComposerEditor'
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
@@ -30,6 +31,8 @@ import { shouldShowAudioInputHint } from '../audioInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import FrozenAgentLine from './FrozenAgentLine'
+import { useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
   clearComposerDraft,
   getPlainComposerDraftText,
@@ -50,7 +53,9 @@ export type ModelOption = {
   isDefault?: boolean
   contextLimit?: number | null
   providerKey?: string | null
+  service?: string
   modelId?: string | null
+  upstreamModelId?: string
   providerType?: string | null
   isVirtual?: boolean
   targets?: string[]
@@ -66,13 +71,16 @@ interface ChatComposerProps {
   sessionRuntime?: SessionRuntimeKind
   /** Product label of an external runtime, for example Claude Code. */
   externalRuntimeLabel?: string | null
-  externalCostEstimate?: number
+  externalRuntime?: ExternalRuntime
+  onChangeAcpSelection?: ChangeAcpSelection
   webUiIdentityMode?: boolean
   /** Simple mode: no model, Node or delivery choices, and plain copy. */
   simple?: boolean
-  currentNode?: string
+  currentNode?: string | null
   onChangeNode?: (nodeId: string, signal: AbortSignal) => Promise<void>
   sessionMissing: boolean
+  /** The Agent that owns the Session now (it can differ from an old link's ID after a move); null until known. */
+  ownerAgent?: string | null
   loading: boolean
   stopPending?: boolean
   sessionRunning?: boolean
@@ -272,6 +280,16 @@ function EffortRangeControl({
 }
 
 type ModelSelectorScope = 'current' | 'child'
+
+function modelOptionMark(option: ModelOption, options: ModelOption[]) {
+  if (option.isVirtual || option.providerType === 'alias') {
+    const targets = option.targets
+    const leaf = targets?.length === 1 && options.find(candidate => candidate.key === targets[0])
+    if (!leaf) return <GitBranch aria-hidden="true" className="h-4 w-4 shrink-0 text-fw-text-muted" />
+    option = leaf
+  }
+  return <ModelFamilyMark modelId={option.upstreamModelId || option.modelId} />
+}
 
 function ModelSelector({
   compact,
@@ -542,6 +560,7 @@ function ModelSelector({
 
   const renderOptionRow = (params: {
     optionKey: string | null
+    icon: ReactNode
     label: string
     selected: boolean
     title: string
@@ -562,6 +581,7 @@ function ModelSelector({
       data-model-option-selected={params.selected ? 'true' : 'false'}
       className={`flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors focus-visible:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-60 ${params.selected ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30 dark:text-fw-accent' : 'text-fw-text-strong hover:bg-fw-hover dark:hover:bg-fw-hover'}`}
     >
+      {params.icon}
       <span className="min-w-0 flex-1 truncate">{params.label}</span>
       {params.resolvedTarget && (
         <span className="max-w-[45%] shrink-0 truncate text-[11px] text-fw-text-muted" data-model-option-target="true" title={params.resolvedTarget}>{params.resolvedTarget}</span>
@@ -572,16 +592,20 @@ function ModelSelector({
 
   const renderModelGroups = (selectedKey: string | null, onSelect: (key: string) => void, matchingOptions: ModelOption[]) => {
     const optionGroups = groupModelOptionsByProvider(matchingOptions)
-    return (
-    optionGroups.length === 0
-      ? <div className="px-3 py-3 text-xs text-fw-text-muted">{t('composer.model.noMatches')}</div>
-      : optionGroups.map(group => (
+    if (!optionGroups.length) return <div className="px-3 py-3 text-xs text-fw-text-muted">{t('composer.model.noMatches')}</div>
+    return optionGroups.map(group => {
+      const service = group.options[0].service
+      return (
         <div key={group.provider || '__unscoped__'} data-model-option-group={group.provider || ''}>
           {group.provider && (
-            <div className="px-3 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">{group.provider}</div>
+            <div className="flex items-center gap-2 px-3 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">
+              <ServiceMark size="inline" serviceId={group.options.every(option => option.service === service) ? service : null} />
+              <span className="truncate" title={group.provider}>{group.provider}</span>
+            </div>
           )}
           {group.options.map(option => renderOptionRow({
             optionKey: option.key,
+            icon: modelOptionMark(option, options),
             label: resolveModelDisplayName(option.key, [option]),
             selected: selectedKey === option.key,
             title: option.key,
@@ -589,9 +613,8 @@ function ModelSelector({
             onSelect: () => onSelect(option.key),
           }))}
         </div>
-      ))
-  )
-
+      )
+    })
   }
 
   const renderEffortControl = (scope: ModelSelectorScope) => {
@@ -692,6 +715,7 @@ function ModelSelector({
                   <div className="min-h-0 flex-1 overflow-y-auto" data-model-selector-scroll="true">
                     {isCurrent && renderOptionRow({
                       optionKey: null,
+                      icon: <Globe aria-hidden="true" className="h-4 w-4 shrink-0" />,
                       label: t('composer.model.useGlobalDefault'),
                       selected: currentIsDefault,
                       title: t('composer.model.globalDefault', { model: currentDefaultTargetName }),
@@ -700,6 +724,7 @@ function ModelSelector({
                     })}
                     {!isCurrent && renderOptionRow({
                       optionKey: null,
+                      icon: <Link2 aria-hidden="true" className="h-4 w-4 shrink-0" />,
                       label: t('composer.effort.followSession'),
                       selected: childFollows,
                       title: t('composer.model.followSession', { model: currentDisplayName }),
@@ -755,7 +780,8 @@ function ModelSelector({
 const ChatComposer = memo(function ChatComposer({
   sessionRuntime,
   externalRuntimeLabel,
-  externalCostEstimate,
+  externalRuntime,
+  onChangeAcpSelection,
   compactModelSelector,
   sessionId,
   webUiIdentityMode = false,
@@ -763,6 +789,7 @@ const ChatComposer = memo(function ChatComposer({
   currentNode,
   onChangeNode,
   sessionMissing,
+  ownerAgent,
   loading,
   stopPending = false,
   sessionRunning = false,
@@ -802,6 +829,12 @@ const ChatComposer = memo(function ChatComposer({
   onCreateStreamingTranscriber,
 }: ChatComposerProps) {
   const { t } = useI18n()
+  // The server refuses messages to a Session whose Agent is frozen for a transfer.
+  const agent = ownerAgent ?? null
+  const agentFrozen = useAgentFrozen(sessionMissing ? null : agent)
+  // Simple mode's paused notice reads again on its own.
+  useFrozenRecheck(agentFrozen && !simple)
+  const unavailable = sessionMissing || agentFrozen
   const loadedDraft = useMemo(() => loadComposerDraft(sessionId), [sessionId])
   const [draftState, setDraftState] = useState<{ sessionId: string; draft: ComposerDraft }>(() => ({ sessionId, draft: loadedDraft }))
   const draft = draftState.sessionId === sessionId ? draftState.draft : loadedDraft
@@ -1108,7 +1141,7 @@ const ChatComposer = memo(function ChatComposer({
 
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
-    if (sessionMissing || loading || recordingLockRef.current || submitInFlightRef.current) return
+    if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
     if (!submittedInput.trim() && attachmentSegments.length === 0) return
@@ -1149,7 +1182,7 @@ const ChatComposer = memo(function ChatComposer({
         setDraftPersistenceError(t('composer.draft.clearFailed'))
       }
     }
-  }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, sessionMissing])
+  }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
@@ -1388,7 +1421,7 @@ const ChatComposer = memo(function ChatComposer({
       return
     }
 
-    if (loading || sessionMissing || !editorRef.current?.beginTranscription()) return
+    if (loading || unavailable || !editorRef.current?.beginTranscription()) return
     const generation = ++recordingGenerationRef.current
     const controller = new AbortController()
     recordingAbortRef.current = controller
@@ -1521,7 +1554,7 @@ const ChatComposer = memo(function ChatComposer({
       setTranscribingAudio(false)
       if (activeSessionIdRef.current === sessionId) unlockRecording()
     }
-  }, [analyzeAudioChunk, cleanupRecording, floatChunkToPcm16Buffer, flushPendingStreamingChunks, isRecordingAudio, loading, onCreateStreamingTranscriber, pushAsrDebug, sessionId, sessionMissing, transcribingAudio, unlockRecording])
+  }, [analyzeAudioChunk, cleanupRecording, floatChunkToPcm16Buffer, flushPendingStreamingChunks, isRecordingAudio, loading, onCreateStreamingTranscriber, pushAsrDebug, sessionId, transcribingAudio, unavailable, unlockRecording])
 
   return (
     <div
@@ -1552,6 +1585,10 @@ const ChatComposer = memo(function ChatComposer({
           <div className="mb-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning dark:border-fw-warning-border/80 dark:bg-fw-warning-surface-strong/20 dark:text-fw-warning">
             {t('composer.sessionMissing')}
           </div>
+        )}
+        {agentFrozen && !simple && (
+          <FrozenAgentLine data-composer-frozen agent={agent!} label={agent!} canUnfreeze={!webUiIdentityMode}
+            className="mb-3 rounded-lg border border-fw-info-border bg-fw-info-surface px-3 py-2" />
         )}
 
         {aboveInput}
@@ -1638,7 +1675,7 @@ const ChatComposer = memo(function ChatComposer({
         <ComposerAttachmentGrid key={sessionId}
           attachments={attachmentSegments}
           resolveFile={ref => getMessageAttachmentFile(sessionId, ref)}
-          disabled={loading || sessionMissing || recordingLocked}
+          disabled={loading || unavailable || recordingLocked}
           onOpen={ref => editorRef.current?.openAttachment(ref)}
           onRemove={ref => editorRef.current?.removeAttachment(ref)}
         />
@@ -1646,9 +1683,11 @@ const ChatComposer = memo(function ChatComposer({
           ref={editorRef}
           draftId={sessionId}
           value={draft}
-          disabled={loading || sessionMissing || recordingLocked}
+          disabled={loading || unavailable || recordingLocked}
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
+            // Simple mode's paused notice already says why, without naming Agents.
+            : agentFrozen ? simple ? '' : t('composer.placeholder.frozen')
             : answersQuestion ? t('composer.placeholder.answer')
             : mobileUi ? '' : t(webUiIdentityMode || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
@@ -1696,7 +1735,13 @@ const ChatComposer = memo(function ChatComposer({
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name: externalRuntimeLabel || '' })}>{externalRuntimeLabel} · {currentModelKey || t('composer.externalRuntime.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.externalRuntime.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
+            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <AcpModelPicker
+              key={sessionId}
+              name={externalRuntimeLabel || 'ACP'}
+              runtime={externalRuntime}
+              disabled={unavailable}
+              onChange={onChangeAcpSelection}
+            />}
             {!webUiIdentityMode && !simple && !isExternalRuntime(sessionRuntime) && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}
@@ -1735,7 +1780,7 @@ const ChatComposer = memo(function ChatComposer({
           </div>
           {sendDeliveryChoices && !showStop && <button
             type="button"
-            disabled={sessionMissing || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            disabled={unavailable || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
             className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
@@ -1760,7 +1805,7 @@ const ChatComposer = memo(function ChatComposer({
               if (serializeComposerDraft(current).trim() || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
-            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
+            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
             className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()

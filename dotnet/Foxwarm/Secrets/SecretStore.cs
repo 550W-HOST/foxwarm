@@ -23,6 +23,9 @@ internal sealed record SecretMetadata(
 internal sealed class SecretStoreLockedException(string message, Exception? inner = null)
     : InvalidOperationException(message, inner);
 
+internal sealed class SecretAlreadyExistsException(string name)
+    : InvalidOperationException($"Secret `{name}` already exists.");
+
 // Main-only encrypted, write-only store. Values are readable only through Resolve, which
 // serves configuration sinks and the redactor; no route or tool returns them.
 internal sealed partial class SecretStore
@@ -38,7 +41,7 @@ internal sealed partial class SecretStore
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,63}$", RegexOptions.CultureInvariant)]
     internal static partial Regex NamePattern();
 
-    private readonly string path;
+    private readonly Foxwarm.Storage.IStateDocument file;
     private readonly Func<InstanceKeys> keys;
     private readonly TimeProvider clock;
     private readonly object gate = new();
@@ -50,14 +53,20 @@ internal sealed partial class SecretStore
     private readonly Dictionary<string, string> plaintext = new(StringComparer.Ordinal);
     private long generation = 1;
 
-    internal SecretStore(string path, Func<InstanceKeys> keys, TimeProvider? clock = null)
+    internal SecretStore(
+        Foxwarm.Storage.IStateDocument file,
+        Func<InstanceKeys> keys,
+        TimeProvider? clock = null
+    )
     {
-        this.path = Path.GetFullPath(path);
+        this.file = file;
         this.keys = keys;
         this.clock = clock ?? TimeProvider.System;
     }
 
-    internal string FilePath => path;
+    internal string FilePath => file.Locator;
+
+    internal bool Exists => file.Exists();
 
     // Changes on every value or metadata change; consumers re-resolve when it moves.
     internal long Generation => Interlocked.Read(ref generation);
@@ -191,7 +200,7 @@ internal sealed partial class SecretStore
             var now = Now();
             var entry = entries[name] as JsonObject;
             if (create && entry is not null && Current(entry) is not null)
-                throw new InvalidOperationException($"Secret `{name}` already exists.");
+                throw new SecretAlreadyExistsException(name);
             if (entry is null)
                 entries[name] = entry = new JsonObject
                 {
@@ -369,7 +378,7 @@ internal sealed partial class SecretStore
 
     // Entries written before ownership existed, and any owner this version does not
     // recognize, belong to the instance: they grant no Agent anything.
-    private static string? OwnerOf(JsonObject entry) =>
+    internal static string? OwnerOf(JsonObject entry) =>
         entry["owner"] is JsonObject owner
         && SessionWait.Text(owner["kind"]) == "agent"
         && SessionWait.Text(owner["agent"]) is { Length: > 0 } agent
@@ -394,7 +403,7 @@ internal sealed partial class SecretStore
         try
         {
             loaded =
-                JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject
+                JsonNode.Parse(file.ReadText() ?? throw new FileNotFoundException()) as JsonObject
                 ?? throw new InvalidDataException();
         }
         catch (Exception error)
@@ -434,12 +443,12 @@ internal sealed partial class SecretStore
         if (document is not null)
             return document;
         JsonObject loaded;
-        if (File.Exists(path))
+        if (file.Exists())
             loaded = Read();
         else
             loaded = new JsonObject { ["version"] = 1, ["entries"] = new JsonObject() };
         document = loaded;
-        if (Prune(loaded, Now()) && File.Exists(path))
+        if (Prune(loaded, Now()) && file.Exists())
         {
             // Expired retired values are removed from disk at the next opportunity.
             try
@@ -499,11 +508,7 @@ internal sealed partial class SecretStore
     {
         if (next["keyId"] is null)
             next["keyId"] = EnsureKey().Id;
-        new AtomicJsonFile(
-            Path.GetDirectoryName(path)!,
-            Path.GetFileName(path),
-            privateFile: true
-        ).WritePayload(next);
+        file.ReplaceText(next.ToJsonText());
     }
 
     private (byte[] Key, string Id) EnsureKey()
@@ -530,7 +535,7 @@ internal sealed partial class SecretStore
         return (encryptionKey, keyId);
     }
 
-    private static byte[] AssociatedData(string name, int version, string keyId) =>
+    internal static byte[] AssociatedData(string name, int version, string keyId) =>
         Encoding.UTF8.GetBytes(name + "\0" + version + "\0" + keyId);
 
     private (string Nonce, string Ciphertext) Encrypt(string name, int version, string value)

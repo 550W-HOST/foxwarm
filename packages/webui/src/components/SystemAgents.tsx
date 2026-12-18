@@ -1,7 +1,8 @@
 // System › Agents: the Agents as a creator tree, and an inspector with the Agent's Sessions,
-// prompt layers, rule layers and settings.
+// prompt layers, skills, rule layers and settings.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Bot, ChevronRight, ExternalLink, Lock, Plus, Save, Trash2 } from 'lucide-react'
+import { Bot, ChevronRight, ExternalLink, Lock, Plus, Save, Snowflake, Trash2 } from 'lucide-react'
+import { useUnfreezeAgent } from '../agentTransfers'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, agentSettingsDirty, agentSettingsDraft, type AgentSettingsDraft } from './AgentSettingsFields'
 import { agentDisplayName, type AgentSettingsChanges } from '../agentCreation'
 import type { WebUiNodeTarget } from '../nodeTargets'
@@ -14,6 +15,7 @@ import type { MessageKey } from '../i18n/core'
 import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
 import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHeading, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionStateText, sessionShortName } from './SystemSessions'
+import { SkillLayers } from './SystemAgentSkills'
 
 export type AgentRegistryEntry = {
   frozenForTransfer?: boolean
@@ -36,6 +38,7 @@ export type AgentRegistryEntry = {
   inheritable: boolean
   restricted: boolean
   isolationMigration: { migratedAt: number | null; automatic: boolean; node: string | null; failClosed?: string } | null
+  startingNode?: string | null
   defaultNode: string | null
   defaultCwd: string | null
   sessionCount: number
@@ -52,8 +55,8 @@ export type AgentRegistryChanges = AgentSettingsChanges | { rules: unknown[] | {
 
 export type AgentMemoryFile = { path: string; absolutePath: string; size: number; modifiedAt: number }
 
-export type AgentTab = 'overview' | 'prompt' | 'rules' | 'settings'
-const AGENT_TABS = [['overview', 'systemAgents.tab.overview'], ['prompt', 'systemAgents.tab.prompt'], ['rules', 'systemAgents.tab.rules'], ['settings', 'systemAgents.tab.settings']] as const satisfies ReadonlyArray<readonly [AgentTab, MessageKey]>
+export type AgentTab = 'overview' | 'prompt' | 'skills' | 'rules' | 'settings'
+const AGENT_TABS = [['overview', 'systemAgents.tab.overview'], ['prompt', 'systemAgents.tab.prompt'], ['skills', 'systemAgents.tab.skills'], ['rules', 'systemAgents.tab.rules'], ['settings', 'systemAgents.tab.settings']] as const satisfies ReadonlyArray<readonly [AgentTab, MessageKey]>
 
 /** Creator-tree order: each Agent after its creator; `main` first, then by name. */
 export function creatorTreeOrder(agents: AgentRegistryEntry[]) {
@@ -108,14 +111,14 @@ function AgentList({ agents, selectedId, onSelect, onCreateSession }: { agents: 
               {depth ? <span className="h-3 w-2.5 shrink-0 self-start border-b border-l border-fw-border-strong" aria-hidden /> : null}
               <span className={`h-2 w-2 shrink-0 rounded-full ${active ? 'bg-fw-accent' : 'bg-fw-border-strong'}`} aria-hidden />
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5"><span data-agent-name className="truncate text-[13px] font-semibold text-fw-text-strong" title={agent.description ? `${agent.id}\n${agent.description}` : agent.id}>{agentDisplayName(agent.id, agent)}</span><AgentRulesPill agent={agent} /></div>
-                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.frozenForTransfer ? t('systemAgents.row.frozenForTransfer') : '', agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
+                <div className="flex min-w-0 items-center gap-1.5"><span data-agent-name className="truncate text-[13px] font-semibold text-fw-text-strong" title={agent.description ? `${agent.id}\n${agent.description}` : agent.id}>{agentDisplayName(agent.id, agent)}</span><AgentRulesPill agent={agent} />{agent.frozenForTransfer ? <span data-agent-frozen className="contents">{pill(<><Snowflake className="h-2.5 w-2.5" aria-hidden />{t('systemAgents.pill.frozen')}</>, 'info', t('systemAgents.row.frozenForTransfer'))}</span> : null}</div>
+                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
               </div>
               <div className="shrink-0 text-right text-[11px] tabular-nums text-fw-text-muted">
                 {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}
                 <div>{agent.lastActivity ? formatRelativeTime(agent.lastActivity) : '—'}</div>
               </div>
-              {onCreateSession ? <button type="button" aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><Plus className="h-3.5 w-3.5" /></button> : null}
+              {onCreateSession ? <button type="button" data-agent-row-new-session={agent.id} disabled={!!agent.frozenForTransfer} aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={agent.frozenForTransfer ? t('agentCreation.frozen') : t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"><Plus className="h-3.5 w-3.5" /></button> : null}
             </div>
           </li>
         )
@@ -221,6 +224,7 @@ export type SystemAgentsProps = {
   sessions: Session[]
   nodes: WebUiNodeTarget[]
   installDefaultNode: string | null
+  agentFiles: boolean
   installationPrompt: InstallationPrompt
   selectedId: string | null
   onSelect: (agentId: string) => void
@@ -239,6 +243,24 @@ export type SystemAgentsProps = {
   onOpenSetupAuthorization?: () => void
   onSave: (agentId: string, changes: AgentRegistryChanges) => Promise<void>
   onDelete: (agentId: string) => Promise<void>
+}
+
+/** A frozen Agent's state in the inspector, with Unfreeze. */
+function FrozenNotice({ agent }: { agent: AgentRegistryEntry }) {
+  const { t } = useI18n()
+  const unfreeze = useUnfreezeAgent()
+  const name = agentDisplayName(agent.id, agent)
+  return (
+    <div data-agent-frozen-notice className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-fw-info-surface px-3 py-2 text-xs leading-5 text-fw-info dark:bg-fw-info-surface-strong/30">
+      <Snowflake className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 basis-48">{t('systemAgents.inspector.frozen')}</span>
+      <button type="button" data-agent-unfreeze disabled={unfreeze.busy === agent.id} aria-label={t('agentTransfers.unfreezeLabel', { agent: name })} onClick={() => void unfreeze.unfreeze(agent.id, name)}
+        className="shrink-0 rounded-md border border-fw-info-border bg-fw-surface px-2 py-1 font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
+        {unfreeze.busy === agent.id ? t('agentTransfers.unfreezing') : t('agentTransfers.unfreeze')}
+      </button>
+      {unfreeze.error ? <p role="alert" className="basis-full text-fw-danger">{unfreeze.error.message}</p> : null}
+    </div>
+  )
 }
 
 function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: SystemAgentsProps }) {
@@ -260,11 +282,12 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fw-text-muted">
               <span>{agent.inherit ? rich('systemAgents.inspector.memoryFrom', { agent: <span className="text-fw-text-strong">{agent.inherit}</span> }) : t('systemAgents.inspector.ownMemory')}</span>
               {agent.createdBy ? <span>{rich('systemAgents.inspector.createdBy', { agent: <span className="text-fw-text-strong">{agent.createdBy}</span> })}</span> : null}
-              <span>{rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
+              <span>{agent.startingNode === null ? t('composer.node.none') : rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.startingNode || agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
             </div>
           </div>
-          <button type="button" data-agent-new-session onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
+          <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} title={agent.frozenForTransfer ? t('agentCreation.frozen') : undefined} onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-fw-text-strong"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
         </div>
+        {agent.frozenForTransfer ? <FrozenNotice agent={agent} /> : null}
         {agent.isolationMigration?.failClosed ? <p data-agent-migration-blocked className="mt-3 rounded-lg bg-fw-warning-surface px-3 py-2 text-xs leading-5 text-fw-warning dark:bg-fw-warning-surface-strong/40">{t('systemAgents.inspector.blocked', { reason: agent.isolationMigration.failClosed })}</p>
           : agent.isolationMigration ? <p data-agent-migration className="mt-2 text-xs leading-5 text-fw-text-muted">{agent.isolationMigration.automatic ? t('systemAgents.inspector.migratedAtStartup') : t('systemAgents.inspector.migrated')}</p> : null}
         <div className="-mb-px mt-3 flex gap-4 overflow-x-auto text-xs" role="tablist" aria-label={t('systemAgents.inspector.details')}>
@@ -298,7 +321,8 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
               </p>
             </section>
           </div>
-        ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
+        ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} agentFiles={props.agentFiles} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
+          : tab === 'skills' ? <SkillLayers agentId={agent.id} onOpen={props.onOpenInCode} onShowAgent={showAgent} />
           : tab === 'rules' ? <RuleLayers agent={agent} agents={props.agents} onSave={rules => props.onSave(agent.id, { rules })} onShowAgent={showAgent} onOpenSetupAuthorization={props.onOpenSetupAuthorization} />
           : <AgentSettingsPanel agent={agent} agents={props.agents} nodes={props.nodes} installDefaultNode={props.installDefaultNode} onSave={props.onSave} onDelete={props.onDelete} />}
       </div>

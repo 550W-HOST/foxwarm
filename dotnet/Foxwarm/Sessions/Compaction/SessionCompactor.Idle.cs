@@ -85,7 +85,11 @@ internal sealed partial class SessionCompactor
         var minutes = SessionWait.Number(model.Configuration["idleCompactMinutes"]) ?? 0;
         var fraction =
             SessionWait.Number(model.Configuration["idleCompactMinContextPercent"]) ?? .5;
-        if (minutes <= 0 || request.Total / model.ContextLimit <= fraction)
+        if (
+            minutes <= 0
+            || request.Total / model.ContextLimit <= fraction
+            || !model.AllowsIdleCompaction(snapshot.Id)
+        )
             return null;
         return new IdleDue(request, Math.Ceiling(request.StartedAt + minutes * 60_000));
     }
@@ -164,11 +168,7 @@ internal sealed partial class SessionCompactor
                 Timeout.InfiniteTimeSpan
             );
         // A timer must not retain the finished turn's invocation or mutation scopes.
-        if (ExecutionContext.IsFlowSuppressed())
-            idleTimer = Create();
-        else
-            using (ExecutionContext.SuppressFlow())
-                idleTimer = Create();
+        MainLog.Detached(() => idleTimer = Create());
     }
 
     private async Task FireIdleAsync(TaskCompletionSource settled)
@@ -232,5 +232,15 @@ internal sealed partial class SessionCompactor
     {
         lock (idleGate)
             return idleFiring;
+    }
+
+    /// <summary>An armed or firing idle compaction; hydration never re-arms one.</summary>
+    internal bool IdleScheduled
+    {
+        get
+        {
+            lock (idleGate)
+                return idleTimer is not null || !idleFiring.IsCompleted;
+        }
     }
 }

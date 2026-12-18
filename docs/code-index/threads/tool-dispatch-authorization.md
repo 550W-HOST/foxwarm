@@ -26,6 +26,8 @@ Part of the [tool dispatch](./tool-dispatch.md) thread. Covers how a resolved ta
 - `send_to_session` and `create_child_session` declare no handoff review fields. Their handlers accept and ignore the removed `handoffRecall` and `handoffConfirmation` arguments with any value; other unknown arguments are still rejected ([D-dispatch-handoff-review-removed](#d-dispatch-handoff-review-removed)).
 - Direct, unified, and ToolScript calls share one `ResolvedTool` resolver/executor. Placement metadata remains process ownership rather than capability identity. A trusted current-session-effects marker—not model arguments or mere Session presence—selects Worker fences. The same argument-normalizing guard runs before concrete permissions and returns a stable retryable code even for malformed always-unsupported calls. Unified/ToolScript local calls cannot reconstruct context through child `nodesManager`/`sessionManager`.
 
+- Explicit [skill run grants](../units/tool-authorization.md#skill-run-grants) pass caller admission before executing as the named Session. Nested effects enter their own resolved dispatch gates.
+
 ## Design decisions
 
 ### D-dispatch-generic-tool-authorization

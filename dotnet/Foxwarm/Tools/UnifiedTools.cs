@@ -101,7 +101,7 @@ internal static partial class UnifiedTools
                 continue;
             var commands = nodeTool
                 ? []
-                : CommandMatches(query, name)
+                : CommandMatches(query, name, masterNode: registry.MasterNode)
                     .Where(match => commandVisible?.Invoke(match.Command) ?? true)
                     .ToArray();
             if (commands.Length > 0 || !nodeTool && CtlRegistry.ForTarget("builtin", name).Any())

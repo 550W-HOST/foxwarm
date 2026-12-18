@@ -6,6 +6,7 @@ using ScriptFixture = Foxwarm.Tests.MainToolScriptTests.Fixture;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class AskUserTests
 {
     private static JsonObject Call(string id, string name, JsonObject args) =>
@@ -150,6 +151,7 @@ public sealed class AskUserTests
         await h.F.Manager.LoadMainHostAsync();
         var row = h.F.Manager.Catalog.Get(sessionId)!;
         Assert.True(SessionCatalog.Flag(row["meta"]!["questions"]!["waiting"]));
+        Assert.Equal(new[] { id }, SessionWait.Strings(row["meta"]!["questions"]!["waitingQuestionIds"]));
         var owner = (await h.F.Manager.GetExistingAsync(sessionId))!;
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         var view = h.F.Manager.QuestionsView(owner);

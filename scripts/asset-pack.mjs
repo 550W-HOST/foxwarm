@@ -82,8 +82,12 @@ export function codeSources(source = path.join(root, codePrefix)) {
   return ['vscode-web', 'extensions/redhat.vscode-yaml'].map(name => ({ source: path.join(source, name), prefix: `${codePrefix}/${name}` }))
 }
 export function applicationSources({ code = false } = {}) {
+  // A package may reuse an existing development WebUI build without --build-assets.
+  const webui = path.join(root, 'packages/webui/dist')
   const sources = [
-    { source: path.join(root, 'packages/webui/dist'), prefix: 'webui-dist' },
+    ...fs.readdirSync(webui)
+      .filter(name => process.env.FoxwarmHosted !== 'false' || (name !== 'operator' && name !== 'accounts'))
+      .map(name => ({ source: path.join(webui, name), prefix: `webui-dist/${name}` })),
     { source: path.join(root, 'packages/webui/public/login.html'), prefix: 'packages/webui/login.html' },
   ]
   for (const name of ['foxwarm-fs', 'foxwarm-scm', 'foxwarm-terminal', 'foxwarm-webui']) {

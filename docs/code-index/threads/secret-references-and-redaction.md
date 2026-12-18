@@ -4,23 +4,23 @@ Stored credentials, where Main resolves them, and where known values are masked 
 
 ## Contract
 
-Credentials that Main uses on the user's behalf are stored once, encrypted, and referenced from configuration as `${secret:NAME}`. Only Main-owned consumers resolve references, at the moment they build a provider request, channel connection, MCP connection or ASR proxy. No route, tool or log returns a stored value. A model-initiated configuration change that would send a stored value somewhere it is not sent today carries a `secrets` authorization fact: a policy rule naming those secrets decides it, and otherwise it needs the caller's authorization for unrestricted `exec` on master, which can already read the store and its key ([secret destination facts](#secret-destination-facts)).
+Credentials that Main uses on the user's behalf are stored once, encrypted, and referenced from configuration as `${secret:NAME}`. Only Main-owned consumers resolve references, at the moment they build a provider request, channel connection, MCP connection, ASR proxy, or [OTLP trace exporter](../units/otlp-tracing.md). No route, tool or log returns a stored value. A model-initiated configuration change that would send a stored value somewhere it is not sent today carries a `secrets` authorization fact: a policy rule naming those secrets decides it, and otherwise it needs the caller's authorization for unrestricted `exec` on master, which can already read the store and its key ([secret destination facts](#secret-destination-facts)).
 
-Agents manage the store add-only: `add_secret` stores a value under a new name from the call, a file or configuration literals, and `list_secrets` shows names, owners, uses and availability. Neither returns a value, and replacing, deleting or revealing values stays in Setup. A secret an Agent adds from a value or a file is owned by that Agent and needs no policy grant for it ([Agent self-management](#agent-self-management)). A command receives stored secrets as environment variables through `exec`'s `secretEnv`; their names are secret facts of the call, and the values reach only the command's process ([command environment](#command-environment)).
+Agents manage the store add-only: `add_secret` stores a value under a new name from the call, a file or configuration literals, and `list_secrets` shows names, owners, uses and availability. Neither returns a value, and replacing, deleting or revealing values stays in Management Center › Secrets. A secret an Agent adds from a value or a file is owned by that Agent and needs no policy grant for it ([Agent self-management](#agent-self-management)). A command receives stored secrets as environment variables through `exec`'s `secretEnv`; their names are secret facts of the call, and the values reach only the command's process ([command environment](#command-environment)).
 
 Masking is accident protection for known values and their common encodings. It does not stop code that deliberately transforms a value, and it does not make a non-isolated master `exec` a security boundary. The guarantees are the write-only store, Main-side resolution and the model-facing restrictions below.
 
 ## References and failure
 
-`SecretSinks` declares where references are allowed: provider `apiKey` and `extraHeaders` values (and the legacy `models.*` layout); `textRedaction.apiKey` in models `defaults`, providers and model entries (`models` or the singular `model` list, which also applies to model-level `extraHeaders`), sent only as the text-detection service's Bearer credential; `llm.*ApiKey`, `asrService.key` and channel credential fields; MCP `token`, `headers`, `env`, `args`, `url` and `oauth.clientSecret`. A reference anywhere else is a validation error.
+`SecretSinks` declares where references are allowed: provider and model `apiKey` and `extraHeaders` values (and the legacy `models.*` layout); `textRedaction.apiKey` in models `defaults`, providers and model entries (`models` or the singular `model` list, which also applies to model-level `extraHeaders`), sent only as the text-detection service's Bearer credential; `llm.*ApiKey`, `asrService.key`, `otlp.headers` values and channel credential fields; MCP `token`, `headers`, `env`, `args`, `url` and `oauth.clientSecret`. A reference anywhere else is a validation error.
 
 A missing or unavailable value fails only the consumer that uses it:
 
-- A model provider with a missing name, including one inheriting a referenced legacy `llm` key, fails with `ModelPreparationException` before any provider contact. Other providers stay usable.
+- A concrete leaf with a missing name, including one inheriting a referenced provider or legacy `llm` key, fails with `ModelPreparationException` before provider contact. [Connection overrides](../units/model-configuration.md#d-config-model-connection) are applied first, so a sibling with its own usable key can still run.
 - Channels, MCP servers and the ASR proxy report a safe message that names the secret and points to Setup.
 - A locked store is handled the same way. The store is locked when the key file is missing, unreadable or foreign, or when `state/secrets.json` cannot be read, is malformed or was written by a newer version. Main startup, literal-key providers and ASR registration do not fail, and nothing overwrites a store it cannot read. Restoring the key or the store file takes effect without a restart; a catalog resolved while locked is rebuilt on the next request.
 
-Changing a secret restarts referencing channels. MCP connections whose resolved configuration changed are replaced on next use. The ASR proxy resolves at construction and needs a restart.
+Changing a secret restarts referencing channels. MCP connections whose resolved configuration changed are replaced on next use. The ASR proxy and OTLP trace exporter resolve at construction and need a restart.
 
 MCP OAuth compares and uses resolved settings throughout. A grant records the configured URL, which may hold a reference, and never a configured client secret; the client secret is read from configuration at each token request.
 
@@ -56,8 +56,9 @@ Reasoning is never rewritten: thinking parts, provider reasoning metadata and le
 
 | Consumer | Destination | Fields carrying the secret |
 | --- | --- | --- |
-| Model provider, per concrete leaf as the catalog resolves it | provider protocol (`providerType`) and effective base URL: own `baseUrl`, else `llm.<family>BaseUrl`, else the built-in family endpoint | effective `apiKey` (own, else `llm.<family>ApiKey`) and merged `extraHeaders` values |
+| Model provider, per concrete leaf as the catalog resolves it | provider protocol (`providerType`) and effective base URL: model `baseUrl`, else provider `baseUrl` or `service`, else `llm.<family>BaseUrl`, else the built-in family endpoint | effective `apiKey` (model, else provider, else `llm.<family>ApiKey`) and merged `extraHeaders` values |
 | Text-redaction detector, per leaf | resolved `textRedaction.endpoint` | resolved `textRedaction.apiKey` |
+| OTLP trace exporter | `otlp.endpoint` | `otlp.headers` values |
 | ASR proxy | `asrService.url` | `asrService.key` |
 | Channel | channel type and its configured server: Matrix `homeserver`, Weixin `baseUrl`, WeWork `aibot.websocket.url` (for `aibot.websocket.secret`); Telegram and QQ Bot use fixed service hosts | credential fields; WeWork `webhookUrl` is its own destination, and WeWork `token`/`encodingAESKey` only verify inbound callbacks |
 | MCP HTTP server | transport and `url` | `token`, `headers`, a reference in `url`, `oauth.clientSecret` (sent to the authorization server discovered from the URL) |

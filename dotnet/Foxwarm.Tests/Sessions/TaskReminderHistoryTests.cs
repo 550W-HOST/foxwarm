@@ -4,9 +4,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
+using Foxwarm.Tests.Hosted;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class TaskReminderHistoryTests
 {
     private const string ReminderText = "Continue the active tasks:";
@@ -105,6 +107,62 @@ public sealed class TaskReminderHistoryTests
         Assert.Equal(2, Reminders(second.History()).Length);
     }
 
+    [Fact]
+    public async Task Stop_during_the_reminder_write_keeps_the_reminder_for_Continue()
+    {
+        using var root = new TempDirectory();
+        var sessions = Path.Combine(root.Path, "state", "sessions");
+        Fixture? fixture = null;
+        Task? stopping = null;
+        var armed = false;
+        string? taskId;
+        // Stop arrives while the write that carries the due reminder waits for its rename.
+        using (
+            var running = new Fixture(
+                root.Path,
+                _ => Success(),
+                stage: stage =>
+                {
+                    if (
+                        !armed
+                        || stage != AtomicJsonWriteStage.BeforeRename
+                        || !Directory
+                            .GetFiles(sessions, "s.json.tmp-*")
+                            .Any(file => File.ReadAllText(file).Contains(ReminderText))
+                    )
+                        return;
+                    armed = false;
+                    stopping = fixture!.Owner.Registry.Control.StopAsync("s");
+                }
+            )
+        )
+        {
+            fixture = running;
+            await running.CreateTaskAsync("Ship the release");
+            taskId = running.TaskId;
+            await Turns(running, 15);
+            armed = true;
+            await Turns(running, 1);
+            Assert.NotNull(stopping);
+            await stopping!;
+            Assert.False(armed);
+            // The reminder was taken, so it is persisted although the turn stopped.
+            var stopped = running.History();
+            Assert.Single(Reminders(stopped));
+            Assert.NotEqual("model", Role(stopped[^1]));
+        }
+
+        // After a restart, Continue sends the persisted reminder once.
+        using var second = new Fixture(root.Path, _ => Success(), restore: true);
+        second.TaskId = taskId;
+        Assert.Single(Reminders(second.History()));
+        await second.Runner.ProcessQueueAsync("s", retry: true);
+        var history = second.History();
+        Assert.Single(Reminders(history));
+        Assert.Equal("model", Role(history[^1]));
+        Assert.Equal(1, Occurrences(Assert.Single(second.Bodies), ReminderText));
+    }
+
     private sealed class Peer(Fixture fixture) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -133,13 +191,18 @@ public sealed class TaskReminderHistoryTests
         internal int Turns;
         internal string? TaskId;
 
-        private readonly string root;
+        private readonly ITaskRowStore rows;
 
-        internal Fixture(string root, Func<int, HttpResponseMessage> response, bool restore = false)
+        internal Fixture(
+            string root,
+            Func<int, HttpResponseMessage> response,
+            bool restore = false,
+            Action<AtomicJsonWriteStage>? stage = null
+        )
         {
-            this.root = root;
+            rows = HostedTestBackend.Active ? HostedTestBackend.Create(root).Tasks : new SqliteTaskRowStore(root);
             Response = response;
-            Store = new PersistentSessionAuthorityStore(root, "s");
+            Store = new PersistentSessionAuthorityStore(root, "s", authorityStageHook: stage);
             var options = new ResponsesClientOptions(
                 new Uri("http://localhost"),
                 "wire",
@@ -151,7 +214,7 @@ public sealed class TaskReminderHistoryTests
             Models = HostModels.ForTest(options);
             Owner = new SessionOwner("s", "main", Models) { Archive = Store.Archive };
             http = new HttpClient(new Peer(this));
-            Requests = new ModelRequestOwner(
+            Requests = TestModelOwners.Create(
                 http,
                 options,
                 new ModelRouting(),
@@ -161,7 +224,13 @@ public sealed class TaskReminderHistoryTests
                     return Task.CompletedTask;
                 }
             );
-            Tasks = new TaskService(null!, root, id => id, _ => [], _ => null, _ => "main");
+            Tasks = new TaskService(
+                null!,
+                new TaskStore(rows, id => id, _ => []),
+                id => Task.FromResult<string?>(id),
+                _ => Task.FromResult<long?>(null),
+                _ => Task.FromResult<string?>("main")
+            );
             var agents = new AgentCatalog(root, Path.Combine(root, "work"));
             var memory = new AgentMemory(agents, new Skills(agents, Path.Combine(root, "skills")));
             var chat = new SessionChatService(
@@ -187,13 +256,7 @@ public sealed class TaskReminderHistoryTests
         {
             // A self-created, self-owned active task anchored before any Session message.
             await Tasks.MigrateLegacyGoalAsync("s", title, 0);
-            using var db = new Microsoft.Data.Sqlite.SqliteConnection(
-                $"Data Source={Path.Combine(root, "state", "tasks.sqlite")}"
-            );
-            db.Open();
-            using var command = db.CreateCommand();
-            command.CommandText = "SELECT id FROM tasks";
-            TaskId = command.ExecuteScalar()!.ToString()!;
+            TaskId = rows.Run(TaskRowAccess.Read, db => db.FindLegacyGoal(["s"]));
         }
 
         internal HistoryMessage[] History() =>

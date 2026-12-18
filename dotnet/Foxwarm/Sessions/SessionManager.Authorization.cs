@@ -52,6 +52,30 @@ internal sealed partial class SessionManager
             source == "builtin" && name == "node"
                 ? NodeProviders.AuthorizationTargets(args)
                 : ToolAuthorizationNodeEffects.Resolve(source, name, effectNode ?? node, args);
+        // On master, the Agent folder is a master folder, and its calls are master's.
+        if (Capabilities.MasterNode && targets is not null && targets.Contains(AgentStorePaths.Endpoint))
+            targets = targets.Select(target => target == AgentStorePaths.Endpoint ? "master" : target).ToArray();
+        // Clearing the Node selection targets what an unset Node is: master in file mode, with
+        // the Node named as a selection names it; no Node otherwise.
+        string? targetNode = node;
+        if (Foxwarm.Nodes.NodeProviderRegistry.ClearsSelection(source, name, args))
+        {
+            targets = Capabilities.MasterNode ? ["master"] : [];
+            targetNode = Capabilities.MasterNode ? "master" : null;
+            if (Capabilities.MasterNode)
+            {
+                args = (JsonObject)args.DeepClone();
+                args["nodeId"] = "master";
+            }
+        }
+        // So are a copy's endpoint arguments, as policy facts; the call keeps its own.
+        if (Capabilities.MasterNode && source == "builtin" && name == "copy_between_nodes")
+            foreach (var key in new[] { "sourceNode", "targetNode" })
+                if (SessionWait.Text(args[key])?.Trim() == AgentStorePaths.Endpoint)
+                {
+                    args = (JsonObject)args.DeepClone();
+                    args[key] = "master";
+                }
         return new(
             source,
             name,
@@ -60,10 +84,10 @@ internal sealed partial class SessionManager
             paths,
             owner.Agent,
             owner.Id,
-            node,
+            targetNode,
             toolWorkspace,
-            agents.AgentDirectory(owner.Agent),
-            agents.MemoryDirectory(owner.Agent),
+            agents.AuthorizationAgentRoot(owner.Agent),
+            agents.AuthorizationMemoryRoot(owner.Agent),
             NodeTargets: targets,
             CurrentNode: CurrentNode(owner),
             NodeForest: targets is { Count: > 0 } ? Nodes.Registry.Forest() : null
@@ -115,11 +139,15 @@ internal sealed partial class SessionManager
         }
         else if (family == "recall")
         {
+            // A call naming an Agent never has a Session target, whatever else it names (the
+            // handler refuses agentName with sessionId), and neither does an Agent-wide search
+            // of this Agent: a Session rule never matches either.
             if (
-                requested is null
-                && SessionWait.Text(request.Args["vector_query"]) is string vector
-                && SessionGoal.Trim(vector).Length > 0
-                && SessionWait.Text(request.Args["scope"]) != "current-session"
+                request.Args.ContainsKey("agentName")
+                || requested is null
+                    && SessionWait.Text(request.Args["vector_query"]) is string vector
+                    && SessionGoal.Trim(vector).Length > 0
+                    && SessionWait.Text(request.Args["scope"]) != "current-session"
             )
                 return request with { SourceParent = parent };
             requested ??= owner.Id;
@@ -127,10 +155,18 @@ internal sealed partial class SessionManager
         else
             requested ??= owner.Id;
         var target = AuthorizationTarget(requested);
-        // An Archive outlives its catalog row. Without a live row, the requested identity's
-        // Agent names the owner, so same-Agent rules still cover deleted Sessions.
+        // An Archive outlives its catalog row. Without a live row, the Archive's canonical
+        // identity names the owner: the tools read through it, so a Session moved to another
+        // Agent and then deleted is that Agent's, and never-moved deleted history stays with
+        // its own Agent for same-Agent rules.
         if (target is null && family == "archive" && SessionIdentity.IsValid(requested))
-            target = new(requested, SessionIdentity.Agent(requested), null);
+        {
+            var canonical = ArchiveReader(requested).CanonicalSessionId;
+            if (SessionIdentity.IsValid(canonical))
+                target =
+                    AuthorizationTarget(canonical)
+                    ?? new(canonical, SessionIdentity.Agent(canonical), null);
+        }
         return request with { SourceParent = parent, SessionTarget = target };
     }
 
@@ -163,7 +199,7 @@ internal sealed partial class SessionManager
         // passes only when a grant of this invocation covers this exact request.
         if (assessment.Effect == ToolAuthorizationEffect.Ask)
         {
-            var fingerprint = ApprovalFingerprint(owner, resolved, assessment.Request);
+            var fingerprint = await ApprovalFingerprintAsync(owner, resolved, assessment.Request);
             if (ToolApprovalScope.Current?.Covers(owner, fingerprint) != true)
                 throw new ToolApprovalRequiredException(assessment, resolved, fingerprint);
         }
@@ -220,17 +256,13 @@ internal sealed partial class SessionManager
     // target and Task owner resolved even when no rule needed them, so a check that names its
     // concrete target and one that resolves it from the arguments agree. Resolution failures
     // leave the fact absent; a check that resolves it differently is then not covered.
-    internal string ApprovalFingerprint(
+    internal async Task<string> ApprovalFingerprintAsync(
         SessionOwner owner,
         ResolvedTool resolved,
         ToolAuthorizationRequest request
-    ) => ToolApprovalScope.Fingerprint(resolved, ApprovalRequest(owner, request));
+    ) => ToolApprovalScope.Fingerprint(resolved, await ApprovalRequestAsync(owner, request));
 
-    // The request with the facts an approval binds, as approvers see them.
-    internal ToolAuthorizationRequest ApprovalRequest(
-        SessionOwner owner,
-        ToolAuthorizationRequest request
-    )
+    private ToolAuthorizationRequest ApprovalSessionTarget(SessionOwner owner, ToolAuthorizationRequest request)
     {
         if (request.SessionTarget is null)
             try
@@ -241,6 +273,24 @@ internal sealed partial class SessionManager
             {
                 // The fact stays absent: a check that resolves it is then not covered.
             }
+        return request;
+    }
+
+    // The request with the facts an approval binds, as approvers see them.
+    internal async Task<ToolAuthorizationRequest> ApprovalRequestAsync(
+        SessionOwner owner,
+        ToolAuthorizationRequest request
+    )
+    {
+        if (request.SessionTarget is null)
+            try
+            {
+                request = await Catalog.QueryAsync(() => PopulateAuthorizationTargets(request, owner));
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                // A target that could not be resolved is not covered by this approval.
+            }
         if (
             request.TaskOwnerSession is null
             && SessionWait.Text(request.Args["taskId"]) is { Length: > 0 and <= 128 } taskId
@@ -248,12 +298,12 @@ internal sealed partial class SessionManager
         )
             try
             {
-                var taskOwner = Tasks.OwnerSessionId(taskId.Trim());
+                var taskOwner = (await Tasks.ReferencesAsync(taskId.Trim())).Owner;
                 request = request with
                 {
                     TaskOwnerSession = taskOwner is null
                         ? null
-                        : SessionWait.Text(Catalog.Resolve(taskOwner)["sessionId"]),
+                        : await Catalog.QueryAsync(() => SessionWait.Text(Catalog.Resolve(taskOwner)["sessionId"])),
                 };
             }
             catch (Exception error) when (error is not OperationCanceledException)
@@ -295,6 +345,7 @@ internal sealed partial class SessionManager
             );
         var remote =
             resolved.ExecutionNode != "master"
+            && !resolved.AgentFolder
             && (
                 resolved.Source == "node"
                 || resolved.Source == "builtin"
@@ -434,16 +485,22 @@ internal sealed partial class SessionManager
                 OwnedSecrets = OwnedSecrets(owner.Agent, secrets),
             };
         var layers = EffectiveLayers(owner.Agent, policy);
-        request = PopulateEffectiveTargets(
-            request,
-            owner,
-            layers.Select(layer => layer.Policy).ToArray(),
-            concreteTarget
-        );
+        var policies = layers.Select(layer => layer.Policy).ToArray();
+        var hasOperationRules = policies.Any(policy => policy.HasOperationRules);
+        // Even an operation layer whose selectors miss this caller needs the target to
+        // apply its default. Keep calls without Session facts off the catalog path.
+        if (
+            concreteTarget is not null
+            || policies.Any(policy => ToolAuthorizationEvaluation.NeedsTarget(policy, request))
+            || hasOperationRules && request.Source == "builtin"
+                && ToolAuthorizationPolicy.TargetResolvers.ContainsKey(request.Name)
+        )
+            request = await Catalog.QueryAsync(() => PopulateSessionTargets(request, owner, policies, concreteTarget));
+        request = await PopulateTaskTargetAsync(request, policies);
         if (operations is not null)
             request = request with { Operations = operations };
-        else if (layers.Any(layer => layer.Policy.HasOperationRules))
-            request = request with { Operations = AuthorizationOperations(owner, resolved, request, files) };
+        else if (hasOperationRules)
+            request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy) };
         return new(
             request,
             layers
@@ -508,7 +565,7 @@ internal sealed partial class SessionManager
             return null;
         try
         {
-            var readTool = CandidateRead(path);
+            var readTool = CandidateRead(path, files);
             var read = await AssessToolAsync(
                 owner,
                 readTool,
@@ -523,7 +580,7 @@ internal sealed partial class SessionManager
                 || read.Effect == ToolAuthorizationEffect.Ask
                     && ToolApprovalScope.Current?.Covers(
                         owner,
-                        ApprovalFingerprint(owner, readTool, read.Request)
+                        await ApprovalFingerprintAsync(owner, readTool, read.Request)
                     ) != true
             )
                 return null;
@@ -548,7 +605,13 @@ internal sealed partial class SessionManager
         string agent,
         ToolAuthorizationPolicy global
     ) =>
-        new (string?, ToolAuthorizationPolicy)[] { (null, global) }
+        // The operator ceiling, when one applies, comes first: it is evaluated before the
+        // tenant's global policy (OperatorCeiling).
+        (
+            authorization.LoadCeiling() is { } ceiling
+                ? new (string?, ToolAuthorizationPolicy)[] { (OperatorCeiling.Layer, ceiling), (null, global) }
+                : new (string?, ToolAuthorizationPolicy)[] { (null, global) }
+        )
             .Concat(
                 agents.NamedRuleLayers(agent).Select(layer => ((string?)layer.Agent, layer.Policy))
             )
@@ -648,7 +711,7 @@ internal sealed partial class SessionManager
             );
     }
 
-    private ToolAuthorizationRequest PopulateEffectiveTargets(
+    private ToolAuthorizationRequest PopulateSessionTargets(
         ToolAuthorizationRequest request,
         SessionOwner owner,
         IReadOnlyList<ToolAuthorizationPolicy> policies,
@@ -673,6 +736,24 @@ internal sealed partial class SessionManager
         }
         else if (policies.Any(policy => ToolAuthorizationEvaluation.NeedsTarget(policy, request)))
             request = PopulateAuthorizationTargets(request, owner);
+        else if (policies.Any(policy => policy.HasOperationRules))
+            // Operation rules read the Session target of every capability that has one, even
+            // when no rule matches the caller's identity: the operation's resource must be
+            // established for the default to apply. A resolution failure leaves the fact
+            // absent, which an operation rule layer treats as unresolved rather than throwing.
+            try
+            {
+                request = PopulateAuthorizationTargets(request, owner);
+            }
+            catch (Exception error) when (error is InvalidDataException or InvalidOperationException)
+            {
+                // The fact stays absent.
+            }
+        return request;
+    }
+
+    private async Task<ToolAuthorizationRequest> PopulateTaskTargetAsync(ToolAuthorizationRequest request, IReadOnlyList<ToolAuthorizationPolicy> policies)
+    {
         if (
             policies.Any(policy => ToolAuthorizationEvaluation.NeedsTaskTarget(policy, request))
             && SessionWait.Text(request.Args["taskId"]) is string taskId
@@ -680,12 +761,12 @@ internal sealed partial class SessionManager
         {
             if (taskId.Length > 128 || string.IsNullOrWhiteSpace(taskId))
                 throw new InvalidDataException("Task authorization requires a bounded taskId.");
-            var taskOwner = Tasks.OwnerSessionId(taskId.Trim());
+            var taskOwner = (await Tasks.ReferencesAsync(taskId.Trim())).Owner;
             request = request with
             {
                 TaskOwnerSession = taskOwner is null
                     ? null
-                    : SessionWait.Text(Catalog.Resolve(taskOwner)["sessionId"]),
+                    : await Catalog.QueryAsync(() => SessionWait.Text(Catalog.Resolve(taskOwner)["sessionId"])),
             };
         }
         return request;
@@ -783,22 +864,11 @@ internal sealed partial class SessionManager
     {
         // Prompt sources live on Main regardless of the new Session's execution Node.
         // Authorize the selecting caller once; lifecycle rebuilds reuse the admitted selection.
-        var files = new WorkspaceTools(AgentDirectory(source.Agent));
         foreach (var reference in selection)
-            await AuthorizeToolAsync(
-                source,
-                new(
-                    "read",
-                    "node",
-                    "read",
-                    new JsonObject
-                    {
-                        ["filePath"] = memory.ResolveSelectedPath(targetAgent, reference),
-                    }
-                ),
-                files,
-                token
-            );
+        {
+            var (read, files) = PromptFileRead(source.Agent, targetAgent, reference);
+            await AuthorizeToolAsync(source, read, files, token);
+        }
     }
 
     internal bool ToolVisible(
@@ -895,9 +965,19 @@ internal sealed partial class SessionManager
         return paths;
     }
 
-    // The protected input of set_config: its candidate, read on master as the caller.
-    internal static ResolvedTool CandidateRead(string path) =>
-        new("set_config", "node", "read", new JsonObject { ["filePath"] = path });
+    // The protected input of set_config: its candidate, read as the caller on master, or in
+    // the Agent store's folder where there is no master.
+    internal static ResolvedTool CandidateRead(string path, WorkspaceTools? files) =>
+        new(
+            "set_config",
+            "node",
+            "read",
+            new JsonObject { ["filePath"] = path },
+            ExecutionNode: files?.AgentFolder is { Store: true } ? AgentStorePaths.Endpoint : "master"
+        )
+        {
+            AgentFolder = files?.AgentFolder is not null,
+        };
 
     internal static string CandidateInput(string path) => "set_config:" + path;
 
@@ -935,7 +1015,7 @@ internal sealed partial class SessionManager
                 current,
                 secrets: secrets
             );
-            await AuthorizeToolAsync(owner, CandidateRead(path), files, current);
+            await AuthorizeToolAsync(owner, CandidateRead(path, files), files, current);
         }
         await Authorize(token);
         // The candidate the plan was derived from, when it was admitted before planning;

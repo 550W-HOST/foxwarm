@@ -6,7 +6,14 @@ namespace Foxwarm.Sessions;
 
 // Where a waiting call came from: a model turn, a ToolScript run, a timer slice or the Claude
 // Code runtime. Unattended slices always get a finite deadline.
-internal sealed record ToolApprovalOrigin(string Kind, string? ToolCallId, string? RunId);
+internal sealed record ToolApprovalOrigin(
+    string Kind,
+    string? ToolCallId,
+    string? RunId,
+    string? GrantId = null,
+    SkillRunRequester? Requester = null,
+    string? RunAs = null
+);
 
 internal sealed record PendingToolApproval(
     string Id,
@@ -100,6 +107,12 @@ internal sealed partial class SessionManager
             ["tool"] = RecordTool(resolved),
             ["summary"] = SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
         };
+        if (origin.GrantId is not null)
+        {
+            record["grantId"] = origin.GrantId;
+            record["requester"] = origin.Requester?.ToJson();
+            record["runAs"] = origin.RunAs;
+        }
         if (required.Stage == ToolApprovalStage.Input)
             record["stage"] = "input";
         if (timeout is long seconds)
@@ -151,7 +164,7 @@ internal sealed partial class SessionManager
         {
             var rule = new JsonObject
             {
-                ["layer"] = layer.Layer is null ? "global" : "agent:" + layer.Layer,
+                ["layer"] = OperatorCeiling.Label(layer.Layer),
                 ["id"] = SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction",
             };
             if (!seen.Add($"{rule["layer"]}\n{rule["id"]}"))
@@ -208,6 +221,7 @@ internal sealed partial class SessionManager
             owner,
             new("approval", id, ChannelApprovalText(required, record), ApprovalChoices)
         );
+        Overview.ApprovalRequested(owner.Id, id, resolved, rules);
         return new(
             id,
             required.Checks.Select(check => check.Fingerprint).ToHashSet(StringComparer.Ordinal),
@@ -250,11 +264,12 @@ internal sealed partial class SessionManager
         CancellationToken token
     )
     {
+        JsonObject? settled = null;
         try
         {
             try
             {
-                return pending.TimeoutSeconds is long seconds
+                return settled = pending.TimeoutSeconds is long seconds
                     ? await pending
                         .Waiter.Decision.Task.WaitAsync(TimeSpan.FromSeconds(seconds), token)
                         .ConfigureAwait(false)
@@ -262,7 +277,8 @@ internal sealed partial class SessionManager
             }
             catch (TimeoutException)
             {
-                return await SettleToolApprovalAsync(owner, pending.Id, "expired", "timeout")
+                return settled =
+                    await SettleToolApprovalAsync(owner, pending.Id, "expired", "timeout")
                     ?? throw new InvalidOperationException(
                         "This Session is stopping. The call was not started."
                     );
@@ -293,6 +309,11 @@ internal sealed partial class SessionManager
         finally
         {
             owner.ApprovalWaiters.Remove(pending.Id);
+            Overview.ApprovalSettled(
+                owner.Id,
+                pending.Id,
+                (settled is null ? null : SessionApprovals.Status(settled)) ?? "cancelled"
+            );
         }
     }
 

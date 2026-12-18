@@ -117,6 +117,9 @@ internal sealed class ClaudeProfile : AcpProfile
 
     internal override bool RequiresToolSurfaceReport => true;
 
+    // Claude Code 2.1.337 shows its model structuredContent as JSON and drops the text blocks.
+    internal override bool PrefersStructuredContent => true;
+
     internal override bool ObserveNotification(
         string method,
         JsonObject parameters,

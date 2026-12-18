@@ -29,6 +29,9 @@ internal sealed partial class SessionManager
 
     internal JsonObject? ChannelBinding(string target) => deletionChannels.Binding(target);
 
+    internal bool IsChannelSendOnly(string target) =>
+        SessionWait.Text(ChannelBinding(target)?["mode"]) == "send-only";
+
     internal void AttachConfiguredChannel(string target, string id) =>
         deletionChannels.Bind(target, id, durable: false);
 
@@ -168,10 +171,10 @@ internal sealed partial class SessionManager
             catch
             {
                 if (Catalog.Get(id) is null)
-                    CompleteDeletedOwner(operation, id, owner);
+                    await CompleteDeletedOwnerAsync(operation, id, owner);
                 throw;
             }
-            CompleteDeletedOwner(operation, id, owner);
+            await CompleteDeletedOwnerAsync(operation, id, owner);
         }
         catch
         {
@@ -200,7 +203,7 @@ internal sealed partial class SessionManager
         async Task<SessionOwner> Create()
         {
             if (!agents.Exists(agent))
-                throw new InvalidDataException("Guest agent source does not exist: " + agent);
+                throw new GuestPolicyDenied("Guest agent source does not exist: " + agent);
             var (template, node) = GuestPolicy(config!, agent);
             if (SessionWait.Text(config!["mode"]) != "inherited")
                 return await CreateNamedAsync(agent, null, null, null);
@@ -209,12 +212,7 @@ internal sealed partial class SessionManager
                 for (var attempt = 0; attempt < 32; attempt++)
                 {
                     var name = agent + "_" + RandomBase36Fraction(6);
-                    var directory = agents.SourceDirectory(name);
-                    if (
-                        !agents.Exists(name)
-                        && !Directory.Exists(directory)
-                        && !File.Exists(directory)
-                    )
+                    if (!agents.Exists(name) && !agents.DirectoryReserved(name))
                         return name;
                 }
                 throw new InvalidOperationException("Unable to allocate a guest Agent.");
@@ -248,20 +246,28 @@ internal sealed partial class SessionManager
             }
             throw new InvalidOperationException("Unable to allocate a guest Agent.");
         }
-        var result = await ResolveChannelAsync(
-            source.Target,
-            Create,
-            new JsonObject { ["dangerouslyAllowAllUsers"] = true }
-        );
+        SessionOwner result;
+        try
+        {
+            result = await ResolveChannelAsync(
+                source.Target, Create, new JsonObject { ["dangerouslyAllowAllUsers"] = true }
+            );
+        }
+        catch (GuestPolicyDenied denial)
+        {
+            // InvalidDataException is sealed. Preserve the provisioning contract while
+            // letting the poller distinguish a policy refusal from a failed storage read.
+            throw new InvalidDataException(denial.Message, denial);
+        }
         return SessionCatalog.Flag(ChannelBinding(source.Target)?["dangerouslyAllowAllUsers"])
             ? result
             : null;
     }
 
-    internal void RecordLastChannel(SessionOwner owner, ExternalChannelContext source)
+    internal async Task RecordLastChannelAsync(SessionOwner owner, ExternalChannelContext source)
     {
         using var admission = BeginOwnerMutation(owner);
-        Catalog.SetLastChannel(
+        await Catalog.SetLastChannelAsync(
             owner.Id,
             new JsonObject
             {
@@ -287,30 +293,32 @@ internal sealed partial class SessionManager
         {
             if (config["isolated"]?.GetValue<bool>() == false)
                 return (null, node);
-            throw new InvalidDataException(
+            throw new GuestPolicyDenied(
                 "Set guestAgent.template to an Agent whose rules apply to guests."
             );
         }
         if (!agents.Exists(template))
-            throw new InvalidDataException("Guest template Agent does not exist: " + template);
+            throw new GuestPolicyDenied("Guest template Agent does not exist: " + template);
         if (
             !agents
                 .NamedRuleLayers(template)
                 .Any(layer => (layer.Policy.Value["rules"] as JsonArray)?.Count > 0)
         )
-            throw new InvalidDataException("Guest template Agent has no rules: " + template);
+            throw new GuestPolicyDenied("Guest template Agent has no rules: " + template);
         if (!inherited)
         {
             var chain = agents.CreatorChainOf(agent);
             if (!chain.Contains(template, StringComparer.Ordinal))
-                throw new InvalidDataException(
+                throw new GuestPolicyDenied(
                     "Guest single-mode Agent is not the template or created by it."
                 );
             if (node is not null && agents.DefaultNode(agent) != node)
-                throw new InvalidDataException(
+                throw new GuestPolicyDenied(
                     "Guest single-mode Agent default Node does not match its configuration."
                 );
         }
         return (template, node);
     }
 }
+
+internal sealed class GuestPolicyDenied(string message) : InvalidOperationException(message);

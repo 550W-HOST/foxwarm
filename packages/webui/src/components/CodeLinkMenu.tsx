@@ -139,7 +139,7 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
  * rendered Markdown resolve against the file's directory and open the same menu, whose View opens
  * a further viewer above this one; Open in Code closes the viewers so Code is in view.
  */
-export function NodeFileViewer({ file, size, returnFocus, onOpenCodeFile, onClose }: { file: NodeFileRef; size?: number; returnFocus?: HTMLElement | null; onOpenCodeFile?: OpenCodeFileHandler; onClose: () => void }) {
+export function NodeFileViewer({ file, size, returnFocus, onOpenCodeFile, onOpenInCode, onClose }: { file: NodeFileRef; size?: number; returnFocus?: HTMLElement | null; onOpenCodeFile?: OpenCodeFileHandler; onOpenInCode?: () => void; onClose: () => void }) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const openInCode = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((label, lines, target) => {
@@ -178,5 +178,5 @@ export function NodeFileViewer({ file, size, returnFocus, onOpenCodeFile, onClos
     openHref={rawFileViewAvailable() && !tooLarge && !readTooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
     onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
     downloadUnavailable={downloadBlocked ? overLimitReason(t) : undefined} onReadTooLarge={() => setReadTooLarge(true)}
-    markdownLinks={{ base, activate: links.activate }} overlays={links.element} onClose={onClose} />
+    markdownLinks={{ base, activate: links.activate }} overlays={links.element} onOpenInCode={onOpenInCode} onClose={onClose} />
 }

@@ -6,7 +6,7 @@
 #   close   -ProcessId N   the window's close request (WM_CLOSE)
 #   open    -ProcessId N   a double-click notification from the icon
 #   exit    -ProcessId N   opens the icon's menu and clicks its Exit item with the mouse; reports the
-#                          menu's items in order, a separator as null
+#                          menu's items in order, a separator as null, and the checked items
 # Prints one JSON object in ASCII, non-ASCII characters as \u escapes.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('window', 'tray', 'modules', 'close', 'open', 'exit')][string]$Action,
@@ -137,13 +137,16 @@ switch ($Action) {
     if (-not $popup) { throw 'The notification icon menu did not open' }
     $menu = [FoxwarmDesktopWindow]::SendMessage($popup, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero) # MN_GETHMENU
     $items = @()
+    $checked = @()
     for ($i = 0; $i -lt [FoxwarmDesktopWindow]::GetMenuItemCount($menu); $i++) {
-      if ([FoxwarmDesktopWindow]::GetMenuState($menu, $i, 0x400) -band 0x800) { # MF_BYPOSITION, MF_SEPARATOR
+      $state = [FoxwarmDesktopWindow]::GetMenuState($menu, $i, 0x400) # MF_BYPOSITION
+      if ($state -band 0x800) { # MF_SEPARATOR
         $items += $null
       } else {
         $text = New-Object System.Text.StringBuilder 64
         [void][FoxwarmDesktopWindow]::GetMenuString($menu, $i, $text, 64, 0x400)
         $items += $text.ToString()
+        if ($state -band 0x8) { $checked += $text.ToString() } # MF_CHECKED
       }
     }
     $index = [array]::IndexOf($items, 'Exit')
@@ -151,6 +154,6 @@ switch ($Action) {
     $rect = New-Object FoxwarmDesktopWindow+Rect
     if (-not [FoxwarmDesktopWindow]::GetMenuItemRect([IntPtr]::Zero, $menu, $index, [ref]$rect)) { throw 'The Exit item has no screen position' }
     [FoxwarmDesktopWindow]::Click([int](($rect.Left + $rect.Right) / 2), [int](($rect.Top + $rect.Bottom) / 2))
-    Write-Result @{ items = $items; clicked = 'Exit' }
+    Write-Result @{ items = $items; checked = $checked; clicked = 'Exit' }
   }
 }

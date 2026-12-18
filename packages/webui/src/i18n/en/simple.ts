@@ -1,4 +1,4 @@
-// Simple mode (SimpleApp.tsx, ModeChoiceScreen.tsx, SimpleMenu.tsx, ProgressCards.tsx, the mode switch in the UI settings menu). Copy for non-technical users: no Session, Agent, Node or Task wording.
+// Simple mode (SimpleApp.tsx, ModeChoiceScreen.tsx, SimpleMenu.tsx, ProgressCards.tsx, the mode switch in the UI settings menu and the phone's workspace tools menu). Copy for non-technical users: no Session, Agent, Node or Task wording.
 export default {
   'simple.choice.title': 'How would you like to use Foxwarm?',
   'simple.choice.simple.title': 'Simple',
@@ -12,6 +12,9 @@ export default {
   'simple.header.menu': 'Menu',
   'simple.header.untitled': 'New conversation',
   'simple.newTopicFailed': 'A new topic could not be started.',
+  'simple.paused.notice': 'Conversations are paused for a transfer. Resume them to send messages again.',
+  'simple.paused.resume': 'Resume',
+  'simple.paused.resumeConfirm': 'Resume conversations? If you’ve already imported this copy elsewhere, the two copies then change separately.',
   'simple.menu.topics': 'Topics',
   'simple.menu.noTopics': 'No earlier topics yet',
   'simple.menu.topicsFailed': 'Topics could not be loaded.',
@@ -21,6 +24,8 @@ export default {
   'simple.menu.switchToFull': 'Switch to full mode',
   'simple.menu.switchToSimple': 'Switch to simple mode',
   'simple.menu.switchFailed': 'The mode could not be changed.',
+  'simple.menu.signOut': 'Sign out',
+  'simple.menu.signOutFailed': 'Couldn’t sign out. Try again.',
   'simple.background.title': 'Working in the background',
   'simple.background.untitled': 'Untitled work',
   'simple.background.finished': '{count} finished',

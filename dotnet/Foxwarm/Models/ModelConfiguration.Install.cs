@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Storage;
 using Foxwarm.Tools;
 
 namespace Foxwarm.Models;
@@ -20,33 +21,6 @@ internal sealed partial class ModelConfiguration
 
     internal Task<JsonObject> SaveAppAsync(string raw) =>
         InstallAsync("config", _ => Task.FromResult(Encoding.UTF8.GetBytes(raw)));
-
-    private byte[] BuildChannelsBytes(JsonObject channels)
-    {
-        var currentRaw = ReadCurrentAppRaw();
-        var current = ConfigurationYaml.Parse(currentRaw, "app config");
-        AppConfigurationRules.Validate(current);
-        // JSON is valid YAML; retain a complete JSON root rather than appending YAML to it.
-        try
-        {
-            if (JsonNode.Parse(currentRaw) is JsonObject json)
-            {
-                json["channels"] = channels.DeepClone();
-                return Encoding.UTF8.GetBytes(json.ToJsonText(indented: true));
-            }
-        }
-        catch (System.Text.Json.JsonException) { }
-        var serialized = ChannelsYamlForObject(channels).TrimEnd();
-        var section =
-            serialized.Length == 0 || serialized == "{}"
-                ? "channels: {}"
-                : "channels:\n"
-                    + string.Join(
-                        "\n",
-                        serialized.Split('\n').Select(line => line.Length == 0 ? line : "  " + line)
-                    );
-        return Encoding.UTF8.GetBytes(ReplaceTopLevelSection(currentRaw, "channels", section));
-    }
 
     // Every candidate factory and section read runs after prior installations settle.
     internal async Task<JsonObject> InstallAsync(
@@ -82,26 +56,26 @@ internal sealed partial class ModelConfiguration
                 raw = raw[1..];
             if (target == "models")
             {
-                var firstRun = !File.Exists(ActivePath);
+                var firstRun = !ModelsInstalled;
                 var generation = Secrets.Store.Generation;
                 bool whileLocked;
                 HostModels next;
-                lock (gate)
+                using (gate.Enter())
                 {
                     resolvedWhileLocked = false;
-                    next = Validate(raw);
+                    next = Validate(raw, install: true);
                     whileLocked = resolvedWhileLocked;
                 }
                 // First-run Setup ends with this save, so it must not install an unfinished key.
-                if (!File.Exists(ActivePath))
+                if (!ModelsInstalled)
                     ModelApiKeys.EnsureUsableForFirstRun(next);
                 await ReplaceRawAsync(
-                    ActivePath,
+                    ConfigDocumentName.Models,
                     bytes,
                     token,
                     () =>
                     {
-                        lock (gate)
+                        using (gate.Enter())
                         {
                             Secrets.SetTextRedactionKnownLabels(next.KnownLabels);
                             catalog = next;
@@ -203,41 +177,27 @@ internal sealed partial class ModelConfiguration
 
     // First-run Setup gives a new installation its initial app settings. An existing
     // config.yaml is never edited, and installations that pre-create models.yaml skip this.
-    private async Task<bool> SeedAppAsync(CancellationToken token)
+    internal async Task<bool> SeedAppAsync(CancellationToken token)
     {
-        if (File.Exists(AppPath) || !File.Exists(AppTemplatePath))
+        if (Documents.Exists(ConfigDocumentName.Config) || !File.Exists(AppTemplatePath))
             return false;
         await appPersistence.WaitAsync(token);
         try
         {
-            if (File.Exists(AppPath))
+            if (Documents.Exists(ConfigDocumentName.Config))
                 return false;
             var bytes = await File.ReadAllBytesAsync(AppTemplatePath, token);
-            var seeded = ConfigurationYaml.Parse(
-                new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF'),
-                "app config template"
+            var seeded = Effective(
+                ConfigurationYaml.Parse(
+                    new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF'),
+                    "app config template"
+                ),
+                tenantDocument: true
             );
             AppConfigurationRules.Validate(seeded);
-            var directory = Path.GetDirectoryName(AppPath)!;
-            Directory.CreateDirectory(directory);
-            var temporary = Path.Combine(
-                directory,
-                "." + Path.GetFileName(AppPath) + "." + Guid.NewGuid().ToString("N") + ".tmp"
-            );
-            try
-            {
-                await File.WriteAllBytesAsync(temporary, bytes, token);
-                // Never replace a file created concurrently by another writer.
-                File.Move(temporary, AppPath, false);
-            }
-            catch (IOException) when (File.Exists(AppPath))
-            {
+            // Never replace a document created concurrently by another writer.
+            if (!await Documents.TryCreateAsync(ConfigDocumentName.Config, bytes, token))
                 return false;
-            }
-            finally
-            {
-                File.Delete(temporary);
-            }
             sessionAutoTitle = AppConfigurationRules.SessionAutoTitle(seeded);
             agentDefaultNode = AppConfigurationRules.AgentDefaultNode(seeded);
             return true;
@@ -273,10 +233,13 @@ internal sealed partial class ModelConfiguration
         {
             var bytes = await candidate(token);
             var raw = new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
-            var validated = await ValidateAppCandidateAsync(raw);
+            // The saved counts come from the document this save replaces, read under the same
+            // serialization.
+            ConfigurationCounts? saved = Limits is null ? null : await SavedConfigurationCountsAsync(token);
+            var validated = await ValidateAppCandidateAsync(raw, saved);
             if (webhooksLocked)
                 RequireUnchangedWebhooks(validated.Access);
-            await ReplaceRawAsync(AppPath, bytes, token);
+            await ReplaceRawAsync(ConfigDocumentName.Config, bytes, token);
             Secrets.Invalidate();
             return validated;
         }
@@ -288,7 +251,7 @@ internal sealed partial class ModelConfiguration
 
     // Model-facing error copy; the coordinator owns its wording.
     internal const string WebhooksLockedError =
-        "set_config cannot add or change webhook identities. Ask the user to configure webhooks in Setup.";
+        "set_config cannot add or change webhook identities. Ask the user to configure webhooks in Management Center › Config file.";
 
     /// <summary>
     /// Model-reachable saves may keep or remove webhook identities but not add or change one:
@@ -330,16 +293,18 @@ internal sealed partial class ModelConfiguration
     private async Task<(
         JsonObject Config,
         System.Collections.Immutable.ImmutableDictionary<string, AccessIdentity> Access
-    )> ValidateAppCandidateAsync(string raw)
+    )> ValidateAppCandidateAsync(string raw, ConfigurationCounts? saved = null)
     {
-        var config = ConfigurationYaml.Parse(raw, "app config");
+        var config = Effective(ConfigurationYaml.Parse(raw, "app config"), tenantDocument: true);
         AppConfigurationRules.Validate(config);
         var access = AccessConfiguration.Normalize(config["access"], config.ContainsKey("access"));
         Access.Validate(access);
         AccessConfiguration.Validate(
             access,
-            await HttpServerSettings.ReadExistingTokenAsync(Paths.DataRoot) ?? ""
+            await HttpServerSettings.ReadExistingTokenAsync(Paths.DataRoot, credentials) ?? ""
         );
+        if (Limits is { } limits)
+            RequireConfigurationCounts(limits, config, access, saved ?? default);
         return (config, access);
     }
 
@@ -361,22 +326,17 @@ internal sealed partial class ModelConfiguration
     private static JsonArray Strings(IEnumerable<string> values) =>
         new(values.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
 
-    private static async Task ReplaceRawAsync(
-        string path,
+    private async Task ReplaceRawAsync(
+        ConfigDocumentName name,
         byte[] bytes,
         CancellationToken token,
         Action? publish = null
     )
     {
-        var file = new AtomicJsonFile(
-            Path.GetDirectoryName(path)!,
-            Path.GetFileName(path),
-            privateFile: true
-        );
         Exception? durability = null;
         try
         {
-            await file.WriteStreamPayloadAsync(stream => stream.Write(bytes), null, token);
+            await Documents.ReplaceAsync(name, bytes, token);
         }
         catch (AuthorityCommittedException error)
         {

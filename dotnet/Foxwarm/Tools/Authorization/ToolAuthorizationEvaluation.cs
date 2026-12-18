@@ -313,7 +313,7 @@ internal static class ToolAuthorizationEvaluation
             !match.ContainsKey("tool")
             || ToolMatches(match["tool"], request.Source, request.Name, request.Server, unknownName)
         )
-        && (unknownNode || Optional(match, "targetNode", AuthorizationFact.Of(request.TargetNode)))
+        && (unknownNode || !match.ContainsKey("targetNode") || NodeScalar(match["targetNode"], request.TargetNode))
         && (
             unknownNodeTargets
             || !match.ContainsKey("node")
@@ -364,6 +364,56 @@ internal static class ToolAuthorizationEvaluation
     // Node's Provider.
     internal static bool NodeMatches(JsonNode matcher, string node, ToolAuthorizationRequest request)
     {
+        if (node != AgentStorePaths.Endpoint)
+            return NodeMatchesExactly(matcher, node, request);
+        // The Agent folder endpoint: `exact` and `provider` may name it; a selector that names
+        // master covers it too (the master alias), and bare patterns see only master's
+        // identity, never the endpoint's own name. `current` never matches it.
+        if (matcher is not JsonObject map)
+            return !AliasDisabled.Value && NodeMatchesExactly(matcher, "master", request);
+        if (map.ContainsKey("current"))
+            return false;
+        return NodeMatchesExactly(matcher, node, request)
+            || !AliasDisabled.Value && NodeMatchesExactly(matcher, "master", request);
+    }
+
+    // Whether the master alias is off: explanations evaluate a winning rule without it to tell
+    // whether it matched through the alias.
+    private static readonly AsyncLocal<bool> AliasDisabled = new();
+
+    internal static T WithoutMasterAlias<T>(Func<T> evaluate)
+    {
+        var previous = AliasDisabled.Value;
+        AliasDisabled.Value = true;
+        try
+        {
+            return evaluate();
+        }
+        finally
+        {
+            AliasDisabled.Value = previous;
+        }
+    }
+
+    // A Node-valued argument of a copy matched by a scalar selector: the endpoint also as master.
+    internal static bool NodeScalar(JsonNode? matcher, string? node) =>
+        Scalar(matcher, AuthorizationFact.Of(node))
+        || !AliasDisabled.Value
+            && node == AgentStorePaths.Endpoint
+            && Scalar(matcher, AuthorizationFact.Of("master"));
+
+    // Whether a legacy rule's own selectors match the request (caller, tool, Nodes, arguments
+    // and paths).
+    internal static bool LegacyRuleMatches(JsonObject rule, ToolAuthorizationRequest request)
+    {
+        var match = rule["match"] as JsonObject ?? new JsonObject();
+        return Identity(match, request, deny: Restrictive(rule))
+            && Arguments(match["args"] as JsonObject, request)
+            && Paths(match["path"] as JsonObject, request, Restrictive(rule));
+    }
+
+    private static bool NodeMatchesExactly(JsonNode matcher, string node, ToolAuthorizationRequest request)
+    {
         {
             if (matcher is not JsonObject map)
                 return request.NodeForest is { } forest && forest.Contains(node)
@@ -374,11 +424,13 @@ internal static class ToolAuthorizationEvaluation
             if (map.ContainsKey("current"))
                 return request.Principal == "internal"
                     && request.CurrentNode is not null
+                    && request.CurrentNode != AgentStorePaths.Endpoint
                     && request.CurrentNode == node;
             var slash = node.IndexOf('/');
+            // The Agent store's endpoint is its own provider, never a remote Node's.
             var provider =
                 slash > 0 ? node[..slash]
-                : node == "master" ? "master"
+                : node is "master" or AgentStorePaths.Endpoint ? node
                 : "authenticated-remote";
             return Pattern(map["provider"]!, provider);
         }
@@ -410,7 +462,7 @@ internal static class ToolAuthorizationEvaluation
     private static bool SessionMatch(JsonObject match, ToolAuthorizationRequest request) =>
         request.SessionTarget is { } target && SessionCondition(match, target, request);
 
-    // A `{self, sameAgent, relation}` Session condition over one resolved target Session.
+    // A `{self, sameAgent, agent, relation}` Session condition over one resolved target Session.
     // External principals never match it.
     internal static bool SessionCondition(
         JsonObject match,
@@ -423,6 +475,7 @@ internal static class ToolAuthorizationEvaluation
         if (
             match.ContainsKey("self") && target.Id != request.Session
             || match.ContainsKey("sameAgent") && target.Agent != request.Agent
+            || match["agent"] is { } agent && target.Agent != SessionWait.Text(agent)
         )
             return false;
         if (match.ContainsKey("relation"))
@@ -458,6 +511,9 @@ internal static class ToolAuthorizationEvaluation
                 && request.Agent is not null
                 && SessionWait.Text(Argument(request.Args, key).Value) is { Length: > 0 } target
                 && (target == request.Agent) == comparison["sameAgent"]!.GetValue<bool>()
+        : request is { Source: "builtin", Name: "copy_between_nodes" } && key is "sourceNode" or "targetNode"
+            && SessionWait.Text(Argument(request.Args, key).Value)?.Trim() == AgentStorePaths.Endpoint
+            ? NodeScalar(matcher, AgentStorePaths.Endpoint)
         : Scalar(matcher, Argument(request.Args, key));
 
     private static bool Arguments(JsonObject? match, ToolAuthorizationRequest request) =>
@@ -537,7 +593,7 @@ internal static class ToolAuthorizationEvaluation
                 !rule["enabled"]!.GetValue<bool>()
                 || !Ordinary(match)
                 || !Identity(match, request, deny: Restrictive(rule))
-                || !Paths(match["path"] as JsonObject, request)
+                || !Paths(match["path"] as JsonObject, request, Restrictive(rule))
             )
                 continue;
             var unknown = false;
@@ -555,6 +611,8 @@ internal static class ToolAuthorizationEvaluation
             if (!matches)
                 continue;
             var effect = AuthorizationDecision.Parse(SessionWait.Text(rule["action"]));
+            if (effect == ToolAuthorizationEffect.Ask && UndecidableStoreRoot(rule, request))
+                effect = ToolAuthorizationEffect.Deny;
             allow |= effect == ToolAuthorizationEffect.Allow;
             ask |= effect == ToolAuthorizationEffect.Ask;
             deny |= effect == ToolAuthorizationEffect.Deny;
@@ -607,7 +665,7 @@ internal static class ToolAuthorizationEvaluation
         return Ordinary(match)
             && Identity(match, request, deny: Restrictive(rule))
             && Arguments(match["args"] as JsonObject, request)
-            && Paths(match["path"] as JsonObject, request);
+            && Paths(match["path"] as JsonObject, request, Restrictive(rule));
     }
 
     // Whether a version-1 `secrets` rule matches the call and its complete secret set.
@@ -618,7 +676,7 @@ internal static class ToolAuthorizationEvaluation
             && Identity(match, request, deny: Restrictive(rule))
             && SecretNames(match["secrets"]!, request, Restrictive(rule))
             && Arguments(match["args"] as JsonObject, request)
-            && Paths(match["path"] as JsonObject, request);
+            && Paths(match["path"] as JsonObject, request, Restrictive(rule));
     }
 
     // The request of an unrestricted exec on master with the caller's identity facts.
@@ -659,6 +717,10 @@ internal static class ToolAuthorizationEvaluation
 
     internal static string? PolicyRoot(string text, ToolAuthorizationRequest request) =>
         Base(text, request);
+
+    /// <summary>The Agent store root a policy root names, if any (see <see cref="StoreBase"/>).</summary>
+    internal static string? PolicyStoreRoot(string text, ToolAuthorizationRequest request) =>
+        StoreBase(text, request);
 
     private static HashSet<string> OwnedSecrets(ToolAuthorizationRequest request) =>
         new(
@@ -712,7 +774,8 @@ internal static class ToolAuthorizationEvaluation
         ToolAuthorizationPolicy policy,
         ToolAuthorizationRequest request
     ) =>
-        request.Principal == "internal"
+        policy.PassesByDefault ? ToolAuthorizationEffect.Allow
+        : request.Principal == "internal"
             ? AuthorizationDecision.Parse(SessionWait.Text(policy.Value["defaultAction"]))
             : ToolAuthorizationEffect.Deny;
 
@@ -721,9 +784,18 @@ internal static class ToolAuthorizationEvaluation
         ToolAuthorizationRequest request
     ) =>
         AuthorizationDecision.Parse(SessionWait.Text(rule["action"])) is var effect
-        && (effect != ToolAuthorizationEffect.Ask || request.Principal == "internal")
+        && (effect != ToolAuthorizationEffect.Ask || request.Principal == "internal" && !UndecidableStoreRoot(rule, request))
             ? effect
             : ToolAuthorizationEffect.Deny;
+
+    // A legacy rule whose path root the Agent store can't decide: when it applies (it denies or
+    // asks), it denies, as an unknown operation-rule path does.
+    private static bool UndecidableStoreRoot(JsonObject rule, ToolAuthorizationRequest request) =>
+        !OperationRules.IsOperationRule(rule)
+        && rule["match"]?["path"] is JsonObject path
+        && new[] { path["allWithin"], path["anyNotWithin"] }.Any(value =>
+            SessionWait.Text(value) is string text && StoreRootRefused(text, request)
+        );
 
     internal static bool Within(string? path, string root)
     {
@@ -737,8 +809,50 @@ internal static class ToolAuthorizationEvaluation
             );
     }
 
+    // A path fact inside a rule root: a master path inside the physical root, or an Agent store
+    // path inside the store root. A root has at most one kind; no path of the other kind is
+    // inside it.
+    private static bool Inside(AuthorizationPath path, string? root, string? store) =>
+        path.Node == AgentStorePaths.Endpoint
+            ? store is not null && path.Resolved is { } resolved && AgentStorePaths.Within(resolved, store)
+            : path.Node == "master" && root is not null && Within(path.Resolved, root);
+
+    // The Agent store root a rule root names: over an Agent store (store paths as the request's
+    // Agent roots), `${agent.dir}` or `${agent.memoryDir}`, optionally followed by a relative
+    // store path. Any other root names no store path, and neither does a malformed suffix.
+    private static string? StoreBase(string text, ToolAuthorizationRequest request) =>
+        request.Principal == "internal" && StoreRoots(request)
+            ? AgentStorePaths.PolicyRoot(text, request.AgentDirectory!, out _)
+            : null;
+
+    /// <summary>
+    /// Whether a policy root names the Agent's files in a way the Agent store can't decide: a
+    /// suffix that leaves the Agent's namespace or isn't a store path. Such a root is refused
+    /// where rules are set and fails closed where an existing rule has one.
+    /// </summary>
+    internal static bool StoreRootRefused(string text, ToolAuthorizationRequest request)
+    {
+        if (request.Principal != "internal" || !StoreRoots(request))
+            return false;
+        _ = AgentStorePaths.PolicyRoot(text, request.AgentDirectory!, out var refused);
+        return refused;
+    }
+
+    // Whether the request's Agent roots are Agent store paths: a physical root is absolute.
+    private static bool StoreRoots(ToolAuthorizationRequest request) =>
+        request.AgentDirectory is { } directory && !Path.IsPathFullyQualified(directory);
+
     private static string? Base(string text, ToolAuthorizationRequest request)
     {
+        // Over an Agent store the Agent roots are store paths: no master path is inside them.
+        if (
+            StoreRoots(request)
+            && (
+                text.Contains("${agent.dir}", StringComparison.Ordinal)
+                || text.Contains("${agent.memoryDir}", StringComparison.Ordinal)
+            )
+        )
+            return null;
         if (
             request.Principal == "external"
             && (
@@ -755,7 +869,9 @@ internal static class ToolAuthorizationEvaluation
         );
     }
 
-    private static bool Paths(JsonObject? match, ToolAuthorizationRequest request)
+    // restrictive: the rule denies or asks, so a root the Agent store can't interpret makes
+    // it apply rather than vanish.
+    private static bool Paths(JsonObject? match, ToolAuthorizationRequest request, bool restrictive = false)
     {
         if (match is null)
             return true;
@@ -770,21 +886,29 @@ internal static class ToolAuthorizationEvaluation
                 .ToArray();
         if (paths.Count == 0)
             return false;
+        if (
+            new[] { match["allWithin"], match["anyNotWithin"] }.Any(value =>
+                SessionWait.Text(value) is string text && StoreRootRefused(text, request)
+            )
+        )
+            return restrictive;
         if (SessionWait.Text(match["allWithin"]) is string all)
         {
             var root = Base(all, request);
+            var store = StoreBase(all, request);
             if (
-                root is null
-                || !paths.All(path => path.Node == "master" && Within(path.Resolved, root))
+                root is null && store is null
+                || !paths.All(path => Inside(path, root, store))
             )
                 return false;
         }
         if (SessionWait.Text(match["anyNotWithin"]) is string any)
         {
             var root = Base(any, request);
+            var store = StoreBase(any, request);
             if (
-                root is null
-                || !paths.Any(path => path.Node != "master" || !Within(path.Resolved, root))
+                root is null && store is null
+                || !paths.Any(path => !Inside(path, root, store))
             )
                 return false;
         }
@@ -1047,7 +1171,8 @@ internal static class AuthorizationPaths
 internal static class ToolAuthorizationNodeEffects
 {
     private static bool Valid(string? id) =>
-        id is not null
+        id == AgentStorePaths.Endpoint
+        || id is not null
         && System.Text.RegularExpressions.Regex.IsMatch(
             id,
             @"^(?:[A-Za-z0-9._:-]{1,128}|[A-Za-z0-9][A-Za-z0-9._:-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$",

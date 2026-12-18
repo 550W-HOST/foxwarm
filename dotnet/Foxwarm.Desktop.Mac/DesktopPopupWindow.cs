@@ -10,7 +10,8 @@ namespace Foxwarm.Desktop;
 /// built from the configuration WebKit supplies, so it shares the opener's process and
 /// data store and keeps <c>window.opener</c>. The WebUI and Code have custom frames;
 /// other same-origin documents keep the standard title bar.
-/// Closing it closes it; only the main window stays alive when closed.
+/// It belongs to the instance window whose page opened it, which closes it when it switches or
+/// closes. Closing it closes it; only the main window stays alive when closed.
 /// </summary>
 internal sealed class DesktopPopupWindow
 {
@@ -39,7 +40,8 @@ internal sealed class DesktopPopupWindow
         bool blank,
         WKWindowFeatures features,
         Action<DesktopPopupWindow> closed,
-        Action<WKWebView, FrameRect> instanceMenu
+        Action<WKWebView, FrameRect> instanceMenu,
+        Action activated
     )
     {
         this.closed = closed;
@@ -95,6 +97,13 @@ internal sealed class DesktopPopupWindow
             NSNotificationCenter.DefaultCenter.AddObserver(
                 NSWindow.WillCloseNotification,
                 _ => Closed(),
+                Window
+            )
+        );
+        observers.Add(
+            NSNotificationCenter.DefaultCenter.AddObserver(
+                NSWindow.DidBecomeKeyNotification,
+                _ => activated(),
                 Window
             )
         );

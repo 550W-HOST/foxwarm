@@ -1,11 +1,12 @@
 import registry from '../../../dotnet/Foxwarm/Tools/Ctl/CtlCommands.json'
+import { readStreamingArguments } from './partialJson'
 
 /**
  * Display-only reading of a `ctl` call: the canonical tool it names, in the shape of the
  * former unified `call_tool` descriptor, so existing timeline, activity and card projections
  * apply unchanged. Main resolves and authorizes commands; this grants nothing.
  */
-interface Parameter { name: string; arg?: string; type: string; items?: string; kind?: string; variadic?: boolean }
+interface Parameter { name: string; arg?: string; type: string; items?: string; kind?: string; variadic?: boolean; const?: unknown }
 interface Command { path: string; aliases?: string[]; ingress?: string[]; target: { source?: string; name?: string; fixed?: Record<string, unknown>; local?: string }; params?: Parameter[] }
 
 const commands = (registry as { commands: Command[] }).commands
@@ -70,53 +71,11 @@ const typed = (parameter: Parameter, value: unknown, element = false): unknown =
   return value
 }
 
-/**
- * The value of JSON text that may still be arriving: complete text as it is, otherwise the
- * longest readable prefix with its open strings, arrays and objects closed. A string value
- * keeps the characters received so far; an unfinished key, number or literal is dropped.
- */
-export function partialJson(text: string): unknown {
-  try { return JSON.parse(text) } catch { /* Read the received prefix. */ }
-  const stack: Array<{ close: '}' | ']'; key: boolean }> = []
-  const closers = () => stack.map(frame => frame.close).reverse().join('')
-  let safe = '', inString = false, isKey = false, escaped = false
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]
-    const top = stack[stack.length - 1]
-    if (inString) {
-      if (escaped) escaped = false
-      else if (char === '\\') escaped = true
-      else if (char === '"') {
-        inString = false
-        if (!isKey) safe = text.slice(0, index + 1) + closers()
-      }
-    } else if (char === '"') {
-      inString = true
-      isKey = top?.close === '}' && top.key
-    } else if (char === '{' || char === '[') {
-      stack.push({ close: char === '{' ? '}' : ']', key: char === '{' })
-      safe = text.slice(0, index + 1) + closers()
-    } else if (char === '}' || char === ']') {
-      stack.pop()
-      safe = text.slice(0, index + 1) + closers()
-    } else if (char === ',') {
-      safe = text.slice(0, index) + closers()
-      if (top?.close === '}') top.key = true
-    } else if (char === ':' && top) top.key = false
-  }
-  const candidates = inString && !isKey
-    ? [text.slice(0, escaped ? -1 : undefined).replace(/\\u[0-9a-fA-F]{0,3}$/, '') + '"' + closers()]
-    : [text + closers()]
-  for (const candidate of [...candidates, safe]) {
-    try { return JSON.parse(candidate) } catch { /* Try the last complete prefix. */ }
-  }
-  return undefined
-}
-
 /** The arguments object of a ctl call, also while its JSON text is still streaming. */
 const ctlArguments = (args: unknown): Record<string, unknown> | undefined => {
-  const value = typeof args === 'string' ? partialJson(args) : args
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+  // Streaming text that stays raw on its card stays raw here, so it isn't shown as a concrete call.
+  if (typeof args === 'string') return readStreamingArguments(args)
+  return args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : undefined
 }
 
 /** The unified descriptor (toolId plus args) a ctl call names, or undefined for help and malformed commands. */
@@ -203,7 +162,17 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
     else { fill(slot, value); next++ }
   }
   const mapped: Record<string, unknown> = { ...(entry.target.fixed || {}) }
-  for (const parameter of params) if (parameter.name in assigned) setPath(mapped, parameter.arg || parameter.name, assigned[parameter.name])
+  // Options filling the same argument (`--agent` and `--all-agents`) exclude each other.
+  const filled = new Set<string>()
+  for (const parameter of params) {
+    if (!(parameter.name in assigned)) continue
+    // A boolean flag with a constant writes it when given (`--all-agents` is `agentName: '*'`).
+    if (parameter.const !== undefined && assigned[parameter.name] !== true) continue
+    const arg = parameter.arg || parameter.name
+    if (filled.has(arg)) return undefined
+    filled.add(arg)
+    setPath(mapped, arg, parameter.const !== undefined ? parameter.const : assigned[parameter.name])
+  }
   if (entry.target.local === 'tool-call') return { entry, descriptor: { ...mapped, args: mapped.args ?? {} } }
   if (entry.target.local) return undefined
   return { entry, descriptor: { toolId: `${entry.target.source}:${entry.target.name}`, args: mapped } }
@@ -271,11 +240,15 @@ export function ctlConcrete<T extends { name: string; args?: any }>(call: T): T 
   return { ...call, name: 'call_tool', args: descriptor }
 }
 
-/** The command of a stored ctl call, shown beside the concrete call it runs. */
-export const ctlCommandText = (call: { name: string; args?: any } | undefined): string | undefined => {
+/** The command of a stored ctl call as the model wrote it. */
+export const ctlCommandSource = (call: { name: string; args?: any } | undefined): string | undefined => {
   const command = call?.name === 'ctl' ? ctlArguments(call.args)?.command : undefined
-  return typeof command === 'string' ? command.replace(/\s+/g, ' ').trim() : undefined
+  return typeof command === 'string' ? command : undefined
 }
+
+/** The command of a stored ctl call on one line, shown beside the concrete call it runs. */
+export const ctlCommandText = (call: { name: string; args?: any } | undefined): string | undefined =>
+  ctlCommandSource(call)?.replace(/\s+/g, ' ').trim()
 
 /**
  * The summary a ctl call shows: its own `summary`, unless the tool it runs states one itself

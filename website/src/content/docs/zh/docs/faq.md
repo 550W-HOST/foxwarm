@@ -39,11 +39,11 @@ WebUI 令牌、节点配对令牌和外部 MCP 身份令牌是不同的凭据，
 
 ### 能让别人使用我的实例吗？
 
-不要分享你的登录令牌，它是完整的管理员凭据。可以给对方一个只能打开指定会话的身份，见[限定范围的 WebUI 访问](/zh/docs/access-control/#scoped-webui-access)（英文），或者把对方加入某个渠道的允许列表。
+不要分享你的登录令牌，它是完整的管理员凭据。可以给对方一个只能打开指定会话的身份，见[限定范围的 WebUI 访问](/zh/docs/access-control/#限定范围的-webui-访问)，或者把对方加入某个渠道的允许列表。
 
-### 为什么 Setup 一直弹出来？
+### 为什么一直显示“连接模型”？
 
-Foxwarm 当前使用的数据目录里还没有 `state/models.yaml`。在 [Setup → Models](/zh/docs/model-setup/) 里保存一份模型配置即可。如果你原本已经有配置，先确认 Foxwarm 指向的是正确的数据目录，再考虑新建。
+Foxwarm 当前使用的数据目录里还没有 `state/models.yaml`。在[首次设置](/zh/docs/model-setup/)里保存一份模型配置即可。如果你原本已经有配置，先确认 Foxwarm 指向的是正确的数据目录，再考虑新建。
 
 ## 模型
 
@@ -53,7 +53,7 @@ Foxwarm 当前使用的数据目录里还没有 `state/models.yaml`。在 [Setup
 
 ### 不同会话能用不同的模型吗？
 
-能。每个会话有自己的模型和推理强度，可以在输入框旁的菜单里修改，或者用 `/model`。子会话也可以使用和父会话不同的模型。
+能。每个会话有自己的模型和推理强度。完整模式下可以在输入框旁的菜单里修改，或者用 `/model`。简洁模式没有按对话切换模型的入口，菜单里的**模型设置**修改的是默认模型。子会话也可以使用和父会话不同的模型。
 
 ## 对话与 Agent
 
@@ -67,7 +67,7 @@ Foxwarm 会压缩它：较早的部分被总结成可以展开的块，原始消
 
 ### 怎么给 Agent 长期有效的指令？
 
-写进 Agent 的记忆文件 `agents/<agent>/memory/`，或者直接让 Agent 记住。见 [Agent、会话和记忆](/zh/docs/agents-sessions-memory/)（英文）。
+写进 Agent 的记忆文件 `agents/<agent>/memory/`，或者直接让 Agent 记住。见 [Agent、会话和记忆](/zh/docs/agents-sessions-memory/)。
 
 ### 怎么让 Agent 停下来？
 
@@ -75,7 +75,7 @@ Foxwarm 会压缩它：较早的部分被总结成可以展开的块，原始消
 
 ### 怎么限制 Agent 能做的事？
 
-使用工具规则：可以按整个实例设置，也可以按 Agent 设置，让 Agent 创建的帮手拥有比它更少的权限。见[访问控制](/zh/docs/access-control/)（英文）。
+使用工具规则：可以按整个实例设置，也可以按 Agent 设置，让 Agent 创建的帮手拥有比它更少的权限。见[访问控制](/zh/docs/access-control/)。
 
 ## 节点与安全
 
@@ -105,19 +105,19 @@ QQ 机器人在群里默认需要 @ 才会回复，设置 `requireMention: false
 
 ## 运维
 
-### 保存了 Config，需要重启吗？
+### 保存了配置文件，需要重启吗？
 
-在 **Setup → Config** 里保存后，渠道、访问身份和 `sessionAutoTitle` 的修改会立即生效。HTTP 端口、节点 Provider、语义检索、入站 MCP 监听等启动设置需要重启。在 **Setup → Models** 里修改模型永远不需要重启。
+在**管理 › 配置文件**里保存后，渠道、访问身份和 `sessionAutoTitle` 的修改会立即生效。HTTP 端口、节点 Provider、语义检索、入站 MCP 监听等启动设置需要重启。在**管理 › 模型**里修改模型永远不需要重启。
 
 使用 Docker 时，修改端口还需要同步修改端口映射（使用 Compose 时还有健康检查），见 [Docker](/zh/docs/installing/#docker)。
 
 ### 怎么升级？
 
-先备份数据目录，然后在程序目录里运行 `foxwarmctl update`，或者拉取新的容器镜像。见[更新预编译安装](/zh/docs/data-upgrades-backups/#update-a-release-installation)（英文）。
+先备份数据目录，然后在程序目录里运行 `foxwarmctl update`，或者拉取新的容器镜像。见[更新预编译安装](/zh/docs/data-upgrades-backups/#更新预编译安装)。
 
 ### 需要备份什么？
 
-整个数据目录（默认是 `foxwarm-data`），在 Foxwarm 停止时复制，或者使用与 SQLite 一致的在线备份。见[需要备份什么](/zh/docs/data-upgrades-backups/#what-to-back-up)（英文）。
+整个数据目录（默认是 `foxwarm-data`），在 Foxwarm 停止时复制，或者使用与 SQLite 一致的在线备份。见[需要备份什么](/zh/docs/data-upgrades-backups/#需要备份什么)。
 
 ### 在哪里反馈问题？
 

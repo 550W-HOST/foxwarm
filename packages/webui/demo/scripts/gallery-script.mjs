@@ -73,7 +73,8 @@ flowchart LR
 
 That covers the common formats. Code blocks keep their language label and can be copied.`.replaceAll('\\`', '`')
 
-// Gallery Session order in the sidebar, after the showcase Sessions.
+// Gallery Sessions, in creation order. The showcase Sessions are pinned in the showcase
+// catalog, so the Sidebar lists them above the gallery.
 export const sessions = [
   { id: 'gallery/main', displayName: 'Gallery: Start here', existing: true },
   { id: 'gallery/markdown', displayName: 'Gallery: Messages and Markdown' },
@@ -371,11 +372,6 @@ export async function drive(ctx) {
   await ctx.waitFor(() => ctx.model.seen('Run the long integration suite'), 'running command')
   await ctx.sleep(1500)
   await api('POST', `/sessions/${encodeURIComponent('gallery/live')}/message`, { text: 'When it finishes, list the failures before anything else.' })
-
-  for (const session of sessions) {
-    if (session.id.includes('_')) continue
-    await api('POST', `/sessions/${encodeURIComponent(session.id)}/move`, { position: 'last', updateOrder: true })
-  }
 }
 
 // A release log kept in top-level memory instead of docs: realistic, and long

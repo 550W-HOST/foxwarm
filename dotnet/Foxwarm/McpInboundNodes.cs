@@ -65,7 +65,7 @@ internal sealed class McpInboundNodes(
             paths: Paths(node, name, args)
         );
 
-    internal IReadOnlyList<JsonObject> Tools(McpExternalContext context)
+    internal IReadOnlyList<JsonObject> Tools(McpExternalContext context, NodeListFilter filter = default)
     {
         context.Require();
         var result = new List<JsonObject>();
@@ -82,6 +82,8 @@ internal sealed class McpInboundNodes(
                     || !authorization.Visible(context, Permission(context, node, name, new()))
                 )
                     continue;
+                if (!filter.Matches(row))
+                    break;
                 var description = SessionWait.Text(tool["description"]) ?? "";
                 var descriptor = new JsonObject
                 {
@@ -352,6 +354,7 @@ internal sealed class McpInboundNodes(
         McpExternalContext context,
         string action,
         string? node,
+        NodeListFilter filter,
         CancellationToken token
     )
     {
@@ -366,6 +369,10 @@ internal sealed class McpInboundNodes(
         var args = new JsonObject { ["action"] = action };
         if (node is not null)
             args["nodeId"] = node;
+        if (filter.Query is not null)
+            args["query"] = filter.Query;
+        if (filter.Availability is not null)
+            args["availability"] = filter.Availability;
         var selection = context.Selection;
         var permission = authorization.Request(
             context,
@@ -390,7 +397,7 @@ internal sealed class McpInboundNodes(
         }
         if (action == "list")
         {
-            var permittedIds = Tools(context)
+            var permittedIds = Tools(context, filter)
                 .Select(tool => SessionWait.Text(tool["nodeId"])!)
                 .Distinct(StringComparer.Ordinal)
                 .Take(100)

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
+using Foxwarm.Storage;
 
 namespace Foxwarm.Channels.WebUi;
 
@@ -90,10 +91,7 @@ internal sealed partial class WebUIChannel
                             throw new InvalidDataException($"{key} is too long.");
                         settings[key] = normalized;
                     }
-                    new AtomicJsonFile(
-                        sessions.DataRoot,
-                        Path.Combine("state", "webui.json")
-                    ).WritePayload(settings);
+                    await SaveSettingsAsync(settings);
                     saved = settings;
                 }
                 catch (Exception error)
@@ -129,7 +127,7 @@ internal sealed partial class WebUIChannel
             "/api/sessions/{id}/name",
             async (string id, HttpRequest request) =>
             {
-                var canonical = CatalogRoute(request);
+                var canonical = await CatalogRouteAsync(request);
                 if (canonical is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 try
@@ -180,9 +178,7 @@ internal sealed partial class WebUIChannel
             var pending = WebUiMode.Parse(settings["mode"]) is null;
             if (pending)
                 settings["modeChoice"] = WebUiMode.ChoicePending;
-            new AtomicJsonFile(sessions.DataRoot, Path.Combine("state", "webui.json")).WritePayload(
-                settings
-            );
+            await SaveSettingsAsync(settings);
             return pending;
         }
         catch (Exception error)
@@ -215,12 +211,21 @@ internal sealed partial class WebUIChannel
         return presented;
     }
 
+    private Task SaveSettingsAsync(JsonObject settings) =>
+        sessions.ConfigDocuments.ReplaceAsync(
+            ConfigDocumentName.WebUi,
+            new System.Text.UTF8Encoding(false).GetBytes(settings.ToJsonText()),
+            CancellationToken.None
+        );
+
     private JsonObject ReadSettings()
     {
         try
         {
-            var path = WebUiMode.SettingsPath(sessions.DataRoot);
-            if (File.Exists(path) && JsonNode.Parse(File.ReadAllText(path)) is JsonObject settings)
+            if (
+                sessions.ConfigDocuments.Read(ConfigDocumentName.WebUi) is { } bytes
+                && JsonNode.Parse(ConfigDocumentText.Decode(bytes)) is JsonObject settings
+            )
             {
                 var result = new JsonObject
                 {

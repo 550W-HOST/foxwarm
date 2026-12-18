@@ -73,6 +73,7 @@ const zh: Translation<typeof en> = {
   'timeline.assistant.invalidCommit': '无效的 Foxwarm 提交标记',
   'timeline.answeredQuestion': '已回答问题',
   'timeline.attachments.label': '消息附件',
+  'timeline.attachments.reference': '附件 {number}：{name}',
   'timeline.attachments.image': '图片 {number}',
   'timeline.attachments.queued': '排队中',
   'timeline.openSession': '打开会话 {sessionId}',

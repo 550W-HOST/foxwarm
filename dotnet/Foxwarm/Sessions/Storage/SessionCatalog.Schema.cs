@@ -123,13 +123,10 @@ internal sealed partial class SessionCatalog
     CREATE INDEX idx_session_catalog_recovery_queued ON session_catalog(recent_rank, session_id) WHERE queue_length>0;
     CREATE INDEX idx_session_catalog_recovery_managed ON session_catalog(recent_rank, session_id) WHERE managed_pending_count>0;
     CREATE INDEX idx_session_alias_session ON session_alias(session_id, ordinal);
-    CREATE INDEX idx_session_catalog_root_default ON session_catalog(presentation_root,pinned_rank,archived,sidebar_order_missing,sidebar_order_value,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_root_time ON session_catalog(presentation_root,pinned_rank,archived,recent_rank,session_id);
-    CREATE INDEX idx_session_catalog_parent_default ON session_catalog(parent_session_id,pinned,archived,sidebar_order_missing,sidebar_order_value,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_parent_time ON session_catalog(parent_session_id,pinned,archived,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_agent_root_time ON session_catalog(agent,presentation_root,pinned_rank,archived,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_agent_time ON session_catalog(agent,pinned_rank,archived,recent_rank,session_id);
-    CREATE INDEX idx_session_catalog_parent_agent_default ON session_catalog(parent_session_id,agent,pinned,archived,sidebar_order_missing,sidebar_order_value,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_parent_agent_time ON session_catalog(parent_session_id,agent,pinned,archived,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_parent_agent_architecture ON session_catalog(parent_session_id,agent,archived,recent_rank,session_id);
 
@@ -231,13 +228,10 @@ BEGIN IMMEDIATE;
         input_tokens=input_tokens+new.input_tokens-old.input_tokens,
         output_tokens=output_tokens+new.output_tokens-old.output_tokens WHERE singleton=1;
     END;
-    CREATE INDEX idx_session_catalog_root_default ON session_catalog(presentation_root,pinned_rank,archived,sidebar_order_missing,sidebar_order_value,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_root_time ON session_catalog(presentation_root,pinned_rank,archived,recent_rank,session_id);
-    CREATE INDEX idx_session_catalog_parent_default ON session_catalog(parent_session_id,pinned,archived,sidebar_order_missing,sidebar_order_value,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_parent_time ON session_catalog(parent_session_id,pinned,archived,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_agent_root_time ON session_catalog(agent,presentation_root,pinned_rank,archived,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_agent_time ON session_catalog(agent,pinned_rank,archived,recent_rank,session_id);
-    CREATE INDEX idx_session_catalog_parent_agent_default ON session_catalog(parent_session_id,agent,pinned,archived,sidebar_order_missing,sidebar_order_value,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_parent_agent_time ON session_catalog(parent_session_id,agent,pinned,archived,recent_rank,session_id);
     CREATE INDEX idx_session_catalog_parent_agent_architecture ON session_catalog(parent_session_id,agent,archived,recent_rank,session_id);
     UPDATE catalog_metadata SET value='2' WHERE key='schema_version';

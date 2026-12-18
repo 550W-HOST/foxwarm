@@ -43,7 +43,7 @@ async function validateBundle() {
     'ToolScript/native/monty', 'liblancedb_ffi.dylib', 'libfoxwarm-pty.dylib',
     'node_modules/esbuild/lib/main.js', 'node_modules/sharp/lib/index.js',
     'node_modules/@img/sharp-darwin-arm64/lib/sharp-darwin-arm64.node', 'foxwarm-pty-helper',
-    'LICENSE.txt', 'LanceDB-LICENSE.txt', 'SkiaSharp-LICENSE.txt', 'ToolScript/MONTY-LICENSE',
+    'LICENSE.txt', 'LanceDB-LICENSE.txt', 'SkiaSharp-LICENSE.txt', 'YARP-LICENSE.txt', 'ToolScript/MONTY-LICENSE',
     '../Resources/Foxwarm.icns', '../Resources/Foxwarm-icon-LICENSE.txt',
   ]) assert((await stat(join(resources, file))).size > 0, `Missing or empty bundle file: ${file}`)
   const pack = readPack(join(resources, packName))
@@ -186,10 +186,10 @@ const sql = async (statement, parameters = []) => JSON.parse((await run('python3
 const mapped = async pid => (await run('lsof', ['-p', String(pid), '-Fn'], { maxBuffer: 16 << 20 })).stdout
 const gone = pid => { try { process.kill(pid, 0); return false } catch (error) { if (error.code !== 'ESRCH') throw error; return true } }
 
-// A new installation renders the first-run surface (the Models step alone); a configured one the
-// workbench, whose sidebar offers "Open setup".
-const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes('Connect a model') && texts.includes('Save and continue') && !texts.includes('Open setup') }
-const WORKBENCH = { label: 'workbench', test: texts => texts.includes('Open setup') && !texts.includes('Connect a model') }
+// The first screen offers a service picker and the YAML alternative. Save appears only
+// after choosing one of those paths. A configured installation opens the workbench.
+const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes('Connect a model') && texts.includes('Edit YAML instead') && !texts.includes('Open appearance settings') }
+const WORKBENCH = { label: 'workbench', test: texts => texts.includes('Open appearance settings') && !texts.includes('Connect a model') }
 async function start(surface) {
   child = spawn(executable, [], { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''

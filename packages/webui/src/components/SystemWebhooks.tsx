@@ -1,11 +1,11 @@
 import { SystemSplit, useSystemSplit } from './SystemSplit'
 import {
   SYSTEM_INSPECTOR_HEADING_CLASS, SYSTEM_INSPECTOR_SECTION_CLASS, SystemInspectorField, SystemOutcomeBadge,
-  useLiveSystemRows, useSystemRelativeTime,
+  useSystemRelativeTime,
 } from './SystemShared'
-import { useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Code2, Copy, ExternalLink, MessageSquare, Webhook } from 'lucide-react'
-import { API_BASE_PATH } from '../config'
+import { ManagementWebhooks, webhookRequest } from '../management/offered'
 import { formatTimerTime } from '../systemTimers'
 import {
   WEBHOOK_OUTCOME_LABELS, isLocalWebhookUrl, orderWebhooks, webhookActionLabel, webhookDeliveryTitle, webhookNeedsAttention,
@@ -15,20 +15,6 @@ import FileViewerDialog from './FileViewerDialog'
 import { copyTextToClipboard } from './chatShared'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
-
-async function webhookRequest<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_PATH}${path}`)
-  const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(payload.error || t('systemWebhooks.error.request', { status: response.status }))
-  return payload as T
-}
-
-const loadWebhooks = () => webhookRequest<{ webhooks: WebhookRow[] }>('/webhooks').then(payload => payload.webhooks || [])
-
-export function useWebhookList() {
-  const { rows: webhooks, loaded, error, reload } = useLiveSystemRows(loadWebhooks, 'webhooks-changed')
-  return { webhooks, loaded, error, reload }
-}
 
 // Deliveries are always in the past; the minute clock can lag a fresh one.
 const formatPast = (at: number, now: number) => formatTimerTime(at, Math.max(now, at + 1))
@@ -192,7 +178,7 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
   onOpenSession: (sessionId: string) => void
 }) {
   const { rich } = useI18n()
-  const { webhooks, loaded, error, reload } = useWebhookList()
+  const { rows: webhooks, loaded, error, reload } = useContext(ManagementWebhooks)!
   const split = useSystemSplit(phone)
   const now = useSystemRelativeTime()
   const [selectedId, setSelectedId] = useState<string | null>(null)

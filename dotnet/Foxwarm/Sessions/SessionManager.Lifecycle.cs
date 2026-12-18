@@ -164,7 +164,9 @@ internal sealed partial class SessionManager
                         ?.DeepClone(),
                     ["nextBlockId"] = original.AuthorityEnvelope["nextBlockId"]?.DeepClone(),
                 };
-                foreach (var field in new[] { "systemPromptFiles", "verbose", "currentNode" })
+                foreach (
+                    var field in new[] { "systemPromptFiles", "verbose", "currentNode", AgentMemory.ProfileKey }
+                )
                     if (original.AuthorityEnvelope.ContainsKey(field))
                         envelope[field] = original.AuthorityEnvelope[field]?.DeepClone();
                 // A fork stays in its Agent, so it follows the parent's current Node.
@@ -275,10 +277,7 @@ internal sealed partial class SessionManager
                                 parent.Id,
                                 id,
                                 inherited: true,
-                                (
-                                    ResolveExecutionNode(envelope),
-                                    SessionWait.Text(envelope["cwd"])
-                                )
+                                SessionBoundary.Placement(envelope, Capabilities.MasterNode)
                             )
                         )
                     );
@@ -359,7 +358,8 @@ internal sealed partial class SessionManager
         string runtime = "foxwarm"
     )
     {
-        var parent = await RequiredAsync(parentSessionId);
+        using var parentUse = await UseRequiredAsync(parentSessionId);
+        var parent = parentUse.Owner;
         var child = await CreateNamedAsync(
             agentName,
             sessionName,
@@ -383,7 +383,7 @@ internal sealed partial class SessionManager
                         SessionBoundary.UserChildCreated(
                             parentSessionId,
                             child.Id,
-                            ExecutionPlacement(child)
+                            child.Entry.WithState(SessionBoundary.Placement)
                         )
                     ),
                     SystemRow(SessionBoundary.UserChildNotice(parentSessionId)),

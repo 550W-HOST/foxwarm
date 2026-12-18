@@ -2,10 +2,11 @@ import { forwardRef, useEffect, useRef, useState, type CSSProperties, type HTMLA
 import { useDroppable } from '@dnd-kit/core'
 import { CSS } from '@dnd-kit/utilities'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
-import { ClipboardList, Code2, FileText, MessageSquareText, History, Lightbulb, Network, Settings, SquareTerminal, X } from 'lucide-react'
+import { Code2, LayoutDashboard, MessageSquareText, Search, SquareTerminal, X } from 'lucide-react'
 import { useWorkbenchTabMenu, type WorkbenchTabMenuOptions } from './useWorkbenchTabMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
+import { SECTION_ICONS } from '../management/icons'
 import { useI18n } from '../i18n/react'
 
 export interface WorkbenchTabRevealRequest {
@@ -23,15 +24,16 @@ interface WorkbenchTabsProps extends WorkbenchTabMenuOptions {
   onSelectTab: (tabId: string) => void
 }
 
-function TabIcon({ type }: { type: WorkbenchTab['type'] }) {
+function TabIcon({ tab }: { tab: WorkbenchTab }) {
+  const { type } = tab
   if (type === 'chat') return <MessageSquareText className="h-4 w-4 shrink-0" />
   if (type === 'vscode') return <Code2 className="h-4 w-4 shrink-0" />
-  if (type === 'agents') return <Network className="h-4 w-4 shrink-0" />
-  if (type === 'tasks') return <ClipboardList className="h-4 w-4 shrink-0" />
-  if (type === 'proposals') return <Lightbulb className="h-4 w-4 shrink-0" />
-  if (type === 'logs') return <FileText className="h-4 w-4 shrink-0" />
-  if (type === 'search') return <History className="h-4 w-4 shrink-0" />
-  if (type === 'setup') return <Settings className="h-4 w-4 shrink-0" />
+  if (type === 'agents') return <LayoutDashboard className="h-4 w-4 shrink-0" />
+  if (tab.type === 'manage') {
+    const Icon = SECTION_ICONS[tab.section]
+    return <Icon className="h-4 w-4 shrink-0" />
+  }
+  if (type === 'search') return <Search className="h-4 w-4 shrink-0" />
   return <SquareTerminal className="h-4 w-4 shrink-0" />
 }
 
@@ -56,7 +58,7 @@ export const WorkbenchTabVisual = forwardRef<HTMLDivElement, {
       className={`foxwarm-workbench-tab group relative -mb-px flex min-w-[88px] max-w-[12rem] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-lg border border-b-0 px-2.5 py-2 text-sm transition-colors ${active ? 'border-fw-border bg-fw-surface text-fw-accent shadow-sm dark:border-fw-border dark:bg-fw-surface dark:text-fw-accent' : 'border-transparent bg-fw-neutral-border/70 text-fw-text hover:bg-fw-surface/70 dark:bg-fw-surface/70 dark:text-fw-text dark:hover:bg-fw-hover'} ${dragging ? 'opacity-50' : ''} ${className || ''}`}
       {...rest}
     >
-      <TabIcon type={tab.type} />
+      <TabIcon tab={tab} />
       {/* RTL direction moves the ellipsis to the start; the LRM marks keep IDs such as `1103_9t0ea` in their written order. */}
       <span className={`min-w-0 flex-1 truncate text-left [direction:rtl] ${isPreview ? 'italic' : ''}`}>{`\u200E${tab.title}\u200E`}</span>
       {onClose ? (

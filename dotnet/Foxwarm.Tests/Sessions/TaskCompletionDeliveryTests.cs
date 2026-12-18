@@ -4,6 +4,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class TaskCompletionDeliveryTests
 {
     [Fact]
@@ -26,11 +27,12 @@ public sealed class TaskCompletionDeliveryTests
                 options,
                 HostModels.ForTest(options)
             );
-            // Keep normal queue admission and persistence, without starting provider turns.
+            // Recovery starts processors directly, bypassing TriggerOverride. Pause turns
+            // so both initial delivery and restart leave the durable notices queued.
             manager.TopologyChanged += () =>
             {
                 foreach (var owner in manager.Owners())
-                    owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+                    owner.Entry.PauseTurns = () => true;
             };
             return manager;
         }

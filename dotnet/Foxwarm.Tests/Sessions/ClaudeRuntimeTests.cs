@@ -412,7 +412,7 @@ public sealed partial class ClaudeRuntimeTests
                 "cc-plugin-plugin-authoring@builtin",
                 "cc-plugin-verbs@builtin",
             ],
-            recorded["plugins"]!.AsArray().Select(p => SessionWait.Text(p!["source"])).ToArray()
+            recorded["plugins"]!.AsArray().Select(p => SessionWait.Text(p!["source"]))
         );
         var checkpoint = new JsonObject();
         Assert.True(

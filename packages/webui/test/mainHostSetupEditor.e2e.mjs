@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // Optional evidence: completion, hover and diagnostics in light and dark.
@@ -19,8 +19,7 @@ const textbox = section => `[aria-label="${LABEL[section]}"] [role="textbox"]`
 
 async function openSection(page, section) {
   await page.evaluate(() => { location.hash = 'setup' })
-  await page.waitForSelector(`#setup-tab-${section}`)
-  await page.click(`#setup-tab-${section}`)
+  await chooseManagementSection(page, section)
   if (section === 'models') { await page.waitForSelector('[data-models-view="yaml"]'); await page.click('[data-models-view="yaml"]') }
   await page.waitForSelector(textbox(section), { visible: true })
 }
@@ -183,7 +182,7 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     await setDocument(page, 'config', configFile + '#\n|')
     const crlf = configFile.replace(/\n/g, '\r\n')
     await writeFile(configPath, crlf)
-    await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Refresh')?.click())
+    await page.click('[data-setup-refresh]')
     await until(async () => (await editorText(page, 'config')) === configFile, 'CRLF file shown as its lines')
     await page.focus(textbox('config'))
     await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
@@ -263,6 +262,8 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     // Dark theme: the editor follows the runtime theme.
     if (shots) {
       await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
+      // The last completion case left an unsaved Models draft.
+      page.once('dialog', dialog => { void dialog.accept() })
       await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
       await openSection(page, 'config')
       await setDocument(page, 'config', 'channels:\n  tg:\n    type: telegram\n    |')

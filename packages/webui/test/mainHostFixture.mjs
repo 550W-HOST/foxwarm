@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomInt } from 'node:crypto'
 import { createServer } from 'node:net'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -33,11 +34,26 @@ export const appDocument = page => page.evaluate(async () => {
   return { status: response.status, cacheControl: response.headers.get('cache-control'), app: (await response.text()).includes('id="root"') }
 })
 export const NEW_SESSION_DIALOG_TRIGGER = 'button[aria-haspopup="dialog"]:is([aria-label="New session"], [aria-label="New session options"])'
+/** Choose a section through the Management column, narrow picker or phone index. */
+export async function chooseManagementSection(page, section) {
+  const root = '[data-management-center]:not([data-management-center="detached"])'
+  await page.waitForSelector(root, { visible: true })
+  const picker = `${root} [data-management-switcher]`
+  if (await page.$(picker)) await page.click(picker)
+  else if (await page.$(`${root}[data-management-center="phone"][data-management-section]`)) {
+    await page.click(`${root} .mobile-management-section .mobile-header-circle`)
+  }
+  const selector = `${root} [data-management-nav="${section}"]`
+  await page.waitForSelector(selector, { visible: true })
+  await page.click(selector)
+  await page.waitForSelector(`[data-management-section-content="${section}"]`, { visible: true })
+}
+
 // Setup opens Models in the form view when the form can represent the file; fixtures that write exact YAML switch to the editor.
 // First run shows Models alone on its own surface, without the section rail.
 export async function openModelsYaml(page) {
-  await page.waitForSelector('#setup-tab-models, [data-setup-first-run]')
-  if (await page.$('#setup-tab-models')) await page.click('#setup-tab-models')
+  await page.waitForSelector('[data-management-center], [data-setup-first-run]')
+  if (await page.$('[data-management-center]')) await chooseManagementSection(page, 'models')
   await page.waitForSelector('[data-models-view="yaml"]'); await page.click('[data-models-view="yaml"]')
 }
 export async function clickSaveModels(page) {
@@ -49,11 +65,28 @@ export function mainHostLaunch(assembly) {
   const executable = process.env.FOXWARM_TEST_MAIN_EXECUTABLE
   return executable ? [executable, []] : [join(process.env.DOTNET_ROOT || '', 'dotnet'), [assembly]]
 }
+// Main needs a fixed port in config.yaml before it starts. A port returned by listen(0)
+// can immediately be reused by the fixture's own peers. Probe below the default ephemeral
+// ranges so their listen(0) calls and outgoing connections don't take Main's port.
+export async function findMainPort() {
+  for (let probe = 1; ; probe++) {
+    const port = randomInt(16384, 32768)
+    const socket = createServer()
+    socket.listen(port, '0.0.0.0')
+    try {
+      await once(socket, 'listening')
+    } catch (error) {
+      if (error.code === 'EADDRINUSE' && probe < 16) continue
+      throw error
+    }
+    await new Promise(done => socket.close(done))
+    return port
+  }
+}
 export async function createHostFixture(name, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'foxwarm-' + name + '-')), data = join(root, 'data'), work = join(data, 'agents', 'main')
   await mkdir(join(data, 'state'), { recursive: true }); await mkdir(work, { recursive: true })
-  const socket = createServer(); socket.listen(0, '127.0.0.1'); await once(socket, 'listening')
-  const port = socket.address().port; await new Promise(done => socket.close(done))
+  const port = await findMainPort()
   await writeFile(join(data, 'state/config.yaml'), `bot:\n  httpPort: ${port}\nllm:\n  maxOutput: 713\n  compactKeepPercent: 0.3\n`)
   const token = 'synthetic-' + name + '-api', origin = `http://127.0.0.1:${port}`, modelPath = join(data, 'state/models.yaml')
   await writeFile(join(data, 'state/token'), token)

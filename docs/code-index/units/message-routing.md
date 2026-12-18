@@ -17,6 +17,8 @@ Normalizes Main-local and external-channel message ingress, handles commands, re
 
 ## Contract and side effects
 
+WebUI commands propagate `AgentFrozenException` to the [HTTP conflict mapping](./dotnet-webui-core.md#contract-and-side-effects). Correlated controls still emit feedback; external channels keep their usual text replies.
+
 The router returns `202` for accepted ordinary input with a non-durable-completion note; queue persistence semantics remain in `SessionSaveLane.Wait`. It never edits active JSON, Archive, or catalog directly. Unknown slash-prefixed text follows ordinary message admission; recognized commands retain their handler validation/replies, including explicit `422` for unsupported correlated controls. Busy/history mutation conflicts preserve retryable statuses.
 
 ## Design decisions

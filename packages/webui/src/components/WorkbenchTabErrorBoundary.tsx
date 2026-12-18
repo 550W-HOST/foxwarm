@@ -4,8 +4,10 @@ import { useI18n } from '../i18n/react'
 interface WorkbenchTabErrorBoundaryProps {
   tabId: string
   tabTitle: string
-  canClose: boolean
-  onClose: () => void
+  canClose?: boolean
+  onClose?: () => void
+  /** A shared view owner can show its retry action in each affected section. */
+  renderError?: (error: ReactNode) => ReactNode
   children: ReactNode
 }
 
@@ -33,11 +35,12 @@ export default class WorkbenchTabErrorBoundary extends Component<WorkbenchTabErr
       return this.props.children
     }
 
-    return <TabErrorView canClose={this.props.canClose} onRetry={this.retry} onClose={this.props.onClose} />
+    const error = <TabErrorView onRetry={this.retry} onClose={this.props.canClose ? this.props.onClose : undefined} />
+    return this.props.renderError ? this.props.renderError(error) : error
   }
 }
 
-function TabErrorView({ canClose, onRetry, onClose }: { canClose: boolean; onRetry: () => void; onClose: () => void }) {
+function TabErrorView({ onRetry, onClose }: { onRetry: () => void; onClose?: () => void }) {
   const { t } = useI18n()
   return (
     <div className="flex h-full min-h-0 items-center justify-center bg-fw-surface-sunken px-6 text-center text-sm text-fw-text-muted dark:bg-fw-canvas-edge">
@@ -52,7 +55,7 @@ function TabErrorView({ canClose, onRetry, onClose }: { canClose: boolean; onRet
           >
             {t('common.retry')}
           </button>
-          {canClose && (
+          {onClose && (
             <button
               type="button"
               aria-label={t('workbench.closeTab')}

@@ -7,17 +7,40 @@ using Foxwarm.Tools;
 namespace Foxwarm.Proposals;
 
 // The file a memory or skill proposal names, resolved inside its Agent's directories.
-internal sealed record ResolvedProposalFile(string FullPath, bool Exists);
+internal sealed record ResolvedProposalFile(
+    string Path,
+    bool Exists,
+    IAgentStore? Store = null,
+    string? Agent = null
+)
+{
+    internal async Task<(string Text, long Generation)> ReadAsync(CancellationToken token)
+    {
+        if (Store is null)
+            return (await MemoryTools.ReadText(Path, token), 0);
+        var content = await Store.ReadAsync(Agent, Path, token);
+        return (MemoryTools.DecodeText(content.Bytes), content.Generation);
+    }
+
+    internal Task WriteAsync(string text, long generation, CancellationToken token)
+    {
+        if (Store is not null)
+            return Store.WriteAsync(Agent, Path, System.Text.Encoding.UTF8.GetBytes(text), generation, token);
+        if (!Exists)
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        return MemoryTools.WriteAtomic(Path, text, token);
+    }
+}
 
 // Resolves proposal targets with the memory tools' and skills' containment rules. Only an
-// Agent's top-level memory files, the installation's framework addition and Agent-local skill
-// files are editable targets; everything else is a note.
+// Agent's top-level memory files, the installation's framework addition, and local or shared
+// skill files are editable targets; everything else is a note.
 internal sealed class ProposalTargets(SessionManager manager)
 {
     internal const string Framework = "framework";
 
     internal bool AgentExists(string agent) =>
-        agent == Framework || (IsAgentName(agent) && manager.AgentStore.Exists(agent));
+        agent == Framework || (IsAgentName(agent) && manager.AgentMetadata.Exists(agent));
 
     private static bool IsAgentName(string agent)
     {
@@ -34,8 +57,18 @@ internal sealed class ProposalTargets(SessionManager manager)
 
     internal ResolvedProposalFile Resolve(string kind, ProposalTarget target)
     {
-        if (!AgentExists(target.Agent))
+        var shared = kind == "skill" && target.Agent == Skills.SharedDirectory;
+        if (!shared && !AgentExists(target.Agent))
             throw new InvalidDataException($"Agent `{target.Agent}` does not exist.");
+        ResolvedProposalFile Stored(IAgentStore store, string? agent, string path)
+        {
+            if (AgentFilePaths.Problem(path) is { } problem)
+                throw new InvalidDataException(problem);
+            var kind = store.Kind(agent, path);
+            if (kind?.Kind == "directory")
+                throw new InvalidDataException("The target names a directory.");
+            return new(path, kind != null, store, agent);
+        }
         string full;
         if (kind == "memory")
         {
@@ -46,7 +79,9 @@ internal sealed class ProposalTargets(SessionManager manager)
                     throw new InvalidDataException(
                         $"The only editable framework file is `{FrameworkPrompt.LocalFileName}`; propose other framework changes as a note."
                     );
-                full = manager.AgentStore.FrameworkLocalPath;
+                if (manager.AgentStore is { } store)
+                    return Stored(store, null, file);
+                full = manager.AgentMetadata.FrameworkLocalPath;
             }
             else
             {
@@ -58,6 +93,8 @@ internal sealed class ProposalTargets(SessionManager manager)
                     throw new InvalidDataException(
                         "target.file must be a top-level .md file of the Agent's memory directory, such as MEMORY.md."
                     );
+                if (manager.AgentStore is { } store)
+                    return Stored(store, target.Agent, MemoryTools.ResolveStorePath(file));
                 full = MemoryTools.ResolvePath(manager, target.Agent, file);
             }
         }
@@ -79,7 +116,15 @@ internal sealed class ProposalTargets(SessionManager manager)
                 throw new InvalidDataException(
                     "target.path must be a relative path inside the skill directory."
                 );
-            var root = Path.Combine(manager.AgentStore.SourceDirectory(target.Agent), "skills");
+            if (manager.AgentStore is { } store)
+                return shared
+                    ? Stored(store, null, $"{Skills.SharedDirectory}/{skill}/{relative}")
+                    : Stored(store, target.Agent, $"skills/{skill}/{relative}");
+            var root = shared
+                ? Path.Combine(manager.AgentMetadata.AgentRoot, Skills.SharedDirectory)
+                : Path.Combine(manager.AgentMetadata.SourceDirectory(target.Agent), "skills");
+            if (shared && new DirectoryInfo(root).LinkTarget is not null)
+                throw new InvalidDataException("The shared skills folder cannot be a symbolic link.");
             full = Path.GetFullPath(Path.Combine(root, skill, relative));
             if (
                 !full.StartsWith(
@@ -131,14 +176,14 @@ internal sealed class ProposalValidator
     // Characters a memory proposal may add to a file (design: about a few lines).
     internal const int MemoryAdditionLimit = 800;
     private const int RuleLimit = 1200;
-    private const int ReasonLimit = 400;
+    internal const int ReasonLimit = 400;
     private const int DetailsLimit = 4000;
     internal const int ContentLimit = 20000;
 
     internal required ProposalTargets Targets { get; init; }
     internal required int MaxProposals { get; init; }
 
-    // Agents whose memory and Agent-local skills this producer may target.
+    // The producer's Agent and installation targets.
     internal required IReadOnlySet<string> TargetAgents { get; init; }
 
     // The Agent a note without a valid owner falls back to.
@@ -381,14 +426,14 @@ internal sealed class ProposalValidator
             );
             return null;
         }
-        var current = await MemoryTools.ReadText(file.FullPath, token);
+        var (current, _) = await file.ReadAsync(token);
         try
         {
             ProposalText.Apply(current, edits);
         }
         catch (InvalidDataException error)
         {
-            var shown = shownFiles.Add(file.FullPath)
+            var shown = target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
                 ? $" Current text of {Describe(kind, target)}:\n{Bounded(current)}"
                 : "";
             problems.Add(error.Message + shown);
@@ -447,6 +492,8 @@ internal sealed class ProposalValidator
         kind switch
         {
             "memory" => $"{target.Agent}/memory/{target.File}",
+            "skill" when target.Agent == Skills.SharedDirectory =>
+                $"{Skills.SharedDirectory}/{target.Skill}/{target.Path ?? "SKILL.md"}",
             "skill" => $"{target.Agent} skill {target.Skill}/{target.Path ?? "SKILL.md"}",
             _ => $"note for {target.Agent}: {target.About}",
         };

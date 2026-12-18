@@ -3,7 +3,8 @@ import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb } from 'lucide-react'
+import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
+import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
 import MobilePageHeader from './MobilePageHeader'
@@ -15,7 +16,8 @@ import { type SessionRuntimeState } from '../sessionRuntimeState'
 import { type SessionIdleNotificationMode } from '../sessionIdleNotifications'
 import { collapseSessionListExpandedBranch, getSessionListAutoExpandedPath, getSessionListChildDisclosure, getSessionListAgentTag, getSessionListDisplayId, assignSessionListGroupRoots, shouldElevateSessionToRoot, orderQuestionSessions, SESSION_LIST_GROUPING_KEY, loadStoredSessionListGrouping, type SessionListGrouping, type SessionListOrderMode } from '../sessionListPresentation'
 import type { SessionCreationRequest } from './AgentCreationMenu'
-import { GROUP_PAGE_STEP, type BoundedSessionGroupView } from '../boundedSessionList'
+import { GROUP_PAGE_STEP, type BoundedListLoadState, type BoundedSessionGroupView } from '../boundedSessionList'
+import { FoxThinking } from './FoxLoaders'
 import { shouldActivateSessionListDrag, shouldEnableSessionListDrag } from '../sessionListDrag'
 import { useSessionListCompact } from '../sessionListDensity'
 import {
@@ -25,6 +27,7 @@ import {
 } from '../sessionListFields'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 
@@ -54,8 +57,7 @@ export interface Session {
   displayName?: string
   archived?: boolean
   pinned?: boolean
-  sidebarOrder?: number | null
-  currentNode?: string
+  currentNode?: string | null
   cwd?: string | null
   model?: string | null
   modelKey?: string
@@ -86,6 +88,9 @@ export interface BoundedSessionListPresentationProps {
   onRetryBranch: (parentSessionId: string) => void
   onCollapseBranch: (parentSessionId: string) => void
   groupView?: BoundedSessionGroupView
+  /** The top level's load state: without rows the list shows loading or a failure instead of its empty state. */
+  loadState: BoundedListLoadState
+  onRetryLoad: () => void
 }
 
 interface SessionListCoreProps {
@@ -96,8 +101,11 @@ interface SessionListCoreProps {
   mobileHeaderActions?: ReactNode
   /** Desktop toolbar controls between the search field and the display options. */
   toolbarActions?: ReactNode
-  /** Opens message search for the session filter text, offered after the filtered list. */
-  onSearchMessages?: (query: string) => void
+  /**
+   * Global search: the toolbar shows a search field that opens it (with a first typed character)
+   * instead of the filter, and the list doesn't filter in place.
+   */
+  onOpenSearch?: (initialQuery?: string) => void
   toolbarContainerClassName?: string
   listContainerClassName?: string
   dragEnabled?: boolean
@@ -116,11 +124,7 @@ interface SessionListCoreProps {
 }
 
 export interface SessionMoveRequest {
-  parentSessionId?: string | null
-  beforeSessionId?: string | null
-  afterSessionId?: string | null
-  position?: 'first' | 'last'
-  updateOrder?: boolean
+  parentSessionId: string | null
 }
 
 type SessionListViewMode = SessionListOrderMode
@@ -144,7 +148,7 @@ const FOXWARM_TOKEN_KEY = 'foxwarm_token'
 const MORE_VISIBLE_CHILDREN_STEP = 10
 const MORE_VISIBLE_ROOTS_STEP = 50
 
-const SESSION_LIST_VIEW_MODES: SessionListViewMode[] = ['default', 'time', 'flat-time']
+const SESSION_LIST_VIEW_MODES: SessionListViewMode[] = ['time', 'flat-time']
 
 const SESSION_LIST_GROUPING_LABELS = {
   none: 'sessionList.group.none',
@@ -153,19 +157,16 @@ const SESSION_LIST_GROUPING_LABELS = {
 } as const satisfies Record<SessionListGrouping, string>
 
 const SESSION_LIST_VIEW_MODE_LABELS = {
-  default: 'sessionList.view.default',
   time: 'sessionList.view.time',
   'flat-time': 'sessionList.view.flat',
 } as const satisfies Record<SessionListViewMode, string>
 
 const SESSION_LIST_VIEW_MODE_ICONS = {
-  default: ListTree,
   time: Clock3,
   'flat-time': Rows3,
 } as const
 
 const SESSION_LIST_VIEW_MODE_TITLES = {
-  default: 'sessionList.view.defaultTitle',
   time: 'sessionList.view.timeTitle',
   'flat-time': 'sessionList.view.flatTitle',
 } as const satisfies Record<SessionListViewMode, string>
@@ -173,9 +174,11 @@ const SESSION_LIST_VIEW_MODE_TITLES = {
 const loadStoredSessionListViewMode = (mobile: boolean): SessionListViewMode => {
   try {
     const stored = localStorage.getItem(mobile ? MOBILE_SESSION_LIST_VIEW_MODE_KEY : SESSION_LIST_VIEW_MODE_KEY)
+    // The retired manual-order view is read as Time; the list stores its current mode on mount.
+    if (stored === 'default') return 'time'
     if (SESSION_LIST_VIEW_MODES.includes(stored as SessionListViewMode)) return stored as SessionListViewMode
   } catch { /* Preferences are optional when browser storage is unavailable. */ }
-  return mobile ? 'flat-time' : 'default'
+  return mobile ? 'flat-time' : 'time'
 }
 
 const getStoredAuthToken = () => {
@@ -262,6 +265,18 @@ const isFullyVisibleInContainer = (element: HTMLElement, container: HTMLElement)
   return elementRect.top >= containerRect.top && elementRect.bottom <= containerRect.bottom
 }
 
+/** The list's first load: a small fox spinner that fades in only if loading takes a moment. */
+export function SessionListLoading({ compact = false }: { compact?: boolean }) {
+  const { t } = useI18n()
+  return compact
+    ? <div role="status" data-session-list-loading title={t('sessionList.loading')} className="fw-fox-delayed-in flex h-8 w-8 shrink-0 items-center justify-center text-fw-text-muted">
+        <FoxThinking size={18} /><span className="sr-only">{t('sessionList.loading')}</span>
+      </div>
+    : <div role="status" data-session-list-loading className="fw-fox-delayed-in flex items-center justify-center gap-2 px-2 py-6 text-sm text-fw-text-muted">
+        <FoxThinking size={18} />{t('sessionList.loading')}
+      </div>
+}
+
 function SidebarDropZone({
   id,
   data,
@@ -283,7 +298,7 @@ function SidebarDropZone({
   )
 }
 
-function SidebarRootDropZone({ visible, disabled, allowOrder }: { visible: boolean; disabled?: boolean; allowOrder: boolean }) {
+function SidebarRootDropZone({ visible, disabled }: { visible: boolean; disabled?: boolean }) {
   const { t } = useI18n()
   const { setNodeRef, isOver } = useDroppable({
     id: 'sidebar-root-drop',
@@ -291,7 +306,6 @@ function SidebarRootDropZone({ visible, disabled, allowOrder }: { visible: boole
     data: {
       type: 'sidebar-root-drop',
       parentSessionId: null,
-      ...(allowOrder ? { position: 'first' } : { updateOrder: false }),
     },
   })
 
@@ -317,71 +331,26 @@ function SidebarRootDropZone({ visible, disabled, allowOrder }: { visible: boole
   )
 }
 
-function SessionRowDropLayer({
-  session,
-  parentSessionId,
-  disabled,
-  allowReorder,
-  allowParentDrop,
-}: {
-  session: Session
-  parentSessionId: string | null
-  disabled?: boolean
-  allowReorder: boolean
-  allowParentDrop: boolean
-}) {
+function SessionRowDropLayer({ session, disabled }: { session: Session; disabled?: boolean }) {
   const { t } = useI18n()
-  if (!allowReorder && !allowParentDrop) return null
-
   return (
     <div className={`pointer-events-none absolute inset-0 z-10 rounded ${disabled ? 'hidden' : ''}`}>
-      {allowReorder && (
-        <SidebarDropZone
-          id={`sidebar-session-before:${session.id}`}
-          disabled={disabled}
-          data={{
-            type: 'sidebar-session-before',
-            sessionId: session.id,
-            parentSessionId,
-          }}
-          className="pointer-events-none absolute inset-x-0 top-0 h-[28%]"
-        >
-          {(isOver) => isOver ? <div className="absolute inset-x-2 top-0 h-0.5 rounded-full bg-fw-accent ring-2 ring-fw-accent/20" /> : null}
-        </SidebarDropZone>
-      )}
-      {allowParentDrop && (
-        <SidebarDropZone
-          id={`sidebar-session-child:${session.id}`}
-          disabled={disabled}
-          data={{
-            type: 'sidebar-session-child',
-            sessionId: session.id,
-            parentSessionId: session.id,
-            ...(allowReorder ? { position: 'first' } : { updateOrder: false }),
-          }}
-          className="pointer-events-none absolute inset-x-0 top-[28%] bottom-[28%]"
-        >
-          {(isOver) => isOver ? (
-            <div className="absolute inset-x-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md border border-fw-accent-border bg-fw-accent-surface/95 px-2 py-1 text-[11px] font-medium text-fw-accent shadow-sm dark:border-fw-accent-border/60 dark:bg-fw-accent-surface-strong/95 dark:text-fw-accent">
-              {t('sessionList.drop.child')}
-            </div>
-          ) : null}
-        </SidebarDropZone>
-      )}
-      {allowReorder && (
-        <SidebarDropZone
-          id={`sidebar-session-after:${session.id}`}
-          disabled={disabled}
-          data={{
-            type: 'sidebar-session-after',
-            sessionId: session.id,
-            parentSessionId,
-          }}
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[28%]"
-        >
-          {(isOver) => isOver ? <div className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-fw-accent ring-2 ring-fw-accent/20" /> : null}
-        </SidebarDropZone>
-      )}
+      <SidebarDropZone
+        id={`sidebar-session-child:${session.id}`}
+        disabled={disabled}
+        data={{
+          type: 'sidebar-session-child',
+          sessionId: session.id,
+          parentSessionId: session.id,
+        }}
+        className="pointer-events-none absolute inset-x-0 top-[28%] bottom-[28%]"
+      >
+        {(isOver) => isOver ? (
+          <div className="absolute inset-x-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md border border-fw-accent-border bg-fw-accent-surface/95 px-2 py-1 text-[11px] font-medium text-fw-accent shadow-sm dark:border-fw-accent-border/60 dark:bg-fw-accent-surface-strong/95 dark:text-fw-accent">
+            {t('sessionList.drop.child')}
+          </div>
+        ) : null}
+      </SidebarDropZone>
     </div>
   )
 }
@@ -483,10 +452,19 @@ function DraggableSessionRow({
   )
 }
 
-export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onSearchMessages, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
+export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const agentName = (agent: string) => agentNames.get(agent) || agent
+  const frozenAgents = useMemo(() => new Set((agents || []).filter(agent => agent.frozenForTransfer).map(agent => agent.id)), [agents])
+  const unfreeze = useUnfreezeAgent()
   const { t, rich } = useI18n()
+  // Unfreeze runs from the group menu, which has closed by the time it fails.
+  const { error: unfreezeError, clearError: clearUnfreezeError } = unfreeze
+  useEffect(() => {
+    if (!unfreezeError) return
+    window.alert(unfreezeError.message)
+    clearUnfreezeError()
+  }, [unfreezeError, clearUnfreezeError])
   const { active } = useDndContext()
   const [compact, toggleCompact] = useSessionListCompact()
   const [detailedFields, toggleDetailedField] = useSessionListDetailedFields()
@@ -501,9 +479,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const primaryPointerCoarse = usePrimaryPointerCoarse()
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
   const [filterText, setFilterText] = useState('')
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [mobileViewAnchor, setMobileViewAnchor] = useState<HTMLElement | null>(null)
-  const mobileSearchRef = useRef<HTMLInputElement>(null)
   const mobileViewRef = useRef<HTMLButtonElement>(null)
 
   const [viewPreference, setViewPreference] = useState(() => {
@@ -547,7 +523,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const draggingSessionId = activeDragData?.type === 'session' ? activeDragData.sessionId || null : null
   const draggingPinnedSession = activeDragData?.type === 'session' && !!activeDragData.sessionPinned
 
-  const allowSidebarOrder = viewMode === 'default'
   const allowParentDrop = viewMode !== 'flat-time'
 
   const normalizedFilterQuery = filterText.trim().toLowerCase()
@@ -1073,7 +1048,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       if (!response.ok) {
         const error = await response.json()
         console.error('[FORK] Error response:', error)
-        alert(t('sessionList.error.fork', { error: error.error }))
+        // A fork races a freeze for transfer: explain it, and read the Agents again.
+        if (error.code === 'agent_frozen') notifyAgentsChanged()
+        alert(t('sessionList.error.fork', { error: error.code === 'agent_frozen' ? t('agentCreation.frozen') : error.error }))
       } else {
         const result = await response.json()
         console.log('[FORK] Success, new session:', result.newSessionId)
@@ -1234,15 +1211,21 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     title={group.online ? t('common.online') : t('common.offline')}
                     className={`h-2 w-2 shrink-0 rounded-full ${group.online ? 'bg-fw-success' : 'bg-fw-text-muted/50'}`}
                   />
+                ) : frozenAgents.has(group.key) ? (
+                  <Snowflake role="img" data-session-group-frozen aria-label={t('systemAgents.row.frozenForTransfer')} className="h-3 w-3 shrink-0 text-fw-info">
+                    <title>{t('systemAgents.row.frozenForTransfer')}</title>
+                  </Snowflake>
                 ) : undefined}
                 actions={agentGroup && onRequestSession ? (
                   <button
                     type="button"
                     onClick={() => onRequestSession({ agent: group.key })}
+                    // A frozen Agent takes no new Sessions; the tooltip says why.
+                    disabled={frozenAgents.has(group.key)}
                     aria-label={t('sessionList.group.newSession', { agent: label })}
-                    title={t('sessionList.group.newSession', { agent: label })}
+                    title={frozenAgents.has(group.key) ? t('agentCreation.frozen') : t('sessionList.group.newSession', { agent: label })}
                     data-session-group-create={group.key}
-                    className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100"
+                    className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
@@ -1290,19 +1273,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const agentTagId = showAgentTags && !inAgentGroup ? getSessionListAgentTag(session, title, parentSession) : null
     const agentTag = agentTagId ? { id: agentTagId, label: agentName(agentTagId) } : null
     const isCurrentSession = resolvedCurrentSessionId === session.id
-    const rowParentSessionId = visibleParentMap.get(session.id) || null
-    const targetParentWouldCreateCycle = rowParentSessionId
-      ? rowParentSessionId === draggingSessionId || isDescendantOf(rowParentSessionId, draggingSessionId)
-      : false
     const disableSidebarDrop = !draggingSessionId
       || !sessionDragEnabled
       || isFiltering
-      || !allowParentDrop && !allowSidebarOrder
+      || !allowParentDrop
       || draggingPinnedSession
       || !!session.pinned
       || draggingSessionId === session.id
       || isDescendantOf(session.id, draggingSessionId)
-      || targetParentWouldCreateCycle
       // A drop across groups would change a Session's Agent or Node.
       || !!draggingSessionId && rowGroupKeys.get(session.id) !== rowGroupKeys.get(draggingSessionId)
 
@@ -1416,13 +1394,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         >
           <>
             {rowConnector}
-              <SessionRowDropLayer
-                session={session}
-                parentSessionId={rowParentSessionId}
-                disabled={disableSidebarDrop}
-                allowReorder={allowSidebarOrder}
-                allowParentDrop={allowParentDrop}
-              />
+              {allowParentDrop && <SessionRowDropLayer session={session} disabled={disableSidebarDrop} />}
               <SessionRowContent
                 session={session}
                 title={title}
@@ -1539,6 +1511,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         key: 'fork',
         icon: <GitFork size={14} />,
         label: t('sessionList.menu.fork'),
+        // A fork is a new Session of the same Agent, which a frozen Agent refuses.
+        disabled: frozenAgents.has(session?.agent || 'main'),
+        title: frozenAgents.has(session?.agent || 'main') ? t('agentCreation.frozen') : undefined,
         onSelect: () => { void forkSession(contextMenu.sessionId) },
       },
       {
@@ -1648,15 +1623,32 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     <>
       <div className={`relative flex h-full min-h-0 flex-col ${customMobileHeader ? 'mobile-page-root' : ''}`} data-session-list-density={compact ? 'normal' : 'detailed'} data-session-list-mode={viewMode} data-session-list-mobile={mobileList || undefined}>
         {customMobileHeader ? <MobilePageHeader title={t('sessionList.mobileTitle')} actions={<>
-          <button type="button" aria-label={t('sessionList.search')} data-filtered={!!filterText || undefined} aria-expanded={mobileSearchOpen} onClick={() => { setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true})) }} className="mobile-header-circle"><Search size={20} /></button>
+          {/* The Search page is the search: the list itself doesn't filter on mobile. */}
+          {onOpenSearch && <button type="button" aria-label={t('globalSearch.field')} data-mobile-open-search onClick={() => onOpenSearch()} className="mobile-header-circle"><Search size={20} /></button>}
           <button ref={mobileViewRef} type="button" aria-label={t('sessionList.display.label')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)} className="mobile-header-circle"><SlidersHorizontal size={20} /></button>
           {mobileHeaderActions}
-        </>}>
-          {mobileSearchOpen && <div className="relative"><input ref={mobileSearchRef} type="search" aria-label={t('sessionList.filter')} placeholder={t('sessionList.search')} value={filterText} onChange={event => setFilterText(event.target.value)} onKeyDown={event => {if(event.key === 'Escape') {setMobileSearchOpen(false); setFilterText('')}}} className="mobile-header-search w-full pr-10" />{filterText && <button type="button" aria-label={t('sessionList.clearSearch')} onClick={() => setFilterText('')} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center"><X size={16} /></button>}</div>}
-        </MobilePageHeader> : (
+        </>} /> : (
         <div data-session-list-toolbar className={`shrink-0 bg-fw-surface/95 dark:bg-fw-surface/95 ${toolbarContainerClassName}`}>
           <div className="flex items-center gap-1.5">
-            <div className="relative min-w-0 flex-1">
+            {onOpenSearch ? (
+              <button
+                type="button"
+                onClick={() => onOpenSearch()}
+                onKeyDown={event => {
+                  // Typing on the field opens search with that character.
+                  if (event.key.length !== 1 || event.key === ' ' || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return
+                  event.preventDefault()
+                  onOpenSearch(event.key)
+                }}
+                title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
+                data-global-search-field
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-fw-border bg-fw-surface py-1 pl-2.5 pr-1.5 text-left text-sm text-fw-text-muted outline-none transition hover:border-fw-accent-border focus-visible:border-fw-accent-border focus-visible:ring-2 focus-visible:ring-fw-focus-ring/20 dark:bg-fw-canvas"
+              >
+                <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{t('globalSearch.field')}</span>
+                <kbd className="shrink-0 rounded border border-fw-border bg-fw-surface-sunken px-1 font-sans text-[11px] leading-4 text-fw-text-muted">{workbenchShortcutLabel('open-search')}</kbd>
+              </button>
+            ) : <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fw-text-muted" />
               <input
                 type="search"
@@ -1677,7 +1669,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
-            </div>
+            </div>}
             {toolbarActions}
             <button
               ref={displayButtonRef}
@@ -1694,7 +1686,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
           </div>
-          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} allowOrder={allowSidebarOrder} />
+          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} />
         </div>
 
         )}
@@ -1727,6 +1719,16 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     continuationRow({ onClick: bounded.onLoadMoreRoots, label: t('sessionList.showMore', { count: MORE_VISIBLE_ROOTS_STEP }), contentX: SESSION_ROW_PADDING_PX, owner: 'roots' })
                   )}
                 </>
+              ) : bounded.loadState.status === 'loading' ? (
+                <SessionListLoading />
+              ) : bounded.loadState.status === 'error' ? (
+                <div role="alert" data-session-list-load-error className="px-2 py-6 text-center text-sm text-fw-text-muted">
+                  {isFiltering ? t('sessionList.searchFailed') : t('sessionList.loadFailed')}
+                  <button type="button" data-session-list-retry onClick={bounded.onRetryLoad}
+                    className="mt-2 block w-full rounded-md px-2 py-1 text-sm font-medium text-fw-accent hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
+                    {t('common.retry')}
+                  </button>
+                </div>
               ) : (
                 <div className="px-2 py-6 text-center text-sm text-fw-text-muted">
                   {isFiltering ? t('sessionList.noMatches') : t('sessionList.empty')}
@@ -1738,18 +1740,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   )}
                 </div>
               )}
-              {/* Names filter live here; message contents need the submitted history search. */}
-              {isFiltering && onSearchMessages && (
-                <button
-                  type="button"
-                  onClick={() => onSearchMessages(filterText.trim())}
-                  className="mt-1 flex w-full min-w-0 items-center gap-2 rounded px-3 py-2 text-left text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
-                  data-session-list-search-messages
-                >
-                  <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 truncate">{t('sessionList.searchMessages', { query: filterText.trim() })}</span>
-                </button>
-              )}
             </div>
   </div>
         </div>
@@ -1758,8 +1748,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <ContextMenu
         open={!!groupMenu}
         entries={groupMenu ? [
-          ...(onRequestSession ? [{ key: 'new-session', icon: <Plus size={14} />, label: t('sidebar.newSession'), onSelect: () => { onRequestSession({ agent: groupMenu.agent }) } }] : []),
+          ...(onRequestSession ? [{ key: 'new-session', icon: <Plus size={14} />, label: t('sidebar.newSession'), disabled: frozenAgents.has(groupMenu.agent), onSelect: () => { onRequestSession({ agent: groupMenu.agent }) } }] : []),
           ...(onOpenAgentSettings ? [{ key: 'agent-settings', icon: <Settings size={14} />, label: t('sessionList.group.agentSettings'), onSelect: () => { onOpenAgentSettings(groupMenu.agent) } }] : []),
+          // A frozen Agent: why New session is unavailable, and the way out.
+          ...(frozenAgents.has(groupMenu.agent) ? [
+            { key: 'frozen-separator', type: 'separator' as const },
+            { key: 'frozen', type: 'note' as const, label: t('agentCreation.frozen') },
+            { key: 'unfreeze', icon: <Snowflake size={14} />, label: t('agentTransfers.unfreeze'), onSelect: () => { void unfreeze.unfreeze(groupMenu.agent, agentName(groupMenu.agent)) } },
+          ] : []),
         ] : []}
         point={groupMenu ? { x: groupMenu.x, y: groupMenu.y } : null}
         preferredPlacement="point"

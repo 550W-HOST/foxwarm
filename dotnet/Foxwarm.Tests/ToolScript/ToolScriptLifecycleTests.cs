@@ -24,6 +24,7 @@ public sealed class ToolScriptLifecycleTests
     // The fixtures are real Monty 0.0.19 snapshots written by the earlier Source runtime. A Monty
     // upgrade accepts no earlier snapshot: continuation fails with the restart-the-run error and the
     // record and its snapshot stay as they were.
+    [Trait("Backend", "neutral")]
     [Theory]
     [InlineData("native", "agent")]
     [InlineData("native", "return")]
@@ -86,9 +87,8 @@ public sealed class ToolScriptLifecycleTests
                 },
             };
         await f.Manager.ToolScript.Store.WriteAsync(record, default);
-        var original = await File.ReadAllBytesAsync(
-            f.Manager.ToolScript.Store.PathFor(record["runId"]!.GetValue<string>())
-        );
+        var runId = record["runId"]!.GetValue<string>();
+        var original = await StoredRecord(f.Manager.ToolScript.Store, runId);
         var error = await Assert.ThrowsAsync<NotSupportedException>(() =>
             f.Manager.ToolScript.ExecuteAsync(
                 "continue_script",
@@ -103,12 +103,7 @@ public sealed class ToolScriptLifecycleTests
             )
         );
         Assert.Contains("incompatible", error.Message);
-        Assert.Equal(
-            original,
-            await File.ReadAllBytesAsync(
-                f.Manager.ToolScript.Store.PathFor(record["runId"]!.GetValue<string>())
-            )
-        );
+        Assert.Equal(original, await StoredRecord(f.Manager.ToolScript.Store, runId));
     }
 
     [Theory]
@@ -121,7 +116,7 @@ public sealed class ToolScriptLifecycleTests
         await using var f = await ScriptFixture.Create();
         var calls = 0;
         var writes = 0;
-        f.Manager.ToolScript.Store.StageForTests = (_, stage) =>
+        f.Manager.ToolScript.Store.File().StageForTests = (_, stage) =>
         {
             if (
                 stage
@@ -161,7 +156,7 @@ public sealed class ToolScriptLifecycleTests
         Assert.Equal(afterRename, record["snapshotBase64"] is not null);
         Assert.Equal(afterRename, record["waiting"] is not null);
         Assert.Equal(afterRename, run["continuationId"] is not null);
-        f.Manager.ToolScript.Store.StageForTests = null;
+        f.Manager.ToolScript.Store.File().StageForTests = null;
         if (afterRename)
         {
             var done = await f.Manager.ToolScript.ExecuteAsync(
@@ -190,4 +185,9 @@ public sealed class ToolScriptLifecycleTests
                 )
             );
     }
+
+    private static async Task<string> StoredRecord(IToolScriptRunStore store, string id) =>
+        store is ToolScriptRunStore file
+            ? await File.ReadAllTextAsync(file.PathFor(id))
+            : (await store.ReadAsync(id, default))!.ToJsonString();
 }

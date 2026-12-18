@@ -32,6 +32,8 @@ export type ContextMenuEntry =
   | { key: string; type: 'separator' }
   /** A section title; the menu draws a separator above it unless it comes first. */
   | { key: string; type: 'header'; label: ReactNode }
+  /** A short sentence that explains the items around it, such as why one is unavailable. */
+  | { key: string; type: 'note'; label: ReactNode }
 
 interface ContextMenuProps {
   open: boolean
@@ -44,6 +46,8 @@ interface ContextMenuProps {
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
   /** Move focus to the first enabled item once the menu is placed, for menus opened from the keyboard. */
   focusOnOpen?: boolean
+  /** The button that opens and closes this menu: a press on it doesn't dismiss the menu, its click toggles it. */
+  trigger?: Element | null
   onClose: () => void
 }
 
@@ -61,6 +65,7 @@ export default function ContextMenu({
   anchor,
   preferredPlacement = 'point',
   focusOnOpen = false,
+  trigger,
   onClose,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
@@ -104,10 +109,12 @@ export default function ContextMenu({
 
   // Scrolling and updates underneath never close the menu: an anchored menu
   // follows its trigger, a point menu stays where it opened.
+  const triggerRef = useRef<Element | null>(null)
+  triggerRef.current = trigger ?? null
   useMenuDismissal({
     open,
     menuRef,
-    insideRefs: [submenuRef],
+    insideRefs: [submenuRef, triggerRef],
     onDismiss: onClose,
   })
   const anchorRect = useAnchorBox(anchor, open)
@@ -213,6 +220,9 @@ export default function ContextMenu({
             {entry.label}
           </div>
         )
+      }
+      if (entry.type === 'note') {
+        return <div key={entry.key} role="presentation" data-context-menu-note className="max-w-[17rem] px-3 py-1.5 text-xs leading-5 text-fw-text-muted">{entry.label}</div>
       }
       return <div key={entry.key} role="separator" className="my-1 border-t border-fw-border/80 dark:border-fw-border/80" />
     }

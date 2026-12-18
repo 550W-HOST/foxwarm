@@ -15,7 +15,14 @@ internal sealed partial class SessionToolExecutor
     // arguments (its action), so help for a permitted action does not list a denied one.
     private bool CtlVisible(CtlCommand command) =>
         command.Local is not null
-        || sessions.ToolVisible(hosted, command.Source!, command.Name!, fixedArgs: command.Fixed);
+        || (command.Source != "builtin" || registry.HasBuiltin(command.Name!)) && sessions.ToolVisible(
+            hosted,
+            command.Source!,
+            command.Name!,
+            // A Node tool's command can name any Node; it is shown when one might allow it.
+            unknownNode: command.Source == "node",
+            fixedArgs: command.Fixed
+        );
 
     private async Task<JsonObject> ExecuteCtlAsync(JsonObject args, CancellationToken token)
     {
@@ -23,7 +30,7 @@ internal sealed partial class SessionToolExecutor
         switch (CtlParser.Parse(args))
         {
             case CtlHelpRequest request:
-                return CtlHelp.Render(request, visible) is { } help
+                return CtlHelp.Render(request, visible, masterNode: registry.MasterNode) is { } help
                     ? new JsonObject { ["output"] = help }
                     : CtlFailure(CtlHelp.Unknown(request), visible);
             case CtlError error:
@@ -82,11 +89,36 @@ internal sealed partial class SessionToolExecutor
                 var request = new CtlHelpRequest(skillHelp.Command.Noun, skillHelp.Command.Verb);
                 if (
                     CtlHelp.Render(request, visible) is not { } commandHelp
-                    || !sessions.ToolVisible(hosted, "builtin", "run_skill", fixedArgs: skillHelp.Args)
+                    || (
+                        !skillHelp.Args.ContainsKey("grant")
+                        && !sessions.ToolVisible(
+                            hosted,
+                            "builtin",
+                            "run_skill",
+                            fixedArgs: skillHelp.Args
+                        )
+                    )
                 )
                     return CtlFailure(CtlHelp.Unknown(request), visible);
                 try
                 {
+                    if (skillHelp.Args.ContainsKey("grant"))
+                    {
+                        var entry = await sessions.GrantedSkillHelpAsync(
+                            hosted,
+                            skillHelp.Args,
+                            token
+                        );
+                        return new JsonObject
+                        {
+                            ["output"] = CtlHelp.Skill(
+                                commandHelp,
+                                entry.Info,
+                                entry.Run!,
+                                granted: true
+                            ),
+                        };
+                    }
                     var info = await sessions.SkillCatalog.RunnableAsync(
                         SessionWait.Text(skillHelp.Args["skillName"])!.Trim(),
                         Skills.RequestedAgent(SessionWait.Text(skillHelp.Args["agentName"]), hosted.Agent)
@@ -96,6 +128,8 @@ internal sealed partial class SessionToolExecutor
                 catch (Exception error)
                     when (error is InvalidDataException or IOException or UnauthorizedAccessException)
                 {
+                    if (skillHelp.Args.ContainsKey("grant"))
+                        return ToolFailure.Result("The granted skill is unavailable.");
                     if (Programmatic)
                         throw new InvalidDataException(error.Message);
                     return ToolFailure.Result(error.Message);
@@ -109,7 +143,7 @@ internal sealed partial class SessionToolExecutor
 
     private JsonObject CtlFailure(CtlError error, Func<CtlCommand, bool> visible)
     {
-        var message = CtlHelp.Error(error, visible);
+        var message = CtlHelp.Error(error, visible, masterNode: registry.MasterNode);
         if (Programmatic)
             throw new InvalidDataException(message);
         return ToolFailure.Result(message);

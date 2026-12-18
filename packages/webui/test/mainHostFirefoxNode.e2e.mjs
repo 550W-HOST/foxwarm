@@ -87,7 +87,7 @@ try {
   const archive = await fetch(base + '/node/browser-extension-firefox.zip'); assert.equal(archive.status, 200);
   const zip = Buffer.from(await archive.arrayBuffer()), zipPath = join(fixture.root, 'firefox.zip'), extension = join(fixture.root, 'extension');
   await writeFile(zipPath, zip); await mkdir(extension);
-  execFileSync('python3', ['-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert "manifest.json" in z.namelist(); assert "background/cdp.js" not in z.namelist(); assert not any("test/" in n for n in z.namelist()); z.extractall(sys.argv[2])', zipPath, extension]);
+  execFileSync('python3', ['-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert "manifest.json" in z.namelist(); assert "background/cdp.js" not in z.namelist(); assert "background/cdpOps.js" not in z.namelist(); assert not any("test/" in n for n in z.namelist()); z.extractall(sys.argv[2])', zipPath, extension]);
   assert(!zip.includes(Buffer.from(setup.body.pairingToken)));
   const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '153.0');
@@ -134,6 +134,7 @@ try {
   assert((await tab(blue.id)).active, 'DOM operations must not activate red');
   stage = 'optional JS denied, granted, CSP and revoked';
   assert((await invoke('browser_evaluate', { tabId: red.id, code: 'window.pageOwned=0' })).error);
+  await browser.evaluate(() => { document.querySelector('#page-javascript').open = true; });
   await browser.click('#allow-javascript'); await browser.grantUserScripts(false);
   assert.equal(await browser.evaluate(() => chrome.permissions.contains({ permissions: ['userScripts'] })), false);
   assert((await invoke('browser_evaluate', { tabId: red.id, code: 'window.pageOwned=0' })).error);

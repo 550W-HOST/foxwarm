@@ -16,7 +16,7 @@ The registry connects files, process primitives, selection, Agent binding and th
 
 | Symbol | Responsibility |
 | --- | --- |
-| `NodeProviderRegistry` constructor | Copies validated startup executable configurations, applies trusted provider parent changes through the registry, reserves fixed provider identities and shares the Session write-reference owner. No subprocess or hot reload occurs in construction. |
+| `NodeProviderRegistry` constructor | Copies validated startup executable configurations, applies trusted provider parent changes through the registry, reserves fixed provider identities and shares the Session write-reference owner. In hosted mode only drivers qualified for this generation are installed; [hosted Provider tenancy](./hosted-provider-tenancy.md) owns declarations, grants, quotas and probes. The registry constructor itself does not launch a driver. |
 | `ListAsync` / `ResolveAsync` | Collect async inventory before batch ancestry admission; maintain same-provider duplicate checks and exact namespace ownership. Fixed native lookup does not invoke optional executables. Executable local IDs are qualified once; calls remove exactly that provider prefix. |
 | `DiscoverProvidersAsync` / `DiscoverProviderAsync` | Full list gathers every configured inventory before topology validation. Exact provider refresh normally keeps its single namespace; a not-yet-registered configured provider parent triggers the same complete snapshot for initial admission, including lifecycle preflight. |
 | `MasterSummary` | Canonical public Main catalog record shared by Session lists and exact fixed-Node inspection; no target probe or fabricated default cwd. |
@@ -80,7 +80,9 @@ Primitive transfer requests contain at most 1 MiB of bytes. The initial write us
 
 `ToolRegistry` sends direct, unified and native ToolScript provider exec calls through `SessionToolExecutor.ExecuteProviderExecAsync`. Authorization remains concrete; the last prelaunch fence checks foreground cancellation and the exact owner/runner. Once dispatched, the launcher receives only independent owner-loss cancellation and its transport deadline, not ordinary foreground Stop. A missing or invalid receipt has an unknown outcome and is never retried. Provider PID is target metadata, never Main process authority.
 
-The existing [persistent exec owner](./tools-local-io.md#provider-exec) persists exact provider ID, qualified Node ID, private reference, original log path, start/known cwd and target PID in its single active registry. Recovered jobs query that exact configured backend even when discovery is unavailable or the Session now selects another Node. Missing provider configuration and transient query errors retain tracking; explicit lost status has unknown exit and estimated duration. No native fallback, Source-registry migration, target cleanup or command replay is introduced.
+The existing [persistent exec owner](./tools-local-io.md#provider-exec) persists exact provider ID, qualified Node ID, private reference, original log path, start/known cwd and target PID in its single active registry. Recovered jobs query that exact configured backend, including its recorded hosted namespace, even when discovery is unavailable or the Session now selects another Node. Missing provider configuration and transient query errors retain tracking; explicit lost status has unknown exit and estimated duration. No native fallback, Source-registry migration, target cleanup or command replay is introduced.
+
+A Provider Node may declare `port-tunnel` among its fixed services; Main offers previews and the port tools for it only when the descriptor and the connected generation both declare it. Stream commands are sent without caller cancellation, because an interrupted write ends the generation. See [Node HTTP previews](./node-previews.md#data-path).
 
 ## Tests
 

@@ -4,6 +4,12 @@ namespace Foxwarm.Desktop;
 
 internal static class Program
 {
+    /// <summary>
+    /// Asks the running instance of this bundle to show its main window. A reopen (Dock, Finder)
+    /// shows it only when no window is visible; a second start always does.
+    /// </summary>
+    internal static string OpenMainNotification => Foundation.NSBundle.MainBundle.BundleIdentifier + ".open-main";
+
     private static void Main(string[] args)
     {
         // Restore the caller's cwd before helpers: the Apple launcher changes it
@@ -63,8 +69,9 @@ internal static class Program
         }
     }
 
-    // Hand a second launch, such as `open -n`, to the running instance the way a Finder or
-    // Dock launch does: LaunchServices activates it and its reopen handler shows the window.
+    // Hand a second launch, such as `open -n`, to the running instance: it shows its main
+    // window (OpenMainNotification), and LaunchServices activates it the way a Finder or Dock
+    // launch does.
     private static void ActivateRunningInstance()
     {
         NSApplication.Init();
@@ -76,6 +83,13 @@ internal static class Program
             );
         if (running?.BundleUrl is not { } bundle)
             return;
+        // Delivered at once, also to an inactive application.
+        Foundation.NSDistributedNotificationCenter.DefaultCenter.PostNotificationName(
+            OpenMainNotification,
+            null,
+            null,
+            true
+        );
         using var opened = new ManualResetEventSlim();
         NSWorkspace.SharedWorkspace.OpenApplication(
             bundle,

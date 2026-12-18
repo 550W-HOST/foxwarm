@@ -21,7 +21,9 @@ Foxwarm releases are prebuilt packages. Installing one compiles nothing and need
 
 Server and Desktop asset names carry no version, so `releases/latest/download/<asset>` always names the newest release; each application archive has a single top-level directory such as `foxwarm-0.9.0-linux-x64/` (`Foxwarm.app` for the macOS desktop app). Every application package except the macOS desktop app contains `release.json` (version, target, runtime identifier, whether it is self-contained and whether it is native, its asset name and source commit). Server packages also contain the installation control script: `foxwarmctl` on Linux and macOS, `foxwarmctl.ps1` and `foxwarmctl.cmd` on Windows.
 
-Each server package is the complete published Core: WebUI, skills, templates, Node client bundles, browser and Code extensions, artifact compiler resources, ToolScript worker and native libraries for its platform. Artifact preparation still runs the collected compiler under a `node` found on `PATH`; it is optional at runtime. Server packages keep the Code workbench assets and HEIF decoders as separate optional installations. Desktop includes the complete pinned Code OSS workbench, all built-in language extensions, the pinned YAML extension, and their licenses and third-party notices.
+Native and framework-dependent server packages run in file mode. They use `FoxwarmHosted=false`, as do Desktop and the default Docker image. For hosted deployments, use the `hosted` image target (or `master-host` for the operator tenant). Development builds include hosted support by default.
+
+Each server package includes the published Core: WebUI, skills, templates, Node client bundles, browser and Code extensions, artifact compiler resources, ToolScript worker and native libraries for its platform. Artifact preparation still runs the collected compiler under a `node` found on `PATH`; it is optional at runtime. Server packages keep the Code workbench assets and HEIF decoders as separate optional installations. Desktop includes the complete pinned Code OSS workbench, all built-in language extensions, the pinned YAML extension, and their licenses and third-party notices.
 
 The native Linux package replaced the self-contained Linux package in 0.9.4. It is Main compiled ahead of time with NativeAOT: the `Foxwarm` executable, its native libraries and the same resources, with no `Foxwarm.dll` and no .NET runtime. It needs glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9 and later) and the system ICU and OpenSSL libraries. Its bundled native libraries are the LanceDB library for semantic search, SkiaSharp (no system dependencies beyond the C/C++ runtime), SQLite, the PTY helper library, the ToolScript worker and the artifact compiler's esbuild and sharp/libvips.
 
@@ -118,10 +120,11 @@ Tests and Release call the same `code-resources.yml` producer once per workflow 
 
 For 14 days after a workflow run, the **Artifacts** section offers each release file by its filename. For example, downloading `foxwarm-desktop-win-x64.zip` gives you the Desktop ZIP directly. `SHA256SUMS` is a separate download covering the server and Desktop packages, Android APK, standalone CLI archives, and Code archive. The tag-only release job downloads those same files after the qualification and checksum jobs succeed. To publish:
 
-1. Set `version` in the root `package.json` (and the root entries of `package-lock.json`) to the release version.
-2. Push a tag `v<version>` for that commit. The workflow refuses a tag that differs from `package.json`.
-3. After all qualification jobs pass, the workflow creates the GitHub release with the assets and pushes `ghcr.io/550w-host/foxwarm` tagged with the version, its minor version and `latest`.
-4. Afterwards, move `PREVIOUS_RELEASE` at the top of `release.yml`, the release the upgrade checks start from, to the new release.
+1. Refresh built-in model knowledge: run `node scripts/known-models/refresh.mjs`, review the diff in `dotnet/Foxwarm/Models/KnownModels/known-models.json` (new model IDs, changed limits and prices), verify new or changed rows against each vendor's official documentation, and update `dotnet/Foxwarm/Models/KnownModels/known-models.overlay.json` (`recommended`, `families`, `aliases`, `services`) and `templates/models.example.yaml` if recommended models changed. Release notes should note that downgrading an installation whose `models.yaml` uses the `service:` shorthand to a version predating built-in service rows requires restoring explicit `providerType` and `baseUrl` on those providers.
+2. Set `version` in the root `package.json` (and the root entries of `package-lock.json`) to the release version.
+3. Push a tag `v<version>` for that commit. The workflow refuses a tag that differs from `package.json`.
+4. After all qualification jobs pass, the workflow creates the GitHub release with the assets and pushes `ghcr.io/550w-host/foxwarm` tagged with the version, its minor version and `latest`.
+5. Afterwards, move `PREVIOUS_RELEASE` at the top of `release.yml`, the release the upgrade checks start from, to the new release.
 
 The container package must be public on GitHub for anonymous `docker pull`; set its visibility once after the first push.
 

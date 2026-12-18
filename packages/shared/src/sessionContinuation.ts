@@ -133,6 +133,7 @@ function hasOnlyEffectiveBareWaitArgs(args: Record<string, unknown> | null | und
 
 function isTerminalCompletionCall(call: ContinuationFunctionCall): boolean {
   if (call.name === 'wait') return hasOnlyEffectiveBareWaitArgs(call.args);
+  if (call.name === 'task') return call.args?.currentSessionTurnAction === 'end_turn';
   return (call.name === 'send_to_session' || call.name === 'create_child_session')
     && (call.args?.currentSessionTurnAction === 'wait'
       || call.args?.currentSessionTurnAction === 'end_turn'
@@ -198,7 +199,10 @@ function isTerminalToolCompletion(messages: readonly ContinuationMessage[], mess
 
   if (!responses.every(hasSuccessfulResponse)) return false;
 
-  return calls.some(isTerminalCompletionCall);
+  // A terminal candidate counts only if it actually ran: a call skipped by
+  // __cancelTool or a sibling's __cancelAllToolsThisTurn has a canceled receipt.
+  return calls.some(call => isTerminalCompletionCall(call)
+    && responsesById.get(call.id!)?.response?.canceled !== true);
 }
 
 /**

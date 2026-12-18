@@ -22,6 +22,8 @@ internal interface ISessionAuthorityBackend
     /// </summary>
     JsonObject? ReadEnvelope(string sessionId, string agent);
 
+    Task<JsonObject?> ReadEnvelopeAsync(string sessionId, string agent) => Task.FromResult(ReadEnvelope(sessionId, agent));
+
     /// <summary>
     /// The stored document as persisted, with history in order and without normalization, for
     /// the administrator debug view and identity recovery. Null when absent.
@@ -65,14 +67,17 @@ internal sealed record SessionAuthorityRaw(JsonNode? Document, string Locator);
 /// changes when an identity move rebinds the store.
 /// </summary>
 internal sealed record SessionAuthorityCallbacks(
-    Action<SessionSnapshot>? PublishProjection = null,
+    Func<SessionSnapshot, Task>? PublishProjection = null,
     Func<string, JsonObject?>? MainFields = null,
     Action<string>? CheckLifetime = null,
     Action<
         SessionSnapshot,
         IReadOnlyList<ArchiveMessageRecord>,
         IReadOnlyList<ArchiveBlockRecord>
-    >? ArchiveCommitted = null
+    >? ArchiveCommitted = null,
+    // The blob store the authority's image writer uses instead of the backend's: the tenant's
+    // limited one, so queue ingress, tool results and migrations count against its limit.
+    Foxwarm.Storage.IBlobStore? ImageBlobs = null
 );
 
 /// <summary>
@@ -85,7 +90,7 @@ internal interface ISessionAuthority
 {
     string SessionId { get; }
     string Agent { get; }
-    SqliteArchiveMessageStore Archive { get; }
+    IArchiveSession Archive { get; }
     Foxwarm.Images.ImageBlobStore Images { get; }
 
     /// <summary>Binds the store to a new identity. The caller holds the owner's lane.</summary>
@@ -98,4 +103,10 @@ internal interface ISessionAuthority
 
     /// <summary>Rejects every later write.</summary>
     void Retire();
+
+    /// <summary>
+    /// The stored size of the bound Session's history, read without loading it (the hot-owner
+    /// reservation of a cold load); null when unknown.
+    /// </summary>
+    Task<long?> PersistedHistoryBytesAsync(CancellationToken token) => Task.FromResult<long?>(null);
 }

@@ -1,12 +1,15 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Plus, X } from 'lucide-react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { OverlayOwnerVisible } from './menuPositioning'
+import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
+import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
 import { agentDisplayName, agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
 import { useI18n } from '../i18n/react'
+import { recordDirectoryMasterNode, useMasterNodeOffered } from '../masterNode'
 
 type CreationMode = 'agent' | 'session'
 /** Opens the New session dialog for a child of an existing Session. */
@@ -48,11 +51,14 @@ export default function AgentCreationMenu({
   optionsTriggerClassName,
 }: AgentCreationMenuProps) {
   const { t, rich } = useI18n()
+  const visible = useContext(OverlayOwnerVisible)
   const [mode, setMode] = useState<CreationMode | null>(null)
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
-  const [installDefaultNode, setInstallDefaultNode] = useState<string | null>(null)
+  // Undefined until the Node directory has answered.
+  const [installDefaultNode, setInstallDefaultNode] = useState<string | null | undefined>(undefined)
+  const masterOffered = useMasterNodeOffered()
   const [sessionAgent, setSessionAgent] = useState('')
   const [sessionId, setSessionId] = useState('')
   const [runtime, setRuntime] = useState<SessionRuntimeSelection>('foxwarm')
@@ -78,17 +84,17 @@ export default function AgentCreationMenu({
     : agents[0]?.id || ''
 
   useEffect(() => {
-    if (!mode) return
+    if (!mode || !visible) return
     const timer = window.setTimeout(() => {
       if (mode === 'agent') agentIdInputRef.current?.focus()
       else if (agents.length > 0) createButtonRef.current?.focus()
       else newAgentButtonRef.current?.focus()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [mode])
+  }, [mode, visible])
 
   useEffect(() => {
-    if (!mode) return
+    if (!mode || !visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loading) return
       if (mode === 'agent') {
@@ -101,7 +107,7 @@ export default function AgentCreationMenu({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [mode, loading])
+  }, [mode, loading, visible])
 
   // Node names for the start location and the agent settings; read once per opening.
   const open = mode !== null
@@ -112,6 +118,7 @@ export default function AgentCreationMenu({
       .then(response => response.ok ? response.json() : null)
       .then(payload => {
         if (!payload || controller.signal.aborted) return
+        recordDirectoryMasterNode(payload)
         setNodes(parseWebUiNodeTargets(payload))
         setInstallDefaultNode(parseAgentDefaultNode(payload))
       })
@@ -152,6 +159,8 @@ export default function AgentCreationMenu({
   }, [directCreate])
 
   const direct = directCreate && alternativeRuntime === false && agents.length === 1 && agents[0].id === 'main'
+  // The options control still opens the dialog, which explains the freeze and offers Unfreeze.
+  const directFrozen = direct && !!agents[0].frozenForTransfer
 
   const createDirectly = async () => {
     if (creatingDirectly) return
@@ -215,6 +224,8 @@ export default function AgentCreationMenu({
       }
     } else if (mode === 'session') {
       if (!sessionAgent) return setError(t('agentCreation.error.chooseAgent'))
+      // The server refuses new Sessions in an Agent frozen for transfer; the line above Create says so.
+      if (selectedAgentFrozen) return
       if (runtimeUnavailable) {
         return setError(t('agentCreation.error.runtimeUnavailable', { name: selectedExternal?.label ?? runtime }))
       }
@@ -240,7 +251,8 @@ export default function AgentCreationMenu({
   }
 
   const selectedAgentDescription = mode === 'session' ? agents.find(agent => agent.id === sessionAgent)?.description?.trim() || '' : ''
-  const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode) : null
+  const selectedAgentFrozen = mode === 'session' && !!agents.find(agent => agent.id === sessionAgent)?.frozenForTransfer
+  const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode, masterOffered) : null
 
   return (
     <div className="relative flex">
@@ -248,11 +260,11 @@ export default function AgentCreationMenu({
         ref={triggerRef}
         type="button"
         onClick={() => { if (direct) void createDirectly(); else openSessionModal() }}
-        disabled={creatingDirectly}
+        disabled={creatingDirectly || directFrozen}
         className={`${triggerClassName ?? (compact
           ? 'inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
           : 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition')}${direct ? ' rounded-r-none' : ''}`}
-        title={t('sidebar.newSession')}
+        title={directFrozen ? t('agentCreation.frozen') : t('sidebar.newSession')}
         aria-label={t('sidebar.newSession')}
         aria-haspopup={direct ? undefined : 'dialog'}
         data-new-session-direct={direct || undefined}
@@ -274,7 +286,7 @@ export default function AgentCreationMenu({
         </button>
       )}
 
-      {mode && createPortal(
+      {mode && visible && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-fw-overlay/40 p-4" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closeDialog()
         }}>
@@ -323,6 +335,7 @@ export default function AgentCreationMenu({
                             : 'border-fw-border-strong bg-fw-surface-sunken text-fw-text hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-text-strong dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-text-strong'}`}
                         >
                           <span className="min-w-0 max-w-full truncate">{agentDisplayName(agent.id, agent)}</span>
+                          {agent.frozenForTransfer && <Snowflake data-creation-agent-frozen className="ml-1.5 h-3.5 w-3.5 shrink-0 text-fw-info" aria-label={t('systemAgents.row.frozenForTransfer')} />}
                         </button>
                       )
                     })}
@@ -338,12 +351,13 @@ export default function AgentCreationMenu({
                     </button>
                   </div>
                   {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
+                  {selectedAgentFrozen && <FrozenAgentLine data-creation-agent-frozen-notice className="mt-2" agent={sessionAgent} label={agentDisplayName(sessionAgent, agents.find(agent => agent.id === sessionAgent))} />}
                   {selectedAgentDescription && (
                     <p data-creation-agent-description className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-5 text-fw-text">{selectedAgentDescription}</p>
                   )}
                   {startLocation && (
                     <p data-creation-start-location className="mt-2 min-w-0 truncate text-xs text-fw-text-muted" title={startLocation.cwd || undefined}>
-                      {t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}
+                      {startLocation.node === null ? t('composer.node.none') : t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}
                       {startLocation.cwd && <> · <span className="font-mono">{startLocation.cwd}</span></>}
                     </p>
                   )}
@@ -367,11 +381,12 @@ export default function AgentCreationMenu({
               </div>
             )}
 
-            {error && <div role="alert" className="mt-4 rounded-lg bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger">{error}</div>}
+            {/* A refusal because the Agent is frozen is the line under the Agents, with Unfreeze. */}
+            {error && !selectedAgentFrozen && <div role="alert" className="mt-4 rounded-lg bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger">{error}</div>}
 
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={closeDialog} disabled={loading} className="rounded-lg px-3 py-2 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text dark:hover:bg-fw-hover">{t('common.cancel')}</button>
-              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
+              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable || selectedAgentFrozen))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
                 {loading ? t('agentCreation.creating') : t('agentCreation.create')}
               </button>
             </div>
@@ -381,3 +396,4 @@ export default function AgentCreationMenu({
     </div>
   )
 }
+

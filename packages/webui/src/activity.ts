@@ -24,7 +24,7 @@ export type ActivityItem = {
   agent: string | null
   startedAt: number
   durationMs: number | null
-  origin: 'model' | 'timer-script' | 'webhook-script' | 'external-mcp' | string
+  origin: 'model' | 'timer-script' | 'webhook-script' | 'grant-script' | 'external-mcp' | string
   tool: string
   source: string | null
   server: string | null
@@ -39,7 +39,17 @@ export type ActivityItem = {
   summary: string | null
   initiator: ActivityInitiator | null
   runId: string | null
-  refs: { paths?: string[]; execId?: string; cwd?: string; deliveries?: Array<{ sessionId: string; deliverySeq?: string }> } | null
+  refs: {
+    paths?: string[]
+    execId?: string
+    cwd?: string
+    deliveries?: Array<{ sessionId: string; deliverySeq?: string }>
+    skillRunGrant?: {
+      grantId: string
+      runAs: string | null
+      requester: { agent: string | null; session: string | null; externalId: string | null; contextId: string | null }
+    }
+  } | null
 }
 
 export type ActivityPage = {
@@ -98,6 +108,7 @@ export const ACTIVITY_ORIGINS = [
   { id: 'model', label: 'systemActivity.origin.model' },
   { id: 'timer-script', label: 'systemActivity.origin.timerScript' },
   { id: 'webhook-script', label: 'systemActivity.origin.webhookScript' },
+  { id: 'grant-script', label: 'systemActivity.origin.grantScript' },
   { id: 'external-mcp', label: 'systemActivity.origin.externalMcp' },
 ] as const satisfies ReadonlyArray<{ id: string; label: MessageKey }>
 
@@ -128,6 +139,7 @@ export function activityInitiatorLabel(item: Pick<ActivityItem, 'initiator'>): s
     case 'task': return id ? (initiator.from ? t('systemActivity.initiator.taskFrom', { task: id, from: initiator.from }) : t('systemActivity.initiator.taskNamed', { task: id })) : t('systemActivity.initiator.task')
     case 'timer': return id ? t('systemActivity.initiator.timerNamed', { timer: id }) : t('systemActivity.initiator.timer')
     case 'webhook': return id ? t('systemActivity.initiator.webhookNamed', { webhook: id }) : t('systemActivity.initiator.webhook')
+    case 'grant': return id ? t('systemActivity.initiator.grantNamed', { grant: id }) : t('systemActivity.initiator.grant')
     case 'mcp-client': return id ? t('systemActivity.initiator.mcpClientNamed', { client: id }) : t('systemActivity.initiator.mcpClient')
     case 'mcp-server': return id ? t('systemActivity.initiator.mcpServerNamed', { server: id }) : t('systemActivity.initiator.mcpServer')
     case 'trigger': return t('systemActivity.initiator.trigger')
@@ -145,6 +157,7 @@ const INITIATOR_KINDS: Readonly<Record<string, ActivityKey>> = {
   task: 'systemActivity.initiatorKind.task',
   timer: 'systemActivity.initiatorKind.timer',
   webhook: 'systemActivity.initiatorKind.webhook',
+  grant: 'systemActivity.initiatorKind.grant',
   'mcp-client': 'systemActivity.initiatorKind.mcpClient',
   'mcp-server': 'systemActivity.initiatorKind.mcpServer',
   trigger: 'systemActivity.initiatorKind.trigger',
@@ -199,7 +212,7 @@ const RULE_EFFECTS: Readonly<Record<string, ActivityKey>> = { allow: 'systemActi
 
 /** One deciding rule: its policy layer, rule and effect. */
 export function activityRuleLabel(rule: { layer: string; id: string; effect: string }): string {
-  const layer = rule.layer === 'global' ? t('systemActivity.rule.global') : rule.layer.startsWith('agent:') ? t('systemActivity.rule.agent', { agent: rule.layer.slice(6) }) : rule.layer
+  const layer = rule.layer === 'global' ? t('systemActivity.rule.global') : rule.layer === 'ceiling' ? t('systemActivity.rule.ceiling') : rule.layer.startsWith('agent:') ? t('systemActivity.rule.agent', { agent: rule.layer.slice(6) }) : rule.layer
   const id = rule.id === 'defaultAction' ? t('systemActivity.rule.defaultAction') : rule.id
   return `${layer} · ${id} · ${RULE_EFFECTS[rule.effect] ? t(RULE_EFFECTS[rule.effect]) : humanize(rule.effect)}`
 }

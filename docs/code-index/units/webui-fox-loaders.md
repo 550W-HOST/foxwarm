@@ -1,7 +1,7 @@
 # Unit: WebUI fox loaders
 
 Files: packages/webui/src/updateReload.ts, packages/webui/src/components/FoxLoaders.tsx, packages/webui/src/components/FoxLoaders.css, packages/webui/src/components/FoxThinkingText.tsx, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaderPreview.tsx, packages/webui/src/boot.ts, packages/webui/src/boot.css, packages/webui/src/bootTypes.d.ts, packages/webui/build/bootHtml.ts, packages/webui/build/startupPreload.ts, packages/webui/src/bootPreload.ts, packages/webui/src/bootRoot.ts, packages/webui/test/startupPreload.e2e.mjs
-Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.node.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx
+Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx
 
 ## Purpose
 
@@ -12,7 +12,7 @@ Theme-aware inline SVG loaders for HTML startup, lazy workbench views, and ordin
 - `FoxThinkingText` — decorative thinking/exec caption pools (catalog keys `status.fox.*`, translated per language) with a stable accessible label, measured inline width and a masked phrase wipe.
 - `FoxCub` — draw-in/sleeping fox illustration; the static form suppresses motion.
 - `FoxSleeping` — static-line waiting fox with CSS breathing/sleep marks in the caller’s semantic foreground; no caption timer, reduced-motion safe.
-- `FoxSpinner`, `FoxThinking`, `FoxPaneLoader` — spinner forms for small status rows and lazy view fallbacks.
+- `FoxSpinner`, `FoxThinking`, `FoxPaneLoader` — spinner forms for small status rows and lazy view fallbacks. `.fw-fox-delayed-in` fades an inline loader in after 300ms (immediately under reduced motion), as the Session list's first load does.
 - `markBootReady`, `BootReadySignal` — React adapters to the HTML-owned startup readiness gate.
 - `FoxSplashScreen` — presentational screen for the independent Appearance demo, not a second startup lifecycle.
 - `FoxLoaderPreview` — Appearance preview controls for replaying the illustration and inspecting loader sizes or a full-screen splash.
@@ -73,7 +73,7 @@ Fatal bootstrap recovery uses a compact 88px fox, centered heading/action row, a
 - the catalog preload follows the browser language and the stored choice;
 - popup and embedded URLs and a remembered simple-mode or identity start emit no workbench preload.
 
-The HTML boot fixture loads its actual Vite configuration with the supported runner loader, allowing the retained resource-failure and geometry scenarios to run with read-only installed dependencies.
+The [WebUI build](./webui-app.md#build-and-browser-fixtures) runs both HTML transforms before this fixture serves the generated files.
 
 ## Update and stale-frontend recovery
 

@@ -56,7 +56,7 @@ The runner consumes managed solution tests, complete-publish/browser proof, main
 
 The full-application Logs scenario exercises the [managed implementation](./dotnet-webui-logs.md) of the retained [WebUI Logs contract](./webui-logs.md). Passing solution/reference/publish or image checks alone is not complete default App/CI qualification.
 
-The shared `mainHostFixture.mjs` starts ordinary managed Main using owned config/models/token files. It observes the normal startup notification on either configured console stream before checking the health route. The App opener waits for the authenticated root and entry-splash release; each scenario selects its own Chat. After a Puppeteer viewport change that reloads the page, wait for `waitForWebUiReady` again before pointer interaction.
+The shared `mainHostFixture.mjs` starts ordinary managed Main using owned config/models/token files. `findMainPort` probes a free port below the default ephemeral ranges so peers started with `listen(0)` do not take the configured port before Main binds. The fixture observes the normal startup notification on either configured console stream before checking the health route. The App opener waits for the authenticated root and entry-splash release; each scenario selects its own Chat. After a Puppeteer viewport change that reloads the page, wait for `waitForWebUiReady` again before pointer interaction.
 
 Standalone Main drivers that read `FOXWARM_TEST_MAIN_DLL` allow an explicit built-assembly selection; it is a test-process input, not a Main runtime setting. `FOXWARM_TEST_MAIN_EXECUTABLE` instead selects a published executable for the shared fixture, drivers using `mainHostLaunch` and the full-application harness.
 

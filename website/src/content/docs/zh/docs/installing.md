@@ -14,7 +14,7 @@ Foxwarm 服务器支持 **Linux x64**（包括 x64 WSL）、**macOS arm64**（Ap
 
 在你想安装 Foxwarm 的目录下运行命令。安装脚本会下载最新的预编译版本，创建 `./foxwarm` 存放程序、`./foxwarm-data` 存放配置、对话和 Agent 文件，然后启动 Foxwarm 并输出 WebUI 登录链接。程序目录里的 `data_dir` 文件会记住数据位置。
 
-安装过程不编译任何东西。已有的 TypeScript 版安装请参考[迁移指南](/zh/docs/typescript-migration/)（英文）。
+安装过程不编译任何东西。已有的 TypeScript 版安装请参考[迁移指南](/zh/docs/typescript-migration/)。
 
 ## 安装包
 
@@ -39,7 +39,7 @@ Foxwarm 服务器支持 **Linux x64**（包括 x64 WSL）、**macOS arm64**（Ap
 每个 Release 还包含：
 
 - `foxwarm-code-<版本>.fwassets`：服务器安装包使用的 Code 编辑器，桌面版已自带。缺少 Code 时，WebUI 的 Code 页面会给出安装命令。
-- `native-cli-node-*`：Linux、macOS 和 Windows 的独立 [Node](/docs/nodes/) 客户端，Node 的引导命令会自动下载。
+- `native-cli-node-*`：Linux、macOS 和 Windows 的独立[节点](/zh/docs/nodes/)客户端，Node 的引导命令会自动下载。
 - Docker 镜像 `ghcr.io/550w-host/foxwarm`，标签有完整版本号（如 `0.9.4`）、次版本号（`0.9`）和 `latest`，见 [Docker](#docker)。
 
 旧版本见 [Releases 页面](https://github.com/550W-HOST/foxwarm/releases)；把链接里的 `latest/download` 换成 `download/v<版本>` 即可下载指定版本。
@@ -52,7 +52,7 @@ Foxwarm 服务器支持 **Linux x64**（包括 x64 WSL）、**macOS arm64**（Ap
 
 <a href="https://foxwarm.net/android"><img src="/android-download.svg" width="240" height="240" alt="下载 Foxwarm Android Node 的二维码" /></a>
 
-在 WebUI 中打开 **System → Nodes → New nodes → Android**，创建凭据后，用应用扫描第二步的配对二维码。按应用提示启用无障碍服务并连接。
+在 WebUI 中切换到完整模式，点侧栏顶部的**节点 → 添加节点**，选择 **Android**。创建凭据后，用应用扫描第二步的配对二维码。按应用提示启用无障碍服务并连接。
 
 安装前，可用 Android SDK 的 `apksigner verify --print-certs foxwarm-android-node.apk` 验证签名。签名证书的 SHA-256 指纹为：
 
@@ -76,7 +76,7 @@ Foxwarm Node 把 Windows 电脑作为节点连接到已有的 Foxwarm 服务器�
 
 安装程序为当前 Windows 账户安装 Foxwarm Node，不需要管理员权限，安装位置是 `%LOCALAPPDATA%\Programs\Foxwarm Node`，并在开始菜单和**设置 → 应用**中添加它。**登录 Windows 时启动 Foxwarm Node** 默认已勾选。安装后，应用启动时不再出现这些询问。
 
-要连接这台电脑，在 WebUI 中打开**系统 → 节点 → 添加节点**，选择 **Windows** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Edge 询问是否打开 Foxwarm Node 时，选择**打开**；Edge 默认选中的是**取消**。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。此后，该服务器上的 Agent 无需询问即可在这台电脑上运行命令、读取和修改文件。要连接另一台电脑，在 WebUI 中选择**复制配对码**，再在那台电脑上的 Foxwarm Node 菜单中选择**粘贴配对码**。
+要连接这台电脑，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **Windows** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Edge 询问是否打开 Foxwarm Node 时，选择**打开**；Edge 默认选中的是**取消**。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。此后，该服务器上的 Agent 无需询问即可在这台电脑上运行命令、读取和修改文件。要连接另一台电脑，在 WebUI 中选择**复制配对码**，再在那台电脑上的 Foxwarm Node 菜单中选择**粘贴配对码**。
 
 Foxwarm Node 把 Agent 文件保存在 `%USERPROFILE%\Foxwarm\agents`，把连接、设置和日志保存在 `%LOCALAPPDATA%\Foxwarm\Node`。它的菜单显示连接状态和正在运行的命令，可以暂停连接或停止命令。菜单出现**有可用更新**时，选择它下载新的安装程序并运行；更新会保留连接。卸载时，在**设置 → 应用**中选择 Foxwarm Node 并卸载。卸载时会询问是否同时移除这台电脑的连接，Agent 文件夹中的文件会保留。
 
@@ -84,7 +84,7 @@ Foxwarm Node 把 Agent 文件保存在 `%USERPROFILE%\Foxwarm\agents`，把连�
 
 ## macOS 版 Foxwarm Node
 
-Foxwarm Node 把 Mac 作为节点连接到已有的 Foxwarm 服务器。它在菜单栏中运行，需要 Apple Silicon 上的 macOS 15 或更新版本；Intel 芯片的 Mac 请改用 [Node 客户端](/docs/nodes/)（英文）。
+Foxwarm Node 把 Mac 作为节点连接到已有的 Foxwarm 服务器。它在菜单栏中运行，需要 Apple Silicon 上的 macOS 15 或更新版本；Intel 芯片的 Mac 请改用[节点客户端](/zh/docs/nodes/)。
 
 下载 [macOS 版 Foxwarm Node](https://foxwarm.net/node/macos)，打开 ZIP，把 **Foxwarm Node** 拖到“应用程序”，然后从那里打开。如果从“下载”文件夹启动，它会先请你移动它。应用暂未签名或公证，macOS 会阻止它第一次启动：
 
@@ -94,7 +94,7 @@ Foxwarm Node 把 Mac 作为节点连接到已有的 Foxwarm 服务器。它在�
 
 如果习惯使用终端，也可以改为对你决定信任的应用移除隔离标记：`xattr -dr com.apple.quarantine "/Applications/Foxwarm Node.app"`。
 
-要连接这台 Mac，在 WebUI 中打开**系统 → 节点 → 添加节点**，选择 **macOS** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Safari 询问是否允许此网站打开“Foxwarm Node”时，选择**允许**；选择**始终允许**后，下次连接该服务器时不再询问。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。要连接另一台 Mac，在 WebUI 中选择**复制配对码**，再在那台 Mac 上的 Foxwarm Node 菜单中选择**粘贴配对码**。
+要连接这台 Mac，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **macOS** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Safari 询问是否允许此网站打开“Foxwarm Node”时，选择**允许**；选择**始终允许**后，下次连接该服务器时不再询问。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。要连接另一台 Mac，在 WebUI 中选择**复制配对码**，再在那台 Mac 上的 Foxwarm Node 菜单中选择**粘贴配对码**。
 
 当 Foxwarm Node 的命令或文件操作要使用“文稿”“桌面”“下载”文件夹或可移除宗卷、网络宗卷，或者命令要控制其他应用时，macOS 会先询问你，Agent 会等到你回答。Agent 文件保存在这些文件夹之外的 `~/Foxwarm/agents`。如果希望 Agent 无需询问即可使用受保护的文件夹，在**系统设置 → 隐私与安全性 → 完全磁盘访问权限**中打开 Foxwarm Node。由于应用未签名，更新后 macOS 可能会再次询问。
 
@@ -152,7 +152,7 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
 
 ## macOS（Apple Silicon）
 
-需要 **macOS 15 或更新版本**，与 [.NET 10 支持范围](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)一致。不支持 Intel Mac。[macOS 桌面版](#macos-桌面版)需单独下载。
+需要 **macOS 15 或更新版本**。不支持 Intel Mac。[macOS 桌面版](#macos-桌面版)需单独下载。
 
 ```bash
 curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
@@ -240,7 +240,19 @@ bot:
 
 `httpHost` 填写本机的 IPv4 或 IPv6 地址，例如 `127.0.0.1`、`::1` 或某个局域网地址，不接受主机名（包括 `localhost`）。桌面版忽略这两项设置。
 
-新安装的 Foxwarm 会打开 **Setup → Models**。按照[配置第一个模型](/zh/docs/model-setup/)连接模型服务商。
+### 在反向代理后面
+
+如果通过反向代理或隧道用另一个地址访问 Foxwarm，请在 `state/config.yaml` 中把这个公开地址设为 `url`：
+
+```yaml
+url: https://foxwarm.example.com/
+```
+
+也可以让代理保留原始的 `Host` 请求头，或者用 `X-Forwarded-Host` 传过来。两者都没有时，Foxwarm 无法确认请求来自它自己的页面：WebUI 能打开，但保存设置等修改类操作会返回 `403`。如果有路径前缀，请写进 `url`，例如 `https://example.com/foxwarm/`。
+
+WebUI 不能嵌入其他网站的框架（iframe）中，只允许来自它自己地址的框架。
+
+新安装的 Foxwarm 会先显示**连接模型**页面。按照[配置第一个模型](/zh/docs/model-setup/)连接模型服务。
 
 ## 启动、停止、更新和查看
 
@@ -256,6 +268,7 @@ bot:
 | 更新到最新版本 | `./foxwarm/foxwarmctl update` | `.\foxwarm\foxwarmctl.cmd update` |
 | 查看控制台 | `./foxwarm/foxwarmctl attach` | 日志在 `state\logs` |
 | 前台运行 | `./foxwarm/foxwarmctl run` | `.\foxwarm\foxwarmctl.cmd run` |
+| 查看已安装的版本 | `./foxwarm/foxwarmctl version` | `.\foxwarm\foxwarmctl.cmd version` |
 
 在 Linux 和 macOS 上，安装了 tmux 时会在 tmux 会话 `foxwarm` 中启动（可用 `FOXWARM_TMUX_SESSION` 改名）；按 <kbd>Ctrl</kbd>+<kbd>b</kbd> 再按 <kbd>d</kbd> 可以退出而不停止。没有 tmux 时会自动在后台启动，关闭终端或 SSH 连接后继续运行。此时 `attach` 会显示数据目录下 `state/logs/foxwarm.stdout.log` 和 `foxwarm.stderr.log` 的路径。`status` 会报告 PID 和启动方式。两种方式都会在程序目录写入 `foxwarm.pid`，过期的 PID 文件会被忽略。停止时最多等待 60 秒让正在进行的工作结束，之后结束进程。
 
@@ -295,13 +308,13 @@ docker compose up -d foxwarm
 
 ## 可选组件
 
-- **语义历史检索**：默认关闭，需要 embedding 服务，见[检索要求](/zh/docs/history-search/#enable-semantic-search)（英文）。
+- **语义历史检索**：默认关闭，需要 embedding 服务，见[检索要求](/zh/docs/history-search/#开启语义检索)。
 - **Code 工作台**：桌面版已自带编辑器，服务器安装包和 Docker 镜像不包含。每个 Release 都以 `foxwarm-code-<版本>.fwassets` 发布它（见[安装包](#安装包)）。服务器安装缺少 Code 时，WebUI 的 Code 页面会给出一条命令，在运行 Foxwarm 的电脑上执行：它会下载这个文件，用 Release 的 `SHA256SUMS` 校验后安装，刷新页面即可使用。如需从源码构建工作台，见[工作台配置说明](https://github.com/550W-HOST/foxwarm/blob/main/packages/vscode-web/README.md)。
 - **HEIC/HEIF 图片**：需要额外的原生解码库，见[图片依赖说明](https://github.com/550W-HOST/foxwarm/blob/main/docs/native-image-prerequisites.md)。PNG/JPEG 使用内置的图片支持。
 
 ## 从源码运行
 
-开发时可以直接运行源码 checkout。需要 Git、Node.js 20.19+（20.x）或 22.12+ 及 npm、支持 `net10.0` 的 .NET SDK、Python 3，Linux 上还需要 tmux、make、GCC/G++ 以及 libc/libutil 开发文件：
+开发时可以直接运行源码 checkout。需要的构建工具见仓库的[开发指南](https://github.com/550W-HOST/foxwarm/blob/main/docs/development.md)：
 
 ```bash
 git clone https://github.com/550W-HOST/foxwarm.git foxwarm

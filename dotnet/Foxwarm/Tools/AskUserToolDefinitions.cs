@@ -101,7 +101,7 @@ internal static class AskUserToolDefinitions
                                         {
                                             ["type"] = "string",
                                             ["description"] =
-                                                "Optional one-line description shown in Setup and `list_secrets`.",
+                                                "Optional one-line description shown in Management Center › Secrets and `list_secrets`.",
                                         },
                                     },
                                 },

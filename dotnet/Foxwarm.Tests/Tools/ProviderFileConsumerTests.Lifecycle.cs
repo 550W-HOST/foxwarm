@@ -103,6 +103,15 @@ public sealed partial class ProviderFileConsumerTests
         );
         Assert.Equal("master", f.Manager.CurrentNode(f.Owner));
         Assert.Equal(new[] { "main" }, f.Manager.Agents());
+        foreach (var query in new[] { "ENVIRON", "sandBOX", "created" })
+        {
+            var filtered = await f.Call("ctl", new JsonObject { ["command"] = "node list --query " + query });
+            var match = Assert.Single(filtered["nodes"]!.AsArray());
+            Assert.Equal("fixture/created", SessionWait.Text(match!["id"]));
+        }
+        var empty = await f.Call("ctl", new JsonObject { ["command"] = "node list --availability error" });
+        Assert.Empty(empty["nodes"]!.AsArray());
+        Assert.True(JsonNode.DeepEquals(list["providers"], empty["providers"]));
         var ensured = await f.Call(
             "run_script",
             new JsonObject

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Telemetry;
 
 namespace Foxwarm.Sessions;
 
@@ -120,6 +121,8 @@ public sealed class SessionTurnRunner
         TaskCompletionSource? settled = null;
         try
         {
+            var finishCompact = !retry && entry.TurnsPaused
+                && registry.HasCompletedCompact?.Invoke(entry) == true;
             lock (lifecycle)
             {
                 if (closing)
@@ -127,7 +130,7 @@ public sealed class SessionTurnRunner
                     if (retry)
                         throw new SessionTurnShutdownException();
                 }
-                else if (entry.TryClaimAdmittedProcessor())
+                else if (entry.TryClaimAdmittedProcessor(finishCompact))
                 {
                     settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     processors.Add(entry, settled);
@@ -150,6 +153,48 @@ public sealed class SessionTurnRunner
         await RunProcessorAsync(sessionId, entry, settled, retry, admitted).ConfigureAwait(false);
     }
 
+    // Waits for a busy-turn slot under the Session's cancellation registration, so Stop and
+    // shutdown cancel the wait as they cancel a running turn; null when either ended it.
+    private async Task<IDisposable?> AdmitTurnAsync(
+        SessionEntry entry,
+        Func<CancellationToken, ValueTask<IDisposable>> admit
+    )
+    {
+        var waiting = new CancellationTokenSource();
+        CancellationHandle handle;
+        try
+        {
+            handle = entry.RegisterCancellation(waiting)!;
+        }
+        catch (OperationCanceledException)
+        {
+            waiting.Dispose();
+            return null;
+        }
+        try
+        {
+            var slot = admit(handle.Token);
+            if (!slot.IsCompleted)
+                try
+                {
+                    registry.TurnAdmissionWaiting?.Invoke();
+                }
+                catch (Exception error)
+                {
+                    entry.RecordBestEffortFailure(error);
+                }
+            return await slot.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (handle.Token.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            entry.ClearCancellation(handle);
+        }
+    }
+
     private async Task RunProcessorAsync(
         string sessionId,
         SessionEntry entry,
@@ -159,6 +204,7 @@ public sealed class SessionTurnRunner
     )
     {
         var turnScope = entry.EnterTurnScope();
+        IDisposable? turnSlot = null;
         var claimed = false;
         var ranTurn = false;
         var failed = false;
@@ -191,7 +237,13 @@ public sealed class SessionTurnRunner
                         throw new SessionContinuationUnavailableException();
                 });
             var host = hosts.For(entry);
-            claimed = await host.TryClaimBusyAsync(continuing: retry).ConfigureAwait(false);
+            // The tenant's busy-turn limit, before the busy claim: a waiting Session stays not
+            // busy and keeps its queued input; Stop and shutdown end the wait.
+            var entered = registry.TurnAdmission is not { } admitTurn
+                || (turnSlot = await AdmitTurnAsync(entry, admitTurn).ConfigureAwait(false)) is not null;
+            if (turnSlot is not null)
+                turnScope.AttachSlot(turnSlot);
+            claimed = entered && await host.TryClaimBusyAsync(continuing: retry).ConfigureAwait(false);
             if (!claimed)
             {
                 // A Stop that no running turn observed: it arrived after this processor was
@@ -229,6 +281,9 @@ public sealed class SessionTurnRunner
                 }
                 AssertCanContinue();
                 await host.SafePointAsync().ConfigureAwait(false);
+                if (entry.TurnsPaused && !retryPending)
+                    break;
+                IReadOnlyList<QueueItem>? batch = null;
                 if (retryPending)
                 {
                     retryPending = false;
@@ -258,22 +313,39 @@ public sealed class SessionTurnRunner
                     await entry.SaveLane.SaveBestEffortAsync().ConfigureAwait(false);
                     await host.SafePointAsync().ConfigureAwait(false);
                     AssertCanContinue();
-                    var batch = DrainLeading(entry);
+                    batch = DrainLeading(entry);
                     if (batch.Count == 0)
                         break;
                     turnSelected = true;
-                    // A user may withdraw the selected input before it is appended.
-                    if (!await host.AppendQueuedInputsAsync(batch).ConfigureAwait(false))
-                        continue;
                 }
-                AssertCanContinue();
+                var turnId = Guid.NewGuid().ToString();
+                using var span = registry.Traces?.StartRun(sessionId, turnId);
+                try
+                {
+                    if (
+                        batch is not null
+                        && !await host.AppendQueuedInputsAsync(batch).ConfigureAwait(false)
+                    )
+                    {
+                        turnSelected = false;
+                        FoxwarmTraces.End(span, "cancelled");
+                        continue;
+                    }
+                    AssertCanContinue();
+                }
+                catch (Exception error)
+                {
+                    FoxwarmTraces.End(
+                        span,
+                        error is SessionTurnShutdownException ? "cancelled" : "failed",
+                        error.GetType().Name
+                    );
+                    throw;
+                }
                 try
                 {
                     completed = false;
-                    var result = await host.ChatAsync(
-                            Guid.NewGuid().ToString(),
-                            providerShutdown.Token
-                        )
+                    var result = await host.ChatAsync(turnId, providerShutdown.Token)
                         .ConfigureAwait(false);
                     completed = !result.Suspended;
                     if (
@@ -284,11 +356,25 @@ public sealed class SessionTurnRunner
                         await registry.OnTurnCompleted(entry, result).ConfigureAwait(false);
                     turnSelected = false;
                     suspended = result.Suspended;
+                    if (span is not null)
+                    {
+                        var stopped = entry.WithState(state =>
+                            state.Stopping || entry.ShutdownCancellationRequested
+                        );
+                        FoxwarmTraces.End(
+                            span,
+                            stopped ? "cancelled"
+                                : suspended ? "suspended"
+                                : "completed",
+                            stopped ? nameof(OperationCanceledException) : null
+                        );
+                    }
                     if (result.Terminal || closing)
                         break;
                 }
                 catch (OperationCanceledException) when (entry.WithState(state => state.Stopping))
                 {
+                    FoxwarmTraces.End(span, "cancelled", nameof(OperationCanceledException));
                     if (await ResumeQueuedOverrideAsync(entry).ConfigureAwait(false))
                     {
                         AssertCanContinue();
@@ -305,25 +391,29 @@ public sealed class SessionTurnRunner
                 }
                 catch (SessionTurnShutdownException)
                 {
+                    FoxwarmTraces.End(span, "cancelled", nameof(SessionTurnShutdownException));
                     interrupted = true;
                     break;
                 }
                 catch (OperationCanceledException)
                     when (closing && entry.ShutdownCancellationRequested)
                 {
+                    FoxwarmTraces.End(span, "cancelled", nameof(OperationCanceledException));
                     interrupted = true;
                     break;
                 }
                 catch (Foxwarm.Tools.ToolAuthorizationUnavailableException error)
                 {
+                    FoxwarmTraces.End(span, "failed", error.GetType().Name);
                     failed = true; // This terminal outcome must not immediately consume/retrigger queued work.
                     entry.RecordBackgroundProcessorFailure(error);
                     if (registry.OnTurnFailure is not null)
                         await registry.OnTurnFailure(error, true).ConfigureAwait(false);
                     break;
                 }
-                catch (AuthorityCommittedException)
+                catch (AuthorityCommittedException error)
                 {
+                    FoxwarmTraces.End(span, "failed", error.GetType().Name);
                     throw;
                 }
                 catch (Exception error)
@@ -335,9 +425,11 @@ public sealed class SessionTurnRunner
                         )
                     )
                     {
+                        FoxwarmTraces.End(span, "cancelled", error.GetType().Name);
                         interrupted = true;
                         break;
                     }
+                    FoxwarmTraces.End(span, "failed", error.GetType().Name);
                     // The current turn does not auto-retry a chat failure, but an HTTP host
                     // must be able to report its terminal outcome rather than imply success.
                     failed =
@@ -360,6 +452,7 @@ public sealed class SessionTurnRunner
                             .ConfigureAwait(false);
                     if (llmFailed && entry.WithState(state => state.Stopping))
                     {
+                        FoxwarmTraces.End(span, "cancelled", error.GetType().Name);
                         llmFailed = false;
                         if (await ResumeQueuedOverrideAsync(entry).ConfigureAwait(false))
                         {
@@ -448,6 +541,9 @@ public sealed class SessionTurnRunner
                     processors.Remove(entry);
                     entry.ReleaseProcessor();
                 }
+                // The busy-turn slot goes after the claim, so its waiters find this Session idle.
+                if (turnSlot is not null)
+                    turnScope.ReleaseOwnerSlot();
                 try
                 {
                     // A Stop that arrived after the checks above, while the claim was still held,
@@ -481,6 +577,10 @@ public sealed class SessionTurnRunner
     {
         return entry.WithState(state =>
         {
+            // Applies to steering, retries and tool continuations as well as
+            // the next ordinary turn of an already-admitted processor.
+            if (entry.TurnsPaused)
+                return Array.Empty<QueueItem>();
             return (IReadOnlyList<QueueItem>)
                 (
                     ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)

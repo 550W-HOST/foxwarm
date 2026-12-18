@@ -121,7 +121,7 @@ internal sealed partial class SessionCompactor
             && !string.IsNullOrWhiteSpace(SessionWait.Text(args["skillName"]));
     }
 
-    private static JsonObject? PrunePart(JsonObject part, long seq)
+    internal static JsonObject? PrunePart(JsonObject part, long seq)
     {
         var function = part["functionResponse"] as JsonObject;
         var response = function?["response"] as JsonObject;

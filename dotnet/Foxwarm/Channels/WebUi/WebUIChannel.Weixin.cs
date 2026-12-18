@@ -27,7 +27,8 @@ internal sealed partial class WebUIChannel
                         settings.BaseUrl,
                         settings.BotType,
                         settings.RouteTag,
-                        force: SessionCatalog.Flag(input["force"])
+                        force: SessionCatalog.Flag(input["force"]),
+                        channelId: settings.ChannelId
                     );
                     result["success"] = true;
                     result["channelId"] = settings.ChannelId;
@@ -63,15 +64,22 @@ internal sealed partial class WebUIChannel
                         key,
                         settings.BaseUrl,
                         settings.RouteTag,
-                        5000
+                        5000,
+                        settings.ChannelId
                     );
                     var result =
                         login.Connected && !string.IsNullOrEmpty(login.BotToken)
-                            ? await configuration.SaveWeixinLoginAsync(settings, login, setup: true)
+                            ? await configuration.SaveWeixinLoginAsync(
+                                settings,
+                                login,
+                                setup: true,
+                                storeToken: SessionCatalog.Flag(input["storeToken"])
+                            )
                             : new JsonObject();
                     result["success"] = true;
                     result["channelId"] = settings.ChannelId;
                     result["connected"] = login.Connected;
+                    result["expired"] = login.Expired;
                     result["message"] = login.Message;
                     if (login.Connected)
                         result["userId"] = login.UserId;

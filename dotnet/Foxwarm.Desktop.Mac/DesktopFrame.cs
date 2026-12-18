@@ -20,7 +20,7 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
     private readonly NSWindow window;
     private readonly bool codeWindow;
     private readonly Action<WKWebView, FrameRect>? instanceMenu;
-    private readonly NSToolbar toolbar = new("FoxwarmFrame") { ShowsBaselineSeparator = false };
+    private readonly NSToolbar toolbar = new("FoxwarmFrame");
     private readonly List<NSObject> observers = [];
     private WKWebView? view;
     private FrameDragView? dragView;
@@ -40,6 +40,7 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
         codeWindow = frameKind == DesktopWindowFrame.Code;
         window.StyleMask |= NSWindowStyle.FullSizeContentView;
         window.TitlebarAppearsTransparent = true;
+        window.TitlebarSeparatorStyle = NSTitlebarSeparatorStyle.None;
         window.TitleVisibility = NSWindowTitleVisibility.Hidden;
         // An empty toolbar in the compact unified style gives the taller title area.
         window.Toolbar = toolbar;
@@ -213,7 +214,7 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
         var controller = view.Configuration.UserContentController;
         controller.RemoveAllUserScripts();
         controller.AddUserScript(DocumentScript(next));
-        view.EvaluateJavaScript(Script(next) + " window.dispatchEvent(new Event('foxwarm-frame'));", null);
+        view.EvaluateJavaScript(Script(next) + " window.dispatchEvent(new Event('foxwarm-frame'));", (_, _) => { });
     }
 
     private void ApplyRegions()

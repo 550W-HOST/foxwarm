@@ -69,14 +69,15 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         JsonObject outcome,
         string segment,
-        IReadOnlyList<JsonObject>? deliveries = null
+        IReadOnlyList<JsonObject>? deliveries = null,
+        bool grant = false
     )
     {
         var runId = SessionWait.Text(outcome["runId"]) ?? "";
         return CommitBackgroundEventAsync(
             owner,
             runId,
-            ToolScriptRunEvent(outcome),
+            ToolScriptRunEvent(outcome, grant),
             "toolscript-run:" + runId + ":" + segment,
             // UI-only evidence of what the run delivered after it was handed off.
             deliveries is { Count: > 0 }
@@ -87,7 +88,7 @@ internal sealed partial class SessionManager
 
     private const int ToolScriptEventValueLimit = 1000;
 
-    internal static string ToolScriptRunEvent(JsonObject outcome)
+    internal static string ToolScriptRunEvent(JsonObject outcome, bool grant = false)
     {
         static string Bounded(string text) =>
             text.Length <= ToolScriptEventValueLimit
@@ -127,7 +128,8 @@ internal sealed partial class SessionManager
                     );
             if (SessionWait.Text(outcome["error"]) is { } error)
                 text.Append("\nerror: ").Append(Line(error));
-            text.Append("\nget_toolscript_run returns the full output and result.");
+            if (!grant)
+                text.Append("\nget_toolscript_run returns the full output and result.");
         }
         return text.Append("\n</foxwarm-system>").ToString();
     }
@@ -195,12 +197,12 @@ internal sealed partial class SessionManager
         if (assessment.Layers.Any(layer => layer.Policy.HasOperationRules))
             sliceRequest = sliceRequest with
             {
-                Operations = AuthorizationOperations(owner, slice, sliceRequest, files),
+                Operations = await AuthorizationOperationsAsync(owner, slice, sliceRequest, files),
             };
         return new(
             assessment,
-            ApprovalFingerprint(owner, slice, assessment.Request),
-            ApprovalFingerprint(owner, slice, sliceRequest),
+            await ApprovalFingerprintAsync(owner, slice, assessment.Request),
+            await ApprovalFingerprintAsync(owner, slice, sliceRequest),
             asking.Length > 0 && !asking.Any(OperationRules.IsOperationRule)
         );
     }
@@ -220,12 +222,14 @@ internal sealed partial class SessionManager
             http,
             clientOptions,
             modelRouting,
+            Capabilities.Egress,
             websockets: websockets,
             images: Images,
             journal: Journal,
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
-            secrets: secrets
+            secrets: secrets,
+            traces: Traces
         );
 
     internal async Task<JsonObject> RequestToolScriptModelAsync(

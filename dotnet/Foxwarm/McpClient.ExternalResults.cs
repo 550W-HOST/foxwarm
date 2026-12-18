@@ -76,16 +76,16 @@ internal sealed partial class McpClient
             {
                 case "text":
                     ExternalProtocolFields(block, "text")
-                        .Deserialize<TextContentBlock>(ExternalResultOptions);
+                        .Deserialize(ExternalResultOptions.GetTypeInfo<TextContentBlock>());
                     break;
                 case "image":
                 case "audio":
                     var media = ExternalProtocolFields(block, "data", "mimeType");
                     media["data"] = ExternalBase64(media["data"]);
                     if (SessionWait.Text(block["type"]) == "image")
-                        media.Deserialize<ImageContentBlock>(ExternalResultOptions);
+                        media.Deserialize(ExternalResultOptions.GetTypeInfo<ImageContentBlock>());
                     else
-                        media.Deserialize<AudioContentBlock>(ExternalResultOptions);
+                        media.Deserialize(ExternalResultOptions.GetTypeInfo<AudioContentBlock>());
                     break;
                 case "resource":
                     if (block["resource"] is not JsonObject resource)
@@ -98,12 +98,12 @@ internal sealed partial class McpClient
                     if (resource["text"]?.GetValueKind() == JsonValueKind.String)
                     {
                         fields["text"] = resource["text"]!.DeepClone();
-                        fields.Deserialize<TextResourceContents>(ExternalResultOptions);
+                        fields.Deserialize(ExternalResultOptions.GetTypeInfo<TextResourceContents>());
                     }
                     else
                     {
                         fields["blob"] = ExternalBase64(resource["blob"]);
-                        fields.Deserialize<BlobResourceContents>(ExternalResultOptions);
+                        fields.Deserialize(ExternalResultOptions.GetTypeInfo<BlobResourceContents>());
                     }
                     break;
                 case "resource_link":
@@ -115,7 +115,7 @@ internal sealed partial class McpClient
                         "description",
                         "mimeType"
                     );
-                    link.Deserialize<ResourceLinkBlock>(ExternalResultOptions);
+                    link.Deserialize(ExternalResultOptions.GetTypeInfo<ResourceLinkBlock>());
                     if (block.TryGetPropertyValue("icons", out var icons))
                     {
                         if (icons is not JsonArray array)
@@ -146,7 +146,7 @@ internal sealed partial class McpClient
                                 && SessionWait.Text(theme) is not ("light" or "dark")
                             )
                                 throw new JsonException("Invalid MCP icon theme.");
-                            iconFields.Deserialize<Icon>(ExternalResultOptions);
+                            iconFields.Deserialize(ExternalResultOptions.GetTypeInfo<Icon>());
                         }
                     }
                     break;

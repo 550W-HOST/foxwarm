@@ -1,4 +1,5 @@
 import { API_BASE_PATH } from './config'
+import { AGENT_FILES_WORKSPACE } from '../../shared/src/codeFileTarget'
 import { normalizeCodePath } from './vscodeWeb'
 import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './components/downloadShared'
 
@@ -26,7 +27,9 @@ export const rawFileViewAvailable = () => rawViewAvailable
 export const disableRawFileView = () => { rawViewAvailable = false }
 
 const query = (file: NodeFileRef, extra?: Record<string, string>) =>
-  new URLSearchParams({ nodeId: file.nodeId, path: normalizeCodePath(file.path) ?? file.path, ...extra }).toString()
+  new URLSearchParams(file.nodeId === AGENT_FILES_WORKSPACE
+    ? { agentFiles: file.path, ...extra }
+    : { nodeId: file.nodeId, path: normalizeCodePath(file.path) ?? file.path, ...extra }).toString()
 
 /** The file's bytes; `inline` asks for the browser-rendered raw view (new tab). */
 export const nodeFileUrl = (file: NodeFileRef, options?: { inline?: boolean }) =>

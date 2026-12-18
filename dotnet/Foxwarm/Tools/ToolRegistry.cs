@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tools;
@@ -15,6 +16,11 @@ internal sealed record ResolvedTool(
     // The ctl command path (`node select`, `tool call`) when the call came through ctl. Display
     // and denial attribution only; it is never an authorization fact.
     internal string? Command { get; init; }
+
+    // A Node file tool confined to the caller's own Agent folder (`node:@agent/<tool>`, or a
+    // `$fw_agentdir` path without a current Node or master). Its ExecutionNode is master over
+    // Agent folders and `@agent` over an Agent store.
+    internal bool AgentFolder { get; init; }
 }
 
 internal sealed record RegisteredTool(
@@ -37,6 +43,11 @@ internal sealed class ToolRegistry(
     internal Foxwarm.Nodes.NodeConnectionHub? Nodes => nodes;
     internal Foxwarm.Nodes.NodeProviderRegistry? Providers => providers;
     internal IEnumerable<RegisteredTool> Entries => entries.Values;
+    internal bool HasBuiltin(string name) => entries.TryGetValue(name, out var entry) && entry.Source == "builtin";
+
+    // RuntimeCapabilities.MasterNode: without it, a call whose effect would land on master is
+    // refused at resolution, before authorization or any effect.
+    internal bool MasterNode { get; init; } = true;
 
     // Central known-secret masking for every dispatched result (builtin, MCP, Node,
     // Provider and ToolScript-nested), before the output guard saves or returns it.
@@ -94,6 +105,45 @@ internal sealed class ToolRegistry(
         );
     }
 
+    // Tools the host embedding this Main adds to master: the Desktop app's desktop_* tools
+    // (D-desktop-local-desktop-tools). Like browser tools they are discoverable, default-hidden
+    // master Node capabilities. A failure arrives as `code: message`, as from a remote Node.
+    internal void RegisterHostTools(INodeHostTools host)
+    {
+        foreach (var definition in host.Definitions().OfType<JsonObject>())
+        {
+            var name =
+                SessionWait.Text(definition["name"])
+                ?? throw new InvalidDataException("Tool definition requires a name.");
+            entries.Add(
+                name,
+                new(
+                    new JsonObject
+                    {
+                        ["type"] = "function",
+                        ["strict"] = false,
+                        ["name"] = name,
+                        ["description"] = definition["description"]?.DeepClone(),
+                        ["parameters"] = definition["parameters"]?.DeepClone(),
+                    },
+                    "node",
+                    false,
+                    async (_, args, token) =>
+                    {
+                        try
+                        {
+                            return await host.Execute(name, args, token);
+                        }
+                        catch (HostToolException error)
+                        {
+                            throw new InvalidOperationException(HostToolException.Text(error.Code, error.Message));
+                        }
+                    }
+                )
+            );
+        }
+    }
+
     internal JsonArray ModelDefinitions() =>
         new(
             entries
@@ -128,6 +178,8 @@ internal sealed class ToolRegistry(
             return (invocation, args, false, null);
         return CtlParser.Parse(args) switch
         {
+            // A Node tool's command runs it on the Node its `nodeId` names (default: current).
+            CtlTarget { Source: "node" } target => ("call_tool", CtlParser.NodeToolCall(target), true, target.Command.Path),
             CtlTarget target => (target.Name, target.Args, true, target.Command.Path),
             CtlCall call => ("call_tool", call.Descriptor, true, call.Command.Path),
             _ => ("ctl", args, true, null),
@@ -236,6 +288,8 @@ internal sealed class ToolRegistry(
             throw new InvalidDataException(
                 "`ctl` is a command front end, not a concrete tool; run the command directly."
             );
+        if (source == "node" && node?.Trim() == AgentStorePaths.Endpoint)
+            return AgentFolderTool(invocation, name, targetArgs);
         var targetNode = TargetNode(node, currentNode);
         if (source == "node" && targetNode != "master")
         {
@@ -275,7 +329,8 @@ internal sealed class ToolRegistry(
     internal async Task<JsonNode?> ExecuteAsync(
         ResolvedTool resolved,
         SessionToolExecutor owner,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        System.Diagnostics.Activity? span = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -295,6 +350,7 @@ internal sealed class ToolRegistry(
                     }
         )
             Foxwarm.Secrets.SecretMarkerGuard.Require(resolved.Args, known);
+        owner.RecordAuthorizedArguments(span, resolved);
         var result =
             resolved.Source == "mcp"
                 ? await mcp.CallAsync(
@@ -305,9 +361,14 @@ internal sealed class ToolRegistry(
                     owner.Hosted,
                     generation
                 )
+            // Main runs the port tools for their target Node, over its tunnel service.
+            : resolved is { Source: "node", AgentFolder: false } && Foxwarm.Previews.PreviewTools.Owns(resolved.Name)
+                ? await Foxwarm.Previews.PreviewTools.ExecuteAsync(owner.Manager, resolved.Name, resolved.ExecutionNode, resolved.Args, cancellationToken)
             : resolved is { Source: "node", Name: "exec" }
             && providers?.IsProviderNode(resolved.ExecutionNode) == true
                 ? await owner.ExecuteProviderExecAsync(resolved, cancellationToken)
+            : resolved is { Source: "node", AgentFolder: true }
+                ? await owner.ExecuteAgentFolderAsync(resolved.Name, resolved.Args, cancellationToken)
             : resolved.Source == "node" && resolved.ExecutionNode != "master"
                 ? await ExecuteNodeAsync(
                     resolved.ExecutionNode,
@@ -324,6 +385,8 @@ internal sealed class ToolRegistry(
                     owner.ScriptBudget
                 )
             : await entries[resolved.Name].Execute(owner, resolved.Args, cancellationToken);
+        if (resolved.Source == "mcp")
+            Foxwarm.Telemetry.FoxwarmTraces.ObserveMcpResult(span, result);
         if (
             resolved is { Source: "node", Name: "exec" }
             && resolved.ExecutionNode != "master"
@@ -335,9 +398,11 @@ internal sealed class ToolRegistry(
         if (owner.Programmatic)
         {
             owner.ScriptBudget!.JsonValue(result);
-            // Local files publish structured data; only directory listings have a sole output field.
+            // Local files, and the Agent folder's, publish structured data; only directory
+            // listings have a sole output field.
             if (
-                resolved is { Source: "node", ExecutionNode: "master", Name: "read" }
+                resolved is { Source: "node", Name: "read" }
+                && (resolved.ExecutionNode == "master" || resolved.AgentFolder)
                 && result is JsonObject { Count: 1 } localRead
                 && localRead["output"] is JsonValue output
                 && output.TryGetValue<string>(out var listing)
@@ -391,8 +456,27 @@ internal sealed class ToolRegistry(
             ? SessionGoal.Trim(currentNode)
             : node.Trim();
 
+    // The Agent folder's tools: the standard read, write and edit, whose filePath is a path of
+    // the folder. The same in every profile.
+    internal static JsonArray AgentFolderDefinitions()
+    {
+        var definitions = new JsonArray();
+        foreach (var definition in WorkspaceTools.Definitions().OfType<JsonObject>())
+        {
+            if (SessionWait.Text(definition["name"]) is not ("read" or "write" or "edit"))
+                continue;
+            var copy = (JsonObject)definition.DeepClone();
+            if (copy["parameters"]?["properties"]?["filePath"] is JsonObject filePath)
+                filePath["description"] = "Path inside this Agent's folder: relative to it, or starting with `$fw_agentdir/`.";
+            definitions.Add(copy);
+        }
+        return definitions;
+    }
+
     internal JsonArray NodeDefinitions(string id) =>
-        id == "master"
+        id == AgentStorePaths.Endpoint ? AgentFolderDefinitions()
+        : id == "master" && !MasterNode ? throw RuntimeCapabilities.MasterUnavailable()
+        : id == "master"
             ? new JsonArray(
                 entries
                     .Values.Where(entry => entry.Source == "node" && (entry.Available?.Invoke() ?? true))
@@ -401,11 +485,25 @@ internal sealed class ToolRegistry(
             )
             : Definitions(id);
 
-    private JsonArray Definitions(string id) =>
-        providers?.Definitions(id)
-        ?? (nodes ?? throw new InvalidDataException("Remote Nodes are unavailable.")).Definitions(
-            id
-        );
+    private JsonArray Definitions(string id)
+    {
+        var definitions =
+            providers?.Definitions(id)
+            ?? (nodes ?? throw new InvalidDataException("Remote Nodes are unavailable.")).Definitions(id);
+        // A Node offering the tunnel service has the port tools, which Main runs for it.
+        if (
+            providers?.Advertises(id, Foxwarm.Nodes.PortTunnelProtocol.Service, Foxwarm.Nodes.PortTunnelProtocol.Version)
+            ?? nodes?.Services(Foxwarm.Nodes.PortTunnelProtocol.Service).Any(target => target.NodeId == id) == true
+        )
+        {
+            // Main's own implementation replaces any same-named tool the Node declares.
+            foreach (var declared in definitions.Where(value => Foxwarm.Previews.PreviewTools.Owns(SessionWait.Text(value?["name"]) ?? "")).ToArray())
+                definitions.Remove(declared);
+            foreach (var definition in Foxwarm.Previews.PreviewTools.Definitions())
+                definitions.Add(definition?.DeepClone());
+        }
+        return definitions;
+    }
 
     // Inside a tool call this is the call's one discovery of a Provider Node; its file or exec
     // target reuses that descriptor.
@@ -442,9 +540,121 @@ internal sealed class ToolRegistry(
             )
                 target = id[5..id.LastIndexOf('/')];
         }
-        if (nodeCapability && target != "master" && invocation != "ctl")
+        if (nodeCapability && target is not ("master" or AgentStorePaths.Endpoint) && invocation != "ctl")
             await RefreshNodeAsync(target, token);
-        return Resolve(resolvedInvocation, resolvedArgs, currentNode);
+        var resolved = Route(Resolve(resolvedInvocation, resolvedArgs, currentNode), currentNode, resolvedInvocation, resolvedArgs);
+        RequireAvailable(resolved, currentNode, resolvedInvocation, resolvedArgs);
+        return resolved;
+    }
+
+    /// <summary>
+    /// Refuses a routed call this runtime can't run, before policy: a master target without
+    /// master, and a configuration move without its documents. Pure, so an explanation reports
+    /// the refusal dispatch would give.
+    /// </summary>
+    internal void RequireAvailable(ResolvedTool resolved, string currentNode, string invocation, JsonObject args)
+    {
+        if (MasterNode)
+            return;
+        var (expanded, expandedArgs, _) = Unwrap(invocation, args);
+        if (TargetsMaster(resolved))
+            throw currentNode == "master" && !NamesMaster(invocation, args, expanded, expandedArgs, resolved)
+                ? RuntimeCapabilities.NoCurrentNode()
+                : RuntimeCapabilities.MasterUnavailable();
+        // A move from configuration needs what reading the value directly would: a master read
+        // of the file holding it. Without master no tool reads the tenant documents.
+        if (resolved is { Source: "builtin", Name: "add_secret" } && resolved.Args.ContainsKey("fromConfig"))
+            throw new InvalidDataException(
+                "fromConfig is not available on this server: no tool reads its configuration documents. Give the value with value or filePath."
+            );
+    }
+
+    /// <summary>
+    /// Where a resolved call goes without master: pure, so an explanation routes a probe as
+    /// dispatch does. A Session without a Node reaches its Agent folder through
+    /// <c>$fw_agentdir</c>, as on master; a configuration candidate is a file of the folder.
+    /// </summary>
+    internal ResolvedTool Route(ResolvedTool resolved, string currentNode, string invocation, JsonObject args)
+    {
+        var (expanded, expandedArgs, _) = Unwrap(invocation, args);
+        if (
+            !MasterNode
+            && currentNode == "master"
+            && resolved is { Source: "node", ExecutionNode: "master", AgentFolder: false, Name: "read" or "write" or "edit" }
+            && !NamesMaster(invocation, args, expanded, expandedArgs, resolved)
+            && FolderPaths(resolved) is { Count: > 0 } paths
+            && paths.All(AgentFolderPaths.NamesFolder)
+        )
+            resolved = resolved with { ExecutionNode = AgentStorePaths.Endpoint, AgentFolder = true };
+        // Without master, a configuration candidate is a file of the Agent's folder.
+        if (
+            !MasterNode
+            && resolved is { Source: "builtin", Name: "set_config" or "explain_tool_authorization" }
+            && resolved.Args.ContainsKey(resolved.Name == "set_config" ? "filePath" : "policyFilePath")
+        )
+            resolved = resolved with { AgentFolder = true };
+        return resolved;
+    }
+
+    // Whether a call that targets master names it, rather than reaching it through the Session's
+    // current Node. A Node tool names it only as a call_tool target; for a builtin, the call is
+    // resolved again with another current Node, which is pure for builtins, and still targets
+    // master only when an argument names it.
+    private bool NamesMaster(
+        string resolvedInvocation,
+        JsonObject resolvedArgs,
+        string invocation,
+        JsonObject args,
+        ResolvedTool resolved
+    )
+    {
+        if (resolved.Source == "node")
+            return invocation == "call_tool"
+                && (
+                    Text(args, "toolId") is { } id && id.StartsWith("node:master/", StringComparison.Ordinal)
+                    || TargetNode(Text(args, "nodeId"), "") == "master"
+                );
+        if (resolved.Source != "builtin")
+            return true;
+        try
+        {
+            return TargetsMaster(Resolve(resolvedInvocation, resolvedArgs, "\u0000current"));
+        }
+        catch (InvalidDataException)
+        {
+            return true;
+        }
+    }
+
+    // Whether a resolved call reads, writes or runs anything on master: a Node tool there, a
+    // builtin whose Node endpoints include it, a ToolScript file there, or a builtin that reads
+    // or writes a Main-local file it is given.
+    internal static bool TargetsMaster(ResolvedTool resolved)
+    {
+        if (resolved.Source == "node")
+            return resolved.ExecutionNode == "master";
+        if (resolved.Source != "builtin")
+            return false;
+        var args = resolved.Args;
+        if (
+            ToolAuthorizationNodeEffects.Resolve("builtin", resolved.Name, resolved.ExecutionNode, args)
+            is { } endpoints
+            && endpoints.Contains("master")
+        )
+            return true;
+        return resolved.Name switch
+        {
+            "run_script" or "start_toolscript_run" => ToolScriptSourceNode(
+                args,
+                resolved.ExecutionNode
+            ) == "master",
+            // Main-local files: the candidate of set_config and explain, and the new owner-only
+            // token files of node_bootstrap_info and node_create_auth_token.
+            "set_config" => !resolved.AgentFolder && args.ContainsKey("filePath"),
+            "node_bootstrap_info" or "node_create_auth_token" => args.ContainsKey("filePath"),
+            "explain_tool_authorization" => !resolved.AgentFolder && args.ContainsKey("policyFilePath"),
+            _ => false,
+        };
     }
 
     private Task<JsonNode?> ExecuteNodeAsync(
@@ -491,6 +701,42 @@ internal sealed class ToolRegistry(
                 owner,
                 metadata
             );
+
+    // The Agent-folder file tools: read, write and edit, on master's file tools over Agent
+    // folders and on the Agent store without master.
+    private ResolvedTool AgentFolderTool(string invocation, string name, JsonObject args)
+    {
+        if (name is not ("read" or "write" or "edit"))
+            throw new InvalidDataException("Tool is not advertised by Node: " + name);
+        return new(
+            invocation,
+            "node",
+            name,
+            args,
+            ExecutionNode: MasterNode ? "master" : AgentStorePaths.Endpoint
+        )
+        {
+            AgentFolder = true,
+        };
+    }
+
+    // The paths a Node file call names: its filePath, or the files of its patch.
+    private static IReadOnlyList<string?> FolderPaths(ResolvedTool resolved)
+    {
+        if (resolved.Name == "edit" && resolved.Args.ContainsKey("apply_patch"))
+            try
+            {
+                return WorkspacePatch
+                    .Parse(Text(resolved.Args, "apply_patch") ?? "")
+                    .Select(operation => (string?)operation.Path)
+                    .ToArray();
+            }
+            catch (InvalidDataException)
+            {
+                return [];
+            }
+        return [Text(resolved.Args, "filePath")];
+    }
 
     internal static void LocalNode(string? node)
     {

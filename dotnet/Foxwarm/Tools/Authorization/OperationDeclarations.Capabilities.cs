@@ -47,6 +47,10 @@ internal static partial class OperationDeclarations
             [Call(Op("env.exec", "node=exec-node", "path=path?:cwd"), SecretUse())],
             [Primary()]
         ),
+        // A Node's loopback ports and HTTP previews (docs/code-index/units/node-previews.md):
+        // Node tools of their target Node, so Node-scoped policy governs them like its other tools.
+        Declare("node:port_list", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
+        Declare("node:port_preview", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
         Declare("node:browser_", [Call(Op("env.browser", "node=exec-node"))], [Primary()]) with
         {
             Prefix = true,
@@ -103,13 +107,34 @@ internal static partial class OperationDeclarations
         Declare(
             "builtin:continue_script",
             [SelfBranch("call", null, "continues a run owned by the caller")],
-            [Primary(), Nested("each call_tool or ctl() call under its own gate"), ModelRequest()]
+            [
+                Primary(),
+                Sub(
+                    "grant-admission",
+                    "builtin:run_skill",
+                    "fresh authorization of the original run_skill request when resuming a granted run",
+                    "granted-run"
+                ),
+                Nested("each call_tool or ctl() call under its own gate"),
+                ModelRequest(),
+            ]
         ),
         // A runnable skill's entry: the skill subsystem reads it (as `skill load` reads
         // SKILL.md), then it runs as the caller's inline script.
         Declare(
             "builtin:run_skill",
-            [Call(Op("agent.view", "targetAgent=skill-agent"))],
+            [
+                Call(Op("agent.view", "targetAgent=skill-agent")) with
+                {
+                    When = "!arg:grant",
+                },
+                new(
+                    "grant",
+                    null,
+                    [Op("skill.run_as", "targetAgent=skill-grant-agent", "with.grant=arg:grant")],
+                    When: "arg:grant"
+                ),
+            ],
             [Primary(), Nested("each call_tool or ctl() call under its own gate"), ModelRequest()]
         ),
         Declare(
@@ -345,11 +370,11 @@ internal static partial class OperationDeclarations
                     ),
                     OpIf("arg:createAgent", "agent.create", "targetAgent=arg:newAgentName"),
                     // A new Agent may start with a copy of the moved Session's Agent memory.
-                    OpIf("move-memory", "env.read", "node==master", "path=move-memory-source") with
+                    OpIf("move-memory", "env.read", "node=memory-node", "path=move-memory-source") with
                     {
                         Tree = true,
                     },
-                    OpIf("move-memory", "env.write", "node==master", "path=move-memory-target") with
+                    OpIf("move-memory", "env.write", "node=memory-node", "path=move-memory-target") with
                     {
                         Tree = true,
                     }
@@ -367,7 +392,8 @@ internal static partial class OperationDeclarations
                 new(
                     "agent-search",
                     null,
-                    [Op("history.search", "targetAgent=caller-agent")],
+                    // The Agent agentName names (`*` for every Agent), else the caller's.
+                    [Op("history.search", "targetAgent=named-agent")],
                     "agent-scope"
                 ),
                 Call(
@@ -396,9 +422,16 @@ internal static partial class OperationDeclarations
                 Branch("accept", "accept", Op("agent.view", "targetAgent=caller-agent")),
                 Branch("reject", "reject", Op("agent.view", "targetAgent=caller-agent")),
                 Branch("facts", "facts", Op("agent.view", "targetAgent=caller-agent")),
+                Branch("proposeSkill", "proposeSkill", Op("agent.view", "targetAgent=caller-agent")),
             ],
             [
                 Primary(),
+                Sub(
+                    "skill-read",
+                    "builtin:skill",
+                    "load of the existing shared skill or the file to edit",
+                    "action:proposeSkill"
+                ),
                 Sub(
                     "memory-write",
                     "builtin:edit_memory",
@@ -478,11 +511,11 @@ internal static partial class OperationDeclarations
                         "with.placement==inherited",
                         "with.runtime==foxwarm"
                     ),
-                    OpIf("arg:inheritMemory", "env.read", "node==master", "path=memory-source") with
+                    OpIf("arg:inheritMemory", "env.read", "node=memory-node", "path=memory-source") with
                     {
                         Tree = true,
                     },
-                    OpIf("arg:inheritMemory", "env.write", "node==master", "path=memory-target") with
+                    OpIf("arg:inheritMemory", "env.write", "node=memory-node", "path=memory-target") with
                     {
                         Tree = true,
                     },
@@ -555,7 +588,7 @@ internal static partial class OperationDeclarations
             [
                 Branch("list", "list", Op("node.list")),
                 Branch("inspect", "inspect", Op("node.view", "node=node-target")),
-                Branch("select", "select", Op("node.select", "node=node-target")),
+                Branch("select", "select", Op("node.select", "node=select-node")),
                 // `node status` views the caller's current Node: the Session's, or an inbound
                 // connection's selected Node.
                 Branch("status", "status", Op("node.view", "node=status-node")),
@@ -732,6 +765,13 @@ internal static partial class OperationDeclarations
                     "probe-view",
                     "builtin:view_session",
                     "view of each probed Session other than the caller's own"
+                ),
+                Sub(
+                    "grant-runner-view",
+                    "builtin:view_session",
+                    "view of another execution Session before disclosing its details for a matched grant",
+                    "skill-grant-probe",
+                    optional: true
                 ),
             ]
         ),

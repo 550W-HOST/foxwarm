@@ -171,6 +171,12 @@ test('the header follows Node changes after load, works from the keyboard and in
     client = spawn(process.execPath, [resolve('packages/cli-node/dist/client.js'), '--host', fixture.origin, '--id', node, '--auth-token', credentials.authToken, '--credentials-file', join(home, 'credentials.json'), '--no-local-trigger'], { cwd: home, stdio: 'ignore', env: { ...process.env, FOXWARM_AGENTS_DIR: join(home, 'agents') } })
     const listed = async () => (await fixture.api('GET', '/api/nodes')).body.nodes?.find(value => value.id === node)
     const online = await until(async () => { const value = await listed(); return value?.online && value }, 'CLI Node online', 30000)
+    // Management reads the new directory before any launcher or Chat has refreshed it.
+    await page.evaluate(() => { location.hash = '#nodes' })
+    await page.waitForSelector(`[data-system-node-id="${node}"]`, { visible: true })
+    const footerNodes = '[data-workbench-status-bar] button[aria-label^="Nodes:"]'
+    assert.equal(await page.$eval(footerNodes, button => button.lastElementChild.textContent), '2/2')
+    await openSession(page, 'header-parent_child')
     const switched = await fixture.api('POST', '/api/sessions/header-parent_child/node', { nodeId: node })
     assert.equal(switched.status, 200, JSON.stringify(switched.body))
     const nodeLabel = `${SUBTITLE('header-parent_child')} [data-session-header-node="${node}"]`

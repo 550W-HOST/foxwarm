@@ -333,8 +333,7 @@ internal static class ArchiveToolEffects
     /// <summary>
     /// The bounded facts a file tool's result states about its effect, one rule for direct
     /// calls and ToolScript subcalls: the file an image export or a finished copy wrote (with
-    /// the copy's target Node) and the file `send_file` delivered (the copy on master the
-    /// download serves: the original for a master file, the staged copy for another Node's).
+    /// the copy's target Node) and the file `send_file` delivered on master or in an Agent store.
     /// </summary>
     internal static JsonObject? ResultEffect(string? tool, JsonNode? response)
     {
@@ -356,20 +355,29 @@ internal static class ArchiveToolEffects
         if (
             tool == "send_file"
             && result["fileDelivery"] is JsonObject delivery
-            && Text(delivery["downloadPath"]) is { Length: <= MaxPath } sentPath
             && Text(delivery["fileName"]) is { Length: <= MaxText } sentName
         )
-            return new JsonObject
+        {
+            var sentPath = Text(delivery["downloadPath"]);
+            var node = Text(delivery["downloadNodeId"]) ?? "master";
+            if (delivery["location"] is JsonObject location && Text(location["kind"]) == "agent"
+                && Text(location["agent"]) is { } agent && AgentCatalog.IsValidName(agent)
+                && Text(location["path"]) is { } path && AgentFilePaths.Problem(path) is null)
             {
-                ["sent"] = new JsonObject
+                sentPath = $"/{agent}/{path}";
+                node = AgentStorePaths.Endpoint;
+            }
+            if (sentPath is { Length: <= MaxPath })
+                return new JsonObject
                 {
-                    ["name"] = sentName,
-                    ["path"] = sentPath,
-                    ["node"] = Text(delivery["downloadNodeId"]) ?? "master",
-                },
-            };
+                    ["sent"] = new JsonObject { ["name"] = sentName, ["path"] = sentPath, ["node"] = node },
+                };
+        }
         return null;
     }
+
+    private static JsonObject? GrantAttribution(JsonObject? target) =>
+        target?["__meta"]?["skillRunGrant"] as JsonObject;
 
     private static string? Refs(
         JsonObject? meta,
@@ -380,6 +388,17 @@ internal static class ArchiveToolEffects
     )
     {
         var refs = new JsonObject();
+        // Archive calls carry private attribution on the audited target. Direct records
+        // from the runner and inbound MCP already have an administrator-only target.
+        var nestedTarget = subcall?["target"] as JsonObject;
+        var targetInfo = GrantAttribution(callTarget ?? nestedTarget) ?? nestedTarget;
+        if (targetInfo is not null && Text(targetInfo["grantId"]) is { } grantId)
+            refs["skillRunGrant"] = new JsonObject
+            {
+                ["grantId"] = Bounded(grantId, MaxText),
+                ["runAs"] = Bounded(Text(targetInfo["runAs"]), MaxText),
+                ["requester"] = targetInfo["requester"]?.DeepClone(),
+            };
         // Whole paths only: a shortened path names another file. Paths beyond the limits are
         // left out rather than cut.
         if ((subcall ?? meta)?["resolvedPaths"] is JsonArray paths)
@@ -445,12 +464,20 @@ internal static class ArchiveToolEffects
         {
             // A path the execution could not make absolute is kept apart: it names no file
             // anyone can open.
-            if (NodePathText.IsAbsolute(written))
+            var destination = Text(effect?["node"]);
+            // Copying to @agent returns a physical path on master, or a folder locator in the store.
+            if (destination == AgentStorePaths.Endpoint && NodePathText.IsAbsolute(written))
+                destination = "master";
+            if (
+                NodePathText.IsAbsolute(written)
+                || destination == AgentStorePaths.Endpoint
+                    && written.StartsWith(AgentFolderPaths.Variable + "/", StringComparison.Ordinal)
+            )
                 refs["paths"] = new JsonArray((JsonNode?)written);
             else
                 refs["relativePath"] = written;
-            if (Text(effect?["node"]) is { Length: <= MaxText } writtenNode)
-                refs["node"] = writtenNode;
+            if (destination is { Length: <= MaxText })
+                refs["node"] = destination;
         }
         if (effect?["sent"] is JsonObject sent)
             refs["sent"] = sent.DeepClone();
@@ -586,7 +613,7 @@ internal static class ArchiveToolEffects
                     initiator?.Kind,
                     Bounded(initiator?.Id, MaxText),
                     Bounded(initiator?.From, MaxText),
-                    null,
+                    Text(GrantAttribution(target)?["runId"]),
                     Refs(meta, null, target, toolName, response["response"])
                 )
             );
@@ -658,7 +685,7 @@ internal static class ArchiveToolEffects
             initiator?.Kind,
             Bounded(initiator?.Id, MaxText),
             Bounded(initiator?.From, MaxText),
-            runId,
+            Text(GrantAttribution(target)?["runId"]) ?? runId,
             Refs(null, subcall, target)
         );
     }
@@ -683,7 +710,7 @@ internal static class ArchiveToolEffects
         string? fallbackNode = null
     )
     {
-        var subcall = new JsonObject();
+        var subcall = new JsonObject { ["target"] = target?.DeepClone() };
         if (exec is not null)
             subcall["exec"] = exec.DeepClone();
         if (deliveries is { Count: > 0 })
@@ -712,7 +739,7 @@ internal static class ArchiveToolEffects
             initiator?.Kind,
             Bounded(initiator?.Id, MaxText),
             Bounded(initiator?.From, MaxText),
-            runId,
+            Text(GrantAttribution(target)?["runId"]) ?? runId,
             Refs(null, subcall)
         );
     }
@@ -893,7 +920,7 @@ internal static class ArchiveToolEffects
 
     internal static void WriteMetadata(
         SqliteConnection connection,
-        SqliteTransaction transaction,
+        SqliteTransaction? transaction,
         string key,
         long value
     )

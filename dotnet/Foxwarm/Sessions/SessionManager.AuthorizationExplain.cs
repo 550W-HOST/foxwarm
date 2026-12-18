@@ -19,9 +19,12 @@ internal sealed partial class SessionManager
         SessionOwner caller,
         WorkspaceTools files,
         JsonObject args,
-        CancellationToken token
+        CancellationToken token,
+        WorkspaceTools? candidateFiles = null
     )
     {
+        // The candidate is a file of the Agent's folder where there is no master.
+        candidateFiles ??= files;
         ToolRegistry.Keys(args, ["probes", "policyFilePath", "compare", "compact"]);
         if (
             args["probes"] is not JsonArray probes
@@ -54,7 +57,7 @@ internal sealed partial class SessionManager
                 "explain_tool_authorization",
                 "node",
                 "read",
-                new JsonObject { ["filePath"] = authorization.PolicyPath }
+                new JsonObject { ["filePath"] = authorization.PolicyLocator }
             ),
             files,
             token
@@ -68,12 +71,16 @@ internal sealed partial class SessionManager
                     "explain_tool_authorization",
                     "node",
                     "read",
-                    new JsonObject { ["filePath"] = candidatePath }
-                ),
-                files,
+                    new JsonObject { ["filePath"] = candidatePath },
+                    ExecutionNode: candidateFiles.AgentFolder is { Store: true } ? AgentStorePaths.Endpoint : "master"
+                )
+                {
+                    AgentFolder = candidateFiles.AgentFolder is not null,
+                },
+                candidateFiles,
                 token
             );
-            var bytes = await files.CaptureConfigCandidateAsync(candidatePath, true, token);
+            var bytes = await candidateFiles.CaptureConfigCandidateAsync(candidatePath, true, token);
             try
             {
                 candidate = await ToolAuthorizationYaml.ParseAsync(bytes, token);
@@ -106,7 +113,10 @@ internal sealed partial class SessionManager
             ["probes"] = results,
         };
         if (compare)
+        {
             output["ruleDiff"] = ToolAuthorizationExplain.RuleDiff(active, candidate!);
+            output["grantDiff"] = ToolAuthorizationExplain.GrantDiff(active, candidate!);
+        }
         return output;
     }
 
@@ -190,14 +200,16 @@ internal sealed partial class SessionManager
                     );
                 if (CtlParser.Parse(call) is CtlError error)
                     throw new InvalidDataException(error.Message);
-                resolved = tools.Resolve("ctl", call, CurrentNode(target));
+                resolved = tools.Route(tools.Resolve("ctl", call, CurrentNode(target)), CurrentNode(target), "ctl", call);
+                tools.RequireAvailable(resolved, CurrentNode(target), "ctl", call);
             }
             else
             {
                 // Resolve exactly as `tool call` would for this caller's current Node.
                 if (!call.ContainsKey("args") && !call.ContainsKey("argsJson"))
                     call["args"] = new JsonObject();
-                resolved = tools.Resolve("call_tool", call, CurrentNode(target));
+                resolved = tools.Route(tools.Resolve("call_tool", call, CurrentNode(target)), CurrentNode(target), "call_tool", call);
+                tools.RequireAvailable(resolved, CurrentNode(target), "call_tool", call);
             }
             if (SessionToolExecutor.IsCtlFrontEnd(resolved))
                 throw new InvalidDataException(
@@ -216,7 +228,8 @@ internal sealed partial class SessionManager
             var invocation = resolved.Command is { } command
                 ? "ctl " + command
                 : "ctl tool call";
-            var files = IdentityWorkspace(target);
+            // As dispatch does: an Agent-folder call's facts are the Agent folder's.
+            var files = resolved.AgentFolder ? AgentFolderWorkspace(target) : IdentityWorkspace(target);
             var explained = new List<(string Name, ExplainedVariant Variant)>();
             // The probe's own assessment inspects master paths as it always has; the record keeps
             // what it inspected, and the additions below may use only that.
@@ -281,6 +294,24 @@ internal sealed partial class SessionManager
                     var full = ToolAuthorizationExplain.FullVariant(explained[item].Variant);
                     full["obligations"] = obligations[item];
                     result[explained[item].Name] = full;
+                }
+            if (
+                resolved is { Source: "builtin", Name: "run_skill" }
+                && resolved.Args.ContainsKey("grant")
+            )
+                for (var item = 0; item < variants.Count; item++)
+                {
+                    var resultRow =
+                        compact && variants.Count == 1
+                            ? result
+                            : result[variants[item].Name]!.AsObject();
+                    resultRow["skillRunGrant"] = await ExplainSkillGrantAsync(
+                        caller,
+                        target,
+                        resolved,
+                        variants[item].Policy,
+                        token
+                    );
                 }
             // A variant whose facts give a different plan carries its own.
             var differing = Enumerable
@@ -544,6 +575,62 @@ internal sealed partial class SessionManager
         };
     }
 
+    private async Task<JsonObject> ExplainSkillGrantAsync(
+        SessionOwner caller,
+        SessionOwner target,
+        ResolvedTool resolved,
+        ToolAuthorizationPolicy policy,
+        CancellationToken token
+    )
+    {
+        var result = new JsonObject { ["matched"] = false };
+        try
+        {
+            var grant = RequireSkillRunGrant(policy, SkillRunRequester.For(target), resolved.Args);
+            result["matched"] = true;
+            if (grant.RunAs != caller.Id)
+                await AuthorizeToolAsync(
+                    caller,
+                    new(
+                        "view_session",
+                        "builtin",
+                        "view_session",
+                        new() { ["sessionId"] = grant.RunAs }
+                    ),
+                    null,
+                    token
+                );
+            result["runAs"] = grant.RunAs;
+            try
+            {
+                var entry = await SkillCatalog.ReadGrantedEntryAsync(
+                    grant.Skill,
+                    GrantAgent(policy, grant.Id)!,
+                    token
+                );
+                result["entryAvailable"] = true;
+                result["entryPath"] = entry.Path;
+            }
+            catch (Exception error)
+                when (error
+                        is InvalidDataException
+                            or IOException
+                            or UnauthorizedAccessException
+                            or ArgumentException
+                            or YamlDotNet.Core.YamlException
+                )
+            {
+                result["entryAvailable"] = false;
+            }
+        }
+        catch (Exception error)
+            when (error is ToolAuthorizationDeniedException or ToolApprovalRequiredException)
+        {
+            // The grant's binding is not described without authorization to view the runner.
+        }
+        return result;
+    }
+
     private async Task<ExplainedVariant> ExplainVariantAsync(
         SessionOwner target,
         ResolvedTool resolved,
@@ -554,10 +641,12 @@ internal sealed partial class SessionManager
     {
         try
         {
-            return new(
-                await AssessToolAsync(target, resolved, files, token, global: global),
-                null
-            );
+            if (
+                resolved is { Source: "builtin", Name: "run_skill" }
+                && resolved.Args.ContainsKey("grant")
+            )
+                _ = RequireSkillRunGrant(global, SkillRunRequester.For(target), resolved.Args);
+            return new(await AssessToolAsync(target, resolved, files, token, global: global), null);
         }
         catch (ToolAuthorizationDeniedException denied)
         {

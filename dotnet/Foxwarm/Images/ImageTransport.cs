@@ -203,31 +203,21 @@ internal static class ImageTransport
     }
 }
 
-internal sealed class ImageTransportConverterFactory : JsonConverterFactory
+internal sealed class ImageTransportConverter : JsonConverter<JsonNode>
 {
     public override bool CanConvert(Type typeToConvert) =>
         typeof(JsonNode).IsAssignableFrom(typeToConvert);
 
-    public override JsonConverter CreateConverter(
+    public override JsonNode? Read(
+        ref Utf8JsonReader reader,
         Type typeToConvert,
         JsonSerializerOptions options
-    ) =>
-        (JsonConverter)
-            Activator.CreateInstance(
-                typeof(Converter<>).MakeGenericType(typeToConvert),
-                nonPublic: true
-            )!;
-
-    private sealed class Converter<T> : JsonConverter<T>
-        where T : JsonNode
+    )
     {
-        public override T? Read(
-            ref Utf8JsonReader reader,
-            Type typeToConvert,
-            JsonSerializerOptions options
-        ) => JsonNode.Parse(ref reader) as T;
-
-        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
-            writer.WriteRawValue(ImageTransport.Project(value)?.ToJsonText() ?? "null");
+        var node = JsonNode.Parse(ref reader);
+        return typeToConvert.IsInstanceOfType(node) ? node : null;
     }
+
+    public override void Write(Utf8JsonWriter writer, JsonNode value, JsonSerializerOptions options) =>
+        writer.WriteRawValue(ImageTransport.Project(value)?.ToJsonText() ?? "null");
 }

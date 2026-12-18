@@ -8,7 +8,7 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Channels.WebUi;
 
 /// <summary>Revisioned list/session subscription union, installed before acknowledged snapshots and buffered events.</summary>
-internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs = null)
+internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = null, int backlogLimit = 64 * 1024 * 1024)
 {
     // Match JsonNode.ToJsonString's writer depth, not the serializer's 64-level default.
     private static readonly JsonSerializerOptions SendJson = new()
@@ -101,26 +101,47 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
         var listActive = false;
         var initializing = false;
         var closing = false;
-        var pending = new List<(JsonObject Data, SessionOwner? Owner)>();
+        var pending = new List<(JsonObject Data, SessionOwner? Owner, string? Projection, int Bytes)>();
+        long pendingBytes = 0;
         long queuedBytes = 0;
         string? logsId = null;
         Action? stopLogs = null;
         LogSubscription? requestedLogs = null;
+        // System › Overview: an administrator topic with the same lifetime rules as logs.
+        string? overviewId = null;
+        IDisposable? stopOverview = null;
+        string? requestedOverview = null;
         var output = Channel.CreateUnbounded<(
             long? Revision,
             JsonObject Data,
             int Bytes,
-            string? LogsId
+            string? LogsId,
+            string? Projection,
+            string? OverviewId
         )>();
-        void Queue(long? expected, JsonObject data, string? topic = null)
+        bool Fits(long bytes)
         {
-            var bytes = Encoding.UTF8.GetByteCount(data.ToJsonText());
-            Interlocked.Add(ref queuedBytes, bytes);
-            if (!output.Writer.TryWrite((expected, data, bytes, topic)))
+            if (bytes <= backlogLimit) return true;
+            _ = lifetime.CancelAsync();
+            return false;
+        }
+        static int Size(JsonObject data) => 96 + Encoding.UTF8.GetByteCount(data.ToJsonText());
+        void Queue(long? expected, JsonObject data, string? topic = null, string? projection = null, string? overviewTopic = null)
+        {
+            if (lifetime.IsCancellationRequested) return;
+            var bytes = Size(data);
+            if (!Fits(Interlocked.Add(ref queuedBytes, bytes) + Interlocked.Read(ref pendingBytes)))
+            {
+                Interlocked.Add(ref queuedBytes, -bytes);
+                return;
+            }
+            if (!output.Writer.TryWrite((expected, data, bytes, topic, projection, overviewTopic)))
                 Interlocked.Add(ref queuedBytes, -bytes);
         }
-        bool Subscribed(JsonObject data)
+        bool Subscribed(JsonObject data, string? projection = null)
         {
+            if (projection is not null)
+                return listActive && listIds.Contains(projection);
             if (SessionCatalog.Text(data["sessionId"]) is { } id)
                 return sessionIds.Contains(id);
             if (!listActive)
@@ -134,11 +155,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                     SessionCatalog.Text(row) is { } deleted && listIds.Contains(deleted)
                 ) == true;
         }
-        void Deliver(JsonObject data)
+        void Deliver(JsonObject data, string? projection = null)
         {
             lock (gate)
             {
-                if (!Subscribed(data))
+                if (!Subscribed(data, projection))
                     return;
                 if (initializing)
                 {
@@ -147,11 +168,14 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                         lifetime.Cancel();
                         return;
                     }
+                    var bytes = Size(data);
+                    if (lifetime.IsCancellationRequested || !Fits(pendingBytes + bytes + Interlocked.Read(ref queuedBytes))) return;
+                    pendingBytes += bytes;
                     var id = SessionCatalog.Text(data["sessionId"]);
-                    pending.Add((data, id is null ? null : runtime.Owner(id)));
+                    pending.Add((data, id is null ? null : runtime.Owner(id), projection, bytes));
                 }
                 else
-                    Queue(revision, data);
+                    Queue(revision, data, projection: projection);
             }
         }
         void Changed(SessionRuntimeEvent entry)
@@ -186,16 +210,9 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                 && entry.Kind is SessionEventKind.StateChanged or SessionEventKind.MessageCommitted
             )
             {
-                var row = new SessionListQueries(runtime).Projection(entry.SessionId);
-                if (row is not null)
-                    Deliver(
-                        new JsonObject
-                        {
-                            ["type"] = "session-list-delta",
-                            ["sessions"] = new JsonArray(row),
-                            ["deletedIds"] = new JsonArray(),
-                        }
-                    );
+                // The output pump reads the row at this position in the event stream. No
+                // catalog work runs on the publisher, and invalidation cannot pass its delta.
+                Deliver(new JsonObject { ["type"] = "session-list-delta", ["deletedIds"] = new JsonArray() }, entry.SessionId);
             }
             if (invalidate)
                 Invalidated();
@@ -237,23 +254,54 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
         {
             await foreach (var item in output.Reader.ReadAllAsync(lifetime.Token))
             {
+                var accountedBytes = item.Bytes;
                 try
                 {
                     lock (gate)
                         if (
                             (item.Revision is long expected && expected != revision)
                             || (item.LogsId is not null && item.LogsId != logsId)
+                            || (item.OverviewId is not null && item.OverviewId != overviewId)
                         )
                             continue;
+                    if (item.Projection is { } id)
+                    {
+                        try
+                        {
+                            var rows = await runtime.ProjectionsAsync([id]);
+                            if (rows.Length == 0)
+                                continue;
+                            item.Data["sessions"] = new JsonArray(rows[0]);
+                            // The row now occupies the queue until its send finishes.
+                            accountedBytes = Encoding.UTF8.GetByteCount(item.Data.ToJsonText());
+                            if (!Fits(Interlocked.Add(ref queuedBytes, accountedBytes - item.Bytes) + Interlocked.Read(ref pendingBytes))) return;
+                        }
+                        catch (Exception error)
+                        {
+                            LogUnavailable(error, id);
+                            lifetime.Cancel();
+                            return;
+                        }
+                    }
                     if (BeforeQueuedSend is { } pause)
                         await pause(item.Data, lifetime.Token);
-                    await Send(item.Data, item.Revision, item.LogsId, queued: true);
+                    await Send(
+                        item.Data,
+                        item.Revision,
+                        item.LogsId,
+                        queued: true,
+                        expectedOverviewId: item.OverviewId
+                    );
                     // Logs starts behind the existing applied barrier, never in pending
                     // Session initialization. An unchanged logical ID survives revisions.
                     if (item.Data["type"]?.GetValue<string>() == "subscriptions-applied")
                     {
                         lock (gate)
                         {
+                            // Cleanup cancels the lifetime before it takes the gate to stop the
+                            // topics, so a send that completes after it must not start one.
+                            if (lifetime.IsCancellationRequested)
+                                continue;
                             if (
                                 item.Revision == revision
                                 && requestedLogs is { } request
@@ -272,15 +320,45 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                                         !lifetime.IsCancellationRequested
                                         && socket.State == WebSocketState.Open
                                         && Interlocked.Read(ref queuedBytes)
-                                            < WebUiLogFile.SocketBufferBytes
+                                            < WebUiLogs.SocketBufferBytes
                                 );
+                            }
+                            if (
+                                item.Revision == revision
+                                && requestedOverview is { } overview
+                                && overviewId is null
+                            )
+                            {
+                                // Set first: the feed may send its snapshot before Subscribe returns.
+                                overviewId = overview;
+                                try
+                                {
+                                    stopOverview = runtime.Manager.Overview.Subscribe(
+                                        overview,
+                                        frame =>
+                                        {
+                                            if (Volatile.Read(ref overviewId) == overview)
+                                                Queue(null, frame, overviewTopic: overview);
+                                        },
+                                        () =>
+                                            !lifetime.IsCancellationRequested
+                                            && socket.State == WebSocketState.Open
+                                            && Interlocked.Read(ref queuedBytes)
+                                                < WebUiLogFile.SocketBufferBytes
+                                    );
+                                }
+                                catch (ObjectDisposedException)
+                                {
+                                    // Main is stopping.
+                                    overviewId = null;
+                                }
                             }
                         }
                     }
                 }
                 finally
                 {
-                    Interlocked.Add(ref queuedBytes, -item.Bytes);
+                    Interlocked.Add(ref queuedBytes, -accountedBytes);
                 }
             }
         }
@@ -348,9 +426,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                     break;
                 }
                 LogSubscription? logRequest;
+                string? overviewRequest;
                 try
                 {
                     logRequest = ParseLogs(input["logs"]);
+                    overviewRequest = ParseOverview(input["overview"]);
                 }
                 catch (FormatException error)
                 {
@@ -368,6 +448,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                         active
                         || requestedList.Length > 0
                         || input["logs"] is not null
+                        || input["overview"] is not null
                         || requestedSessions.Any(id => !scoped.Allows(id))
                     )
                 )
@@ -380,11 +461,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                     scoped?.Bind(requestedId);
                 var resolvedSemantic = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
                 foreach (var chunk in requestedSessions.Chunk(200))
-                foreach (var pair in runtime.Catalog.ResolveMany(chunk))
+                foreach (var pair in await runtime.Catalog.QueryAsync(() => runtime.Catalog.ResolveMany(chunk)))
                     resolvedSemantic[pair.Key] = pair.Value;
                 var resolvedList = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
                 foreach (var chunk in requestedList.Chunk(200))
-                foreach (var pair in runtime.Catalog.ResolveMany(chunk))
+                foreach (var pair in await runtime.Catalog.QueryAsync(() => runtime.Catalog.ResolveMany(chunk)))
                     resolvedList[pair.Key] = pair.Value;
                 var listCanonical = resolvedList
                     .Values.Select(row => SessionCatalog.Text(row["sessionId"]))
@@ -402,9 +483,15 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                         logsId = null;
                     }
                     requestedLogs = logRequest;
+                    if (overviewId != overviewRequest)
+                    {
+                        stopOverview?.Dispose();
+                        stopOverview = null;
+                        overviewId = null;
+                    }
+                    requestedOverview = overviewRequest;
                     revision = requested;
-                    if (!initializing)
-                        pending.Clear();
+                    if (!initializing) { pending.Clear(); pendingBytes = 0; }
                     initializing = true;
                     sessionIds = requestedSessions
                         .Select(id =>
@@ -416,7 +503,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                     listIds = listCanonical.ToHashSet(StringComparer.Ordinal);
                     listActive = active;
                     // A superseding initialization carries only still-subscribed events.
-                    pending.RemoveAll(item => !Subscribed(item.Data));
+                    pending.RemoveAll(item => !Subscribed(item.Data, item.Projection));
+                    pendingBytes = pending.Sum(item => (long)item.Bytes);
                 }
                 CancellationTokenSource? previous;
                 lock (gate)
@@ -475,6 +563,9 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                 stopLogs?.Invoke();
                 stopLogs = null;
                 logsId = null;
+                stopOverview?.Dispose();
+                stopOverview = null;
+                overviewId = null;
             }
             output.Writer.TryComplete();
             Task[] work;
@@ -647,7 +738,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                                     .Select(id => (JsonNode?)JsonValue.Create(id))
                                     .ToArray()
                             ),
-                            ["sessions"] = view.ProjectionRows(listCanonical),
+                            ["sessions"] = await view.ProjectionRowsAsync(listCanonical),
                         },
                         requested
                     );
@@ -696,9 +787,10 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                 {
                     if (revision != requested || attempt.IsCancellationRequested)
                         return;
+                    pendingBytes = 0; // Transfer the retained events to the sender under the same gate.
                     foreach (var item in pending)
                         if (
-                            Subscribed(item.Data)
+                            Subscribed(item.Data, item.Projection)
                             && (
                                 SessionCatalog.Text(item.Data["sessionId"]) is not { } id
                                 || (
@@ -713,7 +805,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                                 )
                             )
                         )
-                            Queue(requested, item.Data);
+                            Queue(requested, item.Data, projection: item.Projection);
                     pending.Clear();
                     Queue(
                         requested,
@@ -756,7 +848,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
             JsonObject data,
             long? expectedRevision = null,
             string? expectedLogsId = null,
-            bool queued = false
+            bool queued = false,
+            string? expectedOverviewId = null
         )
         {
             scoped?.Require();
@@ -772,8 +865,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                 Foxwarm.Images.ImageTransport.Project(data),
                 SendJson
             );
-            if (!queued)
-                Interlocked.Add(ref queuedBytes, bytes.Length);
+            if (!queued && !Fits(Interlocked.Add(ref queuedBytes, bytes.Length) + Interlocked.Read(ref pendingBytes)))
+            {
+                Interlocked.Add(ref queuedBytes, -bytes.Length);
+                return;
+            }
             try
             {
                 await sendGate.WaitAsync(lifetime.Token);
@@ -785,6 +881,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                             closing
                             || (expectedRevision is long expected && expected != revision)
                             || (expectedLogsId is not null && expectedLogsId != logsId)
+                            || (expectedOverviewId is not null && expectedOverviewId != overviewId)
                         )
                             return;
                     scoped?.Require();
@@ -837,6 +934,22 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
             await Send(new JsonObject { ["type"] = "protocol-error", ["message"] = message });
             await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, message, lifetime.Token);
         }
+    }
+
+    // `overview: {id}` subscribes this socket to System › Overview under that logical ID.
+    private static string? ParseOverview(JsonNode? raw)
+    {
+        if (raw is null)
+            return null;
+        if (
+            raw is not JsonObject obj
+            || obj.Count != 1
+            || obj["id"] is not JsonValue id
+            || !id.TryGetValue<string>(out var text)
+            || text.Length is 0 or > 128
+        )
+            throw new FormatException("Invalid overview subscription.");
+        return text;
     }
 
     private static LogSubscription? ParseLogs(JsonNode? raw)

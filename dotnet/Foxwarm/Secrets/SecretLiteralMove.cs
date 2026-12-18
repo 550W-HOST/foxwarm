@@ -143,7 +143,7 @@ internal static class SecretLiteralMove
             {
                 if (!node.Anchor.IsEmpty)
                     throw new InvalidDataException(
-                        $"{location.Display} is shared through a YAML anchor; edit it in Setup or the file."
+                        $"{location.Display} is shared through a YAML anchor; edit it in the Management Center or the file."
                     );
                 node = segment.StartsWith('[')
                     ? node is YamlSequenceNode sequence
@@ -168,7 +168,7 @@ internal static class SecretLiteralMove
                 || scalar.Value != literal
             )
                 throw new InvalidDataException(
-                    $"{location.Display} is not a single-line value written directly in the file; edit it in Setup or the file."
+                    $"{location.Display} is not a single-line value written directly in the file; edit it in the Management Center or the file."
                 );
             ranges.Add(((int)scalar.Start.Index, (int)scalar.End.Index));
         }
@@ -181,7 +181,7 @@ internal static class SecretLiteralMove
             Set(expected, location.Path, JsonValue.Create(reference));
         if (!JsonNode.DeepEquals(expected, ConfigurationYaml.Parse(rewritten, label)))
             throw new InvalidDataException(
-                $"The {label} file could not be rewritten safely; edit it in Setup or the file."
+                $"The {label} file could not be rewritten safely; edit it in the Management Center or the file."
             );
         return rewritten;
     }
@@ -221,7 +221,7 @@ internal static class SecretLiteralMove
                 );
             if (field[0] == "url" && definition["oauth"] is not null)
                 throw new InvalidDataException(
-                    $"{location.Display} identifies the server's OAuth sign-in; edit it in Setup."
+                    $"{location.Display} identifies the server's OAuth sign-in; edit it in Management Center › MCP."
                 );
             var value = Literal(At(definition, field), location);
             if (literal is not null && literal != value)

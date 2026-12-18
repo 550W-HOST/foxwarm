@@ -6,11 +6,17 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Models;
 
 internal sealed class ResponsesWsTransport(
+    // The runtime's policy; file mode passes EgressPolicy.Unguarded.
+    Foxwarm.Net.EgressPolicy egress,
     TimeProvider? clock = null,
     Action<JsonObject>? diagnostics = null,
     ModelConfiguration? configuration = null
 ) : IAsyncDisposable
 {
+    private readonly Foxwarm.Net.EgressPolicy egress = egress;
+
+    internal Foxwarm.Net.EgressPolicy Egress => egress;
+
     internal TimeProvider Clock { get; } = clock ?? TimeProvider.System;
     private readonly object gate = new();
     private readonly List<Chain> idle = [];
@@ -297,7 +303,7 @@ internal sealed class ResponsesWsTransport(
         {
             if (resource is null)
             {
-                var socket = new ClientWebSocket();
+                var socket = Foxwarm.Net.EgressHttp.WebSocket();
                 socket.Options.KeepAliveInterval =
                     settings.KeepAliveMs == 0
                         ? Timeout.InfiniteTimeSpan
@@ -306,7 +312,7 @@ internal sealed class ResponsesWsTransport(
                 socket.Options.CollectHttpResponseDetails = true;
                 foreach (var (name, value) in headers)
                     socket.Options.SetRequestHeader(name, value);
-                var invoker = new HttpMessageInvoker(new WsHandshakeHeaders(headers));
+                var invoker = new HttpMessageInvoker(WsHandshakeHeaders.Create(headers, egress));
                 resource = new ResponsesWsResource(
                     this,
                     socket,
@@ -327,7 +333,28 @@ internal sealed class ResponsesWsTransport(
                 }
                 try
                 {
-                    await socket.ConnectAsync(uri, invoker, deadline.Token).ConfigureAwait(false);
+                    await Foxwarm.Net.EgressHttp
+                        .ConnectWebSocketAsync(
+                            egress,
+                            Foxwarm.Net.EgressPurpose.Model,
+                            socket,
+                            uri,
+                            invoker,
+                            deadline.Token
+                        )
+                        .ConfigureAwait(false);
+                }
+                catch (Exception error)
+                    when (
+                        !caller.IsCancellationRequested
+                        && !deadline.IsCancellationRequested
+                        && Foxwarm.Net.EgressDeniedException.Find(error) is { } denied
+                    )
+                {
+                    throw ModelAttemptFailure.Refused(
+                        denied,
+                        "OpenAI Responses WebSocket handshake failed."
+                    );
                 }
                 catch (Exception error)
                     when (!caller.IsCancellationRequested && !deadline.IsCancellationRequested)
@@ -338,6 +365,11 @@ internal sealed class ResponsesWsTransport(
                                 socket.HttpStatusCode != 0
                                     ? " (HTTP " + (int)socket.HttpStatusCode + ")."
                                     : "."
+                            )
+                            + (
+                                Foxwarm.Net.EgressCertificateException.Find(error) is { } chain
+                                    ? " " + chain.Message
+                                    : ""
                             ),
                         "request-error",
                         true,
@@ -534,9 +566,24 @@ internal sealed record WsPendingCompletion(
     Action<IReadOnlyList<JsonNode?>?> Finalize
 );
 
-internal sealed class WsHandshakeHeaders(IReadOnlyDictionary<string, string> headers)
-    : DelegatingHandler(new SocketsHttpHandler { UseCookies = false })
+internal sealed class WsHandshakeHeaders(
+    IReadOnlyDictionary<string, string> headers,
+    HttpMessageHandler inner
+) : DelegatingHandler(inner)
 {
+    internal static WsHandshakeHeaders Create(
+        IReadOnlyDictionary<string, string> headers,
+        Foxwarm.Net.EgressPolicy egress
+    ) =>
+        new(
+            headers,
+            Foxwarm.Net.EgressHttp.Handler(
+                egress,
+                Foxwarm.Net.EgressPurpose.Model,
+                new Foxwarm.Net.EgressHandlerOptions { UseCookies = false }
+            )
+        );
+
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken token

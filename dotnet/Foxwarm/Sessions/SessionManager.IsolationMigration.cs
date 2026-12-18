@@ -21,8 +21,10 @@ internal sealed partial class SessionManager
         "paused",
     ];
 
+    // An Agent store has the canonical layout only, so its main never shares the workspace.
     private bool RetainedMainLayout(string agent) =>
         agent == "main"
+        && agents.PhysicalFolders
         && Path.GetFullPath(agents.AgentDirectory(agent)) == Path.GetFullPath(toolWorkspace);
 
     /// <summary>
@@ -95,7 +97,7 @@ internal sealed partial class SessionManager
         int? minimum = null;
         try
         {
-            minimum = AgentCatalog.MinimumReaderVersion(agents.InstallationPath);
+            minimum = agents.MinimumReaderVersion();
         }
         catch (Exception error) when (error is InvalidDataException or IOException) { }
         var result = new JsonObject

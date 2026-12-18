@@ -120,6 +120,11 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
         {origin && <span className="text-xs text-fw-text-muted">· {origin}</span>}
         {timeLeft && !simple && <span data-approval-deadline className="ml-auto text-xs text-fw-text-muted">{timeLeft}</span>}
       </div>
+      {record.grantId && (
+        <div className="mt-1 break-all text-xs text-fw-text-muted">
+          {t('approvals.grantDetails', { grant: record.grantId, requester: record.requester?.session ?? record.requester?.externalId ?? '', runner: record.runAs ?? '' })}
+        </div>
+      )}
       {record.summary && <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs text-fw-text">{record.summary}</div>}
       {workingDirectory && <div data-approval-cwd className="mt-0.5 min-w-0 truncate font-mono text-xs text-fw-text-muted" title={workingDirectory}>{workingDirectory}</div>}
       {!!targets.length && (
@@ -143,7 +148,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {record.rules.map(rule => (
             <li key={`${rule.layer}:${rule.id}`} className="min-w-0 break-words">
               <span className="text-fw-text">{rule.id === 'defaultAction' ? t('approvals.rule.default') : t('approvals.rule.id', { id: rule.id })}</span>
-              {rule.layer !== 'global' && <span> · {rule.layer.startsWith('agent:') ? t('approvals.rule.agentLayer', { agent: rule.layer.slice('agent:'.length) }) : rule.layer}</span>}
+              {rule.layer !== 'global' && <span> · {rule.layer === 'ceiling' ? t('approvals.rule.ceiling') : rule.layer.startsWith('agent:') ? t('approvals.rule.agentLayer', { agent: rule.layer.slice('agent:'.length) }) : rule.layer}</span>}
               {rule.reason && <span> — {rule.reason}</span>}
             </li>
           ))}

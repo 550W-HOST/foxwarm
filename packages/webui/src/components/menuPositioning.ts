@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+
+/** A retained surface can leave the document while its overlays still portal to the body. */
+export const OverlayOwnerVisible = createContext(true)
 
 export type HorizontalViewportBounds = {
   left: number
@@ -144,6 +147,11 @@ export function listenForFocusIntoFrame(onDismiss: () => void): () => void {
  * resize. Scrolling never dismisses: a menu anchored to an element follows it
  * (`useAnchorBox`), and a menu opened at a point stays there, so a streaming
  * Chat or a list settling underneath doesn't close it.
+ *
+ * Presses are seen in the capture phase, so a control that stops its press from
+ * propagating (pane toolbar buttons, tab close buttons, another menu's trigger)
+ * still closes the menu. A press inside `menuRef` or `insideRefs`, such as on
+ * the menu's own trigger, is left to its owner.
  */
 export function useMenuDismissal({
   open,
@@ -154,14 +162,18 @@ export function useMenuDismissal({
 }: {
   open: boolean
   menuRef: RefObject<HTMLElement | null>
-  insideRefs?: ReadonlyArray<RefObject<HTMLElement | null>>
+  insideRefs?: ReadonlyArray<RefObject<Element | null>>
   onDismiss: () => void
   escape?: boolean
 }) {
   // Owners pass a new closure every render; the listeners call the latest one
   // without subscribing again.
+  const ownerVisible = useContext(OverlayOwnerVisible)
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
+  useLayoutEffect(() => {
+    if (open && !ownerVisible) dismissRef.current()
+  }, [open, ownerVisible])
   useEffect(() => {
     if (!open) return
     const dismiss = () => dismissRef.current()
@@ -173,15 +185,15 @@ export function useMenuDismissal({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (escape && event.key === 'Escape') dismiss()
     }
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('touchstart', handlePointerDown)
+    document.addEventListener('mousedown', handlePointerDown, true)
+    document.addEventListener('touchstart', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown)
     window.addEventListener('resize', dismiss)
     const stopFrameFocus = listenForFocusIntoFrame(dismiss)
     return () => {
       stopFrameFocus()
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('touchstart', handlePointerDown)
+      document.removeEventListener('mousedown', handlePointerDown, true)
+      document.removeEventListener('touchstart', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('resize', dismiss)
     }

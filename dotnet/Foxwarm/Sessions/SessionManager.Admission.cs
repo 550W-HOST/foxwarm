@@ -1,3 +1,4 @@
+using Foxwarm.Limits;
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -10,6 +11,7 @@ internal sealed partial class SessionManager
     {
         internal readonly bool Creating = creating;
         internal bool CatalogCreated;
+        internal bool CreatedCold;
         internal bool Retired,
             Retiring;
         internal readonly TaskCompletionSource<SessionOwner> Owner = new(
@@ -18,6 +20,22 @@ internal sealed partial class SessionManager
         internal readonly TaskCompletionSource Finished = new(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
+
+        // The latest semantic admission (monotonic milliseconds) and a count of admissions,
+        // which orders admissions within one clock tick; both change under lifecycle.
+        internal long LastUse = Environment.TickCount64;
+        internal long Uses;
+        internal int ActiveUses;
+
+        // When the owner was published (monotonic milliseconds): the start of its publication
+        // grace against memory pressure, which lookups don't renew.
+        internal long Published;
+
+        internal void Touch()
+        {
+            LastUse = Environment.TickCount64;
+            Uses++;
+        }
     }
 
     private readonly Dictionary<string, IdentitySlot> identities = new(StringComparer.Ordinal);
@@ -49,6 +67,10 @@ internal sealed partial class SessionManager
     internal Func<string, CancellationToken, Task>? BeforeAdmissionRead { get; set; }
     internal Action<string>? AdmissionReadObserved { get; set; }
 
+    // Observes a cold load starting to read its history, after its owner admission.
+    internal Action<SessionOwner>? OwnerLookupReturned { get; set; }
+    internal Action<string>? HistoryReadStarting { get; set; }
+
     internal async Task<SessionOwner?> GetExistingAsync(
         string requestedId,
         CancellationToken cancellationToken = default,
@@ -70,6 +92,8 @@ internal sealed partial class SessionManager
                     throw new HostShuttingDownException();
                 identityMoveClaims.TryGetValue(requestedId, out moving);
                 identities.TryGetValue(requestedId, out slot);
+                if (slot is not null)
+                    slot.Touch();
             }
             if (moving is not null && moving != owningIdentityMove.Value)
             {
@@ -86,10 +110,11 @@ internal sealed partial class SessionManager
                 var owner = await slot.Owner.Task.WaitAsync(cancellationToken);
                 await WaitForIdentityMutationAsync(owner.Id, cancellationToken);
                 owner.Entry.RequireIdentityAuthority();
+                OwnerLookupReturned?.Invoke(owner);
                 return owner;
             }
             // Main identity resolution may read SQLite. It never runs under the owner registry gate.
-            var canonical = SessionCatalog.Text(Catalog.Resolve(requestedId)["sessionId"]);
+            var canonical = await Catalog.QueryAsync(() => SessionCatalog.Text(Catalog.Resolve(requestedId)["sessionId"]));
             string? id = null;
             bool start = false;
             lock (lifecycle)
@@ -118,6 +143,8 @@ internal sealed partial class SessionManager
                             start = true;
                         }
                     }
+                    if (slot is not null)
+                        slot.Touch();
                 }
             }
             if (moving is not null && moving != owningIdentityMove.Value)
@@ -132,6 +159,7 @@ internal sealed partial class SessionManager
             var admitted = await slot!.Owner.Task.WaitAsync(cancellationToken);
             await WaitForIdentityMutationAsync(admitted.Id, cancellationToken);
             admitted.Entry.RequireIdentityAuthority();
+            OwnerLookupReturned?.Invoke(admitted);
             return admitted;
         }
     }
@@ -143,11 +171,57 @@ internal sealed partial class SessionManager
         await GetExistingAsync(id, cancellationToken)
         ?? throw new InvalidDataException($"Session `{id}` not found.");
 
+    // A short-lived use prevents idle retirement across lookup and effect. Deletion, identity
+    // moves and shutdown retain their own admission rules; none wait for this residency lease.
+    internal sealed class OwnerUse(SessionOwner owner, Action release) : IDisposable
+    {
+        private Action? end = release;
+        internal SessionOwner Owner => owner;
+        public void Dispose() => Interlocked.Exchange(ref end, null)?.Invoke();
+    }
+
+    internal OwnerUse? TryUseOwner(SessionOwner owner)
+    {
+        lock (lifecycle)
+        {
+            if (!IsCurrentOwner(owner) || !identities.TryGetValue(owner.Id, out var slot))
+                return null;
+            slot.ActiveUses++;
+            return new(owner, () =>
+            {
+                bool lastUse;
+                lock (lifecycle)
+                    lastUse = --slot.ActiveUses == 0;
+                if (lastUse)
+                    admission?.HotOwners.OwnerMayBeIdle();
+            });
+        }
+    }
+
+    internal async Task<OwnerUse?> UseExistingAsync(string id, CancellationToken token = default,
+        bool acceptedScriptDelivery = false)
+    {
+        while (await GetExistingAsync(id, token, acceptedScriptDelivery: acceptedScriptDelivery) is { } owner)
+        {
+            token.ThrowIfCancellationRequested();
+            if (TryUseOwner(owner) is { } use)
+                return use;
+        }
+        return null;
+    }
+
+    internal async Task<OwnerUse> UseRequiredAsync(string id, CancellationToken token = default) =>
+        await UseExistingAsync(id, token) ?? throw new InvalidDataException($"Session `{id}` not found.");
+
     private async Task LoadOwnerAsync(string id, IdentitySlot slot, bool acceptedScriptDelivery = false)
     {
+        HotOwnerBudget.Charge? charge = null;
+        IDisposable? hydration = null;
         try
         {
-            var token = acceptedScriptDelivery ? CancellationToken.None : admissionStop.Token;
+            // A delivery accepted before a normal stop may finish its cold load. A failed
+            // hosted startup cancels that generation's load even when no other caller waits.
+            var token = acceptedScriptDelivery ? producers?.StartupAborted ?? CancellationToken.None : admissionStop.Token;
             token.ThrowIfCancellationRequested();
             if (BeforeAdmissionRead is { } before)
                 await before(id, token);
@@ -163,6 +237,18 @@ internal sealed partial class SessionManager
                     "Catalog Session binding is unsupported or its Agent is missing."
                 );
             var store = MakeStore(id, agent);
+            // Owner admission before the history is read: room in the tenant's and the
+            // replica's hot-owner budgets for the persisted history, then one of the tenant's
+            // hydration slots, so waiting loads hold no history.
+            if (Admission is { } limits)
+            {
+                charge = await ReserveHotOwnerAsync(
+                    await store.PersistedHistoryBytesAsync(token) ?? 0,
+                    token
+                );
+                hydration = await limits.Hydrations.EnterAsync(token);
+            }
+            HistoryReadStarting?.Invoke(id);
             var snapshot =
                 await store.LoadAsync(id)
                 ?? throw new SessionAuthorityUnavailableException(
@@ -183,6 +269,8 @@ internal sealed partial class SessionManager
                 ? RecoverBusySnapshot(snapshot, ExpiredApprovalText(expired))
                 : snapshot;
             token.ThrowIfCancellationRequested();
+            // The loaded history's own estimate; growth beyond the reservation doesn't wait.
+            charge?.Resize(HotOwnerBudget.Estimate(HistoryJsonBytes(snapshot.History)));
             var owner = MakeSession(id, agent, store);
             owner.Registry.Add(id, snapshot);
             BindMutations(owner);
@@ -192,8 +280,10 @@ internal sealed partial class SessionManager
                 SessionCatalog.Text(row["lastReplyExcerpt"]) is null
                 && SessionReplyExcerpt.FromHistory(snapshot.History) is { } excerpt
             )
-                Catalog.SetLastReplyExcerptIfNull(id, excerpt);
-            PublishOwner(owner, slot, acceptedScriptDelivery);
+                await Catalog.SetLastReplyExcerptIfNullAsync(id, excerpt);
+            // The charge becomes the resident owner's at its registry insertion.
+            PublishOwner(owner, slot, acceptedScriptDelivery, charge);
+            charge = null;
             if (servicesReady && !IsDeletionClaimed(owner.Id))
                 WaitTransition(owner.Id);
         }
@@ -203,6 +293,10 @@ internal sealed partial class SessionManager
         }
         finally
         {
+            // A charge not taken over by a resident owner returns.
+            if (charge is not null && !OwnsHotCharge(charge))
+                charge.Dispose();
+            hydration?.Dispose();
             slot.Finished.TrySetResult();
         }
     }
@@ -301,7 +395,12 @@ internal sealed partial class SessionManager
             Foxwarm.Nodes.NodeProviderRegistry.ValidateId(node);
     }
 
-    private void PublishOwner(SessionOwner owner, IdentitySlot slot, bool acceptedScriptDelivery = false)
+    private void PublishOwner(
+        SessionOwner owner,
+        IdentitySlot slot,
+        bool acceptedScriptDelivery = false,
+        HotOwnerBudget.Charge? charge = null
+    )
     {
         lock (lifecycle)
         {
@@ -315,6 +414,10 @@ internal sealed partial class SessionManager
                 || !sessions.TryAdd(owner.Id, owner)
             )
                 throw new InvalidOperationException("Session identity collision after validation.");
+            // The resident owner holds its hot-owner charge from here on, whatever happens next.
+            RecordHotCharge(owner, charge);
+            slot.Touch();
+            slot.Published = slot.LastUse;
         }
         owner.EnableCommittedNotifications();
         try
@@ -367,7 +470,24 @@ internal sealed partial class SessionManager
         }
         try
         {
-            return await action();
+            var owner = await action();
+            if (!slot.CreatedCold) return owner;
+            // The catalog and authority are durable. Drop this creation claim and share
+            // ordinary cold admission with concurrent lookups, including existing joiners.
+            owner = null!;
+            lock (lifecycle) identities.Remove(id);
+            slot.Finished.TrySetResult();
+            try
+            {
+                var loaded = await RequiredAsync(id);
+                slot.Owner.TrySetResult(loaded);
+                return loaded;
+            }
+            catch (Exception error)
+            {
+                slot.Owner.TrySetException(error); // Ordinary lookup waiters receive the cold-load failure.
+                throw new CommittedSessionCreationException(id, $"Session '{id}' was created, but it couldn't be opened yet. Open it again in a moment.", error);
+            }
         }
         catch (Exception error)
         {

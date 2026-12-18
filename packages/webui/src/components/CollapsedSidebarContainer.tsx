@@ -6,13 +6,12 @@ interface CollapsedSidebarContainerProps {
   currentSession: string
   onSelectSession: (sessionId: string) => void
   onCreateSession: () => void
-  onSelectSearch: () => void
-  onSelectArchitecture?: () => void
-  activeView?: 'system' | 'tasks' | 'proposals' | 'search'
+  onOpenSearch: () => void
+  onSelectManagement?: () => void
+  activeView?: 'management' | 'proposals'
   onSelectSetup: () => void
   onSelectLogs: () => void
   setupActive?: boolean
-  onSelectTasks?: () => void
   onSelectProposals?: () => void
   openProposalCount?: number
   onToggleCollapsed: () => void
@@ -28,5 +27,5 @@ export default function CollapsedSidebarContainer(props: CollapsedSidebarContain
     includeIdleWatches: false,
   })
 
-  return <CollapsedSidebar {...props} sessions={collapsedSessions.sessions} />
+  return <CollapsedSidebar {...props} sessions={collapsedSessions.sessions} loadState={collapsedSessions.loadState} onRetryLoad={collapsedSessions.retryLoad} />
 }

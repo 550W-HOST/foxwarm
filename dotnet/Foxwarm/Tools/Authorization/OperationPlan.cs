@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Tools;
 
@@ -8,6 +9,7 @@ namespace Foxwarm.Tools;
 internal sealed record PlanContext(string CurrentNode)
 {
     internal string? PolicyPath { get; init; }
+    internal Func<string, string?>? SkillGrantAgent { get; init; }
 
     // The authorization subtree of a Node, the Node first (node_remove cascades).
     internal Func<string, IReadOnlyList<string>?>? Subtree { get; init; }
@@ -23,6 +25,9 @@ internal sealed record PlanContext(string CurrentNode)
 
     // The memory directory of an Agent, and the Agent of a Session; null when unknown.
     internal Func<string, string?>? MemoryDirectory { get; init; }
+
+    // Where Agent memory copies read and write: master, or the Agent store's endpoint.
+    internal string? MemoryNode { get; init; }
     internal Func<string, string?>? SessionAgent { get; init; }
 
     // The Node a new Session of an Agent starts on without an explicit or inherited Node (its
@@ -450,6 +455,9 @@ internal sealed partial record OperationPlan(
 
         private string? NodeTarget => facts?.NodeTargets is { Count: > 0 } nodes ? nodes[0] : null;
 
+        // Where a configuration candidate is read: master, or the Agent store's folder.
+        private string CandidateNode => context.MemoryNode ?? "master";
+
         private string? Action => SessionWait.Text(args["action"]);
 
         // A Session reference as handlers and target resolution trim it.
@@ -498,11 +506,17 @@ internal sealed partial record OperationPlan(
                 case "channel":
                     return Foxwarm.Channels.ChannelRegistry.FileDeliveryTarget(args).Length > 0;
                 case "agent-scope":
-                    return Text("sessionId") is null
-                        && Text("vector_query") is not null
-                        && SessionWait.Text(args["scope"]) != "current-session";
+                    // Like the recall Session-target resolver: naming an Agent is always a search
+                    // of that Agent (the handler refuses it with anything narrower).
+                    return args.ContainsKey("agentName")
+                        || Text("sessionId") is null
+                            && Text("vector_query") is not null
+                            && SessionWait.Text(args["scope"]) != "current-session";
                 case "default-cwd-probe":
                     if (Action != "select")
+                        return false;
+                    // Clearing the selection without master selects no Node: no default cwd.
+                    if (facts?.NodeTargets is { Count: 0 })
                         return false;
                     if (NodeTarget is not { } node || context.DefaultCwdProbe is not { } probe)
                         return null;
@@ -515,6 +529,15 @@ internal sealed partial record OperationPlan(
                 case "invalid-plan":
                     // Known only after the plan is parsed and validated.
                     return null;
+                case "granted-run":
+                    return Text("runId")
+                            ?.StartsWith(
+                                ToolScriptRunStore.GrantRunPrefix,
+                                StringComparison.Ordinal
+                            ) == true;
+                case "skill-grant-probe":
+                    return args["probes"] is JsonArray probes
+                        && probes.OfType<JsonObject>().Any(IsSkillGrantProbe);
                 case "model-request":
                     // Known only when the script calls the model.
                     return null;
@@ -545,6 +568,16 @@ internal sealed partial record OperationPlan(
                     gaps.Add("unknown condition " + when);
                     return null;
             }
+        }
+
+        private static bool IsSkillGrantProbe(JsonObject probe)
+        {
+            var command = probe.ContainsKey("command");
+            var described = command ? CtlParser.Describe(probe) : CtlParser.DescribeCall(probe);
+            if (!command && described is { Source: "builtin", Name: "ctl" })
+                described = CtlParser.Describe(described.Args);
+            return described is { Source: "builtin", Name: "run_skill", Args: { } args }
+                && args.ContainsKey("grant");
         }
 
         // The items a template expands over.
@@ -708,6 +741,9 @@ internal sealed partial record OperationPlan(
                 case "memory-target":
                     value = MemoryRoot(SessionWait.Text(args["agentName"]));
                     return value is not null;
+                case "memory-node":
+                    value = context.MemoryNode;
+                    return value is not null;
                 case "agent-main-node":
                     // The new Agent's main Session: no initial Node, so its effective default.
                     value = SessionCreationDefaults.PlacedNode(
@@ -774,6 +810,11 @@ internal sealed partial record OperationPlan(
                         ? context.PairingNodeId?.Invoke(pendingId, SessionWait.Text(args["nodeId"]))
                         : null;
                     return value is not null;
+                // A selection's Node; a cleared selection without master has none, which is known.
+                case "select-node":
+                    value = NodeTarget;
+                    omit = value is null && facts?.NodeTargets is { Count: 0 };
+                    return value is not null || omit;
                 case "node-target":
                 case "node-target?":
                     value = NodeTarget;
@@ -849,6 +890,11 @@ internal sealed partial record OperationPlan(
                     return value is not null;
                 case "agent-or-caller":
                     value = ChildAgent();
+                    return value is not null;
+                case "skill-grant-agent":
+                    value = Text("grant") is { } grant
+                        ? context.SkillGrantAgent?.Invoke(grant)
+                        : null;
                     return value is not null;
                 case "named-agent":
                     // An Agent named by agentName, else the caller's.
@@ -1227,6 +1273,16 @@ internal sealed partial record OperationPlan(
                 case (_, "plan-read") when Text("argsFilePath") is string plan:
                     yield return Planned(request: Read("read", plan, context.CurrentNode));
                     break;
+                case (_, "grant-admission"):
+                    yield return Planned(
+                        gap: "the original request comes from the requester's granted run record"
+                    );
+                    break;
+                case (_, "grant-runner-view"):
+                    yield return Planned(
+                        gap: "the execution Session comes from the grant matched for a probe"
+                    );
+                    break;
                 case (_, "probe-view"):
                     // A probe of the caller itself needs no view (aliases resolve at run time).
                     var probes = (Items("probe-sessions") ?? [])
@@ -1243,6 +1299,12 @@ internal sealed partial record OperationPlan(
                                 new JsonObject { ["sessionId"] = probe }
                             )
                         );
+                    break;
+                case (_, "skill-read"):
+                    if (args.ContainsKey("content"))
+                        yield return Planned(gap: "the existing shared skill is determined at run time");
+                    else if (Proposals.ProposalTools.SharedSkillRead(args) is { } load)
+                        yield return Planned(request: load);
                     break;
                 case (_, "target-view"):
                     // review_session of another Session views it first; the caller's own needs
@@ -1273,13 +1335,13 @@ internal sealed partial record OperationPlan(
                     break;
                 case (_, "candidate-read")
                     when resolved.Name == "set_config" && Text("filePath") is string candidate:
-                    yield return Planned(request: Read("set_config", candidate, "master"));
+                    yield return Planned(request: Read("set_config", candidate, CandidateNode));
                     break;
                 case (_, "policy-read") when context.PolicyPath is string policy:
                     yield return Planned(request: Read(invocation, policy, "master"));
                     break;
                 case (_, "candidate-read") when Text("policyFilePath") is string policyCandidate:
-                    yield return Planned(request: Read(invocation, policyCandidate, "master"));
+                    yield return Planned(request: Read(invocation, policyCandidate, CandidateNode));
                     break;
                 case (_, "file-read") when Text("filePath") is string secretFile:
                     yield return Planned(request: Read("read", secretFile, context.CurrentNode));
@@ -1309,6 +1371,9 @@ internal sealed partial record OperationPlan(
         }
 
         private static ResolvedTool Read(string invocation, string path, string node) =>
-            new(invocation, "node", "read", new JsonObject { ["filePath"] = path }, ExecutionNode: node);
+            new(invocation, "node", "read", new JsonObject { ["filePath"] = path }, ExecutionNode: node)
+            {
+                AgentFolder = node == AgentStorePaths.Endpoint,
+            };
     }
 }

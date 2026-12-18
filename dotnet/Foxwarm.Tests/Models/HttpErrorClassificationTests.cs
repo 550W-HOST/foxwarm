@@ -69,9 +69,9 @@ public sealed class HttpErrorClassificationTests
             },
             new JsonObject()
         );
-        using var http = ProviderHttpRequest.CreateClient();
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
         var retries = new List<ModelRetryEvent>();
-        var owner = new ModelRequestOwner(
+        var owner = TestModelOwners.Create(
             http,
             new ResponsesClientOptions(peer.BaseUri, "wire", "a/wire", "", "", 713),
             new ModelRouting(),

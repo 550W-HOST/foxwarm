@@ -31,6 +31,26 @@ export async function saveConnectionConfig(host, pairingToken, nodeName) {
     enabled: true,
   }));
 }
+// Unsubmitted popup fields survive a popup closed by focus loss. The draft, including any
+// typed pairing token, stays in browser-session storage only; Connect and Forget clear it.
+const DRAFT = 'connectionDraft';
+export async function getConnectionDraft() {
+  const draft = (await chrome.storage.session.get(DRAFT))[DRAFT];
+  return draft && typeof draft === 'object' ? draft : null;
+}
+export function saveConnectionDraft({ host, pairingToken, nodeName, tokenTarget }) {
+  return chrome.storage.session.set({
+    [DRAFT]: {
+      host: String(host),
+      pairingToken: String(pairingToken),
+      nodeName: String(nodeName),
+      tokenTarget: tokenTarget || null,
+    },
+  });
+}
+export function clearConnectionDraft() {
+  return chrome.storage.session.remove(DRAFT);
+}
 export function setEnabled(enabled) {
   return mutate('local', 'connection', (old) => ({ ...old, enabled }));
 }
@@ -76,9 +96,12 @@ export function removeDomainPermission(domain) {
     return sites;
   });
 }
-export async function setTabPermission(tabId, value) {
+// expectedOrigin: the site the popup showed when the user chose; a moved tab is refused.
+export async function setTabPermission(tabId, value, expectedOrigin) {
   const tab = await chrome.tabs.get(tabId);
   const origin = new URL(tab.url).origin;
+  if (expectedOrigin !== undefined && origin !== expectedOrigin)
+    throw new Error('This tab moved to another site. Check it and choose again.');
   return mutate('session', 'sharing', (sharing) => ({
     ...sharing,
     tabs: { ...sharing.tabs, [tabId]: { level: level(value), origin } },

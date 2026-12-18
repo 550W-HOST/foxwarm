@@ -124,6 +124,15 @@ internal static class AgentExportFiles
         return file.Length > 64L * 1024 * 1024 ? "Larger than the per-file limit." : null;
     }
 
+    // Resolve directory links (including /tmp on macOS), never the final component.
+    internal static string ResolveParent(string input)
+    {
+        var path = Path.GetFullPath(input);
+        return Path.GetDirectoryName(path) is { } parent
+            ? Path.Combine(AuthorizationPaths.CanonicalPotential(parent), Path.GetFileName(path))
+            : path;
+    }
+
     internal static FileStream OpenRegular(string path)
     {
         if (

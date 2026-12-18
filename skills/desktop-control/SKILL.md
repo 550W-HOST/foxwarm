@@ -1,16 +1,16 @@
 ---
 name: desktop-control
-description: Observe and operate the desktop of a computer paired through the Foxwarm Node app (desktop_status, desktop_screenshot, desktop_action) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
+description: Observe and operate the desktop of a computer paired through the Foxwarm Node app, or of the computer running the Foxwarm Desktop app (desktop_status, desktop_screenshot, desktop_action) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
 ---
 
 # Desktop control
 
-The Foxwarm Node app on a Windows computer offers three Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID.
+The Foxwarm Node app on a Windows computer offers three Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID. The Foxwarm Desktop app on Windows offers the same tools on its local instance's `master` Node, for the computer it runs on: there `<node>` is `master`.
 
 ## Find and check
 
 1. Once per task: `ctl tool search desktop --source node --node-id <node> --schema`.
-2. In a script: `return call_tool("node:<node>/desktop_status", {})`. If `ready` is false, report the `reason` to the user and stop: `off` means the person turned desktop control off in the Foxwarm Node menu; `locked`, `secure_desktop` and `disconnected` need the person at the computer. Never try to unlock the computer or answer an administrator prompt.
+2. In a script: `return call_tool("node:<node>/desktop_status", {})`. If `ready` is false, report the `reason` to the user and stop: `off` means the person turned off Allow desktop control in the Foxwarm Node menu or the Desktop app's tray menu; `locked`, `secure_desktop` and `disconnected` need the person at the computer. Never try to unlock the computer or answer an administrator prompt.
 
 ## Look, then act and look again
 

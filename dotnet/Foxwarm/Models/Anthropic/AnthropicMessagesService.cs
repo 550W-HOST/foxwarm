@@ -303,6 +303,13 @@ internal sealed class AnthropicMessagesService(
                     || allowContinuation
                         && SessionWait.Text(responseBody?["stop_reason"]) == "tool_use"
                         && AnthropicSearchHistory.HasPendingCalls(responseBody),
+                FinishReason = SessionWait.Text(responseBody?["stop_reason"]) switch
+                {
+                    "end_turn" or "stop_sequence" => "stop",
+                    "tool_use" => "tool_call",
+                    "max_tokens" or "model_context_window_exceeded" => "length",
+                    var other => other,
+                },
                 TruncatedStopReason = AnthropicCanonicalConverter.StopReason(payload),
             };
         }
@@ -362,29 +369,22 @@ internal sealed class AnthropicMessagesService(
         CancellationToken cancellationToken
     )
     {
+        using var decoded = Decode(stream, encoding);
         using var buffer = new MemoryStream();
         var bytes = new byte[8192];
-
+        var limit = success ? 32 * 1024 * 1024 : Net.BoundedResponse.ErrorBytes;
         while (true)
         {
-            var count = await stream.ReadAsync(bytes, activity.Token);
-            if (count == 0)
-                break;
+            var count = await decoded.ReadAsync(bytes, activity.Token);
+            if (count == 0) break;
+            if (buffer.Length + count > limit)
+                throw Net.BoundedResponse.TooLarge("model", "body", limit);
             activity.CancelAfter(RequestTimeout);
             buffer.Write(bytes, 0, count);
         }
         cancellationToken.ThrowIfCancellationRequested();
         activity.Token.ThrowIfCancellationRequested();
-        var raw = buffer.ToArray();
-        if (success && encoding is not null && encoding is "gzip" or "br" or "deflate")
-        {
-            using var compressed = new MemoryStream(raw);
-            using var decoder = Decode(compressed, encoding);
-            using var decoded = new MemoryStream();
-            await decoder.CopyToAsync(decoded, activity.Token);
-            raw = decoded.ToArray();
-        }
-        var text = Encoding.UTF8.GetString(raw);
+        var text = Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
         if (text.StartsWith('\uFEFF'))
             text = text[1..];
         if (!success)

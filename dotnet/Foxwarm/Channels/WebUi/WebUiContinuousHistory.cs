@@ -5,9 +5,49 @@ namespace Foxwarm.Channels.WebUi;
 
 internal static class WebUiContinuousHistory
 {
+    // Every ACP view pages one logical transcript: its submitted prefix in Archive followed
+    // by the current rows (including any unsubmitted input and any edits to recent content).
+    internal static JsonObject ReadAcp(
+        IArchiveSession archive,
+        SessionSnapshot snapshot,
+        long? before,
+        long? after
+    )
+    {
+        var descending = after is null;
+        var first = (after ?? 0) + 1;
+        var last = Math.Min(snapshot.NextMessageSeq, before ?? snapshot.NextMessageSeq) - 1;
+        var prefix = AcpHistory
+            .Read(snapshot.AuthorityEnvelope)
+            .Page(archive, first, last, descending)
+            .Select(row => row.Message);
+        var active = (descending ? snapshot.History.Reverse() : snapshot.History)
+            .Where(row => row.Sequence >= first && row.Sequence <= last)
+            .Select(row => row.ToJson());
+        var page = (descending ? active.Concat(prefix) : prefix.Concat(active)).Take(101).ToList();
+        var more = page.Count > 100;
+        if (more)
+            page.RemoveAt(100);
+        if (descending)
+            page.Reverse();
+        var result = new JsonObject
+        {
+            ["latestSeq"] = snapshot.NextMessageSeq - 1,
+            ["historyVersion"] = snapshot.HistoryVersion,
+            ["messages"] = new JsonArray(page.Cast<JsonNode>().ToArray()),
+            ["hasMore"] = more,
+        };
+        if (page.Count != 0)
+        {
+            result["firstSeq"] = page[0]["__meta"]!["seq"]!.DeepClone();
+            result["lastSeq"] = page[^1]["__meta"]!["seq"]!.DeepClone();
+        }
+        return result;
+    }
+
     // Snapshot bounds constrain display reads; Archive never supplies active authority.
     internal static JsonObject Read(
-        SqliteArchiveMessageStore archive,
+        IArchiveSession archive,
         long? before,
         long? after,
         long latest

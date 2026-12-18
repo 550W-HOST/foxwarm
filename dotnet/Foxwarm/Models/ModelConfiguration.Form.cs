@@ -8,8 +8,8 @@ internal sealed partial class ModelConfiguration
 {
     private string BuildForm(JsonObject input)
     {
-        var existing = File.Exists(ActivePath)
-            ? ConfigurationYaml.Parse(File.ReadAllText(ActivePath), "models config")
+        var existing = ReadInstalledModelsText() is { } text
+            ? ConfigurationYaml.Parse(text, "models config")
             : new JsonObject();
         var rootKey =
             existing["providers"] is not null ? "providers"
@@ -46,10 +46,13 @@ internal sealed partial class ModelConfiguration
                 throw new InvalidDataException("Provider IDs must be unique.");
             var previous = old[key] as JsonObject ?? new JsonObject();
             var config = (JsonObject)previous.DeepClone();
+            var serviceId =
+                HostModels.Text(draft, "service") ?? HostModels.Text(previous, "service");
             var type =
                 HostModels.Text(draft, "providerType")
                 ?? HostModels.Text(previous, "providerType")
                 ?? HostModels.Text(previous, "provider")
+                ?? KnownModels.Default.FindService(serviceId)?.ProviderType
                 ?? (old[key] is JsonValue ? "alias" : null)
                 ?? "openai-completions";
             // A string alias stays a string: its one target, without settings of its own.
@@ -109,6 +112,14 @@ internal sealed partial class ModelConfiguration
                 var ids = Split(draft.ContainsKey("models") ? draft["models"] : draft["model"]);
                 if (ids.Length == 0)
                     throw new InvalidDataException("Provider requires at least one model id.");
+                if (draft.ContainsKey("service"))
+                {
+                    var svc = JsString(draft["service"]).Trim();
+                    if (svc.Length == 0)
+                        config.Remove("service");
+                    else
+                        config["service"] = svc;
+                }
                 foreach (var field in new[] { "baseUrl", "apiKey" })
                     if (draft.ContainsKey(field))
                     {
@@ -116,7 +127,11 @@ internal sealed partial class ModelConfiguration
                         if (value.Length == 0)
                             config.Remove(field);
                         else
+                        {
                             config[field] = value;
+                            if (field == "baseUrl" && !draft.ContainsKey("service"))
+                                config.Remove("service");
+                        }
                     }
                 var oldMembers = previous["models"] ?? previous["model"];
                 var members =

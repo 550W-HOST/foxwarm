@@ -51,7 +51,7 @@ internal static class CtlHelp
         return Bound(builder.ToString());
     }
 
-    internal static string? Noun(string noun, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress)
+    internal static string? Noun(string noun, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress, bool masterNode = true)
     {
         var commands = Commands(noun, visible, ingress).ToArray();
         if (commands.Length == 0 || CtlRegistry.Noun(noun) is not { } entry)
@@ -75,7 +75,7 @@ internal static class CtlHelp
                 .Append("  ")
                 .Append(Synopsis(command, compact: true, ingress))
                 .Append("\n      ")
-                .Append(command.Summary)
+                .Append(command.ForRuntime(masterNode).Summary)
                 .Append('\n');
         builder.Append(
             ingress == "user"
@@ -111,7 +111,7 @@ internal static class CtlHelp
 
     // The text returned for a parse error: the message, suggestions and the usage the caller
     // may see. Suggestions come only from visible commands, like help.
-    internal static string Error(CtlError error, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress)
+    internal static string Error(CtlError error, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress, bool masterNode = true)
     {
         // A command that exists but is hidden from this caller can't run here, whatever its
         // arguments: say so instead of reporting a usage problem or an unknown command.
@@ -119,7 +119,7 @@ internal static class CtlHelp
             return Bound(
                 $"`{Prefix(ingress)}{hidden.Display ?? hidden.Path}` is not available to {Caller(ingress)}."
                     + (
-                        hidden.Display is null && Noun(hidden.Noun, visible, ingress) is { } listing
+                        hidden.Display is null && Noun(hidden.Noun, visible, ingress, masterNode) is { } listing
                             ? "\n\n" + listing
                             : HelpPointer(ingress)
                     )
@@ -133,9 +133,9 @@ internal static class CtlHelp
         var usage =
             error.Command is { } command
                 ? visible(command)
-                    ? Command(command, ingress)
+                    ? Command(command.ForRuntime(masterNode), ingress)
                     : null
-            : error.Noun is { } noun ? Noun(noun, visible, ingress)
+            : error.Noun is { } noun ? Noun(noun, visible, ingress, masterNode)
             : null;
         return Bound(message + (usage is not null ? "\n\n" + usage : HelpPointer(ingress)));
     }
@@ -241,16 +241,17 @@ internal static class CtlHelp
     internal static string? Render(
         CtlHelpRequest request,
         Func<CtlCommand, bool> visible,
-        string ingress = CtlRegistry.Ingress
+        string ingress = CtlRegistry.Ingress,
+        bool masterNode = true
     )
     {
         if (request.Noun is null)
             return Overview(visible, ingress);
         if (request.Verb is null)
-            return Noun(request.Noun, visible, ingress);
+            return Noun(request.Noun, visible, ingress, masterNode);
         return CtlRegistry.Find(request.Noun, request.Verb, ingress) is { } command
             && visible(command)
-            ? Command(command, ingress)
+            ? Command(command.ForRuntime(masterNode), ingress)
             : null;
     }
 
@@ -320,18 +321,23 @@ internal static class CtlHelp
 
     // `skill run <name> --help`: the command's help, then what running that skill does and the
     // arguments --args takes, read from its run schema.
-    internal static string Skill(string commandHelp, SkillInfo info, SkillRun run)
+    internal static string Skill(
+        string commandHelp,
+        SkillInfo info,
+        SkillRun run,
+        bool granted = false
+    )
     {
         var builder = new StringBuilder(commandHelp.TrimEnd())
             .Append("\n\nSkill `")
             .Append(info.Name)
-            .Append("` (")
-            .Append(info.SourceLabel)
-            .Append(")\nEffect: ")
-            .Append(run.Effect)
-            .Append("\nMode: ")
-            .Append(run.Mode);
-        if (run.TimeoutSecs is { } seconds)
+            .Append('`');
+        if (!granted)
+            builder.Append(" (").Append(info.SourceLabel).Append(')');
+        builder.Append("\nEffect: ").Append(run.Effect);
+        if (!granted)
+            builder.Append("\nMode: ").Append(run.Mode);
+        if (!granted && run.TimeoutSecs is { } seconds)
             builder
                 .Append(", time budget ")
                 .Append(seconds.ToString(System.Globalization.CultureInfo.InvariantCulture))

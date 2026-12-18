@@ -14,7 +14,7 @@ export const isExternalRuntime = (runtime: string | null | undefined) => runtime
 export function runtimeChoices(capabilities: unknown): RuntimeChoice[] {
   const source = capabilities && typeof capabilities === 'object' ? capabilities as Record<string, unknown> : {}
   const claude = source.claudeCode as { available?: unknown } | undefined
-  const choices: RuntimeChoice[] = [{ value: 'claude-code', label: 'Claude Code', available: claude?.available === true }]
+  const choices: RuntimeChoice[] = claude ? [{ value: 'claude-code', label: 'Claude Code', available: claude.available === true }] : []
   for (const entry of Array.isArray(source.acpRuntimes) ? source.acpRuntimes : []) {
     const runtime = entry as { name?: unknown; label?: unknown; available?: unknown }
     if (typeof runtime.name !== 'string' || !runtime.name) continue
@@ -29,12 +29,39 @@ export function externalRuntimeLabel(session: { runtime?: string | null; runtime
   return session.runtimeName === 'claude-code' ? 'Claude Code' : session.runtimeName || 'ACP'
 }
 
-export type ExternalRunResult = { cost?: { amount?: unknown; currency?: unknown }; total_cost_usd?: unknown }
+export type AcpField = 'model' | 'thoughtLevel'
+export type AcpSelector = { currentValue: string; options: { value: string; name: string; group?: string }[] }
+export type ExternalRunResult = {
+  source?: string
+  contextUsed?: number
+  contextSize?: number
+  cost?: { amount?: unknown; currency?: unknown }
+  total_cost_usd?: unknown
+  usage?: Partial<Record<'inputTokens' | 'outputTokens' | 'cachedReadTokens' | 'cachedWriteTokens' | 'thoughtTokens' | 'totalTokens', number>>
+}
+export type ExternalRuntime = {
+  status?: string
+  model?: string
+  thoughtLevel?: string
+  canContinue?: boolean
+  configOptions?: Partial<Record<AcpField, AcpSelector>>
+  selection?: Partial<Record<AcpField, string>>
+  pendingModel?: boolean
+  pendingThoughtLevel?: boolean
+  lastResult?: ExternalRunResult
+}
 
-/** The agent's USD cost estimate for its context, as of its last completed run. */
-export function externalCostEstimate(result: ExternalRunResult | null | undefined): number | undefined {
-  const amount = result?.cost?.currency === 'USD' ? result.cost.amount : result?.total_cost_usd
-  return typeof amount === 'number' && Number.isFinite(amount) ? amount : undefined
+/** The runtime's latest cumulative estimate. Some agents report credits instead of money. */
+export function externalCostEstimate(result: ExternalRunResult | null | undefined) {
+  const { amount, currency } = result?.cost ?? { amount: result?.total_cost_usd, currency: 'USD' }
+  if (typeof amount === 'number' && Number.isFinite(amount) && typeof currency === 'string' && currency) return { amount, currency }
+}
+
+export function externalContextUsage(result: ExternalRunResult | null | undefined) {
+  const { contextUsed: usedTokens, contextSize: capacityTokens } = result || {}
+  if (typeof usedTokens !== 'number' || !Number.isSafeInteger(usedTokens) || usedTokens < 0
+    || typeof capacityTokens !== 'number' || !Number.isSafeInteger(capacityTokens) || capacityTokens <= 0) return null
+  return { usedTokens, capacityTokens, freeTokens: Math.max(0, capacityTokens - usedTokens), usageAnchorKey: null }
 }
 
 export type AgentSummary = {
@@ -47,6 +74,10 @@ export type AgentSummary = {
   inheritable?: boolean
   defaultNode?: string | null
   defaultCwd?: string | null
+  /** Where a new Session starts as the runtime resolves it; null when it starts without a Node. */
+  startingNode?: string | null
+  /** Frozen for an Agent transfer: its Sessions don't start new work until it is unfrozen. */
+  frozenForTransfer?: boolean
 }
 
 /** Mutable Agent settings as sent to the Agent API; null clears a setting. */
@@ -84,14 +115,19 @@ export function buildAgentCreationBody(agentId: string, settings?: Partial<Agent
 }
 
 /**
- * Where a new Session of this Agent starts according to its saved settings: the default Node,
- * else the installation default (master when neither is set). The working directory applies
- * on that Node. Null when nothing chooses placement.
+ * Where a new Session of this Agent starts: the Agent's own default Node, else the installation
+ * default once it has been read (`undefined` until then), else, before that read, the registry's
+ * resolved `startingNode`. With none of these it starts on master. Master means no Node (`node:
+ * null`, and no working directory) once the runtime has confirmed it has no master. The working
+ * directory applies on that Node. Null when nothing chooses placement.
  */
-export function agentStartLocation(agent: AgentSummary | undefined, installDefaultNode: string | null = null): { node: string; cwd: string | null } | null {
-  const defaultNode = agent?.defaultNode || installDefaultNode
-  if (!agent || !(defaultNode || agent.defaultCwd)) return null
-  return { node: defaultNode || 'master', cwd: agent.defaultCwd || null }
+export function agentStartLocation(agent: AgentSummary | undefined, installDefaultNode: string | null | undefined, masterOffered: boolean | null): { node: string | null; cwd: string | null } | null {
+  if (!agent) return null
+  const resolved = installDefaultNode === undefined && agent.startingNode !== 'master' ? agent.startingNode : null
+  const chosen = agent.defaultNode || installDefaultNode || resolved
+  if (!chosen && !agent.defaultCwd) return null
+  const node = chosen || 'master'
+  return node === 'master' && masterOffered === false ? { node: null, cwd: null } : { node, cwd: agent.defaultCwd || null }
 }
 
 export function validateAgentId(agentId: string): string | null {

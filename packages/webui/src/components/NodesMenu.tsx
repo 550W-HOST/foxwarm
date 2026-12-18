@@ -36,6 +36,8 @@ export interface NodesMenuOptions extends NodeLaunchHandlers {
   onOpenAllNodes: () => void
   /** The focused workbench tab is Code or a terminal. */
   active: boolean
+  /** No listed Node can host a terminal and the runtime offers no master. */
+  noTerminalNode?: boolean
 }
 
 const POPOVER_WIDTH = 340
@@ -104,7 +106,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   const [editing, setEditing] = useState<string | null>(null)
   const [draftPath, setDraftPath] = useState('')
   const [pathError, setPathError] = useState('')
-  const currentNode = options.current.nodeId || 'master'
+  const currentNode = options.current.nodeId
   const rows = useMemo(() => filterNodeLaunchTargets(orderNodeLaunchTargets(options.nodeTargets, currentNode, options.nodeTargetsLoaded), query), [options.nodeTargets, options.nodeTargetsLoaded, currentNode, query])
   const pendingTotal = options.pending.error ? 0 : options.pending.total
   const watchPending = options.pending.watch
@@ -264,6 +266,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
             )
           })}
         </ul>
+        {options.noTerminalNode && !query.trim() ? <p data-terminal-no-node className="px-3 pb-2 text-sm text-fw-text-muted">{t('workbench.terminal.noNode')}</p> : null}
       </div>
       <label className={`flex shrink-0 cursor-pointer items-center justify-between gap-3 text-sm text-fw-text-strong ${sectionClass}`}>
         <span className="inline-flex items-center gap-2 px-1"><ExternalLink className="h-3.5 w-3.5 text-fw-text-muted" aria-hidden="true" />{copy.codeOption}</span>

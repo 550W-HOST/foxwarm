@@ -30,7 +30,8 @@ internal sealed class OutboundMcpFixture : IAsyncDisposable
 
     internal static async Task<OutboundMcpFixture> CreateAsync(
         string? publicBaseUrl = null,
-        JsonObject? mainMetadata = null
+        JsonObject? mainMetadata = null,
+        RuntimeCapabilities? capabilities = null
     )
     {
         var f = new OutboundMcpFixture();
@@ -71,7 +72,7 @@ internal sealed class OutboundMcpFixture : IAsyncDisposable
                 );
                 models = new ModelConfiguration(f.Data).Models;
             }
-            f.Manager = new(f.Data, f.Work, options, models);
+            f.Manager = new(f.Data, f.Work, options, models, capabilities: capabilities);
             await f.Manager.LoadMainHostAsync();
             f.First = await f.Manager.CreateNamedAsync("main", "first", null, null);
             f.Second = await f.Manager.CreateNamedAsync("main", "second", null, null);
@@ -262,8 +263,6 @@ internal sealed class StatelessSdkPeer : IAsyncDisposable
     private readonly WebApplication app;
     internal readonly ConcurrentQueue<JsonObject> Requests = new();
     internal string Url { get; private set; } = "";
-    internal string? ExpectedAuthorization;
-    internal string? ExpectedHeader;
 
     internal StatelessSdkPeer(WebApplication app) => this.app = app;
 
@@ -323,12 +322,14 @@ internal sealed class StatelessSdkPeer : IAsyncDisposable
                         "null" => "null",
                         "scalar" => "false",
                         "array" => "[1,null,false]",
+                        "error" => "{\"value\":\"" + new string('x', 45_000) + "\"}",
                         _ => "{\"value\":1}",
                     };
                     return ValueTask.FromResult(
                         new CallToolResult
                         {
                             StructuredContent = JsonDocument.Parse(json).RootElement.Clone(),
+                            IsError = kind == "error" ? true : null,
                         }
                     );
                 }
@@ -354,14 +355,6 @@ internal sealed class StatelessSdkPeer : IAsyncDisposable
                             ?? JsonValue.Create(context.Request.Method),
                         ["protocol"] = context.Request.Headers["Mcp-Protocol-Version"].ToString(),
                         ["session"] = context.Request.Headers["Mcp-Session-Id"].ToString(),
-                        ["authorizationMatched"] =
-                            peer.ExpectedAuthorization is null
-                            || context.Request.Headers.Authorization.ToString()
-                                == peer.ExpectedAuthorization,
-                        ["headerMatched"] =
-                            peer.ExpectedHeader is null
-                            || context.Request.Headers["X-Qualification"].ToString()
-                                == peer.ExpectedHeader,
                     }
                 );
                 await next(context);

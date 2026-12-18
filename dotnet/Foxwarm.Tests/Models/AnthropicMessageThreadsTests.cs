@@ -37,9 +37,7 @@ public sealed partial class AnthropicMessageThreadsTests
 
     private sealed class Clock : TimeProvider
     {
-        internal long Now;
-
-        public override long GetTimestamp() => Now;
+        public override long GetTimestamp() => 0;
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     }
@@ -90,7 +88,8 @@ public sealed partial class AnthropicMessageThreadsTests
                 {
                     Clock = Clock,
                 },
-                new()
+                new(),
+                Foxwarm.Net.EgressPolicy.Unguarded
             );
         }
 

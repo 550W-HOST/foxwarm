@@ -26,6 +26,28 @@ if (await Foxwarm.Vector.VectorChild.TryRunAsync(args))
 if (await Foxwarm.Terminal.NativeHelperEntry.TryRunAsync(args))
     return;
 
+if (args is ["agent", ..])
+{
+    Environment.ExitCode = await Foxwarm.Transfer.StandaloneTransfer.RunAsync(args, Console.Out, Console.Error);
+    return;
+}
+
+if (args is ["accounts", ..] or ["operator", ..] or ["db", ..] or ["hosted", "import" or "export" or "token" or "health" or "agents", ..])
+{
+#if FOXWARM_HOSTED
+    Environment.ExitCode = args[0] switch
+    {
+        "accounts" => await Foxwarm.Hosted.Accounts.AccountServer.RunAsync(args, Console.Error),
+        "operator" => await Foxwarm.Hosted.Operator.OperatorCli.RunAsync(args, Console.Out, Console.Error),
+        _ => await Foxwarm.Hosted.HostedCli.RunAsync(args, Console.Out, Console.Error),
+    };
+#else
+    Console.Error.WriteLine("This build of Foxwarm doesn't include hosted mode.");
+    Environment.ExitCode = 2;
+#endif
+    return;
+}
+
 if (CliCommands.IsCommand(args))
 {
     Environment.ExitCode = await CliCommands.RunAsync(args[0], applicationRoot);
@@ -52,6 +74,25 @@ if (args.Contains("--tui", StringComparer.Ordinal))
     Environment.ExitCode = 2;
     return;
 }
+// FOXWARM_MODE selects the deployment shape: file mode (the default) or hosted mode.
+switch (Environment.GetEnvironmentVariable("FOXWARM_MODE"))
+{
+    case null or "" or "file":
+        break;
+    case "hosted":
+#if FOXWARM_HOSTED
+        Environment.ExitCode = await Foxwarm.Hosted.HostedEntry.RunAsync();
+#else
+        Console.Error.WriteLine("This build of Foxwarm doesn't include hosted mode.");
+        Environment.ExitCode = 2;
+#endif
+        return;
+    case var mode:
+        Console.Error.WriteLine($"FOXWARM_MODE must be `file` or `hosted`, not `{mode}`.");
+        Environment.ExitCode = 2;
+        return;
+}
+
 try
 {
     // Reported in the Main log with the rest of startup once HTTP listens.

@@ -103,7 +103,7 @@ rules:
 - A rule with `secrets` decides only the secrets, never the call itself; the call still needs its own allow. Patterns use secret-name characters and `*`; a scalar is a one-item list.
 - An allow covers a call only if its patterns cover every named secret; a deny or ask matches any of them. The first matching `secrets` rule decides.
 - `owned: true` selects secrets the caller's Agent owns: those it added with `add_secret` from a value or a file, or received through its own secret question. Alone or together with `anyOf`, it applies to each name.
-- Secrets the caller's Agent owns need no allow. An allow must cover the other named secrets, and when the Agent owns all of them and no `secrets` rule matches, they are allowed. A deny or ask still matches owned secrets. Secrets added by Setup or moved from configuration belong to the instance, and a deleted Agent's secrets pass to the instance.
+- Secrets the caller's Agent owns need no allow. An allow must cover the other named secrets, and when the Agent owns all of them and no `secrets` rule matches, they are allowed. A deny or ask still matches owned secrets. Secrets added in the Management Center or moved from configuration belong to the instance, and a deleted Agent's secrets pass to the instance.
 - Without a matching `secrets` rule, the secrets follow the caller's authorization for unrestricted `exec` on master, because such a caller can already read the secret store. Rules on `exec` scoped by arguments or paths are skipped for this; the first other rule matching `exec` on master decides, else the default. With no rules this allows; a deny or ask on master `exec` that does not depend on the command, or an Agent-local layer ending in a selector-free deny, denies (or asks), even after a command allowlist. Legacy isolated Agents are refused except for secrets they own.
 - `secrets` is a top-level selector only and cannot be combined with `externalId`.
 
@@ -216,7 +216,7 @@ rules:
     action: deny
 ```
 
-The `session` matcher supports `self: true`, `sameAgent: true`, and `relation: parent | child | [parent, child]`. Present fields are AND; parent/child are direct canonical links and can cross Agents. Self does not include siblings or descendants. This is supported only for exact registered builtin families: `session`, `send_to_session`, `send_file`, timer CRUD, `recall`, archive reads, `view_session`, `stop_session`, and the `task` assignment target. Names combined in one selector must share one registered target resolver. It is not available for arbitrary MCP/Node arguments or external callers. Missing-argument/alias behavior follows each tool, not a universal “missing means self” rule; channel-target file delivery has no Session target. Nonexistent or invalid targets do not match.
+The `session` matcher supports `self: true`, `sameAgent: true`, `agent: <Agent name>` (a Session whose current Agent is that one), and `relation: parent | child | [parent, child]`. Present fields are AND; parent/child are direct canonical links and can cross Agents. Self does not include siblings or descendants. This is supported only for exact registered builtin families: `session`, `send_to_session`, `send_file`, timer CRUD, `recall`, archive reads, `view_session`, `stop_session`, and the `task` assignment target. Names combined in one selector must share one registered target resolver. It is not available for arbitrary MCP/Node arguments or external callers. Missing-argument/alias behavior follows each tool, not a universal “missing means self” rule; channel-target file delivery has no Session target. Nonexistent or invalid targets do not match.
 
 | Registered family | Target/default behavior |
 | --- | --- |
@@ -225,7 +225,7 @@ The `session` matcher supports `self: true`, `sameAgent: true`, and `relation: p
 | `send_file` | Session target defaults to self only without a non-empty channel target. Channel delivery has no Session relationship target. |
 | `create_timer`, `list_timers`, `update_timer`, `delete_timer` | `sessionId` defaults to self. This matcher scopes the owner, not persisted timer settings or `agentName` for new-session delivery. |
 | `get_archived_messages`, `get_archived_blocks` | `sessionId` defaults to self. |
-| `recall` | Exact recall defaults to self. Vector search without `sessionId` has a self target only with `scope: current-session`; broader/default search has no single Session target. |
+| `recall` | Exact recall defaults to self. Vector search without `sessionId` has a self target only with `scope: current-session`; broader/default search has no single Session target, and neither has any call with `agentName` (another Agent, or `*` for every Agent). Decide those with `agentName` conditions (for example `agentName: {exists: false}` keeps a caller in its own Agent) or `history.search` operation rules. |
 | `view_session` | Required `sessionId`; no universal default. |
 | `stop_session` | Required `sessionId`; no universal default. |
 | `task` | `ownerSessionId`, the Session a Task is assigned to; absent means no match. `<parent>` and `<main>` are not resolved here, so callers must pass the real Session ID. Use the owned-Task matcher on `taskId` for the caller's own Tasks. |
@@ -318,7 +318,7 @@ script: |
   return rules
 ```
 
-An Agent-local layer uses the object form `{ "script": "...", "data": ... }` anywhere `rules` is accepted (`create_agent`, `set_agent_rules`, `ctl agent create/set-rules --rules`, or System → Agents → Rules):
+An Agent-local layer uses the object form `{ "script": "...", "data": ... }` anywhere `rules` is accepted (`create_agent`, `set_agent_rules`, `ctl agent create/set-rules --rules`, or Management Center › Agents › Rules):
 
 ```json
 {
@@ -332,7 +332,7 @@ An Agent-local layer uses the object form `{ "script": "...", "data": ... }` any
 - **Deterministic by construction.** A policy script can't call tools, read files or environment variables, import modules, or use the clock, sleep or random numbers. Any such call refuses the policy and can't be caught with `try`/`except`. Limits: 64 KiB of script, 16 MiB of memory, recursion depth 64, 500 ms of CPU and 2 s of execution time.
 - **Saving and failure.** Saving expands and validates first; an error leaves the active policy unchanged. A scripted policy that fails at load is refused like any invalid policy. The script runs again only when the policy changes.
 - **Platform support.** Platforms without the packaged ToolScript worker (such as `linux-arm64`) refuse policies that use `script` with an explicit error; plain `rules` policies remain unaffected.
-- **Verification and preview.** Use `ctl config explain-auth --policy-file-path <candidate> --compare` when converting between hand-written rules and a script; an equivalent conversion yields an empty `ruleDiff`. In the WebUI, Setup → Authorization and System → Agents → Rules show a read-only preview of the expanded rules.
+- **Verification and preview.** Use `ctl config explain-auth --policy-file-path <candidate> --compare` when converting between hand-written rules and a script; an equivalent conversion yields an empty `ruleDiff`. In the WebUI, Management Center › Tool authorization and Management Center › Agents › Rules show a read-only preview of the expanded rules.
 
 ## Operation rules
 
@@ -358,7 +358,7 @@ rules:
 ```
 
 - `op` names one operation, a list, a family (`env.*`) or `*`. Patterns never include `secret.use`.
-- Selectors: `agent`, `session`, `externalId` (global policy only); `node`; `path` (`within`, `notWithin`); `targetSession` and `parent` (`{session: {self|sameAgent|relation}}` or `{id: [...]}`); `targetAgent` (`{self: true}`, `{descendant: true}` or `{id: [...]}`); `task` (`{owned: true}` or `{created: true}`); `channel`, `secret` (`anyOf`, `owned`), `mcp` (`server`, `tool`), `nodeTool`, `model`; `with` for attributes such as `{change: rename}`. Each listed op must support every selector the rule uses.
+- Selectors: `agent`, `session`, `externalId` (global policy only); `node`; `path` (`within`, `notWithin`); `targetSession` and `parent` (`{session: {self|sameAgent|agent|relation}}` or `{id: [...]}`); `targetAgent` (`{self: true}`, `{descendant: true}` or `{id: [...]}`); `task` (`{owned: true}` or `{created: true}`); `channel`, `secret` (`anyOf`, `owned`), `mcp` (`server`, `tool`), `nodeTool`, `model`; `with` for attributes such as `{change: rename}`. Each listed op must support every selector the rule uses.
 - Each operation of a call is decided by the first rule that matches it, whether that rule is a version-1 rule matching the whole call or an operation rule. Put an operation deny above any broad version-1 allow it should override.
 - Operation rules see normalized actions, so `op: node.select` also covers spellings such as `" Select"`. A version-1 `args: {action: ...}` rule still compares the raw value.
 - A copy is a read of its source and a write of its target, and both must be allowed.

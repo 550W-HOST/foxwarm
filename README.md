@@ -28,52 +28,27 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
 irm https://foxwarm.net/install-foxwarm.ps1 | iex
 ```
 
-For a new installation, the installer creates `./foxwarm` for the program and `./foxwarm-data` for data, then starts Foxwarm. The program's `data_dir` file remembers the data location. Open the printed WebUI URL and configure your provider in **Setup → Models** to start chatting. `foxwarm/foxwarmctl` (`foxwarmctl.cmd` on Windows) starts, stops and updates the installation.
+For a new installation, the installer creates `./foxwarm` for the program and `./foxwarm-data` for data, then starts Foxwarm and prints a WebUI sign-in link. The program's `data_dir` file remembers the data location. `foxwarm/foxwarmctl` (`foxwarmctl.cmd` on Windows) starts, stops and updates the installation.
 
-See the [installation guide](https://foxwarm.net/docs/installing/) for packages, requirements, custom paths, the desktop apps and control commands. The installer scripts are available to inspect: [Bash](install-foxwarm.sh) and [PowerShell](install-foxwarm.ps1).
+### First steps
 
-Keep access tokens private. Back up the whole data directory; see [data, updates, and backups](https://foxwarm.net/docs/data-upgrades-backups/). Optional [semantic history search](https://foxwarm.net/docs/history-search/#enable-semantic-search) has additional platform and embedding-service requirements.
+1. Open the printed sign-in link. Treat it like a password.
+2. In **Connect a model**, choose your service, paste your API key, select **List models** and then **Save and continue**.
+3. Choose **Simple** or **Full** mode and start chatting.
 
-Existing TypeScript installations should follow the [migration guide](https://foxwarm.net/docs/typescript-migration/).
-
-## Model defaults
-
-In `state/models.yaml`, `default` selects a model, while `defaults` sets shared model parameters:
-
-```yaml
-default: openai/gpt-6.3-astra
-defaults:
-  contextLimit: 200000
-  maxOutput: 32768
-  providerImageOutputFormat: webp
-```
-
-`defaults` supports only these three fields. Each value resolves in order: individual model → concrete provider → `models.yaml.defaults` → legacy `config.yaml.llm` value → built-in default shown above. Context and output limits must be positive integers; configure the context limit to match your endpoint. Input-image optimization accepts `webp` or `jpeg` (with PNG for transparent images), without changing original images or generated-image settings. Provider-specific `extraFields` may still override requested output tokens. Compaction policy remains in `config.yaml.llm`.
-
-Save Models in Setup to apply changes to subsequent requests; an in-flight request retains its resolved configuration.
-
-## Agents, Sessions, and Nodes
-
-An **Agent** holds a workspace, long-term memory, and instructions. A **Session** is a conversation bound to an Agent; one Agent can have several Sessions and create child Sessions for parallel work. **Skills** provide reusable instructions, and **tools** perform actions such as reading files or running commands.
-
-A **Node** is an execution environment for tools. Use the local Node, pair a remote Node, or configure a supported provider. Tool access is controlled by authorization rules; granting shell access lets the agent run commands in that environment.
-
-Read more about [Agents and Sessions](https://foxwarm.net/docs/agents-sessions-memory/), [tools and Skills](https://foxwarm.net/docs/tools-skills-mcp/), and [Nodes](https://foxwarm.net/docs/nodes/).
-
-## Channels
-
-Connect messaging platforms such as Telegram, Matrix, WeWork, Weixin, or QQ Bot to Foxwarm Sessions. Configure credentials and allowed users in **Setup → Config**; saving refreshes managed Channels.
-
-See the [Channels guide](https://foxwarm.net/docs/channels/) for setup and access controls.
+The [quick start](https://foxwarm.net/docs/quick-start/) walks through these steps, and the [installation guide](https://foxwarm.net/docs/installing/) covers packages, requirements, custom paths, the desktop apps and control commands. The installer scripts are available to inspect: [Bash](install-foxwarm.sh) and [PowerShell](install-foxwarm.ps1). Existing TypeScript installations should follow the [migration guide](https://foxwarm.net/docs/typescript-migration/).
 
 ## Documentation
 
-Start with the [documentation site](https://foxwarm.net/docs/) for installation, model setup, everyday use, and administration.
+The [documentation site](https://foxwarm.net/docs/) covers installation, model setup, everyday use and administration, in English and [Chinese](https://foxwarm.net/zh/docs/). Good places to continue:
 
-- [Model setup](https://foxwarm.net/docs/model-setup/)
+- [How Foxwarm works](https://foxwarm.net/docs/how-it-works/): the server, Agents, Sessions, Nodes and Channels
+- [Using the WebUI](https://foxwarm.net/docs/webui/)
 - [Model options and routing](https://foxwarm.net/docs/model-options/)
-- [Long conversations and history search](https://foxwarm.net/docs/history-search/)
-- [External MCP clients](website/src/content/docs/docs/mcp-inbound.md)
+- [Agents, Sessions, and memory](https://foxwarm.net/docs/agents-sessions-memory/)
+- [Nodes](https://foxwarm.net/docs/nodes/) and [Channels](https://foxwarm.net/docs/channels/)
+- [Access control](https://foxwarm.net/docs/access-control/) and [external MCP clients](https://foxwarm.net/docs/mcp-inbound/)
+- [Data, updates, and backups](https://foxwarm.net/docs/data-upgrades-backups/)
 - [ToolScript examples](skills/toolscript-automation/examples/README.md)
 
 ## Docker

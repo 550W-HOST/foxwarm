@@ -17,7 +17,7 @@ components link the C runtime statically or import only Windows DLLs.
    default into `%LOCALAPPDATA%\Programs\Foxwarm`, with a Start menu shortcut, an
    entry in **Settings → Apps** and an optional sign-in start. Setup is in
    Simplified Chinese on a Chinese Windows display language and in English
-   otherwise. Configure a model/provider in the WebUI's Setup page.
+   otherwise. Configure a model/provider in the WebUI's Management Center → Models.
 
 The portable `foxwarm-desktop-win-x64.zip` holds the same files without
 installation: extract the entire ZIP to a folder you can read, then open
@@ -117,10 +117,21 @@ Desktop startup does not enable it.
 
 ## Window and tray
 
-Closing the window hides it to the tray. Double-click the fox tray icon or use
-**Open** to restore it. Started with `--tray`, as the sign-in start is, the app
-runs Main with only the tray icon; the window and WebView2 start when it is first
-opened. The icon returns if Explorer recreates the taskbar while Foxwarm is
+Each window shows its own instance; the instance menu's **Open in new window**
+button, or Ctrl-click on a row, opens another one. Choosing an instance that
+another window already shows brings that window to the front instead. The open
+windows reopen at the next start. Closing the main (first) window hides it to the
+tray; other windows close. Double-click the fox tray icon or use **Open** to restore the main window.
+Ctrl+W closes the active tab and Ctrl+Shift+W the window, as its close button does;
+Ctrl+B shows or hides the sidebar and Ctrl+Alt+B the Session panel. Code and the
+terminal keep the keys they use. The mouse's back and forward buttons move through the
+window's history.
+While the local instance runs, Agents on it can see and operate this computer's
+desktop through the `desktop_*` tools of its `master` Node. **Allow desktop control**
+in the tray menu, on by default, turns those tools off; Agents on remote instances
+never reach this desktop through the app.
+Started with `--tray`, as the sign-in start is, the app runs Main with only the
+tray icon; the windows and WebView2 start when it is first opened. The icon returns if Explorer recreates the taskbar while Foxwarm is
 running. Use **Exit** to stop the app and backend. Starting the app again while
 it runs shows the running window instead of starting another backend; a further
 `--tray` start leaves it as it is. The single-instance lock applies to the same

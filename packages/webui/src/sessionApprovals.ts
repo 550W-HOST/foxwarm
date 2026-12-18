@@ -8,7 +8,10 @@ export interface ToolApprovalRecord {
   id: string
   status: ToolApprovalStatus
   createdAt?: number
-  origin?: 'turn' | 'script' | 'timer' | 'webhook' | 'runtime'
+  origin?: 'turn' | 'script' | 'timer' | 'webhook' | 'runtime' | 'grant'
+  grantId?: string
+  requester?: { agent?: string; session?: string; externalId?: string }
+  runAs?: string
   tool: { source?: string; name: string; server?: string; executionNode?: string; invocationName?: string }
   summary?: string
   /** Where an exec command runs; absent when the Node uses its own default. */
@@ -192,6 +195,7 @@ export function approvalOriginLabel(origin: ToolApprovalRecord['origin']): strin
     case 'script': return t('approvals.origin.script')
     case 'timer': return t('approvals.origin.timer')
     case 'webhook': return t('approvals.origin.webhook')
+    case 'grant': return t('approvals.origin.grant')
     default: return ''
   }
 }

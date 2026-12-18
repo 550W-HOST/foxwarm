@@ -1,5 +1,6 @@
 import type { FunctionResponse, Message } from './components/chatShared'
 import { normalizeCodePath, resolveToolCodeFileTarget, type CodeFileTarget } from './vscodeWeb'
+import { nodeTargetAllowed } from './masterNode'
 
 /** Where file links written after a tool call resolve: that call's Node and, when known, its Session cwd. */
 export type CodeLinkBase = { nodeId: string; cwd?: string }
@@ -73,16 +74,20 @@ export function parseFileLinkHref(href: string): ParsedFileLink | null {
 
 /**
  * Resolves a reply link against its base. Undefined: not a file link. Null: a file link
- * that cannot be resolved exactly (no base, or a relative path without a known cwd).
+ * that cannot be resolved exactly (no base, or a relative path without a known cwd), or one on
+ * master where the runtime isn't known to offer master, as in history written before.
  */
-export function resolveFileLink(href: string, base: CodeLinkBase | undefined): CodeFileTarget | null | undefined {
+export function resolveFileLink(href: string, base: CodeLinkBase | undefined, masterOffered: boolean | null = true): CodeFileTarget | null | undefined {
   const parsed = parseFileLinkHref(href)
   if (!parsed) return undefined
-  if (!base) return null
+  if (!base || !nodeTargetAllowed(base.nodeId, masterOffered)) return null
   return resolveToolCodeFileTarget(parsed.path, base.nodeId, base.cwd, parsed)
 }
 
 type DisplayMeta = NonNullable<FunctionResponse['__meta']>
+
+/** `@agent` is the Agent's own folder as a file endpoint: no Node to open in Code or link from. */
+export const isAgentFolderNode = (nodeId: unknown): boolean => nodeId === '@agent'
 
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined
 
@@ -100,14 +105,19 @@ const resolvedPathCwd = (paths: DisplayMeta['resolvedPaths']): string | undefine
   return undefined
 }
 
-/** The link base a tool response leaves for text written after it, if it records one. */
-export function linkBaseAfter(response: FunctionResponse): CodeLinkBase | undefined {
+/**
+ * The link base a tool response leaves for text written after it, if it records one. Null: it
+ * records that the Session has no Node (a runtime without master), so later links stay plain.
+ */
+export function linkBaseAfter(response: FunctionResponse): CodeLinkBase | null | undefined {
   const meta = response.__meta
   if (!meta) return undefined
   const target = meta.target
-  const targetNode = target?.source === 'node' ? text(target.node) : undefined
+  const named = target?.source === 'node' ? text(target.node) : undefined
+  const targetNode = isAgentFolderNode(named) ? undefined : named
   const placement = meta.placementAfter
   const placementNode = text(placement?.node)
+  if (placement && !placementNode) return targetNode ? { nodeId: targetNode } : null
   if (placementNode) {
     const nodeId = targetNode || placementNode
     const cwd = nodeId === placementNode ? text(placement?.cwd) : undefined
@@ -116,11 +126,12 @@ export function linkBaseAfter(response: FunctionResponse): CodeLinkBase | undefi
   // Older history has no placement record; only Node-targeted calls name their Node, and
   // only the call's own metadata may supply a cwd.
   const exec = meta.exec
-  const nodeId = targetNode || text(exec?.nodeId) || text(meta.resolvedPaths?.[0]?.nodeId)
+  const receipts = meta.resolvedPaths?.filter(entry => !isAgentFolderNode(entry?.nodeId))
+  const nodeId = targetNode || text(exec?.nodeId) || text(receipts?.[0]?.nodeId)
   if (!nodeId) return undefined
   const cwd = exec && text(exec.nodeId) === nodeId
     ? text(exec.finalCwd) || text(exec.sessionCwd)
-    : resolvedPathCwd(meta.resolvedPaths?.filter(entry => entry?.nodeId === nodeId))
+    : resolvedPathCwd(receipts?.filter(entry => entry?.nodeId === nodeId))
   return { nodeId, ...(cwd ? { cwd } : {}) }
 }
 
@@ -142,7 +153,7 @@ export function computeLinkBases(messages: Iterable<Message>): Map<Message, stri
     if (message.role === 'model') bases.set(message, current)
     for (const part of message.parts || []) {
       const base = part.functionResponse ? linkBaseAfter(part.functionResponse) : undefined
-      if (base) current = encodeLinkBase(base)
+      if (base !== undefined) current = encodeLinkBase(base ?? undefined)
     }
   }
   return bases

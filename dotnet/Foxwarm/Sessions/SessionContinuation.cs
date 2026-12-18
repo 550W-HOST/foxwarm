@@ -151,6 +151,8 @@ public static class SessionContinuation
             return Property(call, "args").ValueKind == JsonValueKind.Null
                 ? false
                 : BareWait(Property(call, "args"));
+        if (name == "task")
+            return Text(Property(Property(call, "args"), "currentSessionTurnAction")) == "end_turn";
         return name is "send_to_session" or "create_child_session"
             && (
                 Text(Property(Property(call, "args"), "currentSessionTurnAction"))
@@ -242,7 +244,12 @@ public static class SessionContinuation
                     is JsonValueKind.Undefined
                         or JsonValueKind.Null
             )
-            && byId.Values.Any(TerminalCall);
+            // A terminal candidate counts only if it actually ran: a call skipped by
+            // __cancelTool or a sibling's __cancelAllToolsThisTurn has a canceled receipt.
+            && byId.Any(pair =>
+                TerminalCall(pair.Value)
+                && !Flag(Property(Property(responses[pair.Key], "response"), "canceled"), true)
+            );
     }
 
     public static bool IsIncomplete(IReadOnlyList<JsonObject> messages) =>

@@ -35,7 +35,10 @@ Terminal routes require normal host auth and deployment-relative identifiers. PT
 - [2026-07-09] Terminal backend sessions must not bind to Foxwarm chat sessions. Terminal creation is cwd-based (`cwd`, plus optional `nodeId`, `cols`, `rows`), and close semantics are kill-the-backend-PTY.
 - [2026-07-14] The terminal helper uses terminal-scoped local IPC and a single most-recent Code-capable control owner. It must not broadcast open requests to multiple restored browser terminals or treat ordinary main-WebUI terminal clients as Code owners.
 - [2026-07-14] Keep the browser REST/WebSocket terminal contract and master-local terminal manager unchanged at the boundary; add node routing behind the same API so Code and the main WebUI terminal do not need platform-specific transports.
+- [2026-12-03] The router exists wherever the Code workbench does (`RuntimeCapabilities.CodeWorkbench`); its local `TerminalRegistry` only with `MainTerminals`. Without a registry a master request (named, or the default without `nodeId`) fails with the `MasterUnavailable` text and never reaches another Node; list, get, attach and close see only Node terminals, and the list is `supported`. ([hosted Code](./hosted-capabilities.md#d-hosted-code-terminals))
 
 ## Tests
 
 `packages/webui/test/mainHostCode.e2e.mjs` proves the shell's `cd`/`pwd` file effect and waits within the same bound for the same terminal PID to report its prompt-published cwd before testing reload, detach-only tab Close and kill from the sidebar terminal list.
+
+`HostedCodeTerminalTests` exercises Node terminal creation, streaming, resize, termination and master refusals through a non-owner front. `hostedCode.e2e.mjs` drives the Node terminal inside the hosted Code workbench.

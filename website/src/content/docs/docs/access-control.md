@@ -145,7 +145,7 @@ access:
             - docs/*           # every Session of the docs Agent
 ```
 
-Alex signs in with that token and sees only those Sessions: chat, history and tool results, without Setup, Code, Terminal or slash commands. Save the change through **Setup → Config** to apply it without a restart.
+Alex signs in with that token and sees only those Sessions: chat, history and tool results, without the Management Center, Code, Terminal or slash commands. Save the change in **Management › Config file** to apply it without a restart.
 
 The Sessions still run with their own Agent's rules. If Alex should not see something, do not let that Session's tools return it.
 

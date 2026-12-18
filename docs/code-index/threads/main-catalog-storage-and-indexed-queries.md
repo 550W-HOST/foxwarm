@@ -18,6 +18,10 @@ aliases, canonical parent projections, additive Sidebar grouping indexes, and
 maintained counts. Session semantic
 state remains in one authoritative JSON file per Session.
 
+A hosted tenant keeps the same rows, counts, indexes and query order in its
+PostgreSQL catalog tables, with no migration path of its own
+([hosted catalog](../units/hosted-session-catalog.md)).
+
 ## Current flow
 
 ```text
@@ -105,7 +109,7 @@ timers remain outside this catalog.
   runtime/recovery counters, stats, vector position, and meta activity/wait
   projection come from that authority. Only catalog-owned identity/topology and
   presentation fields overlay it: Session ID/agent/aliases, parent relation,
-  display/archive/pin/sidebar order, and narrow `lastChannel`. A retry after
+  display/archive/pin, and narrow `lastChannel`. A retry after
   authority upgrade but before database publication therefore produces the
   same row and never revives stale legacy-catalog semantics.
 - Runtime never dual-writes `sessions.json`; after successful publication the
@@ -116,7 +120,8 @@ timers remain outside this catalog.
 The Stage B backend exposes fixed version-1 `/api/session-list/*` projections
 for sidebar bootstrap, batched child continuation, exact-by-ID context and
 ancestor paths, Architecture summaries/tree pages, descendant confirmation
-previews, and explicit search. Default/time/flat-time ordering is server-side;
+previews, and explicit search. Time and flat-time ordering is server-side
+([D-sidebar-time-order](../units/webui-session-list.md#d-sidebar-time-order));
 pinned children are Sidebar presentation roots without changing their
 canonical real parent. Architecture instead uses a real per-agent forest: an
 agent Session is a forest root when its canonical parent is absent or belongs
@@ -188,7 +193,7 @@ recursive summaries.
 
 Every bounded Sidebar/search/exact item carries its numeric direct Sidebar
 presentation-child count from one maintained-count batch over the returned IDs.
-Default/Time counts exclude pinned children elevated to presentation roots; an
+Time counts exclude pinned children elevated to presentation roots; an
 item's own unpinned children still count normally. Counts, child windows,
 root pages, focus paths and busy-descendant badges use real parents; Sidebar
 Agent/Node groups ([D-sidebar-groups](#d-sidebar-groups)) only partition
@@ -238,7 +243,7 @@ legacy catalog retirement or make migration fail; they may not survive as a
 generic catalog compatibility bag.
 
 [2026-08-10] Bounded WebUI navigation uses fixed product-neutral APIs rather
-than a generic catalog query DSL. Sidebar pages preserve Default/Time/Flat
+than a generic catalog query DSL. Sidebar pages preserve Time/Flat
 presentation, pinned elevation, forced focus paths, and stateless cursor reset;
 Architecture and destructive-confirmation previews remain read-only catalog
 projections. Explicit search preserves the current JavaScript field matching
@@ -278,7 +283,7 @@ never regroups loaded windows. Real `parent_session_id` stays authoritative for
 the Sidebar tree and every other consumer: root pages, child windows, counts,
 focus paths, busy-descendant badges, search, Architecture, Tasks and lifecycle.
 
-- Membership. Default/Time group members are unpinned top-level rows, keyed by the
+- Membership. Time group members are unpinned top-level rows, keyed by the
   row's own `agent` or `current_node`; each keeps its real subtree, whatever
   Agent or Node its children have. Flat members are every unpinned row, keyed by
   its own value. Pinned rows keep their own section (`GET /api/session-list/sidebar?group=`
@@ -316,7 +321,7 @@ focus paths, busy-descendant badges, search, Architecture, Tasks and lifecycle.
   time-ordered member indexes: `idx_session_catalog_{agent,node}_root_activity` in tree
   modes, `idx_session_catalog_agent_time` and `idx_session_catalog_node_time` in Flat.
   Tree-mode group pages are keyset reads through
-  the additive partial `idx_session_catalog_{agent,node}_root_activity[_default]`
+  the additive partial `idx_session_catalog_{agent,node}_root_activity`
   indexes ([D-sidebar-tree-activity](#d-sidebar-tree-activity)); Flat group pages use
   `idx_session_catalog_agent_time` and `idx_session_catalog_node_time`. The earlier
   recency-ordered partial group indexes are dropped on open.
@@ -332,9 +337,10 @@ focus paths, busy-descendant badges, search, Architecture, Tasks and lifecycle.
 
 [2026-11-08] User decisions (Sidebar request; answers recorded in the requesting Session). A Session whose descendants are active must not sink in the Sidebar because it is quiet itself, and a branch opens showing the children that are active now.
 
-- Ordering. In Time mode, and in Default mode for rows without a saved `sidebarOrder` (a saved order still wins first), Sidebar roots, child windows, Agent/Node group members and the pinned section order by subtree activity: the newest `last_message_time` of the row and all of its descendants, by the real parent relation (a pinned or archived child still counts for its real parent; presentation elevation does not). Flat keeps each Session's own time. Architecture, wait liveness, recovery, question rows, offset pages and descendant previews keep `recent_rank`. The displayed own last-message time does not change; only the sort key and the cursor key do. The Sidebar DTO carries the value as `subtreeActivityTime` (the larger of the persisted value and the row's own overlaid time, so a running Session is current); cursors bind the same value and, like every cursor, a process-instance revision.
+- Ordering. In Time mode Sidebar roots, child windows, Agent/Node group members and the pinned section order by subtree activity: the newest `last_message_time` of the row and all of its descendants, by the real parent relation (a pinned or archived child still counts for its real parent; presentation elevation does not). Flat keeps each Session's own time. Architecture, wait liveness, recovery, question rows, offset pages and descendant previews keep `recent_rank`. The displayed own last-message time does not change; only the sort key and the cursor key do. The Sidebar DTO carries the value as `subtreeActivityTime` (the larger of the persisted value and the row's own overlaid time, so a running Session is current); cursors bind the same value and, like every cursor, a process-instance revision.
 - Storage. `session_catalog.subtree_time` is the maintained maximum; `subtree_rank` is its generated negation and is what indexes and `ORDER BY` use. It is not part of `metadata_json`. Three triggers keep it exact for every writer, including a Main that predates it: insert recomputes the row from its already-present children; an update of `last_message_time` or `parent_session_id` recomputes the row's ancestor chain and, after a reparent, the old parent's chain; delete recomputes the old parent's chain. Each recomputation is one statement over the chain, taking at each ancestor the running maximum of its own time and its children outside the chain, so decreases (a deleted or moved newest descendant) are as exact as increases and the cost is one indexed seek per ancestor. Children that lost a deleted parent become roots with their own values. A legacy cycle ends the walk and is not guaranteed exact.
-- Upgrade. The catalog stays at schema version 3 (additive, like [D-sidebar-groups](#d-sidebar-groups)). On open the column and `subtree_rank` are added when missing and every row is backfilled in the same transaction; indexes and triggers are `IF NOT EXISTS`. Reopen is a no-op. Additive indexes: `idx_session_catalog_parent_subtree` (maintenance and sibling maxima), `idx_session_catalog_{root,parent}_activity[_default]`, and the partial `idx_session_catalog_{agent,node}_root_activity[_default]`; Sidebar tree queries use no other index for their ordering. The base recency indexes stay for Flat, Architecture and the other readers.
+- Upgrade. The catalog stays at schema version 3 (additive, like [D-sidebar-groups](#d-sidebar-groups)). On open the column and `subtree_rank` are added when missing and every row is backfilled in the same transaction; indexes and triggers are `IF NOT EXISTS`. Reopen is a no-op. Additive indexes: `idx_session_catalog_parent_subtree` (maintenance and sibling maxima), `idx_session_catalog_{root,parent}_activity`, and the partial `idx_session_catalog_{agent,node}_root_activity`; Sidebar tree queries use no other index for their ordering. The base recency indexes stay for Flat, Architecture and the other readers.
+- Retired manual order ([2026-12-18, user request], [D-sidebar-time-order](../units/webui-session-list.md#d-sidebar-time-order)). The Sidebar list modes are `time` (also when `mode` is omitted) and `flat-time`; `mode=default` is rejected as `SESSION_LIST_MODE_INVALID`, and cursors carry no order parts. The saved `sidebarOrder` is not migrated and nothing reads it. A row keeps it until the row is rewritten from its authority (any semantic save), which drops it; a presentation change (pin, archive, move) writes the stored row and keeps it. Every catalog write, file and hosted, including the hosted import's verbatim copy, sets the `sidebar_order` column from the row JSON, so the two always agree. That matters because an older Main, still possible during a hosted rolling upgrade (reader floor 1) or after a downgrade, sorts Default pages by the column and builds their cursors from the JSON; it shows remaining saved orders and lists rewritten rows by time. Session creation and `move` write only the parent. The order's indexes are dropped on open with the other retired Sidebar objects (`idx_session_catalog_{root,parent,parent_agent}_default` and `idx_session_catalog_{root,parent,agent_root,node_root}_activity_default`); the hosted catalog drops the same indexes in migration 1304.
 - Initial child window. Sidebar previews (`childWindow=recent` on `/api/session-list/sidebar` and `/group-pages`; group member windows follow the same rule, [D-sidebar-groups](#d-sidebar-groups)) and first child pages (`window: "recent"` on a `/api/session-list/children` parent without a cursor) hold as many children as are active within the last 24 hours, at most `min(limit, 5)` and with no minimum: a branch without recent children has an empty window ([2026-12-03] user decision, replacing the 2026-11-08 minimum of 3). An empty window still reports `total` and carries no cursor. A child is active by the same subtree activity, and pinned and archived children are not counted. The count is one bounded indexed seek per parent that stops at the maximum. `total`, continuation cursors and `Show N more` (10 per step) are unchanged; a request with a cursor is never windowed. Without the flag, and for the collapsed rail and Architecture, `limit` applies as before.
 - Client. A branch target of `INITIAL_BRANCH_WINDOW` (0) means "the server's initial window". The server sizes it on every replay, so previews and default branches follow current activity; any explicit count (after `Show N more`) replaces it, replays with that count and is never shrunk by a refresh. Collapsing a branch discards its target.
 - Empty windows ([2026-12-03] user decision). A branch with children whose loaded window is empty renders collapsed with its child count and disclosure, so old roots and branches add no rows; it never renders as an expanded branch holding only `Show N more`. Expanding a branch by hand uses `OPENED_BRANCH_WINDOW`: the same server window, topped up to its 3 most recent children by subtree activity (or all, when fewer exist); an empty window has no cursor, so the top-up is an unflagged first page. Explicit expansion therefore always shows something. Automatic expansion of the current Session's ancestor path keeps the plain window; the current Session stays visible through the exact focus path (`forcedChildren`) even when it is older than 24 hours.

@@ -8,12 +8,12 @@ namespace Foxwarm.Channels;
 
 internal sealed partial class WeWorkChannel : IManagedChannel
 {
-    private static readonly HttpClient DefaultHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly string id;
     private readonly JsonObject config;
     private readonly SessionManager sessions;
     private readonly MessageRouter router;
     private readonly HttpClient http;
+    private readonly Foxwarm.Net.EgressPolicy egress;
     private readonly ChannelHealth health;
     private const string SocketPath = "WeWork WebSocket";
     private const string SendingPath = "WeWork sending";
@@ -41,7 +41,9 @@ internal sealed partial class WeWorkChannel : IManagedChannel
         SessionManager sessions,
         MessageRouter router,
         ChannelTransportDependencies? dependencies,
-        ChannelHealth health
+        ChannelHealth health,
+        // The runtime's shared client of this channel type (ManagedChannels).
+        HttpClient? shared = null
     )
     {
         this.id = id;
@@ -49,7 +51,9 @@ internal sealed partial class WeWorkChannel : IManagedChannel
         this.sessions = sessions;
         this.router = router;
         this.health = health;
-        http = dependencies?.CreateHttp?.Invoke() ?? DefaultHttp;
+        // Adapter tests may build an adapter without a runtime.
+        egress = sessions?.Capabilities.Egress ?? Foxwarm.Net.EgressPolicy.Unguarded;
+        http = dependencies?.CreateHttp?.Invoke() ?? (shared ??= ChannelHttpClients.Single(egress));
         delay = dependencies?.Delay ?? Task.Delay;
         now = dependencies?.Now ?? (() => DateTimeOffset.UtcNow);
         callbackAddress = dependencies?.CallbackAddress ?? IPAddress.IPv6Any;
@@ -61,7 +65,10 @@ internal sealed partial class WeWorkChannel : IManagedChannel
         streams = new(
             (int)Math.Clamp(requestedBytes == 0 ? 20000 : requestedBytes, 1, 20480),
             now,
-            Text(config["aibot"]?["streamThinkFrame"])
+            Text(config["aibot"]?["streamThinkFrame"]),
+            sessions is null
+                ? null
+                : previous => SessionWait.Text(sessions.Catalog.Resolve(previous)["sessionId"])
         );
         websocketConfig = config["aibot"]?["websocket"] as JsonObject ?? new();
     }
@@ -174,21 +181,10 @@ internal sealed partial class WeWorkChannel : IManagedChannel
         ChannelSendOptions options,
         ChannelTurnProgress? progress,
         CancellationToken token
-    )
-    {
-        if (options.TurnSuspended || streams.Get(conversation) is not { Finish: false } active)
-            return Task.CompletedTask;
-        return AggregateAsync(
-            conversation,
-            text,
-            options with
-            {
-                StreamId = active.Id,
-            },
-            progress,
-            token
-        );
-    }
+    ) =>
+        options.TurnSuspended
+            ? Task.CompletedTask
+            : AggregateAsync(conversation, text, options, progress, token);
 
     private async Task<bool> AggregateAsync(
         string conversation,
@@ -200,45 +196,60 @@ internal sealed partial class WeWorkChannel : IManagedChannel
     {
         if (!streamEnabled)
             return false;
-        var (handled, changed) = streams.Apply(conversation, text, options, progress);
-        if (changed?.Delivery.Mode == "websocket")
-            await PushStreamAsync(changed, token);
+        bool handled;
+        Task? push = null;
+        lock (contextGate)
+        {
+            (handled, var changed) = streams.Apply(conversation, text, options, progress);
+            // Queue snapshots in the order their local state changes, including supersession.
+            if (changed?.Delivery.Mode == "websocket")
+                push = PushStreamAsync(changed, token);
+        }
+        if (push is not null)
+            await push;
         return handled;
     }
 
-    internal async Task SendTextAsync(
+    internal Task SendTextAsync(
         string conversation,
         string text,
         ChannelSendOptions options,
         CancellationToken token
+    ) => SendTextAsync(conversation, text, options, token, requestReply: false);
+
+    private async Task SendTextAsync(
+        string conversation,
+        string text,
+        ChannelSendOptions options,
+        CancellationToken token,
+        bool requestReply,
+        string? requestResponseUrl = null
     )
     {
         try
         {
-            if (options.StreamId is not null && !streamEnabled)
-                return;
             if (
-                await AggregateAsync(conversation, text, options, null, token)
-                || options.StreamId is not null
+                (!requestReply || options.StreamId is not null)
+                && await AggregateAsync(conversation, text, options, null, token)
             )
                 return;
             text = WeWorkStreamAggregator.StripThinkTags(text);
             var explicitWebhook = Nonempty(options.WebhookUrl) ? options.WebhookUrl : null;
-            if (explicitWebhook is null && options.TurnFinal)
+            var response = requestResponseUrl;
+            if (!requestReply && explicitWebhook is null && options.TurnFinal)
             {
-                string? response;
                 lock (contextGate)
                 {
                     response = responseUrls.GetValueOrDefault(conversation);
                     if (response is not null)
                         responseUrls.Remove(conversation);
                 }
-                if (response is not null)
-                {
-                    await SendResponseAsync(response, text, token);
-                    health.Recover(SendingPath);
-                    return;
-                }
+            }
+            if (Nonempty(response))
+            {
+                await SendResponseAsync(response!, text, token);
+                health.Recover(SendingPath);
+                return;
             }
             if (explicitWebhook is null && WebSocketEnabled)
             {
@@ -308,13 +319,14 @@ internal sealed partial class WeWorkChannel : IManagedChannel
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(timeoutMs);
-        using var response = await http.PostAsync(url, content, timeout.Token);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
-        var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+        var text = await Net.BoundedResponse.ReadTextAsync(response.Content, Net.BoundedResponse.JsonBytes, "WeWork", timeout.Token);
         // Axios leaves non-JSON successful bodies as strings. Missing errcode is accepted only on response_url.
         try
         {
-            return JsonNode.Parse(bytes) as JsonObject ?? new();
+            return JsonNode.Parse(text) as JsonObject ?? new();
         }
         catch (System.Text.Json.JsonException)
         {

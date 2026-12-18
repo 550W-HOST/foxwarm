@@ -79,12 +79,11 @@ public sealed class AnthropicMessageEffortTests
             return Obj((await peer.RequestAt(index)).Body);
         }
         JsonObject[] Records() => owner.History().Where(EffortChangeRecord.Is).ToArray();
-        string?[] ResponseEfforts() =>
+        IEnumerable<string?> ResponseEfforts() =>
             owner
                 .History()
                 .Where(row => row["role"]?.ToString() == "model")
-                .Select(row => row["__meta"]?["effort"]?.ToString())
-                .ToArray();
+                .Select(row => row["__meta"]?["effort"]?.ToString());
         static string Envelope(JsonObject body)
         {
             var copy = (JsonObject)body.DeepClone();

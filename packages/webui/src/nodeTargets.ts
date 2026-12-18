@@ -44,7 +44,8 @@ export function parseWebUiNodeTargets(payload: unknown): WebUiNodeTarget[] {
     ? (payload as { nodes: unknown[] }).nodes
     : []
   const byId = new Map<string, WebUiNodeTarget>()
-  byId.set('master', MASTER_NODE_TARGET)
+  // Older directories omit master even on installations that provide it.
+  if ((payload as { masterNode?: boolean } | null)?.masterNode !== false) byId.set('master', MASTER_NODE_TARGET)
 
   for (const raw of rawNodes) {
     if (!raw || typeof raw !== 'object') continue
@@ -106,6 +107,28 @@ export function missingNodeTarget(id: string, pending = false): WebUiNodeTarget 
     : { id, type: 'unavailable', displayName: id, online: false, services: {}, unavailable: true }
 }
 
+/** Who starts on a Node: the installation default and the Agents whose own start Node it is. */
+export type NodeStartUse = { installation: boolean; agents: string[] }
+
+/**
+ * Splits System › Nodes: directory Nodes, then IDs outside the directory that are a start Node, stay in
+ * the table; the other IDs Sessions name are folded, most Sessions first. Until the directory has
+ * loaded once nothing is known to be missing, so nothing is folded and only start Nodes show.
+ */
+export function splitNodeRows(nodes: WebUiNodeTarget[], sessionCounts: Map<string, number>, startNodes: Map<string, NodeStartUse>, { loaded, directoryLoaded }: { loaded: boolean; directoryLoaded: boolean }) {
+  const known = new Set(nodes.map(node => node.id))
+  const outside = (ids: Iterable<string>) => [...ids].filter(id => !known.has(id))
+  const kept = outside(startNodes.keys()).sort().map(id => missingNodeTarget(id, !loaded))
+  const keptIds = new Set(kept.map(node => node.id))
+  const folded = directoryLoaded
+    ? outside(sessionCounts.keys()).filter(id => !keptIds.has(id))
+      .sort((left, right) => (sessionCounts.get(right) || 0) - (sessionCounts.get(left) || 0) || left.localeCompare(right))
+      .map(id => missingNodeTarget(id))
+    : []
+  const foldedSessions = folded.reduce((total, node) => total + (sessionCounts.get(node.id) || 0), 0)
+  return { rows: [...nodes, ...kept], folded, foldedSessions }
+}
+
 export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string, pending = false): WebUiNodeTarget[] {
   const normalizedId = normalizeNodeId(selectedNodeId)
   if (nodes.some(node => node.id === normalizedId)) return [...nodes]
@@ -146,4 +169,24 @@ export function formatNodeTargetLabel(node: WebUiNodeTarget, service: NodeTarget
   if (!availability.available) return `${name} · ${availability.reason}`
   if (service === 'vscode-fs' && Number(node.services['vscode-git'] || 0) < 1) return t('workbench.nodeTarget.onlineNoGit', { name })
   return t('workbench.nodeTarget.online', { name })
+}
+/**
+ * Whether a listed Node offers the service now or once it is back: an online Node that offers it,
+ * or a Node that is offline or needs an update, whose own status explains why it can't yet.
+ */
+export function nodeMayOffer(node: WebUiNodeTarget, service: NodeTargetService): boolean {
+  if (node.pending || node.unavailable) return false
+  if (!node.online || node.protocolStatus === 'upgrade-required') return true
+  return Number(node.services[service] || 0) >= 1
+}
+
+/**
+ * The Node a launcher starts from: the Session's Node, else master where the runtime lists it,
+ * else the first Node offering the service, else the first that may offer it once it is back.
+ * Null when no listed Node can: a runtime without master has no default.
+ */
+export function defaultNodeTarget(nodes: readonly WebUiNodeTarget[], currentNode: string | null | undefined, service: NodeTargetService): string | null {
+  if (currentNode) return currentNode
+  if (nodes.some(node => node.id === 'master')) return 'master'
+  return (nodes.find(node => getNodeTargetAvailability(node, service).available) ?? nodes.find(node => nodeMayOffer(node, service)))?.id ?? null
 }

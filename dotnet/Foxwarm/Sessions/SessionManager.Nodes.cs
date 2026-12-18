@@ -19,25 +19,52 @@ internal sealed partial class SessionManager
         return node.Length > 0 ? node : "master";
     }
 
+    // How a resolved execution Node is presented. Without a master Node, master (the unset
+    // default) is no Node and is reported as null; file mode reports it unchanged.
+    internal static string? PresentedNode(string resolved, bool masterNode) =>
+        resolved == "master" && !masterNode ? null : resolved;
+
     internal Task<JsonObject> UpdateProviderExecCwdAsync(
         SessionOwner owner,
         string node,
-        string cwd
+        string cwd,
+        bool own
     ) =>
         owner.UpdateCwdAsync(
             cwd,
             preserveWhitespace: true,
-            condition: () => IsCurrentOwner(owner) && CurrentNode(owner) == node
+            condition: () => IsCurrentOwner(owner) && CurrentNode(owner) == node,
+            own: own
         );
 
     internal string CurrentNode(SessionOwner owner) => ExecutionPlacement(owner).Node;
+
+    // The Node a new Session starts on. Without a master Node, master means none, and a default
+    // (the Agent's or the installation's) applies only when it names a Node this runtime knows
+    // or a Node ID of a configured Provider; otherwise the Session starts without a Node. An
+    // explicit or inherited placement is kept as given. Null leaves currentNode unset.
+    internal string? StartingNode(string placed, bool explicitPlacement)
+    {
+        // The Agent folder endpoint is a file endpoint, never a Session's Node.
+        if (placed.Trim() == AgentStorePaths.Endpoint)
+            throw new InvalidDataException("`@agent` names this Agent's folder, not a Node, so a Session can't be placed there.");
+        if (Capabilities.MasterNode)
+            return placed;
+        if (placed == "master")
+            return null;
+        if (explicitPlacement || Nodes.Registry.Forest().Contains(placed))
+            return placed;
+        var slash = placed.IndexOf('/');
+        return slash > 0 && NodeProviders.HasProvider(placed[..slash]) ? placed : null;
+    }
 
     internal JsonArray NodeSummaries(bool hasPty = false)
     {
         var nodes = Nodes.List();
         foreach (var value in nodes.OfType<JsonObject>())
             value["online"] = value["connected"]!.DeepClone();
-        nodes.Insert(0, Foxwarm.Nodes.NodeProviderRegistry.MasterSummary(hasPty));
+        if (Capabilities.MasterNode)
+            nodes.Insert(0, Foxwarm.Nodes.NodeProviderRegistry.MasterSummary(hasPty));
         foreach (var node in NodeProviders.Snapshot())
             nodes.Add(node?.DeepClone());
         return nodes;
@@ -56,7 +83,8 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         string id,
         CancellationToken token = default,
-        bool clearCwd = true
+        bool clearCwd = true,
+        bool own = false
     )
     {
         await WaitForIdentityMutationAsync(owner.Id, token);
@@ -64,7 +92,9 @@ internal sealed partial class SessionManager
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Session owner changed before Node selection.");
         id = id.Trim();
-        if (id != "master")
+        if (id == "master")
+            RequireMasterNode();
+        else
             Foxwarm.Nodes.NodeProviderRegistry.ValidateId(id);
         await NodeProviders.RefreshAsync(id, token);
         if (!NodeProviders.Online(id))
@@ -120,13 +150,33 @@ internal sealed partial class SessionManager
         token.ThrowIfCancellationRequested();
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Session owner changed before Node selection.");
-        await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd);
+        await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own);
         return new JsonObject
         {
             ["nodeId"] = id,
             ["defaultCwd"] = defaultCwd,
             ["cwdCleared"] = clearCwd,
         };
+    }
+
+    // `node select --none`: the Session's Node becomes unset, which is master where there is
+    // one and no Node otherwise.
+    internal async Task<JsonObject> ClearNodeSelectionAsync(SessionOwner owner, CancellationToken token = default)
+    {
+        await WaitForIdentityMutationAsync(owner.Id, token);
+        owner.Entry.RequireIdentityAuthority();
+        if (!IsCurrentOwner(owner))
+            throw new InvalidOperationException("Session owner changed before Node selection.");
+        token.ThrowIfCancellationRequested();
+        await owner.Entry.SaveLane.CommitNodeAsync(null, clearCwd: true);
+        var result = new JsonObject
+        {
+            ["nodeId"] = Capabilities.MasterNode ? "master" : null,
+            ["cwdCleared"] = true,
+        };
+        if (Capabilities.MasterNode)
+            result["defaultCwd"] = agents.AgentDirectory(owner.Agent);
+        return result;
     }
 
     private void RequireNodeCreationParent(SessionOwner caller, string? parent)

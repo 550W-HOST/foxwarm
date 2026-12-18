@@ -92,6 +92,7 @@ public sealed class ProviderCliStdioTests
         Assert.Equal(1, ready["services"]!["vscode-fs"]!.GetValue<int>());
         Assert.Equal(2, ready["services"]!["vscode-git"]!.GetValue<int>());
         Assert.Equal(1, ready["services"]!["vscode-pty"]!.GetValue<int>());
+        Assert.Equal(1, ready["services"]!["port-tunnel"]!.GetValue<int>());
         await pipe.Send(Request("vscode-fs", "stat", new() { ["path"] = temp.Path }, "r1"));
         var stat = await pipe.Next();
         Assert.Equal("node_service_response", stat["type"]!.ToString());

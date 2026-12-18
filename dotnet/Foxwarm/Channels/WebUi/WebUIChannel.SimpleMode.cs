@@ -41,7 +41,7 @@ internal sealed partial class WebUIChannel
         app.MapGet(
             "/api/session-list/topics",
             (HttpRequest request) =>
-                ListResult(() =>
+                ListResult(async () =>
                 {
                     SessionListQueries.Keys(request.Query.Keys, "limit");
                     var limit = SessionListQueries.Limit(Query(request.Query, "limit"), 20, 50);
@@ -50,7 +50,7 @@ internal sealed partial class WebUIChannel
                         ["version"] = 1,
                         ["agent"] = WebUiMode.DefaultAgent,
                         ["sessions"] = new JsonArray(
-                            sessions.TopicRows(limit).Select(row => (JsonNode?)row).ToArray()
+                            (await sessions.TopicRowsAsync(limit)).Select(row => (JsonNode?)row).ToArray()
                         ),
                     };
                 })

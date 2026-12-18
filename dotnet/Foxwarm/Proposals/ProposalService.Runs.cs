@@ -30,7 +30,10 @@ internal sealed partial class ProposalService
         Store.AbandonRunning();
         scheduler ??= Task.Run(async () =>
         {
-            var delay = TimeSpan.FromMinutes(1);
+            // A dormant tenant may have been activated specifically for a due promotion.
+            var delay = manager.ScheduledProducers is null
+                ? TimeSpan.FromMinutes(1)
+                : TimeSpan.Zero;
             while (!stopping.IsCancellationRequested)
             {
                 try
@@ -88,16 +91,25 @@ internal sealed partial class ProposalService
         Func<string, Task>? report
     )
     {
-        var source = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+        var gate = manager.ScheduledProducers;
+        var admission = gate?.TryEnterProducer();
+        if (gate is not null && admission is null)
+            return false;
+        var source = CancellationTokenSource.CreateLinkedTokenSource(
+            stopping.Token,
+            gate?.StartupAborted ?? default
+        );
         if (stopping.IsCancellationRequested || !running.TryAdd(key, source))
         {
             source.Dispose();
+            admission?.Dispose();
             return false;
         }
         // Queued here, before TryStart returns, so waiting runs start in call order.
         var acquire = slots.WaitAsync(source.Token);
         var task = Task.Run(async () =>
         {
+            using var admitted = admission;
             string summary;
             try
             {
@@ -151,20 +163,33 @@ internal sealed partial class ProposalService
     {
         var started = new List<string>();
         var now = Store.Clock();
-        foreach (var agent in manager.Agents())
+        foreach (var (agent, due) in FactDeadlines(now))
         {
-            if (!Settings(agent).WeeklyFacts || IsRunning(FactKey(agent)))
-                continue;
-            if (
-                Store.LastRun("facts", agent) is { } last
-                && now - last.StartedAt < (long)FactInterval.TotalMilliseconds
-            )
+            if (IsRunning(FactKey(agent)) || due > now)
                 continue;
             if (TryStart(FactKey(agent), token => RunFactPromotionAsync(agent, token), null))
                 started.Add(agent);
         }
         return started;
     }
+
+    private IEnumerable<(string Agent, long Due)> FactDeadlines(long now)
+    {
+        foreach (var agent in manager.Agents())
+            if (Settings(agent).WeeklyFacts)
+                yield return (
+                    agent,
+                    Store.LastRun("facts", agent) is { } last
+                        ? last.StartedAt + (long)FactInterval.TotalMilliseconds
+                        : now
+                );
+    }
+
+    // Read only after the owner has settled accepted work when handing back its lease.
+    internal DateTimeOffset? NextFactPromotion() =>
+        FactDeadlines(Store.Clock())
+            .Select(item => (DateTimeOffset?)DateTimeOffset.FromUnixTimeMilliseconds(item.Due))
+            .Min();
 
     private async Task<SessionOwner> FactSessionAsync(string agent)
     {
@@ -182,7 +207,7 @@ internal sealed partial class ProposalService
         var now = Store.Clock();
         var since = now - (long)TimeSpan.FromDays(FactPromotion.WindowDays).TotalMilliseconds;
         var ledger = Store.Ledger(
-            FactPromotion.ReadArchive(manager.ArchiveDatabase, family, since)
+            FactPromotion.ReadArchive(manager.Storage.Archive, family, since)
         );
         if (ledger.All(fact => fact.State != FactStates.Pending))
         {
@@ -194,21 +219,23 @@ internal sealed partial class ProposalService
         var run = Store.StartRun("facts", agent, owner.Id);
         try
         {
-            var chain = manager.AgentStore.InheritanceChain(agent);
+            var chain = manager.AgentMetadata.InheritanceChain(agent);
             var memoryFiles = new List<(string Agent, string File, string Text)>();
             foreach (var member in family)
             {
-                var directory = manager.MemoryDirectory(member);
-                if (!Directory.Exists(directory))
-                    continue;
-                foreach (
-                    var file in Directory
-                        .EnumerateFiles(directory, "*.md")
-                        .Order(StringComparer.Ordinal)
-                )
-                    memoryFiles.Add(
-                        (member, Path.GetFileName(file), await File.ReadAllTextAsync(file, token))
-                    );
+                foreach (var entry in manager.FolderFiles.List(member, "memory", "*.md"))
+                    if (!entry.IsDirectory && !entry.IsLink)
+                        memoryFiles.Add(
+                            (
+                                member,
+                                entry.Name,
+                                await manager.FolderFiles.ReadTextAsync(
+                                    member,
+                                    "memory/" + entry.Name,
+                                    token
+                                )
+                            )
+                        );
             }
             var memory = new StringBuilder();
             foreach (
@@ -236,7 +263,7 @@ internal sealed partial class ProposalService
             var relations = string.Join(
                 "\n",
                 family.Select(member =>
-                    manager.AgentStore.Inherit(member) is { } parent
+                    manager.AgentMetadata.Inherit(member) is { } parent
                         ? $"- {member} (inherits from {parent})"
                         : $"- {member}"
                 )

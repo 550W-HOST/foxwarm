@@ -34,7 +34,7 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
   }
 
   // Realtime: one subscription to every Session gives list rows and per-Session snapshots.
-  const listRoots = await fetchApi('/session-list/sidebar?mode=default&limit=100&childLimit=20')
+  const listRoots = await fetchApi('/session-list/sidebar?mode=time&limit=100&childLimit=20')
   const ids = []
   const collect = rows => { for (const row of rows || []) if (!ids.includes(row.id)) ids.push(row.id) }
   collect(listRoots.body.sessions)
@@ -48,7 +48,7 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
   const children = { children: [] }
   for (let index = 0; index < ids.length; index += 20) {
     const parents = ids.slice(index, index + 20).map(parentSessionId => ({ parentSessionId }))
-    children.children.push(...(await fetchApi('/session-list/children', { method: 'POST', body: JSON.stringify({ mode: 'default', limit: 20, parents }) })).body.children || [])
+    children.children.push(...(await fetchApi('/session-list/children', { method: 'POST', body: JSON.stringify({ mode: 'time', limit: 20, parents }) })).body.children || [])
   }
   for (const id of ids) {
     const history = await recordGet(`/sessions/${enc(id)}/history?tail=100`)
@@ -98,8 +98,10 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
     }
     const order = [...crawlFirst, ...ids.filter(id => !crawlFirst.includes(id))]
     for (const id of order) await visit(`#tab/chat:${id}`)
-    for (const tab of ['system:tasks', 'system:proposals', 'system:agents', 'system:search', 'system:setup', 'system:logs']) await visit(`#tab/${tab}`)
-    await visit('#nodes')
+    await visit('#tab/system:search')
+    for (const section of ['overview', 'sessions', 'tasks', 'proposals', 'agents', 'nodes', 'models', 'channels', 'mcp', 'timers', 'webhooks', 'usage', 'activity', 'logs', 'authorization', 'secrets', 'config', 'appearance', 'notifications']) {
+      await visit(`#tab/manage:${section}`)
+    }
   } finally {
     await browser.close()
   }

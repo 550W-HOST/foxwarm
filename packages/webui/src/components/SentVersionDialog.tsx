@@ -6,6 +6,7 @@ import {
   type SentVersion, type SentVersionSlot,
 } from '../textRedaction'
 import { IconToggleButton } from './chatShared'
+import { useBackdropDismiss } from './backdropDismiss'
 import { useI18n } from '../i18n/react'
 
 /** Whether the shown Session's model redacts text, so messages offer their sent version. */
@@ -77,6 +78,7 @@ export function SentVersionDialog({ sessionId, targets, onClose }: { sessionId: 
   const closeRef = useRef<HTMLButtonElement>(null)
   const [versions, setVersions] = useState<SentVersion[] | null>(null)
   const [error, setError] = useState(false)
+  const backdrop = useBackdropDismiss(onClose)
   const key = targets.map(target => `${target.seq}:${target.callId || ''}`).join()
 
   useEffect(() => {
@@ -103,8 +105,8 @@ export function SentVersionDialog({ sessionId, targets, onClose }: { sessionId: 
   const status = error ? 'error' : !versions ? 'loading' : !slots.length ? 'empty' : !known.length ? 'unavailable' : missing ? 'partial' : 'available'
 
   return createPortal(
-    <div data-sent-version-overlay className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay/50 p-2 sm:p-4"
-      onClick={(event) => { event.stopPropagation(); onClose() }}
+    <div data-sent-version-overlay className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay/50 p-2 sm:p-4" {...backdrop}
+      onClick={(event) => { event.stopPropagation(); backdrop.onClick(event) }}
       onKeyDownCapture={(event) => {
         if (event.key !== 'Escape') return
         event.preventDefault()

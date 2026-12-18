@@ -63,6 +63,7 @@ export default {
   'chat.send.notConfirmed': 'Message not confirmed',
   'chat.send.draftKept': 'Draft kept.',
   'chat.send.failed': 'Failed to send message',
+  'chat.send.notSent': 'Message not sent',
   'chat.queue.alreadyDispatched': "This message was already sent to the model and can't be changed or removed.",
   'chat.queue.changeFailed': "Couldn't change the queued message",
   'chat.queue.changeFailedStatus': 'Request failed ({status})',
@@ -89,4 +90,6 @@ export default {
   'chat.sentVersion.known': 'Known value',
   'chat.debug.partial': 'Some debug information is unavailable.',
   'chat.debug.refreshFailed': 'Failed to refresh debug info',
+  'chat.codeLaunch.chooseNode': 'Choose a Node to open in Code.',
+  'chat.codeLaunch.noNodes': 'No nodes available.',
 } as const

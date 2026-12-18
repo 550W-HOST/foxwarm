@@ -69,7 +69,7 @@ function queryString(params: Record<string, string | undefined>): string {
 
 function getFoxwarmWorkspaces(): WorkspaceTarget[] {
   return (vscode.workspace.workspaceFolders || [])
-    .filter((folder) => folder.uri.scheme === 'foxwarm')
+    .filter((folder) => folder.uri.scheme === 'foxwarm' && folder.uri.authority !== 'agent-files')
     .map((folder) => {
       const target = parseFoxwarmUri(folder.uri);
       return { nodeId: target.nodeId, realPath: target.realPath, uri: folder.uri };

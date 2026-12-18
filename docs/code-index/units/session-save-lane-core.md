@@ -10,6 +10,8 @@ Serializes all persistence operations for one `SessionEntry` through a task tail
 
 ## Stable methods and callers
 
+- `AcceptedSaves` captures the current tail under the lane lock. [Portable export](./agent-transfer-export.md) checks its completion after the Agent freeze alongside admission and processor activity.
+
 - `SaveStrictAsync` and `SaveBestEffortAsync` persist ordinary snapshots with distinct failure semantics.
 - `CommitCanonicalAppendAsync` stages canonical history and delegates Archive-first publication to `PersistentSessionAuthorityStore`. Its result-bearing counterpart retains the exact appended rows; ordinary appends publish those rows, while queue appends suppress individual notifications and use their dedicated batch owner.
 - `CommitCompactionAsync` stages compacted history/blocks and delegates the same durable ordering while optionally refreshing the memory snapshot.
@@ -23,6 +25,8 @@ Serializes all persistence operations for one `SessionEntry` through a task tail
 Notifications belong to the append, not a scan of later history. Settings/state saves do not discover rows for another append. Exact-row delivery remains post-commit and outside the persistence tail; it does not create a new serialization or durability guarantee. Ordinary notice and selection callers retain their existing committed-error presentation, while a thrown queue/model canonical save still aborts that caller without claiming a successful batch.
 
 `FailedOperation` recognizes an exception, including a wrapped cause, from this exact lane using weak error-identity attribution. Failure presentation uses it only to avoid sending another semantic append down the failed authority path. It neither poisons later independent saves nor changes operation/commit/rollback ordering.
+
+`PrepareHistory` uses the same commit and publication boundaries for the [ACP rolling transcript](./session-acp-runtime.md#rolling-transcript). Storage-only cuts preserve the Chat rewrite version; index-based `view_session` guards a moving active start separately.
 
 ## Tests
 

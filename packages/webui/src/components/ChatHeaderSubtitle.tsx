@@ -39,7 +39,6 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
   const [menu, setMenu] = useState<{ anchor: HTMLElement; keyboard: boolean } | null>(null)
   const menuAnchor = menu?.anchor ?? null
   const nodeButtonRef = useRef<HTMLButtonElement>(null)
-  const closingPressRef = useRef(false)
   const directory = typeof cwd === 'string' && cwd.trim() ? cwd : null
   const node = nodeId ? normalizeNodeId(nodeId) : null
   const target = node && nodeLaunch ? (nodeLaunch.resolveNode(node) ?? missingNodeTarget(node)) : null
@@ -109,11 +108,8 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
           aria-expanded={!!menuAnchor}
           title={nodeTitle}
           aria-label={nodeTitle}
-          // A press on the trigger of an open menu closes it (outside-press dismissal); the click
-          // that follows must not open it again.
-          onMouseDown={() => { closingPressRef.current = !!menuAnchor }}
+          // The menu leaves presses on this button to its click, which toggles it.
           onClick={event => {
-            if (closingPressRef.current) { closingPressRef.current = false; return }
             // A keyboard-activated click has no pointer position (detail 0).
             if (menuAnchor) setMenu(null)
             else openMenu(event.currentTarget, event.detail === 0)
@@ -138,6 +134,7 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
         anchor={menuAnchor}
         preferredPlacement="bottom-start"
         focusOnOpen={menu?.keyboard}
+        trigger={menuAnchor}
         entries={menuEntries}
         onClose={() => { setMenu(null); if (nodeButtonRef.current?.isConnected) nodeButtonRef.current.focus({ preventScroll: true }) }}
       />}

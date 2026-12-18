@@ -56,6 +56,14 @@
         {
           "command": "foxwarm-fs.handleOpenRequest",
           "when": "false"
+        },
+        {
+          "command": "foxwarm-fs.openAppFolder",
+          "when": "!foxwarm-fs.noManagedRoots"
+        },
+        {
+          "command": "foxwarm-fs.openDataFolder",
+          "when": "!foxwarm-fs.noManagedRoots"
         }
       ],
       "explorer/context": [

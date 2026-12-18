@@ -105,6 +105,8 @@ public sealed partial class SessionSaveLane
             var cache = Guid.NewGuid().ToString();
             envelope["nextBlockId"] = nextBlock;
             envelope["promptCacheKey"] = cache;
+            envelope.Remove(AcpHistory.Key);
+            envelope.Remove("acpControls");
             if (ExternalRuntimeState.IsExternal(envelope))
                 envelope["externalRuntime"] = ExternalRuntimeState.NewCheckpoint(
                     ExternalRuntimeState.RuntimeName(envelope)!
@@ -115,6 +117,11 @@ public sealed partial class SessionSaveLane
             meta.Remove("wait");
             meta.Remove("runQueuedAfterStop");
             meta.Remove("llmFailed");
+            // A new external context starts from its own currentNode tag, like a new Session.
+            meta.Remove("lastRuntimeNode");
+            meta.Remove("lastRuntimeCwd");
+            // Its opening tag names the cwd; the native baseline adopts it as an unknown one.
+            (meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
             var staged = snapshot with
             {
                 History = SessionHistory.Empty,
@@ -140,6 +147,8 @@ public sealed partial class SessionSaveLane
                 state.BusyStartedAt = null;
                 state.Stopping = false;
                 state.AuthorityEnvelope["promptCacheKey"] = cache;
+                state.AuthorityEnvelope.Remove(AcpHistory.Key);
+                state.AuthorityEnvelope.Remove("acpControls");
                 if (ExternalRuntimeState.IsExternal(envelope))
                     state.AuthorityEnvelope["externalRuntime"] = envelope[
                         "externalRuntime"
@@ -148,6 +157,9 @@ public sealed partial class SessionSaveLane
                 state.Meta.Remove("wait");
                 state.Meta.Remove("runQueuedAfterStop");
                 state.Meta.Remove("llmFailed");
+                state.Meta.Remove("lastRuntimeNode");
+                state.Meta.Remove("lastRuntimeCwd");
+                (state.Meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
             }
             try
             {

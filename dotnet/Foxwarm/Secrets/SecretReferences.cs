@@ -42,10 +42,14 @@ internal sealed class SecretSinks
     internal static SecretSinks Models { get; } =
         new(
             ("providers.*.apiKey", SecretSinkKind.Credential),
+            ("providers.*.models.[].apiKey", SecretSinkKind.Credential),
+            ("providers.*.model.[].apiKey", SecretSinkKind.Credential),
             ("providers.*.extraHeaders.*", SecretSinkKind.Header),
             ("providers.*.models.[].extraHeaders.*", SecretSinkKind.Header),
             ("providers.*.model.[].extraHeaders.*", SecretSinkKind.Header),
             ("models.*.apiKey", SecretSinkKind.Credential),
+            ("models.*.models.[].apiKey", SecretSinkKind.Credential),
+            ("models.*.model.[].apiKey", SecretSinkKind.Credential),
             ("models.*.extraHeaders.*", SecretSinkKind.Header),
             ("models.*.models.[].extraHeaders.*", SecretSinkKind.Header),
             ("models.*.model.[].extraHeaders.*", SecretSinkKind.Header),
@@ -64,6 +68,7 @@ internal sealed class SecretSinks
             ("llm.openaiApiKey", SecretSinkKind.Credential),
             ("llm.anthropicApiKey", SecretSinkKind.Credential),
             ("asrService.key", SecretSinkKind.Credential),
+            ("otlp.headers.*", SecretSinkKind.Header),
             ("channels.*.botToken", SecretSinkKind.Credential),
             ("channels.*.accessToken", SecretSinkKind.Credential),
             ("channels.*.token", SecretSinkKind.Credential),
@@ -149,13 +154,18 @@ internal sealed class SecretSinks
 internal sealed class SecretUnavailableException(string message)
     : InvalidOperationException(message)
 {
-    internal static SecretUnavailableException For(string consumer, IEnumerable<string> names) =>
-        new(
+    internal IReadOnlyList<string> Names { get; private init; } = [];
+
+    internal static SecretUnavailableException For(string consumer, IEnumerable<string> names)
+    {
+        var missing = names.ToArray();
+        return new(
             consumer
                 + " references secret "
-                + string.Join(", ", names.Select(name => "`" + name + "`"))
-                + ", which is not available. Check Setup > Secrets."
-        );
+                + string.Join(", ", missing.Select(name => "`" + name + "`"))
+                + ", which is not available. Check Management Center › Secrets."
+        ) { Names = missing };
+    }
 }
 
 internal static partial class SecretReferences

@@ -12,27 +12,38 @@ internal sealed partial class WebUIChannel
         var configuration = sessions.Models.ConfigurationOwner;
         if (configuration is null)
             return;
+        app.MapGet("/api/platform-usage", () =>
+        {
+            if (configuration.PlatformBudget is not { } budget || configuration.Platform is not { } platform)
+                return Results.NotFound();
+            var status = budget.Status();
+            status["models"] = platform.PublicModels();
+            return Results.Ok(status);
+        });
         app.MapGet(
             "/api/setup/status",
-            () =>
+            async (CancellationToken token) =>
             {
                 try
                 {
-                    var models = configuration.Diagnostics();
+                    var (models, config, channels) = await configuration.SetupStatusAsync(token);
                     var runtimes = sessions.AcpRuntimes;
-                    var claudeUnavailable = runtimes[Sessions.ExternalRuntimeState.ClaudeCode]
-                        .UnavailableReason(sessions);
+                    var localRuntimes = sessions.Capabilities.ClaudeRuntime;
+                    var claudeUnavailable = localRuntimes ? runtimes[Sessions.ExternalRuntimeState.ClaudeCode].UnavailableReason(sessions) : null;
                     return Results.Ok(
                         new JsonObject
                         {
                             ["oobe"] = models["oobe"]!.DeepClone(),
                             ["models"] = models,
-                            ["config"] = configuration.ConfigDiagnostics(),
-                            ["channels"] = configuration.ChannelDiagnostics(webUiRunning: true),
+                            ["config"] = config,
+                            ["channels"] = channels,
+                            ["sharedChannelAccess"] = JsonData.WebNode(sessions.ChannelAuthorization?.SharedTypes ?? []),
                             ["capabilities"] = new JsonObject
                             {
+                                ["agentTransfers"] = transfers?.Capabilities(),
                                 ["historySearch"] = new JsonObject
                                 {
+                                    ["platformProvided"] = sessions.Vector.Configuration.Source == "platform",
                                     ["available"] =
                                         sessions.Vector.Configuration.Enabled
                                         && sessions.Vector.Ready,
@@ -42,8 +53,15 @@ internal sealed partial class WebUIChannel
                                         : !sessions.Vector.Ready
                                             ? "Conversation search is temporarily unavailable."
                                         : null,
+                                    // `starting` still searches one Session (bounded Archive
+                                    // fallback); `unavailable` is a stopped or restarting owner.
+                                    ["state"] =
+                                        !sessions.Vector.Configuration.Enabled ? "off"
+                                        : sessions.Vector.Ready ? "ready"
+                                        : sessions.Vector.Initializing ? "starting"
+                                        : "unavailable",
                                 },
-                                ["claudeCode"] = new JsonObject
+                                ["claudeCode"] = !localRuntimes ? null : new JsonObject
                                 {
                                     ["available"] = claudeUnavailable is null,
                                     ["reason"] = claudeUnavailable,
@@ -53,7 +71,7 @@ internal sealed partial class WebUIChannel
                                 ["acpRuntimes"] = new JsonArray(
                                     runtimes
                                         .Values.Where(runtime =>
-                                            runtime.Name != Sessions.ExternalRuntimeState.ClaudeCode
+                                            localRuntimes && runtime.Name != Sessions.ExternalRuntimeState.ClaudeCode
                                         )
                                         .Select(runtime =>
                                         {
@@ -70,16 +88,18 @@ internal sealed partial class WebUIChannel
                                         .ToArray()
                                 ),
                                 ["managedChannels"] = configuration.ManagedChannels is not null,
+                                ["weworkCallback"] = configuration.Profile is null,
                                 ["externalChannelMessage"] =
                                     "External channels are not running in this host.",
                             },
                         }
                     );
                 }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception error)
                 {
                     return Results.Json(
-                        new JsonObject { ["error"] = configuration.SafeError(error) },
+                        new JsonObject { ["error"] = await configuration.SafeStatusErrorAsync(error, token) },
                         statusCode: 500
                     );
                 }
@@ -94,11 +114,23 @@ internal sealed partial class WebUIChannel
                     var input =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Setup config input must be an object.");
-                    var raw =
-                        input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
+                    string raw;
+                    JsonObject installation;
+                    if (input["channelId"] is not null)
+                    {
+                        if (SessionWait.Text(input["channelId"]) is not { Length: > 0 } id
+                            || input["changes"] is not JsonObject changes
+                            || SessionWait.Text(input["baseYaml"]) is not { } baseline)
+                            throw new InvalidDataException("Provide a channel ID, changes and the original configuration.");
+                        (raw, installation) = await configuration.SaveChannelAsync(baseline, id, changes);
+                    }
+                    else
+                    {
+                        raw = input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
                             ? text
                             : throw new InvalidDataException("Setup config yaml must be a string.");
-                    var installation = await configuration.SaveAppAsync(raw);
+                        installation = await configuration.SaveAppAsync(raw);
+                    }
                     installation["success"] = true;
                     installation["configPath"] = configuration.AppPath;
                     installation["rawYaml"] = raw;
@@ -150,7 +182,7 @@ internal sealed partial class WebUIChannel
                     var locale = input.Remove("locale", out var localeNode)
                         ? SessionWait.Text(localeNode)
                         : null;
-                    var firstRun = !File.Exists(configuration.ActivePath);
+                    var firstRun = !configuration.ModelsInstalled;
                     var installation = await configuration.SaveAsync(input);
                     installation["success"] = true;
                     installation["models"] = configuration.Diagnostics();
@@ -169,6 +201,57 @@ internal sealed partial class WebUIChannel
                             );
                     }
                     return Results.Ok(JsonData.WebNode(installation));
+                }
+                catch (Exception error)
+                    when (error
+                            is JsonException
+                                or InvalidDataException
+                                or InvalidOperationException
+                                or IOException
+                    )
+                {
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = configuration.SafeError(error, input) }
+                    );
+                }
+            }
+        );
+        app.MapGet(
+            "/api/setup/models/services",
+            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload()))
+        );
+        app.MapPost(
+            "/api/setup/models/effective",
+            async (HttpRequest request) =>
+            {
+                JsonObject? input = null;
+                try
+                {
+                    input =
+                        await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException(
+                            "Models effective preview input must be an object."
+                        );
+                    var raw =
+                        input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
+                            ? text
+                            : throw new InvalidDataException(
+                                "Models effective preview yaml must be a string."
+                            );
+                    var includeRedundant = true;
+                    if (input.ContainsKey("includeRedundant"))
+                    {
+                        if (
+                            input["includeRedundant"] is not JsonValue flag
+                            || !flag.TryGetValue<bool>(out includeRedundant)
+                        )
+                            throw new InvalidDataException(
+                                "Models effective preview includeRedundant must be boolean."
+                            );
+                    }
+                    return Results.Ok(
+                        JsonData.WebNode(configuration.PreviewEffective(raw, includeRedundant))
+                    );
                 }
                 catch (Exception error)
                     when (error

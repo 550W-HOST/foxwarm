@@ -192,6 +192,8 @@ internal static class AnthropicCanonicalConverter
         };
         if (Reported(usage["output_tokens_details"]?["thinking_tokens"]) is double reasoning)
             result["reasoningTokens"] = reasoning;
+        if (Reported(usage["server_tool_use"]?["web_search_requests"]) is double searches)
+            result["webSearchRequests"] = searches;
         // Billing counts may accumulate over the server-side search loop. Only a
         // reported sampling iteration measures one context, never a compaction entry.
         var iteration = (usage["iterations"] as JsonArray)

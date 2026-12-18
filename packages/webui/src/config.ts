@@ -2,6 +2,8 @@
 // Extract base path from pathname and append /api
 const getBasePath = () => {
   let pathname = window.location.pathname
+  // The preview entry route is a document beside the WebUI root, not a directory below it.
+  if (pathname.endsWith('/preview-enter')) pathname = pathname.slice(0, -'preview-enter'.length)
   // Remove trailing slash if exists
   if (pathname.endsWith('/')) {
     pathname = pathname.slice(0, -1)

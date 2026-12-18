@@ -15,11 +15,19 @@ internal sealed record SkillInfo(
     bool ResourcesTruncated,
     // The validated `run` block of a runnable skill; RunError says why a present block is not.
     SkillRun? Run = null,
-    string? RunError = null
+    string? RunError = null,
+    // Where Directory's files are read: the file system, or an Agent store.
+    ISkillFiles? Files = null
 )
 {
+    internal ISkillFiles Source => Files ?? PhysicalSkillFiles.Instance;
+
+    // Resources this runtime doesn't offer (Skills.MasterNodeResources): not listed, read,
+    // copied or run.
+    internal IReadOnlySet<string> Withheld { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
     internal string SourceLabel =>
-        SourceType == "global" ? "global"
+        SourceType is "global" or "shared" ? SourceType
         : SourceType == "agent-local" ? $"agent:{SourceAgent}"
         : $"inherited:{SourceAgent}";
 }
@@ -34,8 +42,65 @@ internal enum SkillAccess
 }
 
 // Knowledge discovery only: entry documents are loaded on demand, never executable tool registration.
-internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
+internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true)
 {
+    // Beside the Agent folders, in the installation namespace. '@' cannot occur in an Agent name.
+    internal const string SharedDirectory = "@skills";
+
+    // Global skills that require access to the Main server's machine. Without a master Node
+    // they are absent from discovery and resolution; Agent skills may still use these names.
+    private static readonly IReadOnlySet<string> MasterNodeSkills = new HashSet<string>(
+        StringComparer.Ordinal
+    )
+    {
+        "foxwarm-maintenance",
+        // Runs a speech service beside the Main server and sets the deployment's `asrService`.
+        "asr-service",
+        // Runs the bundled CLI on a trusted host with local search credentials.
+        "web-search",
+    };
+
+    /// <summary>
+    /// The text of a skill document as this runtime reads it. Bundled (global) Markdown documents
+    /// may hold <c>master-node</c> wrappers (<see cref="ConditionalMemory"/>), filtered for
+    /// whether this runtime has a master Node; with one, the result is the document without its
+    /// wrappers and hosted blocks, the same bytes the document had before it was conditioned.
+    /// Agent and shared skills are installation-owned text and are never filtered.
+    /// </summary>
+    internal string Text(SkillInfo info, string path, string text) =>
+        Conditioned(info, path) ? ConditionalMemory.FilterMasterNodeSource(text, masterNode) : text;
+
+    /// <summary>The bytes of a skill file as this runtime reads it (<see cref="Text"/>).</summary>
+    internal byte[] Bytes(SkillInfo info, string path, byte[] bytes)
+    {
+        if (!Conditioned(info, path))
+            return bytes;
+        var text = System.Text.Encoding.UTF8.GetString(bytes);
+        var filtered = ConditionalMemory.FilterMasterNodeSource(text, masterNode);
+        return ReferenceEquals(filtered, text) ? bytes : System.Text.Encoding.UTF8.GetBytes(filtered);
+    }
+
+    internal static bool Conditioned(SkillInfo info, string path) =>
+        info.SourceType == "global" && path.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
+
+    // Resources of global skills that describe work only a master Node can do: without one they
+    // are withheld from the skill's listing, reads, copies and script runs.
+    private static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> MasterNodeResources =
+        new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
+        {
+            ["node-setup"] = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "references/development-workflow.md",
+                "examples/development_workflow.py",
+            },
+        };
+
+    private IReadOnlySet<string>? WithheldResources(string name, string rootType) =>
+        !masterNode && rootType == "global" ? MasterNodeResources.GetValueOrDefault(name) : null;
+
+    private bool Unavailable(string name, string rootType) =>
+        !masterNode && rootType == "global" && MasterNodeSkills.Contains(name);
+
     // The Agent whose skills the skill tool reads: agentName, trimmed, else the caller's. The
     // handler and the operation plan (`skill-agent`) both use it.
     internal static string RequestedAgent(string? agentName, string callerAgent) =>
@@ -62,28 +127,75 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
             );
     }
 
-    private IEnumerable<(string Directory, string Type, string? Agent)> Roots(string agent)
+    // An Agent's skills are in its folder, or in the Agent store under the locators of its
+    // files; global skills are always on the file system.
+    private IEnumerable<(string Directory, string Type, string? Agent, ISkillFiles Files)> Roots(string agent)
     {
         foreach (var name in agents.InheritanceChain(agent).Reverse())
-            yield return (
-                Path.Combine(agents.SourceDirectory(name), "skills"),
-                name == agent ? "agent-local" : "agent-inherited",
-                name
-            );
-        yield return (globalRoot, "global", null);
+            yield return agents.Store is { } store
+                ? (
+                    store.Locator(name, "skills"),
+                    name == agent ? "agent-local" : "agent-inherited",
+                    name,
+                    new StoreSkillFiles(store, name)
+                )
+                : (
+                    Path.Combine(agents.SourceDirectory(name), "skills"),
+                    name == agent ? "agent-local" : "agent-inherited",
+                    name,
+                    PhysicalSkillFiles.Instance
+                );
+        if (SharedRoot() is { } shared)
+            yield return (shared.Directory, "shared", null, shared.Files);
+        yield return (globalRoot, "global", null, PhysicalSkillFiles.Instance);
     }
 
-    internal async Task<IReadOnlyList<SkillInfo>> ListAsync(string agent)
+    private (string Directory, ISkillFiles Files)? SharedRoot()
     {
-        var result = new Dictionary<string, SkillInfo>(StringComparer.Ordinal);
-        foreach (var root in Roots(agent))
-        foreach (var name in Discover(root.Directory).Order(StringComparer.CurrentCulture))
+        if (agents.Store is { } store)
+            return (store.Locator(null, SharedDirectory), new StoreSkillFiles(store, null));
+        var root = Path.Combine(agents.AgentRoot, SharedDirectory);
+        return Directory.Exists(root) && !PhysicalSkillFiles.Instance.IsLink(root)
+            ? (root, PhysicalSkillFiles.Instance)
+            : null;
+    }
+
+    // Locate the load to authorize before inspecting a proposed new file. Discovery stops
+    // at the first manifest, even if the caller split the name and path differently.
+    internal string? SharedSkillContaining(string skill, string path)
+    {
+        if (SharedRoot() is not { } root)
+            return null;
+        var (directory, files) = root;
+        var parts = (skill + "/" + path).Split('/');
+        for (var i = 0; i < parts.Length - 1; i++)
         {
-            if (result.ContainsKey(name))
+            if (!Segment().IsMatch(parts[i]))
+                break;
+            directory = Path.Combine(directory, parts[i]);
+            if (!files.DirectoryExists(directory) || files.IsLink(directory))
+                break;
+            if (files.FileExists(Path.Combine(directory, "SKILL.md")))
+                return string.Join('/', parts, 0, i + 1);
+        }
+        return null;
+    }
+
+    // The administrator's inspector includes shadowed definitions in search order. A model
+    // gets just the winners, sorted by name, without opening shadowed definitions.
+    internal async Task<IReadOnlyList<SkillInfo>> ListAsync(string agent, bool includeShadowed = false)
+    {
+        var result = new List<SkillInfo>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var root in Roots(agent))
+        foreach (var name in Discover(root.Files, root.Directory).Order(StringComparer.Ordinal))
+        {
+            if ((!includeShadowed && seen.Contains(name)) || Unavailable(name, root.Type))
                 continue;
             try
             {
-                result[name] = await BuildAsync(name, root, false);
+                result.Add(await BuildAsync(name, root, false, WithheldResources(name, root.Type)));
+                seen.Add(name);
             }
             catch (Exception error)
                 when (error
@@ -98,18 +210,32 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
                 );
             }
         }
-        return result.Values.OrderBy(info => info.Name, StringComparer.CurrentCulture).ToArray();
+        return includeShadowed ? result : result.OrderBy(info => info.Name, StringComparer.CurrentCulture).ToArray();
     }
+
+    // The inspector can open a shadowed global document. Restrict it to the same discovered
+    // names as the catalog; the path is always that skill's manifest.
+    internal async Task<string?> GlobalManifestAsync(string name)
+    {
+        var files = PhysicalSkillFiles.Instance;
+        if (Unavailable(name, "global") || !Discover(files, globalRoot).Contains(name, StringComparer.Ordinal))
+            return null;
+        var info = await BuildAsync(name, (globalRoot, "global", null, files), false);
+        return await ReadManifestAsync(info);
+    }
+
+    private async Task<string> ReadManifestAsync(SkillInfo info) =>
+        Text(info, "SKILL.md", await info.Source.ReadAllTextAsync(info.MetadataPath));
 
     internal async Task<(SkillInfo Info, string Content)> LoadAsync(string name, string agent) =>
         await FindAsync(
             name,
             agent,
             true,
-            async info => (info, await File.ReadAllTextAsync(info.MetadataPath))
+            async info => (info, await ReadManifestAsync(info))
         );
 
-    // Resolution shared by load and run: Agent-local, inherited, then global; the first valid
+    // Resolution shared by load and run: Agent-local, inherited, shared, global; the first valid
     // match wins.
     private async Task<T> FindAsync<T>(
         string name,
@@ -122,11 +248,16 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
         Exception? last = null;
         foreach (var root in Roots(agent))
         {
-            if (!Directory.Exists(Path.Combine(root.Directory, name)))
+            if (
+                !root.Files.DirectoryExists(Path.Combine(root.Directory, name))
+                || Unavailable(name, root.Type)
+            )
                 continue;
             try
             {
-                return await read(await BuildAsync(name, root, resources));
+                return await read(
+                    await BuildAsync(name, root, resources, WithheldResources(name, root.Type))
+                );
             }
             catch (Exception error)
                 when (error
@@ -144,57 +275,64 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
         }
         throw last
             ?? new InvalidDataException(
-                $"Skill '{name}' not found. Searched agent-local, inherited-agent, and global skill directories for Agent '{agent}'."
+                $"Skill '{name}' not found. Searched agent-local, inherited, shared, and global skill directories for Agent '{agent}'."
             );
     }
 
-    private static IEnumerable<string> Discover(string root, string relative = "")
+    private static IEnumerable<string> Discover(ISkillFiles files, string root, string relative = "")
     {
-        if (!Directory.Exists(root))
+        if (!files.DirectoryExists(root))
             yield break;
-        foreach (var dir in Directory.EnumerateDirectories(root))
+        foreach (var entry in files.Entries(root).Where(entry => entry.IsDirectory))
         {
-            if (
-                Skip.Contains(Path.GetFileName(dir))
-                || (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0
-            )
+            var dir = entry.FullPath;
+            if (Skip.Contains(entry.Name) || entry.IsLink)
                 continue;
-            var name =
-                relative.Length == 0
-                    ? Path.GetFileName(dir)
-                    : relative + "/" + Path.GetFileName(dir);
-            if (File.Exists(Path.Combine(dir, "SKILL.md")))
+            var name = relative.Length == 0 ? entry.Name : relative + "/" + entry.Name;
+            if (files.FileExists(Path.Combine(dir, "SKILL.md")))
                 yield return name;
             else
-                foreach (var nested in Discover(dir, name))
+                foreach (var nested in Discover(files, dir, name))
                     yield return nested;
         }
     }
 
     private static async Task<SkillInfo> BuildAsync(
         string name,
-        (string Directory, string Type, string? Agent) root,
-        bool resources
+        (string Directory, string Type, string? Agent, ISkillFiles Files) root,
+        bool resources,
+        IReadOnlySet<string>? withheld = null
     )
     {
+        var files = root.Files;
         var segments = name.Split('/');
+        // A direct lookup can bypass Discover's link checks. A shared manifest reaches every Agent.
+        if (root.Type == "shared" && files is PhysicalSkillFiles)
+        {
+            var manifest = Contained(files, root.Directory, [.. segments, "SKILL.md"],
+                directoryLast: false, skipNames: false);
+            if (manifest is null || !Tools.WorkspaceTools.RegularFile(manifest))
+                throw new InvalidDataException($"Shared skill '{name}' needs a regular, unlinked manifest.");
+        }
         var parent = root.Directory;
         for (var index = 0; index + 1 < segments.Length; index++)
         {
             parent = Path.Combine(parent, segments[index]);
-            if (File.Exists(Path.Combine(parent, "SKILL.md")))
+            if (files.FileExists(Path.Combine(parent, "SKILL.md")))
                 throw new InvalidDataException(
                     $"Skill '{name}' is inside skill '{string.Join('/', segments.Take(index + 1))}' and is treated as a bundled resource, not an independently loadable skill. Load the parent skill first, then read the referenced resource if needed."
                 );
         }
         var dir = Path.Combine(root.Directory, name);
         var entry = Path.Combine(dir, "SKILL.md");
-        if (!File.Exists(entry))
+        if (!files.FileExists(entry))
             throw new InvalidDataException($"Skill '{name}' not found. Expected: {entry}.");
-        var content = await File.ReadAllTextAsync(entry);
+        var content = await files.ReadAllTextAsync(entry);
         var description = Description(content);
-        var (run, runError) = Run(content, dir);
-        var (files, truncated) = resources ? Resources(dir) : (Array.Empty<string>(), false);
+        var (run, runError) = Run(content, dir, files);
+        var (listed, truncated) = resources ? Resources(files, dir) : (Array.Empty<string>(), false);
+        if (withheld is not null)
+            listed = listed.Where(file => !withheld.Contains(file)).ToArray();
         return new SkillInfo(
             name,
             description,
@@ -202,11 +340,15 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
             entry,
             root.Type,
             root.Agent,
-            files,
+            listed,
             truncated,
             run,
-            runError
-        );
+            runError,
+            files
+        )
+        {
+            Withheld = withheld ?? new HashSet<string>(StringComparer.Ordinal),
+        };
     }
 
     // The skill `name` resolves to, as load and run resolve it; the caller reads inside it.
@@ -216,7 +358,7 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
     // Files under `start` (the skill directory or a directory inside it) as paths relative to
     // the skill directory: links and Skip directories are left out, and so is the root SKILL.md.
     // Stops after 200 files.
-    internal static (string[] Files, bool Truncated) Resources(string root, string? start = null)
+    internal static (string[] Files, bool Truncated) Resources(ISkillFiles source, string root, string? start = null)
     {
         var files = new List<string>();
         var truncated = false;
@@ -224,10 +366,10 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
         {
             if (truncated)
                 return;
-            FileSystemInfo[] entries;
+            IReadOnlyList<SkillFileEntry> entries;
             try
             {
-                entries = new DirectoryInfo(current).GetFileSystemInfos();
+                entries = source.Entries(current);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -236,22 +378,22 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot)
             }
             foreach (
                 var item in entries
-                    .OrderBy(info => info is DirectoryInfo ? 0 : 1)
+                    .OrderBy(info => info.IsDirectory ? 0 : 1)
                     .ThenBy(info => info.Name, StringComparer.CurrentCulture)
             )
             {
-                if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
+                if (item.IsLink)
                     continue;
-                if (item is DirectoryInfo)
+                if (item.IsDirectory)
                 {
                     if (!Skip.Contains(item.Name))
-                        Walk(item.FullName);
+                        Walk(item.FullPath);
                     if (truncated)
                         return;
                 }
                 else
                 {
-                    var relative = Path.GetRelativePath(root, item.FullName)
+                    var relative = Path.GetRelativePath(root, item.FullPath)
                         .Replace(Path.DirectorySeparatorChar, '/');
                     if (relative == "SKILL.md")
                         continue;

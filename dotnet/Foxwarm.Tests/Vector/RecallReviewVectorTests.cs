@@ -5,22 +5,9 @@ namespace Foxwarm.Tests;
 
 // Semantic recall navigation: fork trees, cursor pages, filters and parent placement.
 [Collection("Vector native")]
+[Trait("Backend", "neutral")]
 public sealed class RecallReviewVectorTests
 {
-    private static Task ReplaceActiveAsync(SessionOwner owner, params JsonObject[] rows) =>
-        owner.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
-        {
-            var history = SessionHistory.FromJson(rows);
-            return new CanonicalAppendPreparation(
-                state.Snapshot() with
-                {
-                    History = history,
-                },
-                [],
-                live => live.History.Reset(history)
-            );
-        });
-
     private static string Text(JsonObject result) =>
         result["output"]?.GetValue<string>() ?? result.ToJsonString();
 
@@ -46,7 +33,7 @@ public sealed class RecallReviewVectorTests
             VectorFixture.Message("orange archived start"),
             VectorFixture.Message("orange active-tail-marker")
         );
-        await ReplaceActiveAsync(owner, owner.History()[^1].AsObject());
+        await VectorFixture.ReplaceActiveAsync(owner, owner.History()[^1].AsObject());
         await ForkClearLifecycleTests.AppendAsync(
             other,
             VectorFixture.Message("violet stronger hit")
@@ -88,7 +75,7 @@ public sealed class RecallReviewVectorTests
         var fork = await manager.ForkAsync(origin, "forked");
         var block = f.Block(fork.Id, 1, 1, 2, "fork-only summary");
         fork.Archive.WriteBlocks([block]);
-        await ReplaceActiveAsync(fork, block.ToMessage());
+        await VectorFixture.ReplaceActiveAsync(fork, block.ToMessage());
         // After the fork the parent summarizes the same rows into its own blocks.
         origin.Archive.WriteBlocks([
             f.Block(origin.Id, 1, 2, 2, "parent only second"),
@@ -140,7 +127,7 @@ public sealed class RecallReviewVectorTests
             new JsonArray(1)
         );
         owner.Archive.WriteBlocks([leaf, parent]);
-        await ReplaceActiveAsync(owner, parent.ToMessage(), owner.History()[^1].AsObject());
+        await VectorFixture.ReplaceActiveAsync(owner, parent.ToMessage(), owner.History()[^1].AsObject());
         await manager.ForceVectorIndexAsync(owner);
 
         var args = Args("violet", 10, true);

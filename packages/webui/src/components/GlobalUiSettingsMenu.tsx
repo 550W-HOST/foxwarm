@@ -1,10 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, FileText, MessageCircle, RefreshCw, Settings } from 'lucide-react'
+import { ChevronDown, FileText, LogOut, MessageCircle, RefreshCw, Settings } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
+import { confirmDiscardModels } from '../management/modelsDraft'
+import { accountLoginId, signOutAccount } from '../accountLogin'
 
 const COLOR_MODE_KEYS = {
   auto: 'sidebar.settings.colorMode.auto',
@@ -22,7 +24,7 @@ interface GlobalUiSettingsMenuProps {
   setupActive?: boolean
 }
 
-/** Split button: the gear opens Setup, the attached chevron opens the color-mode and Application menu. */
+/** Split button: the gear opens Appearance, the attached chevron opens the color-mode and Application menu. */
 export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bottom', variant = 'toolbar', onOpenSetup, onOpenLogs, setupActive = false }: GlobalUiSettingsMenuProps) {
   const theme = useTheme()
   const { t } = useI18n()
@@ -31,6 +33,10 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
   const modeSwitch = useWebUiMode().switchable
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
+  // Only an account login can sign out: it is revoked on the server and signs in again through the account.
+  const accountLogin = accountLoginId() !== null
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutFailed, setSignOutFailed] = useState(false)
   const menuId = useId()
   const rail = variant === 'rail'
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -179,11 +185,19 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
               </ReloadAppButton>
               {onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
               {modeSwitch && <button type="button" data-switch-simple-mode className={menuButtonClass} disabled={switching} onClick={async () => {
+                if (!confirmDiscardModels()) return
                 setSwitching(true)
                 setSwitchFailed(false)
                 try { await saveWebUiMode('simple') } catch { setSwitchFailed(true) } finally { setSwitching(false) }
               }}><span className="inline-flex items-center gap-2"><MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />{t('simple.menu.switchToSimple')}</span></button>}
               {switchFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
+              {accountLogin && <button type="button" data-account-sign-out className={menuButtonClass} disabled={signingOut} onClick={async () => {
+                if (!confirmDiscardModels()) return
+                setSigningOut(true)
+                setSignOutFailed(false)
+                if (!await signOutAccount()) { setSignOutFailed(true); setSigningOut(false) }
+              }}><span className="inline-flex items-center gap-2"><LogOut className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.signOut')}</span></button>}
+              {signOutFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('sidebar.settings.signOutFailed')}</div>}
             </div>
           </div>
         </div>

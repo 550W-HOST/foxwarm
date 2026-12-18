@@ -1,0 +1,289 @@
+// Models is a single, page-local document across its Overview, YAML editor and Workbench hosts.
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import test from 'node:test'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseSelectOption } from './selectDriver.mjs'
+
+const models = `default: local/model-1
+providers:
+  local:
+    providerType: openai-responses
+    baseUrl: http://127.0.0.1:9/v1
+    apiKey: synthetic-key
+    models: [${Array.from({ length: 24 }, (_, i) => `model-${i + 1}`).join(', ')}]
+`
+const bar = '[data-models-save-bar]'
+const yaml = '#setup-panel-models [role="textbox"]'
+const config = '#setup-panel-config [role="textbox"]'
+const dirty = '[data-models-unsaved]'
+const detached = '[data-management-center="detached"]'
+const center = '[data-management-center="center"]'
+const save = `${bar} button`
+const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`
+
+async function checkScroll(page) {
+  const state = await page.evaluate(() => {
+    const scroller = document.querySelector('[data-models-scroll]')
+    const action = document.querySelector('[data-models-save-bar] button')
+    const last = document.querySelector('[data-add-alias-btn]')
+    const reachable = element => {
+      const rect = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    }
+    scroller.scrollTop = 0
+    const top = action.getBoundingClientRect().top
+    const startVisible = reachable(action)
+    scroller.scrollTop = scroller.scrollHeight
+    return { startVisible, endVisible: reachable(action), lastReachable: reachable(last),
+      moved: action.getBoundingClientRect().top !== top, long: scroller.scrollTop > 400 }
+  })
+  assert.deepEqual(state, { startVisible: true, endVisible: true, lastReachable: true, moved: false, long: true })
+}
+
+test('An empty installed file has a baseline, and a completed save advances it even if typing continued', async () => {
+  const fixture = await createHostFixture('models-empty-file')
+  try {
+    await writeFile(fixture.modelPath, '')
+    await fixture.start()
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    await page.click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-models-view="yaml"]')
+    await page.click('[data-models-view="yaml"]')
+    await page.waitForSelector(yaml, { visible: true })
+    assert.equal(await page.$(dirty), null)
+    const replace = async text => {
+      await page.focus(yaml)
+      await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control')
+      await page.keyboard.sendCharacter(text)
+    }
+    await replace(models); await page.waitForSelector(dirty)
+    await page.setRequestInterception(true)
+    let pending
+    page.on('request', request => {
+      if (request.url().endsWith('/api/setup/models')) pending = request
+      else void request.continue()
+    })
+    await page.click(save)
+    await until(() => pending, 'save started')
+    // Undo back to the original while the submitted document is in flight.
+    await page.focus(yaml)
+    await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control')
+    await page.waitForSelector(dirty, { hidden: true })
+    await pending.continue()
+    await page.waitForSelector(`${save}:enabled`)
+    assert.equal(await readFile(fixture.modelPath, 'utf8'), models)
+    assert.ok(await page.$(dirty), 'the original is now different from the saved file')
+    assert.equal(await page.$('[data-save-feedback="models"]'), null)
+    await replace(models)
+    await page.waitForSelector(dirty, { hidden: true })
+  } finally { await fixture.cleanup() }
+})
+
+test('With platform models, the platform/own switch keeps the draft and Save, and the choice is remembered', { timeout: 90_000 }, async () => {
+  const fixture = await createHostFixture('models-platform-switch')
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    await page.setViewport({ width: 1440, height: 850 })
+    // File mode has no catalog; the page sees one as a hosted tenant would.
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/api/platform-usage')) {
+        void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
+          budgetUsd: 20, spentUsd: 1.5, periodStart: '2026-12-07T04:00:00Z', periodEnd: '2026-12-14T04:00:00Z',
+          models: [{ key: 'cloud/gpt-6-luna', label: 'gpt-6-luna', contextLimit: 272000, pricing: { cached: 0.01, input: 0.1, output: 0.5 } }],
+        }) })
+      } else void request.continue()
+    })
+    const dialogs = []
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss() })
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const hidden = selector => page.waitForSelector(selector, { hidden: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const pressed = source => `[data-models-source="${source}"][aria-pressed="true"]`
+
+    await click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    // The platform view comes first; Overview/YAML and Save belong to the own models file.
+    await visible(pressed('platform'))
+    await visible('[data-platform-models] [data-platform-model="cloud/gpt-6-luna"] [data-model-mark="openai"]')
+    await visible('[data-model-keys] [data-overview-default-model]')
+    assert.equal(await page.$('[data-models-view]'), null)
+    assert.equal(await page.$(bar), null)
+
+    await click('[data-models-source="own"]')
+    await visible('[data-provider-add-models="local"]:enabled')
+    assert.equal(await page.$('[data-platform-models]'), null)
+    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
+    await visible(dirty)
+    await click('[data-models-view="yaml"]')
+    await visible(yaml)
+
+    // Switching away keeps the draft, shows Save with the unsaved mark and hides the editor.
+    await click('[data-models-source="platform"]')
+    await visible('[data-platform-models]')
+    await visible(`${bar} ${dirty}`)
+    await hidden(yaml)
+    assert.equal(await page.$('[data-models-view]'), null)
+    assert.equal(await page.$eval('[data-overview-default-model]', node => node.value), 'local/model-2')
+    // The default model is reachable here too, including platform models.
+    await chooseSelectOption(page, '[data-overview-default-model]', 'cloud/gpt-6-luna')
+    await click('[data-models-source="own"]')
+    await visible(yaml)
+    assert.match(await page.$eval(yaml, node => node.textContent), /default: cloud\/gpt-6-luna/)
+    await page.evaluate(() => location.reload())
+    await until(() => dialogs.length > 0, 'browser asks before unloading')
+    assert.deepEqual(dialogs.splice(0), ['beforeunload'])
+
+    // Save from the platform view writes the tenant file.
+    await click('[data-models-source="platform"]')
+    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-3')
+    await click(save); await visible(`${bar} [role="status"]`); await hidden(dirty)
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /^default: local\/model-3$/m)
+
+    // The last choice is browser-local and survives a reload.
+    await click('[data-models-source="own"]')
+    await page.reload()
+    await click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    await visible(pressed('own'))
+    await visible('[data-provider-add-models="local"]')
+    assert.deepEqual(dialogs, [])
+  } finally { await fixture.cleanup() }
+})
+
+test('Models keeps its footer and draft across navigation, confirms destructive actions, and saves only the edited document', { timeout: 120_000 }, async () => {
+  const fixture = await createHostFixture('models-draft')
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    const desktop = { width: 1440, height: 850 }
+    await page.setViewport(desktop)
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const hidden = selector => page.waitForSelector(selector, { hidden: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const choose = id => chooseManagementSection(page, id)
+    const prepend = async (editor, text) => {
+      await visible(editor); await page.focus(editor)
+      await page.keyboard.down('Control'); await page.keyboard.press('Home'); await page.keyboard.up('Control')
+      await page.keyboard.sendCharacter(text)
+    }
+    const dialogs = []
+    let accept = false
+    page.on('dialog', dialog => {
+      dialogs.push(dialog.type())
+      void (accept ? dialog.accept() : dialog.dismiss())
+    })
+    const expectConfirm = async (selector, discard = false) => {
+      accept = discard
+      await click(selector)
+      await until(() => dialogs.length > 0, `confirm at ${selector}`, 3000)
+      assert.deepEqual(dialogs.splice(0), ['confirm'])
+      accept = false
+    }
+    await click('[data-sidebar-nav="management"]')
+    await choose('config')
+    await prepend(config, '# separate config draft\n')
+    await page.$eval(config, editor => { window.configEditor = editor })
+    await choose('models')
+    await visible('[data-provider-add-models="local"]:enabled')
+    await checkScroll(page)
+    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
+    await visible(dirty)
+    await choose('appearance')
+    await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
+    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('main'))
+    await hidden(center)
+    await page.evaluate(() => { location.hash = 'tab/system:agents' })
+    await visible('[data-setup-section="appearance"]')
+    await page.click('[data-tab-id="system:agents"]', { button: 'right' })
+    await expectConfirm('[data-context-menu-key="close-all"]')
+    assert.ok(await page.$('[data-tab-id="chat:main"]'), 'cancelling the bulk close keeps the other tab')
+    await choose('models'); await visible(dirty)
+    await click('[data-management-open-beside]'); await visible(`${detached} ${dirty}`)
+    await checkScroll(page)
+    await choose('config'); await visible(config)
+    assert.deepEqual(dialogs, [])
+    await expectConfirm(close('manage:models'))
+    await visible(dirty)
+    await expectConfirm(`${detached} [data-setup-refresh]`)
+    assert.equal(await page.$eval('[data-overview-default-model]', node => node.value), 'local/model-2')
+    await expectConfirm(close('manage:models'), true)
+    await hidden(detached)
+    await visible(`${center}[data-management-nav-visible]`)
+    assert.ok(await page.$eval(config, node => node === window.configEditor && node.textContent.includes('separate config draft')))
+    await choose('models')
+    await page.waitForFunction(() => document.querySelector('[data-overview-default-model]')?.value === 'local/model-1')
+    assert.equal(await page.$(dirty), null)
+
+    await click('[data-models-view="yaml"]')
+    await prepend(yaml, '# preserved on cancel\n')
+    await visible(dirty)
+    await click('[data-management-open-beside]'); await visible(`${detached} ${dirty}`)
+    await click(close('system:agents')); await hidden(center)
+    await click('[data-management-move-back]'); await visible(`${center} ${dirty}`)
+    assert.deepEqual(dialogs, [])
+    await choose('overview')
+    await expectConfirm(close('system:agents'))
+    await choose('models'); await visible(yaml)
+    assert.match(await page.$eval(yaml, node => node.textContent), /preserved on cancel/)
+    await expectConfirm('[data-setup-refresh]', true)
+    await hidden(dirty)
+    assert.doesNotMatch(await page.$eval(yaml, node => node.textContent), /preserved on cancel/)
+
+    // A rejected save must neither displace Save with an unbounded error nor clear protection.
+    let reject = true
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (reject && request.url().endsWith('/api/setup/models') && request.method() === 'POST') {
+        void request.respond({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'invalid-'.repeat(600) }) })
+      } else void request.continue()
+    })
+    await prepend(yaml, '# retry the save\n')
+    await click(save); await visible(`${bar} [role="alert"]`)
+    assert.ok(await page.$eval(bar, node => {
+      const feedback = node.querySelector('[role="alert"]')
+      return feedback.scrollHeight > feedback.clientHeight && node.scrollWidth === node.clientWidth && node.clientHeight < 180
+    }))
+    await visible(dirty)
+    await page.evaluate(() => location.reload())
+    await until(() => dialogs.length > 0, 'browser asks before unloading')
+    assert.deepEqual(dialogs.splice(0), ['beforeunload'])
+    await expectConfirm(close('system:agents'))
+    reject = false
+    await click(save); await visible(`${bar} [role="status"]`); await hidden(dirty)
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /retry the save/)
+    await click(close('system:agents')); await hidden(center)
+    assert.deepEqual(dialogs, [])
+
+    // Opening Models from phone home owns no Workbench tab. Keep it when widening the page.
+    await page.setViewport({ width: 390, height: 844 })
+    await page.evaluate(() => { location.hash = '' })
+    await click('#mobile-tab-manage'); await choose('models')
+    await visible('[data-provider-add-models="local"]:enabled')
+    await checkScroll(page)
+    await click('[data-models-view="yaml"]'); await prepend(yaml, '# edited on phone\n')
+    await click('#mobile-tab-sessions'); await page.setViewport(desktop)
+    await click('[data-sidebar-nav="management"]'); await choose('models'); await visible(yaml)
+    assert.match(await page.$eval(yaml, node => node.textContent), /edited on phone/)
+    await click('[data-global-ui-settings-split] button[aria-haspopup="dialog"]')
+    await expectConfirm('[data-switch-simple-mode]')
+    await visible(dirty)
+    await expectConfirm('[data-switch-simple-mode]', true)
+    await click('[data-simple-menu-trigger]'); await click('[data-simple-menu-models]')
+    await click('[data-models-view="yaml"]'); await prepend(yaml, '# simple mode\n')
+    await expectConfirm('[data-simple-setup-close]')
+    await visible(dirty)
+    await expectConfirm('[data-simple-setup-close]', true); await hidden('[data-simple-setup]')
+    assert.deepEqual(dialogs, [])
+  } finally { await fixture.cleanup() }
+})

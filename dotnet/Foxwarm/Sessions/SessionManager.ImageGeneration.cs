@@ -96,13 +96,18 @@ internal sealed partial class SessionManager
             http,
             clientOptions,
             modelRouting,
+            Capabilities.Egress,
             websockets: websockets,
             images: Images,
             journal: Journal,
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
-            secrets: secrets
-        );
+            secrets: secrets,
+            traces: Traces
+        )
+        {
+            Overview = Overview,
+        };
         ChatResult result;
         try
         {

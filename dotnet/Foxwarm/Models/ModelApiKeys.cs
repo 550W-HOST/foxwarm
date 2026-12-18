@@ -8,20 +8,6 @@ namespace Foxwarm.Models;
 /// </summary>
 internal static partial class ModelApiKeys
 {
-    // Hosted services whose API always requires a key. Unknown and local endpoints are not
-    // judged: self-hosted gateways commonly run without one.
-    private static readonly string[] KeyRequiredHosts =
-    [
-        "api.openai.com",
-        "api.anthropic.com",
-        "openrouter.ai",
-        "api.deepseek.com",
-        "generativelanguage.googleapis.com",
-        "api.x.ai",
-        "api.mistral.ai",
-        "api.groq.com",
-    ];
-
     [GeneratedRegex(
         "^(your[-_ ].*|.*[-_ ]here|replace[-_ ]?me|replace[-_ ]with[-_ ].*|change[-_ ]?me|placeholder|sk-\\.\\.\\.|sk-x+|x{3,}|<[^>]*>)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
@@ -31,15 +17,10 @@ internal static partial class ModelApiKeys
     internal static bool IsPlaceholder(string? key) =>
         key is not null && PlaceholderPattern().IsMatch(key.Trim());
 
-    internal static bool RequiresKey(string? baseUrl)
-    {
-        if (!Uri.TryCreate(baseUrl ?? "", UriKind.Absolute, out var uri))
-            return false;
-        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
-        return KeyRequiredHosts.Any(known =>
-            host == known || host.EndsWith("." + known, StringComparison.Ordinal)
-        );
-    }
+    // Hosted services whose API always requires a key come from the built-in service rows.
+    // Unknown and local endpoints are not judged: self-hosted gateways commonly run without one.
+    internal static bool RequiresKey(string? baseUrl) =>
+        KnownModels.Default.RequiresKeyForBaseUrl(baseUrl);
 
     /// <summary>
     /// Returns the first concrete provider whose key is a template placeholder, or that has no

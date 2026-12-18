@@ -46,13 +46,9 @@ internal sealed partial class SessionCatalog
     private static readonly string ActivityObjectsSql = $"""
         CREATE INDEX IF NOT EXISTS idx_session_catalog_parent_subtree ON session_catalog(parent_session_id,subtree_time,session_id);
         CREATE INDEX IF NOT EXISTS idx_session_catalog_root_activity ON session_catalog(presentation_root,pinned_rank,archived,subtree_rank,session_id);
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_root_activity_default ON session_catalog(presentation_root,pinned_rank,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id);
         CREATE INDEX IF NOT EXISTS idx_session_catalog_parent_activity ON session_catalog(parent_session_id,pinned,archived,subtree_rank,session_id);
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_parent_activity_default ON session_catalog(parent_session_id,pinned,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id);
         CREATE INDEX IF NOT EXISTS idx_session_catalog_agent_root_activity ON session_catalog(agent,archived,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_agent_root_activity_default ON session_catalog(agent,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
         CREATE INDEX IF NOT EXISTS idx_session_catalog_node_root_activity ON session_catalog(current_node,archived,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
-        CREATE INDEX IF NOT EXISTS idx_session_catalog_node_root_activity_default ON session_catalog(current_node,archived,sidebar_order_missing,sidebar_order_value,subtree_rank,session_id) WHERE parent_session_id IS NULL AND pinned=0;
         CREATE TRIGGER IF NOT EXISTS session_catalog_subtree_insert AFTER INSERT ON session_catalog BEGIN
           {RefreshSubtreeSql("new.session_id")}
         END;
@@ -115,7 +111,7 @@ internal sealed partial class SessionCatalog
     }
 
     /// <summary>Maintained subtree activity time of each existing row.</summary>
-    internal Dictionary<string, double> SubtreeTimes(string[] ids)
+    public Dictionary<string, double> SubtreeTimes(string[] ids)
     {
         var result = new Dictionary<string, double>(StringComparer.Ordinal);
         if (ids.Length == 0)
@@ -141,7 +137,7 @@ internal sealed partial class SessionCatalog
     /// after <paramref name="since"/>, counting at most <paramref name="cap"/> through one
     /// bounded indexed seek per parent.
     /// </summary>
-    internal Dictionary<string, int> RecentChildCounts(string[] parents, double since, int cap)
+    public Dictionary<string, int> RecentChildCounts(string[] parents, double since, int cap)
     {
         var result = new Dictionary<string, int>(StringComparer.Ordinal);
         if (parents.Length == 0)

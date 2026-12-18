@@ -53,6 +53,23 @@ public sealed class SecretSetupRouteTests
         var savedText = await saved.Content.ReadAsStringAsync();
         Assert.DoesNotContain(Value, savedText);
 
+        // createOnly: true refuses to overwrite an existing secret with 409 secret_exists.
+        var conflict = await client.PutAsJsonAsync(
+            "/api/setup/secrets/fallback-key",
+            new JsonObject { ["value"] = "sk-other-value-must-not-overwrite", ["createOnly"] = true }
+        );
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        var conflictBody = JsonNode.Parse(await conflict.Content.ReadAsStringAsync())!.AsObject();
+        Assert.Equal("secret_exists", conflictBody["code"]!.GetValue<string>());
+        Assert.Equal(Value, host.Sessions.Secrets!.Lookup("fallback-key"));
+
+        var createdFresh = await client.PutAsJsonAsync(
+            "/api/setup/secrets/fallback-key-2",
+            new JsonObject { ["value"] = "sk-fresh-create-only-value-1234", ["createOnly"] = true }
+        );
+        Assert.Equal(HttpStatusCode.OK, createdFresh.StatusCode);
+        Assert.Equal("sk-fresh-create-only-value-1234", host.Sessions.Secrets!.Lookup("fallback-key-2"));
+
         var listed = await client.GetStringAsync("/api/setup/secrets");
         Assert.DoesNotContain(Value, listed);
         var listedJson = JsonNode.Parse(listed)!;
@@ -88,10 +105,11 @@ public sealed class SecretSetupRouteTests
         Assert.Contains("PAIRING_TOKEN", output);
         Assert.Equal(tokenFile, info["pairingTokenFile"]!.GetValue<string>());
         Assert.Equal(pairing + "\n", await File.ReadAllTextAsync(tokenFile));
-        Assert.Equal(
-            UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            File.GetUnixFileMode(tokenFile)
-        );
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                File.GetUnixFileMode(tokenFile)
+            );
         await Assert.ThrowsAsync<IOException>(() =>
             manager.NodeBootstrapInfoAsync(
                 new JsonObject { ["filePath"] = tokenFile },

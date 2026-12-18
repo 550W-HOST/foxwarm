@@ -1,0 +1,1397 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clipboard,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react'
+import { API_BASE_PATH } from '../config'
+import { useI18n } from '../i18n/react'
+import {
+  createUniqueSecret,
+  extractHostDisplay,
+  formatTokenCount,
+  isSecretReference,
+  maskApiKey,
+  MODEL_PROVIDER_TYPES,
+  parsePastedInput,
+  previewProviderYamlSnippet,
+  requiresApiKey,
+  secretNameForProvider,
+  secretReference,
+  serviceAllProtocols,
+  serviceBaseUrlForProtocol,
+  STANDARD_CONTEXT_LIMIT,
+  STANDARD_MAX_OUTPUT,
+  suggestProviderKeyFromUrl,
+  uniqueProviderKey,
+  type AddProviderInput,
+  type KnownModelRow,
+  type KnownServiceRow,
+  type ListedProviderModel,
+  type RawProviderInfo,
+} from '../setupModels'
+import { ServiceMark } from './BrandMarks'
+import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
+import Select from './Select'
+
+type CandidateModel = {
+  id: string
+  name: string
+  contextLimit?: number
+  maxOutput?: number
+  imageInput?: boolean
+  declaredContextLimit?: number
+  declaredMaxOutput?: number
+  declaredImageInput?: boolean
+  knownContextLimit?: number
+  knownMaxOutput?: number
+  knownImageInput?: boolean
+  recommended: boolean
+  deprecated: boolean
+  isKnown: boolean
+  fromList: boolean
+  /** Typed in, and the service's model list (when it was read) doesn't include it. */
+  notListed: boolean
+}
+
+interface AddProviderDialogProps {
+  mode: 'modal' | 'inline'
+  services: readonly KnownServiceRow[]
+  knownModels: readonly KnownModelRow[]
+  /** Every existing top-level key under providers/models (concrete, alias, virtual). */
+  allEntryKeys: readonly string[]
+  existingServiceIds: readonly string[]
+  /** When set, skips service picking and only adds models to this existing provider. */
+  existingProvider?: {
+    key: string
+    raw: RawProviderInfo
+    resolvedServiceDeclared?: string | null
+    resolvedBaseUrl?: string | null
+    resolvedProviderType?: string
+  } | null
+  busy?: boolean
+  onAddProvider?: (input: AddProviderInput, secretFallbackNotice?: string) => void | Promise<void>
+  onAddModels?: (
+    providerKey: string,
+    models: Array<string | { id: string; contextLimit?: number; maxOutput?: number; imageInput?: boolean }>
+  ) => void
+  onClose?: () => void
+}
+
+const VALID_PROVIDER_KEY = /^[A-Za-z0-9._-]+$/
+
+export default function AddProviderDialog({
+  mode,
+  services,
+  knownModels,
+  allEntryKeys,
+  existingServiceIds,
+  existingProvider = null,
+  busy = false,
+  onAddProvider,
+  onAddModels,
+  onClose,
+}: AddProviderDialogProps) {
+  const { t } = useI18n()
+  const { protocolLabel } = useModelFormatters()
+
+  const isAddModelsMode = Boolean(existingProvider)
+  const [step, setStep] = useState<'pick' | 'connect'>(isAddModelsMode ? 'connect' : 'pick')
+  const [searchOrPaste, setSearchOrPaste] = useState('')
+  const [selectedServiceId, setSelectedServiceId] = useState<string | null>(
+    existingProvider?.resolvedServiceDeclared ?? existingProvider?.raw.service ?? null
+  )
+  const [isCustomService, setIsCustomService] = useState(
+    Boolean(existingProvider && !(existingProvider.resolvedServiceDeclared ?? existingProvider.raw.service))
+  )
+  const [providerKey, setProviderKey] = useState(existingProvider?.key ?? '')
+  const [providerType, setProviderType] = useState(
+    existingProvider?.resolvedProviderType || existingProvider?.raw.providerType || 'openai-completions'
+  )
+  const [baseUrl, setBaseUrl] = useState(
+    existingProvider?.resolvedBaseUrl || existingProvider?.raw.baseUrl || ''
+  )
+  const [apiKey, setApiKey] = useState(existingProvider?.raw.apiKey ?? '')
+  const [showKey, setShowKey] = useState(false)
+  // Default on whenever a key is entered, including for local services (Q7).
+  const [saveAsSecret, setSaveAsSecret] = useState(true)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+
+  const [listing, setListing] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
+  const [listedModels, setListedModels] = useState<ListedProviderModel[] | null>(null)
+  const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
+  const [customAddedModels, setCustomAddedModels] = useState<string[]>([])
+  const customAddedRef = useRef(customAddedModels)
+  customAddedRef.current = customAddedModels
+  const [modelTab, setModelTab] = useState<'recommended' | 'all'>('recommended')
+  const [modelFilter, setModelFilter] = useState('')
+  const [defaultModelId, setDefaultModelId] = useState('')
+  const [validationError, setValidationError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const autoListRef = useRef<string>('')
+  const listAbortRef = useRef<AbortController | null>(null)
+  const listGenRef = useRef(0)
+
+  const selectedService = useMemo(
+    () => (selectedServiceId ? services.find((s) => s.id === selectedServiceId) ?? null : null),
+    [selectedServiceId, services]
+  )
+
+  const invalidateListing = () => {
+    listGenRef.current += 1
+    listAbortRef.current?.abort()
+    listAbortRef.current = null
+    setListing(false)
+    setListError(null)
+    setListedModels(null)
+  }
+
+  useEffect(() => {
+    return () => {
+      listAbortRef.current?.abort()
+    }
+  }, [])
+
+  const detected = useMemo(() => parsePastedInput(searchOrPaste, services), [searchOrPaste, services])
+  const maskedSearchDisplay = useMemo(() => {
+    if (detected?.kind === 'service-key') return maskApiKey(detected.apiKey).text
+    if (detected?.kind === 'url' && detected.apiKey) {
+      return searchOrPaste.replace(detected.apiKey, maskApiKey(detected.apiKey).text).replace(/\r?\n/g, ' ')
+    }
+    if (detected?.kind === 'env-ambiguous') {
+      let masked = searchOrPaste
+      for (const choice of detected.choices) {
+        if (choice.apiKey) {
+          masked = masked.replace(choice.apiKey, maskApiKey(choice.apiKey).text)
+        }
+      }
+      return masked.replace(/\r?\n/g, ' ')
+    }
+    return searchOrPaste.replace(/\r?\n/g, ' ')
+  }, [detected, searchOrPaste])
+
+  const handleSearchOrPasteChange = (nextValue: string) => {
+    if (detected?.kind === 'service-key') {
+      const currentMask = maskApiKey(detected.apiKey).text
+      if (nextValue.startsWith(currentMask) && nextValue.length > currentMask.length) {
+        setSearchOrPaste(detected.apiKey + nextValue.slice(currentMask.length))
+        return
+      }
+      if (nextValue.length < currentMask.length) {
+        setSearchOrPaste('')
+        return
+      }
+    }
+    setSearchOrPaste(nextValue)
+  }
+
+  const handleSearchPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData?.getData('text')
+    if (pasted && /\r?\n/.test(pasted)) {
+      // Preserve multi-line `.env` / `export` / `curl` pastes before single-line input strips newlines.
+      event.preventDefault()
+      setSearchOrPaste(pasted)
+    }
+  }
+
+  const filteredServices = useMemo(() => {
+    const q = searchOrPaste.trim().toLowerCase()
+    if (!q || detected) return services
+    return services.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        s.baseUrl.toLowerCase().includes(q)
+    )
+  }, [detected, searchOrPaste, services])
+
+  const groupedServices = useMemo(() => {
+    const popular = filteredServices.filter((s) => s.group === 'popular')
+    const more = filteredServices.filter((s) => s.group !== 'popular' && s.group !== 'local')
+    const local = filteredServices.filter((s) => s.group === 'local')
+    return { popular, more, local }
+  }, [filteredServices])
+
+  const existingModelSet = useMemo(
+    () => new Set(existingProvider?.raw.modelIds ?? []),
+    [existingProvider]
+  )
+
+  const knownForService = useMemo(() => {
+    if (!selectedService) return []
+    return knownModels.filter((m) => m.service === selectedService.id)
+  }, [knownModels, selectedService])
+
+  const candidates = useMemo<CandidateModel[]>(() => {
+    const map = new Map<string, CandidateModel>()
+    const knownById = new Map(knownModels.map((m) => [m.id.toLowerCase(), m]))
+    const recSet = new Set((selectedService?.recommendedModels ?? []).map((id) => id.toLowerCase()))
+
+    if (listedModels && listedModels.length > 0) {
+      for (const item of listedModels) {
+        const knownRow = knownById.get(item.id.toLowerCase())
+        const k = item.known
+        const knownCtx = k?.settings?.contextLimit ?? knownRow?.settings?.contextLimit
+        const knownOut = k?.settings?.maxOutput ?? knownRow?.settings?.maxOutput
+        const knownImg = k?.settings?.imageInput ?? knownRow?.settings?.imageInput
+        const isRec = Boolean(k?.recommended || knownRow?.recommended || recSet.has(item.id.toLowerCase()))
+        map.set(item.id, {
+          id: item.id,
+          name: k?.name || knownRow?.name || item.id,
+          contextLimit: item.contextLimit ?? knownCtx,
+          maxOutput: item.maxOutput ?? knownOut,
+          imageInput: item.imageInput ?? knownImg,
+          declaredContextLimit: item.contextLimit,
+          declaredMaxOutput: item.maxOutput,
+          declaredImageInput: item.imageInput,
+          knownContextLimit: knownCtx,
+          knownMaxOutput: knownOut,
+          knownImageInput: knownImg,
+          recommended: isRec,
+          deprecated: Boolean(k?.deprecated || knownRow?.deprecated),
+          isKnown: Boolean(k || knownRow),
+          fromList: true,
+          notListed: false,
+        })
+      }
+    } else if (knownForService.length > 0) {
+      for (const item of knownForService) {
+        map.set(item.id, {
+          id: item.id,
+          name: item.name,
+          contextLimit: item.settings.contextLimit,
+          maxOutput: item.settings.maxOutput,
+          imageInput: item.settings.imageInput,
+          knownContextLimit: item.settings.contextLimit,
+          knownMaxOutput: item.settings.maxOutput,
+          knownImageInput: item.settings.imageInput,
+          recommended: item.recommended || recSet.has(item.id.toLowerCase()),
+          deprecated: item.deprecated,
+          isKnown: true,
+          fromList: false,
+          notListed: false,
+        })
+      }
+    }
+
+    for (const id of customAddedModels) {
+      if (map.has(id)) continue
+      const knownRow = knownById.get(id.toLowerCase())
+      map.set(id, {
+        id,
+        name: knownRow?.name || id,
+        contextLimit: knownRow?.settings?.contextLimit,
+        maxOutput: knownRow?.settings?.maxOutput,
+        imageInput: knownRow?.settings?.imageInput,
+        knownContextLimit: knownRow?.settings?.contextLimit,
+        knownMaxOutput: knownRow?.settings?.maxOutput,
+        knownImageInput: knownRow?.settings?.imageInput,
+        // Recommended means a pick of the built-in catalog, so a typed ID gets it only from there.
+        recommended: Boolean(knownRow?.recommended || recSet.has(id.toLowerCase())),
+        deprecated: Boolean(knownRow?.deprecated),
+        isKnown: Boolean(knownRow),
+        fromList: false,
+        notListed: listedModels !== null,
+      })
+    }
+
+    // IDs the user typed lead the list, where they see what they just added.
+    const typed = new Set(customAddedModels)
+    return [...map.values()].sort((a, b) => {
+      if (typed.has(a.id) !== typed.has(b.id)) return typed.has(a.id) ? -1 : 1
+      if (a.recommended !== b.recommended) return a.recommended ? -1 : 1
+      if (a.deprecated !== b.deprecated) return a.deprecated ? 1 : -1
+      return a.name.localeCompare(b.name)
+    })
+  }, [customAddedModels, knownForService, knownModels, listedModels, selectedService])
+
+  const recommendedCount = useMemo(() => candidates.filter((c) => c.recommended).length, [candidates])
+
+  const visibleCandidates = useMemo(() => {
+    const q = modelFilter.trim().toLowerCase()
+    const base =
+      q || modelTab === 'all' || recommendedCount === 0
+        ? candidates
+        : candidates.filter((c) => c.recommended || selectedModelIds.includes(c.id))
+    if (!q) return base
+    return base.filter((c) => c.id.toLowerCase().includes(q) || c.name.toLowerCase().includes(q))
+  }, [candidates, modelFilter, modelTab, recommendedCount, selectedModelIds])
+
+  const canListModels = selectedService ? selectedService.listModels : true
+  const effectiveBaseUrl = selectedService
+    ? serviceBaseUrlForProtocol(selectedService, providerType)
+    : baseUrl.trim()
+  const keyRequired = selectedService
+    ? selectedService.requiresKey
+    : requiresApiKey(effectiveBaseUrl, services)
+
+  const runListModels = async (opts?: {
+    providerKey?: string
+    serviceId?: string | null
+    providerType?: string
+    baseUrl?: string
+    apiKey?: string
+    extraHeaders?: Record<string, string | number | boolean>
+  }) => {
+    const pKey = opts?.providerKey ?? existingProvider?.key
+    const svcId = opts?.serviceId !== undefined ? opts.serviceId : selectedServiceId
+    const pType = opts?.providerType ?? providerType
+    const url = opts?.baseUrl ?? baseUrl
+    const key = opts?.apiKey !== undefined ? opts.apiKey : apiKey
+    const extraHeaders = opts?.extraHeaders ?? existingProvider?.raw.extraHeaders
+    const svc = svcId ? services.find((s) => s.id === svcId) ?? null : null
+    if (svc && !svc.listModels) return
+    if (!svcId && !url.trim()) return
+
+    // Abort any previous in-flight /list request. The last successful listing stays until this one
+    // succeeds, so the rows, the ticks and what is saved keep coming from one candidate set; a
+    // connection change has already dropped it (connectionChanged, enterService).
+    listGenRef.current += 1
+    const gen = listGenRef.current
+    listAbortRef.current?.abort()
+    const controller = new AbortController()
+    listAbortRef.current = controller
+
+    setListing(true)
+    setListError(null)
+    try {
+      const payload: Record<string, unknown> = {}
+      if (pKey) payload.providerKey = pKey
+      if (svcId) {
+        payload.service = svcId
+        if (pType) payload.providerType = pType
+      } else {
+        payload.providerType = pType
+        payload.baseUrl = url.trim()
+      }
+      if (key.trim()) payload.apiKey = key.trim()
+      if (extraHeaders && Object.keys(extraHeaders).length > 0) {
+        payload.extraHeaders = extraHeaders
+      }
+      const res = await fetch(`${API_BASE_PATH}/setup/models/list`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+      const data = await res.json().catch(() => ({}))
+      if (gen !== listGenRef.current || controller.signal.aborted) return
+      if (!res.ok) throw new Error(data.error || `Failed to list models (${res.status})`)
+      const models: ListedProviderModel[] = Array.isArray(data.models) ? data.models : []
+      setListedModels(models)
+      // Typed IDs read when the response arrives: the user may add one while the listing runs.
+      const typed = customAddedRef.current
+      if (existingProvider) {
+        // Adding to an existing provider ticks nothing for the user: models they left out of it
+        // stay out unless chosen again. A new listing keeps their choices that are still offered.
+        const offered = new Set([...models.map((m) => m.id), ...typed])
+        setSelectedModelIds((prev) => prev.filter((id) => offered.has(id)))
+        return
+      }
+      // Pre-tick ONLY recommended models returned by the endpoint; when none are recommended,
+      // leave selection and default empty until the user chooses.
+      const recSet = new Set((svc?.recommendedModels ?? []).map((id) => id.toLowerCase()))
+      const knownById = new Map(knownModels.map((m) => [m.id.toLowerCase(), m]))
+      const recIds = models
+        .filter((m) => {
+          if (existingModelSet.has(m.id)) return false
+          return Boolean(
+            m.known?.recommended ||
+              knownById.get(m.id.toLowerCase())?.recommended ||
+              recSet.has(m.id.toLowerCase())
+          )
+        })
+        .map((m) => m.id)
+      setSelectedModelIds((prev) => [...recIds, ...prev.filter((id) => typed.includes(id) && !recIds.includes(id))])
+      setDefaultModelId((prev) => recIds[0] || (typed.includes(prev) ? prev : ''))
+      setModelTab(recIds.length > 0 ? 'recommended' : 'all')
+    } catch (err) {
+      if (gen !== listGenRef.current || controller.signal.aborted) return
+      setListError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (gen === listGenRef.current) setListing(false)
+    }
+  }
+
+  // In "Add models to existing provider" mode, trigger listing on open if supported.
+  useEffect(() => {
+    if (!existingProvider) return
+    const key = `existing:${existingProvider.key}`
+    if (autoListRef.current === key) return
+    autoListRef.current = key
+    if (canListModels) {
+      const svcDeclared = existingProvider.resolvedServiceDeclared ?? existingProvider.raw.service ?? null
+      void runListModels({
+        providerKey: existingProvider.key,
+        serviceId: svcDeclared,
+        providerType: existingProvider.resolvedProviderType || existingProvider.raw.providerType || 'openai-completions',
+        baseUrl: svcDeclared ? '' : (existingProvider.resolvedBaseUrl || existingProvider.raw.baseUrl || ''),
+        apiKey: existingProvider.raw.apiKey ?? '',
+        extraHeaders: existingProvider.raw.extraHeaders,
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existingProvider?.key])
+
+  const enterService = (
+    service: KnownServiceRow | null,
+    opts?: { apiKey?: string; baseUrl?: string; providerType?: string; modelHint?: string }
+  ) => {
+    invalidateListing()
+    setValidationError(null)
+    setModelFilter('')
+    setCustomAddedModels(opts?.modelHint ? [opts.modelHint] : [])
+    // Always default saveAsSecret on when a key is entered (Q7), including local services.
+    setSaveAsSecret(true)
+    if (service) {
+      setSelectedServiceId(service.id)
+      setIsCustomService(false)
+      setProviderKey(uniqueProviderKey(service.id, allEntryKeys))
+      const pType =
+        opts?.providerType && serviceAllProtocols(service).includes(opts.providerType)
+          ? opts.providerType
+          : service.providerType
+      setProviderType(pType)
+      setBaseUrl('')
+      const nextKey = opts?.apiKey ?? ''
+      setApiKey(nextKey)
+      setShowAdvanced(false)
+      const serviceKnown = knownModels.filter((m) => m.service === service.id)
+      const recIds = serviceKnown
+        .filter((m) => m.recommended || service.recommendedModels.includes(m.id))
+        .map((m) => m.id)
+      const initial = opts?.modelHint
+        ? [...new Set([opts.modelHint, ...recIds])]
+        : recIds.length > 0
+          ? recIds
+          : service.recommendedModels.slice(0, 3)
+      setSelectedModelIds(initial)
+      setDefaultModelId(initial[0] || '')
+      setModelTab(recIds.length > 0 ? 'recommended' : 'all')
+      setStep('connect')
+      if (service.listModels && (nextKey.trim() || !service.requiresKey)) {
+        void runListModels({ serviceId: service.id, providerType: pType, baseUrl: '', apiKey: nextKey })
+      }
+    } else {
+      const nextUrl = opts?.baseUrl ?? ''
+      setSelectedServiceId(null)
+      setIsCustomService(true)
+      setProviderKey(uniqueProviderKey(suggestProviderKeyFromUrl(nextUrl), allEntryKeys))
+      const pType = opts?.providerType || 'openai-completions'
+      setProviderType(pType)
+      setBaseUrl(nextUrl)
+      const nextKey = opts?.apiKey ?? ''
+      setApiKey(nextKey)
+      setShowAdvanced(false)
+      const initial = opts?.modelHint ? [opts.modelHint] : []
+      setSelectedModelIds(initial)
+      setDefaultModelId(initial[0] || '')
+      setModelTab('all')
+      setStep('connect')
+      // Only auto-list a pasted custom URL with credentials explicitly given for it (or empty
+      // key on a non-hosted endpoint; backend never inherits app-level llm.*ApiKey).
+      if (nextUrl.trim() && (nextKey.trim() || !requiresApiKey(nextUrl, services))) {
+        void runListModels({ serviceId: null, providerType: pType, baseUrl: nextUrl, apiKey: nextKey })
+      }
+    }
+  }
+
+  // A connection change (key, URL, API type) drops the listing. The selection keeps what the
+  // dialog still offers without it, the service's built-in models and IDs typed in, and drops
+  // models only the old listing offered, so nothing hidden is added.
+  const connectionChanged = () => {
+    invalidateListing()
+    const remaining = new Set([...knownForService.map((m) => m.id), ...customAddedModels])
+    const next = selectedModelIds.filter((id) => remaining.has(id))
+    setSelectedModelIds(next)
+    setDefaultModelId(next.includes(defaultModelId) ? defaultModelId : next[0] || '')
+  }
+
+  const toggleModel = (id: string) => {
+    setSelectedModelIds((prev) => {
+      const exists = prev.includes(id)
+      const next = exists ? prev.filter((item) => item !== id) : [...prev, id]
+      if (!next.includes(defaultModelId)) {
+        setDefaultModelId(next[0] || '')
+      }
+      return next
+    })
+  }
+
+  const addCustomModelId = (rawId: string) => {
+    const id = rawId.trim()
+    if (!id) return
+    if (!customAddedRef.current.includes(id)) customAddedRef.current = [...customAddedRef.current, id]
+    setCustomAddedModels((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    setSelectedModelIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    if (!defaultModelId) setDefaultModelId(id)
+    setModelFilter('')
+  }
+
+  // D-setup-models-declared-limits: preserve provider-declared limits/imageInput whenever
+  // they differ from the matched known row (including family-only or unknown models).
+  const buildSelectedEntries = () =>
+    selectedModelIds.map((id) => {
+      const cand = candidates.find((c) => c.id === id)
+      if (!cand) return id
+      const writeContext =
+        cand.declaredContextLimit !== undefined && cand.declaredContextLimit !== cand.knownContextLimit
+          ? cand.declaredContextLimit
+          : undefined
+      const writeOutput =
+        cand.declaredMaxOutput !== undefined && cand.declaredMaxOutput !== cand.knownMaxOutput
+          ? cand.declaredMaxOutput
+          : undefined
+      const baselineImageInput = cand.knownImageInput ?? true
+      const writeImage =
+        cand.declaredImageInput !== undefined && cand.declaredImageInput !== baselineImageInput
+          ? cand.declaredImageInput
+          : undefined
+      if (writeContext === undefined && writeOutput === undefined && writeImage === undefined) {
+        return id
+      }
+      return {
+        id,
+        ...(writeContext !== undefined ? { contextLimit: writeContext } : {}),
+        ...(writeOutput !== undefined ? { maxOutput: writeOutput } : {}),
+        ...(writeImage !== undefined ? { imageInput: writeImage } : {}),
+      }
+    })
+
+  const previewInput: AddProviderInput | null = useMemo(() => {
+    if (isAddModelsMode || step !== 'connect') return null
+    const keyName =
+      saveAsSecret && apiKey.trim() && !isSecretReference(apiKey)
+        ? secretReference(secretNameForProvider(providerKey || 'provider'))
+        : apiKey.trim()
+    return {
+      providerKey: providerKey.trim() || 'provider',
+      serviceId: selectedService?.id ?? null,
+      serviceDefaultProtocol: selectedService?.providerType ?? null,
+      providerType,
+      baseUrl: selectedService ? undefined : baseUrl.trim(),
+      apiKey: keyName,
+      requiresKey: keyRequired,
+      models: buildSelectedEntries(),
+      defaultModelId: defaultModelId || selectedModelIds[0] || null,
+      setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    allEntryKeys.length,
+    apiKey,
+    baseUrl,
+    candidates,
+    defaultModelId,
+    isAddModelsMode,
+    keyRequired,
+    mode,
+    providerKey,
+    providerType,
+    saveAsSecret,
+    selectedModelIds,
+    selectedService,
+    step,
+  ])
+
+  const yamlPreview = useMemo(
+    () => (previewInput ? previewProviderYamlSnippet(previewInput) : ''),
+    [previewInput]
+  )
+
+  const handleConfirm = async () => {
+    setValidationError(null)
+    if (isAddModelsMode && existingProvider) {
+      if (selectedModelIds.length === 0) {
+        setValidationError(t('setup.models.add.needModel'))
+        return
+      }
+      onAddModels?.(existingProvider.key, buildSelectedEntries())
+      return
+    }
+
+    const pKey = providerKey.trim()
+    if (!pKey || !VALID_PROVIDER_KEY.test(pKey)) {
+      setValidationError(t('setup.models.add.needProviderId'))
+      return
+    }
+    if (allEntryKeys.includes(pKey)) {
+      setValidationError(t('setup.models.add.providerDuplicate'))
+      return
+    }
+    if (!selectedService && !baseUrl.trim()) {
+      setValidationError(t('setup.models.add.needBaseUrl'))
+      return
+    }
+    if (keyRequired && !apiKey.trim()) {
+      setValidationError(t('setup.models.add.needApiKey'))
+      return
+    }
+    if (selectedModelIds.length === 0) {
+      setValidationError(t('setup.models.add.needModel'))
+      return
+    }
+
+    setSubmitting(true)
+    let finalApiKey = apiKey.trim()
+    let secretFallback: string | undefined
+    if (saveAsSecret && finalApiKey && !isSecretReference(finalApiKey)) {
+      const secretRes = await createUniqueSecret(
+        API_BASE_PATH,
+        secretNameForProvider(pKey),
+        finalApiKey
+      )
+      if (secretRes.ok) {
+        finalApiKey = secretRes.reference
+      } else if (secretRes.locked) {
+        secretFallback = t('setup.models.add.secretFallbackNotice')
+      } else {
+        // Non-lock error (500, network, 400): keep input and let the user retry.
+        setSubmitting(false)
+        setValidationError(secretRes.error)
+        return
+      }
+    }
+
+    const finalInput: AddProviderInput = {
+      providerKey: pKey,
+      serviceId: selectedService?.id ?? null,
+      serviceDefaultProtocol: selectedService?.providerType ?? null,
+      providerType,
+      baseUrl: selectedService ? undefined : baseUrl.trim(),
+      apiKey: finalApiKey,
+      requiresKey: keyRequired,
+      models: buildSelectedEntries(),
+      defaultModelId: defaultModelId || selectedModelIds[0] || null,
+      setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
+    }
+    try {
+      await onAddProvider?.(finalInput, secretFallback)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const trimmedFilter = modelFilter.trim()
+  const exactFilterExists =
+    trimmedFilter.length > 0 && candidates.some((c) => c.id.toLowerCase() === trimmedFilter.toLowerCase())
+
+  const renderServiceTile = (service: KnownServiceRow) => {
+    const alreadyAdded = existingServiceIds.includes(service.id)
+    return (
+      <button
+        key={service.id}
+        type="button"
+        data-service-tile={service.id}
+        onClick={() => enterService(service)}
+        className="flex items-center gap-3 rounded-lg border border-fw-border bg-fw-surface p-3 text-left transition hover:border-fw-accent-border hover:bg-fw-hover"
+      >
+        <ServiceMark serviceId={service.id} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-medium text-fw-text-strong">{service.name}</span>
+            {alreadyAdded && (
+              <span className="shrink-0 rounded-full border border-fw-border bg-fw-surface-sunken px-1.5 py-0.5 text-[10px] font-medium text-fw-text-muted">
+                {t('setup.models.badge.added')}
+              </span>
+            )}
+          </div>
+          <div className="truncate text-xs text-fw-text-muted">
+            {service.group === 'local'
+              ? `${t('setup.models.thisComputer')} · ${extractHostDisplay(service.baseUrl)}`
+              : extractHostDisplay(service.baseUrl)}
+          </div>
+        </div>
+      </button>
+    )
+  }
+
+  const hasDetectedKeyInSearch =
+    detected?.kind === 'service-key' ||
+    (detected?.kind === 'url' && Boolean(detected.apiKey)) ||
+    (detected?.kind === 'env-ambiguous' && detected.choices.some((c) => Boolean(c.apiKey)))
+
+  const changeProtocol = (value: string) => {
+    connectionChanged()
+    setProviderType(value)
+  }
+
+  const body = (
+    <div className={mode === 'modal' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'space-y-4'}>
+      {step === 'pick' ? (
+        <div className="space-y-4">
+          {/* Smart search / paste input */}
+          <div className="relative">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fw-text-muted">
+              {mode === 'inline' ? <Clipboard className="h-4 w-4" /> : <Search className="h-4 w-4" />}
+            </span>
+            <input
+              type="text"
+              data-add-provider-search
+              spellCheck={false}
+              value={maskedSearchDisplay}
+              onPaste={handleSearchPaste}
+              onChange={(e) => handleSearchOrPasteChange(e.target.value)}
+              placeholder={
+                mode === 'inline'
+                  ? t('setup.firstRun.pastePlaceholder')
+                  : t('setup.models.add.searchPlaceholder')
+              }
+              autoFocus
+              className={`w-full rounded-lg border border-fw-border-strong bg-fw-input py-2.5 pl-9 ${hasDetectedKeyInSearch ? 'pr-9 font-mono' : 'pr-3'} text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20`}
+            />
+            {hasDetectedKeyInSearch && (
+              <button
+                type="button"
+                aria-label={t('setup.models.sheet.clearKnownAs')}
+                onClick={() => setSearchOrPaste('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Instant paste detection card */}
+          {detected && (
+            <div
+              data-paste-detected
+              className="rounded-xl border border-fw-accent-border bg-fw-surface p-3.5 shadow-sm"
+            >
+              {detected.kind === 'env-ambiguous' ? (
+                <div className="space-y-2">
+                  <div className="text-sm font-semibold text-fw-text-strong">
+                    {t('setup.models.add.detectedMultipleEnv')}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {detected.choices.map((choice, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        data-paste-env-choice={idx}
+                        onClick={() =>
+                          choice.kind === 'service-key'
+                            ? enterService(choice.service, { apiKey: choice.apiKey })
+                            : enterService(choice.service, {
+                                apiKey: choice.apiKey,
+                                baseUrl: choice.baseUrl,
+                                providerType: choice.providerType,
+                                modelHint: choice.modelHint,
+                              })
+                        }
+                        className="inline-flex items-center gap-2 rounded-lg border border-fw-border bg-fw-surface-sunken px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:border-fw-accent-border hover:bg-fw-hover"
+                      >
+                        <ServiceMark serviceId={choice.service?.id} size="sm" />
+                        <span>
+                          {choice.kind === 'service-key'
+                            ? `${choice.service.name} (${maskApiKey(choice.apiKey).text})`
+                            : choice.service
+                              ? `${choice.service.name} · ${extractHostDisplay(choice.baseUrl)}`
+                              : extractHostDisplay(choice.baseUrl)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : detected.kind === 'service-key' ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <ServiceMark serviceId={detected.service.id} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-fw-text-strong">
+                      {t('setup.models.add.detectedKey', { service: detected.service.name })}
+                    </div>
+                    <div className="truncate text-xs text-fw-text-muted">
+                      {extractHostDisplay(detected.service.baseUrl)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-paste-continue
+                    onClick={() => enterService(detected.service, { apiKey: detected.apiKey })}
+                    className="rounded-lg bg-fw-accent px-3.5 py-2 text-xs font-medium text-fw-accent-text"
+                  >
+                    {t('setup.models.add.continueWith', { service: detected.service.name })}
+                  </button>
+                  {detected.ambiguous && detected.ambiguous.length > 1 && (
+                    <div className="flex w-full flex-wrap gap-1.5 pt-1">
+                      {detected.ambiguous
+                        .filter((s) => s.id !== detected.service.id)
+                        .map((alt) => (
+                          <button
+                            key={alt.id}
+                            type="button"
+                            onClick={() => enterService(alt, { apiKey: detected.apiKey })}
+                            className="rounded-md border border-fw-border px-2 py-0.5 text-xs text-fw-text hover:bg-fw-hover"
+                          >
+                            {alt.name}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <ServiceMark serviceId={detected.service?.id} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-fw-text-strong">
+                      {detected.service
+                        ? t('setup.models.add.detectedKey', { service: detected.service.name })
+                        : /\bcurl\b/i.test(searchOrPaste)
+                          ? t('setup.models.add.detectedCurl')
+                          : t('setup.models.add.detectedUrl')}
+                    </div>
+                    <div className="truncate font-mono text-xs text-fw-text-muted">{detected.baseUrl}</div>
+                  </div>
+                  <button
+                    type="button"
+                    data-paste-continue
+                    onClick={() =>
+                      enterService(detected.service, {
+                        apiKey: detected.apiKey,
+                        baseUrl: detected.baseUrl,
+                        providerType: detected.providerType,
+                        modelHint: detected.modelHint,
+                      })
+                    }
+                    className="rounded-lg bg-fw-accent px-3.5 py-2 text-xs font-medium text-fw-accent-text"
+                  >
+                    {t('setup.models.add.continueWith', {
+                      service: detected.service?.name || t('setup.models.otherService'),
+                    })}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Service tiles */}
+          {detected && (
+            <div className="text-xs font-medium text-fw-text-muted">{t('setup.models.add.orChoose')}</div>
+          )}
+          {groupedServices.popular.length > 0 && (
+            <div>
+              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+                {t('setup.models.add.groupPopular')}
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {groupedServices.popular.map(renderServiceTile)}
+              </div>
+            </div>
+          )}
+
+          {groupedServices.more.length > 0 && (
+            <div>
+              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+                {t('setup.models.add.groupMore')}
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {groupedServices.more.map(renderServiceTile)}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+              {t('setup.models.add.groupLocal')}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {groupedServices.local.map(renderServiceTile)}
+              <button
+                type="button"
+                data-service-tile="custom"
+                onClick={() => enterService(null)}
+                className="flex items-center gap-3 rounded-lg border border-dashed border-fw-border-strong bg-fw-surface p-3 text-left transition hover:border-fw-accent-border hover:bg-fw-hover"
+              >
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-fw-surface-sunken text-fw-text-muted">
+                  <Plus className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium text-fw-text-strong">
+                    {t('setup.models.otherService')}
+                  </div>
+                  <div className="truncate text-xs text-fw-text-muted">{t('setup.models.add.otherMeta')}</div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* Selected service bar */}
+          {!isAddModelsMode && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-fw-border bg-fw-surface-sunken/50 px-3.5 py-2.5">
+              <button
+                type="button"
+                data-add-back
+                onClick={() => {
+                  invalidateListing()
+                  setApiKey('')
+                  setSelectedModelIds([])
+                  setDefaultModelId('')
+                  setStep('pick')
+                  setValidationError(null)
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-fw-border bg-fw-surface px-2 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {t('setup.models.add.back')}
+              </button>
+              <ServiceMark serviceId={selectedService?.id} size="sm" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-fw-text-strong">
+                  {selectedService?.name || t('setup.models.otherService')}
+                </div>
+                <div className="truncate text-xs text-fw-text-muted">
+                  {extractHostDisplay(effectiveBaseUrl) || t('setup.models.add.otherMeta')} · {protocolLabel(providerType)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Custom endpoint URL (when Other service) */}
+          {!isAddModelsMode && isCustomService && (
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-fw-text-strong">
+                <span>{t('setup.models.providerDialog.baseUrl')}</span>
+                <input
+                  type="url"
+                  data-add-base-url
+                  value={baseUrl}
+                  onChange={(e) => {
+                    connectionChanged()
+                    // Changing endpoint URL clears any previously entered key so it cannot be sent elsewhere.
+                    if (apiKey.trim()) setApiKey('')
+                    setBaseUrl(e.target.value)
+                  }}
+                  placeholder="https://api.example.com/v1"
+                  className={`${modelFieldClass} mt-1 w-full`}
+                />
+              </label>
+              <label className="block text-sm font-medium text-fw-text-strong">
+                <span>{t('setup.models.providerDialog.protocol')}</span>
+                <Select
+                  data-add-protocol
+                  value={providerType}
+                  onChange={changeProtocol}
+                  className={`${modelFieldClass} mt-1 w-full`}
+                  options={MODEL_PROVIDER_TYPES.map(({ value }) => ({ value, label: protocolLabel(value) }))}
+                />
+              </label>
+            </div>
+          )}
+
+          {/* API Key + List Models */}
+          {!isAddModelsMode && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="add-provider-api-key" className="text-sm font-medium text-fw-text-strong">
+                  {t('setup.models.add.apiKey')}
+                  {!keyRequired && (
+                    <span className="ml-2 text-xs font-normal text-fw-text-muted">
+                      ({t('setup.models.add.apiKeyOptional')})
+                    </span>
+                  )}
+                </label>
+                {selectedService?.keyUrl && (
+                  <a
+                    href={selectedService.keyUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-fw-accent hover:underline"
+                  >
+                    {t('setup.models.add.getKey')}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="add-provider-api-key"
+                  data-add-api-key
+                  type={showKey ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={(e) => {
+                    connectionChanged()
+                    setApiKey(e.target.value)
+                  }}
+                  placeholder={t('setup.models.add.apiKeyPlaceholder')}
+                  className={`${modelFieldClass} flex-auto basis-48 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((v) => !v)}
+                  className="inline-flex h-[38px] items-center gap-1 rounded-lg border border-fw-border px-3 text-xs font-medium text-fw-text hover:bg-fw-hover"
+                >
+                  {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  {showKey ? t('setup.models.add.hide') : t('setup.models.add.show')}
+                </button>
+                {canListModels && (
+                  <button
+                    type="button"
+                    data-add-list-models
+                    disabled={listing || (keyRequired && !apiKey.trim()) || (!selectedService && !baseUrl.trim())}
+                    onClick={() => void runListModels()}
+                    className="inline-flex h-[38px] items-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 text-xs font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"
+                  >
+                    {listing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                    {listing ? t('setup.models.add.listingModels') : t('setup.models.add.listModels')}
+                  </button>
+                )}
+              </div>
+              {(keyRequired || apiKey.trim()) && !isSecretReference(apiKey) && (
+                <label className="inline-flex items-center gap-2 text-xs text-fw-text">
+                  <input
+                    type="checkbox"
+                    data-add-save-as-secret
+                    checked={saveAsSecret}
+                    onChange={(e) => setSaveAsSecret(e.target.checked)}
+                  />
+                  <KeyRound className="h-3.5 w-3.5 text-fw-text-muted" />
+                  <span>{t('setup.models.add.saveAsSecret')}</span>
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* List status / error */}
+          {listedModels && !listError && (
+            <div className="flex items-center gap-2 rounded-lg border border-fw-success-border bg-fw-success-surface px-3 py-2 text-xs text-fw-success">
+              <Check className="h-3.5 w-3.5 shrink-0" />
+              <span>{t('setup.models.add.connectedListed', { count: listedModels.length })}</span>
+            </div>
+          )}
+          {listError && (
+            <div className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
+              {listError}
+            </div>
+          )}
+          {!listedModels && !listing && selectedService && !selectedService.listModels && (
+            <div className="text-xs text-fw-text-muted">{t('setup.models.add.knownModelsFallback')}</div>
+          )}
+
+          {/* Model selection */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {recommendedCount > 0 && (
+                <div className="inline-flex rounded-lg border border-fw-border p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setModelTab('recommended')}
+                    className={`rounded-md px-2.5 py-1 font-medium ${
+                      modelTab === 'recommended'
+                        ? 'bg-fw-accent-surface text-fw-accent'
+                        : 'text-fw-text-muted hover:text-fw-text-strong'
+                    }`}
+                  >
+                    {t('setup.models.add.tabRecommended')} ({recommendedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModelTab('all')}
+                    className={`rounded-md px-2.5 py-1 font-medium ${
+                      modelTab === 'all'
+                        ? 'bg-fw-accent-surface text-fw-accent'
+                        : 'text-fw-text-muted hover:text-fw-text-strong'
+                    }`}
+                  >
+                    {t('setup.models.add.tabAll')} ({candidates.length})
+                  </button>
+                </div>
+              )}
+              <div className="relative min-w-44 flex-1">
+                <input
+                  type="text"
+                  data-add-model-filter
+                  value={modelFilter}
+                  onChange={(e) => setModelFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && trimmedFilter && !exactFilterExists) {
+                      e.preventDefault()
+                      addCustomModelId(trimmedFilter)
+                    }
+                  }}
+                  placeholder={t('setup.models.add.filterPlaceholder')}
+                  className="w-full rounded-lg border border-fw-border bg-fw-input px-3 py-1.5 text-xs text-fw-text-strong outline-none focus:border-fw-accent-border"
+                />
+              </div>
+              {trimmedFilter && !exactFilterExists && (
+                <button
+                  type="button"
+                  data-add-custom-model
+                  onClick={() => addCustomModelId(trimmedFilter)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-fw-accent-border bg-fw-accent-surface px-2.5 py-1.5 text-xs font-medium text-fw-accent"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('setup.models.add.addCustomModel', { id: trimmedFilter })}
+                </button>
+              )}
+              {isAddModelsMode && canListModels && (
+                <button
+                  type="button"
+                  data-add-refresh-models
+                  disabled={listing}
+                  onClick={() => void runListModels()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs text-fw-text hover:bg-fw-hover"
+                >
+                  {listing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  {t('setup.models.add.listModels')}
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
+              {visibleCandidates.length === 0 ? (
+                <div data-add-model-no-match className="px-3.5 py-4 text-center text-xs text-fw-text-muted">
+                  {trimmedFilter && !exactFilterExists
+                    ? t('setup.models.add.noMatch', { id: trimmedFilter })
+                    : t('setup.models.add.filterPlaceholder')}
+                </div>
+              ) : (
+                visibleCandidates.map((cand) => {
+                  const alreadyInProvider = existingModelSet.has(cand.id)
+                  const checked = selectedModelIds.includes(cand.id)
+                  return (
+                    <label
+                      key={cand.id}
+                      data-add-model-row={cand.id}
+                      className={`flex cursor-pointer items-start gap-3 px-3.5 py-2.5 text-sm hover:bg-fw-hover ${
+                        alreadyInProvider ? 'opacity-50' : ''
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={alreadyInProvider || checked}
+                        disabled={alreadyInProvider}
+                        onChange={() => toggleModel(cand.id)}
+                        className="mt-1"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-fw-text-strong">{cand.name}</span>
+                          {cand.recommended && (
+                            <span className="rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
+                              {t('setup.models.badge.recommended')}
+                            </span>
+                          )}
+                          {cand.notListed && (
+                            <span data-add-model-not-listed className="rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
+                              {t('setup.models.badge.notListed')}
+                            </span>
+                          )}
+                          {cand.deprecated && (
+                            <span className="rounded-full border border-fw-border bg-fw-surface-sunken px-1.5 py-0.5 text-[10px] text-fw-text-muted">
+                              {t('setup.models.badge.older')}
+                            </span>
+                          )}
+                          {alreadyInProvider && (
+                            <span className="rounded-full border border-fw-border bg-fw-surface-sunken px-1.5 py-0.5 text-[10px] text-fw-text-muted">
+                              {t('setup.models.badge.added')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-fw-text-muted">
+                          <span className="font-mono">{cand.id}</span>
+                          {cand.isKnown || cand.contextLimit || cand.maxOutput ? (
+                            <>
+                              {cand.contextLimit && (
+                                <span>· {t('setup.models.add.ctxFact', { value: formatTokenCount(cand.contextLimit) })}</span>
+                              )}
+                              {cand.maxOutput && (
+                                <span>· {t('setup.models.add.outFact', { value: formatTokenCount(cand.maxOutput) })}</span>
+                              )}
+                            </>
+                          ) : (
+                            <span>
+                              · {t('setup.models.add.genericFacts', {
+                                context: formatTokenCount(STANDARD_CONTEXT_LIMIT),
+                                output: formatTokenCount(STANDARD_MAX_OUTPUT),
+                              })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </label>
+                  )
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Default model + Advanced + YAML preview */}
+          {!isAddModelsMode && (
+            <>
+              {selectedModelIds.length > 1 && (
+                <label className="block text-sm font-medium text-fw-text-strong">
+                  <span>{t('setup.models.add.defaultModel')}</span>
+                  <Select
+                    data-add-default-model
+                    value={defaultModelId}
+                    onChange={setDefaultModelId}
+                    className={`${modelFieldClass} mt-1 w-full`}
+                    options={selectedModelIds.map((id) => {
+                      const cand = candidates.find((c) => c.id === id)
+                      return { value: id, label: cand && cand.name !== id ? `${cand.name} (${id})` : id }
+                    })}
+                  />
+                </label>
+              )}
+
+              <div className="rounded-lg border border-fw-border bg-fw-surface-sunken/30">
+                <button
+                  type="button"
+                  data-add-advanced
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
+                >
+                  {showAdvanced ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  <span>{t('setup.models.add.advanced')}</span>
+                  <span className="font-normal text-fw-text-muted">
+                    {selectedService && serviceAllProtocols(selectedService).length > 1 ? t('setup.models.add.advancedSub') : t('setup.models.add.providerName')}
+                  </span>
+                </button>
+                {showAdvanced && (
+                  <div className="grid grid-cols-1 items-end gap-3 border-t border-fw-border px-3.5 py-3 sm:grid-cols-2">
+                    <label className="block text-sm font-medium text-fw-text-strong">
+                      <span>{t('setup.models.add.providerName')}</span>
+                      <input
+                        type="text"
+                        data-add-provider-name
+                        value={providerKey}
+                        onChange={(e) => setProviderKey(e.target.value)}
+                        className={`${modelFieldClass} mt-1 w-full font-mono`}
+                      />
+                    </label>
+                    {selectedService && serviceAllProtocols(selectedService).length > 1 && (
+                      <label className="block text-sm font-medium text-fw-text-strong">
+                        <span>{t('setup.models.providerDialog.protocol')}</span>
+                        <Select
+                          data-add-service-protocol
+                          value={providerType}
+                          onChange={changeProtocol}
+                          className={`${modelFieldClass} mt-1 w-full`}
+                          options={serviceAllProtocols(selectedService).map((value) => ({ value, label: protocolLabel(value) }))}
+                        />
+                      </label>
+                    )}
+                    {/* A built-in service keeps its official address; a compatible service elsewhere is Other service. */}
+                    {selectedService && (
+                      <p data-add-custom-url-hint className="text-xs text-fw-text-muted sm:col-span-2">
+                        {t('setup.models.add.customUrlHint', {
+                          back: t('setup.models.add.back'),
+                          other: t('setup.models.otherService'),
+                          group: t('setup.models.add.groupLocal'),
+                        })}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {yamlPreview && (
+                <div>
+                  <div className="mb-1 text-xs font-medium text-fw-text-muted">{t('setup.models.add.preview')}</div>
+                  <pre
+                    data-add-yaml-preview
+                    className="max-h-36 overflow-auto rounded-lg border border-fw-border bg-fw-code-surface p-3 font-mono text-xs text-fw-code-text"
+                  >
+                    {yamlPreview}
+                  </pre>
+                </div>
+              )}
+            </>
+          )}
+
+          {validationError && (
+            <div role="alert" data-add-validation-error className="rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
+              {validationError}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
+  const footer = step === 'connect' && (
+    <div
+      className={
+        mode === 'modal'
+          ? 'flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3'
+          : 'mt-4 flex flex-wrap items-center gap-3'
+      }
+    >
+      <span className="text-xs text-fw-text-muted">
+        {t('setup.models.add.addsCount', { count: selectedModelIds.length })}
+      </span>
+      <div className="flex-1" />
+      {mode === 'modal' && onClose && (
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-9 rounded-lg border border-fw-border px-3 text-sm font-medium text-fw-text hover:bg-fw-hover"
+        >
+          {t('setup.models.sheet.cancel')}
+        </button>
+      )}
+      <button
+        type="button"
+        data-add-confirm
+        disabled={submitting || busy || selectedModelIds.length === 0}
+        onClick={() => void handleConfirm()}
+        className="h-9 rounded-lg bg-fw-accent px-4 text-sm font-medium text-fw-accent-text disabled:opacity-60"
+      >
+        {submitting || busy
+          ? t('setup.models.saving')
+          : mode === 'inline'
+            ? t('setup.models.saveAndContinue')
+            : t('setup.models.add.addButton')}
+      </button>
+    </div>
+  )
+
+  if (mode === 'inline') {
+    return (
+      <div data-first-run-add-flow className="space-y-4">
+        {body}
+        {footer}
+      </div>
+    )
+  }
+
+  return (
+    <ModelDialog aria-labelledby="add-provider-title" data-add-provider-dialog onClose={onClose}>
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
+        <div className="flex items-center justify-between border-b border-fw-border px-5 py-4">
+          <h3 id="add-provider-title" className="text-base font-semibold text-fw-text-strong">
+            {isAddModelsMode && existingProvider
+              ? t('setup.models.add.addModelsTitle', { provider: existingProvider.key })
+              : t('setup.models.add.title')}
+          </h3>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t('setup.models.sheet.cancel')}
+              className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+        {body}
+        {footer}
+      </div>
+    </ModelDialog>
+  )
+}

@@ -17,6 +17,12 @@ Active history is not the entire provider request, and not every active row is m
 
 Archive is not a fallback for repairing active history. Compaction summarizes the active payload, including already-pruned tool results or edited wording, rather than silently substituting the original bytes. Technical authority and fail-closed persistence rules remain in [active-history authority](../threads/context-compaction-and-recall.md#d-context-active-history-authority).
 
+### D-acp-recent-history
+
+**User decision (2026-12-17).** ACP Sessions, including Claude Code, keep recent history in Foxwarm and load older messages on demand in Conversation, Grouped and Detailed. The external agent retains its own model context. Moving a row out of the recent window does not remove it from Chat, submit it to the agent again, or request a summary. `view_session` and active-context statistics cover the recent window. Global search can still jump to a surviving older message. In-pane Find works over loaded messages.
+
+For ACP, `/session delete-messages` counts from either end of the surviving conversation, and `/session clear-reasoning` also covers its older pages. Clear starts a fresh conversation. As with native Sessions, removed content remains available in the independent Archive viewer. See [rolling transcript](../units/session-acp-runtime.md#rolling-transcript) and [Chat synchronization](../units/webui-chat.md).
+
 ## Which instructions are in the working context?
 
 A memory-backed Session uses a retained system-prompt snapshot, not a fresh scan of every instruction file on every request. Its selected memory sources, skill catalog, and ordinary loaded tool results have different lifetimes:
@@ -30,7 +36,7 @@ A memory-backed Session uses a retained system-prompt snapshot, not a fresh scan
 | `ctl skill run <name>` | The result of running that skill's entry script as an ordinary ToolScript run ([running a skill entry](./automation-and-scheduled-work.md#run-a-skills-entry)). | Does not load `SKILL.md` into the context. |
 | Read a resource or historical evidence | The selected content returned by that authorized operation. | Not a memory-file write or reinsertion of archived messages into active history. |
 
-Ongoing Agent inheritance selects reusable sources for later snapshots. One-time memory copying initializes independent files and does not keep them synchronized. Ongoing inheritance rejects self/cyclic relationships and source Agents marked `inheritable: false`; copying is a separate choice, not an implicit inheritance relationship or permission grant. Skill resolution uses local over inherited over global sources, with the first matching name winning. A directory containing `SKILL.md` is a skill boundary; nested documents are resources, not automatically additional catalog entries. Exact source order, filtering, and resource bounds remain in [prompt assembly](../threads/conditional-memory-snapshots.md) and [skills](../threads/conditional-memory-snapshots.md).
+Ongoing Agent inheritance selects reusable sources for later snapshots. One-time memory copying initializes independent files and does not keep them synchronized. Ongoing inheritance rejects self/cyclic relationships and source Agents marked `inheritable: false`; copying is a separate choice, not an implicit inheritance relationship or permission grant. Skill resolution uses local, inherited, installation-wide shared and global sources, in that order, with the first valid match winning. A directory containing `SKILL.md` is a skill boundary; nested documents are resources, not automatically additional catalog entries. Exact source order, filtering, and resource bounds remain in [prompt assembly](../threads/conditional-memory-snapshots.md) and [skills](../units/skills.md#shared-skills).
 
 ### Framework prompt sources
 
@@ -38,7 +44,8 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 
 - The bundled `templates/agents/00_SYSTEM.md` is the live base, read at snapshot build and never copied into the installation.
 - [2026-12-09] While the WebUI mode is simple, the default Agent's top-level Sessions also get the bundled `templates/agents/simple-mode.md` right after the base, as part of the stable snapshot ([D-webui-simple-mode](../units/webui-simple-mode.md#d-webui-simple-mode)).
-- Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after the base for every Agent with the same raw-content and conditional treatment.
+- [2026-12-17, user decision] A hosted deployment can add [operator instructions](../units/hosted-config.md#operator-prompt) after the base and applicable simple-mode section. They precede tenant additions for every Agent on either hosted profile. Each source is filtered independently. The operator block has no file path, even with a master Node.
+- Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after those framework layers for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
 
 [2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.
@@ -64,7 +71,7 @@ Refreshing available instructions does not retarget an already-dispatched provid
 
 ## Source selection and display are independent
 
-The source/render split established on 2026-10-17 maps the current Chat setting as follows:
+The source/render split established on 2026-10-17 maps the current Chat setting as follows for native Sessions. [ACP](#d-acp-recent-history) uses the same on-demand transcript in each renderer.
 
 | Timeline view | Selected history source | Visible treatment of compacted history |
 | --- | --- | --- |
@@ -94,6 +101,8 @@ This makes current deletion and pruning visible while preserving continuous read
 `/review [range]` reads the Session's snapshot in a detached job and changes nothing in it: no history row, notice, busy state or prompt-cache change. Its outcome is posted to the conversation that asked and its proposals go to `/proposals` ([review job](../units/proposals.md#d-proposals-review-job)).
 
 `/session delete-messages N` removes up to N entries from the beginning of active history; a negative N removes that many from its end. Counts are active entries, not rendered bubbles, original Archive rows, or CTX descendants. A CTX is one active entry. The command is not permanent erasure of historical originals.
+
+`/session clear-reasoning` removes provider reasoning from every active-history row: thinking text, signatures, redacted or encrypted reasoning, reasoning summaries, native reasoning blocks and reasoning fields in message-scoped opaque provider metadata. Ordinary text, tool calls/results, images, system content and usage accounting remain, and Archive originals are unchanged. A model row left with no content other than the removed reasoning leaves active history. The command joins the ordered save lane, advances `historyVersion` and has no idle-only gate or forced Stop; a request already in flight keeps its payload while the next request reads cleared history. It does not invent replacement signed reasoning blocks, so a provider that requires them for an in-progress tool loop may reject the next request.
 
 A clear request against a busy Session can request interruption and return `cleared:false` with a retry requirement instead of completing the reset below. Main-local preparation can drop queued input before that retry; Worker preparation has its own owner boundary. Neither a stop acknowledgement nor dropped input proves active history was cleared. The command reports the actual outcome; [runtime history mutation](../units/session-turns.md) locates these paths.
 

@@ -53,6 +53,11 @@ internal abstract class AcpProfile
     // Whether a tool name belongs to the Foxwarm MCP server. Every other tool is native.
     internal abstract bool IsFoxwarmTool(string? name);
 
+    // A native tool call the profile admits in every layer, judged from its name and input.
+    // `context` is the agent's session ID.
+    internal virtual bool PermitsNativeTool(JsonObject toolCall, string? home, string? context) =>
+        false;
+
     // Text of each prompt text block. A leading slash would run an agent command; a zero-width
     // space prevents that. Commands later in a message are not escaped.
     internal virtual string EscapePrompt(string text) =>
@@ -115,6 +120,16 @@ internal abstract class AcpProfile
     // How long the agent waits for one Foxwarm tool call before abandoning it, or null when it
     // waits indefinitely. A pending approval of an ACP Session expires before this.
     internal virtual TimeSpan? ToolCallTimeout => null;
+
+    // Largest tool-result text, in UTF-8 bytes of its text blocks joined by newlines, that the
+    // agent hands its model in full, or null when it has no known limit. Input that arrives
+    // during a turn joins a tool result only while the whole text stays within it.
+    internal virtual int? ToolResultTextBytes => null;
+
+    // Whether the agent hands its model a tool result's structuredContent in place of its text
+    // blocks. The bridge then omits structuredContent, so the model reads the shared tool-result
+    // text that native Sessions read.
+    internal virtual bool PrefersStructuredContent => false;
 }
 
 internal static class AcpProfiles

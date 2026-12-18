@@ -92,6 +92,7 @@ internal static class ReviewPrompts
     // A manual review of a range of this Session's own history.
     internal static string Review(
         string range,
+        IReadOnlyList<string> agents,
         string? archivedNote,
         string blocks,
         string skills,
@@ -129,6 +130,9 @@ internal static class ReviewPrompts
             """
         );
         text.Append(Placement).Append("\n\n").Append(Tools).Append('\n');
+        text.Append(
+            $"- You can edit memory and skills of these Agents: {string.Join(", ", agents)}. For a skill shared by every Agent, set target.agent to \"@skills\"; before editing an existing shared file, load it with skill load and check that its source is shared. Changes to global skills or the framework go in a note.\n"
+        );
         text.Append(
             "- Ground every proposal in this conversation: cite msg#<seq>, msg#<first>-<last> or B#<id> of this Session as evidence.\n\n"
         );

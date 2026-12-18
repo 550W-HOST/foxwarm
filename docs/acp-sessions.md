@@ -30,6 +30,14 @@ create_child_session({"suffix":"agy", "runtime":"agy",
 
 The dialog shows a configured runtime as unavailable when the Main server can't find or execute its launcher or lacks `setsid`. This local check doesn't run the agent or verify its sign-in.
 
+## Model and usage
+
+In administrator Chat, open the runtime label beside the message box. The first run discovers which models and reasoning effort levels the runtime offers. The menu shows the last reported model and the settings for the next run. Pinning the current model keeps your effort choice. Switching models resets it; you can choose a new effort as soon as the runtime confirms the new model, even if an earlier effort setting failed.
+
+Use **Let agy choose** (or the equivalent for your runtime) to follow the runtime's choice when it starts or resumes. A **Default** option in its own list explicitly asks for that value. Clear keeps your choices and starts a new context. If a choice stops working, remove it or pick another, then use **Continue** to submit the retained input.
+
+When reported, the panel shows context used, the runtime's cumulative cost estimate in its own unit, and token counts for the last completed turn. The turn can include multiple model calls. Foxwarm keeps this cost separate from API spending.
+
 ## What the agent can do
 
 The agent sees the same Foxwarm tools an ordinary Session of the Agent would, filtered by the same rules, and every call is authorized again by Foxwarm. Its own file, shell and web tools are turned off: they aren't declared to its model, a hook denies them, and Foxwarm refuses their permission requests. If one runs anyway, the turn is stopped and recorded.
@@ -44,11 +52,11 @@ Report with send_to_session and currentSessionTurnAction "continue".
 
 ## Limits
 
-- **Support:** Linux, hosted on master only. Fork, Foxwarm compaction, wait and batch controls and ToolScript run/resume are unavailable, as for Claude Code Sessions. The agent chooses the model; the composer shows the one it reports.
+- **Support:** Linux, hosted on master only. Fork, Foxwarm compaction, wait and batch controls and ToolScript run/resume are unavailable, as for Claude Code Sessions.
 - **Approvals:** agy abandons a Foxwarm tool call after three minutes, so an approval in an ACP Session expires after at most 165 seconds, or sooner if its rule says so.
 - **Commands:** a message that starts with `/` is sent as text instead of running an agy command. A command in the middle of a message may still be interpreted by the agent.
 - **Tool list size:** agy declares only about 60 KB of tool definitions. A Session whose Foxwarm tool list exceeds 48,000 bytes fails before the turn starts instead of losing tools silently.
 - **Recovery:** a failure before the input is submitted, such as a missing sign-in or launcher, keeps the input for Continue. After submission the outcome is unknown and the input isn't replayed. Stop revokes the run's access and ends the agent. Clear starts a new agent context; the agent's stored conversations in its home are kept.
 - **Agent behavior:** agy adds its own short notice about stopped subagents when a context is resumed.
 
-Qualified agy version: 1.5.26. See the [runtime unit](code-index/units/session-acp-runtime.md) for the protocol mapping, checkpoint and open questions.
+Qualified agy versions: 1.5.30 and 1.5.32. See the [runtime unit](code-index/units/session-acp-runtime.md) for the protocol mapping, checkpoint and open questions.

@@ -30,40 +30,37 @@ internal sealed partial class AgentMemory
 {
     internal AgentMemoryManifest Manifest(string agent)
     {
-        var root = agents.MemoryDirectory(agent);
+        // Throws when the Agent does not exist. Over an Agent store the root is its locator.
+        _ = agents.AuthorizationMemoryRoot(agent);
+        var root = agents.Store is { } store ? store.Locator(agent, "memory") : agents.MemoryDirectory(agent);
         var files = new List<AgentMemoryFile>();
         void Walk(string directory, int depth)
         {
-            if (depth > 12 || files.Count >= 2000 || !Directory.Exists(directory))
+            if (depth > 12 || files.Count >= 2000)
                 return;
             foreach (
-                var entry in new DirectoryInfo(directory)
-                    .GetFileSystemInfos()
+                var entry in this.files.List(agent, "memory" + directory)
                     .OrderBy(item => item.Name, StringComparer.CurrentCulture)
             )
             {
                 if (files.Count >= 2000)
                     break;
-                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                if (entry.IsLink)
                     continue;
-                if (entry is DirectoryInfo)
-                    Walk(entry.FullName, depth + 1);
-                else if (
-                    entry is FileInfo file
-                    && file.Name.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-                )
+                if (entry.IsDirectory)
+                    Walk(directory + "/" + entry.Name, depth + 1);
+                else if (entry.Name.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                     files.Add(
                         new(
-                            Path.GetRelativePath(root, file.FullName)
-                                .Replace(Path.DirectorySeparatorChar, '/'),
-                            file.FullName,
-                            file.Length,
-                            (file.LastWriteTimeUtc.Ticks - DateTime.UnixEpoch.Ticks) / 10000.0
+                            (directory + "/" + entry.Name)[1..],
+                            entry.Locator,
+                            entry.Length!.Value,
+                            (entry.LastWriteUtc!.Value.Ticks - DateTime.UnixEpoch.Ticks) / 10000.0
                         )
                     );
             }
         }
-        Walk(root, 0);
+        Walk("", 0);
         var priorities = new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["00_SYSTEM.md"] = 0,
@@ -205,15 +202,13 @@ internal sealed partial class SessionManager
         }
     }
 
-    /// <summary>The installation additions file every Agent's prompt includes after the framework prompt.</summary>
+    /// <summary>The additions to the framework prompt. Only the installation layer has a file.</summary>
     internal JsonObject PromptSources() =>
         new()
         {
-            ["installation"] = new JsonObject
-            {
-                ["path"] = agents.FrameworkLocalPath,
-                ["exists"] = File.Exists(agents.FrameworkLocalPath),
-            },
+            ["installation"] = memory.InstallationPromptSource(),
+            ["operatorPrompt"] = memory.HasOperatorPrompt,
+            ["agentFiles"] = AgentStore is not null,
         };
 
     /// <summary>
@@ -241,13 +236,20 @@ internal sealed partial class SessionManager
             modelKey = concrete.IsVirtual ? null : concrete.Key;
         }
         var view = await memory.FrameworkPromptAsync(modelKey ?? "", token);
-        return new JsonObject
+        var result = new JsonObject
         {
             ["text"] = view?.Text,
             ["modelDependent"] = view?.ModelDependent ?? false,
             ["model"] = modelKey,
             ["defaultModel"] = defaultKey,
         };
+        if (memory.OperatorPrompt(modelKey ?? "") is { } addition)
+            result["operatorPrompt"] = new JsonObject
+            {
+                ["text"] = addition.Text,
+                ["modelDependent"] = addition.ModelDependent,
+            };
+        return result;
     }
 
     internal object[] AgentRegistry()
@@ -275,6 +277,7 @@ internal sealed partial class SessionManager
                     ["expandedRules"] = expandedRules,
                     ["ruleCount"] = expandedRules.Count,
                     ["defaultNode"] = agents.DefaultNode(name),
+                    ["startingNode"] = StartingNode(agents.EffectiveDefaultNode(name) ?? "master", explicitPlacement: false),
                     ["frozenForTransfer"] = agents.FrozenForTransfer(name),
                     ["defaultCwd"] = agents.DefaultCwd(name),
                     ["inheritable"] = agents.Inheritable(name),

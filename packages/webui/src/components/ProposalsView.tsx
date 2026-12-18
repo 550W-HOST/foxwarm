@@ -1,14 +1,14 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Lightbulb, RefreshCw, Settings2, X } from 'lucide-react'
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader } from './WorkbenchTabHeader'
+import { Lightbulb, RefreshCw, Settings2, X } from 'lucide-react'
+import { ManagementSectionActions } from '../management/ManagementRuntime'
 import Select from './Select'
 import ProposalDetailPanel from './ProposalDetailPanel'
 import AgentReviewPanel from './AgentReviewPanel'
 import { ProposalChip, ProposalText, PROPOSAL_STATUSES, proposalKindLabel, proposalStatusLabel } from './proposalLabels'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
-import { proposalsApi, useProposalRead, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
+import { proposalsApi, useProposalRead, type OpenProposalsDetail, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
 import './TasksView.css'
 import './ProposalsView.css'
 
@@ -16,25 +16,20 @@ type StatusFilter = typeof PROPOSAL_STATUSES[number]
 type Panel = { kind: 'proposal'; id: string } | { kind: 'agent'; agent: string } | null
 
 /** A request to show proposals: one proposal, the proposals of a run, or an Agent's settings. */
-export interface ProposalFocusRequest {
-  proposalId?: string
-  ids?: string[]
-  agent?: string
-  settings?: boolean
-  nonce: number
+export interface ProposalFocusRequest extends OpenProposalsDetail {
+  onHandled: () => void
 }
 
 /**
  * Memory and skill proposals of every Agent, grouped by the Agent they change, with each Agent's
  * review settings. The administrator decides here what `/proposals` and `/review` decide in chat.
  */
-export default function ProposalsView({ onBack, onOpenSession: navigateToSession, focus }: {
-  onBack?: () => void
+export default function ProposalsView({ phone, onOpenSession: navigateToSession, focus }: {
+  phone?: boolean
   onOpenSession?: (sessionId: string) => void
   focus?: ProposalFocusRequest | null
 }) {
   const { t } = useI18n()
-  const tabHeader = useWorkbenchTabHeader()
   const rootRef = useRef<HTMLElement>(null)
   const [status, setStatus] = useState<StatusFilter>('open')
   const [agentFilter, setAgentFilter] = useState('')
@@ -51,7 +46,8 @@ export default function ProposalsView({ onBack, onOpenSession: navigateToSession
   useEffect(() => {
     const root = rootRef.current
     if (!root) return
-    const observer = new ResizeObserver(entries => setIsNarrow(entries[0].contentRect.width < 1000))
+    // Below this width a proposal's details open over the list instead of beside it.
+    const observer = new ResizeObserver(entries => setIsNarrow(entries[0].contentRect.width < 760))
     observer.observe(root)
     return () => observer.disconnect()
   }, [])
@@ -63,6 +59,7 @@ export default function ProposalsView({ onBack, onOpenSession: navigateToSession
     if (focus.proposalId) setPanel({ kind: 'proposal', id: focus.proposalId })
     else if (focus.settings && focus.agent) setPanel({ kind: 'agent', agent: focus.agent })
     else if (focus.ids?.length === 1) setPanel({ kind: 'proposal', id: focus.ids[0] })
+    focus.onHandled()
   }, [focus])
 
   const agents = list?.agents ?? []
@@ -128,7 +125,7 @@ export default function ProposalsView({ onBack, onOpenSession: navigateToSession
       <div className="proposals-row-rule" title={proposal.rule}><ProposalText text={proposal.rule} /></div>
       <div className="proposals-row-meta">
         <span>{proposal.kind === 'note' ? proposal.target.about : proposal.targetLabel}</span>
-        <span>{proposal.source === 'facts' ? t('proposals.source.facts') : proposal.sourceSessionId ? t('proposals.fromSession', { session: proposal.sourceSessionId }) : t('proposals.source.review')}</span>
+        <span>{proposal.source === 'direct' ? t('proposals.source.direct') : proposal.source === 'facts' ? t('proposals.source.facts') : proposal.sourceSessionId ? t('proposals.fromSession', { session: proposal.sourceSessionId }) : t('proposals.source.review')}</span>
         {proposal.occurrences && proposal.occurrences.length > 0 && <span>{t('proposals.proposedAgain', { count: proposal.occurrences.length })}</span>}
       </div>
     </div>
@@ -154,18 +151,15 @@ export default function ProposalsView({ onBack, onOpenSession: navigateToSession
     </div>, document.body)
     : panelElement
 
+  const actions = <>
+    <button type="button" className="task-button task-icon-button" title={t('proposals.refresh')} aria-label={t('proposals.refresh')} disabled={loading} onClick={reload}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
+    <button type="button" className="task-button" data-proposal-settings-open aria-label={t('proposals.agent.title')} onClick={() => openSettings()}><Settings2 size={15} />{!phone && <span className="management-action-label">{t('proposals.agent.title')}</span>}</button>
+  </>
+
   return <section ref={rootRef} data-proposals-view aria-busy={loading} className="tasks-workbench flex h-full min-h-0 min-w-0 flex-col bg-fw-canvas text-fw-text"
     onKeyDown={event => { if (event.key === 'Escape' && panel) setPanel(null) }}>
     <header className="tasks-header">
-      <WorkbenchHeaderDragArea className="tasks-heading-row">
-        {tabHeader ? <WorkbenchTabClose className="task-button" iconClassName="h-4 w-4" /> : onBack && <button type="button" className="task-button" onClick={onBack} aria-label={t('common.back')}><ArrowLeft className="h-4 w-4" /></button>}
-        <div className="tasks-heading"><WorkbenchTabIcon className="tasks-heading-icon"><Lightbulb size={18} /></WorkbenchTabIcon><h2>{t('proposals.title')}</h2></div>
-        <div className="tasks-heading-actions">
-          <button type="button" className="task-button task-icon-button" title={t('proposals.refresh')} aria-label={t('proposals.refresh')} disabled={loading} onClick={reload}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
-          <button type="button" className="task-button" data-proposal-settings-open onClick={() => openSettings()}><Settings2 size={15} />{t('proposals.agent.title')}</button>
-          <WorkbenchPaneControls />
-        </div>
-      </WorkbenchHeaderDragArea>
+      <ManagementSectionActions>{actions}</ManagementSectionActions>
       <div className="tasks-toolbar-region foxwarm-content-gutter">
         <div className="tasks-toolbar foxwarm-content-column">
           <div role="group" aria-label={t('proposals.filter.status')} className="tasks-scope-tabs" data-proposal-statuses>
@@ -191,12 +185,12 @@ export default function ProposalsView({ onBack, onOpenSession: navigateToSession
             : groups.length === 0 ? empty()
             : groups.map(([agent, proposals]) => <section key={agent} className="proposals-group" data-proposal-group={agent}>
               <div className="proposals-group-head">
-                <h3>{agent}</h3>
+                <h3>{agent === '@skills' ? t('proposals.sharedSkills') : agent}</h3>
                 <span className="proposals-group-count">{t('proposals.count', { count: proposals.length })}</span>
-                <div className="proposals-group-actions">
+                {agent !== '@skills' && <div className="proposals-group-actions">
                   {reviewState(agentsByName.get(agent), agent)}
                   <button type="button" className="task-button task-icon-button" title={t('proposals.agent.settingsFor', { agent })} aria-label={t('proposals.agent.settingsFor', { agent })} onClick={() => openSettings(agent)}><Settings2 size={14} /></button>
-                </div>
+                </div>}
               </div>
               <div className="proposals-list">{proposals.map(row)}</div>
             </section>)}

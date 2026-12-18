@@ -7,13 +7,12 @@ internal static class SessionPresentation
 {
     internal static JsonObject Build(
         SessionMetadata meta,
-        HostModels models,
+        HostModels catalog,
         Func<string, SessionMetadata?>? resolveAncestry,
         bool toolActive = false,
         bool compacting = false
     )
     {
-        var catalog = models.Capture();
         var model =
             ExternalRuntimeState.IsExternalKind(meta.Runtime) || catalog.All.Count == 0
                 ? null
@@ -41,7 +40,6 @@ internal static class SessionPresentation
             ["lastMessageTime"] = meta.LastMessageTime,
             ["archived"] = meta.Archived,
             ["pinned"] = meta.Pinned,
-            ["sidebarOrder"] = meta.SidebarOrder,
             ["runtimeState"] = runtime,
             // Stored lookup aliases are reported under their canonical keys.
             ["model"] = catalog.Canonical(meta.Model),

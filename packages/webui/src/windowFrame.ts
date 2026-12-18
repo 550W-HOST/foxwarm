@@ -336,6 +336,18 @@ export function hasHostChannel(): boolean {
 }
 
 /**
+ * Asks the Windows Desktop host to close the window as its close button does (the main window
+ * hides to the notification area); false without a host channel. The macOS host's Close Window
+ * menu item gets Shift+Cmd+W itself.
+ */
+export function requestCloseWindow(): boolean {
+  const channel = hostChannel()
+  if (!channel) return false
+  channel.postMessage({ type: 'close-window' })
+  return true
+}
+
+/**
  * Asks the Desktop host to open its instance menu below `anchor` (viewport CSS px). The
  * host owns the list, adding, switching and stopping; the page only says where to anchor.
  */

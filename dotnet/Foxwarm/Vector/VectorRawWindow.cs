@@ -12,7 +12,9 @@ internal sealed record VectorRawSelection(
     long FirstSeq,
     long LastSeq,
     int OmittedCount,
-    IReadOnlyList<string> Notices
+    IReadOnlyList<string> Notices,
+    // The message the window was built around (the best-scoring row), or 0 for none.
+    long AnchorSeq = 0
 );
 
 internal readonly record struct VectorRawScore(
@@ -208,7 +210,9 @@ internal static class VectorRawWindow
         IReadOnlyList<ArchiveMessageRecord> records,
         string query,
         string? chunk,
-        JsonObject? filters = null
+        JsonObject? filters = null,
+        // The Session the records come from, so drill-down hints open it, not the caller's.
+        string? sessionId = null
     )
     {
         if (records.Count == 0)
@@ -298,7 +302,7 @@ internal static class VectorRawWindow
                             : ""
                     )
                     + ". Inspect exact source with "
-                    + string.Join("; ", shown.Select(seq => CtlCommandText.For("recall", new JsonObject { ["target"] = $"msg#{seq}" })))
+                    + string.Join("; ", shown.Select(seq => CtlCommandText.For("recall", new JsonObject { ["sessionId"] = sessionId, ["target"] = $"msg#{seq}" })))
                     + "."
             );
         }
@@ -319,16 +323,18 @@ internal static class VectorRawWindow
             selected[0].Seq,
             selected[^1].Seq,
             Math.Max(0, records.Count - selected.Length),
-            notices
+            notices,
+            records[anchor.Index].Seq
         );
     }
 
     internal static VectorRawSelection Bounded(
-        SqliteArchiveMessageStore archive,
+        IArchiveSession archive,
         long first,
         long last,
         string query,
-        string chunk
+        string chunk,
+        CancellationToken cancellationToken = default
     )
     {
         var scorer = new Scorer(query, chunk);
@@ -338,6 +344,7 @@ internal static class VectorRawWindow
         var count = 0;
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var page = archive.ReadEffectiveMessagesPage(
                 after is { } seq ? Math.Max(first, seq + 1) : first,
                 last,
@@ -369,6 +376,10 @@ internal static class VectorRawWindow
         var at = archive.ReadEffectiveMessagesPage(anchor, anchor, 1);
         var next = archive.ReadEffectiveMessagesPage(anchor + 1, last, 16);
         var selected = Select(before.Concat(at).Concat(next).ToArray(), query, chunk);
-        return selected with { OmittedCount = Math.Max(0, count - selected.Records.Count) };
+        return selected with
+        {
+            OmittedCount = Math.Max(0, count - selected.Records.Count),
+            AnchorSeq = anchor.Value,
+        };
     }
 }

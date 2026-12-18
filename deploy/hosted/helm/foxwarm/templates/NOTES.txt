@@ -1,0 +1,4 @@
+Foxwarm: {{ .Values.replicaCount }} general replicas behind {{ include "foxwarm.fullname" . }}:{{ .Values.service.port }}.
+
+Provision the first tenant through the operator:
+  foxwarm operator --url {{ .Values.operator.url }} --token-file operator.token tenant create {{ .Values.tenant }} hosted {{ (first (splitList ":" (urlParse (replace "{slug}" .Values.tenant .Values.deployment.url)).host)) }}

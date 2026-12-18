@@ -171,9 +171,8 @@ internal sealed class McpInboundSessions(
                 )
             ).Acquire()
             : null;
-        var owner =
-            await runtime.GetOwnerAsync(id, token)
-            ?? throw new McpInboundSafeException("Session is unavailable.");
+        using var use = await runtime.Manager.UseExistingAsync(id, token);
+        var owner = use?.Owner ?? throw new McpInboundSafeException("Session is unavailable.");
         void Check()
         {
             token.ThrowIfCancellationRequested();
@@ -222,6 +221,7 @@ internal sealed class McpInboundSessions(
         try
         {
             await runtime.SubmitExternalAsync(owner, item, Check);
+            runtime.Manager.Overview.InputAdmitted(owner.Id, "mcp", context.ExternalId);
         }
         catch (McpInboundSafeException)
         {

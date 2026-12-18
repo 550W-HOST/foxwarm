@@ -78,7 +78,7 @@ internal sealed partial class McpClient
     private static string ProcessSettings(JsonObject config)
     {
         var settings = new JsonObject();
-        foreach (var key in new[] { "command", "args", "env", "cwd", "stderr" })
+        foreach (var key in new[] { "command", "args", "env", "cwd", "stderr", "protocolVersion" })
             settings[key] = config[key]?.DeepClone();
         return settings.ToJsonText();
     }
@@ -169,7 +169,9 @@ internal sealed partial class McpClient
             {
                 // Use the exact configuration which supplied this connection's credentials,
                 // even if a concurrent mutation has already published another configuration.
-                throw new InvalidOperationException(SafeError(error.Message, config));
+                throw new InvalidOperationException(
+                SafeError(Foxwarm.Net.EgressFailure.Reason(error) ?? error.Message, config)
+            );
             }
         }
         var cancelled = false;
@@ -182,9 +184,26 @@ internal sealed partial class McpClient
             external?.Require();
             return await InvokeAsync(connection.Client, request.Token);
         }
+        catch (Exception) when (!token.IsCancellationRequested && entry.Receiver.StreamLimitFailure is { } tooLarge)
+        {
+            // The legacy SDK reports a failed background event stream as a closed connection.
+            cancelled = true;
+            throw new InvalidOperationException(tooLarge.Message, tooLarge);
+        }
         catch (OperationCanceledException)
         {
             cancelled = true;
+            // A connection that failed to open invalidates its entry too; its own failure is
+            // the reason, whichever the wait observed first. An initialization cancelled because
+            // the entry was invalidated is the invalidation, reported below.
+            if (
+                entry.Token.IsCancellationRequested
+                && !token.IsCancellationRequested
+                && entry.Connected.Task is { IsFaulted: true } failed
+                && failed.Exception!.InnerException is { } fault
+                && fault is not OperationCanceledException
+            )
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(fault);
             if (entry.Token.IsCancellationRequested && !token.IsCancellationRequested)
                 throw new InvalidOperationException(
                     "MCP connection was invalidated; started effects may have occurred and were not reversed."
@@ -338,6 +357,16 @@ internal sealed partial class McpClient
         }
     }
 
+    // Session-owned connections (including notification receivers) are bound to the exact
+    // owner object until they close; idle ones close on their own idle timer.
+    internal bool HoldsOwner(SessionOwner owner)
+    {
+        lock (poolGate)
+            return pool
+                .Values.Concat(retiringConnections)
+                .Any(entry => ReferenceEquals(entry.Key.Owner, owner));
+    }
+
     internal async Task ReleaseExternalAsync(McpExternalContext context)
     {
         Task[] pending;
@@ -423,6 +452,24 @@ internal sealed partial class McpClient
         }
     }
 
+    /// <summary>
+    /// The HTTP client of a server without OAuth: the default handler type and settings,
+    /// redirects and cookies included, observed by the receive transport.
+    /// </summary>
+    internal static HttpClient PlainHttp(
+        Foxwarm.Net.EgressPolicy egress,
+        Func<HttpMessageHandler, HttpMessageHandler> observe
+    ) =>
+        Foxwarm.Net.EgressHttp.Client(
+            egress,
+            Foxwarm.Net.EgressPurpose.Mcp,
+            new Foxwarm.Net.EgressHandlerOptions
+            {
+                FileHandler = Foxwarm.Net.EgressFileHandler.Client,
+            },
+            observe
+        );
+
     private async Task<Connection> ConnectAsync(
         string server,
         JsonObject config,
@@ -484,7 +531,7 @@ internal sealed partial class McpClient
             };
             HttpMessageHandler Observe(HttpMessageHandler inner) =>
                 new ReceiveTransport.Handler(
-                    entry.Receiver,
+                    server, MaxResponseBytes, entry.Receiver,
                     () =>
                     {
                         lock (poolGate)
@@ -496,10 +543,7 @@ internal sealed partial class McpClient
                 );
             var http = config["oauth"] is not null
                 ? OAuth.ResourceClient(server, config, Observe)
-                : new HttpClient(Observe(new HttpClientHandler()))
-                {
-                    Timeout = Timeout.InfiniteTimeSpan,
-                };
+                : PlainHttp(OAuth.Egress, Observe);
             transport = new HttpClientTransport(options, http, ownsHttpClient: true);
         }
         try
@@ -508,6 +552,7 @@ internal sealed partial class McpClient
                 transport,
                 new McpClientOptions
                 {
+                    ProtocolVersion = SessionWait.Text(config["protocolVersion"]),
                     InitializationTimeout = TimeSpan.FromSeconds(60),
                     Capabilities = new()
                     {
@@ -542,7 +587,9 @@ internal sealed partial class McpClient
                 await disposable.DisposeAsync();
             if (error is OperationCanceledException && token.IsCancellationRequested)
                 throw;
-            throw new InvalidOperationException(SafeError(error.Message, config));
+            throw new InvalidOperationException(
+                SafeError(Foxwarm.Net.EgressFailure.Reason(error) ?? error.Message, config)
+            );
         }
     }
 

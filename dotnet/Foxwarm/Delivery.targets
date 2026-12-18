@@ -1,6 +1,9 @@
 <Project>
   <!-- Shared Core resources also flow to the optional Desktop project reference.
        Ordinary compilation never invokes npm; delivery builds prepare these inputs first. -->
+  <PropertyGroup Condition="'$(FoxwarmHosted)' != 'true'">
+    <ExcludedWebUiPages>../../packages/webui/dist/operator/**/*;../../packages/webui/dist/accounts/**/*</ExcludedWebUiPages>
+  </PropertyGroup>
   <ItemGroup>
     <Content
       Include="../../templates/**/*"
@@ -18,6 +21,7 @@
     <Content
       Condition="'$(FoxwarmPackAssets)' != 'true'"
       Include="../../packages/webui/dist/**/*"
+      Exclude="$(ExcludedWebUiPages)"
       Link="webui-dist/%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
       CopyToPublishDirectory="PreserveNewest"
@@ -218,7 +222,8 @@
       <HttpAssetOutput>$(MSBuildProjectDirectory)/obj/http-assets/$(Configuration)/$(ArtifactTargetRid)/$(FoxwarmBundleCodeAssets)/foxwarm.assets</HttpAssetOutput>
       <HttpAssetCodeArgument Condition="'$(FoxwarmBundleCodeAssets)' == 'true'">--code</HttpAssetCodeArgument>
     </PropertyGroup>
-    <Exec Command="node &quot;$(MSBuildProjectDirectory)/../../scripts/asset-pack.mjs&quot; build &quot;$(HttpAssetOutput)&quot; $(HttpAssetCodeArgument)" />
+    <Exec Command="node &quot;$(MSBuildProjectDirectory)/../../scripts/asset-pack.mjs&quot; build &quot;$(HttpAssetOutput)&quot; $(HttpAssetCodeArgument)"
+          EnvironmentVariables="FoxwarmHosted=$(FoxwarmHosted)" />
     <ItemGroup>
       <Content Include="$(HttpAssetOutput)" Link="foxwarm.assets" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>

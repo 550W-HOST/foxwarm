@@ -1,13 +1,19 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { bootHtmlPlugin } from './build/bootHtml'
-import { startupPreloadPlugin } from './build/startupPreload'
-import { loginHtmlPlugin } from './build/loginHtml'
-import { ctlRegistryPlugin } from './build/ctlRegistry'
-import { yamlLanguageServerShims } from './build/yamlLanguageServerShims'
+import { bootHtmlPlugin } from './build/bootHtml.ts'
+import { startupPreloadPlugin } from './build/startupPreload.ts'
+import { loginHtmlPlugin } from './build/loginHtml.ts'
+import { operatorConsolePlugin } from './build/operatorConsole.ts'
+import { accountPagesPlugin } from './build/accountPages.ts'
+import { ctlRegistryPlugin } from './build/ctlRegistry.ts'
+import { yamlLanguageServerShims } from './build/yamlLanguageServerShims.ts'
 
-export default defineConfig({
-  plugins: [ctlRegistryPlugin(), react(), loginHtmlPlugin(), bootHtmlPlugin(), startupPreloadPlugin()],
+export const webuiConfig = ({ hosted }: { hosted: boolean }) => defineConfig({
+  plugins: [
+    ctlRegistryPlugin(), react(), loginHtmlPlugin(),
+    ...(hosted ? [operatorConsolePlugin(), accountPagesPlugin()] : []),
+    bootHtmlPlugin(), startupPreloadPlugin(),
+  ],
   base: './', // Use relative paths for assets
   build: {
     // Keep the pre-upgrade syntax target instead of adopting Vite's newer default.
@@ -29,3 +35,5 @@ export default defineConfig({
     }
   }
 })
+
+export default defineConfig(() => webuiConfig({ hosted: process.env.FoxwarmHosted !== 'false' }))

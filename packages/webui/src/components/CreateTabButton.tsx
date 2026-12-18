@@ -8,7 +8,8 @@ import { listenForFocusIntoFrame } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 
 interface CreateTabButtonProps {
-  defaultNodeId: string
+  /** Null when no listed Node can host a terminal and the runtime offers no master. */
+  defaultNodeId: string | null
   defaultPath: string
   onCreate: (options: { nodeId: string; path: string }) => void
   nodeTargets?: readonly WebUiNodeTarget[]
@@ -18,12 +19,14 @@ interface CreateTabButtonProps {
   onCancel?: () => void
   /** Running terminals listed below the new-terminal form. */
   terminalList?: TerminalListOptions
+  /** No listed Node can host a terminal: the form gives way to how to get one. */
+  noTerminalNode?: boolean
 }
 
-export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, nodeTargets, nodeTargetsError, onRefreshNodeTargets, inlineOptions = false, onCancel, terminalList }: CreateTabButtonProps) {
+export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, nodeTargets, nodeTargetsError, onRefreshNodeTargets, inlineOptions = false, onCancel, terminalList, noTerminalNode = false }: CreateTabButtonProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(inlineOptions)
-  const [nodeId, setNodeId] = useState(defaultNodeId || 'master')
+  const [nodeId, setNodeId] = useState(defaultNodeId ?? '')
   const [path, setPath] = useState(defaultPath || '')
   const rootRef = useRef<HTMLDivElement | null>(null)
   const refreshTerminalsRef = useRef(terminalList?.onRefresh)
@@ -35,7 +38,7 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
   }, [open])
 
   useEffect(() => {
-    setNodeId(defaultNodeId || 'master')
+    setNodeId(defaultNodeId ?? '')
   }, [defaultNodeId])
 
   useEffect(() => {
@@ -59,19 +62,20 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
   const label = t('chat.header.terminal')
   const baseClass = 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
   const availableTargets = nodeTargets || [MASTER_NODE_TARGET]
-  const selectedTarget = preserveSelectedNodeTarget(availableTargets, nodeId).find(node => node.id === nodeId)
+  const selectedTarget = nodeId ? preserveSelectedNodeTarget(availableTargets, nodeId).find(node => node.id === nodeId) : undefined
   const selectedAvailability = selectedTarget ? getNodeTargetAvailability(selectedTarget, 'vscode-pty') : { available: false, reason: t('nodes.reason.unavailable') }
-  const customCreateAvailable = nodeTargets ? selectedAvailability.available : true
-  const defaultTarget = preserveSelectedNodeTarget(availableTargets, defaultNodeId).find(node => node.id === defaultNodeId)
-  const defaultAvailability = defaultTarget ? getNodeTargetAvailability(defaultTarget, 'vscode-pty') : { available: false, reason: t('nodes.reason.unavailable') }
-  const defaultCreateAvailable = nodeTargets ? defaultAvailability.available : true
+  const customCreateAvailable = !!nodeId && (nodeTargets ? selectedAvailability.available : true)
+  const defaultTarget = defaultNodeId ? preserveSelectedNodeTarget(availableTargets, defaultNodeId).find(node => node.id === defaultNodeId) : undefined
+  const defaultAvailability = defaultTarget ? getNodeTargetAvailability(defaultTarget, 'vscode-pty') : { available: false, reason: noTerminalNode ? t('workbench.terminal.noNode') : t('nodes.reason.unavailable') }
+  const defaultCreateAvailable = !!defaultNodeId && (nodeTargets ? defaultAvailability.available : true)
 
   const handleDefaultCreate = () => {
-    if (defaultCreateAvailable) onCreate({ nodeId: defaultNodeId || 'master', path: defaultPath || '/' })
+    if (defaultCreateAvailable && defaultNodeId) onCreate({ nodeId: defaultNodeId, path: defaultPath || '/' })
   }
 
   const handleCustomCreate = () => {
-    onCreate({ nodeId: nodeId || 'master', path: path || '/' })
+    if (!customCreateAvailable) return
+    onCreate({ nodeId, path: path || '/' })
     setOpen(false)
   }
 
@@ -113,7 +117,7 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
       {open && (
         <div className={inlineOptions ? 'min-w-0' : 'absolute left-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-fw-border bg-fw-surface p-3 shadow-xl dark:border-fw-border dark:bg-fw-surface'}>
           {!inlineOptions && <div className="text-sm font-semibold text-fw-text-strong">{t('workbench.create.terminalTab')}</div>}
-          <div className="mt-3 space-y-3">
+          {noTerminalNode ? <p data-terminal-no-node className="mt-2 text-sm text-fw-text-muted">{t('workbench.terminal.noNode')}</p> : <div className="mt-3 space-y-3">
             {nodeTargets && <div>
               <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('chat.codeLaunch.node')}</label>
               <NodeTargetSelect
@@ -151,8 +155,8 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
                 {t('workbench.create.createTab')}
               </button>
             </div>
-          </div>
-          {terminalList && (
+          </div>}
+          {terminalList && !noTerminalNode && (
             <div className={`mt-3 border-t border-fw-border pt-3 ${inlineOptions ? '' : '-mx-1 px-1'}`}>
               <TerminalList
                 terminals={terminalList.terminals}

@@ -18,7 +18,7 @@ internal sealed partial class MessageRouter
     private async Task<string> ProposalAgentAsync(UserCommand command)
     {
         var agent = command.Text("agentName") ?? (await command.CurrentAsync())?.Agent ?? "main";
-        if (!runtime.Manager.AgentStore.Exists(agent))
+        if (!runtime.Manager.AgentMetadata.Exists(agent))
             throw new UserCommandException($"❌ Agent `{agent}` does not exist.");
         return agent;
     }
@@ -73,7 +73,7 @@ internal sealed partial class MessageRouter
         if (draft.Kind != "note")
             text.Append("Reaches: ").Append(string.Join(", ", Reaches(draft))).Append('\n');
         text.Append("From: ")
-            .Append(proposal.Source == "facts" ? "fact promotion" : "review")
+            .Append(proposal.Source == "facts" ? "fact promotion" : proposal.Source)
             .Append(" in ")
             .Append(proposal.SourceSessionId ?? proposal.SourceAgent);
         if (draft.Confidence is { } confidence)

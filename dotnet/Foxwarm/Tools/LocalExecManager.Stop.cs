@@ -35,6 +35,7 @@ internal sealed partial class LocalExecManager
     internal Func<
         string,
         string,
+        ProviderExecDestination?,
         CancellationToken,
         Task<ProviderExecBackend?>
     >? ResolveProviderStop { get; set; }
@@ -81,7 +82,7 @@ internal sealed partial class LocalExecManager
         {
             provider = ResolveProviderStop is null
                 ? null
-                : await ResolveProviderStop(record.ProviderId, record.NodeId, token);
+                : await ResolveProviderStop(record.ProviderId, record.NodeId, record.Destination, token);
             if (provider is null)
                 return (StopOutcome.Unsupported, null);
         }

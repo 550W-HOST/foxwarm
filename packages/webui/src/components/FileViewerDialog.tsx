@@ -1,16 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, Download, ExternalLink, File as FileIcon, Music, RefreshCw, WrapText, X } from 'lucide-react'
+import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, Music, RefreshCw, WrapText, X } from 'lucide-react'
 import { copyTextToClipboard } from './chatShared'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { CodeLinkActivate } from './CodeFileLink'
 import type { CodeLinkBase } from '../codeFileLinks'
 import SimpleCodeEditor from './SimpleCodeEditor'
+import { useBackdropDismiss } from './backdropDismiss'
 import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { t as translate } from '../i18n/core'
 import { formatJson } from '../jsonFormat'
+import { frontMatterAsCode } from '../markdownFrontMatter'
 
 /** Text beyond this many bytes is not loaded; the viewer shows the beginning and offers the download. */
 export const TEXT_PREVIEW_BYTES = 1024 * 1024
@@ -176,6 +178,8 @@ interface Props {
   markdownLinks?: { base: CodeLinkBase; activate: CodeLinkActivate | undefined }
   /** Layers the viewer opens above itself (the file-link menu, a further viewer). */
   overlays?: ReactNode
+  /** Opens the file in Code, for editing; the caller closes the viewer. */
+  onOpenInCode?: () => void
 }
 
 /**
@@ -195,7 +199,7 @@ export default function FileViewerDialog(props: Props) {
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays }: Props) {
+function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -231,6 +235,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   // only while the viewer is the top layer: a menu or another viewer opened above it handles its own.
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const backdrop = useBackdropDismiss(onClose)
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (!isTopLayer(overlayRef.current)) return
@@ -342,9 +347,10 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   return createPortal(<>
     <div
       ref={overlayRef}
+      {...backdrop}
       data-file-viewer-overlay
       className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay/50 p-2 sm:p-4"
-      onClick={(event) => { event.stopPropagation(); onClose() }}
+      onClick={(event) => { event.stopPropagation(); backdrop.onClick(event) }}
       onKeyDown={(event) => {
         // A menu open above this viewer dismisses itself on Escape at the document.
         if (event.key === 'Escape' && !isTopLayer(overlayRef.current)) return
@@ -398,6 +404,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
               </button>
             ) : null}
             {onRefresh ? <button type="button" onClick={onRefresh} className={toolButton} title={t('common.refresh')} aria-label={t('common.refresh')}><RefreshCw size={14} /></button> : null}
+            {onOpenInCode ? <button type="button" onClick={onOpenInCode} className={toolButton} title={t('fileViewer.link.openInCode')} aria-label={t('fileViewer.link.openInCode')} data-file-viewer-open-in-code><Code2 size={14} /></button> : null}
             {loaded.state === 'text' ? (
               <button type="button" onClick={handleCopy} disabled={!shownText || loading} className={toolButton} title={copied ? t('common.copied') : t('common.copy')} aria-label={copied ? t('common.copied') : t('common.copy')} data-file-viewer-copy>
                 {copied ? <Check size={14} /> : <Copy size={14} />}
@@ -420,7 +427,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         <div data-file-viewer-content className="flex min-h-0 flex-1 flex-col">
           {loaded.state === 'text' && kind === 'markdown' && markdownMode === 'rendered' ? (
             <div data-file-viewer-rendered className="min-h-0 flex-1 overflow-auto px-4 py-3 sm:px-6">
-              <div className="mx-auto max-w-3xl"><MessageMarkdownSurface><MarkdownContent text={shownText} citations={false} linkBase={markdownLinks?.base} onCodeLink={markdownLinks?.activate} /></MessageMarkdownSurface></div>
+              <div className="mx-auto max-w-3xl"><MessageMarkdownSurface><MarkdownContent text={frontMatterAsCode(shownText)} citations={false} linkBase={markdownLinks?.base} onCodeLink={markdownLinks?.activate} /></MessageMarkdownSurface></div>
             </div>
           ) : showEditor && (shownText || content.kind === 'file') ? (
             <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}

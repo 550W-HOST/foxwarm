@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, LayoutPanelLeft, Menu, SlidersHorizontal } from 'lucide-react'
+import { Check, LayoutPanelLeft, LogOut, Menu, SlidersHorizontal } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import { LOCALE_NAMES, type LocalePreference } from '../i18n'
 import { useI18n, useLocalePreference } from '../i18n/react'
 import { formatRelativeTime } from '../i18n/format'
 import { fetchTopics, type TopicSummary } from '../simpleTopic'
+import { accountLoginId, signOutAccount } from '../accountLogin'
 
 const COLOR_MODES = ['auto', 'light', 'dark'] as const
 const COLOR_MODE_KEYS = {
@@ -31,6 +32,8 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
   const [topicsFailed, setTopicsFailed] = useState(false)
   const [switchError, setSwitchError] = useState(false)
   const [switching, setSwitching] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutFailed, setSignOutFailed] = useState(false)
   const menuId = useId()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -117,6 +120,14 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
               <LayoutPanelLeft className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.switchToFull')}
             </button>
             {switchError && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
+            {accountLoginId() !== null && <button type="button" data-account-sign-out className={item} disabled={signingOut} onClick={async () => {
+              setSigningOut(true)
+              setSignOutFailed(false)
+              if (!await signOutAccount()) { setSignOutFailed(true); setSigningOut(false) }
+            }}>
+              <LogOut className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.signOut')}
+            </button>}
+            {signOutFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.signOutFailed')}</div>}
           </div>
         </div>
       )}

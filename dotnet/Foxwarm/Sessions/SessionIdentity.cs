@@ -32,6 +32,12 @@ public static partial class SessionIdentity
         return slash < 0 ? "main" : id[..slash];
     }
 
+    // Checked character by character: the regular expression's `$` also matches before a
+    // trailing newline.
+    public static bool IsValidAgent(string? agent) =>
+        !string.IsNullOrEmpty(agent)
+        && agent.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');
+
     public static string Build(string agent, string sessionName)
     {
         if (
@@ -44,6 +50,6 @@ public static partial class SessionIdentity
         return agent == "main" ? sessionName : agent + "/" + sessionName;
     }
 
-    [GeneratedRegex("^[a-zA-Z0-9_-]+$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-zA-Z0-9_-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex AgentName();
 }

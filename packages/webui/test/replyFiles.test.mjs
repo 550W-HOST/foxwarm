@@ -20,7 +20,7 @@ test('only successful current-target deliveries are exposed, never writes, model
  const cases=[sent('x',file('other',{targetId:'elsewhere/main'})),sent('x',file('telegram',{targetKind:'channel',targetId:'telegram:room'})),sent('x',file('failure'),{error:'failed'}),{role:'tool',parts:[{functionResponse:{name:'write',tool_use_id:'w',response:{fileDelivery:file('fake')}}}]},output(JSON.stringify({fileDelivery:file('prose')}))]
  for(const value of cases)assert.deepEqual(buildReplyFileGroups([value],'demo/main'),[])
  assert.equal(buildReplyFileGroups([sent('x',file('webui',{targetKind:'channel',targetId:'webui:demo/main'}))],'demo/main')[0].files.length,1)
- for(const patch of [{downloadNodeId:'remote-a'},{downloadPath:'relative'},{sizeBytes:-1},{fileName:'../bad'},{version:2}])assert.deepEqual(buildReplyFileGroups([sent('bad',file('invalid',patch))],'demo/main'),[])
+ for(const patch of [{downloadNodeId:'remote-a'},{downloadPath:'relative'},{sizeBytes:-1},{fileName:'../bad'},{version:3},{downloadPath:undefined,location:{kind:'agent',agent:'main',path:'a.png'}}])assert.deepEqual(buildReplyFileGroups([sent('bad',file('invalid',patch))],'demo/main'),[])
 })
 test('structured ToolScript and unified-tool receipts survive nested returns without parsing stdout',()=>{
  const msg={role:'tool',parts:[{functionResponse:{name:'run_script',tool_use_id:'s',response:{result:{files:[{fileDelivery:file('a')},{fileDelivery:file('b')}],stdout:JSON.stringify({fileDelivery:file('not-a-receipt')})}}}}]}
@@ -33,4 +33,13 @@ test('legacy direct sends use paired intent and structured fullPath without gues
  assert.equal(legacy.fileName,'chart.png');assert.equal(legacy.mimeType,'image/png');assert.equal(legacy.sizeBytes,undefined)
  assert.deepEqual(buildReplyFileGroups([result],'demo/main'),[])
  assert.deepEqual(buildReplyFileGroups([{...call,parts:[{functionCall:{...call.parts[0].functionCall,args:{sessionId:'other',filePath:'chart.png'}}}]},result],'demo/main'),[])
+})
+test('version 2 receipts carry exactly one of a physical path or an Agent-store location',()=>{
+ const location={kind:'agent',agent:'main',path:'.temp/sent-files/webui/report.pdf'}
+ const store=(id,extra={})=>({version:2,deliveryId:id,targetKind:'session',targetId:'demo/main',fileName:'report.pdf',mimeType:'application/pdf',sizeBytes:5,location,sourceNodeId:'fixture/target',...extra})
+ const [stored]=buildReplyFileGroups([sent('s',store('s',{location:{...location,extra:'dropped'}}))],'demo/main')[0].files
+ assert.deepEqual(stored,{version:2,deliveryId:'s',targetKind:'session',targetId:'demo/main',fileName:'report.pdf',mimeType:'application/pdf',sizeBytes:5,location,sourceNodeId:'fixture/target'})
+ assert.equal(buildReplyFileGroups([sent('p',file('p',{version:2}))],'demo/main')[0].files[0].downloadPath,'/cache/report.png')
+ const invalid=[{downloadPath:'/cache/report.pdf',downloadNodeId:'master'},{downloadNodeId:'master'},{downloadPath:'/cache/report.pdf'},{location:{...location,kind:'node'}},{location:{...location,agent:'a/b'}},{location:{...location,agent:''}},{location:{...location,path:'/abs'}},{location:{...location,path:'../x'}},{location:{...location,path:'a//b'}},{location:{...location,path:'./a'}},{location:{...location,path:'a\\b'}},{location:{...location,path:'a\u0001b'}},{location:{...location,path:''}},{location:'main/.temp/x'},{version:1}]
+ for(const patch of invalid)assert.deepEqual(buildReplyFileGroups([sent('bad',store('invalid',patch))],'demo/main'),[],JSON.stringify(patch))
 })

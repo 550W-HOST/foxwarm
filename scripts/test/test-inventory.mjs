@@ -31,6 +31,8 @@ const testLike = /(?:\.test\.(?:ts|js|mjs|cjs)|\.e2e\.mjs|\/test_[^/]+\.py)$/
 
 const manualGroups = new Map([
   ['packages/webui/test/mainHostFirefoxNode.e2e.mjs', 'manual-smoke'],
+  // Needs a supplied Firefox 153+, geckodriver and an owned Xvfb display for the real toolbar popup.
+  ['packages/webui/test/mainHostFirefoxPopup.e2e.mjs', 'manual-smoke'],
   // Needs a real agy release; qualifies the Antigravity ACP profile against a scripted model gateway.
   ['packages/webui/test/mainHostAcpAgy.e2e.mjs', 'manual-smoke'],
   // Needs the pinned claude-agent-acp release; qualifies the Claude Code ACP profile against a scripted model gateway.
@@ -68,6 +70,7 @@ function classify(file) {
   if (/^packages\/vscode-web\/.*\/test\/.*\.test\.mjs$/.test(file)
     || /^packages\/vscode-web\/test\/.*\.test\.mjs$/.test(file)) return 'vscode-web'
   if (/^packages\/webui\/test\/.*\.test\.mjs$/.test(file)) return 'webui-unit'
+  if (['packages/webui/test/hostedCode.e2e.mjs', 'packages/webui/test/hostedAccounts.e2e.mjs', 'packages/webui/test/hostedTerminal.e2e.mjs'].includes(file)) return 'hosted-browser'
   if (/^packages\/webui\/test\/.*\.e2e\.mjs$/.test(file)) {
     return 'webui-browser'
   }
@@ -115,6 +118,7 @@ export const deferredGroups = {
   'managed': 'Compiled and executed by dotnet test through test:managed or test:unit.',
   'managed-delivery': 'Complete owned publish and original App proof through test:published.',
   'generated-test-artifact': 'Covered through its classified source test.',
+  'hosted-browser': 'Requires the hosted PostgreSQL and S3 fixtures besides the Chromium preparation; run by the first Chromium shard.',
   'website-owned': 'Owned by the website test workflow.',
   'manual-smoke': 'Stateful standalone smoke checks; run only with an explicitly assigned disposable environment.',
   'manual-hardware-smoke': 'Live-device smoke driver; requires explicitly assigned Android hardware and is never routine CI.',

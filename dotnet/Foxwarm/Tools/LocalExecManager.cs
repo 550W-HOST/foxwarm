@@ -13,8 +13,7 @@ namespace Foxwarm.Tools;
 internal sealed partial class LocalExecManager : IAsyncDisposable
 {
     internal static bool IsSupported => ExecNative.Supported;
-    private readonly string registryPath;
-    private readonly AtomicJsonFile registryFile;
+    private readonly Foxwarm.Storage.IStateDocument registryFile;
     private readonly Func<string, string> workspaceForSession;
     private readonly Func<string, string> agentForSession;
     private readonly Func<string, string> resolveLifetime;
@@ -25,7 +24,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
     );
     private readonly SemaphoreSlim mutation = new(1, 1);
     private readonly SemaphoreSlim reconciliation = new(1, 1);
-    private readonly HashSet<string> reserved = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> reserved = new(StringComparer.Ordinal);
     private readonly List<string> recent = [];
     private readonly object initializationGate = new();
     private Task? registration;
@@ -34,7 +33,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
     private volatile bool closing;
     internal Func<long> Now { get; init; } = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     internal Func<string, string, bool>? RemoteIdentityReserved { get; set; }
-    internal Func<string, string, ProviderExecBackend>? ResolveProviderBackend { get; set; }
+    internal Func<string, string, ProviderExecDestination?, ProviderExecBackend>? ResolveProviderBackend { get; set; }
 
     // Resolves exec.secretEnv values just before launch; set by the host when a store exists.
     internal Func<JsonObject, IReadOnlyDictionary<string, string>?>? SecretEnvironment { get; set; }
@@ -61,7 +60,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         string? Reference = null,
         string? CompletionCapability = null,
         long? StopRequestedAt = null,
-        string? Summary = null
+        string? Summary = null,
+        ProviderExecDestination? Destination = null
     )
     {
         internal ExecObservation Observation { get; init; } = new();
@@ -95,11 +95,15 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             if (ProcessStartTicks is not null)
                 value["processStartTicks"] = ProcessStartTicks;
             if (ProviderId is not null)
+            {
                 value["backend"] = new JsonObject
                 {
                     ["providerId"] = ProviderId,
                     ["ref"] = Reference,
                 };
+                if (Destination is not null)
+                    value["backend"]!["resourceNamespace"] = Destination.ResourceNamespace;
+            }
             if (Observation.Cwd is string cwd)
                 value["resolvedCwd"] = cwd;
             if (CompletionCapability is not null)
@@ -123,11 +127,13 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         Func<string, string> workspaceForSession,
         Func<string, string, string, Task> notify,
         Func<string, string>? resolveLifetime = null,
-        Func<string, string>? agentForSession = null
+        Func<string, string>? agentForSession = null,
+        Foxwarm.Storage.IStateDocuments? documents = null
     )
     {
-        registryPath = Path.Combine(Path.GetFullPath(dataRoot), "state", "running-exec.json");
-        registryFile = new(dataRoot, Path.Combine("state", "running-exec.json"));
+        registryFile = (documents ?? new Foxwarm.Storage.FileStateDocuments(dataRoot)).Open(
+            Foxwarm.Storage.StateDocumentName.RunningExec
+        );
         this.workspaceForSession = workspaceForSession;
         this.notify = notify;
         this.resolveLifetime = resolveLifetime ?? (id => id);
@@ -171,15 +177,9 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         JsonObject? data;
         try
         {
-            data = JsonNode.Parse(await File.ReadAllTextAsync(registryPath)) as JsonObject;
-        }
-        catch (FileNotFoundException)
-        {
-            return;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return;
+            if (await registryFile.ReadTextAsync() is not { } text)
+                return;
+            data = JsonNode.Parse(text) as JsonObject;
         }
         catch (System.Text.Json.JsonException)
         {
@@ -210,6 +210,13 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             var backend = raw["backend"] as JsonObject;
             var provider = backend is null ? null : Text(backend, "providerId");
             var reference = backend is null ? null : Text(backend, "ref");
+            ProviderExecDestination? destination = null;
+            if (backend?.TryGetPropertyValue("resourceNamespace", out var binding) == true)
+            {
+                var resourceNamespace = SessionWait.Text(binding);
+                if (binding is not null && string.IsNullOrEmpty(resourceNamespace)) continue;
+                destination = new(resourceNamespace);
+            }
             var pid = SessionWait.Number(raw["pid"]);
             if (
                 id is null
@@ -261,7 +268,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                 && double.IsFinite(stopped)
                     ? (long)stopped
                     : null,
-                Text(raw, "summary")
+                Text(raw, "summary"),
+                destination
             );
             record.Observation.Cwd = Text(raw, "resolvedCwd");
             pending[id] = record;
@@ -273,7 +281,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
 
     private void Save()
     {
-        registryFile.WriteTextPayload(
+        registryFile.ReplaceText(
             new JsonObject
             {
                 ["execs"] = new JsonArray(
@@ -362,11 +370,21 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         }
     }
 
-    private async Task<string> ReserveAsync(string session)
+    private async Task<string> ReserveAsync(string session, ProviderExecBackend? provider)
     {
         await mutation.WaitAsync();
         try
         {
+            if (provider?.ConcurrentLimit is int limit)
+            {
+                var used = pending.Values.Count(record => record.ProviderId == provider.ProviderId)
+                    + reserved.Count(pair => pair.Value == provider.ProviderId && !pending.ContainsKey(pair.Key));
+                if (used >= limit)
+                    throw new NodeProviderException(
+                        "NODE_PROVIDER_EXEC_LIMIT",
+                        $"This tenant has reached its limit of {limit} concurrent executions on Provider '{provider.ProviderId}'. Wait for one to finish."
+                    );
+            }
             for (var attempt = 0; attempt < 128; attempt++)
             {
                 var id =
@@ -383,12 +401,12 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                     ];
                 if (
                     pending.ContainsKey(id)
-                    || reserved.Contains(id)
+                    || reserved.ContainsKey(id)
                     || recent.Contains(id)
                     || RemoteIdentityReserved?.Invoke(session, id) == true
                 )
                     continue;
-                reserved.Add(id);
+                reserved.Add(id, provider?.ProviderId);
                 return id;
             }
             throw new IOException(
@@ -400,6 +418,10 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             mutation.Release();
         }
     }
+
+    // RuntimeCapabilities.MasterNode: without it only Provider executions (with a backend) run;
+    // nothing is launched in this process's environment.
+    internal bool MainLocal { get; set; } = true;
 
     internal async Task<JsonObject> ExecuteAsync(
         string sessionId,
@@ -416,6 +438,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         Action<JsonObject>? observePlacement = null
     )
     {
+        if (backend is null && !MainLocal)
+            return Error(RuntimeCapabilities.MasterUnavailable().Message);
         if (!IsSupported)
             return Error(
                 "Local shell execution is not supported on this platform. Select a supported Node."
@@ -446,12 +470,12 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             return Error(error.Message);
         }
         ct.ThrowIfCancellationRequested();
-        paths ??= MainNativePaths.Default(workspaceForSession(sessionId));
         if (backend is not null && string.IsNullOrWhiteSpace(command))
             return Error("exec requires command.");
         string? cwd = Text(args, "cwd") ?? providerCwd;
         if (backend is null)
         {
+            paths ??= MainNativePaths.Default(workspaceForSession(sessionId));
             Directory.CreateDirectory(Path.Combine(paths.AgentDirectory, "tmp"));
             try
             {
@@ -481,7 +505,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             }
         // A supported identity move may commit while reservation or start is awaiting a receipt.
         var agent = agentForSession(sessionId);
-        var id = await ReserveAsync(sessionId);
+        var id = await ReserveAsync(sessionId, backend);
         ExecRecord record;
         try
         {
@@ -492,7 +516,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                     id,
                     command,
                     cwd!,
-                    paths,
+                    paths!,
                     Text(args, "cwd"),
                     ct,
                     beforeLaunch,
@@ -542,7 +566,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             record.LogPath
         );
         placement["nodeId"] = record.NodeId;
-        if ((backend is null ? paths.SessionCwd : providerCwd) is string suppliedCwd)
+        if ((backend is null ? paths!.SessionCwd : providerCwd) is string suppliedCwd)
             placement["sessionCwd"] = suppliedCwd;
         var clock = Stopwatch.StartNew();
         var status = await WaitAsync(record, seconds, ct, hardCancellation);

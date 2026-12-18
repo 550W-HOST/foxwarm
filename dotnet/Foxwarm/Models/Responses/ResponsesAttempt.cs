@@ -269,10 +269,17 @@ internal sealed class ResponsesAttempt : IDisposable
             throw ModelAttemptFailure.Empty();
         return new ChatResult(
             assistant,
-            ResponsesCanonicalConverter.BuildUsage(response["usage"] as JsonObject)
+            ResponsesCanonicalConverter.ResponseUsage(response)
         )
         {
             CommittedSegments = committed.ToArray(),
+            FinishReason =
+                output.Any(item =>
+                    SessionWait.Text((item as JsonObject)?["type"]) == "function_call"
+                )
+                    ? "tool_call"
+                : responseCompleted || SessionWait.Text(response["status"]) == "completed" ? "stop"
+                : null,
             ConfirmedSteeringParent = confirmedSteeringParent,
         };
     }

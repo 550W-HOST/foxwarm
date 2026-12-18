@@ -26,7 +26,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 };
 
 const require = createRequire(import.meta.url);
-const { getWorkspaceTerminalTarget, isTerminalInsideWorkspace, shouldKillBackendTerminal } = require('../dist/extension.js');
+const { parseFoxwarmUri, getWorkspaceTerminalTarget, isTerminalInsideWorkspace, shouldKillBackendTerminal } = require('../dist/extension.js');
 
 function uri(value) {
   const parsed = new URL(value);
@@ -59,4 +59,11 @@ test('empty Node workspaces retain their own terminal namespace', () => {
   assert.deepEqual(getWorkspaceTerminalTarget([], uri('foxwarm://node+master/state/node-development%252Freview.code-workspace')), {
     namespace: 'node', nodeId: 'development/review', realPath: '/',
   });
+});
+
+test('an empty persisted workspace without master targets its own Node', () => {
+  const workspaceFile = uri('foxwarm://workspace/node-sandbox%252Fbox.code-workspace');
+  const target = getWorkspaceTerminalTarget([], workspaceFile);
+  assert.equal(target.nodeId, 'sandbox/box');
+  assert.throws(() => parseFoxwarmUri(workspaceFile), /Unsupported foxwarm URI authority/);
 });

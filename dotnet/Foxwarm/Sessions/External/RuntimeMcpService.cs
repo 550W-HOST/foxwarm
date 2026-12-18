@@ -127,7 +127,12 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
                             throw new InvalidOperationException("Unknown runtime MCP tool.");
                         var args = request.Params?.Arguments is { } supplied
                             ? JsonSerializer
-                                .SerializeToNode(supplied, McpJsonUtilities.DefaultOptions)!
+                                .SerializeToNode(
+                                    supplied,
+                                    McpJsonUtilities.DefaultOptions.GetTypeInfo<
+                                        IDictionary<string, JsonElement>
+                                    >()
+                                )!
                                 .AsObject()
                             : new JsonObject();
                         using var operation = CancellationTokenSource.CreateLinkedTokenSource(
@@ -212,7 +217,41 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
         }
     }
 
-    internal static JsonObject ToolResult(JsonObject row)
+    // Input rows delivered with a tool result, as a prompt carries them: each text part, envelope
+    // included, as its own text block and each attachment as an image block.
+    internal static IEnumerable<JsonObject> InputContent(IEnumerable<JsonObject> rows)
+    {
+        foreach (var row in rows)
+        foreach (var part in (row["parts"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (SessionWait.Text(part["text"] ?? part["system"]) is { } text)
+                yield return new JsonObject { ["type"] = "text", ["text"] = text };
+            if (
+                part["inlineData"] is JsonObject inline
+                && SessionWait.Text(inline["mimeType"]) is { } mime
+                && SessionWait.Text(inline["data"]) is { } data
+            )
+                yield return new JsonObject
+                {
+                    ["type"] = "image",
+                    ["mimeType"] = mime,
+                    ["data"] = data,
+                };
+        }
+    }
+
+    // UTF-8 bytes of the text blocks as an agent joins them, one newline each.
+    internal static int TextBytes(IEnumerable<JsonNode?> blocks) =>
+        blocks
+            .OfType<JsonObject>()
+            .Where(block => SessionWait.Text(block["type"]) == "text")
+            .Sum(block =>
+                System.Text.Encoding.UTF8.GetByteCount(SessionWait.Text(block["text"]) ?? "") + 1
+            );
+
+    // `textOnly` omits structuredContent; a value the text blocks don't carry becomes one more
+    // text block, so nothing the model would read is lost.
+    internal static JsonObject ToolResult(JsonObject row, bool textOnly = false)
     {
         var parts = (row["parts"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var response = parts
@@ -225,6 +264,25 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
         if (response is JsonObject value && value["error"] is not null)
             result["isError"] = true;
         var content = result["content"]!.AsArray();
+        // Results in MCP content form keep their own blocks, which may not repeat the value.
+        var structured = result["structuredContent"];
+        if (textOnly)
+            result.Remove("structuredContent");
+        if (
+            textOnly
+            && structured is not null
+            && response is JsonObject { } passed
+            && passed["content"] is JsonArray
+        )
+            content.Add(
+                new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = Foxwarm.Tools.ToolResponseFormatting.FormatStructuredValue(
+                        structured
+                    ),
+                }
+            );
         foreach (var part in parts)
             if (
                 part["inlineData"] is JsonObject inline

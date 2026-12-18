@@ -119,9 +119,10 @@ internal sealed partial class ProposalService
                 range.First < visible
                     ? $"Part of this range is summarized in your active history. Read the raw messages you need with `ctl history recall msg#<first>-<last>`, about 40 messages around the friction at most."
                     : null;
-            var chain = manager.AgentStore.InheritanceChain(owner.Agent);
+            var chain = manager.AgentMetadata.InheritanceChain(owner.Agent);
             var instruction = ReviewPrompts.Review(
                 range.Locator,
+                chain,
                 archivedNote,
                 blocks.ToString().TrimEnd(),
                 skills,
@@ -133,6 +134,7 @@ internal sealed partial class ProposalService
             );
             var targets = chain.ToHashSet(StringComparer.Ordinal);
             targets.Add(ProposalTargets.Framework);
+            targets.Add(Skills.SharedDirectory);
             var validator = new ProposalValidator
             {
                 Targets = Targets,

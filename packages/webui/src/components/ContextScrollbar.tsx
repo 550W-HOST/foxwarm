@@ -10,6 +10,7 @@ import {
   getContextScrollbarContextUsage,
   getContextScrollbarLegendStats,
   interpolateContextScrollbarBoundary,
+  type ContextScrollbarContextUsage,
   type ContextScrollbarSegment,
   type ContextScrollbarVerticalScale,
 } from './contextScrollbarModel'
@@ -26,6 +27,7 @@ type ContextScrollbarProps = {
   persistentMemorySnapshot?: Message | null
   memorySize?: MemorySize | null
   contextLimit: number | null | undefined
+  reportedContext?: ContextScrollbarContextUsage | null
   historyComplete?: boolean
   containerId: string
   containerRef: RefObject<HTMLDivElement>
@@ -65,7 +67,7 @@ const getBoundaryToken = (segments: ContextScrollbarSegment[], timeline: HTMLEle
  * Desktop context overview.  It deliberately reads the native scroll geometry
  * and asks Chat to perform scrolling; it never becomes a scroll container.
  */
-const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, contextMessages = messages, persistentMemorySnapshot, memorySize, contextLimit, historyComplete = true, containerId, containerRef, timelineRef, onNavigate }: ContextScrollbarProps) {
+const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, contextMessages = messages, persistentMemorySnapshot, memorySize, contextLimit, reportedContext, historyComplete = true, containerId, containerRef, timelineRef, onNavigate }: ContextScrollbarProps) {
   const { t } = useI18n()
   const rawSegments = useMemo(() => buildContextScrollbarSegments(messages, persistentMemorySnapshot), [messages, persistentMemorySnapshot])
   const [verticalScale, setVerticalScale] = useState<ContextScrollbarVerticalScale>(() => {
@@ -330,7 +332,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         )}
       </div>
       <ContextMenu open={scaleMenu !== null} point={scaleMenu} entries={scaleMenuEntries} onClose={() => setScaleMenu(null)} />
-      <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} memorySize={memorySize} />
+      <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} reportedContext={reportedContext} memorySize={memorySize} />
     </div>
   )
 })

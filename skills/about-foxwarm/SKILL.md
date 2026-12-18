@@ -17,11 +17,16 @@ Foxwarm is a lightweight, extensible AI assistant runtime for development workfl
 
 An **agent** is a long-lived workspace and memory container.
 
+<foxwarm-if master-node="true">
 An agent stores durable instructions and notes under:
 
 ```text
 agents/<agent>/memory/
 ```
+</foxwarm-if>
+<foxwarm-if master-node="false">
+An agent keeps durable instructions and notes in its memory files. Read and change them with `ctl memory` (see `ctl memory --help`).
+</foxwarm-if>
 
 Use agents when different long-term roles, projects, memories, or tool restrictions should stay separate.
 
@@ -51,43 +56,74 @@ Generic tool policy can restrict internal Agents/Sessions and external MCP ident
 
 A **node** is an execution host for tools.
 
+<foxwarm-if master-node="true">
 - `master` is the default local node where the Foxwarm server runs.
+</foxwarm-if>
+<foxwarm-if master-node="false">
+- This deployment has no `master` Node. Commands run on a Node the Session selects with `ctl node select`. With no Node selected, file tools reach only this Agent's own folder, through `$fw_agentdir`.
+</foxwarm-if>
 - Remote nodes can run on another machine, in Docker, in a terminal approval UI, in a browser extension, or in a sandbox.
+<foxwarm-if master-node="true">
 - Native Nodes are paired with `master` and approved; Provider Nodes are listed or created by a configured Provider.
+</foxwarm-if>
+<foxwarm-if master-node="false">
+- Native Nodes are paired with this Foxwarm server and approved; Provider Nodes are listed or created by a Provider the operator has made available.
+</foxwarm-if>
 
+<foxwarm-if master-node="true">
 Use nodes when tools should run somewhere other than the master process, for example on another machine, inside a sandbox, or inside a browser.
+</foxwarm-if>
+<foxwarm-if master-node="false">
+Use nodes for work with files or commands outside this Agent's folder, for example on another machine, inside a sandbox, or inside a browser.
+</foxwarm-if>
 
 ### Skill
 
+<foxwarm-if master-node="true">
 A **skill** is a reusable instruction/documentation pack. Skills are usually stored under:
 
 ```text
 skills/<skill>/SKILL.md
 ```
+</foxwarm-if>
+<foxwarm-if master-node="false">
+A **skill** is a reusable instruction/documentation pack. Bundled skills come with Foxwarm; an Agent's own skills live in its folder under `skills/<skill>/SKILL.md`.
+</foxwarm-if>
 
 The prompt contains a catalog of available skills; full skill documents are loaded on demand.
+
+### Management Center
+
+The WebUI's **Management Center** holds installation settings and status; it replaced the earlier Setup and System pages. In full mode, **Manage** at the top of the sidebar opens it with every section, including Agents, Nodes, Timers, Usage and Activity. In simple mode, **Menu › Model settings** opens it with the settings sections only: Models, Channels, MCP, Tool authorization, Secrets, Config file, Appearance and Notifications. Name a place as `Management Center › <section>`. The Chinese WebUI calls these 管理中心, 管理 (sidebar), 菜单 › 模型设置, and the sections 模型, 渠道, MCP, 工具授权, 密钥, 配置文件, Agent, 节点, 定时器, 用量 and 活动.
 
 ### Channel
 
 A **channel** is a user-facing message interface such as WebUI, Telegram, Matrix, WeChat Work, or Weixin.
 
+<foxwarm-if master-node="true">
 Channels are configured in:
 
 ```text
 state/config.yaml
 ```
+</foxwarm-if>
 
-In current Foxwarm versions, channel edits from WebUI Setup are hot-reloaded: managed channels are stopped and started again without restarting the Foxwarm process.
+In the WebUI, channels are added and edited in **Management Center › Channels**, including Weixin sign-in; **Config file** shows the same settings as YAML. Saved channel changes are hot-reloaded: managed channels are stopped and started again without restarting the Foxwarm process.
 
 ### Models
 
+<foxwarm-if master-node="true">
 Model provider configuration lives in:
 
 ```text
 state/models.yaml
 ```
 
-The WebUI OOBE/Setup page can create this file. Foxwarm enters first-time OOBE when `state/models.yaml` is missing.
+The WebUI's first-run screen can create this file; Foxwarm shows it when `state/models.yaml` is missing. Afterwards, **Management Center › Models** edits it.
+</foxwarm-if>
+<foxwarm-if master-node="false">
+Model providers are configured in **Management Center › Models**. Until a model is configured, the WebUI opens the model setup first.
+</foxwarm-if>
 
 ### Memory
 
@@ -101,7 +137,7 @@ ToolScript is an automation layer for orchestrating tool calls and managed sessi
 
 ### Access identity and MCP
 
-An **access identity** is a configured entry credential with explicitly declared WebUI and/or MCP surfaces, or only a webhook surface. A WebUI identity can chat with bound existing Sessions without receiving administrator management access. Its browser scope does not grant tools or change those Sessions' Agent authority. A webhook identity lets one external service (GitHub, Cloudflare, monitoring) deliver verified events to one fixed Session, either as untrusted input or to a configured handler script; the user adds it in Setup, and agents cannot create one.
+An **access identity** is a configured entry credential with explicitly declared WebUI and/or MCP surfaces, or only a webhook surface. A WebUI identity can chat with bound existing Sessions without receiving administrator management access. Its browser scope does not grant tools or change those Sessions' Agent authority. A webhook identity lets one external service (GitHub, Cloudflare, monitoring) deliver verified events to one fixed Session, either as untrusted input or to a configured handler script; the user adds it in **Management Center › Config file**, and agents cannot create one.
 
 Foxwarm can connect outward to MCP tool servers and accept permitted external clients at its own `/mcp` endpoint. An MCP identity must also have concrete tool grants. Two Foxwarm instances can exchange explicit text replies when the calling Session starts notifications and the receiving Session sends to a server-provided channel destination; ordinary assistant output is not automatically forwarded.
 

@@ -114,9 +114,9 @@ internal static class McpNodeFileDownload
                         throw new McpInboundSafeException("File download is not permitted.");
                     var permission = Permission();
                     if (
-                        !ToolAuthorizationEvaluation
-                            .Evaluate(sessions.Authorization.Load(), permission)
-                            .Allowed
+                        !sessions
+                            .Authorization.GlobalLayers(sessions.Authorization.Load())
+                            .All(layer => ToolAuthorizationEvaluation.Evaluate(layer, permission).Allowed)
                     )
                         throw new McpInboundSafeException("File download is not permitted.");
                 }

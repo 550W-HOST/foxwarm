@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
-import { parseFoxwarmUri } from './foxwarmUri';
+import { codeWorkspaceDocumentName } from '../../../shared/src/codeWorkspace';
+import { codeWorkspaceKey } from '../../../shared/src/codeFileTarget';
+import { fileTarget } from './foxwarmUri';
 import {
   normalizeConfigFilesResponse,
   normalizeWorkspaceRootsResponse,
@@ -30,6 +32,23 @@ function queryString(params: Record<string, string | number | boolean | undefine
     }
   }
   return search.toString();
+}
+
+// An Explorer refresh and several editor opens can consume the hosted tenant's request burst.
+// Retry only reads, after the owner's delay; sustained pressure still reaches the caller.
+async function fetchRead(url: string): Promise<Response> {
+  let remainingSeconds = 5;
+  for (;;) {
+    const response = await fetch(url, { credentials: 'include' });
+    if (response.status !== 429) return response;
+    const retryAfter = response.headers.get('Retry-After');
+    if (!retryAfter || !/^\d+$/.test(retryAfter)) return response;
+    const seconds = Number(retryAfter);
+    if (seconds < 1 || seconds > remainingSeconds) return response;
+    remainingSeconds -= seconds;
+    await response.body?.cancel();
+    await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+  }
 }
 
 function mapFileSystemError(uri: vscode.Uri, status: number, code?: string, message?: string): vscode.FileSystemError {
@@ -79,7 +98,13 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
     return this.fetchJson(uri, 'stat');
   }
 
+  // A persisted workspace without a master Node is stat, read and written, nothing else.
+  private static refuseWorkspace(uri: vscode.Uri): void {
+    if (codeWorkspaceDocumentName(uri)) throw vscode.FileSystemError.NoPermissions(uri);
+  }
+
   async readDirectory(uri: vscode.Uri): Promise<[string, vscode.FileType][]> {
+    FoxwarmFileSystemProvider.refuseWorkspace(uri);
     const payload = await this.fetchJson<{ entries: Array<{ name: string; type: vscode.FileType }> }>(uri, 'read-directory');
     return payload.entries.map((entry) => [entry.name, entry.type]);
   }
@@ -100,23 +125,27 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
   }
 
   async createDirectory(uri: vscode.Uri): Promise<void> {
+    FoxwarmFileSystemProvider.refuseWorkspace(uri);
     await this.postJson(uri, 'create-directory', {});
     this.fireSoon({ type: vscode.FileChangeType.Created, uri });
   }
 
   async delete(uri: vscode.Uri, options: { readonly recursive: boolean }): Promise<void> {
+    FoxwarmFileSystemProvider.refuseWorkspace(uri);
     await this.postJson(uri, 'delete', { recursive: options.recursive });
     this.fireSoon({ type: vscode.FileChangeType.Deleted, uri });
   }
 
   async rename(oldUri: vscode.Uri, newUri: vscode.Uri, options: { readonly overwrite: boolean }): Promise<void> {
-    const oldTarget = parseFoxwarmUri(oldUri);
-    const newTarget = parseFoxwarmUri(newUri);
-    if (oldTarget.nodeId !== newTarget.nodeId || oldTarget.namespace !== newTarget.namespace) {
+    FoxwarmFileSystemProvider.refuseWorkspace(oldUri);
+    FoxwarmFileSystemProvider.refuseWorkspace(newUri);
+    const oldTarget = fileTarget(oldUri);
+    const newTarget = fileTarget(newUri);
+    if (codeWorkspaceKey(oldTarget) !== codeWorkspaceKey(newTarget)) {
       throw vscode.FileSystemError.NoPermissions(newUri);
     }
 
-    const response = await fetch(`${this.apiBase}/rename`, {
+    const response = await fetch(`${this.apiBase}/rename${oldTarget.agentFiles ? `?${queryString({ agentFiles: oldTarget.realPath })}` : ''}`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -138,16 +167,16 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
     this.fireSoon({ type: vscode.FileChangeType.Changed, uri });
   }
 
-  async getWorkspaceRoots(): Promise<Record<FoxwarmWorkspaceRootKind, FoxwarmWorkspaceRoot>> {
+  async getWorkspaceRoots(): Promise<Record<FoxwarmWorkspaceRootKind, FoxwarmWorkspaceRoot> | null> {
     return normalizeWorkspaceRootsResponse(await this.getWorkspaceMetadata());
   }
 
-  async getConfigFiles(): Promise<Record<FoxwarmConfigFileKind, FoxwarmConfigFile>> {
+  async getConfigFiles(): Promise<Record<FoxwarmConfigFileKind, FoxwarmConfigFile> | null> {
     return normalizeConfigFilesResponse(await this.getWorkspaceMetadata());
   }
 
   private async getWorkspaceMetadata(): Promise<unknown> {
-    const response = await fetch(`${this.apiBase}/workspace-roots`, { credentials: 'include' });
+    const response = await fetchRead(`${this.apiBase}/workspace-roots`);
     if (!response.ok) {
       let message = `Foxwarm workspace root request failed (${response.status}).`;
       try {
@@ -175,12 +204,14 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
   }
 
   private async fetch(uri: vscode.Uri, operation: string, init?: RequestInit & { query?: Record<string, string | number | boolean | undefined> }): Promise<Response> {
-    const target = parseFoxwarmUri(uri);
-    const query = queryString({ nodeId: target.nodeId, path: target.realPath, ...init?.query });
-    const response = await fetch(`${this.apiBase}/${operation}?${query}`, {
-      ...init,
-      credentials: 'include',
-    });
+    const workspace = codeWorkspaceDocumentName(uri);
+    const location = workspace ? { codeWorkspace: workspace } : (() => {
+      const target = fileTarget(uri);
+      return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
+    })();
+    const query = queryString({ ...location, ...init?.query });
+    const url = `${this.apiBase}/${operation}?${query}`;
+    const response = init ? await fetch(url, { ...init, credentials: 'include' }) : await fetchRead(url);
     await this.ensureOk(uri, response);
     return response;
   }

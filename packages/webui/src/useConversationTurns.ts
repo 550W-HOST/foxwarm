@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
+import { getLatestCommittedMessageSeq } from './chatHistoryState'
 import type { Message } from './components/chatShared'
 import { getConversationTurn, type ConversationTurn } from './conversationTurns'
 
@@ -29,7 +30,7 @@ const turnsUrl = (sessionId: string, query = '') => `${API_BASE_PATH}/sessions/$
 
 const readTurns = (data: { turns?: unknown }): ConversationTurn[] => Array.isArray(data.turns) ? data.turns : []
 
-export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[]): ConversationTurnsState {
+export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion?: number): ConversationTurnsState {
   const [index, setIndex] = useState<TurnIndex | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   // The earlier-page load in flight for the current index, the strongest request it serves
@@ -38,6 +39,9 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
   const retryAtRef = useRef(0)
   const indexRef = useRef(index)
   indexRef.current = index
+  // With a bounded live tail, refresh before the first live turns age out of that tail.
+  // Temporary replies and optimistic rows do not move the committed page boundary.
+  const tailPage = windowVersion === undefined ? 0 : Math.floor(getLatestCommittedMessageSeq(messages) / 100)
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
@@ -52,7 +56,7 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
       earlierRef.current?.controller.abort()
       earlierRef.current = null
     }
-  }, [enabled, sessionId])
+  }, [enabled, sessionId, windowVersion, tailPage])
 
   const loadEarlier = useCallback((request: EarlierTurnsRequest) => {
     const current = indexRef.current

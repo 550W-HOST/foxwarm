@@ -65,6 +65,9 @@ internal sealed partial class SessionManager
         CancellationToken cancellationToken
     )
     {
+        using var ownerUse =
+            TryUseOwner(owner)
+            ?? throw new InvalidOperationException("The review Session owner was retired.");
         ExternalRuntimeState.RequireFoxwarm(owner, "Review");
         using var lifetime = TrackCreation();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
@@ -81,12 +84,7 @@ internal sealed partial class SessionManager
         }
         var visibleTools = CaptureModelTools(owner);
         var dispatcher = new SessionToolExecutor(
-            new WorkspaceTools(
-                agents.AgentDirectory(owner.Agent),
-                pendingWrites,
-                owner.Id,
-                owner.Agent
-            ),
+            AgentWorkspace(owner.Agent, pendingWrites, owner.Id, owner),
             owner,
             this,
             tools,
@@ -100,18 +98,29 @@ internal sealed partial class SessionManager
             http,
             clientOptions,
             modelRouting,
+            Capabilities.Egress,
             websockets: websockets,
             images: Images,
             journal: Journal,
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
-            secrets: secrets
-        );
+            secrets: secrets,
+            threadAvailability: threadAvailability
+        )
+        {
+            Overview = Overview,
+        };
         var persistent =
             SessionWait.Text(snapshot.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
+        var profileCurrent = memory.ProfileCurrent(snapshot.AuthorityEnvelope);
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken promptToken)
         {
-            if (ConditionalMemory.ReadCurrentModelSnapshotId(persistent) != leaf.Key)
+            if (
+                !profileCurrent
+                || ConditionalMemory.ReadCurrentModelSnapshotId(persistent) != leaf.Key
+            )
+            {
+                profileCurrent = true;
                 persistent = await memory.BuildAsync(
                     snapshot.AuthorityEnvelope["agent"]?.GetValue<string>() ?? owner.Agent,
                     snapshot.Id,
@@ -120,6 +129,7 @@ internal sealed partial class SessionManager
                     AgentMemory.Selection(snapshot.AuthorityEnvelope),
                     topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
                 );
+            }
             return clientOptions.Instructions.Length == 0
                 ? persistent
                 : clientOptions.Instructions + "\n\n" + persistent;

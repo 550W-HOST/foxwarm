@@ -38,7 +38,6 @@ internal sealed record SessionMetadata(
     double LastMessageTime,
     bool Archived,
     bool Pinned,
-    double? SidebarOrder,
     string? Model,
     string? Effort,
     double CachedTokens,
@@ -78,16 +77,22 @@ internal sealed class SessionRuntime(SessionManager manager)
 
     public JsonObject[] ListSessions() => manager.ListPresentations();
 
+    internal Task<JsonObject[]> ListSessionsAsync() => manager.CatalogPresentationsAsync(null, includeLocal: true);
+    internal Task<SessionSearchRow[]> SearchRowsAsync() => manager.SearchRowsAsync();
+
     internal (long Total, JsonObject[] Page) ListPage(int start, int count) =>
         manager.CatalogMetadataOffset(start, count);
 
-    internal SessionCatalog Catalog => manager.Catalog;
+    internal ISessionCatalogStore Catalog => manager.Catalog;
     internal string PresentationRevision => manager.PresentationRevision;
 
     internal JsonObject[] LocalProjections() => manager.LocalProjections();
 
     internal JsonObject[] Projections(string[] ids, bool includeLocal = false) =>
         manager.CatalogPresentations(ids, includeLocal);
+
+    internal Task<JsonObject[]> ProjectionsAsync(string[] ids, bool includeLocal = false) =>
+        manager.CatalogPresentationsAsync(ids, includeLocal);
 
     internal JsonObject? Projection(string id) => Projections([id]).FirstOrDefault();
 
@@ -96,14 +101,19 @@ internal sealed class SessionRuntime(SessionManager manager)
         add => manager.Changed += value;
         remove => manager.Changed -= value;
     }
+    internal void QueueBindingCheck(Func<Task> check) => manager.QueueBindingCheck(check);
+
     public event Action TopologyChanged
     {
         add => manager.TopologyChanged += value;
         remove => manager.TopologyChanged -= value;
     }
 
-    public async Task ContinueAsync(string id) =>
-        await (await manager.RequiredAsync(id)).StartProcessing(retry: true);
+    public async Task ContinueAsync(string id)
+    {
+        using var use = await manager.UseRequiredAsync(id);
+        await use.Owner.StartProcessing(retry: true);
+    }
 
     public async Task SubmitAndRunAsync(
         string id,
@@ -111,7 +121,8 @@ internal sealed class SessionRuntime(SessionManager manager)
         QueueDelivery delivery = QueueDelivery.Now
     )
     {
-        var owner = await manager.RequiredAsync(id);
+        using var use = await manager.UseRequiredAsync(id);
+        var owner = use.Owner;
         await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
     }
 
@@ -135,7 +146,7 @@ internal sealed class SessionRuntime(SessionManager manager)
             );
     }
 
-    internal async Task SubmitChannelAsync(SessionOwner owner, QueueItem item)
+    internal async Task SubmitChannelAsync(SessionOwner owner, QueueItem item, bool polled = false, string? receipt = null, Action? beforeAdmission = null)
     {
         await manager.WaitForIdentityMutationAsync(owner.Id);
         owner.Entry.RequireIdentityAuthority();
@@ -143,7 +154,15 @@ internal sealed class SessionRuntime(SessionManager manager)
             throw new InvalidOperationException(
                 "Channel input Session owner is no longer current."
             );
-        await owner.Registry.Ingress.EnqueueAsync(owner.Id, item);
+        if (polled)
+            await owner.Registry.Ingress.EnqueuePolledInputAsync(owner.Id, item, receipt, () =>
+            {
+                if (!manager.Accepting) throw new OperationCanceledException();
+            });
+        else if (beforeAdmission is null)
+            await owner.Registry.Ingress.EnqueueAsync(owner.Id, item);
+        else
+            await owner.Registry.Ingress.EnqueueCheckedAsync(owner.Id, item, beforeAdmission);
     }
 
     internal async Task SubmitExternalAsync(
@@ -169,7 +188,8 @@ internal sealed class SessionRuntime(SessionManager manager)
         Func<IReadOnlyList<QueueItem>, QueueItem, QueueItem?>? shape = null
     )
     {
-        var owner = await manager.RequiredAsync(id);
+        using var use = await manager.UseRequiredAsync(id);
+        var owner = use.Owner;
         await RequireExternalOwnerAsync(owner);
         return await owner.Registry.Ingress.EnqueueWebhookAsync(
             owner.Id,
@@ -214,12 +234,15 @@ internal sealed class SessionRuntime(SessionManager manager)
             );
     }
 
-    public async Task<JsonObject> UpdateSettingsAsync(string id, JsonObject settings) =>
-        await (await manager.RequiredAsync(id)).UpdateModelAsync(settings);
+    public async Task<JsonObject> UpdateSettingsAsync(string id, JsonObject settings)
+    {
+        using var use = await manager.UseRequiredAsync(id);
+        return await use.Owner.UpdateModelAsync(settings);
+    }
 
-    internal PresentationChange ChangePresentation(
-        Func<SessionCatalog, PresentationChange> action
-    ) => manager.ChangePresentation(action);
+    internal Task<PresentationChange> ChangePresentationAsync(
+        Func<ISessionCatalogStore, Task<PresentationChange>> action
+    ) => manager.ChangePresentationAsync(action);
 
     internal void ReplyToCommand(string id, string text) => manager.ReplyToCommand(id, text);
 
@@ -234,12 +257,16 @@ internal sealed class SessionRuntime(SessionManager manager)
 
     public Task UpdateDisplayNameAsync(string id, string? name) => manager.RenameAsync(id, name);
 
-    public async Task<string?> RefreshSnapshotAsync(string id) =>
-        await manager.RefreshSnapshotAsync(await manager.RequiredAsync(id));
+    public async Task<string?> RefreshSnapshotAsync(string id)
+    {
+        using var use = await manager.UseRequiredAsync(id);
+        return await manager.RefreshSnapshotAsync(use.Owner);
+    }
 
     public async Task<StopResult> StopAsync(string id)
     {
-        var owner = await manager.RequiredAsync(id);
+        using var use = await manager.UseRequiredAsync(id);
+        var owner = use.Owner;
         if (owner.Compactor.Standalone)
             return new(false, false);
         var result = await owner.Registry.Control.StopAsync(owner.Id);
@@ -247,15 +274,22 @@ internal sealed class SessionRuntime(SessionManager manager)
         return result;
     }
 
-    public async Task<ClearHistoryResult> ClearHistoryAsync(string id) =>
-        await manager.ClearAsync(await manager.RequiredAsync(id));
+    public async Task<ClearHistoryResult> ClearHistoryAsync(string id)
+    {
+        using var use = await manager.UseRequiredAsync(id);
+        return await manager.ClearAsync(use.Owner);
+    }
 
-    public async Task<SessionOwner> ForkAsync(string id, string? suffix = null) =>
-        await manager.ForkAsync(await manager.RequiredAsync(id), suffix);
+    public async Task<SessionOwner> ForkAsync(string id, string? suffix = null)
+    {
+        using var use = await manager.UseRequiredAsync(id);
+        return await manager.ForkAsync(use.Owner, suffix);
+    }
 
     public async Task<SessionOwner> ForkCommandAsync(string id, string suffix, string? message)
     {
-        var parent = await manager.RequiredAsync(id);
+        using var use = await manager.UseRequiredAsync(id);
+        var parent = use.Owner;
         var child = await manager.ForkAsync(parent, suffix, childMode: true);
         var delivered = false;
         if (message is not null)
@@ -294,7 +328,8 @@ internal sealed class SessionRuntime(SessionManager manager)
 
     public async Task<DequeueResult> DequeueAsync(string id)
     {
-        var owner = await manager.RequiredAsync(id);
+        using var use = await manager.UseRequiredAsync(id);
+        var owner = use.Owner;
         return await owner.Registry.Control.DequeueAsync(owner.Id);
     }
 
@@ -305,7 +340,8 @@ internal sealed class SessionRuntime(SessionManager manager)
         QueueDelivery? delivery
     )
     {
-        var owner = await manager.RequiredAsync(id);
+        using var use = await manager.UseRequiredAsync(id);
+        var owner = use.Owner;
         return await owner.Registry.Control.ChangeQueuedInputAsync(
             owner.Id,
             clientMessageId,
@@ -340,9 +376,20 @@ internal sealed partial class SessionOwner
     internal string ExecutionNode(JsonObject authority) =>
         SessionManager.ResolveExecutionNode(authority);
 
+    // False when the runtime has no master Node (RuntimeCapabilities.MasterNode).
+    internal bool MasterNode { get; init; } = true;
+
+    // The current Node as Session presentation reports it: null for none.
+    internal string? PresentedNode(JsonObject authority) =>
+        SessionManager.PresentedNode(ExecutionNode(authority), MasterNode);
+
     public SessionMetadata Metadata()
     {
-        var result = Entry.WithState(state =>
+        var value = AuthorityMetadata();
+        return MainMetadata?.Invoke(value) ?? value;
+    }
+
+    internal SessionMetadata AuthorityMetadata() => Entry.WithState(state =>
         {
             var envelope = state.AuthorityEnvelope;
             var (excerpt, hasContextBlock) = ReplyExcerptState(state.History.Snapshot());
@@ -372,10 +419,6 @@ internal sealed partial class SessionOwner
                 Number(state.Meta["lastMessageTime"]),
                 Flag(envelope["archived"]),
                 Flag(envelope["pinned"]),
-                envelope["sidebarOrder"] is JsonValue order
-                && order.TryGetValue<double>(out var rawOrder)
-                    ? rawOrder
-                    : null,
                 ExternalRuntimeState.IsExternal(envelope)
                     ? Text(envelope["externalRuntime"]?["model"])
                     : Text(envelope["model"]),
@@ -396,8 +439,6 @@ internal sealed partial class SessionOwner
                 PreserveCatalogReplyExcerpt: hasContextBlock
             );
         });
-        return MainMetadata?.Invoke(result) ?? result;
-    }
 
     internal Func<int>? RunningExecCount { get; set; }
 
@@ -405,14 +446,15 @@ internal sealed partial class SessionOwner
 
     public JsonObject BuildDto(SessionMetadata meta)
     {
-        var dto = SessionPresentation.Build(meta, models, ResolveAncestry, ToolActive, Compacting);
+        var dto = SessionPresentation.Build(meta, models.Capture(), ResolveAncestry, ToolActive, Compacting);
         dto["runtimeState"] = RuntimeSnapshot(meta);
         // Background commands still tracked for this Session; the WebUI lists them on request.
         dto["runningExecs"] = RunningExecCount?.Invoke() ?? 0;
         Entry.WithState(state =>
         {
-            dto["currentNode"] = ExecutionNode(state.AuthorityEnvelope);
+            dto["currentNode"] = PresentedNode(state.AuthorityEnvelope);
             dto["cwd"] = state.AuthorityEnvelope["cwd"]?.DeepClone();
+            AcpSessionOptions.Present(dto, state.AuthorityEnvelope);
         });
         return dto;
     }

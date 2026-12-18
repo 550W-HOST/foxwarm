@@ -40,7 +40,7 @@ public sealed partial class MainLocalToolsTests
             );
             await f.Manager.LoadAsync();
             f.Owner = await f.Manager.CreateNamedAsync("main", "tools", null, null);
-            f.mcp = new(Path.Combine(f.Temp.Path, "data"));
+            f.mcp = new(Foxwarm.Net.EgressPolicy.Unguarded, Path.Combine(f.Temp.Path, "data"));
             var defs = MainLocalToolDefinitions.Definitions();
             defs.Add(ArtifactToolDefinition.Definition());
             foreach (var definition in ToolScriptToolDefinitions.Definitions())

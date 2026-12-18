@@ -285,7 +285,7 @@ mkdir -p "$FOXWARM_DATA_DIR/state" "$FOXWARM_DATA_DIR/agents"
 FOXWARM_DATA_DIR="$(cd "$FOXWARM_DATA_DIR" && pwd -P)"
 printf '%s\n' "$FOXWARM_DATA_DIR" > "$FOXWARM_DIR/data_dir"
 export FOXWARM_DATA_DIR
-log "Checking existing data in $FOXWARM_DATA_DIR"
+if [ "$LOOPBACK" = false ]; then log "Checking existing data in $FOXWARM_DATA_DIR"; fi
 if grep -q '"selfContained": true' "$STAGING/release.json"; then
   inspect=("$STAGING/Foxwarm")
 else

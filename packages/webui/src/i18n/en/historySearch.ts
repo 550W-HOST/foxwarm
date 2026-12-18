@@ -1,23 +1,26 @@
-// Search (HistorySearchView): the history search form, result headers and range rows. The
-// messages themselves render through the Chat timeline.
+// The Search tab and the mobile Search page (SearchView): the box, the scope chips, the message
+// result cards and their range rows. Rows and states shared with the palette are in
+// `globalSearch`; the messages themselves render through the Chat timeline.
 export default {
-  'historySearch.title': 'Search history',
-  'historySearch.mobileTitle': 'Search',
-  'historySearch.queryLabel': 'Search or message reference',
-  'historySearch.queryPlaceholder': 'Search conversations or paste sessionId=… msg#123',
-  'historySearch.submit': 'Search',
-  'historySearch.agent': 'Agent (optional)',
+  'historySearch.title': 'Search',
+  'historySearch.submit': 'Search messages',
+  'historySearch.clear': 'Clear search',
+  'historySearch.scope.agent': 'Agent',
+  'historySearch.scope.session': 'Session',
+  'historySearch.scope.all': 'All',
   'historySearch.allAgents': 'All agents',
-  'historySearch.session': 'Session (optional)',
   'historySearch.allSessions': 'All sessions',
-  'historySearch.searching': 'Searching…',
-  'historySearch.noResults': 'No history found.',
+  'historySearch.chooseSession': 'Find a session',
+  'historySearch.resultCount': { one: '{count} result', other: '{count} results' },
+  'historySearch.openAtMessage': 'Open at message',
+  'historySearch.keyboardHint': 'You can also press Search on the keyboard.',
   'historySearch.unavailable': 'The original messages are unavailable.',
   'historySearch.cachedExcerpt': 'Cached excerpt: {excerpt}',
   'historySearch.fact': 'Matched memory fact: {text}',
   'historySearch.factKind': 'Matched memory fact ({kind}): {text}',
 
   'historySearch.hint.checking': 'Checking search availability…',
+  'historySearch.hint.temporarilyUnavailable': 'Conversation search is temporarily unavailable. You can still open exact message references such as sessionId=… msg#123.',
   'historySearch.hint.unavailable': 'Conversation search is unavailable. You can still open exact message references such as sessionId=… msg#123.',
   'historySearch.hint.unavailableReason': '{reason} You can still open exact message references such as sessionId=… msg#123.',
   'historySearch.hint.unknown': 'Search availability could not be checked. You can still open exact message references.',

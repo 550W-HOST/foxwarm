@@ -53,9 +53,11 @@ internal sealed partial record OperationPlan
         return when switch
         {
             "file-source" => ["code"],
+            "granted-run" => ["runId"],
+            "skill-grant-probe" => ["probes"],
             "file-action" => ["action"],
             "channel" => ["channelTargetId"],
-            "agent-scope" => ["sessionId", "vector_query", "scope"],
+            "agent-scope" => ["sessionId", "vector_query", "scope", "agentName"],
             "default-cwd-probe" => ["action", "nodeId"],
             "legacy-node" => ["edits", "replaceAll"],
             "source-exists" or "source-missing" => ["sourceSessionId"],
@@ -107,10 +109,12 @@ internal sealed partial record OperationPlan
             "prospective-session" => ["agentName", "parentSessionId"],
             "creation-runtime" => ["runtime"],
             "node-target" or "node-target?" => ["nodeId", "parentNode", "providerId"],
+            "select-node" => ["nodeId", "none"],
             "provider-node" => ["nodeId", "providerId"],
             "target-session" or "timer-owner" => ["sessionId"],
             "agent-or-caller" => ["agentName"],
             "skill-agent" => ["agentName"],
+            "skill-grant-agent" => ["grant"],
             "named-agent" => ["agentName"],
             "timer-kind" => ["action"],
             "placement" or "child-node" or "session-node" => ["node", "agentName"],
@@ -171,12 +175,16 @@ internal sealed partial record OperationPlan
             case "has-secret-questions":
             case "session-scope":
                 return ("request", []);
+            case "skill-grant-agent":
+                return ("global skill run grant and Session catalog", ["SkillGrantAgent"]);
             case "memory-source":
             case "move-memory-source":
                 return ("Agent memory directory", ["SessionAgent", "MemoryDirectory"]);
             case "memory-target":
             case "move-memory-target":
                 return ("Agent memory directory", ["MemoryDirectory"]);
+            case "memory-node":
+                return ("AgentCatalog.MemoryCopyNode (master, or the Agent store)", ["MemoryNode"]);
             case "agent-main-node":
                 // InstallDefaultNode may be null: no installation default.
                 return ("SessionCreationDefaults (new Agent effective default)", []);
@@ -223,6 +231,7 @@ internal sealed partial record OperationPlan
                 return null;
             case "node-target":
             case "node-target?":
+            case "select-node":
             case "provider-node":
             {
                 var source = declaration.Source;

@@ -12,24 +12,40 @@ internal sealed partial class WebUIChannel(
     SessionManager sessions,
     SessionRuntime runtime,
     MessageRouter router,
-    Foxwarm.Terminal.TerminalRegistry terminals,
+    // Null without Main-local terminals (RuntimeCapabilities.MainTerminals).
+    Foxwarm.Terminal.TerminalRegistry? terminals,
     WebUiDownloadSignatures downloads
 )
 {
-    private readonly WebUiLogFile logs = new(
-        MainLog.Destination(sessions.Models.ConfigurationOwner, sessions.DataRoot)
-    );
+    private readonly WebUiLogs? logs = sessions.Capabilities.LogsView
+        ? (sessions.Storage as ITenantLogStorage)?.LogView
+            ?? (sessions.Capabilities.Limits is null
+                ? new WebUiLogFile(MainLog.Destination(sessions.Models.ConfigurationOwner, sessions.DataRoot)) : null)
+        : null;
     private WebUiRealtime realtime = null!;
-    private readonly Foxwarm.Terminal.TerminalRouter terminalRouter = new(
-        terminals,
-        sessions.NodeProviders
-    );
+    // Node terminals come with the Code workbench; master PTYs only with a local registry.
+    private readonly Foxwarm.Terminal.TerminalRouter? terminalRouter = sessions
+        .Capabilities
+        .CodeWorkbench
+        ? new(terminals, sessions.NodeProviders)
+        : null;
+
+    private static IResult FrozenConflict(AgentFrozenException error, IReadOnlyList<JsonObject>? saved = null)
+    {
+        var body = new JsonObject { ["error"] = error.Message, ["code"] = "agent_frozen" };
+        if (saved is { Count: > 0 })
+            body["savedFiles"] = JsonData.WebNode(saved);
+        return Results.Conflict(body);
+    }
 
     public void Register(WebApplication app)
     {
         realtime = new WebUiRealtime(runtime, logs);
-        app.Lifetime.ApplicationStopped.Register(logs.Dispose);
-        RegisterLogRoutes(app);
+        if (logs is not null)
+        {
+            app.Lifetime.ApplicationStopped.Register(logs.Dispose);
+            RegisterLogRoutes(logs, app);
+        }
         sessions.ChannelRegistry.Register(
             "webui",
             (conversation, message, token) =>
@@ -43,9 +59,10 @@ internal sealed partial class WebUIChannel(
             sessions.ChannelRegistry.Unregister("webui")
         );
         var models = sessions.Models;
-        app.Lifetime.ApplicationStopped.Register(() =>
-            terminalRouter.DisposeAsync().AsTask().GetAwaiter().GetResult()
-        );
+        if (terminalRouter is { } terminalsRouter)
+            app.Lifetime.ApplicationStopped.Register(() =>
+                terminalsRouter.DisposeAsync().AsTask().GetAwaiter().GetResult()
+            );
         app.Use(
             async (context, next) =>
             {
@@ -55,6 +72,10 @@ internal sealed partial class WebUIChannel(
                 }
                 catch (OperationCanceledException)
                     when (context.RequestAborted.IsCancellationRequested) { }
+                catch (AgentFrozenException error) when (!context.Response.HasStarted)
+                {
+                    await FrozenConflict(error).ExecuteAsync(context);
+                }
                 catch (WebUiAccessException) when (!context.Response.HasStarted)
                 {
                     await Results
@@ -127,6 +148,7 @@ internal sealed partial class WebUIChannel(
             (HttpRequest request) =>
                 Results.Ok(JsonData.WebNode(WebUiContract.Models(models, request.Query["current"])))
         );
+        RegisterTransferRoutes(app);
         RegisterSetupRoutes(app);
         RegisterSessionNodeRoutes(app);
         RegisterSessionExecRoutes(app);
@@ -150,6 +172,10 @@ internal sealed partial class WebUIChannel(
                 {
                     return Results.BadRequest(new JsonObject { ["error"] = error.Message });
                 }
+                using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                if (use is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                hosted = use.Owner;
                 return Results.Ok(
                     JsonData.WebNode(await hosted.UpdateCwdAsync(SessionWait.Text(body["cwd"])))
                 );
@@ -169,6 +195,10 @@ internal sealed partial class WebUIChannel(
                     var body =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Model settings must be an object.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    hosted = use.Owner;
                     return Results.Ok(
                         JsonData.WebNode(
                             await runtime.UpdateSettingsAsync(
@@ -190,6 +220,33 @@ internal sealed partial class WebUIChannel(
             }
         );
         app.MapPost(
+            "/api/sessions/{id}/acp-model",
+            async (string id, HttpRequest request) =>
+            {
+                if (!sessions.Accepting)
+                    return Results.StatusCode(503);
+                try
+                {
+                    var body =
+                        await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException("ACP model settings must be an object.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    await use.Owner.Entry.SaveLane.CommitSettingsAsync(
+                        new JsonObject { ["acpSelection"] = body },
+                        models
+                    );
+                    return Results.Ok(new JsonObject { ["session"] = use.Owner.BuildDto() });
+                }
+                catch (Exception error)
+                    when (error is JsonException or InvalidDataException or InvalidOperationException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+                }
+            }
+        );
+        app.MapPost(
             "/api/sessions/{id}/child-model",
             async (string id, HttpRequest request) =>
             {
@@ -203,6 +260,10 @@ internal sealed partial class WebUIChannel(
                     var body =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Child settings must be an object.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    hosted = use.Owner;
                     return Results.Ok(
                         JsonData.WebNode(
                             await hosted.UpdateSettingsAsync(
@@ -237,7 +298,9 @@ internal sealed partial class WebUIChannel(
         );
         new Foxwarm.Asr.AsrProxy(
             models.ConfigurationOwner,
-            app.Lifetime.ApplicationStopping
+            app.Lifetime.ApplicationStopping,
+            sessions.Capabilities.Egress,
+            sessions.UploadStaging
         ).Register(app);
         RegisterTerminalRoutes(app);
         RegisterAgentRoutes(app);
@@ -263,7 +326,7 @@ internal sealed partial class WebUIChannel(
             "/api/sessions/{id}/message",
             async (string id, HttpRequest request) =>
             {
-                var canonical = CatalogRoute(request);
+                var canonical = await CatalogRouteAsync(request);
                 if (!sessions.Accepting)
                     return Results.StatusCode(503);
                 JsonObject? input;
@@ -410,7 +473,9 @@ internal sealed partial class WebUIChannel(
                 try
                 {
                     SessionOwner? ingressOwner = null;
-                    if (MessageRouter.IsPresentationCommand(text))
+                    var presentation = MessageRouter.IsPresentationCommand(text);
+                    using var ingressUse = presentation ? null : await UseRouteOwnerAsync(request, id);
+                    if (presentation)
                     {
                         if (canonical is null)
                             return Results.NotFound(
@@ -419,7 +484,7 @@ internal sealed partial class WebUIChannel(
                     }
                     else
                     {
-                        var owner = await FindRouteAsync(request, id);
+                        var owner = ingressUse?.Owner;
                         if (owner is null)
                             return Results.NotFound(
                                 new JsonObject { ["error"] = "Session not found" }
@@ -463,6 +528,10 @@ internal sealed partial class WebUIChannel(
                     sessions.AttachWebUi(canonical!, ingressOwner);
                     if (ingressOwner is not null)
                         canonical = ingressOwner.Id;
+                    // Ordinary commands have no materialized input tied to the source. Target
+                    // resolution can need the source's memory; the router pins its actual operand.
+                    if (!hasUploads && scoped is null && MessageRouter.IsKnownCommand(text))
+                        ingressUse?.Dispose();
                     var result = await router.HandleMessageAsync(
                         new ChannelContext(canonical, "webui"),
                         new ChannelMessage(
@@ -488,6 +557,10 @@ internal sealed partial class WebUIChannel(
                         },
                         statusCode: 403
                     );
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error, savedFiles);
                 }
                 catch (UploadPreparationException error)
                 {
@@ -525,8 +598,9 @@ internal sealed partial class WebUIChannel(
                 }
             }
         );
-        app.MapGet(
+        app.MapMethods(
             "/api/webui/stream",
+            [HttpMethods.Get, HttpMethods.Connect],
             async (HttpContext context) =>
             {
                 if (!context.WebSockets.IsWebSocketRequest)
@@ -553,7 +627,7 @@ internal sealed partial class WebUIChannel(
                     return Results.Ok(
                         new JsonObject { ["stoppedCurrent"] = false, ["abortedInFlight"] = false }
                     );
-                if (!hosted.Metadata().Busy)
+                if (!hosted.Metadata().Busy && !hosted.Processing)
                     return Results.Ok(
                         new JsonObject { ["stoppedCurrent"] = false, ["abortedInFlight"] = false }
                     );
@@ -668,7 +742,15 @@ internal sealed partial class WebUIChannel(
             "/api/sessions/{id}/stream",
             async (string id, HttpContext context) =>
             {
-                var hosted = await FindRouteAsync(context.Request, id);
+                var admission = runtime.Manager.Admission;
+                using var connection = admission?.WebSockets.TryOpen();
+                if (admission is not null && connection is null)
+                {
+                    await Limits.RequestLimits.RefuseConnectionAsync(context);
+                    return;
+                }
+                using var use = await UseRouteOwnerAsync(context.Request, id);
+                var hosted = use?.Owner;
                 if (hosted is null)
                 {
                     context.Response.StatusCode = 404;
@@ -683,10 +765,11 @@ internal sealed partial class WebUIChannel(
                     context.RequestAborted,
                     app.Lifetime.ApplicationStopping
                 );
-                var (subscriptionId, reader) = hosted.Subscribe();
+                var (subscriptionId, reader) = hosted.Subscribe(dropped: () => { _ = lifetime.CancelAsync(); });
+                use!.Dispose(); // The installed subscriber now blocks retirement.
                 try
                 {
-                    await SendSse(context, new JsonObject { ["type"] = "connected" });
+                    await SendSse(context, new JsonObject { ["type"] = "connected" }, lifetime.Token);
                     await SendSse(
                         context,
                         new JsonObject
@@ -697,9 +780,9 @@ internal sealed partial class WebUIChannel(
                                     ? hosted.BuildDto()
                                     : scoped.Session(hosted.BuildDto())
                             ),
-                        }
+                        }, lifetime.Token
                     );
-                    await SendSse(context, WebUiContract.ToolCalls(hosted));
+                    await SendSse(context, WebUiContract.ToolCalls(hosted), lifetime.Token);
                     var available = reader.WaitToReadAsync(lifetime.Token).AsTask();
                     var keepAlive = Task.Delay(TimeSpan.FromSeconds(30), lifetime.Token);
                     var deleted = false;
@@ -742,7 +825,7 @@ internal sealed partial class WebUIChannel(
                                     payload["session"] = scoped.Session(session);
                                 await SendSse(
                                     context,
-                                    scoped is null ? payload : InputSender.Without(payload)!
+                                    scoped is null ? payload : InputSender.Without(payload)!, lifetime.Token
                                 );
                             }
                             if (item.Kind == SessionEventKind.Deleted)
@@ -810,27 +893,48 @@ internal sealed partial class WebUIChannel(
         if (RouteIdentity(request) is not { } id)
             return null;
         var scoped = WebUiAccess.Request(request);
-        var canonical = scoped?.Bind(id);
+        var canonical = scoped is null ? null : await runtime.Catalog.QueryAsync(() => scoped.Bind(id));
         var owner = await runtime.GetOwnerAsync(id, request.HttpContext.RequestAborted);
-        scoped?.Require(id);
+        if (scoped is not null)
+            await runtime.Catalog.QueryAsync(() => { scoped.Require(id); return true; });
         if (scoped is not null && owner?.Id != canonical)
             throw new WebUiAccessException();
         return owner;
     }
 
-    private string? CatalogRoute(HttpRequest request) =>
+    private sealed record RouteOwnerUse(SessionOwner Owner, IDisposable Lease) : IDisposable
+    {
+        public void Dispose() => Lease.Dispose();
+    }
+
+    // Resolve after reading the body. Retry only the unused lookup if retirement won.
+    // Ordinary mutations also register with deletion/shutdown; SSE and command dispatch
+    // only need residency here and manage their own subscription or operation lifetimes.
+    private async Task<RouteOwnerUse?> UseRouteOwnerAsync(HttpRequest request, string id, bool admitMutation = false)
+    {
+        while (await FindRouteAsync(request, id) is { } owner)
+        {
+            request.HttpContext.RequestAborted.ThrowIfCancellationRequested();
+            IDisposable? lease = admitMutation ? sessions.AdmitCurrentOwner(owner) : sessions.TryUseOwner(owner);
+            if (lease is not null)
+                return new(owner, lease);
+        }
+        return null;
+    }
+
+    private async Task<string?> CatalogRouteAsync(HttpRequest request) =>
         RouteIdentity(request) is { } id
-            ? SessionCatalog.Text(runtime.Catalog.Resolve(id)["sessionId"])
+            ? await runtime.Catalog.QueryAsync(() => SessionCatalog.Text(runtime.Catalog.Resolve(id)["sessionId"]))
             : null;
 
-    private static async Task SendSse(HttpContext context, JsonObject payload)
+    private static async Task SendSse(HttpContext context, JsonObject payload, CancellationToken token)
     {
         WebUiAccess.Request(context)?.Require();
         await context.Response.WriteAsync(
             "data: " + Foxwarm.Images.ImageTransport.Project(payload)!.ToJsonText() + "\n\n",
-            context.RequestAborted
+            token
         );
-        await context.Response.Body.FlushAsync(context.RequestAborted);
+        await context.Response.Body.FlushAsync(token);
     }
 
     static bool ReadInt(IQueryCollection query, string name, out int? value)

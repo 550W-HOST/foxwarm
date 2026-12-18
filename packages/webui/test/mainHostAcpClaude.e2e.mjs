@@ -59,6 +59,8 @@ const gateway = createServer(async (request, response) => {
       })
       const results = messages.slice(start + 1).flatMap(message => Array.isArray(message.content) ? message.content.filter(block => block.type === 'tool_result') : [])
       step = steps.get(key)?.[results.length] ?? { text: 'CLAUDE-UNSCRIPTED' }
+      // Runs once, before the model's answer: for example input sent while the turn runs.
+      if (step.before && !step.started) { step.started = true; await step.before() }
     }
     if (step.status) {
       response.writeHead(step.status, { 'content-type': 'application/json', 'retry-after': '0' })
@@ -166,11 +168,52 @@ try {
   assert(JSON.stringify(second.requests[0].system).includes('CLAUDE-APPEND-MARKER'), 'instructions on resume')
   assert.equal(second.state.session.externalRuntime?.status, 'complete')
 
+  // Input sent while a turn runs reaches the model in the next Foxwarm tool result, also after a
+  // large text result, and opens no further turn. Every result shows the model the formatted text,
+  // not structuredContent JSON.
+  const small = join(fixture.work, 'claude-small.txt'), large = join(fixture.work, 'claude-large.txt')
+  await writeFile(small, 'CLAUDE-SMALL-RESULT\n')
+  await writeFile(large, Array.from({ length: 300 }, (_, line) => 'CLAUDE-LARGE-' + String(line).padStart(4, '0') + ' ' + '狐'.repeat(100)).join('\n'))
+  const send = text => async () => assert.equal((await fixture.api('POST', route + '/message', { text })).status, 202)
+  const steered = await turn('steer', [
+    { before: send('CLAUDE-STEER-ONE'), tool: 'mcp__foxwarm__read', input: { filePath: small } },
+    { before: send('CLAUDE-STEER-TWO'), tool: 'mcp__foxwarm__read', input: { filePath: large } },
+    { tool: 'mcp__foxwarm__read', input: { filePath: small } },
+    { text: 'CLAUDE-DONE-steer' },
+  ])
+  const reads = resultsOf(steered.requests.slice(-1)).slice(-3).map(block => JSON.stringify(block.content))
+  assert(reads[2].includes('CLAUDE-SMALL-RESULT\\n---\\nFile has 1 line.') && !reads[2].includes('\\"output\\"'), 'formatted text of a plain result: ' + reads[2].slice(0, 800))
+  assert(reads[0].includes('CLAUDE-SMALL-RESULT') && reads[0].includes('CLAUDE-STEER-ONE'), 'input after a small result: ' + reads[0].slice(0, 800))
+  assert(reads[1].includes('CLAUDE-LARGE-0299') && reads[1].includes('CLAUDE-STEER-TWO'), 'input after a large result: ' + reads[1].slice(0, 400) + ' … ' + reads[1].slice(-800))
+  const steeredText = JSON.stringify(steered.state.messages)
+  for (const marker of ['CLAUDE-STEER-ONE', 'CLAUDE-STEER-TWO']) assert.equal(steeredText.split(marker).length, 2, marker + ' recorded once')
+  assert(steeredText.indexOf('CLAUDE-STEER-TWO') < steeredText.indexOf('CLAUDE-DONE-steer') && !steeredText.includes('CLAUDE-UNSCRIPTED'), 'no further turn')
+  assert.equal(steered.state.session.externalRuntime?.status, 'complete')
+
   // A leading slash reaches the model as text instead of running a command.
   const slash = await turn('three', [{ text: 'CLAUDE-DONE-three' }], '/security-review CLAUDE-QUALIFY:three')
   const lastUser = JSON.stringify(slash.requests[0].messages.filter(message => message.role === 'user' && JSON.stringify(message.content).includes('CLAUDE-QUALIFY:three')).at(-1))
   assert(lastUser.includes('/security-review CLAUDE-QUALIFY:three'), 'slash text kept: ' + lastUser.slice(0, 400))
   assert.equal(slash.state.session.externalRuntime?.status, 'complete')
+
+  // The adapter offers aliases, then reports the concrete model at init and on usage updates.
+  const options = checkpoint.configOptions
+  assert(options.model.options.some(choice => choice.value === 'sonnet'), JSON.stringify(options))
+  assert.equal(options.mode, undefined)
+  assert.equal((await fixture.api('POST', route + '/acp-model', { model: 'sonnet' })).status, 200)
+  const switched = await turn('switch', [{ text: 'CLAUDE-DONE-switch' }])
+  const changed = switched.state.session.externalRuntime
+  assert.match(switched.requests[0].model, /sonnet/)
+  assert.equal(changed.configOptions.model.currentValue, 'sonnet')
+  assert.notEqual(changed.model, 'default')
+  assert(changed.configOptions.thoughtLevel.options.some(choice => choice.value === 'low'))
+  assert.equal((await fixture.api('POST', route + '/acp-model', { thoughtLevel: 'low' })).status, 200)
+  const effort = await turn('effort', [{ text: 'CLAUDE-DONE-effort' }])
+  assert.equal(effort.state.session.externalRuntime.thoughtLevel, 'low')
+  assert.match(effort.requests[0].model, /sonnet/)
+  assert.equal(effort.requests[0].output_config?.effort, 'low')
+  assert(effort.state.session.externalRuntime.lastResult.usage.inputTokens > 0)
+  assert.equal(effort.state.session.externalRuntime.lastResult.cost.currency, 'USD')
 
   // A model error interrupts the turn; the adapter's streamed copy of it is not kept as text.
   const failed = await turn('four', [{ status: 429 }])

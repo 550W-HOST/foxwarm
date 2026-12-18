@@ -23,6 +23,7 @@ internal sealed record ToolScriptContext(
     string? SourceNode = null
 )
 {
+    internal GrantedToolScript? Grant { get; init; }
     // The unattended delivery owns this cancellation through nested VMs and host effects.
     internal CancellationToken Shutdown { get; init; }
     internal string? ToolScriptRunId { get; set; }
@@ -31,6 +32,10 @@ internal sealed record ToolScriptContext(
     // Present only for an attended top-level run_script/continue_script call, whose background
     // run may outlast the call's wait and continue on its own.
     internal ToolScriptDetach? Detach { get; init; }
+
+    // Started by a call of a running script: it runs within its root run's ToolScript slot,
+    // which that run holds while it waits for this call.
+    internal bool Nested { get; init; }
 
     // The runnable skill whose entry this run starts (`ctl skill run`); its record keeps the
     // provenance. Continuations resume the snapshot and never reread the entry.

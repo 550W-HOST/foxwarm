@@ -3,6 +3,8 @@
 export default {
   'proposals.title': 'Proposals',
   'proposals.refresh': 'Refresh',
+  'proposals.error.fileChanged': 'The file has changed. Refresh the proposal to review it against the current version.',
+  'proposals.error.storageLimit': 'This change exceeds the storage limit for Agent files.',
   'proposals.loading': 'Loading proposals…',
   'proposals.count': { one: '{count} proposal', other: '{count} proposals' },
   'proposals.status.open': 'Open',
@@ -14,6 +16,8 @@ export default {
   'proposals.kind.note': 'Note',
   'proposals.edited': 'Edited',
   'proposals.source.review': 'Review',
+  'proposals.source.direct': 'Direct submission',
+  'proposals.sharedSkills': 'Shared skills',
   'proposals.source.facts': 'Fact promotion',
   'proposals.fromSession': 'From {session}',
   'proposals.proposedAgain': { one: 'Proposed again once', other: 'Proposed again {count} times' },

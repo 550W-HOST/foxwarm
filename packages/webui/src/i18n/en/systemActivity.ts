@@ -55,6 +55,9 @@ export default {
   'systemActivity.detail.session': 'Session',
   'systemActivity.detail.deleted': 'Deleted',
   'systemActivity.detail.scriptRun': 'Script run',
+  'systemActivity.detail.requester': 'Requested by',
+  'systemActivity.detail.connection': 'MCP connection',
+  'systemActivity.detail.runner': 'Execution Session',
   'systemActivity.detail.duration': 'Duration',
 
   'systemActivity.kind.changes': 'Changes',
@@ -85,6 +88,7 @@ export default {
   'systemActivity.origin.model': 'Session turns',
   'systemActivity.origin.timerScript': 'Timer scripts',
   'systemActivity.origin.webhookScript': 'Webhook scripts',
+  'systemActivity.origin.grantScript': 'Granted skills',
   'systemActivity.origin.externalMcp': 'External MCP clients',
 
   'systemActivity.outcome.ok': 'Completed',
@@ -112,6 +116,8 @@ export default {
   'systemActivity.initiator.timer': 'Timer',
   'systemActivity.initiator.webhookNamed': 'Webhook {webhook}',
   'systemActivity.initiator.webhook': 'Webhook',
+  'systemActivity.initiator.grantNamed': 'Skill grant {grant}',
+  'systemActivity.initiator.grant': 'Skill grant',
   'systemActivity.initiator.mcpClientNamed': 'MCP client {client}',
   'systemActivity.initiator.mcpClient': 'MCP client',
   'systemActivity.initiator.mcpServerNamed': 'MCP server {server}',
@@ -127,6 +133,7 @@ export default {
   'systemActivity.initiatorKind.task': 'Tasks',
   'systemActivity.initiatorKind.timer': 'Timers',
   'systemActivity.initiatorKind.webhook': 'Webhooks',
+  'systemActivity.initiatorKind.grant': 'Skill grants',
   'systemActivity.initiatorKind.mcpClient': 'MCP clients',
   'systemActivity.initiatorKind.mcpServer': 'MCP servers',
   'systemActivity.initiatorKind.trigger': 'Triggers',
@@ -152,4 +159,5 @@ export default {
   'systemActivity.rule.global': 'Global rules',
   'systemActivity.rule.agent': 'Agent {agent} rules',
   'systemActivity.rule.defaultAction': 'Default action',
+  'systemActivity.rule.ceiling': 'Operator restriction',
 } as const

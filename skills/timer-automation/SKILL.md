@@ -7,7 +7,7 @@ description: "Create, inspect, update, and delete Foxwarm session timers, includ
 
 Use this skill when you need to schedule future work for a session, inspect existing timers, modify a timer without recreating it, or remove a timer.
 
-Before polling an external service, check whether it can push. When it can (GitHub, Cloudflare and many monitors send webhooks) and Foxwarm is reachable from it, an inbound webhook reacts when the event happens and can run the same kind of quiet handler script. Webhooks are access identities that the user adds in Setup › Config, described in the `access-control` skill (`ctl skill load access-control references/identities.md`); agents cannot create them, so propose the configuration instead. Keep polling timers for sources that cannot push, for instances the source cannot reach, and as an infrequent check for deliveries a webhook missed.
+Before polling an external service, check whether it can push. When it can (GitHub, Cloudflare and many monitors send webhooks) and Foxwarm is reachable from it, an inbound webhook reacts when the event happens and can run the same kind of quiet handler script. Webhooks are access identities that the user adds in Management Center › Config file, described in the `access-control` skill (`ctl skill load access-control references/identities.md`); agents cannot create them, so propose the configuration instead. Keep polling timers for sources that cannot push, for instances the source cannot reach, and as an infrequent check for deliveries a webhook missed.
 
 Timers are managed with the `ctl timer` commands. `ctl timer --help` lists them and `ctl timer <verb> --help` shows each command's options.
 
@@ -82,10 +82,18 @@ For `update_timer`, omit schedule fields when you only want to change metadata s
 
 Set `action: "toolscript"` and supply a complete `script` specification instead of a message. These timers must belong to the calling Session. Message timers retain the default `action: "message"`, including their existing other-Session and new-Session targets.
 
+<foxwarm-if master-node="true">
 ```text
 timer create --action toolscript --cron '*/10 * * * *' --script @script
   values: { "script": { "node": "master", "filePath": "checks/monitor.py", "args": {"check": "disk"} } }
 ```
+</foxwarm-if>
+<foxwarm-if master-node="false">
+```text
+timer create --action toolscript --cron '*/10 * * * *' --script @script
+  values: { "script": { "node": "devbox", "filePath": "checks/monitor.py", "args": {"check": "disk"} } }
+```
+</foxwarm-if>
 
 `script` accepts the normal `run_script` source/input fields: `code` or `filePath`, source `node`, `args` or `argsJson`, `mode`, and `timeoutSecs`. Files are read and authorized anew at firing. Omitted/current source Node and relative paths use the owner's current routing; explicit source selection does not change VM placement or nested tools' default Node. Inline code cannot specify a source Node. A supplied replacement `script` replaces the whole specification, not individual keys. Switching action requires its new payload and clears stale fields. `newSession` target fields apply only to message timers.
 
@@ -95,7 +103,7 @@ Checks in the Main server process can progress during an owner model request. Wo
 
 ## Cron Syntax
 
-Foxwarm timer cron scheduling uses the installed `node-schedule` package, which parses cron strings with `cron-parser`.
+Foxwarm accepts five cron fields, or six with seconds first.
 
 Accepted shape:
 
@@ -118,8 +126,8 @@ Useful supported forms include:
 - Month/day aliases: `JAN`, `MON`
 - `?` in day-of-month/day-of-week fields
 - `#` for nth weekday of the month, e.g. `0 0 * * 2#3` for the third Tuesday
-- Predefined macros supported by `cron-parser`: `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`
-- `L` is supported by the actual parser/runtime in this project:
+- Predefined macros: `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`
+- Last occurrences with `L`:
   - day-of-month `L`: last day of the month, e.g. `0 0 L * *` or `0 0 0 L * *`
   - day-of-week `1L`-`7L`: last given weekday of the month, e.g. `0 0 0 * * 1L` for the last Monday
 
@@ -127,6 +135,5 @@ Unsupported / caveats:
 
 - `W` (nearest weekday) is not supported.
 - `@reboot` is not supported.
-- Older `node-schedule` README text may say `L` is unsupported, but this project's installed runtime (`node-schedule` with `cron-parser`) accepts and schedules `L`; Foxwarm has regression tests for this behavior.
 
 If a cron expression is invalid, `create_timer` / `update_timer` fail with a clear invalid cron error instead of creating a broken timer.

@@ -11,6 +11,8 @@ internal sealed partial class SessionCatalog
     // Session. They are retired: dropped on open, while their unused `sidebar_parent`
     // column stays so the schema version is unchanged. The recency-ordered tree-mode group
     // indexes are retired with them; tree-mode group pages use the subtree activity indexes.
+    // The saved manual order's indexes are retired too: the Sidebar no longer has a manual
+    // order, and its `sidebar_order` column stays, neither read nor written.
     private const string RetiredSidebarSql = """
     DROP TRIGGER IF EXISTS session_catalog_sidebar_insert;
     DROP TRIGGER IF EXISTS session_catalog_sidebar_delete;
@@ -25,6 +27,13 @@ internal sealed partial class SessionCatalog
     DROP INDEX IF EXISTS idx_session_catalog_agent_root_default;
     DROP INDEX IF EXISTS idx_session_catalog_node_root_default;
     DROP INDEX IF EXISTS idx_session_catalog_node_root_time;
+    DROP INDEX IF EXISTS idx_session_catalog_root_default;
+    DROP INDEX IF EXISTS idx_session_catalog_parent_default;
+    DROP INDEX IF EXISTS idx_session_catalog_parent_agent_default;
+    DROP INDEX IF EXISTS idx_session_catalog_root_activity_default;
+    DROP INDEX IF EXISTS idx_session_catalog_parent_activity_default;
+    DROP INDEX IF EXISTS idx_session_catalog_agent_root_activity_default;
+    DROP INDEX IF EXISTS idx_session_catalog_node_root_activity_default;
 """;
 
     // Additive objects on the version-3 catalog. Older Mains ignore them, and their row
@@ -105,7 +114,7 @@ internal sealed partial class SessionCatalog
     /// Flat counts every unpinned row. Maintained counts minus the pinned rows, which
     /// form their own Sidebar section.
     /// </summary>
-    internal Dictionary<string, long> GroupCounts(string by, bool tree)
+    public Dictionary<string, long> GroupCounts(string by, bool tree)
     {
         var column = GroupColumn(by);
         lock (gate)
@@ -145,27 +154,25 @@ internal sealed partial class SessionCatalog
     /// One keyset page of a group's members in Sidebar order: unpinned top-level rows in
     /// tree modes, every unpinned row in Flat.
     /// </summary>
-    internal CatalogPage GroupPage(string by, string key, string mode, int limit, JsonArray? after)
+    public CatalogPage GroupPage(string by, string key, string mode, int limit, JsonArray? after)
     {
         var column = GroupColumn(by);
         var tree = mode != "flat-time";
         lock (gate)
         {
             // Tree modes order members by subtree activity, Flat by each Session's own time.
-            var columns = OrderColumns(mode, true, tree);
+            var columns = OrderColumns(true, tree);
             var args = new List<object?>();
             string Param(object? value)
             {
                 args.Add(value);
                 return "$p" + (args.Count - 1);
             }
-            var index = (by, mode) switch
+            var index = (by, tree) switch
             {
-                ("agent", "default") => "idx_session_catalog_agent_root_activity_default",
-                ("agent", "time") => "idx_session_catalog_agent_root_activity",
-                ("agent", _) => "idx_session_catalog_agent_time",
-                ("node", "default") => "idx_session_catalog_node_root_activity_default",
-                ("node", "time") => "idx_session_catalog_node_root_activity",
+                ("agent", true) => "idx_session_catalog_agent_root_activity",
+                ("agent", false) => "idx_session_catalog_agent_time",
+                (_, true) => "idx_session_catalog_node_root_activity",
                 _ => "idx_session_catalog_node_time",
             };
             // Both term forms are stated so either the partial or the generated-column index applies.
@@ -249,7 +256,7 @@ internal sealed partial class SessionCatalog
     /// top-level rows in tree modes, the newest own time of its rows in Flat. Archived members
     /// count; groups without members are absent.
     /// </summary>
-    internal Dictionary<string, double> GroupTimes(string by, bool tree, string[] keys)
+    public Dictionary<string, double> GroupTimes(string by, bool tree, string[] keys)
     {
         var column = GroupColumn(by);
         var (index, rank, terms) = GroupTimeIndex(by, tree);
@@ -269,7 +276,7 @@ internal sealed partial class SessionCatalog
     /// <paramref name="since"/> (subtree activity in tree modes, own time in Flat), counting at
     /// most <paramref name="cap"/> through one bounded indexed seek per group.
     /// </summary>
-    internal Dictionary<string, int> RecentGroupCounts(
+    public Dictionary<string, int> RecentGroupCounts(
         string by,
         bool tree,
         string[] keys,
@@ -289,7 +296,7 @@ internal sealed partial class SessionCatalog
     }
 
     /// <summary>The group key (Agent or current Node) of each existing row.</summary>
-    internal Dictionary<string, string> GroupKeys(string[] ids, string by)
+    public Dictionary<string, string> GroupKeys(string[] ids, string by)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         if (ids.Length == 0)

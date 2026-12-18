@@ -185,7 +185,7 @@ public sealed partial class LocalSessionTurnHost
                             result.ConfirmedSteeringParent
                             && !registered.Token.IsCancellationRequested
                             && entry.WithState(state =>
-                                !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
+                                !entry.TurnsPaused && !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
                             )
                         )
                         {
@@ -257,7 +257,7 @@ public sealed partial class LocalSessionTurnHost
                         if (
                             Closing
                             || !entry.WithState(state =>
-                                !state.Stopping
+                                !entry.TurnsPaused && !state.Stopping
                                 && !state.Meta.ContainsKey("runQueuedAfterStop")
                                 && state.Queue.Any(SessionTurnRunner.Deliverable)
                             )
@@ -290,7 +290,7 @@ public sealed partial class LocalSessionTurnHost
                         )
                     );
                     if (tools is SessionToolExecutor batchTools)
-                        batchTools.BeginBatch(appended[^1]);
+                        batchTools.BeginBatch(appended[^1], result);
                     var toolParts = await ExecuteToolBatchAsync(
                             ToolCallControls.Plan(calls),
                             registered.Token
@@ -374,6 +374,15 @@ public sealed partial class LocalSessionTurnHost
                                 && compactTools.BatchCompacted,
                         };
                     AssertCanContinue();
+                    // Only the committed batch can tell us whether a wait or end-turn took
+                    // effect. Once it continues, the input and maintenance safe points are
+                    // already preparation for the next request.
+                    if (
+                        iteration + 1 < maxToolIterations
+                        && !registered.Token.IsCancellationRequested
+                        && chat is RequestChatService next
+                    )
+                        next.BeginPreparation();
                     await ContinueAfterResultAsync(result, registered.Token).ConfigureAwait(false);
                     if (iteration + 1 >= maxToolIterations)
                         throw new ToolLoopLimitException(maxToolIterations);
@@ -461,7 +470,8 @@ public sealed partial class LocalSessionTurnHost
     internal async Task<IReadOnlyList<JsonObject>> AppendHistoryMessageStrictAsync(
         JsonObject? message,
         JsonObject? usage = null,
-        JsonObject? externalRuntime = null
+        JsonObject? externalRuntime = null,
+        JsonObject? acpControls = null
     )
     {
         if (message is not null && store is ISessionAuthority persistent)
@@ -476,7 +486,8 @@ public sealed partial class LocalSessionTurnHost
                     finalizing: false,
                     clock,
                     usage,
-                    externalRuntime
+                    externalRuntime,
+                    acpControls
                 )
             )
             .ConfigureAwait(false);
@@ -757,7 +768,7 @@ public sealed partial class LocalSessionTurnHost
     )
     {
         var rawMessages = new List<JsonObject>();
-        var historyEmpty = state.History.Count == 0;
+        var historyEmpty = state.History.Count == 0 && !state.AuthorityEnvelope.ContainsKey(AcpHistory.Key);
         var committedAnyInput = false;
         updateLastMessageTime = false;
         foreach (var item in selectedItems)
@@ -831,7 +842,8 @@ public sealed partial class LocalSessionTurnHost
         bool finalizing,
         Func<long> clock,
         JsonObject? usage = null,
-        JsonObject? externalRuntime = null
+        JsonObject? externalRuntime = null,
+        JsonObject? acpControls = null
     )
     {
         var capturedNextSeq = state.NextMessageSeq;
@@ -884,6 +896,19 @@ public sealed partial class LocalSessionTurnHost
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
+        // The external checkpoint has a closed version-2 schema. Keep the optional menus
+        // beside it, staged and published by exactly the same save.
+        if (acpControls is not null)
+        {
+            if (acpControls["configOptions"] is null && acpControls["appliedSelection"] is null)
+                stagedEnvelope.Remove("acpControls");
+            else
+            {
+                var controls = (JsonObject)acpControls.DeepClone();
+                controls["promptCacheKey"] = stagedEnvelope["promptCacheKey"]?.DeepClone();
+                stagedEnvelope["acpControls"] = controls;
+            }
+        }
         if (ExternalRuntimeState.IsExternal(stagedEnvelope))
         {
             var latestUser =
@@ -975,6 +1000,13 @@ public sealed partial class LocalSessionTurnHost
                     live.AuthorityEnvelope["externalRuntime"] = stagedEnvelope[
                         "externalRuntime"
                     ]!.DeepClone();
+                if (acpControls is not null)
+                {
+                    if (stagedEnvelope["acpControls"] is { } controls)
+                        live.AuthorityEnvelope["acpControls"] = controls.DeepClone();
+                    else
+                        live.AuthorityEnvelope.Remove("acpControls");
+                }
                 if (usage is not null)
                     live.AuthorityEnvelope["stats"] = stagedEnvelope["stats"]!.DeepClone();
                 if (stagedEnvelope["childHandoffState"] is null)

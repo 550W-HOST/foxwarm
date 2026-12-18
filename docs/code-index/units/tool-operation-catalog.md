@@ -12,7 +12,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 
 | Op | Resources (selector) | Attributes (`with`) | Derived from |
 | --- | --- | --- | --- |
-| `env.read` | Node (`node`), path (`path`) | — | the execution, delivery or source Node; `WorkspaceTools.AuthorizationFacts`, `CopyAuthorizationPaths`, `MemoryTools.AuthorizationFacts`; Agent memory directories (tree legs) for `create_agent` `inheritMemory` and `move_session` `createAgentInheritMemory` |
+| `env.read` | Node (`node`), path (`path`) | — | the execution, delivery or source Node; `WorkspaceTools.AuthorizationFacts`, `CopyAuthorizationPaths`, `MemoryTools.AuthorizationFacts`; Agent memory directories (tree legs) for `create_agent` `inheritMemory` and `move_session` `createAgentInheritMemory`, on master or, over an Agent store, on the endpoint `@agent` with store paths (`memory-node`, [Agent store](./hosted-agent-store.md#d-agent-store-consumers)) |
 | `env.write` | Node, path | — | the same; one op per patch Add, Update or Delete header |
 | `env.exec` | Node, cwd (`path`) | — | execution Node, `exec.cwd` |
 | `env.browser` | Node | — | execution Node of `browser_*` |
@@ -30,9 +30,10 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `session.control` | target Session | `change: stop\|rename\|archive\|compact\|snapshot\|settings` | the per-tool `sessionId` |
 | `session.manage` | target Session, new parent, new Agent | `change: reparent\|move\|delete` | `update-parent`, `move_session`, `delete_session`, `create_agent` `convertSession` |
 | `history.read` | target Session | `mode: exact\|vector` | archive tools, exact recall, Session-scoped vector recall |
-| `history.search` | target Agent (always the caller's own) | — | vector `recall` with `scope: current-agent`; `recall` rejects `agentName` |
+| `history.search` | target Agent: `agentName`, else the caller's; `*` for every Agent | — | vector `recall` without a Session target ([cross-Agent recall](./vector-recall.md#d-vector-cross-agent-recall)). An every-Agent search matches any restrictive `targetAgent` selector; a grant holds only through an `id` pattern covering every Agent (`*`) |
 | `agent.list` | — | — | rows filtered |
 | `agent.view` | target Agent | — | `skill` and `run_skill` (an omitted target is the caller's Agent); the inherited Agent of `create_agent` / `set_agent_inherit` |
+| `skill.run_as` | target Agent | `grant` | `run_skill` using an explicit installation grant |
 | `agent.create` | prospective Agent | — | `create_agent`, `move_session(createAgent)` |
 | `agent.manage` | target Agent | `change: rules\|inherit\|describe\|export\|unfreeze` | `set_agent_rules`, `set_agent_inherit`, `update_agent`, [Agent transfer](./agent-export.md) |
 | `task.create` | — | `assigned` | normalized `task` action and owner presence |
@@ -61,7 +62,7 @@ An operation rule may use these selectors:
 - the caller selectors `agent`, `session` and `externalId`, on the global policy only, as today;
 - `node`: the existing Node selector;
 - `path`: `within` or `notWithin`, over the op's single path;
-- `targetSession` and `parent`: `{session: {self|sameAgent|relation}}` or `{id: [...]}`;
+- `targetSession` and `parent`: `{session: {self|sameAgent|agent|relation}}` or `{id: [...]}`;
 - `targetAgent`: `{self}`, `{descendant}` or `{id: [...]}`;
 - `task`: `{owned}` or `{created}`;
 - `channel`, `secret` (`anyOf`, `owned`), `mcp` (`server`, `tool`), `nodeTool`, `model`;
@@ -93,9 +94,10 @@ Notation:
 | `node:read` / `node:write` / `node:edit` | `env.read` / `env.write` / `env.write` per file | P |
 | `node:exec` | `env.exec(node, cwd)`; `[secret.use]` per `secretEnv` | P |
 | `node:browser_*`; custom Node tool; MCP tool | `env.browser`; `env.tool`; `mcp.call` | P |
+| `node:port_list`, `node:port_preview` ([Node HTTP previews](./node-previews.md)) | `env.tool(node, nodeTool)` of the target Node | P |
 | `run_script`, `start_toolscript_run` | from a file: `env.read(source)`; inline: **Self** | P; S `node:read` of the file source (master and remote); N each `call_tool`/`ctl()`; R `model-request`: `model.request` per host call, assessed as this invocation |
-| `continue_script` | **Self** | N; R `model-request` |
-| `run_skill` | `agent.view(skill-agent)`: the skill subsystem discloses the entry, or with `script` another ToolScript file of the skill, as `skill load` discloses `SKILL.md` | P; N each `call_tool`/`ctl()`; R `model-request`, assessed as this invocation (with `script` among its raw arguments). No source-read sub-request. |
+| `continue_script` | **Self** | N; R `model-request`; S `grant-admission` rechecks the original `run_skill` request before a granted continuation |
+| `run_skill` | `agent.view(skill-agent)`: the skill subsystem discloses the entry, or with `script` another ToolScript file of the skill, as `skill load` discloses `SKILL.md` | P; N each `call_tool`/`ctl()`; R `model-request`, assessed as this invocation (with `script` among its raw arguments). Grant help checks the same primary request before returning the public schema. No source-read sub-request. |
 | `list/get/cancel_toolscript_run`, `cancel_transfer`, `wait`, `image_crop` | **Self** (owner-scoped) | — |
 | `submit_compact_plan` | **Self** | S `argsFilePath` read, invalid-plan save and repair edit as Node read/write/edit |
 | `ctl` | front end | resolves to the target capability |
@@ -110,6 +112,7 @@ Notation:
 | `move_session` / `delete_session` | `session.manage(move)`, `[agent.create]`, `[env.read]`/`[env.write]` memory legs / `session.manage(delete)` | P |
 | `recall` | `history.read(target, mode)`, or `history.search` for Agent scope | P |
 | `get_archived_messages/blocks` | `history.read(exact)` | P |
+| `proposals` `proposeSkill` | `agent.view(caller-agent)` for [shared skill proposals](./proposals.md#shared-skill-proposals) | P; S `skill-read` as `skill load` for edits and additions to existing skills (the latter resolved at run time) |
 | `list_agents` / `skill` | `agent.list` / `agent.view`; `skill` `copy`: `agent.view(skill-agent)` for the files the skill subsystem discloses | P; `skill` `copy`: S `target-write`, one `node:<node>/write` per destination file, checked as the target leg of `copy_between_nodes` before the first write ([skills](./skills.md#skill-access)) |
 | `create_agent` | `agent.create`; `[agent.view(inherit)]`; `[session.create(kind: session)]` for the main Session (its ID, Node and runtime; none for `convertSession`); existing source: `[session.view(source)]`; missing source: `[session.create(kind: source)]` in its ID's Agent; tree `[env.read]` of the source Agent's and `[env.write]` of the new Agent's memory directory for `inheritMemory`; `[session.manage(move)]` of the source (default the caller) into the new Agent for `convertSession` | P. The missing-source creation without a main Session is a known defect; its fix updates the corpus. |
 | `set_agent_rules` / `set_agent_inherit` | `agent.manage(rules)` / `agent.manage(inherit)`, `[agent.view(inherit)]` | P. Subsumed: the `refreshSnapshots` refresh of the target Agent and inheriting Agents. |
@@ -119,7 +122,7 @@ Notation:
 | `node_create_auth_token` / `node_bootstrap_info` | `node.trust(credential)`, `env.write(master, filePath)` | P |
 | `node_pair_list` / `node_pair_approve` | `node.trust(pending)` / `node.trust(approve, node)`: the ID approval assigns | P |
 | `node_remove` | `node.trust(revoke)` per subtree member | P; R one `node_remove` request per member, a clone of the arguments with that `nodeId`, assessed inside the registry mutation scope before any revocation |
-| `read_memory` / other memory writers | `env.read(master)` / `env.write(master)` per file, under the memory directory of the Agent `agentName` names (the caller's when omitted; `MemoryTools.TargetAgent`, shared with the handler) | P. Padded `agentName` is rejected by the handler and its assessment (differential corpus). |
+| `read_memory` / other memory writers | `env.read(master)` / `env.write(master)` per file, under the memory directory of the Agent `agentName` names (the caller's when omitted; `MemoryTools.TargetAgent`, shared with the handler); over an Agent store `env.read(@agent)` / `env.write(@agent)` with the path `<agent>/memory/<file>` | P. Padded `agentName` is rejected by the handler and its assessment (differential corpus). |
 | `send_file` | `env.read(node, filePath)`; `channel.send` or `session.deliver` | P. Subsumed: staging. |
 | `image_write_to_file` | `env.write(node, filePath)` | P |
 | `generate_image` | `image.generate` | P |
@@ -133,6 +136,8 @@ Notation:
 | `list_secrets` / `list_mcp_servers` | `secret.list` / `mcp.list` | P |
 | `mcp_config` | `mcp.manage(server)`, `[secret.use]` | P |
 | `mcp_notifications` | `mcp.subscribe(server, action)` | P; R reception recheck |
+
+The granted branch of `run_skill` derives `skill.run_as` from the policy's execution Agent and grant ID. For granted records, `list_toolscript_runs` and `get_toolscript_run` expose diagnostics to the execution Session and a safe projection to the requester. Only the requester may use `continue_script` or `cancel_toolscript_run`. Continuation crosses the original `run_skill` gate before resuming as the execution Session. Ordinary run operations remain owner-scoped.
 
 ## Inbound adapter mapping
 
@@ -148,10 +153,13 @@ From phase 3, inbound front ends map through the [adapter](./tool-operation-auth
 | `node select` | `node.select`, with the optional `get_default_cwd` sub-request |
 | Node tools, exec and exec result | `env.*` |
 | pairing | `node.trust` |
+| granted skill start, help, continuation | `skill.run_as` as the external caller's `run_skill` request |
 
 ## Coverage and conformance
 
 `OperationDeclarationCoverageTests` checks that registered capabilities have declarations and maps each authorization call site to the obligation inventory. Effect-owner checks outside the dispatch gate must be represented, and entries without a matching site fail the check. Report-only assessments and plumbing are listed separately. The inbound inventory maps direct external checks to their capabilities; external denials retain a generic error without attribution.
+
+The inventory includes the granted continuation's `run_skill` recheck. The optional `grant-runner-view` obligation gates runner details in explain responses.
 
 `OperationRulesTests.FactSources` checks that each declared resource has a source at enforcement. `OperationRulesTests` checks mixed-policy semantics, and `ToolAuthorizationEffectsTests.OperationRules` verifies actual dispatch, approval and attribution.
 

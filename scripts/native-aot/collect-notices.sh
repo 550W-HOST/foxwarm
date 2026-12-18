@@ -12,20 +12,26 @@ cp "$nuget/microsoft.aspnetcore.app.runtime.linux-musl-x64/10.0.14/LICENSE.txt" 
 cp "$nuget/microsoft.aspnetcore.app.runtime.linux-musl-x64/10.0.14/THIRD-PARTY-NOTICES.TXT" "$notices/aspnetcore-NOTICES.txt"
 # Record the actual Alpine versions; the accepted image's repositories are mutable.
 version() { apk info -v | sed -n "s/^$1-\([0-9].*\)-r[0-9]*$/\1/p"; }
-fetch() {
-    printf '%s %s\n' "$1" "$2" >> "$notices/SOURCES.txt"
-    wget -q -O "$notices/$1" "$2"
-    test -s "$notices/$1"
+notice_inputs="$(dirname "$0")/notices"
+copy_notice() {
+    if [ ! -s "$notice_inputs/$2" ]; then
+        printf 'Missing vendored notice for installed package version: %s\n' "$2" >&2
+        exit 1
+    fi
+    cp "$notice_inputs/$2" "$notices/$1"
+    printf '%s %s\n' "$1" "$3" >> "$notices/SOURCES.txt"
 }
-fetch musl-COPYRIGHT.txt "https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v$(version musl)"
-# Current ICU release tags retain the packaged version's dots.
+musl=$(version musl)
 icu=$(version icu-static)
-fetch ICU-LICENSE.txt "https://raw.githubusercontent.com/unicode-org/icu/release-$icu/LICENSE"
-fetch OpenSSL-LICENSE.txt "https://raw.githubusercontent.com/openssl/openssl/openssl-$(version openssl-libs-static)/LICENSE.txt"
-fetch zlib-LICENSE.txt "https://raw.githubusercontent.com/madler/zlib/v$(version zlib-static)/LICENSE"
+openssl=$(version openssl-libs-static)
+zlib=$(version zlib-static)
 gcc=$(version gcc)
-fetch GCC-COPYING3.txt "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-$gcc/COPYING3"
-fetch GCC-RUNTIME-EXCEPTION.txt "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-$gcc/COPYING.RUNTIME"
+copy_notice musl-COPYRIGHT.txt "musl-$musl.txt" "https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v$musl"
+copy_notice ICU-LICENSE.txt "icu-$icu.txt" "https://raw.githubusercontent.com/unicode-org/icu/release-$icu/LICENSE"
+copy_notice OpenSSL-LICENSE.txt "openssl-$openssl.txt" "https://raw.githubusercontent.com/openssl/openssl/openssl-$openssl/LICENSE.txt"
+copy_notice zlib-LICENSE.txt "zlib-$zlib.txt" "https://raw.githubusercontent.com/madler/zlib/v$zlib/LICENSE"
+copy_notice GCC-COPYING3.txt "gcc-$gcc-COPYING3.txt" "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-$gcc/COPYING3"
+copy_notice GCC-RUNTIME-EXCEPTION.txt "gcc-$gcc-COPYING.RUNTIME.txt" "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-$gcc/COPYING.RUNTIME"
 {
     printf 'SDK image input: %s\n' "$SDK_IMAGE"
     printf 'ICU data input: %s\n' "$ICU_DATA_PATH"

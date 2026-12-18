@@ -14,7 +14,7 @@ internal sealed record VectorConfiguration(
     string Source
 )
 {
-    internal static VectorConfiguration Capture(JsonObject? app)
+    internal static VectorConfiguration Capture(JsonObject? app, bool allowLegacyOllama = true)
     {
         app ??= new();
         var workers = app["dbWorkers"]?.GetValue<bool>() ?? true;
@@ -44,6 +44,8 @@ internal sealed record VectorConfiguration(
             );
         if (!app.ContainsKey("vector"))
         {
+            if (!allowLegacyOllama)
+                return Result(false, null, false, false, "disabled-default");
             var legacy = SessionWait.Text((app["llm"] as JsonObject)?["ollamaBaseUrl"]);
             if (legacy is null || SessionGoal.Trim(legacy).Length == 0)
                 return Result(false, null, false, false, "disabled-default");

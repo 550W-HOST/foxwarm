@@ -5,7 +5,8 @@ import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContext
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
-import { sessionPanelShortcutLabel } from '../sessionPanel'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
 
 type SendKeyMode = 'modEnter' | 'enter'
 
@@ -65,6 +66,7 @@ export default function SessionUiSettingsMenu({
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
   const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
+  const toolCardTitles = useToolCardTitleMode()
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -188,7 +190,7 @@ export default function SessionUiSettingsMenu({
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
             <div className="space-y-1">
               {onToggleSessionPanel && <button type="button" role="switch" aria-checked={sessionPanelOpen} data-session-menu-panel onClick={() => { setOpen(false); onToggleSessionPanel() }} className={toggleRowClass}>
-                <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{sessionPanelShortcutLabel()}</span></span>{toggle(sessionPanelOpen)}
+                <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{workbenchShortcutLabel('toggle-session-panel')}</span></span>{toggle(sessionPanelOpen)}
               </button>}
               <fieldset className="pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>
@@ -202,6 +204,19 @@ export default function SessionUiSettingsMenu({
                   ))}
                 </div>
               </fieldset>
+              {/* Detailed and Grouped only: Conversation headers keep their own purpose line. */}
+              {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="pb-2">
+                <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.toolTitles')}</legend>
+                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.toolTitles')}>
+                  {(['summary', 'command'] as const).map(mode => (
+                    <button key={mode} type="button" role="radio" aria-checked={toolCardTitles === mode} data-tool-titles={mode}
+                      onClick={() => writeToolCardTitleMode(mode)}
+                      className={`flex-1 rounded px-2 py-1 text-xs ${toolCardTitles === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}>
+                      {t(mode === 'summary' ? 'sessionMenu.toolTitles.summary' : 'sessionMenu.toolTitles.command')}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>}
               {timelineView === 'conversation' && <>
                 <button type="button" role="switch" aria-checked={showInterAgentMessages} onClick={() => onShowInterAgentMessagesChange(!showInterAgentMessages)} className={toggleRowClass}>
                   <span>{t('sessionMenu.showInterAgent')}</span>{toggle(showInterAgentMessages)}

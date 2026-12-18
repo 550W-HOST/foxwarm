@@ -1,3 +1,6 @@
+import type { CodeFolderTarget } from '../../../shared/src/codeFileTarget'
+import type { ManagementSection } from '../management/sections'
+
 export type WorkbenchTabBase = {
   id: string
   title: string
@@ -6,9 +9,11 @@ export type WorkbenchTabBase = {
 export type WorkbenchTab =
   | (WorkbenchTabBase & { type: 'chat'; sessionId: string; preview?: boolean })
   | (WorkbenchTabBase & { type: 'terminal'; terminalId?: string; nodeId?: string; cwd?: string; createMode?: 'new' | 'reuse' })
-  | (WorkbenchTabBase & { type: 'vscode'; nodeId: string; path: string })
-  /** The System page (Agents, Sessions, Nodes, Timers, Webhooks, Usage); its ID and type predate the page's name. */
-  | (WorkbenchTabBase & { type: 'agents'; section?: 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity' })
+  | (WorkbenchTabBase & { type: 'vscode' } & CodeFolderTarget)
+  /** The Management center and its shown section; its ID and type are the earlier System page's. */
+  | (WorkbenchTabBase & { type: 'agents'; section?: ManagementSection })
+  /** One Management section in its own tab (`manage:<section>`). */
+  | (WorkbenchTabBase & { type: 'manage'; section: ManagementSection })
   | (WorkbenchTabBase & {
       type: 'search'
       /** Browser-local draft metadata; archive results remain ephemeral to the tab instance. */
@@ -17,11 +22,9 @@ export type WorkbenchTab =
       searchSessionId?: string
       searchStarted?: boolean
       searchSubmittedQuery?: string
+      /** The submitted search as its title: the query, or a reference with its Session's name. */
+      searchTitle?: string
     })
-  | (WorkbenchTabBase & { type: 'logs' })
-  | (WorkbenchTabBase & { type: 'tasks' })
-  | (WorkbenchTabBase & { type: 'proposals' })
-  | (WorkbenchTabBase & { type: 'setup' })
 
 export type WorkbenchPaneNode = {
   id: string
@@ -42,6 +45,11 @@ export type WorkbenchSplitNode = {
 }
 
 export type WorkbenchLayoutNode = WorkbenchPaneNode | WorkbenchSplitNode
+
+export type WorkbenchPaneEdge = 'left' | 'right' | 'top' | 'bottom'
+
+/** A pane's box, either in the layout's unit square or in viewport pixels. */
+export type WorkbenchPaneRect = { left: number; top: number; right: number; bottom: number }
 
 export type WorkbenchPersistedState = {
   version: 4

@@ -21,6 +21,11 @@ internal sealed partial class SessionOwner
         Entry.WithState(state =>
         {
             var total = state.History.Count;
+            // Raw indices move when ACP retires a prefix. Its first sequence only advances;
+            // append-only Chat readers still use the ordinary semantic rewrite version.
+            var indexVersion = state.HistoryVersion;
+            if (ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
+                indexVersion += (total == 0 ? state.NextMessageSeq : state.History[0].Sequence ?? 1) - 1;
             static int? Integer(JsonObject args, string name, int min, int max)
             {
                 if (!args.ContainsKey(name))
@@ -63,13 +68,13 @@ internal sealed partial class SessionOwner
                     throw new InvalidDataException(
                         "historyVersion must be a nonnegative safe integer."
                     );
-                if ((start.HasValue || before.HasValue) && version != state.HistoryVersion)
+                if ((start.HasValue || before.HasValue) && version != indexVersion)
                     return new SessionViewPage(
                         0,
                         0,
                         total,
                         count,
-                        state.HistoryVersion,
+                        indexVersion,
                         RuntimeSnapshot(Metadata()),
                         [],
                         Stale: true
@@ -100,7 +105,7 @@ internal sealed partial class SessionOwner
                 end,
                 total,
                 count,
-                state.HistoryVersion,
+                indexVersion,
                 RuntimeSnapshot(Metadata()),
                 rows.ToArray()
             );
@@ -274,7 +279,9 @@ internal static class SessionStatus
         string Value(string key) => SessionWait.Text(status[key]) ?? status[key]?.ToJsonText() ?? "";
         static string Count(JsonNode? value) =>
             (SessionWait.Number(value) ?? 0).ToString("N0", System.Globalization.CultureInfo.CurrentCulture);
-        var node = status["node"]!.AsObject();
+        // Null for a Session without a Node, which only a runtime without master has.
+        var node = status["node"] as JsonObject;
+        var agentDirectory = status.ContainsKey("agentDirectory");
         var usage = status["lastUsage"] as JsonObject;
         var usageText = usage is null
             ? "none"
@@ -289,7 +296,15 @@ internal static class SessionStatus
         var children = (status["recentChildren"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var images = (long)(SessionWait.Number(status["images"]) ?? 0);
         return "📊 *Session Status*\n\n"
-            + $"- session id: `{Value("sessionId")}`\n- name: {SessionWait.Text(status["displayName"]) ?? "unset"}\n- agent id/name: `{Value("agent")}`\n- current node: `{SessionWait.Text(node["id"])}` (connected={(SessionCatalog.Flag(node["connected"]) ? "true" : "false")}, type={SessionWait.Text(node["type"])})\n- agent directory: `{Value("agentDirectory")}`\n- current cwd: {(SessionWait.Text(status["cwd"]) is { } cwd ? $"`{cwd}`" : $"not set (defaults to current node agent directory; master: `{Value("agentDirectory")}`)")}\n"
+            + $"- session id: `{Value("sessionId")}`\n- name: {SessionWait.Text(status["displayName"]) ?? "unset"}\n- agent id/name: `{Value("agent")}`\n"
+            + (
+                node is null
+                    ? "- current node: none\n"
+                    : $"- current node: `{SessionWait.Text(node["id"])}` (connected={(SessionCatalog.Flag(node["connected"]) ? "true" : "false")}, type={SessionWait.Text(node["type"])})\n"
+            )
+            // Without a master Node there is no Agent directory to show.
+            + (agentDirectory ? $"- agent directory: `{Value("agentDirectory")}`\n" : "")
+            + $"- current cwd: {(SessionWait.Text(status["cwd"]) is { } cwd ? $"`{cwd}`" : agentDirectory ? $"not set (defaults to current node agent directory; master: `{Value("agentDirectory")}`)" : "not set")}\n"
             + (
                 SessionWait.Text(status["parentSessionId"]) is { } parent
                     ? $"- parent session id: `{parent}`\n"
@@ -418,7 +433,7 @@ internal sealed partial class SessionManager
                 SessionCatalog.Text(Catalog.Resolve(targetId)["sessionId"])
                 ?? throw new InvalidDataException($"Session `{targetId}` not found.");
             var archived = action == "archive";
-            var change = ChangePresentation(catalog => catalog.Archive(canonical, archived));
+            var change = await ChangePresentationAsync(catalog => catalog.ArchiveAsync(canonical, archived));
             var changed = SessionWait.Number(change.Result["changedCount"]) is > 0;
             return Output(
                 changed
@@ -445,8 +460,8 @@ internal sealed partial class SessionManager
                 requestedParent = SessionGoal.Trim(requestedParent);
             }
             RequireParentChange(source.Agent, targetId, requestedParent);
-            var change = ChangePresentation(catalog =>
-                catalog.SetParent(targetId, requestedParent)
+            var change = await ChangePresentationAsync(catalog =>
+                catalog.SetParentAsync(targetId, requestedParent)
             );
             return new JsonObject
             {
@@ -522,12 +537,14 @@ internal sealed partial class SessionManager
         var children = administrator
             ? CatalogMetadataOffset(0, 10, parent: statusTarget.Id).Page
             : VisibleChildren(SessionVisibilityFor(source), statusTarget.Id, 10);
-        var currentNode = SessionWait.Text(dto["currentNode"])!;
+        // Null without a master Node when the Session has no Node of its own.
+        var currentNode = SessionWait.Text(dto["currentNode"]);
         var status = new JsonObject { ["sessionId"] = meta.Id };
         if (meta.DisplayName is not null)
             status["displayName"] = meta.DisplayName;
         status["agent"] = statusTarget.Agent;
-        status["node"] = new JsonObject
+        // Without a master Node, the Agent directory is not a path any tool reaches.
+        status["node"] = currentNode is null ? null : new JsonObject
         {
             ["id"] = currentNode,
             ["connected"] = NodeProviders.Connected(currentNode),
@@ -541,7 +558,8 @@ internal sealed partial class SessionManager
                             ?["type"]
                     ) ?? "unknown",
         };
-        status["agentDirectory"] = agents.AgentDirectory(statusTarget.Agent);
+        if (Capabilities.MasterNode)
+            status["agentDirectory"] = agents.AgentDirectory(statusTarget.Agent);
         // Without a Session cwd, commands start in the Node's default directory.
         if (currentCwd is string cwd && SessionGoal.Trim(cwd).Length > 0)
             status["cwd"] = SessionGoal.Trim(cwd);

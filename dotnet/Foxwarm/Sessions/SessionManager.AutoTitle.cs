@@ -40,10 +40,11 @@ internal sealed partial class SessionManager
             if (!Accepting || IsDeletionClaimed(owner.Id) || owner.Entry.Retired)
                 return;
             var lifetime = TrackCreation();
-            using (ExecutionContext.SuppressFlow())
+            MainLog.Detached(() =>
                 state.Pending = Task.Run(() =>
                     RunAutoTitleAsync(snapshot, selection.Exchange!, lifetime)
-                );
+                )
+            );
         }
         catch (Exception error)
         {
@@ -71,12 +72,17 @@ internal sealed partial class SessionManager
                 http,
                 clientOptions,
                 modelRouting,
+                Capabilities.Egress,
                 websockets: websockets,
                 journal: Journal,
                 diagnostics: diagnostics,
                 retryIntervals: models.GetRetryIntervals,
-                secrets: secrets
-            );
+                secrets: secrets,
+                traces: Traces
+            )
+            {
+                Overview = Overview,
+            };
             var captured = requests.Capture(
                 catalog,
                 selected.RawModel ?? catalog.DefaultKey,

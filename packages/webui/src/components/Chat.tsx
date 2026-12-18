@@ -1,6 +1,7 @@
-import { externalCostEstimate, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
+import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
+import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
-import { CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
+import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -11,6 +12,7 @@ import type { ModelOption } from './ChatComposer'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
 import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
+import { useMessageRevealRequests } from '../globalSearch'
 import ContextScrollbar from './ContextScrollbar'
 import ConversationTurnRail from './ConversationTurnRail'
 import { ActiveContextUsageLabel } from './ContextUsageLabel'
@@ -230,7 +232,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -239,13 +241,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const noControls = webUiIdentityMode || readOnly
   // Administrator only: a compaction card's review action goes to this Session's review bar.
   const reviewBlock = useMemo(() => webUiIdentityMode || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
+  const shouldAutoScrollRef = useRef(true)
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
   const {
-    messages: activeMessages, continuousMessages, continuousHistoryReady, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
+    messages: activeMessages, continuousMessages, continuousHistoryReady, windowedHistory, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
     persistentMemorySnapshot, memorySize, streamingAssistantDraft, toolScriptProgress, toolCallActivity,
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
-    pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings,
-  } = useChatConversationSync(sessionId, webUiIdentityMode, historyMode, initialContinuousAnchorSeq)
+    pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
+  } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
+  const historyMode = windowedHistory ? 'continuous' : sourceMode
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
   useEffect(() => {
     if (!onLatestUserInput) return
@@ -312,6 +316,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const searchHistoryDraftRef = useRef('')
   const searchHighlightName = `foxwarm-chat-search-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const parentSessionId = sessionRecord?.parentSessionId || null
+  // The frozen state and its Unfreeze follow the Agent that owns the Session now, not an old
+  // link's prefix: the loaded record, else an alias the caller already resolved.
+  const ownerAgent = sessionRecord ? sessionRecord.agent || sessionAgent(sessionRecord.id) : canonicalSessionId && canonicalSessionId !== sessionId ? sessionAgent(canonicalSessionId) : null
   const headerParent = parentSessionId ? {
     id: parentSessionId,
     label: resolveSessionName?.(parentSessionId) || parentSessionId,
@@ -331,7 +338,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Conversation's turn scrollbar replaces the native scrollbar while its index is loading
   // or loaded; with no turns or no index the native scrollbar returns.
   const turnRailEnabled = timelineView === 'conversation' && turnRailSetting
-  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', messages)
+  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', windowedHistory ? activeMessages : messages, windowedHistory ? sessionRecord?.historyVersion : undefined)
   const railTurns = conversationTurns.turns
   const showTurnRail = turnRailEnabled && historyMode === 'continuous' && !conversationTurns.failed && (railTurns === null || railTurns.length > 0)
   const showScrollbar = timelineView === 'conversation' ? !showTurnRail : contextScrollbarSettings.showScrollbar
@@ -350,7 +357,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [])
 
   const chatRootRef = useRef<HTMLDivElement>(null)
-  const shouldAutoScrollRef = useRef<boolean>(true)
   const pendingUserLeaveBottomRef = useRef(false)
   const touchScrollStartYRef = useRef<number | null>(null)
   const pointerScrollInteractionRef = useRef(false)
@@ -381,7 +387,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const pendingContextScrollbarNavigationRef = useRef<{ anchorKey: string; fraction: number } | null>(null)
   // A turn-scrollbar jump waiting for its turn to load or mount; `windowed` records that
   // its window was already requested and `loading` that Archive pages around it are loading.
-  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean } | null>(null)
+  // `flash` marks a global search jump, which highlights the message it reaches.
+  // `exact` (a global search jump) needs the sequence itself among the loaded rows, and `settle`
+  // reports whether its row was shown.
+  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean; flash?: boolean; exact?: boolean; settle?: (shown: boolean) => void } | null>(null)
   const pendingScrollToTrueTopRef = useRef(false)
   // A question card to place once the turn navigation toward its message has mounted it.
   const pendingQuestionRevealRef = useRef<string | null>(null)
@@ -831,8 +840,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [leaveBottomFollow, scrollToContextScrollbarAnchor, historyMode, messages])
 
   // Scrolls the first mounted row of a turn to the top. A turn row folded into an
-  // activity group resolves to the mounted row that contains it.
-  const scrollToTurn = useCallback((seq: number): boolean => {
+  // activity group resolves to the mounted row that contains it. `flash` highlights that row.
+  const scrollToTurn = useCallback((seq: number, flash = false): boolean => {
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline) return false
@@ -846,6 +855,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
     if (!target || !covered) return false
     container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 8
+    if (flash) flashExecLink(target)
     return true
   }, [])
 
@@ -924,6 +934,19 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }, [loadArchivePage, showContinuousWindow])
 
+  const showNewerHistory = useCallback(() => {
+    const { start, count } = continuousWindowRangeRef.current
+    const loaded = currentHistoryRef.current.messages
+    const end = start + count
+    // Keep one page of overlap for the reader. Advance within loaded rows before asking
+    // for another page; its insertion may evict the previous window's starting key.
+    const first = loaded[Math.max(start, end - CONTINUOUS_HISTORY_PAGE_SIZE)]
+    if (end < loaded.length) showContinuousWindow(getMessageStableKey(first, 0))
+    else if (windowedHistory) void loadArchivePage('later', rows => {
+      if (rows.length) showContinuousWindow(getMessageStableKey(first ?? rows[0], 0))
+    })
+  }, [loadArchivePage, showContinuousWindow, windowedHistory])
+
   useEffect(() => {
     const handleScroll = () => {
       const container = messagesContainerRef.current
@@ -949,7 +972,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archivePage.loading && !archivePage.error
         && (windowStart > 0 || archivePage.hasEarlier)
       const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < HISTORY_PRELOAD_DISTANCE_PX
-        && windowStart + windowCount < messages.length
+        && (windowStart + windowCount < messages.length || windowedHistory && archivePage.hasLater && !archivePage.loading && !archivePage.error)
 
       // Loaded items outside the mounted window are mounted before the window moves. An
       // earlier Archive page is still requested in the same buffer; it mounts whole on arrival.
@@ -970,7 +993,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             void loadEarlierArchivePage()
           }
         } else if (laterContinuous) {
-          showContinuousWindow(getMessageStableKey(messages[Math.min(messages.length - 1, windowStart + Math.max(100, windowCount - 100))], 0))
+          showNewerHistory()
         } else {
           // Active context is local: retain its existing native-event geometry priority.
           captureHistoryCommit()
@@ -1067,7 +1090,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   const updateSessionModel = useCallback(async (model: string | null) => {
     setModelBusy(true)
@@ -1171,8 +1194,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       },
     }
   }, [webUiIdentityMode, persistentMemorySnapshot])
-  const snapshotSystemMessage = historyMode === 'continuous' ? null : persistentSnapshotMessage
-
   const { start: continuousWindowStart, end: continuousWindowEnd } = useMemo(() => {
     let start = continuousWindowKey === null ? Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
       : Math.max(0, messages.findIndex(message => getMessageStableKey(message, 0) === continuousWindowKey))
@@ -1189,6 +1210,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
     return { start, end }
   }, [continuousWindowKey, continuousProtectedRange, historyMode, messages])
+  const snapshotSystemMessage = sourceMode === 'continuous' || windowedHistory && (archivePage.hasEarlier || continuousWindowStart > 0) ? null : persistentSnapshotMessage
   continuousWindowRangeRef.current = { start: continuousWindowStart, count: continuousWindowEnd - continuousWindowStart }
   const visibleMessages = useMemo(() => {
     if (historyMode === 'continuous') return messages.slice(continuousWindowStart, continuousWindowEnd)
@@ -1653,12 +1675,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useLayoutEffect(() => {
     const pending = pendingTurnNavigationRef.current
     if (!pending || historyMode !== 'continuous') return
-    if (scrollToTurn(pending.seq)) { pendingTurnNavigationRef.current = null; return }
+    // Continuous history keeps every loaded row, including ones the view folds or filters,
+    // so a loaded turn is found by its exact seq. An exact jump doesn't settle for the rows
+    // around a gap: its seq must be loaded, or it isn't in this projection.
+    const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
+    if ((!pending.exact || index >= 0) && scrollToTurn(pending.seq, pending.flash)) {
+      pendingTurnNavigationRef.current = null
+      pending.settle?.(true)
+      return
+    }
     // A loaded turn mounts with the rows around it; an unloaded one loads Archive pages
     // around its seq first. Scrubbing through unloaded history loads only where it stops.
-    // Continuous history keeps every loaded row, including ones the view folds or filters,
-    // so a loaded turn is found by its exact seq.
-    const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
     if (index >= 0) {
       if (pending.windowed) return
       pending.windowed = true
@@ -1668,22 +1695,31 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       return
     }
     if (pending.loading) return
-    // One load around the turn; a seq it does not contain is not a displayable row.
-    if (pending.loaded) { pendingTurnNavigationRef.current = null; return }
+    // One load around the turn; a seq it does not contain is not a displayable row (cleared
+    // or deleted history, which only the History view still reads).
+    // A message jump that finds no row returns the view to the latest messages from the page
+    // it loaded around the message.
+    if (pending.loaded) {
+      pendingTurnNavigationRef.current = null
+      if (pending.exact) handleBottomNavigation()
+      pending.settle?.(false)
+      return
+    }
     pending.loading = true
     if (turnLoadTimerRef.current !== null) window.clearTimeout(turnLoadTimerRef.current)
     turnLoadTimerRef.current = window.setTimeout(() => {
       turnLoadTimerRef.current = null
       if (pendingTurnNavigationRef.current !== pending) return
-      void loadArchivePage('around', undefined, pending.seq).then(() => {
+      const loaded = () => {
         if (pendingTurnNavigationRef.current !== pending) return
         pending.loading = false
         pending.loaded = true
         pending.windowed = false
         setTurnNavigationRevision(revision => revision + 1)
-      })
+      }
+      void loadArchivePage('around', undefined, pending.seq).then(loaded, loaded)
     }, 120)
-  }, [historyMode, loadArchivePage, messages, scrollToTurn, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
+  }, [handleBottomNavigation, historyMode, loadArchivePage, messages, scrollToTurn, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
 
   // A question's timeline card, for the dock: left alone when fully visible, otherwise its top
   // goes to the top of the visible timeline, below an overlaying header (the container's
@@ -1771,6 +1807,34 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     reachable: (record: QuestionRecord) => record.callSeq !== undefined && (historyMode === 'continuous' || questionMessageIndex(record) >= 0),
     reveal: revealQuestionCard,
   }), [historyMode, questionMessageIndex, revealQuestionCard])
+
+  // Global search opens a Session at a message (D-webui-global-search). Continuous history
+  // reaches an Archive sequence its projection holds, like the turn scrollbar; active history
+  // shows only a loaded message. Either way the jump settles once: shown (the row reached is
+  // highlighted briefly) or not, which sends the caller to the History view.
+  const [messageReveal, setMessageReveal] = useState<{ seq: number; nonce: number; settle: (shown: boolean) => void } | null>(null)
+  const messageRevealAppliedRef = useRef(0)
+  const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => {
+    if (historyMode === 'continuous') {
+      leaveBottomFollow()
+      pendingTurnNavigationRef.current = { seq, windowed: false, loading: false, flash: true, exact: true, settle }
+      setTurnNavigationRevision(revision => revision + 1)
+      return
+    }
+    const index = messages.findIndex(message => message.__meta?.seq === seq)
+    if (index < 0) { settle(false); return }
+    leaveBottomFollow()
+    showTimelineAround(messages[index])
+    if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
+    setMessageReveal(current => ({ seq, nonce: (current?.nonce ?? 0) + 1, settle }))
+  }, [historyMode, leaveBottomFollow, messages, showFullTimeline, showTimelineAround])
+  useLayoutEffect(() => {
+    if (!messageReveal || messageReveal.nonce === messageRevealAppliedRef.current) return
+    if (!scrollToTurn(messageReveal.seq, true)) return
+    messageRevealAppliedRef.current = messageReveal.nonce
+    messageReveal.settle(true)
+  }, [messageReveal, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
+  useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
 
   useEffect(() => {
     const content = messagesContentRef.current
@@ -2034,10 +2098,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Conversation draws the context usage label below the turn scrollbar, in the column the
   // rail reserves on desktop (the rail leaves its slot free), once active history is complete.
   const showConversationUsage = workbench && showTurnRail && !isMobile && isFullHistoryLoaded
+  const reportedContext = isExternalRuntime(sessionRecord?.runtime) ? externalContextUsage(sessionRecord?.externalRuntime?.lastResult) : undefined
   const contextLimit = useMemo(() => {
+    if (isExternalRuntime(sessionRecord?.runtime)) return null
     const currentModelKey = sessionRecord?.modelKey
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
-  }, [modelOptions, sessionRecord?.modelKey])
+  }, [modelOptions, sessionRecord?.modelKey, sessionRecord?.runtime])
 
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
@@ -2213,7 +2279,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               />}
               {showConversationUsage && (
                 <div className="foxwarm-context-usage-slot">
-                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} contextLimit={contextLimit} memorySize={webUiIdentityMode ? null : memorySize} />
+                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} contextLimit={contextLimit} reportedContext={reportedContext} memorySize={webUiIdentityMode ? null : memorySize} />
                 </div>
               )}
             </div>
@@ -2227,6 +2293,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 persistentMemorySnapshot={snapshotSystemMessage}
                 memorySize={webUiIdentityMode ? null : memorySize}
                 contextLimit={contextLimit}
+                reportedContext={reportedContext}
                 historyComplete={isFullHistoryLoaded}
                 containerId={chatMessageContainerId}
                 containerRef={messagesContainerRef}
@@ -2287,7 +2354,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               </ThreadCardHeightContext.Provider>
             </div>
             </HistoryCommit>
-            {historyMode === 'continuous' && archivePage.hasLater && <button type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={() => { void loadArchivePage('later') }}>{t('chat.history.loadNewer')}</button>}
+            {historyMode === 'continuous' && (archivePage.hasLater || windowedHistory && continuousWindowEnd < messages.length) && (
+              <button type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={event => {
+                if (!windowedHistory) { void loadArchivePage('later'); return }
+                // A focused button can be activated again after the previous page pushed it
+                // offscreen. Protect the reader at this page edge, not the previous one.
+                event.currentTarget.scrollIntoView({ block: 'nearest' })
+                showNewerHistory()
+              }}>{t('chat.history.loadNewer')}</button>
+            )}
             {displayingLatest && <ProcessingStatus
               key={sessionId}
               sessionBusy={sessionBusy}
@@ -2344,19 +2419,21 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       </div>
 
       {!readOnly && <ChatComposer
+        ownerAgent={ownerAgent}
         simple={surface === 'simple'}
         compactModelSelector={compactModelSelector}
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
         externalRuntimeLabel={externalRuntimeLabel(sessionRecord)}
-        externalCostEstimate={externalCostEstimate(sessionRecord?.externalRuntime?.lastResult)}
+        externalRuntime={sessionRecord?.externalRuntime}
+        onChangeAcpSelection={changeAcpSelection}
         webUiIdentityMode={webUiIdentityMode}
         currentNode={sessionRecord?.currentNode}
         onChangeNode={updateSessionNode}
         sessionMissing={sessionMissing}
         loading={loading}
         stopPending={pendingControl === 'stop' || !!sessionRecord?.runtimeState?.stopping}
-        sessionRunning={isSessionRuntimeActive({runtimeState: sessionRecord?.runtimeState, busy: sessionBusy})}
+        sessionRunning={isSessionRuntimeActive({runtimeState: sessionRecord?.runtimeState, busy: sessionBusy}) || !!sessionRecord?.runtimeState?.processing}
         onStop={webUiIdentityMode ? undefined : handleStop}
         asrAvailable={asrAvailable}
         modelOptions={modelOptions}

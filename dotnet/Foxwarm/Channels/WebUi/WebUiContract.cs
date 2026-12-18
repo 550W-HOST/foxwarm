@@ -86,6 +86,7 @@ internal static class WebUiContract
             SessionWait.Text(snapshot.AuthorityEnvelope["runtime"]) ?? "foxwarm",
             external
         );
+        AcpSessionOptions.Present(result, snapshot.AuthorityEnvelope);
         return result;
     }
 
@@ -159,6 +160,12 @@ internal static class WebUiContract
                 snapshot.Queue.Count(SessionCompactor.Ordinary) - preview.Count
             ),
         };
+        if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
+        {
+            result["windowedHistory"] = true;
+            result["hasEarlier"] = prefix > 0 || snapshot.AuthorityEnvelope.ContainsKey(AcpHistory.Key);
+            result["session"]!["latestMessageSeq"] = snapshot.NextMessageSeq - 1;
+        }
         return result;
     }
 
@@ -367,11 +374,12 @@ internal static class WebUiContract
                 config
                     .Options.Select(model =>
                     {
-                        return (JsonNode?)
+                        var option =
                             new JsonObject
                             {
                                 ["key"] = model.Key,
                                 ["label"] = model.Key,
+                                ["displayName"] = model.DisplayName,
                                 ["isDefault"] = model.Key == config.DefaultKey,
                                 ["contextLimit"] = model.ContextLimit,
                                 ["imageInput"] = model.ImageInput,
@@ -403,6 +411,16 @@ internal static class WebUiContract
                                         ? model.Configuration["cooldownMs"]?.DeepClone()
                                         : null,
                             };
+                        // Platform connections belong to the operator. Aliases inherit their
+                        // target's resolution but are not connections of their own.
+                        if (!model.IsPlatform && !model.IsVirtual && model.ProviderType != "alias")
+                        {
+                            if (model.Resolution?.EndpointService is { } service)
+                                option["service"] = service.Id;
+                            if (model.UpstreamModelId != model.ModelId)
+                                option["upstreamModelId"] = model.UpstreamModelId;
+                        }
+                        return (JsonNode?)option;
                     })
                     .ToArray()
             ),

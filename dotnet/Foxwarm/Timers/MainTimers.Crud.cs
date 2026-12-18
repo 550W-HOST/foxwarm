@@ -29,6 +29,17 @@ internal sealed partial class MainTimers
     /// <summary>Lists ordinary timers whose owner matches, with their recent run results.</summary>
     internal JsonArray ListAll(Func<string, bool> owner) => ListWhere(owner, recentRuns: true);
 
+    /// <summary>Ordinary timers that are not paused, or null while the store is unavailable.</summary>
+    internal int? ScheduledCount()
+    {
+        if (!loaded || unavailable is not null || closed)
+            return null;
+        lock (gate)
+            return records.Values.Count(record =>
+                !record.Internal && !record.Ambiguous && record.Ordinary && !record.Paused
+            );
+    }
+
     /// <summary>Returns one owned timer as shown in the timer list, with recent run results.</summary>
     internal JsonObject Detail(string id, string owner) => View(Get(id, owner), recentRuns: true);
 
@@ -60,6 +71,11 @@ internal sealed partial class MainTimers
     private JsonObject View(JsonObject row, bool recentRuns = false)
     {
         var view = (JsonObject)row.DeepClone();
+        if (schedulesWakeups)
+        {
+            view.Remove("scheduleGeneration");
+            view.Remove("settledNomination");
+        }
         if (ReportedModel is not null && Text(row["model"]) is { } model)
             view["model"] = ReportedModel(model);
         var runs = RecentRuns(row);
@@ -144,6 +160,11 @@ internal sealed partial class MainTimers
                             throw new InvalidDataException("Timer ID is ambiguous.");
                         index = position;
                     }
+                if (schedulesWakeups)
+                {
+                    updated["scheduleGeneration"] = checked((index < 0 ? 0 : ScheduleGeneration(rows[index]!.AsObject())) + 1);
+                    updated.Remove("settledNomination");
+                }
                 if (index < 0)
                     rows.Add(updated.DeepClone());
                 else

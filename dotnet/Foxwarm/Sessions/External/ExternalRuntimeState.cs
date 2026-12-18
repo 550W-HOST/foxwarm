@@ -189,12 +189,21 @@ internal static partial class ExternalRuntimeState
             );
         if (!IsExternalKind(runtime))
         {
-            if (root.ContainsKey("externalRuntime"))
+            if (
+                root.ContainsKey("externalRuntime")
+                || root.ContainsKey("acpSelection")
+                || root.ContainsKey("acpControls")
+            )
                 throw SessionAuthorityErrors.Invalid(
                     "Foxwarm Sessions cannot carry an external checkpoint."
                 );
             return;
         }
+        if (
+            root.ContainsKey(AcpHistory.Key)
+            && AcpHistory.Read(root, SessionWait.Number(root["nextMessageSeq"])).Count == 0
+        )
+            root.Remove(AcpHistory.Key);
         if (root["externalRuntime"] is not JsonObject checkpoint)
             throw SessionAuthorityErrors.Invalid(
                 "External runtime Session requires externalRuntime."
@@ -207,6 +216,20 @@ internal static partial class ExternalRuntimeState
             is not ("new" or "running" or "complete" or "interrupted")
         )
             throw SessionAuthorityErrors.Invalid("Invalid external runtime status.");
+        if (root.ContainsKey("acpSelection"))
+            AcpSessionOptions.ValidateSelection(root["acpSelection"]);
+        if (root.ContainsKey("acpControls"))
+        {
+            if (root["acpControls"] is not JsonObject controls)
+                throw SessionAuthorityErrors.Invalid("Invalid ACP configuration options.");
+            if (controls.ContainsKey("appliedSelection"))
+                AcpSessionOptions.ValidateSelection(controls["appliedSelection"]);
+            if (
+                SessionWait.Text(controls["promptCacheKey"])
+                != SessionWait.Text(root["promptCacheKey"])
+            )
+                root.Remove("acpControls"); // Clear on an earlier version-2 Main.
+        }
         foreach (
             var key in allowed.Where(key =>
                 key is not ("status" or "submittedThroughSeq" or "lastUserSeq" or "lastResult")

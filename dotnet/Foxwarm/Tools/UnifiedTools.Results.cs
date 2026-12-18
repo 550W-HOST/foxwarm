@@ -86,11 +86,13 @@ internal static partial class UnifiedTools
     internal static IEnumerable<(CtlCommand Command, int Score)> CommandMatches(
         string query,
         string builtin,
-        string ingress = CtlRegistry.Ingress
+        string ingress = CtlRegistry.Ingress,
+        bool masterNode = true
     )
     {
-        foreach (var command in CtlRegistry.ForTarget("builtin", builtin, ingress))
+        foreach (var item in CtlRegistry.ForTarget("builtin", builtin, ingress))
         {
+            var command = item.ForRuntime(masterNode);
             var score = Score(
                 query,
                 [
@@ -340,7 +342,7 @@ internal static partial class UnifiedTools
                                             false,
                                             0,
                                             Kind: SearchKinds.Command,
-                                            Command: command
+                                            Command: command.ForRuntime(registry.MasterNode)
                                         ),
                                         false
                                     )

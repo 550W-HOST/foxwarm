@@ -47,7 +47,7 @@ public sealed class TerminalClientLifecycleTests
         Assert.Equal(WebSocketState.Closed, host.State);
     }
 
-    private static async Task<(WebSocket Browser, WebSocket Host, IDisposable Resources)> PairAsync()
+    internal static async Task<(WebSocket Browser, WebSocket Host, IDisposable Resources)> PairAsync()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

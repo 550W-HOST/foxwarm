@@ -9,6 +9,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { catalog } from './i18nCatalog.mjs'
 
 // Optional evidence directory for screenshots.
 const shots = process.env.FOXWARM_AUDIO_SCREENSHOTS
@@ -194,6 +195,19 @@ try {
     await clip(page, 'audio-composer-hint-dark', [form])
   }
 
+  // The same numbered references appear in history after a language change, including on mounted rows.
+  const reference = '[data-chat-timeline="committed"] [data-attachment-ref-marker][title="memo.wav"]'
+  const chip = locale => catalog('composer', locale).then(({ text }) => text('composer.attachment.chip', { number: 1 }))
+  assert.equal(await page.$eval(reference, button => button.textContent), await chip('en'))
+  await page.evaluate(() => {
+    localStorage.setItem('foxwarm_locale_v1', 'zh-CN')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'foxwarm_locale_v1' }))
+  })
+  await page.waitForFunction((selector, expected) => document.querySelector(selector)?.textContent === expected,
+    {}, reference, await chip('zh-CN'))
+  const timeline = await catalog('timeline', 'zh-CN')
+  assert.equal(await page.$eval(reference, button => button.getAttribute('aria-label')),
+    timeline.text('timeline.attachments.reference', { number: 1, name: 'memo.wav' }))
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ result: 'Composer audio reaches the provider as input_audio, read audio returns in its tool result, and both play from audio cards, light and dark; budget markers reach the open page.' }))
 } catch (error) {

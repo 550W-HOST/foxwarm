@@ -4,7 +4,7 @@ namespace Foxwarm.Sessions;
 
 internal sealed partial class SessionCatalog
 {
-    internal void OpenIdentityRecovery()
+    public void OpenIdentityRecovery()
     {
         lock (gate)
         {
@@ -16,7 +16,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal JsonObject[] IdentityChildren(string id)
+    public JsonObject[] IdentityChildren(string id)
     {
         lock (gate)
             return Rows(
@@ -26,7 +26,7 @@ internal sealed partial class SessionCatalog
                 .ToArray();
     }
 
-    internal string[] RewriteIdentity(
+    public string[] RewriteIdentity(
         string from,
         string to,
         string agent,
@@ -37,32 +37,20 @@ internal sealed partial class SessionCatalog
         lock (gate)
         {
             EnsureInitialized();
-            var source = Get(from);
-            var existing = Get(to);
-            if (source is not null && existing is not null)
-                throw new InvalidDataException(
-                    "Identity recovery has conflicting exact Main lifetimes."
-                );
-            if (source is null && (requireSource || existing is null))
-                throw new InvalidDataException("Identity move lacks its exact Main lifetime.");
-            var row = source ?? existing!;
-            row["id"] = to;
-            row["agent"] = agent;
-            row["aliases"] = new JsonArray(
-                aliases.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()
+            var rewrite = SessionCatalogRules.RewriteIdentity(
+                this,
+                from,
+                to,
+                agent,
+                aliases,
+                requireSource
             );
-            var direct = IdentityChildren(from);
-            var children = direct.Where(child => Text(child["id"]) != from).ToArray();
-            if (Text(row["parentSessionId"]) == from)
-                row["parentSessionId"] = to;
-            foreach (var child in children)
-                child["parentSessionId"] = to;
             Execute(db!, "BEGIN IMMEDIATE");
             try
             {
-                if (source is not null)
+                if (rewrite.HasSource)
                     Execute(db!, "DELETE FROM session_catalog WHERE session_id=$p0", from);
-                WriteRowsLocked([Project(row), .. children.Select(Project)]);
+                WriteRowsLocked(rewrite.Rows);
                 NormalizeParents(
                     db!,
                     new HashSet<string>(aliases, StringComparer.Ordinal) { from, to }
@@ -75,28 +63,26 @@ internal sealed partial class SessionCatalog
                 Execute(db!, "ROLLBACK");
                 throw;
             }
-            return direct
-                .Select(child => Text(child["id"]) == from ? to : Text(child["id"])!)
-                .ToArray();
+            return rewrite.Direct;
         }
     }
 
-    internal string ValidateIdentityParent(string child, string parent)
+    public string ValidateIdentityParent(string child, string parent)
     {
         lock (gate)
         {
-            var id = Text(RequiredMain(parent, "parentSessionId")["id"])!;
-            ValidateParent(child, id);
+            var id = Text(SessionCatalogRules.RequiredMain(this, parent, "parentSessionId")["id"])!;
+            SessionCatalogRules.ValidateParent(this, child, id);
             return id;
         }
     }
 
-    internal void NotifyIdentityChanged() => Changed?.Invoke();
+    public void NotifyIdentityChanged() => Changed?.Invoke();
 }
 
 // Minimal metadata adapter for a pending source move before normal source-catalog migration.
 // It selects one real metadata authority and never reads unrelated Session JSON.
-internal sealed class SessionIdentityMetadata(string root, SessionCatalog catalog)
+internal sealed class SessionIdentityMetadata(string root, ISessionCatalogStore catalog)
 {
     private JsonObject? legacy;
     private JsonObject? rows;
@@ -104,7 +90,7 @@ internal sealed class SessionIdentityMetadata(string root, SessionCatalog catalo
 
     internal void Open()
     {
-        if (File.Exists(catalog.FilePath))
+        if (catalog.Exists)
         {
             catalog.OpenIdentityRecovery();
             return;

@@ -54,30 +54,30 @@ internal sealed partial class SessionListQueries
     private JsonObject[] Persisted(string[] ids) =>
         ids.Chunk(200).SelectMany(chunk => Catalog.GetMany(chunk)).ToArray();
 
-    public JsonObject GlobalSummary()
+    public async Task<JsonObject> GlobalSummaryAsync()
     {
-        var summary = Catalog.Summary(out var costCount);
+        var (summary, costCount) = await Catalog.QueryAsync(() => (Catalog.Summary(out var count), count));
         var local = runtime.LocalProjections();
-        var live = runtime.Projections(local.Select(Id).ToArray());
-        AdjustSummary(summary, live, Persisted(live.Select(Id).ToArray()), costCount);
+        var live = await runtime.ProjectionsAsync(local.Select(Id).ToArray());
+        AdjustSummary(summary, live, await Catalog.QueryAsync(() => Persisted(live.Select(Id).ToArray())), costCount);
         return summary;
     }
 
-    public JsonArray AgentCounts() => Catalog.AgentCounts();
+    public Task<JsonArray> AgentCountsAsync() => Catalog.QueryAsync(Catalog.AgentCounts);
 
-    public JsonArray NodeCounts() => Catalog.NodeCounts();
+    public Task<JsonArray> NodeCountsAsync() => Catalog.QueryAsync(Catalog.NodeCounts);
 
-    public Dictionary<string, int> DescendantActivity(string[] ids)
+    public Task<Dictionary<string, int>> DescendantActivityAsync(string[] ids)
     {
         var local = runtime.LocalProjections();
         var busy = local.Where(row => SessionCatalog.Flag(row["busy"])).Select(Id).ToArray();
         // Every busy Main-local owner is maintained in the visible overlay; no owner scan.
-        return Catalog.BusyDescendants(ids.Distinct(StringComparer.Ordinal).ToArray(), busy);
+        return Catalog.QueryAsync(() => Catalog.BusyDescendants(ids.Distinct(StringComparer.Ordinal).ToArray(), busy));
     }
 
-    public JsonObject Descendants(string requested, int limit, int offset = 0)
+    public async Task<JsonObject> DescendantsAsync(string requested, int limit, int offset = 0)
     {
-        var resolution = Catalog.Resolve(requested);
+        var resolution = await Catalog.QueryAsync(() => Catalog.Resolve(requested));
         var kind = SessionCatalog.Text(resolution["kind"]);
         if (kind == "missing")
             throw new SessionListQueryException("SESSION_NOT_FOUND", "Session not found.");
@@ -87,13 +87,13 @@ internal sealed partial class SessionListQueries
                 "Session alias is ambiguous."
             );
         var id = SessionCatalog.Text(resolution["sessionId"])!;
-        var baseRows = Catalog.Descendants(id, limit, offset);
-        var projections = runtime.Projections(baseRows.Rows.Select(Id).ToArray(), true);
-        var descendants = Catalog.FilterDescendants(id, projections.Select(Id).ToArray());
+        var baseRows = await Catalog.QueryAsync(() => Catalog.Descendants(id, limit, offset));
+        var projections = await runtime.ProjectionsAsync(baseRows.Rows.Select(Id).ToArray(), true);
+        var descendants = await Catalog.QueryAsync(() => Catalog.FilterDescendants(id, projections.Select(Id).ToArray()));
         AdjustSummary(
             baseRows.Summary,
             projections.Where(row => descendants.Contains(Id(row))).ToArray(),
-            Persisted(descendants.ToArray()),
+            await Catalog.QueryAsync(() => Persisted(descendants.ToArray())),
             baseRows.CostCount
         );
         var previewIds = baseRows.Rows.Select(Id).ToHashSet(StringComparer.Ordinal);
@@ -105,18 +105,62 @@ internal sealed partial class SessionListQueries
         return result;
     }
 
-    public JsonObject Search(string query, int limit)
+    /// <summary>
+    /// Ranked metadata search (<see cref="SessionSearch"/>): every catalog row is matched on its
+    /// search fields, and only the requested page is projected. `matches` names, per returned
+    /// Session, the field that explains its match and that field's text; `parentNames` holds the
+    /// display names of the returned Sessions' parents. `agent` keeps one Agent's Sessions;
+    /// `topics` keeps Simple mode's topics (the default Agent's top-level, unarchived Sessions)
+    /// and matches their display names only.
+    /// </summary>
+    public async Task<JsonObject> SearchAsync(
+        string query,
+        int limit,
+        int offset = 0,
+        string? agent = null,
+        bool topics = false
+    )
     {
-        // Source-defined explicit search is a metadata candidate scan, not a typed root-page seek.
-        var candidates = runtime.ListSessions();
-        var matches = candidates.Where(MetadataMatcher(query)).ToArray();
+        var rows = await runtime.SearchRowsAsync();
+        IEnumerable<SessionSearchRow> candidates = rows;
+        if (agent is not null)
+            candidates = candidates.Where(row => row.Agent == agent);
+        if (topics)
+            candidates = candidates.Where(row =>
+                row.Agent == WebUiMode.DefaultAgent && row.ParentSessionId is null && !row.Archived
+            );
+        var ranked = SessionSearch.Rank(candidates, query, nameOnly: topics);
+        var page = ranked.Skip(offset).Take(limit).ToArray();
+        var projected = (await runtime.ProjectionsAsync(page.Select(match => match.Row.Id).ToArray()))
+            .ToDictionary(Id, StringComparer.Ordinal);
+        var byId = rows.ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var matches = new JsonObject();
+        var parentNames = new JsonObject();
+        foreach (var match in page)
+        {
+            matches[match.Row.Id] = new JsonObject
+            {
+                ["field"] = match.Field,
+                ["value"] = match.Value,
+            };
+            if (
+                match.Row.ParentSessionId is { } parent
+                && byId.TryGetValue(parent, out var parentRow)
+            )
+                parentNames[parent] = parentRow.DisplayName;
+        }
         return new JsonObject
         {
             ["version"] = 1,
             ["query"] = query,
-            ["sessions"] = Array(matches.Take(limit)),
-            ["hasMore"] = matches.Length > limit,
-            ["candidateCount"] = candidates.Length,
+            ["sessions"] = Array(
+                page.Select(match => projected.GetValueOrDefault(match.Row.Id)).OfType<JsonObject>()
+            ),
+            ["total"] = ranked.Count,
+            ["hasMore"] = offset + page.Length < ranked.Count,
+            ["candidateCount"] = rows.Length,
+            ["matches"] = matches,
+            ["parentNames"] = parentNames,
         };
     }
 
@@ -134,8 +178,9 @@ internal sealed partial class SessionListQueries
         "effectiveChildModelKey",
     ];
 
-    // Shared by WebUI search and the session tool: case-insensitive literal substring over
-    // presentation metadata and aliases. The caller supplies an already trimmed query.
+    // The session tool's list query: one case-insensitive literal substring over presentation
+    // metadata and aliases, unranked. The caller supplies an already trimmed query. WebUI search
+    // ranks with SessionSearch instead.
     internal static Func<JsonObject, bool> MetadataMatcher(string query)
     {
         var term = SourceStringLower.Lower(query);

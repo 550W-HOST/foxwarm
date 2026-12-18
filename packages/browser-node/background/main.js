@@ -21,6 +21,7 @@ async function handle(message) {
     case 'connect':
       await ws.disconnect();
       await storage.saveConnectionConfig(message.host, message.pairingToken, message.nodeName);
+      await storage.clearConnectionDraft();
       await ws.connect();
       return { success: true };
     case 'disconnect':
@@ -28,6 +29,7 @@ async function handle(message) {
       return { success: true };
     case 'reset':
       await ws.resetAndDisconnect();
+      await storage.clearConnectionDraft();
       return { success: true };
     case 'get_connection': {
       const conn = await storage.getConnection();
@@ -41,7 +43,7 @@ async function handle(message) {
     case 'get_permissions':
       return storage.getPermissions();
     case 'set_tab_permission':
-      await storage.setTabPermission(message.tabId, message.level);
+      await storage.setTabPermission(message.tabId, message.level, message.expectedOrigin);
       await changed((entry) => entry.tabId === message.tabId);
       return { success: true };
     case 'remove_tab_permission':
@@ -97,6 +99,36 @@ async function handle(message) {
       );
       await changed((entry) => members.has(entry.tabId));
       return { success: true };
+    }
+    case 'get_sharing': {
+      // Everything the popup shows, resolved here in one pass with the same rules the tools use.
+      const [perms, windows] = await Promise.all([
+        storage.getPermissions(),
+        chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }),
+      ]);
+      return {
+        sites: perms.sites,
+        windows: windows.map((window) => ({
+          id: window.id,
+          level: perms.windows[window.id] || null,
+          tabs: (window.tabs || []).map((tab) => {
+            const sharing = permissions.explainPermission(tab, perms);
+            const rule = perms.tabs[tab.id];
+            return {
+              id: tab.id,
+              active: tab.active,
+              title: tab.title || '',
+              url: tab.url || '',
+              ...sharing,
+              ...(sharing.source === 'tab'
+                ? { inherited: permissions.explainPermission(tab, perms, { ignoreTab: true }) }
+                : {}),
+              // A positive tab rule for another origin is inactive here but returns with it.
+              ...(rule && sharing.source !== 'tab' ? { inactiveRule: rule } : {}),
+            };
+          }),
+        })),
+      };
     }
     case 'resolve_permission':
       return { level: await permissions.resolvePermission(message.tabId) };

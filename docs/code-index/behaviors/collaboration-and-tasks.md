@@ -80,13 +80,13 @@ The figures come from recorded attribution (each assistant message's concrete mo
 
 `create_child_session(taskId:...)` uses the existing Task and assigns/transfers it to the actual newly created child. It rejects missing, terminal, or unauthorized Tasks before creating the Session. It does not require the caller to create an unowned duplicate Task, create the child, and separately claim it.
 
-The child receives the full stored description plus any additional message as **one Task assignment**, not a duplicate inter-agent directive. Completion through the Task tool sends the result to the Task's Session creator automatically. A separate routine parent report is not needed. Actual parent and Task creator can differ; completion of the recorded attached Task resolves the child's routine-handoff reminder without pretending it sent a message to its parent. `task complete` does not itself stop the caller's turn; it returns through the ordinary tool loop. Actionable errors or further coordination remain separate messages when needed.
+The child receives the full stored description plus any additional message as **one Task assignment**, not a duplicate inter-agent directive. Completion through the Task tool sends the result to the Task's Session creator automatically. A separate routine parent report is not needed. Actual parent and Task creator can differ; completion of the recorded attached Task resolves the child's routine-handoff reminder without pretending it sent a message to its parent. `task complete` returns through the ordinary tool loop unless the call passes `currentSessionTurnAction:"end_turn"`. [2026-12-14] User decision: the framework prompt (`templates/agents/00_SYSTEM.md`, DELEGATION) tells an executor not to message the creator or restate the result in a reply, and to pass `end_turn` with the completion when no other assigned work remains; a Session that still has assigned work continues. Mechanism: [D-task-turn-action](../units/tasks-timers.md#d-task-turn-action). Actionable errors or further coordination remain separate messages when needed.
 
 Child creation/assignment can succeed while notification delivery fails. The receipt reports that distinction and does not roll back the child or Task ownership. A failed assignment delivery does not apply a requested terminal `currentSessionTurnAction`. Do not respond by blindly creating another child; inspect the existing child/Task and delivery warning. The source owner is [Task child attachment](../units/tasks-timers.md).
 
 ## Is sending a report the same as ending the current turn?
 
-No. `send_to_session` and child creation distinguish delivery from the caller's next action:
+No. `send_to_session` and child creation distinguish delivery from the caller's next action, and the `task` tool accepts `continue` and `end_turn` the same way:
 
 - Default `currentSessionTurnAction:"continue"` delivers and lets the caller keep working.
 - `currentSessionTurnAction:"end_turn"` ends the current turn idle after success, without a wait. It does not finish the target Session or complete a Task.

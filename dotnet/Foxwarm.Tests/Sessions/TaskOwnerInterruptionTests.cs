@@ -6,6 +6,7 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Tests;
 
 // A Task's creator hears once when the owner's turn fails or is stopped.
+[Trait("Backend", "neutral")]
 public sealed class TaskOwnerInterruptionTests
 {
     private const string Fail = "M-FAIL";

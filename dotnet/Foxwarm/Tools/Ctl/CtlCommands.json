@@ -37,8 +37,9 @@
     },
     {
       "name": "skill",
-      "summary": "List, load, copy and run skills.",
+      "summary": "List, load, copy and run skills, and propose changes to shared skills.",
       "copy": {
+        "external": "Run a skill using an installation grant.",
         "user": "List skills and show their instructions."
       }
     },
@@ -70,7 +71,10 @@
     },
     {
       "name": "script",
-      "summary": "Start, inspect and cancel ToolScript runs."
+      "summary": "Start, inspect and cancel ToolScript runs.",
+      "copy": {
+        "external": "Check or resume a granted skill run on this connection."
+      }
     },
     {
       "name": "config",
@@ -1078,6 +1082,21 @@
       ]
     },
     {
+      "path": "session clear-reasoning",
+      "summary": "Remove all reasoning from the active history; archived history is kept.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "session-clear-reasoning",
+        "session": "required"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": []
+    },
+    {
       "path": "session verbose",
       "summary": "Show or set whether tool calls are shown in this conversation.",
       "ingress": [
@@ -1353,7 +1372,22 @@
           "name": "sessionId",
           "type": "string",
           "kind": "flag",
-          "help": "Session for exact lookup or literal search. Defaults to this Session."
+          "help": "Session for exact lookup, literal search or semantic search in one Session. Defaults to this Session."
+        },
+        {
+          "name": "agent",
+          "arg": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Search another Agent's Sessions by meaning instead of this Agent's. Only with --vector-query."
+        },
+        {
+          "name": "allAgents",
+          "arg": "agentName",
+          "type": "boolean",
+          "const": "*",
+          "kind": "flag",
+          "help": "Search the Sessions of every Agent by meaning. Only with --vector-query."
         },
         {
           "name": "vector_query",
@@ -1393,7 +1427,7 @@
             "current-agent"
           ],
           "kind": "flag",
-          "help": "Scope for semantic search: current-session, or current-agent for every Session of this Agent (default)."
+          "help": "Scope for semantic search in this Agent: current-session, or current-agent for every Session of this Agent (default)."
         },
         {
           "name": "previewLength",
@@ -1881,11 +1915,29 @@
           "action": "list"
         }
       },
-      "params": [],
+      "params": [
+        {
+          "name": "query",
+          "type": "string",
+          "kind": "flag",
+          "help": "Keeps Nodes whose ID, label, type, kind or Provider contains this text, ignoring case."
+        },
+        {
+          "name": "availability",
+          "type": "enum",
+          "values": [
+            "ready",
+            "offline",
+            "unavailable",
+            "error"
+          ],
+          "kind": "flag",
+          "help": "Keeps Nodes with this availability: ready, offline, unavailable, error."
+        }
+      ],
       "copy": {
         "external": {
-          "summary": "List the Nodes this connection can use.",
-          "params": {}
+          "summary": "List the Nodes this connection can use."
         },
         "user": {
           "summary": "List approved Nodes, pending pairing requests and the current Node."
@@ -1918,8 +1970,61 @@
       }
     },
     {
+      "path": "node ports",
+      "summary": "List the TCP ports listening on a Node's loopback.",
+      "help": "Defaults to the Session's selected Node. Shows ports that accept connections on 127.0.0.1, ::1 or all addresses, with the process name where known, and the preview URL of any port that has one.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "node",
+        "name": "port_list"
+      },
+      "params": [
+        {
+          "name": "nodeId",
+          "type": "string",
+          "kind": "positional",
+          "help": "Node to inspect instead of the Session's selected Node."
+        }
+      ]
+    },
+    {
+      "path": "node preview",
+      "summary": "Get a browser URL for an HTTP service on a Node.",
+      "help": "Defaults to the Session's selected Node. Returns the preview URL for the port, creating it on first use; the same port keeps the same URL. The service must listen on 127.0.0.1, ::1 or all addresses of that Node. Opening the URL requires the user's WebUI sign-in. Share it with the user as a link. --remove deletes the preview and its URL.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "node",
+        "name": "port_preview"
+      },
+      "params": [
+        {
+          "name": "port",
+          "type": "integer",
+          "kind": "positional",
+          "required": true,
+          "help": "TCP port of the HTTP service inside the Node."
+        },
+        {
+          "name": "nodeId",
+          "type": "string",
+          "kind": "flag",
+          "help": "Node to use instead of the Session's selected Node."
+        },
+        {
+          "name": "remove",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Delete the preview instead of returning it."
+        }
+      ]
+    },
+    {
       "path": "node select",
-      "summary": "Select this Session's execution Node.",
+      "summary": "Select this Session's execution Node, or clear the selection with --none.",
       "ingress": [
         "model",
         "external",
@@ -1937,8 +2042,16 @@
           "name": "nodeId",
           "type": "string",
           "kind": "positional",
-          "help": "Node to select.",
-          "required": true
+          "help": "Node to select."
+        },
+        {
+          "name": "none",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Clear this Session's Node selection instead of naming a Node.",
+          "ingress": [
+            "model"
+          ]
         }
       ],
       "copy": {
@@ -2122,7 +2235,7 @@
           "type": "string",
           "kind": "positional",
           "required": true,
-          "help": "Node containing the source file."
+          "help": "Node containing the source file. `@@agent` names this Agent's own folder, with paths relative to it."
         },
         {
           "name": "sourcePath",
@@ -2136,7 +2249,7 @@
           "type": "string",
           "kind": "positional",
           "required": true,
-          "help": "Node that will receive the file."
+          "help": "Node that will receive the file. `@@agent` names this Agent's own folder, with paths relative to it."
         },
         {
           "name": "targetPath",
@@ -2427,7 +2540,7 @@
     {
       "path": "memory read",
       "summary": "Read a memory file.",
-      "help": "The file is in this Agent's memory directory on master, or in the memory directory of the Agent named by `--agent`. Use memory-relative paths such as MEMORY.md or notes/project.md.",
+      "help": "The file is in this Agent's memory directory, or in the memory directory of the Agent named by `--agent`. Use memory-relative paths such as MEMORY.md or notes/project.md.",
       "ingress": [
         "model"
       ],
@@ -2467,7 +2580,7 @@
     {
       "path": "memory write",
       "summary": "Create a memory file.",
-      "help": "Creates the file in this Agent's memory directory on master, or in the memory directory of the Agent named by `--agent`. Existing files are not overwritten; use `ctl memory edit` to modify one. Top-level .md files in a memory directory are part of the system prompt of every Session of that Agent and of Agents that inherit it.",
+      "help": "Creates the file in this Agent's memory directory, or in the memory directory of the Agent named by `--agent`. Existing files are not overwritten; use `ctl memory edit` to modify one. Top-level .md files in a memory directory are part of the system prompt of every Session of that Agent and of Agents that inherit it.",
       "ingress": [
         "model"
       ],
@@ -2502,7 +2615,7 @@
     {
       "path": "memory edit",
       "summary": "Replace one exact occurrence of text in a memory file.",
-      "help": "Edits the file in this Agent's memory directory on master, or in the memory directory of the Agent named by `--agent`. Top-level .md files in a memory directory are part of the system prompt of every Session of that Agent and of Agents that inherit it.",
+      "help": "Edits the file in this Agent's memory directory, or in the memory directory of the Agent named by `--agent`. Top-level .md files in a memory directory are part of the system prompt of every Session of that Agent and of Agents that inherit it.",
       "ingress": [
         "model"
       ],
@@ -2544,7 +2657,7 @@
     {
       "path": "memory delete",
       "summary": "Delete a memory file.",
-      "help": "Deletes the file from this Agent's memory directory on master, or from the memory directory of the Agent named by `--agent`.",
+      "help": "Deletes the file from this Agent's memory directory, or from the memory directory of the Agent named by `--agent`.",
       "ingress": [
         "model"
       ],
@@ -2572,7 +2685,7 @@
     {
       "path": "memory patch",
       "summary": "Change memory files with an apply_patch patch.",
-      "help": "Adds, modifies or deletes files in this Agent's memory directory on master, or in the memory directory of the Agent named by `--agent`. Paths in patch headers are relative to the memory directory; a memory/ prefix is also accepted. Top-level .md files in a memory directory are part of the system prompt of every Session of that Agent and of Agents that inherit it.",
+      "help": "Adds, modifies or deletes files in this Agent's memory directory, or in the memory directory of the Agent named by `--agent`. Paths in patch headers are relative to the memory directory; a memory/ prefix is also accepted. Top-level .md files in a memory directory are part of the system prompt of every Session of that Agent and of Agents that inherit it.",
       "ingress": [
         "model"
       ],
@@ -2710,6 +2823,53 @@
       ]
     },
     {
+      "path": "skill propose",
+      "summary": "Propose a change to a shared skill for an administrator to accept.",
+      "help": "Files a proposal to create or edit one file of a skill shared by every Agent of this installation. Nothing changes until an administrator accepts the proposal. Use --content for a new file or --edits for an existing one. The result gives the proposal ID; it doesn't mean the skill is installed.",
+      "ingress": ["model"],
+      "target": {
+        "source": "builtin",
+        "name": "proposals",
+        "fixed": { "action": "proposeSkill" }
+      },
+      "params": [
+        {
+          "name": "skillName",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Name of the shared skill. Nested names use slashes."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "File within the skill, for example SKILL.md or references/guide.md."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "kind": "flag",
+          "help": "Complete text of a new file, up to 20,000 characters. Only for a file that doesn't exist yet."
+        },
+        {
+          "name": "edits",
+          "type": "array",
+          "items": "object",
+          "kind": "flag",
+          "help": "Exact replacements for an existing file: an array of {oldText, newText}, where each oldText matches exactly once. Up to 20,000 characters in total."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "kind": "flag",
+          "required": true,
+          "help": "One line, up to 400 characters, telling the administrator why the change is needed."
+        }
+      ]
+    },
+    {
       "path": "skill copy",
       "summary": "Copy a skill or some of its files to a Node.",
       "help": "Copies from wherever the skill is installed, so it works from any Node. Give --path to copy one resource file or directory; omit it to copy the whole skill. The destination is checked like any write on that Node. Run copied scripts there with exec.",
@@ -2766,16 +2926,34 @@
     },
     {
       "path": "skill run",
+      "copy": {
+        "external": {
+          "summary": "Run a skill using an installation grant. Supply the skill name and grant ID, and pass any skill arguments in args.",
+          "help": "Use `ctl skill run <skill-name> --grant <grant> --help` to see the skill's effect and arguments.",
+          "params": {
+            "grant": "Grant ID for this skill.",
+            "args": "Arguments for the skill, as its run schema describes."
+          }
+        }
+      },
       "summary": "Run a skill's entry script without loading the skill.",
-      "help": "Without --script, only a skill listed with a `<run>` element can be run; `ctl skill run <name> --help` shows what running it does and the arguments --args takes. --script runs another ToolScript file of the skill instead, and its --args are passed unchecked. Either way it runs as an ordinary ToolScript run: it returns the script's result, pauses for `continue_script` at its time budget, and each tool call it makes is checked as yours.",
+      "help": "Without --script, only a skill listed with a `<run>` element can be run; `ctl skill run <name> --help` shows what running it does and the arguments --args takes. --script runs another ToolScript file of the skill instead, and its --args are passed unchecked. Ordinary runs use your authority. Use --grant to request a configured delegation with its own deadline.",
       "ingress": [
-        "model"
+        "model",
+        "external"
       ],
       "target": {
         "source": "builtin",
         "name": "run_skill"
       },
       "params": [
+        {
+          "name": "grant",
+          "type": "string",
+          "kind": "flag",
+          "required": ["external"],
+          "help": "Run the skill using this installation grant."
+        },
         {
           "name": "skillName",
           "type": "string",
@@ -2801,18 +2979,21 @@
         },
         {
           "name": "timeoutSecs",
+          "ingress": ["model"],
           "type": "number",
           "kind": "flag",
           "help": "Time budget in seconds, as for run_script. Defaults to the skill's own budget for its entry, otherwise 30."
         },
         {
           "name": "script",
+          "ingress": ["model"],
           "type": "string",
           "kind": "flag",
           "help": "ToolScript file of the skill to run instead of its entry, relative to the skill directory, such as examples/report.py."
         },
         {
           "name": "agentName",
+          "ingress": ["model"],
           "type": "string",
           "kind": "flag",
           "help": "Agent whose available skills to use. Defaults to this Session's Agent."
@@ -3847,11 +4028,31 @@
       ]
     },
     {
+      "path": "script continue",
+      "summary": "Resume a granted skill run on this connection with the run ID and continuation ID from its pause and your answer in input.",
+      "help": "Pass the continuation ID from the run's question, and optionally answer with --input @input.",
+      "ingress": ["external"],
+      "target": { "source": "builtin", "name": "continue_script" },
+      "params": [
+        { "name": "runId", "type": "string", "kind": "positional", "required": true, "help": "Run ID returned by the granted skill." },
+        { "name": "continuationId", "type": "string", "kind": "positional", "required": true, "help": "Question's continuation ID." },
+        { "name": "input", "type": "json", "kind": "flag", "help": "Answer supplied to the script." }
+      ]
+    },
+    {
       "path": "script get",
+      "copy": {
+        "external": {
+          "summary": "Check a granted skill run on this connection for its status, question or result.",
+          "help": "",
+          "params": { "runId": "Run ID returned by the granted skill." }
+        }
+      },
       "summary": "Inspect a ToolScript run.",
       "help": "Shows its status, pause details, accumulated output and tool activity.",
       "ingress": [
-        "model"
+        "model",
+        "external"
       ],
       "target": {
         "source": "builtin",
@@ -3890,6 +4091,12 @@
     },
     {
       "path": "config set",
+      "withoutMaster": {
+        "summary": "Install a complete YAML configuration from a file in this Agent's folder.",
+        "params": {
+          "filePath": "Path in this Agent's folder to the complete candidate YAML file. A leading $fw_agentdir expands to this Agent's directory. Other leading $ names are rejected."
+        }
+      },
       "summary": "Install a complete YAML configuration from a file on master.",
       "help": "The candidate is validated before replacing the active file. The result identifies applied changes and settings that require a restart. Your current permissions must allow both this operation and reading the candidate file.",
       "ingress": [
@@ -3925,6 +4132,12 @@
       "path": "config explain-auth",
       "summary": "Explain how tool authorization would decide a call, without running it.",
       "help": "Each probe names the caller Session and either a command or a tool, as for `ctl tool call`. The result shows the decision and matching rule of the global policy and of each Agent rule layer, and the facts used. It also lists the operations the call would perform and the authorization checks it must pass, with each check's decision; parts decided only when the call runs are marked incomplete. Checks made inside the tool itself are not included. With --policy-file-path, a candidate file replaces the global policy; add --compare to evaluate both and list changed rule IDs. Add --compact for one short row per probe, which suits large batches. Requires permission to read the active policy file and any candidate on master; probing another Session also requires permission to view it.",
+      "withoutMaster": {
+        "help": "Each probe names the caller Session and either a command or a tool, as for `ctl tool call`. The result shows the decision and matching rule of the global policy and of each Agent rule layer, and the facts used. It also lists the operations the call would perform and the authorization checks it must pass, with each check's decision; parts decided only when the call runs are marked incomplete. Checks made inside the tool itself are not included. With --policy-file-path, a candidate file replaces the global policy; add --compare to evaluate both and list changed rule IDs. Add --compact for one short row per probe, which suits large batches. Requires permission to read the active policy and any candidate file; probing another Session also requires permission to view it.",
+        "params": {
+          "policyFilePath": "Path in this Agent's folder to a complete candidate tool-rules YAML that replaces the active global policy. A leading $fw_agentdir expands to this Agent's directory. Other leading $ names are rejected."
+        }
+      },
       "ingress": [
         "model"
       ],
@@ -3964,7 +4177,7 @@
     {
       "path": "secret add",
       "summary": "Store a credential under a new secret name.",
-      "help": "Configuration can then refer to it as `${secret:NAME}`, and its value is hidden from tool output, Session history and model requests. Give exactly one source: --value, --file-path or --from-config. An existing name can't be replaced here; the user replaces values in Setup. Stored values can't be read back.",
+      "help": "Configuration can then refer to it as `${secret:NAME}`, and its value is hidden from tool output, Session history and model requests. Give exactly one source: --value, --file-path or --from-config. An existing name can't be replaced here; the user replaces values in Management Center › Secrets. Stored values can't be read back.",
       "ingress": [
         "model"
       ],
@@ -3984,7 +4197,7 @@
           "name": "description",
           "type": "string",
           "kind": "flag",
-          "help": "Optional one-line description shown in Setup and `ctl secret list`."
+          "help": "Optional one-line description shown in Management Center › Secrets and `ctl secret list`."
         },
         {
           "name": "value",
@@ -4118,6 +4331,12 @@
           "type": "string",
           "kind": "flag",
           "help": "Short description of the server."
+        },
+        {
+          "name": "protocolVersion",
+          "type": "string|null",
+          "kind": "flag",
+          "help": "MCP protocol revision to request (for example, 2025-11-25). Bind a null value to restore SDK negotiation. Omit to keep the current setting."
         },
         {
           "name": "timeoutSeconds",

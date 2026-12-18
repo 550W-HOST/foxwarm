@@ -61,6 +61,7 @@ const zh: Translation<typeof en> = {
   'chat.send.notConfirmed': '消息未确认',
   'chat.send.draftKept': '草稿已保留。',
   'chat.send.failed': '无法发送消息',
+  'chat.send.notSent': '消息未发送',
   'chat.queue.alreadyDispatched': "这条消息已发送给模型，无法更改或移除。",
   'chat.queue.changeFailed': '无法更改排队消息',
   'chat.queue.changeFailedStatus': '请求失败（{status}）',
@@ -87,6 +88,8 @@ const zh: Translation<typeof en> = {
   'chat.sentVersion.known': '已知值',
   'chat.debug.partial': '部分调试信息不可用。',
   'chat.debug.refreshFailed': '无法刷新调试信息',
+  'chat.codeLaunch.chooseNode': '选择要在 Code 中打开的节点。',
+  'chat.codeLaunch.noNodes': '没有可用的节点。',
 }
 
 export default zh

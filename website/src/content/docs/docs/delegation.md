@@ -27,7 +27,7 @@ Children report back with an ordinary message to their parent. That report appea
 
 ## Watch and steer
 
-Delegated work is not a black box. In the sidebar, child Sessions are nested under their parent. Open one to see its tool calls and progress in real time.
+Delegated work is not a black box. In Full mode, child Sessions are nested under their parent in the sidebar. Open one to see its tool calls and progress in real time. In Simple mode, work running in the background appears above the message box; select an entry to follow its progress.
 
 To change course, send the child a message directly: *"Keep full precision here; invoices round later."* It arrives in the child's queue like any user message and the child adjusts. The parent sees the outcome in the child's report. If the parent should know about your instruction, mention it to the parent as well.
 
@@ -48,7 +48,7 @@ Sessions that are not parent and child can still exchange messages with `send_to
 
 A **Task** is a shared, lightweight record of something that needs doing: a title, a description, an owner Session and notes. Agents use Tasks to assign work to a child and to keep track of what is still open across Sessions. When a Task is completed, the Session that created it is notified with the result.
 
-Open the **Tasks** panel in the WebUI sidebar to see open and active Tasks and their owners.
+In Full mode, **Tasks** in the status bar shows how many Tasks are active and open; **Management › Session tasks** lists them with their owners, progress and results.
 
 ## Good habits
 

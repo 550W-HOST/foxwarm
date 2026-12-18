@@ -1,5 +1,5 @@
 import { getSessionRuntimeStateName, isSessionRuntimeActive, type SessionRuntimeState } from './sessionRuntimeState'
-import { getResolvedSessionNodeId } from './sessionNode'
+import { getSessionPlacementNodeId } from './sessionNode'
 
 export type ArchitectureStatusFilter = 'all' | 'active' | 'waiting' | 'queued'
 
@@ -7,7 +7,7 @@ export interface ArchitectureSessionLike {
   id: string
   displayName?: string
   agent?: string
-  currentNode?: string
+  currentNode?: string | null
   model?: string | null
   modelKey?: string
   defaultModelKey?: string
@@ -17,7 +17,9 @@ export interface ArchitectureSessionLike {
   runtimeState?: SessionRuntimeState
 }
 
-export const getArchitectureSessionNodeId = (session: ArchitectureSessionLike): string => getResolvedSessionNodeId(session)
+/** The Node a Session is on in the Sessions view and its counts (`getSessionPlacementNodeId`). */
+export const getArchitectureSessionNodeId = (session: ArchitectureSessionLike, masterOffered: boolean | null): string | null =>
+  getSessionPlacementNodeId(session, masterOffered)
 
 export const matchesArchitectureStatus = (session: ArchitectureSessionLike, filter: ArchitectureStatusFilter): boolean => {
   if (filter === 'all') return true
@@ -34,6 +36,8 @@ export const getArchitectureSessionModel = (session: ArchitectureSessionLike): s
 export interface ArchitectureSessionFilters {
   nodeId?: string | null
   model?: string | null
+  /** The runtime's master capability, for Sessions without a Node. */
+  masterOffered?: boolean | null
 }
 
 export const filterArchitectureSessions = <T extends ArchitectureSessionLike>(
@@ -45,19 +49,21 @@ export const filterArchitectureSessions = <T extends ArchitectureSessionLike>(
   const normalizedQuery = query.trim().toLocaleLowerCase()
   return sessions.filter((session) => {
     if (!matchesArchitectureStatus(session, filter)) return false
-    if (filters.nodeId && getArchitectureSessionNodeId(session) !== filters.nodeId) return false
+    const nodeId = getArchitectureSessionNodeId(session, filters.masterOffered ?? true)
+    if (filters.nodeId && nodeId !== filters.nodeId) return false
     if (filters.model && getArchitectureSessionModel(session) !== filters.model) return false
     if (!normalizedQuery) return true
     const fields = [
       session.id,
       session.displayName,
       session.agent || 'main',
-      getArchitectureSessionNodeId(session),
+      nodeId,
       getArchitectureSessionModel(session),
       session.model,
       session.modelKey,
       session.runtimeState?.tool?.name,
       session.runtimeState?.waiting?.waitingFor,
+      session.runtimeState?.waiting?.reason,
     ]
     return fields.some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(normalizedQuery))
   })

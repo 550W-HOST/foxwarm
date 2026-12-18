@@ -11,14 +11,14 @@ namespace Foxwarm.Tests;
 [Collection("Vector native")]
 public sealed class VectorMainCallerTests
 {
-    private static async Task<JsonObject> Recall(
+    internal static async Task<JsonObject> Recall(
         SessionManager manager,
         SessionOwner owner,
         JsonObject args
     )
     {
         var workspace = manager.IdentityWorkspace(owner)!.ToolDirectory;
-        await using var mcp = new Foxwarm.McpClient(Path.Combine(workspace, ".vector-test-mcp"));
+        await using var mcp = new Foxwarm.McpClient(Foxwarm.Net.EgressPolicy.Unguarded, Path.Combine(workspace, ".vector-test-mcp"));
         var registry = SessionToolExecutor.CreateRegistry(
             new JsonArray(ArchiveRecallTool.Definition()),
             mcp,
@@ -101,12 +101,13 @@ public sealed class VectorMainCallerTests
             new() { ["vector_query"] = "violet", ["scope"] = "current-agent" }
         );
         Assert.DoesNotContain("transferred authority marker", after.ToJsonString());
-        var denied = await Recall(
+        // A Session of another Agent is searchable by ID like exact recall; policy governs it.
+        var named = await Recall(
             manager,
             caller,
             new() { ["vector_query"] = "violet", ["sessionId"] = source.Id }
         );
-        Assert.NotNull(denied["error"]);
+        Assert.Contains("transferred authority marker", named.ToJsonString());
         // The fork copied the row into its active history; recall leaves those out.
         await RecallNavigationTests.ClearActiveAsync(fork);
         var inherited = await Recall(

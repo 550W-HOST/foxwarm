@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
+using Foxwarm.Tests.Hosted;
 using Foxwarm.Tools;
 using Foxwarm.ToolScript;
 
@@ -11,7 +12,7 @@ public sealed partial class MainToolScriptTests
     internal sealed class Fixture : IAsyncDisposable
     {
         internal readonly TempDirectory Temp = new();
-        internal string Data => Path.Combine(Temp.Path, "data");
+        internal string Data { get; private set; } = null!;
         internal string Work => Path.Combine(Temp.Path, "work");
         internal SessionManager Manager = null!;
         internal SessionOwner Owner = null!;
@@ -22,14 +23,25 @@ public sealed partial class MainToolScriptTests
 
         internal static async Task<Fixture> Create(
             string? skillsRoot = null,
-            ResponsesClientOptions? suppliedOptions = null,
-            HostModels? models = null
+            ResponsesClientOptions? suppliedOptions = null, Foxwarm.Limits.TenantLimits? limits = null,
+            Foxwarm.Limits.ReplicaLimits? replica = null,
+            bool linkedDataRoot = false,
+            HostModels? models = null,
+            Foxwarm.Telemetry.FoxwarmTraces? traces = null
         )
         {
             var f = new Fixture();
             Console.WriteLine("Owned ToolScript fixture=" + f.Temp.Path);
             try
             {
+                f.Data = Path.Combine(f.Temp.Path, "data");
+                if (linkedDataRoot)
+                {
+                    var backing = Directory.CreateDirectory(Path.Combine(f.Temp.Path, "backing"));
+                    var link = Path.Combine(f.Temp.Path, "linked");
+                    Directory.CreateSymbolicLink(link, backing.FullName);
+                    f.Data = Path.Combine(link, "data");
+                }
                 var options =
                     suppliedOptions
                     ?? new ResponsesClientOptions(
@@ -40,17 +52,15 @@ public sealed partial class MainToolScriptTests
                         "",
                         713
                     );
-                f.Manager = new(
-                    f.Data,
-                    f.Work,
-                    options,
-                    models ?? HostModels.ForTest(options),
-                    skillsRoot
-                );
+                // Cases write state/tool-authorization.yaml; with every Session store hosted,
+                // nothing else creates the state directory.
+                Directory.CreateDirectory(Path.Combine(f.Data, "state"));
+                f.Manager = new(f.Data, f.Work, options, models ?? HostModels.ForTest(options), skillsRoot,
+                    traces: traces, capabilities: RuntimeCapabilities.File with { Limits = limits }) { ReplicaLimits = replica };
                 await f.Manager.LoadMainHostAsync();
                 f.Owner = await f.Manager.CreateNamedAsync("main", "script", null, null);
                 f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
-                f.mcp = new(f.Data);
+                f.mcp = new(Foxwarm.Net.EgressPolicy.Unguarded, f.Data);
                 var definitions = WorkspaceTools.Definitions();
                 definitions.Add(ArchiveRecallTool.Definition());
                 foreach (var item in FileDeliveryDefinitions.Definitions())
@@ -80,6 +90,11 @@ public sealed partial class MainToolScriptTests
                 throw;
             }
         }
+
+        internal IToolScriptRunStore OpenRunStore() =>
+            HostedTestBackend.Active
+                ? HostedTestBackend.Create(Data).ToolScriptRuns
+                : new ToolScriptRunStore(Data);
 
         internal async Task<JsonObject> Call(string name, JsonObject args) =>
             (

@@ -13,7 +13,7 @@ internal static class UnifiedToolDefinitions
     "type": "function",
     "strict": false,
     "name": "ctl",
-    "description": "Run a Foxwarm runtime command with this Session's permissions; it is not a shell. Write `<noun> <verb> [arguments]`. Nouns: session, history (open CTX-BLOCKs and archived messages, search earlier context by meaning), agent, node, memory, skill, file, image, artifact, channel, timer, script, exec, config, secret, mcp, tool (find commands and tools; call MCP and Node tools). Common commands: `node copy <source-node> <source-path> <target-node> <target-path>`, `node select <node-id>`, `history recall B#<id>`, `skill load <name>`, `session view <session-id> --count <n>`, `tool search <query>`. Add `--help` to a noun or command for its verbs and arguments. Pass long text or JSON as `@name` and supply it in `values`.",
+    "description": "Run one Foxwarm command with this Session's permissions (no shell): `<noun> <verb> [arguments]`. Nouns: session, history, agent, node, memory, skill, file, image, artifact, channel, timer, script, exec, config, secret, mcp, tool, proposals. Use `--help` on a noun or command. Examples: `node copy <source-node> <source-path> <target-node> <target-path>`, `node select <node-id>`, `skill load <name>`, `session view <session-id> --count <n>`, `tool search <query>`, `history recall B#<id>`. Literal search in one Session: `history recall --text-query <text> [--session-id <id>]`. For semantic search use `--vector-query` instead. Limit search results with `--limit <n>`. Pass long text or JSON as `@name` in `values`.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -137,6 +137,10 @@ internal static class UnifiedToolDefinitions
         "description": {
           "type": "string",
           "description": "Short description of the server."
+        },
+        "protocolVersion": {
+          "type": ["string", "null"],
+          "description": "MCP protocol revision to request (for example, 2025-11-25). Pass null to restore SDK negotiation. Omit to keep the current setting."
         },
         "timeoutSeconds": {
           "type": "number",

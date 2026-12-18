@@ -2,7 +2,7 @@
 
 See [artifact rendering](./webui-artifacts.md) for revision-pinned content projected outside Activity.
 
-Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx, packages/webui/src/components/AudioParts.tsx, packages/webui/test/mainHostAudio.e2e.mjs, packages/webui/test/chatTimelineFullWidth.e2e.mjs
+Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx, packages/webui/src/components/AudioParts.tsx, packages/webui/test/mainHostAudio.e2e.mjs, packages/webui/test/chatTimelineFullWidth.e2e.mjs, packages/webui/test/chatTimelineUsageFirstHeader.e2e.mjs
 Secondary files: packages/webui/src/components/AssistantMarkdown.tsx, packages/webui/src/components/TimelineUsagePopover.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ImageParts.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/index.css
 
 ## Purpose
@@ -32,7 +32,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 | `formatUsageMessageSeq(seqs)` | `ChatTimeline.tsx` | Formats attributed model sequences as one message or an inclusive range, refusing incomplete attribution. |
 | `ModelUsageRow` | ~155 | Renders a single labeled token count with color tone |
 | `ModelUsageBadge` | `ChatTimeline.tsx` | The compact badge is the toggle of its usage panel (`TimelineUsagePopover`, opening above it) with the full rows and the `Seq` copy action. |
-| `ModelUsageAnchor` | `ChatTimeline.tsx` | Places the compact badge outside the row's lower right (desktop) or below it (mobile); the panel never changes its size. |
+| `ModelUsageAnchor` | `ChatTimeline.tsx` | Places the compact badge in a right-aligned row under a response whose badge has no header line to end (desktop) and under every response on mobile; the panel never changes its size. |
 | `TimelineUsagePopover` / `UsageReferenceCopyButton` / `useCopiedFeedback` | `TimelineUsagePopover.tsx` | Shared usage panel portal of the message badge and the Activity total ([D-webui-timeline-usage-panels](#d-webui-timeline-usage-panels)); the `Seq` copy action; copy with the transient copied state. |
 | `formatMessageReference` / `getMessageReference` / `MessageReferenceButton` | `ChatTimeline.tsx` | The shared `sessionId=<id> msg#<target>` form of every copy action; the reference of a persisted message and its hover action ([D-webui-message-reference-action](#d-webui-message-reference-action)). |
 | `MarkdownContent` / `MessageMarkdownSurface` | `AssistantMarkdown.tsx` | Memoized assistant Markdown renderer (sanitized, with math, Mermaid, artifacts and Code file links) and its message typography surface; shared with the `ask_user` context ([structured user questions](./session-questions.md#webui)) and the [file viewer](./webui-file-viewer.md)'s Rendered Markdown view. With `onCodeLink`, file links open the [file-link menu](./webui-tool-timeline.md#d-webui-file-link-menu); without it they render as ordinary links. |

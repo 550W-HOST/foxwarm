@@ -12,7 +12,7 @@ internal static class KnowledgeToolDefinitions
                 ["name"] = "skill",
                 ["strict"] = false,
                 ["description"] =
-                    "List available skills, read a skill's instructions or one of its resources, or copy skill files to a Node. Skills may come from the Agent, its inherited Agents, or the global collection. Loading instructions does not enable additional tools.",
+                    "List available skills, read a skill's instructions or one of its resources, or copy skill files to a Node. Skills may come from the Agent, its inherited Agents, the installation's shared skills, or the global collection. Loading instructions does not enable additional tools.",
                 ["parameters"] = new JsonObject
                 {
                     ["type"] = "object",

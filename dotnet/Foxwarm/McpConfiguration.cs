@@ -1,12 +1,25 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Storage;
 using Foxwarm.Tools;
 
 namespace Foxwarm;
 
-internal sealed class McpConfiguration(string root, string? configPath = null)
+internal sealed class McpConfiguration
 {
+    private readonly IConfigDocumentStore documents;
+
+    // The file <root>/state/mcp.json, or the configured path.
+    internal McpConfiguration(string root, string? configPath = null)
+        : this(new FileConfigDocuments(root, configPath)) { }
+
+    internal McpConfiguration(IConfigDocumentStore documents) => this.documents = documents;
+
+    // Protocol revisions accepted by ModelContextProtocol.Core 2.2.0 (its list is internal).
+    private static readonly string[] ProtocolVersions =
+        ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+
     private readonly SemaphoreSlim mutation = new(1, 1);
     private readonly object gate = new();
     private JsonObject? live;
@@ -16,7 +29,23 @@ internal sealed class McpConfiguration(string root, string? configPath = null)
     // Snapshot and summaries keep the reference text.
     internal Func<string, string?>? SecretLookup { get; set; }
 
-    internal string FilePath => configPath ?? Path.Combine(root, "state", "mcp.json");
+    internal string FilePath => documents.Locator(ConfigDocumentName.Mcp);
+
+    // RuntimeCapabilities.StdioMcp. Without it a stdio server is refused wherever it appears:
+    // an update is a validation error, and a stored one fails the load.
+    internal bool StdioAvailable { get; set; } = true;
+
+    /// <summary>The tenant's MCP server limit, checked when a server is added; null is unlimited.</summary>
+    internal int? MaxServers { get; set; }
+
+    private JsonObject Admitted(string name, JsonObject config)
+    {
+        if (!StdioAvailable && SessionWait.Text(config["transport"]) == "stdio")
+            throw new InvalidDataException(
+                $"MCP server \"{name}\": transport stdio is not available on this server; use streamable-http or sse."
+            );
+        return config;
+    }
 
     private JsonObject Load()
     {
@@ -24,18 +53,20 @@ internal sealed class McpConfiguration(string root, string? configPath = null)
         {
             if (live is not null)
                 return live;
-            var file = configPath ?? Path.Combine(root, "state", "mcp.json");
-            var payload = File.Exists(file)
-                ? JsonNode.Parse(File.ReadAllText(file)) as JsonObject
+            var payload = documents.Read(ConfigDocumentName.Mcp) is { } bytes
+                ? JsonNode.Parse(ConfigDocumentText.Decode(bytes)) as JsonObject
                     ?? throw new InvalidDataException("Invalid MCP config payload.")
                 : new JsonObject();
             var servers = payload["servers"] as JsonObject ?? new JsonObject();
             var loaded = new JsonObject();
             foreach (var (name, value) in servers)
-                loaded[name] = Normalize(
-                    value as JsonObject
-                        ?? throw new InvalidDataException("Invalid MCP server config."),
-                    managed: false
+                loaded[name] = Admitted(
+                    name,
+                    Normalize(
+                        value as JsonObject
+                            ?? throw new InvalidDataException("Invalid MCP server config."),
+                        managed: false
+                    )
                 );
             live = loaded;
             return live;
@@ -163,12 +194,17 @@ internal sealed class McpConfiguration(string root, string? configPath = null)
             if (server is null)
                 next.Remove(name);
             else
-                next[name] = server;
+                next[name] = Admitted(name, server);
+            if (previous is null && MaxServers is { } max && next.Count > max)
+                throw new Foxwarm.Limits.TenantLimitException(
+                    "mcpServers",
+                    $"This installation already has {max} MCP servers, the most it can have. Remove one before adding another."
+                );
             if (admit is not null)
                 await admit(Snapshot(), (JsonObject)next.DeepClone());
             try
             {
-                Persist(next);
+                await PersistAsync(next);
             }
             catch (AuthorityCommittedException)
             {
@@ -187,14 +223,14 @@ internal sealed class McpConfiguration(string root, string? configPath = null)
         }
     }
 
-    private void Persist(JsonObject servers)
-    {
-        new AtomicJsonFile(
-            Path.GetDirectoryName(configPath ?? Path.Combine(root, "state", "mcp.json"))!,
-            Path.GetFileName(configPath ?? "mcp.json"),
-            privateFile: true
-        ).WritePayload(new JsonObject { ["servers"] = servers.DeepClone() });
-    }
+    private Task PersistAsync(JsonObject servers) =>
+        documents.ReplaceAsync(
+            ConfigDocumentName.Mcp,
+            new UTF8Encoding(false).GetBytes(
+                new JsonObject { ["servers"] = servers.DeepClone() }.ToJsonText()
+            ),
+            CancellationToken.None
+        );
 
     internal void Close()
     {
@@ -247,6 +283,12 @@ internal sealed class McpConfiguration(string root, string? configPath = null)
             && (config["enable"] is not JsonValue enabled || !enabled.TryGetValue<bool>(out _))
         )
             throw new InvalidDataException("MCP enable must be boolean.");
+        if (config["protocolVersion"] is null)
+            config.Remove("protocolVersion");
+        else if (!ProtocolVersions.Contains(SessionWait.Text(config["protocolVersion"])))
+            throw new InvalidDataException(
+                "MCP protocolVersion must be null or one of: " + string.Join(", ", ProtocolVersions) + "."
+            );
         if (config["timeoutSeconds"] is not null)
         {
             var timeout = SessionWait.Number(config["timeoutSeconds"]);

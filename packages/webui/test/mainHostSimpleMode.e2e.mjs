@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { clickSaveModels, createHostFixture, openModelsYaml, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall, responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
+import { catalog } from './i18nCatalog.mjs'
 
 // Simple mode on a real Main with a scripted Responses provider: the first-run choice, switching
 // modes both ways, topics, progress cards through their states with a read-only view, and a
@@ -66,6 +67,15 @@ async function shot(page, name) {
 async function setLocale(page, locale) {
   await page.evaluate(value => value ? localStorage.setItem('foxwarm_locale_v1', value) : localStorage.removeItem('foxwarm_locale_v1'), locale)
   await page.reload({ waitUntil: 'networkidle0' })
+  await waitForWebUiReady(page)
+}
+
+// Switching between touch and desktop emulation reloads the page. The finished list starts
+// collapsed again, and the entry splash takes clicks until it has gone.
+const MOBILE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+async function switchViewport(page, viewport) {
+  await page.setViewport(viewport)
+  await waitForWebUiReady(page)
 }
 
 const settingsFile = async fixture => JSON.parse(await readFile(join(fixture.data, 'state/webui.json'), 'utf8').catch(() => '{}'))
@@ -148,6 +158,27 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     await waitForWebUiReady(page)
     assert.ok(await page.$('[data-simple-app]'), 'simple mode mounted at readiness')
     assert.equal(await page.$('[data-mode-choice]'), null)
+
+    // On a phone, full mode's workspace tools menu switches back to simple mode too.
+    assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
+    const sidebar = await catalog('sidebar')
+    const toolsSelector = `[data-mobile-session-home] button[aria-label="${sidebar.text('sidebar.mobile.tools')}"]`
+    // The page may reopen the last conversation over the Sessions home; Back returns to it.
+    const shown = await page.waitForFunction(tools => {
+      const visible = selector => [...document.querySelectorAll(selector)].some(element => element.getClientRects().length > 0)
+      return visible(tools) ? 'home' : visible('.mobile-header-back') ? 'chat' : false
+    }, {}, toolsSelector)
+    if (await shown.jsonValue() === 'chat') await page.click('.mobile-header-back')
+    const tools = await page.waitForSelector(toolsSelector, { visible: true })
+    await tools.click()
+    await page.waitForSelector('[role="menu"] [data-switch-simple-mode]', { visible: true })
+    await shot(page, 'en-phone-tools-switch')
+    await page.click('[role="menu"] [data-switch-simple-mode]')
+    await page.waitForSelector('[data-simple-app]', { timeout: 15_000 })
+    assert.equal((await settingsFile(fixture)).mode, 'simple')
   } finally {
     await fixture.cleanup()
     await provider.stop()
@@ -296,10 +327,10 @@ test('topics, progress cards and one dock for the whole topic', async () => {
       await setLocale(page, null)
       await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item]').length === 2, { timeout: 15_000 })
     }
-    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await switchViewport(page, MOBILE)
     await sleep(500)
     await shot(page, 'en-simple-page-mobile')
-    await page.setViewport({ width: 1280, height: 800 })
+    await switchViewport(page, { width: 1280, height: 800 })
     await sleep(300)
 
     // A card opens that conversation read-only: no composer, no dock, nothing that acts on it.
@@ -404,11 +435,12 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     await page.click('[data-simple-menu-trigger]')
     await page.waitForSelector('[data-simple-topics]')
     await shot(page, 'zh-CN-topic-list-menu')
-    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
-    await page.keyboard.press('Escape')
+    await switchViewport(page, MOBILE)
+    await page.waitForSelector('[data-progress-finished]', { timeout: 15_000 })
     await sleep(400)
     await shot(page, 'zh-CN-simple-page-mobile')
-    if (!await page.$(`[data-progress-card="${research}"]`)) await page.click('[data-progress-finished]')
+    if (await page.$eval('[data-progress-finished]', chip => chip.getAttribute('aria-expanded')) !== 'true') await page.click('[data-progress-finished]')
+    await page.waitForSelector(`[data-progress-card="${research}"]`, { timeout: 15_000 })
     await page.click(`[data-progress-card="${research}"]`)
     await page.waitForSelector(`[data-child-view="${research}"]`)
     await shot(page, 'zh-CN-child-view-mobile')

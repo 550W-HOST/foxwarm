@@ -37,27 +37,42 @@ internal sealed partial class SessionOwner
         lock (runtimeGate)
             foregroundRuntime = lease;
         Interlocked.Exchange(ref compactPhase, lease);
-        PublishStateChanged();
+        try
+        {
+            PublishStateChanged();
+        }
+        catch
+        {
+            ClearCompactPhase(lease);
+            throw;
+        }
         return lease;
     }
 
     public void EndCompactPhase(object lease)
     {
+        if (ClearCompactPhase(lease))
+            PublishStateChanged();
+    }
+
+    private bool ClearCompactPhase(object lease)
+    {
         if (!ReferenceEquals(Interlocked.CompareExchange(ref compactPhase, null, lease), lease))
-            return;
+            return false;
         lock (runtimeGate)
             if (ReferenceEquals(foregroundRuntime, lease))
-                foregroundRuntime = null;
-        PublishStateChanged();
+                foregroundRuntime = preparingRequest;
+        return true;
     }
 
     internal async Task<JsonObject> UpdateCwdAsync(
         string? value,
         bool preserveWhitespace = false,
-        Func<bool>? condition = null
+        Func<bool>? condition = null,
+        bool own = false
     )
     {
-        var change = await Entry.SaveLane.CommitCwdAsync(value, preserveWhitespace, condition);
+        var change = await Entry.SaveLane.CommitCwdAsync(value, preserveWhitespace, condition, own);
         return new JsonObject
         {
             ["success"] = true,
@@ -581,7 +596,10 @@ internal sealed partial class SessionOwner
         };
         Interlocked.Increment(ref activeTools);
         lock (runtimeGate)
+        {
+            preparingRequest = null;
             foregroundRuntime = projection;
+        }
         try
         {
             if (callActivity)
@@ -596,14 +614,22 @@ internal sealed partial class SessionOwner
         return projection;
     }
 
-    internal void EndTool(object? lease = null)
+    internal void EndTool(object lease, bool settlingBatch = false)
     {
         if (lease is JsonObject projection)
             SetToolCallActivity(projection, false);
         Interlocked.Decrement(ref activeTools);
         lock (runtimeGate)
-            if (lease is null || ReferenceEquals(foregroundRuntime, lease))
-                foregroundRuntime = null;
+            if (ReferenceEquals(foregroundRuntime, lease))
+                // The invocation has ended. The turn still owns the batch through result
+                // assembly, the strict tool-row save and settlement of terminal controls.
+                foregroundRuntime = settlingBatch
+                    ? new JsonObject
+                    {
+                        ["state"] = "running-tool",
+                        ["since"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    }
+                    : null;
         PublishStateChanged();
     }
 }
@@ -611,6 +637,8 @@ internal sealed partial class SessionOwner
 internal sealed class RequestChatService(IChatService inner, SessionOwner hosted)
     : ISessionChatService
 {
+    internal void BeginPreparation() => hosted.BeginModelAttempt(preparing: true);
+
     public Task<ChatResult> ChatAsync(
         string sessionId,
         IReadOnlyList<JsonObject> history,
@@ -653,10 +681,9 @@ internal sealed class RequestChatService(IChatService inner, SessionOwner hosted
     )
     {
         string? requestId = null;
-        // Preparing a request (selection, prompt, journal admission, history projection, redaction
-        // and serialization) is part of it: publish the request phase now rather than leaving the
-        // busy-but-unknown phase between a finished tool batch and the attempt start.
-        hosted.BeginModelAttempt();
+        // Request preparation includes selection, prompt building, journal admission,
+        // history projection, redaction and serialization, before the physical attempt.
+        BeginPreparation();
         async Task<bool> Prepare(CancellationToken token)
         {
             hosted.ClearDraft();

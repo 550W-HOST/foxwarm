@@ -166,8 +166,9 @@ internal static class ArchiveControlTools
         };
 
         var targetId = manager.ResolveSessionReference(source, SessionGoal.Trim(requested));
+        using var use = await manager.UseExistingAsync(targetId, token);
         var target =
-            await manager.GetExistingAsync(targetId, token)
+            use?.Owner
             ?? throw new InvalidDataException(
                 $"Session `{SessionGoal.Trim(requested)}` not found."
             );
@@ -204,7 +205,7 @@ internal static class ArchiveControlTools
 
     private static async Task<(
         string SessionId,
-        SqliteArchiveMessageStore Archive
+        IArchiveSession Archive
     )> AuthorizeArchiveAsync(
         SessionManager manager,
         SessionOwner source,

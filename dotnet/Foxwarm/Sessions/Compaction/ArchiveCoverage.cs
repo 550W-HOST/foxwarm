@@ -171,7 +171,7 @@ internal sealed record CoverageLabel(string Full, string Compact)
 /// it keeps using the tree the caller can navigate.
 /// </summary>
 internal sealed class RecallNavigation(
-    Func<string, SqliteArchiveMessageStore> archiveReader,
+    Func<string, IArchiveSession> archiveReader,
     RecallActiveContext? active
 )
 {
@@ -241,7 +241,7 @@ internal sealed class RecallNavigation(
 /// Labels therefore say a message is in a block's raw span, not that the block covers it.
 /// </remarks>
 internal sealed class ArchiveCoverage(
-    SqliteArchiveMessageStore archive,
+    IArchiveSession archive,
     RecallActiveContext? active
 )
 {

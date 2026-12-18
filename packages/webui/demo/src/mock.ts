@@ -2,6 +2,8 @@
 // Read requests are answered from the recorded snapshot; requests that would
 // change state are refused with a short read-only notice.
 
+import { inspectModelsYaml } from '../../src/setupModels'
+
 type Json = any
 type Recorded = { status: number; body: Json }
 type Binary = { type: string; base64: string }
@@ -122,17 +124,17 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return { ...page, messages, firstSeq: messages.length ? seqOf(messages[0]) : undefined, lastSeq: messages.length ? seqOf(messages[messages.length - 1]) : undefined, hasMore: false }
   }
 
-  // The recording holds the default (tree) Sidebar; the Time and Flat modes are computed from
-  // its rows the way the server orders them. Phones open the Flat mode by default.
+  // The recording holds the Time (tree) Sidebar; the Flat mode is computed from its rows the
+  // way the server orders them. Phones open the Flat mode by default.
   const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
-  const listKey = (row: Json, activity: boolean) => [
+  const listKey = (row: Json) => [
     row.pinned ? 0 : 1,
     row.archived ? 1 : 0,
-    -(activity ? Math.max(row.lastMessageTime || 0, row.subtreeActivityTime || 0) : row.lastMessageTime || 0),
+    -(row.lastMessageTime || 0),
   ]
-  const byListKey = (activity: boolean) => (a: Json, b: Json) => {
-    const left = listKey(a, activity)
-    const right = listKey(b, activity)
+  const byListKey = (a: Json, b: Json) => {
+    const left = listKey(a)
+    const right = listKey(b)
     for (let index = 0; index < left.length; index++) if (left[index] !== right[index]) return left[index] - right[index]
     return compareIds(a.id, b.id)
   }
@@ -140,7 +142,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     const mode = params.get('mode')
     if (mode !== 'time' && mode !== 'flat-time') return null
     const recordedParams = new URLSearchParams(params)
-    recordedParams.set('mode', 'default')
+    recordedParams.set('mode', 'time')
     const sidebar = getIndex.get('/session-list/sidebar')
     let recorded = sidebar?.get(sortedQuery(recordedParams))
     if (!recorded) {
@@ -148,14 +150,10 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       recorded = sidebar?.get(sortedQuery(recordedParams))
     }
     if (!recorded || recorded.status !== 200) return null
+    if (mode === 'time') return recorded.body
     const limit = Number(params.get('limit')) || 50
-    if (mode === 'time') {
-      const sessions = [...recorded.body.sessions].sort(byListKey(true)).slice(0, limit)
-      const children = recorded.body.children.map((group: Json) => ({ ...group, sessions: [...group.sessions].sort(byListKey(true)) }))
-      return { ...recorded.body, mode, sessions, children }
-    }
     // Flat lists every Session at the top level by its own last message time.
-    const sessions = snapshot.sessions.map(id => snapshot.rows[id]).filter(Boolean).sort(byListKey(false)).slice(0, limit)
+    const sessions = snapshot.sessions.map(id => snapshot.rows[id]).filter(Boolean).sort(byListKey).slice(0, limit)
     return { ...recorded.body, mode, scope: 'flat', sessions, children: [], nextCursor: null }
   }
 
@@ -211,6 +209,8 @@ export function createDemoServer(snapshot: DemoSnapshot) {
   function answerGet(url: URL): Response {
     const path = url.pathname.slice(apiBase.length)
     if (path === '/auth/session') return json({ role: 'admin' })
+    if (path === '/auth/methods') return json({ providers: [] })
+    if (path === '/platform-usage') return json({}, 404)
     const recorded = getIndex.get(path)?.get(sortedQuery(url.searchParams))
     if (recorded) return json(recorded.body, recorded.status)
 
@@ -237,8 +237,10 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     if (path === '/session-list/search') {
       const query = (url.searchParams.get('q') || url.searchParams.get('query') || '').trim().toLowerCase()
       const limit = Number(url.searchParams.get('limit')) || 50
-      const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(query))
-      return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(0, limit), hasMore: matches.length > limit })
+      const offset = Number(url.searchParams.get('offset')) || 0
+      const terms = query.split(/\s+/).filter(Boolean)
+      const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && terms.every(term => `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(term)))
+      return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(offset, offset + limit), total: matches.length, hasMore: matches.length > offset + limit, matches: {}, parentNames: {} })
     }
     // A recorded file is a file; anything else is unavailable, which the file-link menu and viewer show.
     if (path === '/vscode-web/fs/stat') {
@@ -274,9 +276,12 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     }
     const proposals = quietProposals(path)
     if (proposals) return json(proposals)
+    if (path === '/setup/models/services') return json({ version: 1, asOf: '', services: [], models: [] })
     if (path === '/history/search') return json({ error: 'History search is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     // Recorded usage depends on the visitor's current day, so the demo leaves the status bar Total out.
     if (path === '/usage') return json({ error: 'Usage is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
+    // The App probes Code's roots at startup; without an answer it keeps the master target, as file mode has.
+    if (path === '/vscode-web/fs/workspace-roots') return json({ error: 'Code is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     console.warn('[Foxwarm demo] No recorded answer for', `${path}${url.search}`)
     return json({ error: 'Not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 404)
   }
@@ -310,6 +315,62 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     }
     const recorded = snapshot.post[`${path} ${rawBody}`]
     if (recorded) return json(recorded.body, recorded.status)
+    if (path === '/setup/models/effective') {
+      const yaml = typeof body?.yaml === 'string' ? body.yaml : ''
+      const outline = inspectModelsYaml(yaml)
+      if (!outline.ok) return json({ error: outline.error }, 400)
+      const providers: Record<string, Json> = {}
+      const models: Json[] = []
+      for (const pKey of outline.providerOrder) {
+        const raw = outline.providers[pKey]
+        providers[pKey] = {
+          kind: 'concrete',
+          service: raw.service ?? null,
+          serviceDeclared: raw.service ?? null,
+          providerType: raw.providerType ?? 'openai-completions',
+          baseUrl: raw.baseUrl ?? null,
+          supports: [],
+          requiresKey: false,
+          hasKey: Boolean(raw.apiKey),
+          keyPlaceholder: false,
+          missingSecrets: [],
+        }
+        for (const modelId of raw.modelIds) {
+          models.push({
+            key: `${pKey}/${modelId}`,
+            providerKey: pKey,
+            modelId,
+            upstreamModelId: modelId,
+            displayName: null,
+            match: { step: 'none' },
+            fields: {
+              contextLimit: { value: raw.contextLimit ?? 200000, source: raw.contextLimit ? 'provider' : 'standard' },
+              maxOutput: { value: raw.maxOutput ?? 32000, source: raw.maxOutput ? 'provider' : 'standard' },
+              imageInput: { value: true, source: 'standard' },
+              audioInput: { value: false, source: 'standard' },
+              'effort.allowed': { value: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], source: 'standard' },
+              'effort.default': { value: 'high', source: 'standard' },
+              pricing: { value: null, source: 'standard' },
+              perMessageEffort: { value: Boolean(raw.perMessageEffort), source: raw.perMessageEffort !== undefined ? 'provider' : 'standard' },
+              asyncCompact: { value: true, source: 'standard' },
+              disallowEmptyResponse: { value: Boolean(raw.disallowEmptyResponse), source: raw.disallowEmptyResponse !== undefined ? 'provider' : 'standard' },
+              idleCompactMinutes: { value: 0, source: 'standard' },
+            },
+            suggestions: [],
+            warnings: [],
+          })
+        }
+      }
+      return json({
+        asOf: '',
+        defaultKey: outline.defaultModel || null,
+        providers,
+        models,
+        redundant: [],
+        pricingNotes: [],
+        defaultsShadowing: [],
+      })
+    }
     if (path === '/session-sequence' || path === '/session-list/group-pages') {
       console.warn('[Foxwarm demo] No recorded answer for', path, rawBody)
       return json({ error: 'Not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 404)
@@ -341,8 +402,32 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return readOnly()
   }
 
+  // System › Overview shows the recorded moment as a quiet installation: the recorded Sessions
+  // counted by Agent, nothing in flight and no traffic in the last minutes.
+  function overviewSnapshot(overviewId: string): Json {
+    const agents = new Map<string, number>()
+    for (const id of snapshot.sessions) {
+      const agent = snapshot.rows[id]?.agent || id.split('/')[0]
+      agents.set(agent, (agents.get(agent) || 0) + 1)
+    }
+    return {
+      type: 'overview-snapshot', overviewId, at: Date.now(),
+      topology: {
+        sessions: { total: snapshot.sessions.length },
+        agents: [...agents].map(([agent, sessions]) => ({ agent, sessions })),
+        models: { routes: [], providers: [] },
+        rules: { available: true, defaultAction: 'allow', rules: 0, agentLayers: 0 },
+        nodes: [{ id: 'master', name: 'master', kind: 'main', online: true }],
+        mcp: [],
+        inputs: { channels: [], webhooks: [], mcpClients: 0, timers: 0 },
+      },
+      sessions: [], inFlight: { models: [], tools: [], asks: [] }, recent: [], cooldowns: [],
+      counters: { windowMinutes: 15, modelRequests: 0, providerErrors: 0, toolCalls: 0, asked: 0, denied: 0, inputs: 0, messages: 0 },
+    }
+  }
+
   const fetchOriginal = window.fetch.bind(window)
-  return { handle, handlesUrl, resourceUrl, known, snapshot, apiBase, readOnly }
+  return { handle, handlesUrl, resourceUrl, known, snapshot, apiBase, readOnly, overviewSnapshot }
 }
 
 export type DemoServer = ReturnType<typeof createDemoServer>

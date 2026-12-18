@@ -2,7 +2,7 @@ import { t } from '../i18n/core'
 import { getMessageStableKey } from '../chatViewportState'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
 import { getPartWebSearchAction, getPartWebSearchOutputItem } from '../webSearchAction'
-import { parseFoxwarmMetadataLine, type FunctionCall, type FunctionResponse, type Message } from './chatShared'
+import { getLlmErrorMessageDetails, parseFoxwarmMetadataLine, type FunctionCall, type FunctionResponse, type Message } from './chatShared'
 import { ctlAsUnified } from '../ctlCall'
 
 const argsObject = (value: unknown): Record<string, any> | undefined => {
@@ -61,6 +61,7 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
   }
 
   return (activity: readonly Message[]): string => {
+    let requestFailed = false
     let called = 0
     let created = 0
     let sent = 0
@@ -76,6 +77,7 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
     }
     for (const message of activity) {
       if (!isCommittedHistoryMessage(message) || message.__meta?.queuedPreview) continue
+      if (message.__meta?.retry?.final === true && getLlmErrorMessageDetails(message)) requestFailed = true
       if (message.role === 'user') {
         const communication = message.parts.some(part => {
           const tag = parseFoxwarmMetadataLine(part.system || part.text || '')
@@ -138,6 +140,7 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
       }
     }
     const facts: string[] = []
+    if (requestFailed) facts.push(t('runtimeStatus.failed'))
     if (called) facts.push(t('timeline.activity.calls', { count: called }))
     if (created) facts.push(t('timeline.activity.childSessions', { count: created }))
     if (sent) facts.push(t('timeline.activity.sent', { count: sent }))

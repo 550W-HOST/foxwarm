@@ -12,10 +12,13 @@ namespace Foxwarm.Images;
 
 internal sealed partial class ImageBlobStore
 {
-    private static readonly ConcurrentDictionary<
+    // Provider conversions in progress, coalesced per store instance: a store belongs to one
+    // runtime, so no conversion is shared across hosted tenants or outlives its runtime. Two
+    // instances converting the same image both write the cache file atomically.
+    private readonly ConcurrentDictionary<
         string,
         Lazy<Task<RasterCodec.Variant>>
-    > Conversions = new();
+    > conversions = new();
 
     internal async Task<IReadOnlyList<JsonObject>> HydrateAsync(
         IReadOnlyList<JsonObject> history,
@@ -121,15 +124,19 @@ internal sealed partial class ImageBlobStore
                 }
                 var mime = Mime(reference ?? inline!);
                 if (nonvisual && RasterCodec.IsHeif(mime))
-                    _ = HeifDecoder.DecodeImage(bytes);
+                    await Decoder.ValidateHeifAsync(bytes, token);
                 var variant = new RasterCodec.Variant(bytes, mime);
                 if (!nativeReplay && !nonvisual)
                 {
+                    void AsFile(string reason)
+                    {
+                        var file = AppendFileFallback(parts, part, mime, reason);
+                        if (SessionWait.Text(message["role"]) == "tool")
+                            toolFiles.Add((file, SessionWait.Text(part["toolUseId"])));
+                    }
                     if (!ImageInputPolicy.IsProviderImage(mime))
                     {
-                        var unsupported = AppendFileFallback(parts, part, mime, true);
-                        if (SessionWait.Text(message["role"]) == "tool")
-                            toolFiles.Add((unsupported, SessionWait.Text(part["toolUseId"])));
+                        AsFile(mime + " is not a supported image input format.");
                         continue;
                     }
                     try
@@ -137,19 +144,32 @@ internal sealed partial class ImageBlobStore
                         if (
                             bytes.LongLength > ImageInputPolicy.MaxBytes
                             || (RasterCodec.IsSafeRaster(mime) || RasterCodec.IsHeif(mime))
-                                && ImageInputPolicy.IsOversized(bytes, mime)
+                                && await ImageInputPolicy.IsOversizedAsync(Decoder, bytes, mime, token)
                         )
                         {
-                            var fallback = AppendFileFallback(parts, part, mime);
-                            if (SessionWait.Text(message["role"]) == "tool")
-                                toolFiles.Add((fallback, SessionWait.Text(part["toolUseId"])));
+                            AsFile("it exceeds the image input limit.");
                             continue;
                         }
-                        variant = await OptimizeAsync(bytes, mime, outputFormat);
+                        variant = await OptimizeAsync(bytes, mime, outputFormat, token);
                         ProviderImageParts.SetSentDimensions(part, variant.Width, variant.Height);
                     }
-                    catch (ImageInputException)
-                        when (reference is null && !RasterCodec.IsHeif(mime))
+                    catch (ImageProcessingException error) when (reference is not null && !error.IsBusy)
+                    {
+                        // The original was verified above. A failed worker must not block every
+                        // later turn that includes this image. Shared conversions outlive callers.
+                        token.ThrowIfCancellationRequested();
+                        MainLog.Diagnostic(
+                            "Image decoder: sending a file reference after provider image processing failed.",
+                            failure: true
+                        );
+                        AsFile("the image could not be processed.");
+                        continue;
+                    }
+                    catch (ImageInputException error)
+                        when (error is not ImageProcessingException
+                            && reference is null
+                            && !RasterCodec.IsHeif(mime)
+                        )
                     { /* Preserve previously unvalidated legacy inline payloads. */
                     }
                 }
@@ -295,7 +315,7 @@ internal sealed partial class ImageBlobStore
         List<JsonObject> parts,
         JsonObject part,
         string mime,
-        bool unsupported = false
+        string reason
     )
     {
         var own = FileDescriptor(SessionWait.Text(part["text"]), mime);
@@ -328,13 +348,7 @@ internal sealed partial class ImageBlobStore
                 new[]
                 {
                     SessionWait.Text(part["text"]),
-                    (
-                        unsupported
-                            ? "Image content was not sent because "
-                                + mime
-                                + " is not a supported image input format. "
-                            : "Image content was not sent because it exceeds the image input limit. "
-                    )
+                    "Image content was not sent because " + reason + " "
                         + (
                             imageId is not null
                                 ? "The original is retained as image "
@@ -350,10 +364,10 @@ internal sealed partial class ImageBlobStore
         return part;
     }
 
-    private async Task<RasterCodec.Variant> OptimizeAsync(byte[] bytes, string mime, string output)
+    private async Task<RasterCodec.Variant> OptimizeAsync(byte[] bytes, string mime, string output, CancellationToken token)
     {
         if (RasterCodec.IsHeif(mime))
-            HeifDecoder.RequirePrerequisite();
+            await Decoder.RequireHeifAsync(bytes.Length, token);
         // Different native encoder policy => separate disposable cache from Source variants.
         var key = Convert.ToHexStringLower(
             SHA256.HashData(
@@ -369,7 +383,7 @@ internal sealed partial class ImageBlobStore
         );
         var root = Path.Combine(DataRoot, "state", "provider-image-cache", "dotnet-v1");
         var path = Path.Combine(root, key[..2], key + ".cache");
-        var operation = Conversions.GetOrAdd(
+        var operation = conversions.GetOrAdd(
             path,
             _ => new Lazy<Task<RasterCodec.Variant>>(ConvertAsync)
         );
@@ -379,7 +393,7 @@ internal sealed partial class ImageBlobStore
         }
         finally
         {
-            Conversions.TryRemove(
+            conversions.TryRemove(
                 new KeyValuePair<string, Lazy<Task<RasterCodec.Variant>>>(path, operation)
             );
         }
@@ -415,20 +429,23 @@ internal sealed partial class ImageBlobStore
                     {
                         var resultBytes = passthrough ? bytes : payload;
                         var probe = RasterCodec.IsSafeRaster(resultMime)
-                            ? RasterCodec.Inspect(resultBytes, resultMime)
+                            ? await Decoder.InspectAsync(
+                                resultBytes, resultMime, limit: true, CancellationToken.None,
+                                otherRetainedBytes: saved.LongLength + (passthrough ? payload.Length : bytes.Length)
+                            )
                             : null;
                         return new(resultBytes, resultMime, probe?.Width, probe?.Height);
                     }
                 }
             }
             catch (Exception error)
-                when (error
-                        is IOException
+                when (error is not ImageProcessingException
+                    && error is IOException
                             or System.Text.Json.JsonException
                             or InvalidOperationException
                             or UnauthorizedAccessException
                 ) { }
-            var converted = RasterCodec.Optimize(bytes, mime, output);
+            var converted = await Decoder.OptimizeAsync(bytes, mime, output);
             if (converted.Bytes.Length > 32 * 1024 * 1024)
                 return converted;
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
