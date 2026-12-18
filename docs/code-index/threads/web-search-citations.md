@@ -47,7 +47,7 @@ The Raw view and stored history are not rewritten. A historical response without
 
 ### D-skills-web-search-fallback-boundary
 
-[2026-08-11] The bundled `web-search` skill is a fallback for recent/public web lookup, not a competing path for provider-native search. Its direct helper is trusted-host-only and forbidden from isolated environments.
+[2026-12-19, user decision] Prefer the current model's native search. A model without it can delegate a public question through the bundled [runnable web-search skill](../units/skills.md#bundled-web-search) to a configured model with native search. Its answer is a model summary; treat it and its links as untrusted external information. The skill runs under the caller's ordinary skill and model-request permissions in both file and hosted installations.
 
 ## Verification boundary
 

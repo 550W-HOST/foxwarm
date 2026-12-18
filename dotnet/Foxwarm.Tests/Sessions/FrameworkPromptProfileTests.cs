@@ -127,7 +127,7 @@ public sealed class FrameworkPromptProfileTests
             agents, new Skills(agents, Path.Combine(temp.Path, "skills")),
             FrameworkPrompt.TemplatePath(paths.ResourceRoot), config.Models
         );
-        const string note = "this model has no web search";
+        const string note = "ctl skill run web-search";
         Assert.Contains(note, await memory.BuildAsync("main", "main/main", "local/plain"));
         Assert.DoesNotContain(note, await memory.BuildAsync("main", "main/main", "local/searching"));
         // Claude Code brings its own tools.

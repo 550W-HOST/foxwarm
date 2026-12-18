@@ -195,6 +195,8 @@ imageGeneration:
 
 Other image options are `action`, `model`, `size`, `quality` and `outputCompression` (0–100, for JPEG or WebP). The endpoint decides which values it actually supports.
 
+If your Session model lacks native web search, the built-in `web-search` skill can ask another model to search and return an answer with source links. Add an alias such as `web-search: gateway/fast-model` under `providers` in `models.yaml`, pointing to a model that supports web search and has `webSearch: true`.
+
 Search results and citations appear in the timeline. Generated images stay in the Session after reloading; keep the same model to keep editing an image, since another model does not receive the original generation result. Hosted tools are not used during compaction. Model-level settings override the provider's, and `false` turns a tool off.
 
 ## Compatibility settings

@@ -234,6 +234,9 @@ internal sealed partial class HostModels
                 )
                 .ToArray()
             : Capture().Options;
+    internal IEnumerable<ConcreteHostModel> NonAliasOptions =>
+        Options.Where(model => model.ProviderType != "alias");
+
     internal IReadOnlyCollection<ConcreteHostModel> All =>
         owner is null ? entries.Values : Capture().All;
 
@@ -580,6 +583,8 @@ internal sealed partial class HostModels
         // A string alias selects its target leaf: the same entry, without routing or settings of
         // its own. Virtual targets below may name it and resolve to that leaf.
         var aliasKeys = aliases.Select(alias => alias.Key).ToHashSet(StringComparer.Ordinal);
+        if (platform is not null)
+            aliasKeys.UnionWith(platform.Catalog.namedAliases);
         foreach (var (key, target) in aliases)
         {
             if (

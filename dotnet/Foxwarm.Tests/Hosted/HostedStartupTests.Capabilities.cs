@@ -163,10 +163,10 @@ public sealed partial class HostedStartupTests
         Assert.Equal("Deployment guidance\nMatching model", ((string)addition["text"]!).TrimEnd());
         Assert.DoesNotContain("Deployment guidance", (string?)preview["text"]);
         var catalog = await client.GetFromJsonAsync<JsonObject>("api/agents/main/skills");
-        Assert.DoesNotContain(catalog!["skills"]!.AsArray(), row => (string?)row!["name"] == "web-search");
+        Assert.Contains(catalog!["skills"]!.AsArray(), row => (string?)row!["name"] == "web-search");
         var global = await client.GetFromJsonAsync<JsonObject>("api/agents/main/skills/global?name=webui-markers");
         Assert.DoesNotContain("<foxwarm-if master-node", (string)global!["text"]!);
-        using (var hidden = await client.GetAsync("api/agents/main/skills/global?name=web-search"))
+        using (var hidden = await client.GetAsync("api/agents/main/skills/global?name=asr-service"))
             Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
 
         // No Main-local terminals: the registry lists only Node terminals (none here), and Code

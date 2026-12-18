@@ -53,7 +53,10 @@ internal sealed class ModelRequestOwner(
         string? RawEffort,
         ConcreteHostModel Route,
         ModelRouting.Request? Routing
-    );
+    )
+    {
+        internal bool RequireWebSearch { get; init; }
+    }
 
     internal CapturedRequest Capture(HostModels catalog, string routeKey, string? rawEffort)
     {
@@ -574,6 +577,11 @@ internal sealed class ModelRequestOwner(
                         options.TextRedaction is not null && traces?.NeedsWireResult == true,
                     AttemptPrepared = async payload =>
                     {
+                        // Check the selected attempt's final tools, including extraFields overrides.
+                        if (captured.RequireWebSearch && !DeclaresWebSearch(leaf, payload))
+                            throw new ModelPreparationException(
+                                "Web search is unavailable. In models.yaml, set the web-search alias under providers to a model with native web search enabled (webSearch: true)."
+                            );
                         // Serializers call this only after the complete semantic body exists.
                         // A cancelled plan still records its durable start/abort, without a new notice.
                         if (!cancellationToken.IsCancellationRequested)
@@ -1229,6 +1237,14 @@ internal sealed class ModelRequestOwner(
         if (journal is not null && requestId is not null)
             journal.EndRequest(requestId);
     }
+
+    private static bool DeclaresWebSearch(ConcreteHostModel leaf, JsonNode payload) =>
+        payload is JsonObject body && leaf.ProviderType switch
+        {
+            "openai" or "openai-responses" or "openai-ws" => ResponsesRequestPlan.HasSearchTool(body),
+            "anthropic" => AnthropicRequestSerializer.HasSearchTool(body),
+            _ => false,
+        };
 
     private static ChatResult JournalResult(ChatResult result)
     {

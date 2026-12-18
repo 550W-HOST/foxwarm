@@ -195,6 +195,8 @@ imageGeneration:
 
 其他图像选项有 `action`、`model`、`size`、`quality` 和 `outputCompression`（0–100，用于 JPEG 或 WebP）。具体支持哪些值由端点决定。
 
+如果会话模型不支持网页搜索，内置的 `web-search` 技能可以请另一个模型代搜，返回带来源链接的回答。在 `models.yaml` 的 `providers` 下添加别名，例如 `web-search: gateway/fast-model`，并确保目标模型支持网页搜索且已开启 `webSearch: true`。
+
 搜索结果和引用来源会显示在时间线里。生成的图片重新加载会话后仍然保留；要继续编辑同一张图，请保持同一个模型，因为换了模型就拿不到原来的生成结果。压缩时不会使用托管工具。模型级设置会覆盖服务商设置，设为 `false` 即关闭。
 
 ## 兼容性设置

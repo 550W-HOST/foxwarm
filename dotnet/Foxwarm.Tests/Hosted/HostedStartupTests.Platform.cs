@@ -21,6 +21,82 @@ public sealed partial class HostedStartupTests
     }
 
     [Fact]
+    public async Task HostedSearchSkillBillsThePlatformSearchModelWithoutANodeOrTenantConfiguration()
+    {
+        await using var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        using var temp = new TempDirectory();
+        var files = HostedFiles.Create(temp.Path);
+        var key = Path.Combine(temp.Path, "model-key");
+        await File.WriteAllTextAsync(key, "platform-fixture-key");
+        await using var upstream = new ScriptedResponsesSequenceServer(3, async (index, stream, _) =>
+        {
+            if (index == 0)
+            {
+                var call = FunctionCall("search", "ctl", new JsonObject
+                {
+                    ["command"] = "skill run web-search --args @args",
+                    ["values"] = new JsonObject { ["args"] = new JsonObject { ["query"] = "public question" } },
+                });
+                await RespondAsync(stream, new JsonArray(call));
+                return;
+            }
+            const string searched = """
+                data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":1},"tool_usage":{"web_search":{"num_requests":1}},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"search answer"}]}]}}
+                """;
+            const string done = """
+                data: {"type":"response.completed","response":{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}}
+                """;
+            await LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream",
+                Encoding.UTF8.GetBytes((index == 1 ? searched : done) + "\n\n"));
+        });
+        var extra = $$"""
+            egress: {allow: {hosted: [127.0.0.1]} }
+            platformModels:
+              defaultWeeklyBudgetUsd: 1
+              default: shared/chat
+              providers:
+                web-search: shared/search
+                shared:
+                  providerType: openai-responses
+                  apiKeyFile: {{key}}
+                  baseUrl: {{upstream.BaseUri}}
+                  models:
+                    - {id: chat, pricing: {cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 6} }
+                    - {id: search, webSearch: true, pricing: {cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 6, webSearchPerCall: 0.01} }
+            """;
+        IStorageContext? storage = null;
+        var replica = await StartHostedAsync(database, files, s => storage = s, deploymentExtra: extra);
+        try
+        {
+            await replica.Activation.WaitAsync(TimeSpan.FromSeconds(60));
+            using var client = new HttpClient(new HttpClientHandler { UseProxy = false })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{replica.PublicPort}"),
+            };
+            client.DefaultRequestHeaders.Host = PostgresServer.Tenant + ".test";
+            client.DefaultRequestHeaders.Authorization = new("Bearer", storage!.Credentials.Read(InstanceCredentialName.HttpToken));
+            (await client.PostAsJsonAsync("api/setup/config", new { yaml = "sessionAutoTitle: false" })).EnsureSuccessStatusCode();
+            (await client.PostAsJsonAsync("api/sessions", new { agentId = "main", sessionId = "search" })).EnsureSuccessStatusCode();
+            (await client.PostAsJsonAsync("api/sessions/search/message", new { text = "private conversation" })).EnsureSuccessStatusCode();
+            var followup = await upstream.RequestAt(2).WaitAsync(TimeSpan.FromSeconds(30));
+            var search = JsonNode.Parse((await upstream.RequestAt(1)).Body)!;
+            Assert.Equal("search", (string?)search["model"]);
+            Assert.Equal("web_search", (string?)Assert.Single(search["tools"]!.AsArray())!["type"]);
+            Assert.DoesNotContain("private conversation", search.ToJsonString());
+            Assert.Contains("public question", search.ToJsonString());
+            Assert.Contains("search answer", followup.Body);
+            var status = await client.GetFromJsonAsync<JsonObject>("api/platform-usage");
+            Assert.Equal(.010023m, (decimal)status!["spentUsd"]!);
+        }
+        finally
+        {
+            replica.Stop.Cancel();
+            await replica.Run.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        Assert.Equal("shared/search", await database.ScalarAsync("SELECT model_key FROM llm_usage WHERE purpose='toolscript-one-shot'"));
+    }
+
+    [Fact]
     public async Task PlatformChatWithoutModelsDocumentExhaustsAndResetsItsWeeklyBudget()
     {
         await using var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();

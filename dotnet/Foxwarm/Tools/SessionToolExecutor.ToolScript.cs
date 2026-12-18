@@ -311,7 +311,7 @@ internal sealed partial class SessionToolExecutor
                 InvalidDataException? unknown = null;
                 try
                 {
-                    key = sessions.ToolScriptModelKey(hosted, model);
+                    key = sessions.ToolScriptModelKey(hosted, call);
                 }
                 catch (InvalidDataException error) when (model is { Length: > 0 })
                 {
@@ -333,7 +333,7 @@ internal sealed partial class SessionToolExecutor
                     )
                     : await sessions.RequestToolScriptModelAsync(
                         hosted,
-                        call.Prompt!,
+                        call,
                         key,
                         budget,
                         currentToken
