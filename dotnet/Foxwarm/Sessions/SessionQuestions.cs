@@ -228,6 +228,10 @@ internal static class SessionQuestions
             ? questions.OfType<JsonObject>().Select(SecretName).OfType<string>().ToArray()
             : [];
 
+    // Preserve sub-millisecond ordering between an ask and a fast channel reply.
+    internal static double Timestamp() =>
+        (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds;
+
     internal static JsonObject Add(
         JsonObject meta,
         string id,
@@ -246,7 +250,7 @@ internal static class SessionQuestions
         {
             ["id"] = id,
             ["status"] = "open",
-            ["createdAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ["createdAt"] = Timestamp(),
             ["questions"] = questions.DeepClone(),
         };
         if (context is not null)
@@ -277,7 +281,7 @@ internal static class SessionQuestions
         if (record is null || Status(record) != "open")
             return false;
         record["status"] = status;
-        record["resolvedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        record["resolvedAt"] = Timestamp();
         if (answer is not null)
             record["answer"] = answer.DeepClone();
         if (!string.IsNullOrWhiteSpace(closeNote))
@@ -338,7 +342,7 @@ internal static class SessionQuestions
     /// <summary>
     /// Applies question effects of one admitted item before the ordinary wait transition.
     /// A structured answer must still find its question open (first answer wins); an ordinary
-    /// user message answers the questions the current wait names.
+    /// user message answers only waited questions that existed when it arrived.
     /// </summary>
     internal static QueueItem ApplyAdmission(
         JsonObject meta,
@@ -364,7 +368,11 @@ internal static class SessionQuestions
         if (item.OpenFields?["questionAnswer"] is not null)
             return item;
         var waited = SessionWait.Strings(SessionWait.Current(meta)?["waitQuestionIds"]);
-        if (waited.Length == 0)
+        // StartWaitAsync replays queued input, including messages received before the ask.
+        if (
+            waited.Length == 0
+            || SessionWait.Number(item.OpenFields?["receivedAt"]) is not double receivedAt
+        )
             return item;
         var answered = new List<string>();
         var text = Bound(PlainText(item.Parts ?? []), MaxAnswerTextLength);
@@ -373,6 +381,7 @@ internal static class SessionQuestions
             // question set that asks for one stays open.
             if (
                 Find(meta, questionId) is { } record
+                && SessionWait.Number(record["createdAt"]) < receivedAt
                 && SecretNames(record).Length == 0
                 && Resolve(
                     meta,
@@ -384,9 +393,7 @@ internal static class SessionQuestions
                 answered.Add(questionId);
         if (answered.Count == 0)
             return item;
-        var fields = item.OpenFields is null
-            ? new JsonObject()
-            : (JsonObject)item.OpenFields.DeepClone();
+        var fields = (JsonObject)item.OpenFields!.DeepClone();
         fields["questionAnswer"] = new JsonObject
         {
             ["questionIds"] = new JsonArray(

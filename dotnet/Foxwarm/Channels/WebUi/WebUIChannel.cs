@@ -326,6 +326,7 @@ internal sealed partial class WebUIChannel(
             "/api/sessions/{id}/message",
             async (string id, HttpRequest request) =>
             {
+                var receivedAt = SessionQuestions.Timestamp();
                 var canonical = await CatalogRouteAsync(request);
                 if (!sessions.Accepting)
                     return Results.StatusCode(503);
@@ -539,7 +540,8 @@ internal sealed partial class WebUIChannel(
                             clientId,
                             prepared.Parts,
                             controlId,
-                            WebUiAccess.Sender(request)
+                            WebUiAccess.Sender(request),
+                            receivedAt
                         ),
                         hasUploads || scoped is not null ? ingressOwner : null,
                         scoped is null ? null : () => scoped.Require(ingressOwner!.Id),

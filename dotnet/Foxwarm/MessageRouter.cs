@@ -11,7 +11,8 @@ internal sealed record ChannelMessage(
     IReadOnlyList<JsonObject>? Parts = null,
     string? ControlRequestId = null,
     // Who sent WebUI input: the administrator or a scoped identity. Administrator-only evidence.
-    JsonObject? Sender = null
+    JsonObject? Sender = null,
+    double? ReceivedAt = null
 );
 
 internal sealed record MessageRouteResult(int Status, object Value);
@@ -27,6 +28,7 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
         QueueDelivery delivery = QueueDelivery.Now
     )
     {
+        var receivedAt = message.ReceivedAt ?? SessionQuestions.Timestamp();
         if (TryReadCommand(message.Text, out var commandName, out var rawArgs))
         {
             if (delivery != QueueDelivery.Now)
@@ -40,8 +42,10 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
             QueueItemType.User,
             SessionBoundary.ChannelInput(parts, context.Platform),
             ClientMessageId: message.ClientMessageId,
-            // Direct user input; while the Session waits on a question it is the answer.
-            OpenFields: InputSender.With(new JsonObject { ["userInput"] = true }, message.Sender)
+            OpenFields: InputSender.With(
+                new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt },
+                message.Sender
+            )
         );
         if (attachmentOwner is null)
             await runtime.SubmitAndRunAsync(context.SessionId, item, delivery);
