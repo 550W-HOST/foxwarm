@@ -62,11 +62,7 @@ public sealed partial class RequestPrefixTests
             );
         // The section follows the framework base and keeps it byte-identical.
         var withSection = Instructions(first);
-        var baseEnd = withSection.IndexOf(
-            "</memory_file>",
-            withSection.IndexOf(FrameworkPrompt.FileName, StringComparison.Ordinal),
-            StringComparison.Ordinal
-        );
+        var baseEnd = withSection.IndexOf("</memory_file>", StringComparison.Ordinal);
         Assert.True(
             baseEnd > 0 && withSection.IndexOf(SimpleSection, StringComparison.Ordinal) > baseEnd
         );
@@ -109,7 +105,7 @@ public sealed partial class RequestPrefixTests
             start,
             StringComparison.Ordinal
         );
-        Assert.Contains(AgentMemory.SimpleModeFileName, prompt[open..start]);
+        Assert.Equal("\n<memory_file agent=framework; ownership=inherited>\n", prompt[open..start]);
         const string close = "\n</memory_file>";
         var end = prompt.IndexOf(close, start, StringComparison.Ordinal) + close.Length;
         return prompt[open..end];
