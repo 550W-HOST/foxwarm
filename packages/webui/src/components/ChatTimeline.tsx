@@ -3,7 +3,7 @@ import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
-import { formatUserMessageSource, getUserMessageSource } from './userMessageSource'
+import { formatUserMessageSource, getUserMessageSource, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
 import CompactionDetails, { compactionSummary } from './CompactionDetails'
 import SystemEventCard from './SystemEventCard'
@@ -418,7 +418,7 @@ const InlineMetaPart = memo(function InlineMetaPart({ systemText, isUser, showUs
 })
 
 type AttachmentCorrelation = {
-  ref: string
+  ref?: string
   kind: 'image' | 'file' | 'audio'
   name: string
   mimeType: string
@@ -494,6 +494,10 @@ function isOmittedAttachmentPreview(part: Message['parts'][number]): boolean {
 
 export function findAttachmentCorrelations(parts: Message['parts']): Map<string, AttachmentCorrelation> {
   const correlations = new Map<string, AttachmentCorrelation>()
+  // A channel file has a server-authored descriptor but no composer FILE reference.
+  // Only structured external envelopes qualify; pasted and escaped examples stay literal.
+  const channelType = structuredChannelEnvelope(parts)?.channelType
+  const channel = !!channelType && channelType !== 'webui'
   const activeRefs = new Set<string>()
   for (const part of parts) {
     for (const segment of parsePastedTextSegments(getPartDisplayText(part))) {
@@ -509,20 +513,25 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
         const descriptorText = line.trim()
         const parsed = parseFoxwarmMetadataLine(descriptorText)
         if (!parsed || parsed.closing || (parsed.tagName !== 'foxwarm-image' && parsed.tagName !== 'foxwarm-file' && parsed.tagName !== 'foxwarm-audio')) continue
-        const generated = splitGeneratedAttachmentName(parsed.attrs.name || '')
-        if (!generated || !activeRefs.has(generated.ref) || correlations.has(generated.ref)) continue
+        const generated = channel ? null : splitGeneratedAttachmentName(parsed.attrs.name || '')
+        if (channel) {
+          if (!parsed.attrs.path || !parsed.attrs.node) continue
+        } else if (!generated || !activeRefs.has(generated.ref) || correlations.has(generated.ref)) continue
+        const ref = generated?.ref
+        const key = ref ?? `channel:${correlations.size}`
+        const name = generated?.originalName ?? parsed.attrs.name
         if (parsed.tagName === 'foxwarm-audio') {
           const audioPart = parts[partIndex + attachmentOffset]?.audioRef ? parts[partIndex + attachmentOffset] : undefined
           if (audioPart) attachmentOffset++
-          correlations.set(generated.ref, { ref: generated.ref, kind: 'audio', name: generated.originalName, mimeType: parsed.attrs.mime || audioPart?.audioRef?.mimeType || '', descriptorText, ...(audioPart ? { audioPart } : {}) })
+          correlations.set(key, { ref, kind: 'audio', name, mimeType: parsed.attrs.mime || audioPart?.audioRef?.mimeType || '', descriptorText, ...(audioPart ? { audioPart } : {}) })
           continue
         }
-        const imagePart = parts[partIndex + attachmentOffset]
+        const imagePart = channel && parsed.tagName === 'foxwarm-file' ? undefined : parts[partIndex + attachmentOffset]
         if (imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart))) attachmentOffset++
-        correlations.set(generated.ref, {
-          ref: generated.ref,
+        correlations.set(key, {
+          ref,
           kind: parsed.tagName === 'foxwarm-image' ? 'image' : 'file',
-          name: generated.originalName,
+          name,
           mimeType: parsed.attrs.mime || imagePart?.inlineDataRef?.mimeType || imagePart?.inlineData?.mimeType || '',
           descriptorText,
           ...(imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart)) ? { imagePart } : {}),
@@ -534,17 +543,22 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
 }
 
 export function stripGeneratedDescriptorLines(text: string, correlations: Map<string, AttachmentCorrelation>): string {
-  const descriptors = new Set([...correlations.values()].map(item => item.descriptorText))
+  const descriptors = new Map([...correlations.values()].map(item => [item.descriptorText, item]))
   return parsePastedTextSegments(text).map(segment => segment.kind === 'pasted-text'
     ? `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`
-    : segment.text.split('\n').filter(line => !descriptors.has(line.trim())).join('\n')).join('')
+    : segment.text.split('\n').filter((line, index, lines) => {
+      if (descriptors.has(line.trim())) return false
+      // A channel caption and its descriptor are separated by one empty line.
+      const next = line === '' && lines[index + 1] ? descriptors.get(lines[index + 1].trim()) : undefined
+      return !next || !!next.ref
+    }).join('\n')).join('')
 }
 
 function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; audioParts: Message['parts']; pending: boolean }) {
   useI18n()
   // Numbers follow the attachment order; audio attachments play in their own cards below.
   const files = [
-    ...[...correlations.values()].map(item => ({ ...item, key: item.ref })),
+    ...[...correlations].map(([key, item]) => ({ ...item, key })),
     ...imageParts.map((imagePart, index) => ({ key: `image-${index}`, ref: undefined, kind: 'image' as const, name: t('timeline.attachments.image', { number: index + 1 }), mimeType: '', imagePart })),
   ].map((file, index) => ({ ...file, number: index + 1 }))
   const tiles = files.filter(file => file.kind !== 'audio' || !file.audioPart)
@@ -565,7 +579,7 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
     {audio.map((part, index) => {
       const correlation = [...correlations.values()].find(item => item.audioPart === part)
       return <div key={`${part.audioRef?.blobId || ''}-${index}`} data-attachment-ref={correlation?.ref}>
-        <AudioCard part={part} number={audioNumbers.get(part)} name={correlation?.name} />
+        <AudioCard part={part} number={correlation?.ref ? audioNumbers.get(part) : undefined} name={correlation?.name} />
       </div>
     })}
   </div>}
@@ -586,7 +600,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
         const index = match.index || 0
         if (index > cursor) output.push({ kind: 'text', text: segment.text.slice(cursor, index) })
         const attachment = correlations.get(match[1])
-        if (attachment) output.push({ kind: 'attachment', ref: attachment.ref, name: attachment.name, number: [...correlations.keys()].indexOf(attachment.ref) + 1 })
+        if (attachment?.ref) output.push({ kind: 'attachment', ref: attachment.ref, name: attachment.name, number: [...correlations.keys()].indexOf(attachment.ref) + 1 })
         else output.push({ kind: 'text', text: match[0] })
         cursor = index + match[0].length
       }
@@ -1030,7 +1044,7 @@ const MessageRow = memo(function MessageRow({
   // Audio a channel or older ingress attached without a generated attachment name.
   const userAudioParts = useMemo(() => msg.role === 'user' ? msg.parts.filter(part => part.audioRef && !associatedImageParts.has(part)) : [], [associatedImageParts, msg.parts, msg.role])
   const textLikeParts = useMemo(() => visibleModelParts.filter(item => !item.reasoningRun && !(msg.__meta?.queuedPreview && associatedImageParts.has(item.part) && isOmittedAttachmentPreview(item.part))).map(item => item.part), [visibleModelParts, associatedImageParts, msg.__meta?.queuedPreview])
-  const hasInlineAttachmentFlow = msg.role === 'user' && attachmentCorrelations.size > 0
+  const hasInlineAttachmentFlow = msg.role === 'user' && [...attachmentCorrelations.values()].some(item => item.ref)
   const inlineUserWrapperBoundaries = useMemo(
     () => hasInlineAttachmentFlow ? getInlineUserWrapperBoundaries(textLikeParts) : null,
     [hasInlineAttachmentFlow, textLikeParts],
@@ -1066,7 +1080,7 @@ const MessageRow = memo(function MessageRow({
     const source = getUserMessageSource(msg)
     return source ? formatUserMessageSource(source) : null
   }, [msg, locale])
-  const hasUserAttachments = hasInlineAttachmentFlow || imageParts.length > 0 || userAudioParts.length > 0
+  const hasUserAttachments = attachmentCorrelations.size > 0 || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
   if (surface === 'grouped' && msg.role === 'model' && groupedParts.length === 0 && !msg.parts.some(part => part.functionCall || part.functionResponse)) return null
@@ -1126,19 +1140,28 @@ const MessageRow = memo(function MessageRow({
               {userReference && <MessageReferenceButton reference={userReference} />}
               {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
             </div> : null}
-            {textLikeParts.map((part, partIdx) => part.system && isQuestionAnswerMarker(part.system) ? null : isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system)) ? (
-              <QuestionAnswerBubble key={`user-part-${partIdx}`} answer={msg.__meta!.questionAnswer} />
-            ) : (
-              <div key={`user-part-${partIdx}`} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
-                {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
-                {part.system
-                  && !hasInlineAttachmentFlow
-                  && !isWrappedDirectChannelText(part.system)
-                  ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
-                  : <CollapsibleUserText part={part} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
-                {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
-              </div>
-            ))}
+            {textLikeParts.map((part, partIdx) => {
+              const context = qqGroupContextText(msg.parts, part.text)
+              const key = `user-part-${partIdx}`
+              if (context !== null) return (
+                <blockquote key={key} data-search-surface="user" data-search-part-index={msg.parts.indexOf(part)} className="mb-1 whitespace-pre-wrap break-words border-l-2 border-current pl-2 text-sm opacity-75">{context}</blockquote>
+              )
+              if (part.system && isQuestionAnswerMarker(part.system)) return null
+              if (isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system))) {
+                return <QuestionAnswerBubble key={key} answer={msg.__meta!.questionAnswer} />
+              }
+              return (
+                <div key={key} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
+                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
+                  {part.system
+                    && !hasInlineAttachmentFlow
+                    && !isWrappedDirectChannelText(part.system)
+                    ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
+                    : <CollapsibleUserText part={part} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
+                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
+                </div>
+              )
+            })}
           </div>}
           {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
           </>

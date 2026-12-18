@@ -8,6 +8,7 @@ import { getGroupedToolEntries, getToolCallSearchText, getToolResponseSearchText
 import { buildTimelineRows } from './timelineRows'
 import { splitCommitMarkers } from '../commitMarker'
 import { parsePastedTextSegments } from '../pastedText'
+import { qqGroupContextText } from './userMessageSource'
 import { findAttachmentCorrelations, getConversationUserPartText, getPartDisplayText, stripGeneratedDescriptorLines } from './ChatTimeline'
 import { getReasoningText, isReasoningPart } from './reasoningParts'
 
@@ -101,6 +102,8 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
     if (msg.role === 'user') {
       const attachmentCorrelations = findAttachmentCorrelations(msg.parts)
       msg.parts.forEach((part, index) => {
+        const context = qqGroupContextText(msg.parts, part.text)
+        if (context !== null) { add('user', index, context); return }
         const conversationText = row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)
         const text = stripGeneratedDescriptorLines(conversationText?.text ?? getPartDisplayText(part), attachmentCorrelations)
         // Pasted content is opaque: metadata-looking tags inside it are literal visible text.

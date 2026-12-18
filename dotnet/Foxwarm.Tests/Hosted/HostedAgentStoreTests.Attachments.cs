@@ -37,8 +37,8 @@ public sealed partial class HostedAgentStoreTests
         Assert.Equal(wave, await f.Manager.Images.ReadAudioAsync(spool[1]["audioRef"]!.AsObject()));
         var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
         var image = await f.Manager.SaveInboundChannelFileAsync("telegram", "room", png, "dot.png", "image/png", "caption", default);
-        Assert.StartsWith("caption\n\n<foxwarm-image", SessionWait.Text(image[0]["text"]));
-        Assert.Contains("node=\"@agent\"", SessionWait.Text(image[0]["text"]));
+        Assert.Equal("caption", SessionWait.Text(image[0]["text"]));
+        Assert.Contains("node=\"@agent\"", SessionWait.Text(image[0]["channelMarkup"]));
         Assert.NotNull(image[1]["inlineDataRef"]);
         var spilled = await f.Inner.Tools.SaveToolOutputAsync("whole output", "master", "", default);
         Assert.Equal("@agent", spilled.Node);

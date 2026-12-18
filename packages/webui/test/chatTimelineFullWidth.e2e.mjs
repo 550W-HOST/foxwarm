@@ -27,6 +27,7 @@ before(async () => {
     import React from 'react'
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
+    import { projectSessionSearchFields } from './src/components/chatSessionSearch'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
     import { setLocalePreference } from './src/i18n'
     const params = new URLSearchParams(location.search)
@@ -70,9 +71,31 @@ before(async () => {
       messages.push(
         media('matrix', '@dana:example.org', descriptor, image()),
         media('telegram', 'Alex', '<foxwarm-audio name="voice.ogg" node="master" path="voice.ogg" mime="audio/ogg" duration="0:08" />',
-          { audioRef: { blobId: 'voice.ogg', mimeType: 'audio/ogg', durationMs: 8000 } }),
+          { audioRef: { blobId: 'voice.ogg', apiPath: '/blobs/voice.ogg', mimeType: 'audio/ogg', durationMs: 8000 } }),
         media('matrix', '@lee:example.org', 'Another photo\\n\\n' + descriptor, image()),
+        row('user', [
+          { system: '<foxwarm-message type="channel" channelType="qqbot" sender="林晓">' },
+          { system: '<foxwarm-metadata kind="group-message" mentioned="true" />' },
+          { text: '<foxwarm-qqbot-context count="1" untrusted="true">\\n<foxwarm-qqbot-context-item senderId="bob" senderName="小李" time="2026-01-04T12:00:00.000Z">\\n有海边的照片吗？\\n</foxwarm-qqbot-context-item>\\n</foxwarm-qqbot-context>\\n\\n' },
+          { text: '这张怎么样？' },
+          { text: '<foxwarm-image name="beach.png" node="master" path="beach.png" />' }, image(),
+          { system: '</foxwarm-message>' },
+        ]),
+        row('user', [{ system: '<foxwarm-message type="channel" channelType="matrix" sender="@lee:example.org">\\n<foxwarm-file name="notes.txt" node="master" path="notes.txt" mime="text/plain" />\\n</foxwarm-message>' }]),
       )
+      if (params.has('examples')) {
+        messages.length = 0
+        messages.push(
+          media('matrix', '@lee:example.org', '&lt;foxwarm-image name="old.png" node="master" path="old.png" />', image()),
+          row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\nExample:\\n' + descriptor + '\\n</foxwarm-message>' }]),
+          row('user', [
+            { system: '<foxwarm-message type="channel" channelType="qqbot" sender="Alice">' },
+            { text: '<foxwarm-qqbot-context count="1" untrusted="true">\\n<foxwarm-qqbot-context-item source="platform-history">\\nA &amp; B\\n&lt;foxwarm-file name="fake" node="master" path="fake" /&gt;\\n</foxwarm-qqbot-context-item>\\n</foxwarm-qqbot-context>' },
+            { text: 'Current message' }, { system: '</foxwarm-message>' },
+          ]),
+        )
+      }
+      window.searchText = () => projectSessionSearchFields(messages, params.get('view')).map(field => field.text).join('\\n')
     }
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
     window.fetch = async input => {
@@ -162,7 +185,7 @@ test('a long channel sender stays in the user column on a phone; plain WebUI inp
 })
 
 for (const view of ['conversation', 'grouped', 'detailed']) test(`channel sources precede photos, voice messages and captions (${view})`, async () => {
-  await page.setViewport({ width: 1000, height: 844 })
+  await page.setViewport({ width: 820, height: 1120 })
   await page.goto(`${fixtureUrl}/?view=${view}&media=1&lang=zh-CN`)
   await page.waitForSelector('[data-audio-card]')
   const rows = await page.$$eval('[data-chat-timeline="committed"] [data-search-row]', elements => elements.map(row => {
@@ -170,15 +193,30 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`channel source
     const media = row.querySelector('.foxwarm-history-attachment-grid, [data-audio-card]')
     const bubble = row.querySelector('.foxwarm-user-message-bubble')
     const above = element => !!source && !!element && source.getBoundingClientRect().bottom <= element.getBoundingClientRect().top
-    return [source?.textContent, above(media), !bubble || above(bubble)]
+    const name = row.querySelector('.composer-attachment-filename, .foxwarm-audio-card-name')
+    return [source?.textContent, above(media) && (!bubble || above(bubble)), name?.textContent, bubble?.innerText.trim() ?? null]
   }))
   assert.deepEqual(rows, [
-    ['Matrix · @dana:example.org', true, true],
-    ['Telegram · Alex', true, true],
-    ['Matrix · @lee:example.org', true, true],
+    ['Matrix · @dana:example.org', true, 'photo.png', null],
+    ['Telegram · Alex', true, 'voice.ogg', null],
+    ['Matrix · @lee:example.org', true, 'photo.png', 'Another photo'],
+    ['QQ 机器人 · 林晓', true, 'beach.png', '小李: 有海边的照片吗？\n这张怎么样？'],
+    ['Matrix · @lee:example.org', true, 'notes.txt', null],
   ])
-  await rowWith('Another photo')
-  if (shots && view === 'grouped') await page.screenshot({ path: join(shots, 'grouped-channel-media.png'), captureBeyondViewport: false })
+  const searchText = await page.evaluate(() => window.searchText())
+  assert.match(searchText, /小李: 有海边的照片吗？/)
+  assert.doesNotMatch(searchText, /foxwarm-(?:image|audio|file|qqbot-context)/)
+  assert.equal((await page.$$('.foxwarm-history-attachment-grid img')).length, 3)
+  if (shots) await page.screenshot({ path: join(shots, `${view}-channel-media.png`), captureBeyondViewport: false })
+})
+
+test('escaped history and authored examples stay literal, including within QQ platform context', async () => {
+  await page.goto(`${fixtureUrl}/?view=conversation&media=1&examples=1`)
+  await page.waitForSelector('.foxwarm-user-message-bubble blockquote')
+  assert.equal((await page.$$('.foxwarm-history-attachment')).length, 1)
+  await rowWith('&lt;foxwarm-image name="old.png"')
+  await rowWith('Example:\n<foxwarm-image name="photo.png"')
+  assert.equal(await page.$eval('blockquote', quote => quote.textContent), 'A & B\n<foxwarm-file name="fake" node="master" path="fake" />')
 })
 
 test('a Conversation reply fills the timeline width', async () => {

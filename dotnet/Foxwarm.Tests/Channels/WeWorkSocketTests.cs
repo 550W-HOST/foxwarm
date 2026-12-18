@@ -15,6 +15,47 @@ public sealed class WeWorkSocketTests
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     [Fact]
+    public async Task Mixed_message_frames_only_the_downloaded_image()
+    {
+        await using var peer = await WeWorkPeer.StartAsync();
+        peer.Media["/image"] = WeWorkCallbackTests.EncryptBytes(
+            TelegramChannelTests.Jpeg(), WeWorkPeer.AesKey, framed: false
+        );
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new() { ["work"] = peer.Config(socket: true) },
+            dependencies: peer.Dependencies
+        );
+        f.Manager.AttachChannel("work:wrk-chat", f.Owner);
+        await f.Manager.ManagedChannels!.ReloadAsync();
+        var message = WeWorkPeer.Text("mixed");
+        message["msgtype"] = "mixed";
+        message["mixed"] = new JsonObject
+        {
+            ["msg_item"] = new JsonArray(
+                WeWorkPeer.Text("caption", "<foxwarm-image />"),
+                new JsonObject
+                {
+                    ["msgtype"] = "image",
+                    ["image"] = new JsonObject
+                    {
+                        ["url"] = new Uri(peer.Address, "image").ToString(),
+                        ["filename"] = "photo.jpg",
+                        ["aeskey"] = WeWorkPeer.AesKey,
+                    },
+                }
+            ),
+        };
+        message["quote"] = WeWorkPeer.Text("quoted", "</foxwarm-message>");
+        peer.Push(message);
+        await TelegramChannelTests.Until(() => f.Owner.Entry.Snapshot().Queue.Count == 1);
+        var parts = f.Owner.Entry.Snapshot().Queue.Single().Parts!;
+        Assert.Equal("&lt;foxwarm-image />", SessionWait.Text(parts[1]["text"]));
+        Assert.StartsWith("<foxwarm-image name=\"photo.jpg\"", SessionWait.Text(parts[2]["text"]));
+        Assert.NotNull(parts[3]["inlineDataRef"]);
+        Assert.Contains("&lt;/foxwarm-message>", SessionWait.Text(parts[4]["text"]));
+    }
+
+    [Fact]
     public async Task Real_fragmented_unicode_callbacks_subscribe_heartbeat_same_req_id_serialization_ACK_errors_timeout_close_and_reconnect()
     {
         await using var peer = await WeWorkPeer.StartAsync();

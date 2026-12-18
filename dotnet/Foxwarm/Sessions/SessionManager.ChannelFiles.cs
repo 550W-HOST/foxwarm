@@ -92,7 +92,7 @@ internal sealed partial class SessionManager
             var descriptor = audio?.Descriptor ?? ChannelFileNames.Descriptor(filename, path, mime, node, image);
             var parts = new List<JsonObject>
             {
-                new() { ["text"] = string.IsNullOrEmpty(caption) ? descriptor : caption + "\n\n" + descriptor },
+                ExternalChannelMessage.Markup(descriptor, caption),
             };
             if (audio is { } clip)
                 parts.Add(clip.Part);

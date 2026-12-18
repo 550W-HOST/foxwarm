@@ -408,17 +408,14 @@ internal sealed class QQBotMedia(
                 {
                     throw Storage();
                 }
-                if (raster is null && SessionWait.Text(saved[0]["text"])?.StartsWith("<foxwarm-file", StringComparison.Ordinal) == true)
-                {
-                    var note =
-                        attachment.Kind == "image"
-                            ? $"\n[QQ image kept as a generic file; inline image limit is {SizeText(ImageLimit)} and no image bytes were sent inline]"
-                            : "";
-                    if (!string.IsNullOrEmpty(attachment.Asr))
-                        note += "\n[QQ voice ASR reference: " + attachment.Asr + "]";
-                    saved[0]["text"] = SessionWait.Text(saved[0]["text"]) + note;
-                }
                 parts.AddRange(saved);
+                if (raster is null && SessionWait.Text(saved[0]["channelMarkup"])?.StartsWith("<foxwarm-file", StringComparison.Ordinal) == true)
+                {
+                    if (attachment.Kind == "image")
+                        parts.Add(Part($"[QQ image kept as a generic file; inline image limit is {SizeText(ImageLimit)} and no image bytes were sent inline]"));
+                    if (!string.IsNullOrEmpty(attachment.Asr))
+                        parts.Add(Part("[QQ voice ASR reference: " + attachment.Asr + "]"));
+                }
             }
             catch (Oversized error) when (hostedBinds && !totalReached && !downloaded)
             {

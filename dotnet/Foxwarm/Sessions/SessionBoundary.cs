@@ -250,6 +250,17 @@ internal static class SessionBoundary
             .ToArray();
     }
 
+    private static JsonObject ChannelPart(JsonObject part)
+    {
+        var clone = ExternalPart(part);
+        if (clone.Remove("channelMarkup", out var markup))
+        {
+            var caption = SessionWait.Text(clone["text"]);
+            clone["text"] = (string.IsNullOrEmpty(caption) ? "" : caption + "\n\n") + markup!.GetValue<string>();
+        }
+        return clone;
+    }
+
     internal static IReadOnlyList<JsonObject> ExternalChannelInput(
         IReadOnlyList<JsonObject> parts,
         Foxwarm.Channels.ExternalChannelContext source,
@@ -258,7 +269,7 @@ internal static class SessionBoundary
     {
         static string Attribute(string value) => LocalSessionTurnHost.EscapeFoxwarmAttribute(value);
         // Channel senders are outside parties; their text must not forge framing.
-        parts = parts.Select(ExternalPart).ToArray();
+        parts = parts.Select(ChannelPart).ToArray();
         var hint = sendOnly
             ? "direct user message via channel"
             : "direct user message via channel; This channel is in normal mode. Assistant text from this session is automatically delivered to this channel, so you do not need `ctl channel send` to reply here.";
@@ -316,7 +327,7 @@ internal static class SessionBoundary
         else
         {
             result.Add(new JsonObject { ["system"] = opening });
-            result.AddRange(parts.Select(part => (JsonObject)part.DeepClone()));
+            result.AddRange(parts);
             result.Add(new JsonObject { ["system"] = "</foxwarm-message>" });
         }
         return result;

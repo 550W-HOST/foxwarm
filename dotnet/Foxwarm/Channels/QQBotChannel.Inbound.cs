@@ -411,7 +411,7 @@ internal sealed partial class QQBotChannel
     private static string Attribute(string value) =>
         LocalSessionTurnHost.EscapeFoxwarmAttribute(value);
 
-    private string BatchContent(Batch batch)
+    private string? BatchContext(Batch batch)
     {
         var current = batch.Current;
         var items = batch
@@ -444,12 +444,12 @@ internal sealed partial class QQBotChannel
                 )
             );
         if (items.Count == 0)
-            return current.Content;
+            return null;
         var context =
             $"<foxwarm-qqbot-context count=\"{items.Count}\" untrusted=\"true\">\n"
             + string.Join("\n", items)
             + "\n</foxwarm-qqbot-context>";
-        return context + (current.Content.Length > 0 ? "\n\n" + current.Content : "");
+        return context + (current.Content.Length > 0 ? "\n\n" : "");
     }
 
     private async Task DispatchAsync(Batch batch)
@@ -463,7 +463,7 @@ internal sealed partial class QQBotChannel
             PassiveFor(inbound.Id);
             BoundInsert(latest, inbound.Conversation, inbound.Id, 1000);
         }
-        var content = BatchContent(batch);
+        var content = item.Content;
         var supportsMedia = inbound.Kind is "c2c" or "group";
         var source = new ExternalChannelContext(
             id,
@@ -480,7 +480,7 @@ internal sealed partial class QQBotChannel
                     CancellationToken.None
                 )
         );
-        IReadOnlyList<JsonObject>? metadata =
+        List<JsonObject>? metadata =
             inbound.Kind == "group"
                 ?
                 [
@@ -499,6 +499,8 @@ internal sealed partial class QQBotChannel
                     },
                 ]
                 : null;
+        if (metadata is not null && BatchContext(batch) is { } context)
+            metadata.Add(ExternalChannelMessage.Markup(context));
         var parts =
             supportsMedia && item.Attachments.Count > 0
                 ? media.Preview(content, item.Attachments)

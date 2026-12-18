@@ -179,8 +179,10 @@ The trigger/current event alone owns Router authorization, sender/source
 metadata, the passive `msg_id`, and latest-message state. Prior context is
 serialized inside the Router's outer direct-channel wrapper as
 `<foxwarm-qqbot-context count="..." untrusted="true">` with escaped
-sender-labelled items and a blank line before current text. Ambient attachment
-metadata remains URL-free and is never materialized; only current-message media
+sender-labelled items and a blank line before current text. `BatchContext` supplies
+the escaped local or platform context as its own [adapter markup](./dotnet-external-channels.md#d-channel-file-descriptor)
+part after trigger metadata. The current text and any ASR notes remain sender text.
+Ambient attachment metadata remains URL-free and is never materialized; only current-message media
 uses the existing authorization-gated materializer. Context is bounded to 50
 configurable entries, expires five minutes after local arrival, and the adapter
 keeps at most 1,000 group accumulators. Stop/reload clears timers and buffers;

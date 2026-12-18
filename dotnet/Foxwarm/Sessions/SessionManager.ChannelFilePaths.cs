@@ -52,12 +52,9 @@ internal sealed partial class SessionManager
         }
         var parts = new List<JsonObject>
         {
-            new()
-            {
-                ["text"] =
-                    audio?.Descriptor
-                    ?? ChannelFileNames.Descriptor(filename, path, mime, "master", image),
-            },
+            ExternalChannelMessage.Markup(
+                audio?.Descriptor ?? ChannelFileNames.Descriptor(filename, path, mime, "master", image)
+            ),
         };
         if (audio is { } heard)
             parts.Add(heard.Part);

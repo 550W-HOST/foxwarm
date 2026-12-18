@@ -163,6 +163,7 @@ public sealed class MatrixChannelTests
         var media = f
             .Owner.Entry.Snapshot()
             .Queue.Single(row => row.Parts!.Any(part => part["inlineDataRef"] is not null));
+        Assert.StartsWith("<foxwarm-image name=\"photo &lt;x&gt;.jpg\"", SessionWait.Text(media.Parts![1]["text"]));
         Assert.Equal(
             peer.Media["photo"],
             await f.Manager.Images.ReadAsync(
@@ -172,7 +173,7 @@ public sealed class MatrixChannelTests
             )
         );
         Assert.Contains(
-            "chosen &lt;name&gt;.txt",
+            "<foxwarm-file name=\"chosen &lt;name&gt;.txt\"",
             string.Join(
                 "",
                 f.Owner.Entry.Snapshot()
