@@ -60,8 +60,11 @@ export function formatToolScriptExecutionResponse(response: unknown): string {
 }
 
 function repeatsContent(value: Record<string, unknown>): boolean {
-  return value.truncated !== true && typeof value.output === 'string' && typeof value.content === 'string'
-    && (value.output.startsWith(value.content) || shortensContent(value.output, value.content))
+  if (value.truncated === true || typeof value.output !== 'string' || typeof value.content !== 'string') return false
+  // The display can rejoin lines with LF even when the entire log fits the excerpt.
+  const output = value.output.replace(/\r\n?/g, '\n')
+  const content = value.content.replace(/\r\n?/g, '\n')
+  return output.startsWith(content) || shortensContent(output, content)
 }
 
 const PLACEHOLDER = '[foxwarm: '
@@ -77,11 +80,8 @@ function trimTrailingLineBreaks(text: string): string {
  * first placeholder starts `content`, and the text after the last one, up to the footer, ends it.
  */
 function shortensContent(output: string, content: string): boolean {
-  // The display excerpt rejoins physical lines with LF; the captured content keeps its endings.
-  output = output.replace(/\r\n?/g, '\n')
   const first = output.indexOf(PLACEHOLDER)
   if (first < 0) return false
-  content = content.replace(/\r\n?/g, '\n')
   let head = output.slice(0, first)
   if (head.endsWith('...')) head = head.slice(0, -3)
   else if (head.endsWith('--- ')) head = head.slice(0, -4)

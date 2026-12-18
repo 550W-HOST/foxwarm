@@ -48,17 +48,24 @@ public sealed class ToolOutputGuardTests
             );
     }
 
-    [Fact]
-    public async Task Shortened_exec_display_keeps_the_native_CRLF_log_without_spilling_a_duplicate()
+    [Theory]
+    [InlineData(100, 240, true)]
+    [InlineData(10, 1700, false)]
+    public async Task LF_exec_display_keeps_the_native_CRLF_log_without_spilling_a_duplicate(
+        int width,
+        int lines,
+        bool shortened
+    )
     {
         using var temp = new TempDirectory();
         var path = Path.Combine(temp.Path, "command.log");
-        var content = string.Concat(Enumerable.Repeat(new string('a', 100) + "\r\n", 240));
+        var content = string.Concat(Enumerable.Repeat(new string('a', width) + "\r\n", lines));
         await File.WriteAllTextAsync(path, content);
         var entry = new JsonObject { ["id"] = "exec", ["logPath"] = path };
         var status = new JsonObject { ["exitCode"] = 0, ["durationMs"] = 1 };
         var output = await ExecOutput.Foreground(entry, status, null);
-        Assert.Contains("[foxwarm: ", output);
+        Assert.Equal(shortened, output.Contains("[foxwarm: ", StringComparison.Ordinal));
+        Assert.DoesNotContain('\r', output);
         var response = new JsonObject
         {
             ["status"] = "completed",

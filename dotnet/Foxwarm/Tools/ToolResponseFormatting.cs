@@ -151,10 +151,15 @@ internal static class ToolResponseFormatting
         && output.GetValueKind() == JsonValueKind.String
         && obj["content"] is JsonValue content
         && content.GetValueKind() == JsonValueKind.String
-        && (
-            output.GetValue<string>().StartsWith(content.GetValue<string>(), StringComparison.Ordinal)
-            || ShortensContent(output.GetValue<string>(), content.GetValue<string>())
-        );
+        && RepeatsContent(output.GetValue<string>(), content.GetValue<string>());
+
+    private static bool RepeatsContent(string output, string content)
+    {
+        // ExecDisplay can rejoin lines with LF even when the entire log fits the excerpt.
+        output = output.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        content = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        return output.StartsWith(content, StringComparison.Ordinal) || ShortensContent(output, content);
+    }
 
     private const string Placeholder = "[foxwarm: ";
 
@@ -162,12 +167,9 @@ internal static class ToolResponseFormatting
     // first placeholder starts `content`, and the text after the last one, up to the footer, ends it.
     private static bool ShortensContent(string output, string content)
     {
-        // ExecDisplay rejoins physical lines with LF; the captured content keeps its endings.
-        output = output.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var first = output.IndexOf(Placeholder, StringComparison.Ordinal);
         if (first < 0)
             return false;
-        content = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var head = output[..first];
         if (head.EndsWith("...", StringComparison.Ordinal))
             head = head[..^3];
