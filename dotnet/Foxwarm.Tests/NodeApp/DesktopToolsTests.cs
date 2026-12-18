@@ -476,7 +476,7 @@ public sealed class DesktopToolsTests
         using var log = new NodeAppLog(paths.Logs);
         var options = new NodeAppOptions(
             paths,
-            new NodeCredentialFile(Path.Combine(paths.State, "credential.json")),
+            directory => new NodeCredentialFile(Path.Combine(directory, "credential.json")),
             new NoLoginStart(),
             NodeAppPlatform.Windows,
             NodeAppStrings.English,
@@ -490,8 +490,7 @@ public sealed class DesktopToolsTests
             await app.Start();
             Assert.True(app.DesktopControl);
             var settings = NodeAppMenu.Build(
-                NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"),
-                null,
+                [new NodeAppMenuConnection("c0", NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"), null)],
                 new NodeAppMenuOptions("1.0") { DesktopControl = app.DesktopControl },
                 NodeAppStrings.English,
                 DateTimeOffset.UtcNow
@@ -518,8 +517,7 @@ public sealed class DesktopToolsTests
         Assert.Null(plain.DesktopControl);
         Assert.DoesNotContain(
             NodeAppMenu.Build(
-                NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"),
-                null,
+                [new NodeAppMenuConnection("c0", NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"), null)],
                 new NodeAppMenuOptions("1.0"),
                 NodeAppStrings.SimplifiedChinese,
                 DateTimeOffset.UtcNow

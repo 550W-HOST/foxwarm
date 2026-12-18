@@ -1,0 +1,299 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Foxwarm.CliNode;
+using Foxwarm.NodeApp;
+
+namespace Foxwarm.Tests;
+
+public sealed partial class NodeAppConnectionsTests
+{
+    private static readonly NodeAppStrings English = NodeAppStrings.English;
+    private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+
+    private static NodeAppState State(NodeAppStatus status, string url = "https://lab.example", string node = "one") =>
+        NodeAppState.For(status, url, node);
+
+    private static NodeAppMenuConnection Menu(string id, NodeAppState state, params NodeExecActivity[] execs) =>
+        new(id, state, execs.Length == 0 ? null : new NodeActivity(execs, [], 0, 0));
+
+    private static NodeExecActivity Exec(string id, string command) =>
+        new(id, "main", "main/s", null, command, Now - TimeSpan.FromMinutes(4), true, 42, false);
+
+    // Text and command of each item, "-" for a separator, children indented by ">".
+    private static string[] Shape(IEnumerable<NodeAppMenuItem> items, string prefix = "") =>
+        items
+            .SelectMany(item =>
+                new[]
+                {
+                    prefix
+                        + (item.Kind == NodeAppMenuItemKind.Separator ? "-" : item.Text)
+                        + (item.Command == NodeAppCommand.None ? "" : " [" + item.Command + (item.Connection is { } id ? "@" + id : "") + "]"),
+                }.Concat(Shape(item.Children, prefix + ">"))
+            )
+            .ToArray();
+
+    [Fact]
+    public void Settings_read_the_one_connection_file_and_write_connections()
+    {
+        using var root = new TempDirectory();
+        var path = Path.Combine(root.Path, "settings.json");
+        File.WriteAllText(
+            path,
+            """{"connection":{"baseUrl":"https://lab.example","nodeId":"one","paused":true},"loginStartDefaulted":true,"updateCheckedAt":7,"desktopControl":false}"""
+        );
+        var settings = NodeAppSettings.Load(path);
+        var connection = Assert.Single(settings.Connections);
+        Assert.Equal(new NodeAppConnectionSettings("https://lab.example", "one") { Paused = true }, connection);
+        Assert.True(connection.Root);
+        Assert.Null(connection.Folder);
+        Assert.True(settings.LoginStartDefaulted);
+        Assert.Equal(7, settings.UpdateCheckedAt);
+        Assert.False(settings.DesktopControl);
+
+        settings
+            .With(new NodeAppConnectionSettings("http://127.0.0.1:3002", "two") { Id = "k3x9qa", Folder = "127.0.0.1-3002" })
+            .Save(path);
+        var written = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.Null(written["connection"]);
+        Assert.Equal(
+            """[{"id":"c0","baseUrl":"https://lab.example","nodeId":"one","paused":true},{"id":"k3x9qa","baseUrl":"http://127.0.0.1:3002","nodeId":"two","paused":false,"folder":"127.0.0.1-3002"}]""",
+            written["connections"]!.ToJsonString()
+        );
+        var reread = NodeAppSettings.Load(path);
+        Assert.Equal(["c0", "k3x9qa"], reread.Connections.Select(entry => entry.Id));
+        Assert.Equal("127.0.0.1-3002", reread.Connection("k3x9qa")!.Folder);
+        Assert.Equal(["c0"], reread.Without("k3x9qa").Connections.Select(entry => entry.Id));
+    }
+
+    [Theory]
+    // IDs and folders become path segments: only the forms the app writes are read.
+    [InlineData("""{"id":"../x","baseUrl":"https://a.example","nodeId":"n","folder":"a.example"}""")]
+    [InlineData("""{"id":"abcdef","baseUrl":"https://a.example","nodeId":"n","folder":"../a"}""")]
+    [InlineData("""{"id":"abcdef","baseUrl":"https://a.example","nodeId":"n","folder":"A.example"}""")]
+    [InlineData("""{"id":"abcdef","baseUrl":"https://a.example","nodeId":"n"}""")]
+    [InlineData("""{"id":"abcdef","nodeId":"n","folder":"a.example"}""")]
+    [InlineData("""{"id":"c0","nodeId":"n"}""")]
+    public void Settings_skip_entries_the_app_did_not_write(string entry)
+    {
+        using var root = new TempDirectory();
+        var path = Path.Combine(root.Path, "settings.json");
+        File.WriteAllText(path, """{"connections":[""" + entry + """,{"id":"c0","baseUrl":"https://b.example","nodeId":"m"}]}""");
+        var connection = Assert.Single(NodeAppSettings.Load(path).Connections);
+        Assert.Equal("https://b.example", connection.BaseUrl);
+    }
+
+    [Theory]
+    [InlineData("lab.example.com", "lab.example.com")]
+    [InlineData("127.0.0.1:3002", "127.0.0.1-3002")]
+    [InlineData("[::1]:8080", "1--8080")]
+    [InlineData("xn--fiqs8s.example", "xn--fiqs8s.example")]
+    [InlineData("..", "server")]
+    public void Folder_names_are_safe_path_segments(string host, string expected)
+    {
+        Assert.Equal(expected, NodeAppConnections.FolderName(host));
+        Assert.Equal(expected, NodeAppConnections.FolderName(expected));
+    }
+
+    [Fact]
+    public void New_folders_avoid_other_connections_and_reserved_names()
+    {
+        Assert.Equal("lab.example", NodeAppConnections.NewFolder("lab.example", [null]));
+        Assert.Equal("lab.example-2", NodeAppConnections.NewFolder("lab.example", [null, "lab.example"]));
+        Assert.Equal("lab.example-3", NodeAppConnections.NewFolder("LAB.example", ["lab.example", "lab.example-2"]));
+        Assert.Equal("agents-2", NodeAppConnections.NewFolder("agents", []));
+        Assert.Equal("state-2", NodeAppConnections.NewFolder("state", []));
+        Assert.Matches("^[a-z0-9]{6}$", NodeAppConnections.NewId(["c0"]));
+    }
+
+    [Theory]
+    [InlineData("https://lab.example", "https://LAB.example/", true)]
+    [InlineData("https://lab.example", "https://lab.example:443", true)]
+    [InlineData("https://lab.example", "http://lab.example", false)]
+    [InlineData("http://127.0.0.1:3002", "http://127.0.0.1:3003", false)]
+    [InlineData("https://lab.example/foxwarm", "https://lab.example", false)]
+    public void One_connection_per_server_address(string first, string second, bool same) =>
+        Assert.Equal(same, NodeAppConnections.SameServer(first, second));
+
+    [Theory]
+    [InlineData("", "Dimmed")]
+    [InlineData("Connected Connecting", "Normal")]
+    [InlineData("Connected Paused", "Normal")]
+    [InlineData("Paused Paused", "Paused")]
+    [InlineData("Paused Connecting", "Dimmed")]
+    [InlineData("Connected Removed", "Attention")]
+    [InlineData("Paused Elsewhere", "Attention")]
+    [InlineData("Incompatible", "Attention")]
+    [InlineData("Paused", "Paused")]
+    [InlineData("Connecting", "Dimmed")]
+    public void The_icon_shows_attention_then_all_paused_then_any_connected(string statuses, string expected)
+    {
+        var states = statuses
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(status => State(Enum.Parse<NodeAppStatus>(status)))
+            .ToArray();
+        Assert.Equal(Enum.Parse<NodeAppIcon>(expected), NodeAppController.IconOf(states));
+        // One connection: its own icon, as before there were several.
+        if (states.Length == 1)
+            Assert.Equal(states[0].Icon, NodeAppController.IconOf(states));
+    }
+
+    [Fact]
+    public void One_connection_keeps_the_one_connection_menu()
+    {
+        var options = new NodeAppMenuOptions("1.4") { DesktopControl = true };
+        Assert.Equal(
+            [
+                "Connected to lab.example as one",
+                "Running (1)",
+                "npm run build — main · 4 min",
+                ">Stop [StopCommand@c0]",
+                "Stop all commands… [StopAll@c0]",
+                "-",
+                "Pause [Pause@c0]",
+                "Allow desktop control [DesktopControl]",
+                "Open Agent folder [OpenFiles@c0]",
+                "Paste pairing code [PastePairingCode]",
+                "-",
+                "Start at login [StartAtLogin]",
+                "Open logs folder [OpenLogs]",
+                "Check for updates (current: 1.4) [CheckUpdates]",
+                "Forget this connection… [Forget@c0]",
+                "Quit Foxwarm Node [Quit]",
+            ],
+            Shape(NodeAppMenu.Build([Menu("c0", State(NodeAppStatus.Connected), Exec("e1", "npm run build"))], options, English, Now))
+        );
+        Assert.Equal(
+            [
+                "Removed from Foxwarm, or its connection was replaced",
+                "Paste pairing code [PastePairingCode]",
+                "Open Foxwarm [OpenFoxwarm@c0]",
+                "No commands running",
+                "-",
+                "Open Agent folder [OpenFiles@c0]",
+                "-",
+                "Start at login [StartAtLogin]",
+                "Check for updates (current: 1.4) [CheckUpdates]",
+                "Forget this connection… [Forget@c0]",
+                ">About Foxwarm Node [About]",
+                ">Open logs folder [OpenLogs]",
+                ">-",
+                ">Uninstall Foxwarm Node… [Uninstall]",
+                "Quit Foxwarm Node [Quit]",
+            ],
+            Shape(NodeAppMenu.Build([Menu("c0", State(NodeAppStatus.Removed))], new NodeAppMenuOptions("1.4") { MoreSubmenu = true }, English, Now))
+                .Where(text => text != "More")
+                .ToArray()
+        );
+        Assert.Equal(
+            [
+                "Not connected",
+                "Paste pairing code [PastePairingCode]",
+                "How to connect… [HowToConnect]",
+                "-",
+                "Start at login [StartAtLogin]",
+                "Open logs folder [OpenLogs]",
+                "Check for updates (current: 1.4) [CheckUpdates]",
+                "Quit Foxwarm Node [Quit]",
+            ],
+            Shape(NodeAppMenu.Build([], new NodeAppMenuOptions("1.4"), English, Now))
+        );
+    }
+
+    [Fact]
+    public void Several_connections_get_a_submenu_each_and_the_app_items_stay_on_top()
+    {
+        var menu = NodeAppMenu.Build(
+            [
+                Menu("c0", State(NodeAppStatus.Connected), Exec("e1", "npm test")),
+                Menu("k3x9qa", State(NodeAppStatus.Paused, "http://127.0.0.1:3002", "two")),
+            ],
+            new NodeAppMenuOptions("1.4") { DesktopControl = false },
+            English,
+            Now
+        );
+        Assert.Equal(
+            [
+                "1 of 2 servers connected",
+                "lab.example — Connected · 1 running",
+                ">Connected to lab.example as one",
+                ">Running (1)",
+                ">npm test — main · 4 min",
+                ">>Stop [StopCommand@c0]",
+                ">Stop all commands… [StopAll@c0]",
+                ">-",
+                ">Pause [Pause@c0]",
+                ">Open Agent folder [OpenFiles@c0]",
+                ">-",
+                ">Forget this connection… [Forget@c0]",
+                "127.0.0.1:3002 — Paused",
+                ">Paused — Agents can't use this computer",
+                ">No commands running",
+                ">-",
+                ">Resume [Resume@k3x9qa]",
+                ">Open Agent folder [OpenFiles@k3x9qa]",
+                ">-",
+                ">Forget this connection… [Forget@k3x9qa]",
+                "-",
+                "Pause all [PauseAll]",
+                "Allow desktop control [DesktopControl]",
+                "Paste pairing code [PastePairingCode]",
+                "-",
+                "Start at login [StartAtLogin]",
+                "Open logs folder [OpenLogs]",
+                "Check for updates (current: 1.4) [CheckUpdates]",
+                "Quit Foxwarm Node [Quit]",
+            ],
+            Shape(menu)
+        );
+        Assert.Equal(["c0", "k3x9qa"], menu.Where(item => item.Kind == NodeAppMenuItemKind.Submenu).Select(item => item.Connection));
+        Assert.False(Assert.Single(menu, item => item.Command == NodeAppCommand.DesktopControl).Checked);
+
+        // A removed connection's submenu opens Foxwarm; pasting a new code is the app's item.
+        var removed = NodeAppMenu.Build(
+            [Menu("c0", State(NodeAppStatus.Removed)), Menu("k3x9qa", State(NodeAppStatus.Paused, "http://127.0.0.1:3002", "two"))],
+            new NodeAppMenuOptions("1.4"),
+            English,
+            Now
+        );
+        Assert.Equal(
+            ["Removed from Foxwarm, or its connection was replaced", "Open Foxwarm [OpenFoxwarm@c0]", "No commands running"],
+            Shape(removed[1].Children).Take(3)
+        );
+        Assert.Single(Shape(removed), text => text.Contains("[PastePairingCode]"));
+        Assert.Contains("Resume all [ResumeAll]", Shape(removed));
+    }
+
+    [Fact]
+    public void The_status_line_summarizes_several_connections()
+    {
+        var a = State(NodeAppStatus.Connected);
+        var b = State(NodeAppStatus.Connected, "http://127.0.0.1:3002", "two");
+        Assert.Equal("Connected to 2 servers", NodeAppMenu.StatusLine([a, b], English));
+        Assert.Equal("Paused — Agents can't use this computer", NodeAppMenu.StatusLine([a with { Status = NodeAppStatus.Paused }, b with { Status = NodeAppStatus.Paused }], English));
+        Assert.Equal("127.0.0.1:3002 needs attention", NodeAppMenu.StatusLine([a, b with { Status = NodeAppStatus.Elsewhere }], English));
+        Assert.Equal(
+            "2 servers need attention",
+            NodeAppMenu.StatusLine([a with { Status = NodeAppStatus.Removed }, b with { Status = NodeAppStatus.Incompatible }], English)
+        );
+        Assert.Equal("已连接到 2 个服务器", NodeAppMenu.StatusLine([a, b], NodeAppStrings.SimplifiedChinese));
+        Assert.Equal("Connected to lab.example as one", NodeAppMenu.StatusLine([a], English));
+    }
+
+    [Fact]
+    public void Every_string_has_both_languages_with_the_same_placeholders()
+    {
+        Assert.Equal(NodeAppText.English.Keys.Order(), NodeAppText.SimplifiedChinese.Keys.Order());
+        foreach (var (key, english) in NodeAppText.English)
+        {
+            var chinese = NodeAppText.SimplifiedChinese[key];
+            Assert.False(string.IsNullOrWhiteSpace(chinese), key);
+            Assert.Equal(Placeholders(english), Placeholders(chinese));
+        }
+    }
+
+    private static string[] Placeholders(string text) =>
+        Placeholder().Matches(text).Select(match => match.Value).Order().ToArray();
+
+    [GeneratedRegex(@"\{[a-z]+\}", RegexOptions.IgnoreCase)]
+    private static partial Regex Placeholder();
+}

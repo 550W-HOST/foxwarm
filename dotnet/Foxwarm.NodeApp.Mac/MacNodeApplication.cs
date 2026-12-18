@@ -47,7 +47,7 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
         controller = new NodeAppController(
             new NodeAppOptions(
                 paths,
-                new NodeCredentialFile(Path.Combine(paths.State, "credential.json")),
+                directory => new NodeCredentialFile(Path.Combine(directory, "credential.json")),
                 launchAgent,
                 NodeAppPlatform.MacOS,
                 strings,
@@ -204,10 +204,12 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
         }
     }
 
-    private async Task RunAsync(NodeAppCommand command, NodeExecActivity? exec)
+    private async Task RunAsync(NodeAppCommand command, NodeExecActivity? exec, string? connectionId)
     {
         if (terminating)
             return;
+        // The connection an item is for; null for the app's items, or when it was forgotten.
+        var connection = controller.Connection(connectionId);
         switch (command)
         {
             case NodeAppCommand.PastePairingCode:
@@ -216,38 +218,45 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
             case NodeAppCommand.HowToConnect:
                 Open(controller.GuideUrl);
                 break;
-            case NodeAppCommand.RetryNow:
-                controller.RetryNow();
+            case NodeAppCommand.RetryNow when connection is not null:
+                controller.RetryNow(connection);
                 break;
-            case NodeAppCommand.Pause:
-                await controller.Pause();
+            case NodeAppCommand.Pause when connection is not null:
+                await controller.Pause(connection);
                 break;
-            case NodeAppCommand.Resume:
+            case NodeAppCommand.Resume when connection is not null:
                 // Resume resolves the environment again: the user may have installed tools.
                 Volatile.Write(ref environment, ResolveEnvironment());
-                await controller.Resume();
+                await controller.Resume(connection);
+                break;
+            case NodeAppCommand.PauseAll:
+                await controller.PauseAll();
+                break;
+            case NodeAppCommand.ResumeAll:
+                Volatile.Write(ref environment, ResolveEnvironment());
+                await controller.ResumeAll();
                 break;
             case NodeAppCommand.OpenFoxwarm:
-                if (controller.NodesUrl is { } nodes)
+                if (connection?.NodesUrl is { } nodes)
                     Open(nodes);
                 break;
-            case NodeAppCommand.ReconnectHere:
-                controller.ReconnectHere();
+            case NodeAppCommand.ReconnectHere when connection is not null:
+                controller.ReconnectHere(connection);
                 break;
             case NodeAppCommand.DownloadUpdate:
-                Open(controller.DownloadUrl);
+                Open(controller.DownloadUrl(connection));
                 break;
-            case NodeAppCommand.StopCommand when exec is not null:
+            case NodeAppCommand.StopCommand when exec is not null && connection is not null:
                 if (await ShowDialog(NodeAppDialogs.StopCommand(exec, strings, DateTimeOffset.UtcNow)) == NodeAppDialogResult.Accept)
-                    await controller.Stop(exec);
+                    await controller.Stop(connection, exec);
                 break;
-            case NodeAppCommand.StopAll:
-                var running = controller.Activity()?.Execs.Count ?? 0;
+            case NodeAppCommand.StopAll when connection is not null:
+                var running = connection.Activity()?.Execs.Count ?? 0;
                 if (running > 0 && await ShowDialog(NodeAppDialogs.StopAll(running, strings)) == NodeAppDialogResult.Accept)
-                    await controller.StopAll();
+                    await controller.StopAll(connection);
                 break;
-            case NodeAppCommand.OpenFiles:
-                OpenFolder(paths.Agents);
+            case NodeAppCommand.OpenFiles when connection is not null:
+                OpenFolder(connection.AgentsDirectory);
                 break;
             case NodeAppCommand.StartAtLogin:
                 await ToggleLoginStartAsync();
@@ -258,10 +267,10 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
             case NodeAppCommand.CheckUpdates:
                 var update = await controller.CheckForUpdates();
                 if (await ShowDialog(update) == NodeAppDialogResult.Accept && controller.Update is not null)
-                    Open(controller.DownloadUrl);
+                    Open(controller.DownloadUrl());
                 break;
-            case NodeAppCommand.Forget:
-                await ForgetAsync();
+            case NodeAppCommand.Forget when connection is not null:
+                await ForgetAsync(connection);
                 break;
             case NodeAppCommand.About:
                 Activate();
@@ -271,7 +280,7 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
                 await UninstallAsync();
                 break;
             case NodeAppCommand.Quit:
-                var commands = controller.Activity()?.Execs.Count ?? 0;
+                var commands = controller.RunningCommands;
                 if (commands == 0 || await ShowDialog(NodeAppDialogs.Quit(commands, strings)) == NodeAppDialogResult.Accept)
                     NSApplication.SharedApplication.Terminate(this);
                 break;
@@ -300,18 +309,15 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
         NSApplication.SharedApplication.Terminate(this);
     }
 
-    private async Task ForgetAsync()
+    private async Task ForgetAsync(NodeAppConnection connection)
     {
-        var current = controller.State;
-        if (!current.Paired)
-            return;
-        var running = controller.Activity()?.Execs.Count ?? 0;
-        switch (await ShowDialog(NodeAppDialogs.Forget(current, running, strings)))
+        var running = connection.Activity()?.Execs.Count ?? 0;
+        switch (await ShowDialog(NodeAppDialogs.Forget(connection.State, running, strings)))
         {
             case NodeAppDialogResult.Accept:
-                await controller.Forget();
+                await controller.Forget(connection);
                 break;
-            case NodeAppDialogResult.Secondary when controller.NodesUrl is { } nodes:
+            case NodeAppDialogResult.Secondary when connection.NodesUrl is { } nodes:
                 Open(nodes);
                 break;
         }
@@ -322,13 +328,13 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
     // in ~/Foxwarm are kept.
     private async Task UninstallAsync()
     {
-        var running = controller.Activity()?.Execs.Count ?? 0;
+        var running = controller.RunningCommands;
         if (await ShowDialog(NodeAppMacDialogs.Uninstall(running, strings)) != NodeAppDialogResult.Accept)
             return;
-        var current = controller.State;
+        var states = controller.States;
         var removeConnection =
-            current.Paired
-            && await ShowDialog(NodeAppMacDialogs.UninstallRemoveConnection(current, strings)) == NodeAppDialogResult.Accept;
+            states.Count > 0
+            && await ShowDialog(NodeAppMacDialogs.UninstallRemoveConnection(states, strings)) == NodeAppDialogResult.Accept;
         if (terminating)
             return;
         terminating = true;

@@ -40,9 +40,9 @@ internal sealed partial class MacNodeApplication
     {
         if (statusItem?.Button is not { } button)
             return;
-        var state = controller.State;
-        button.Image = MacStatusIcon.For(state.Icon, controller.Active);
-        button.AppearsDisabled = state.Icon == NodeAppIcon.Dimmed;
+        var icon = controller.Icon;
+        button.Image = MacStatusIcon.For(icon, controller.Active);
+        button.AppearsDisabled = icon == NodeAppIcon.Dimmed;
         var tooltip = controller.Tooltip;
         button.ToolTip = tooltip;
         ((NSView)button).AccessibilityLabel = tooltip;
@@ -79,10 +79,11 @@ internal sealed partial class MacNodeApplication
             default:
                 var command = item.Command;
                 var exec = item.Exec;
+                var connection = item.Connection;
                 // Runs after the menu's tracking loop has ended.
                 return new NSMenuItem(
                     item.Text,
-                    (_, _) => NSApplication.SharedApplication.BeginInvokeOnMainThread(() => _ = RunAsync(command, exec))
+                    (_, _) => NSApplication.SharedApplication.BeginInvokeOnMainThread(() => _ = RunAsync(command, exec, connection))
                 )
                 {
                     State = item.Checked ? NSCellStateValue.On : NSCellStateValue.Off,

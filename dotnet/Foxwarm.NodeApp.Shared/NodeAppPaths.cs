@@ -9,6 +9,16 @@ internal sealed record NodeAppPaths(string State, string Agents, string Logs, st
 
     internal string Settings => Path.Combine(State, "settings.json");
 
+    // A connection's state directory (credential, trigger, PTY and external-owner exec state):
+    // the state directory itself for the root connection, connections/<id> below it otherwise.
+    internal string ConnectionState(NodeAppConnectionSettings connection) =>
+        connection.Root ? State : Path.Combine(State, "connections", connection.Id);
+
+    // A connection's Agent folder: Agents for the root connection, <folder>/agents beside it
+    // otherwise (~/Foxwarm/agents and ~/Foxwarm/<host>/agents).
+    internal string ConnectionAgents(NodeAppConnectionSettings connection) =>
+        connection.Folder is { } folder ? Path.Combine(Path.GetDirectoryName(Agents)!, folder, "agents") : Agents;
+
     internal static NodeAppPaths ForCurrentUser()
     {
         var root = Environment.GetEnvironmentVariable(DirectoryOverride);
