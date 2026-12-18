@@ -228,10 +228,6 @@ internal static class SessionQuestions
             ? questions.OfType<JsonObject>().Select(SecretName).OfType<string>().ToArray()
             : [];
 
-    // Preserve sub-millisecond ordering between an ask and a fast channel reply.
-    internal static double Timestamp() =>
-        (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds;
-
     internal static JsonObject Add(
         JsonObject meta,
         string id,
@@ -250,7 +246,7 @@ internal static class SessionQuestions
         {
             ["id"] = id,
             ["status"] = "open",
-            ["createdAt"] = Timestamp(),
+            ["createdAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             ["questions"] = questions.DeepClone(),
         };
         if (context is not null)
@@ -281,7 +277,7 @@ internal static class SessionQuestions
         if (record is null || Status(record) != "open")
             return false;
         record["status"] = status;
-        record["resolvedAt"] = Timestamp();
+        record["resolvedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (answer is not null)
             record["answer"] = answer.DeepClone();
         if (!string.IsNullOrWhiteSpace(closeNote))

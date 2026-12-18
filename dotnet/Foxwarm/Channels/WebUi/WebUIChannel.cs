@@ -326,7 +326,7 @@ internal sealed partial class WebUIChannel(
             "/api/sessions/{id}/message",
             async (string id, HttpRequest request) =>
             {
-                var receivedAt = SessionQuestions.Timestamp();
+                var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var canonical = await CatalogRouteAsync(request);
                 if (!sessions.Accepting)
                     return Results.StatusCode(503);

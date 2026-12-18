@@ -12,7 +12,7 @@ internal sealed record ChannelMessage(
     string? ControlRequestId = null,
     // Who sent WebUI input: the administrator or a scoped identity. Administrator-only evidence.
     JsonObject? Sender = null,
-    double? ReceivedAt = null
+    long? ReceivedAt = null
 );
 
 internal sealed record MessageRouteResult(int Status, object Value);
@@ -28,7 +28,7 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
         QueueDelivery delivery = QueueDelivery.Now
     )
     {
-        var receivedAt = message.ReceivedAt ?? SessionQuestions.Timestamp();
+        var receivedAt = message.ReceivedAt ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (TryReadCommand(message.Text, out var commandName, out var rawArgs))
         {
             if (delivery != QueueDelivery.Now)

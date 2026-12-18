@@ -17,7 +17,7 @@ internal sealed partial class MessageRouter
         ExternalChannelMessage message
     )
     {
-        var receivedAt = SessionQuestions.Timestamp();
+        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (!runtime.Manager.Accepting)
         {
             if (source.Polled) throw new OperationCanceledException();

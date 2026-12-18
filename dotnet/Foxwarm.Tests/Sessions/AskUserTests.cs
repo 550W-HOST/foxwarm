@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 using ScriptFixture = Foxwarm.Tests.MainToolScriptTests.Fixture;
@@ -127,6 +128,14 @@ public sealed class AskUserTests
         }
     }
 
+    // Send a positive test reply strictly after the millisecond of the ask.
+    private static async Task AfterQuestionCreated(JsonObject meta)
+    {
+        var createdAt = Assert.Single(SessionQuestions.Records(meta))["createdAt"]!.GetValue<long>();
+        while (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() <= createdAt)
+            await Task.Delay(1);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -144,6 +153,8 @@ public sealed class AskUserTests
                     return [Call("ask", "ask_user", Ask("continue"))];
                 if (index == waitingRequest)
                 {
+                    if (alreadyAsked)
+                        await AfterQuestionCreated(session.Meta);
                     await session.UserText("Use SQLite");
                     if (!alreadyAsked)
                         return [Call("ask", "ask_user", Ask())];
@@ -181,6 +192,55 @@ public sealed class AskUserTests
             Assert.DoesNotContain("question-answer", input);
             Assert.Equal(new[] { id }, SessionWait.Strings(h.Meta["wait"]?["waitQuestionIds"]));
         }
+    }
+
+    [Theory]
+    [InlineData("webui")]
+    [InlineData("telegram")]
+    public async Task Plain_message_answers_an_already_waiting_question(string channel)
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() }
+        );
+        var asked = await f.Manager.AskUserAsync(f.Owner, Ask(), "ask");
+        var id = Assert.IsType<string>(asked.WaitQuestionId);
+        await f.Manager.DeclareWaitAsync(
+            f.Owner,
+            new JsonObject { ["waitQuestionIds"] = new JsonArray(id) }
+        );
+        Assert.NotNull(f.Owner.WaitSnapshot());
+        await AfterQuestionCreated(f.Owner.Entry.Snapshot().Meta);
+
+        const string reply = "Use SQLite";
+        if (channel == "webui")
+            await f.Router.HandleMessageAsync(new(f.Owner.Id, channel), new(reply, null));
+        else
+        {
+            var source = new ExternalChannelContext(
+                "alpha",
+                channel,
+                "chat",
+                "11",
+                "operator",
+                _ => Task.CompletedTask
+            );
+            f.Manager.AttachChannel(source.Target, f.Owner);
+            await f.Router.HandleExternalMessageAsync(
+                source,
+                new([new JsonObject { ["text"] = reply }])
+            );
+        }
+
+        var state = f.Owner.Entry.Snapshot();
+        Assert.Null(SessionWait.Current(state.Meta));
+        var record = SessionQuestions.Find(state.Meta, id)!;
+        Assert.Equal("answered", SessionQuestions.Status(record));
+        Assert.Equal(reply, SessionWait.Text(record["answer"]?["text"]));
+        var message = Assert.Single(state.Queue);
+        Assert.Equal(
+            new[] { id },
+            SessionWait.Strings(message.OpenFields?["questionAnswer"]?["questionIds"])
+        );
     }
 
     [Fact]
