@@ -21,8 +21,8 @@ public sealed partial class HostedStartupTests
         await database.ExecuteOwnerAsync("UPDATE tenants SET settings = '{\"journal\": {\"enabled\": false}}'");
         using var temp = new TempDirectory();
         var files = HostedFiles.Create(temp.Path);
-        // The first request answers; every later one (the second turn, background requests such
-        // as a title) is rejected without retries.
+        // The first turn request answers; the second is rejected without retries. (The server
+        // answers the automatic title request aside.)
         await using var model = new ScriptedResponsesSequenceServer(
             8,
             async (index, stream, _) =>
@@ -104,9 +104,10 @@ public sealed partial class HostedStartupTests
         Assert.Empty(diagnostics);
         foreach (var path in Directory.EnumerateFiles(files.Scratch, "*", SearchOption.AllDirectories))
             Assert.DoesNotContain("secret question", File.ReadAllText(path));
-        // Nor in the database: only the usage row of the successful request.
+        // Nor in the database: only the usage rows of the successful requests, the first turn's
+        // and the automatic title's.
         Assert.Equal(0L, await database.ScalarAsync("SELECT count(*) FROM llm_journal_requests"));
         Assert.Equal(0L, await database.ScalarAsync("SELECT count(*) FROM llm_journal_attempt_results"));
-        Assert.Equal(1L, await database.ScalarAsync("SELECT count(*) FROM llm_usage"));
+        Assert.Equal(2L, await database.ScalarAsync("SELECT count(*) FROM llm_usage"));
     }
 }
