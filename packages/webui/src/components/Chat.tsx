@@ -2,7 +2,7 @@ import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '.
 import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { getClientMessageId } from '../chatHistoryState'
-import { confirmDelivered, useSessionSendState } from '../composerSubmissions'
+import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
@@ -2134,6 +2134,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     && [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === unconfirmedId)),
   [activeMessages, continuousMessages, queuedMessages, unconfirmedId])
   useEffect(() => { if (unsentArrived && unconfirmedId) confirmDelivered(sessionId, unconfirmedId) }, [sessionId, unconfirmedId, unsentArrived])
+  // A send that was in flight when the page went away is settled once history has loaded.
+  useEffect(() => {
+    if (!historyLoaded) return
+    recoverPendingSend(sessionId, id => [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === id)))
+  }, [activeMessages, continuousMessages, historyLoaded, queuedMessages, sessionId])
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
   // A request failure reads as one card: its own card carries Retry (Continue), and the status row

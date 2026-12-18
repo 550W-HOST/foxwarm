@@ -38,7 +38,7 @@ import {
   reconcileHistoryMessage,
 } from '../chatHistoryState'
 import { t } from '../i18n/core'
-import { forgetSessionSends } from '../composerSubmissions'
+import { forgetSessionSends, newClientMessageId } from '../composerSubmissions'
 
 const HISTORY_BOOTSTRAP_TAIL_LENGTH = CHAT_BOOTSTRAP_TAIL_LENGTH
 // 'around' replaces the loaded pages with two pages surrounding a chosen seq (a turn jump).
@@ -1290,7 +1290,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now' }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }): Promise<SendResult> => {
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }): Promise<SendResult> => {
     if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return { accepted: false }
     if (!webUiIdentityMode && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
 
@@ -1301,8 +1301,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     const isSlashCommand = isKnownCommand(userMessage)
     const files = [...attachments]
     const sendTimestamp = Date.now()
-    const clientMessageId = globalThis.crypto?.randomUUID?.()
-      || `webui-${sendTimestamp}-${Math.random().toString(36).slice(2)}`
+    const clientMessageId = givenClientMessageId || newClientMessageId()
 
     const parts: any[] = []
     let messageText = userMessage

@@ -55,6 +55,7 @@ export default {
   'composer.sendFailed.network': "Message not sent: the connection was lost. Your text is still in the box. Send it again when you're back online.",
   'composer.sendFailed.rejected': "Message not sent: the server didn't accept it ({status}). Your text is still in the box.",
   'composer.sendFailed.upload': "Message not sent: {name} couldn't be uploaded. Your text and attachments are still in the box.",
+  'composer.sendFailed.unconfirmed': 'This message may not have been sent: the page reloaded while it was sending. It is back in the box; send it again if it doesn’t show up in the conversation.',
   'composer.commands.loadFailedStatus': 'Failed to load commands ({status})',
   'composer.commands.loadFailed': 'Failed to load commands',
   'composer.commands.title': 'Slash commands',

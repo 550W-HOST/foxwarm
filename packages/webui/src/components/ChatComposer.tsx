@@ -16,7 +16,8 @@ import {
   setMessageAttachmentFile,
 } from '../messageAttachmentDrafts'
 import { sendFailureText, type SendResult } from '../sendFailure'
-import { beginSubmission, finishSubmission, getSessionSendState, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
+import { isKnownCommand } from '../commandIngress'
+import { beginSubmission, finishSubmission, getSessionSendState, newClientMessageId, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
 import {
   applySlashCommandSuggestion,
   getSlashCommandCompletion,
@@ -121,7 +122,7 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
-  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => Promise<SendResult>
+  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }) => Promise<SendResult>
   /** Offers the delivery choices (without waking, when idle) beside Send. */
   sendDeliveryChoices?: boolean
   onCreateStreamingTranscriber: (options: {
@@ -1168,10 +1169,10 @@ const ChatComposer = memo(function ChatComposer({
     })
   }, [commitDraft])
   useEffect(() => registerLiveComposer(sessionId, {
-    restore: content => editWhenIdle(sessionId, current => {
+    restore: (content, done) => editWhenIdle(sessionId, current => {
       const { draft, offset } = prependSubmittedDraft(content.draft, current)
       return { draft, caretShift: offset }
-    }, () => restoreSubmittedFiles(sessionId, content), () => restoreToStoredDraft(sessionId, content)),
+    }, () => { restoreSubmittedFiles(sessionId, content); done() }, () => { restoreToStoredDraft(sessionId, content); done() }),
     removeConfirmed: content => {
       let remainder: ComposerDraft | null = null
       editWhenIdle(sessionId, current => {
@@ -1199,7 +1200,9 @@ const ChatComposer = memo(function ChatComposer({
 
     const targetSessionId = sessionId
     const attachments = availableAttachments
-    const submission = beginSubmission(targetSessionId, { draft: submittedDraft, files: attachments })
+    // Known commands carry no client ID; other sends are saved with theirs while in flight.
+    const clientMessageId = isKnownCommand(submittedInput.trim()) ? undefined : newClientMessageId()
+    const submission = beginSubmission(targetSessionId, { draft: submittedDraft, files: attachments }, clientMessageId)
     if (!submission) return
     // The submitted content leaves the draft now; a failure puts it back.
     const focused = !!rootRef.current?.contains(document.activeElement)
@@ -1214,7 +1217,7 @@ const ChatComposer = memo(function ChatComposer({
     submitInFlightRef.current = true
     let result: SendResult = { accepted: false }
     try {
-      result = await onSend({ text: submittedInput.trim(), attachments, ...(delivery === 'now' ? {} : { delivery }) })
+      result = await onSend({ text: submittedInput.trim(), attachments, ...(clientMessageId ? { clientMessageId } : {}), ...(delivery === 'now' ? {} : { delivery }) })
     } finally {
       submitInFlightRef.current = false
       if (!result.accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null

@@ -380,6 +380,46 @@ test('sending moves the text out at once; failures put it back, even after switc
   })
 })
 
+test('a page reloaded during a send: an undelivered message comes back with a notice, a delivered one does not', async () => {
+  await withHost('send-reload', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })
+    const composer = await catalog('composer')
+    const alert = `${CHAT} [data-composer-send-failure]`
+    let deliver = false, delivered = 0
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (request.method() !== 'POST' || !request.url().endsWith('/api/sessions/main/message')) { void request.continue(); return }
+      // The request never gets a response before the reload; with `deliver`, the server has it.
+      if (deliver) void fixture.api('POST', '/api/sessions/main/message', JSON.parse(request.postData())).then(response => { delivered = response.status })
+    })
+    const sentAndReloaded = async text => {
+      await type(page, text)
+      await send(page)
+      await until(async () => await composerText(page) === '', 'the sent text out of the box')
+      await page.keyboard.type('written meanwhile')
+      if (deliver) await until(() => delivered > 0, 'the message on the server').then(() => assert.ok(delivered < 300, String(delivered)))
+      await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })
+    }
+
+    await sentAndReloaded('lost in the reload')
+    await until(async () => await composerText(page) === 'lost in the reloadwritten meanwhile', 'the message back in front of the draft')
+    assert.equal(await page.$eval(alert, element => element.dataset.composerSendFailure), 'unconfirmed')
+    assert.equal(await page.$eval(alert, element => element.textContent), composer.text('composer.sendFailed.unconfirmed'))
+    assert.equal(await page.evaluate(() => localStorage.getItem('composer_pending_v1_main')), null)
+
+    await page.click(EDITOR)
+    await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+    await page.keyboard.press('Backspace')
+    deliver = true
+    await sentAndReloaded('delivered before the reload')
+    await until(async () => (await timelineText(page)).includes('delivered before the reload'), 'the delivered message in the conversation')
+    await sleep(500)
+    assert.equal(await composerText(page), 'written meanwhile', 'not put back')
+    assert.equal(await page.$(alert), null)
+    assert.equal(await page.evaluate(() => localStorage.getItem('composer_pending_v1_main')), null)
+  })
+})
+
 test('a file removed after a reload keeps its name: undo cannot pair it with a newer file', async () => {
   await withHost('send-refs', 'wire', async ({ fixture, page }) => {
     await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })

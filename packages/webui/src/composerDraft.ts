@@ -132,6 +132,11 @@ function isStructuredDraft(value: unknown): value is ComposerDraft {
   })
 }
 
+/** A draft from storage in the saved shape (`{ version, segments }`), or null when malformed. */
+export function parseStoredComposerDraft(value: unknown): ComposerDraft | null {
+  return isStructuredDraft(value) ? makeComposerDraft(value.segments) : null
+}
+
 export function loadComposerDraft(sessionId: string): ComposerDraft {
   const structuredKey = `${STRUCTURED_DRAFT_PREFIX}${sessionId}`
   const rawStructured = localStorage.getItem(structuredKey)

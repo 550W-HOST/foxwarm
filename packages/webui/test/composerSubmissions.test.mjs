@@ -13,7 +13,7 @@ const result = await build({
   bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
 })
 const {
-  beginSubmission, finishSubmission, noteDraftChange, confirmDelivered, forgetSessionSends, getSessionSendState,
+  beginSubmission, finishSubmission, noteDraftChange, confirmDelivered, forgetSessionSends, getSessionSendState, recoverPendingSend,
   makePlainComposerDraft, makeComposerDraft, loadComposerDraft, persistComposerDraft, serializeComposerDraft,
   createMessageAttachmentDrafts, getMessageAttachmentFile, removeMessageAttachmentDraft, noteMessageAttachmentRefs,
   BEFORE_UPDATE_RELOAD,
@@ -108,4 +108,51 @@ test('attachment refs are never handed out twice, also after loading a saved dra
   noteMessageAttachmentRefs('s-reloaded', ['attachment1'])
   const [next] = createMessageAttachmentDrafts('s-reloaded', [file('private.txt')])
   assert.equal(next.ref, 'attachment2')
+})
+
+test('a send in flight is saved with its ID until it is answered', () => {
+  const pending = session => values.get('composer_pending_v1_' + session)
+  const ok = beginSubmission('s-pending', text('hello'), 'id-ok')
+  assert.equal(JSON.parse(pending('s-pending')).clientMessageId, 'id-ok')
+  finishSubmission('s-pending', ok, { accepted: true })
+  assert.equal(pending('s-pending'), undefined)
+  const failed = beginSubmission('s-pending', text('again'), 'id-failed')
+  finishSubmission('s-pending', failed, network('id-failed'))
+  assert.equal(pending('s-pending'), undefined, 'the restored draft holds it now')
+  assert.equal(saved('s-pending'), 'again')
+})
+
+test('after a reload, a saved send in flight is dropped if it arrived and restored if not', () => {
+  const pendingKey = session => 'composer_pending_v1_' + session
+  const store = (session, id, value) => values.set(pendingKey(session), JSON.stringify({ clientMessageId: id, draft: makePlainComposerDraft(value) }))
+  store('s-arrived', 'id-arrived', 'hello')
+  persistComposerDraft('s-arrived', makePlainComposerDraft('later'))
+  recoverPendingSend('s-arrived', id => id === 'id-arrived')
+  assert.equal(saved('s-arrived'), 'later')
+  assert.equal(values.has(pendingKey('s-arrived')), false)
+
+  store('s-lost', 'id-lost', 'hello')
+  persistComposerDraft('s-lost', makePlainComposerDraft('later'))
+  recoverPendingSend('s-lost', () => false)
+  assert.equal(saved('s-lost'), 'hello\nlater')
+  assert.equal(values.has(pendingKey('s-lost')), false)
+  assert.deepEqual(getSessionSendState('s-lost'), { sending: false, failure: { kind: 'unconfirmed', clientMessageId: 'id-lost' }, unconfirmedId: 'id-lost' })
+  recoverPendingSend('s-lost', () => false)
+  assert.equal(saved('s-lost'), 'hello\nlater', 'recovered once')
+  // It may still show up in an earlier page of history later.
+  confirmDelivered('s-lost', 'id-lost')
+  assert.equal(saved('s-lost'), 'later')
+
+  values.set(pendingKey('s-bad'), '{"clientMessageId":"x","draft":{"version":1,"segments":[{"type":"nope"}]}}')
+  recoverPendingSend('s-bad', () => false)
+  assert.equal(getSessionSendState('s-bad').failure, null, 'a malformed record is ignored')
+})
+
+test('a request aborted by the page going away is left for the next load', () => {
+  const submission = beginSubmission('s-unload', text('bye'), 'id-unload')
+  window.dispatchEvent(new Event('pagehide'))
+  finishSubmission('s-unload', submission, network('id-unload'))
+  window.dispatchEvent(new Event('pageshow'))
+  assert.equal(saved('s-unload'), '', 'not put back by the page that is going away')
+  assert.equal(JSON.parse(values.get('composer_pending_v1_s-unload')).clientMessageId, 'id-unload')
 })

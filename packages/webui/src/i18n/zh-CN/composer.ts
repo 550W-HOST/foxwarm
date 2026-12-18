@@ -57,6 +57,7 @@ const zh: Translation<typeof en> = {
   'composer.sendFailed.network': '消息没有发出去：网络连接中断了。文字还在输入框里，连上网络后再点发送。',
   'composer.sendFailed.rejected': '消息没有发出去：服务器没有接受（{status}）。文字还在输入框里。',
   'composer.sendFailed.upload': '消息没有发出去：{name} 没有上传成功。文字和附件还在输入框里。',
+  'composer.sendFailed.unconfirmed': '这条消息可能没有发出去：发送时页面刷新了。内容已经放回输入框，如果对话里没有出现，请再发送一次。',
   'composer.commands.loadFailedStatus': '无法加载命令（{status}）',
   'composer.commands.loadFailed': '无法加载命令',
   'composer.commands.title': '斜杠命令',

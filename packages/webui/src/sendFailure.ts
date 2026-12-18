@@ -10,6 +10,8 @@ export type SendFailure =
   | { kind: 'network'; detail?: string; clientMessageId?: string }
   | { kind: 'rejected'; status: number; detail?: string }
   | { kind: 'upload'; fileName: string; detail?: string }
+  /** The page reloaded while the send was in flight, and its message isn't in the loaded history. */
+  | { kind: 'unconfirmed'; clientMessageId: string; detail?: undefined }
 
 export type SendResult = { accepted: true } | { accepted: false; failure?: SendFailure }
 
@@ -25,5 +27,6 @@ export function classifySendError(error: unknown, clientMessageId?: string): Sen
 export function sendFailureText(failure: SendFailure): string {
   if (failure.kind === 'upload') return t('composer.sendFailed.upload', { name: failure.fileName })
   if (failure.kind === 'rejected') return t('composer.sendFailed.rejected', { status: failure.status })
+  if (failure.kind === 'unconfirmed') return t('composer.sendFailed.unconfirmed')
   return t('composer.sendFailed.network')
 }
