@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, type TouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, Search, X } from 'lucide-react'
+import { useBackdropDismiss } from './backdropDismiss'
 import { MENU_SURFACE_CLASS, SelectionMark } from './ContextMenu'
 import { clampAnchoredMenuHorizontally, menuPortalContainer, placeAnchoredMenuVertically, readHorizontalViewportBounds, useAnchorBox, useMenuDismissal } from './menuPositioning'
 import { firstEnabledIndex, reduceSelectKey, type SelectKeyInput } from './selectKeyboard'
@@ -134,7 +135,6 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
       variant={variant}
       value={value}
       options={options}
-      selectedIndex={selectedIndex}
       onChange={onChange}
       id={id}
       disabled={disabled}
@@ -151,14 +151,14 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
 
 export default Select
 
-function SelectList({ triggerRef, triggerClass, content, variant, value, options, selectedIndex, onChange, id, disabled, title, ariaLabel, ariaDescribedBy, dataAttributes, searchable, sheet, searchPlaceholder }: {
+
+function SelectList({ triggerRef, triggerClass, content, variant, value, options, onChange, id, disabled, title, ariaLabel, ariaDescribedBy, dataAttributes, searchable, sheet, searchPlaceholder }: {
   triggerRef: RefObject<HTMLButtonElement>
   triggerClass: string
   content: ReactNode
   variant: 'field' | 'toolbar'
   value: string
   options: readonly SelectOption[]
-  selectedIndex: number
   onChange: (value: string) => void
   id?: string
   disabled: boolean
@@ -167,22 +167,26 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   ariaDescribedBy?: string
   dataAttributes: Record<string, unknown>
   searchable: boolean
-  /** Only with `searchable`: the list is a full-screen sheet rather than anchored to the trigger. */
+  /** Only with `searchable`: the list is a full-screen modal sheet rather than anchored to the trigger. */
   sheet: boolean
   searchPlaceholder?: string
 }) {
   const { t } = useI18n()
   const baseId = useId()
   const listId = `${baseId}-list`
+  const sheetId = `${baseId}-sheet`
   const optionId = (index: number) => `${baseId}-option-${index}`
-  const listRef = useRef<HTMLDivElement>(null)
-  // A searchable list sits in a panel with its search field.
-  const panelRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const popupRef = searchable ? panelRef : listRef
   const asSheet = searchable && sheet
+  const listRef = useRef<HTMLDivElement>(null)
+  // A searchable list sits in a panel with its search field, or in a modal sheet.
+  const panelRef = useRef<HTMLDivElement>(null)
+  const sheetRef = useRef<HTMLDialogElement>(null)
+  const sheetBodyRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const popupRef: RefObject<HTMLElement> = asSheet ? sheetRef : searchable ? panelRef : listRef
   const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(-1)
+  // The highlighted option by value, so it stays put when a search or new options reorder the list.
+  const [activeValue, setActiveValue] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [placement, setPlacement] = useState<{ left: number; top: number; side: 'below' | 'above'; width: number; minWidth: number; maxWidth: number; maxHeight: number } | null>(null)
   const typeaheadRef = useRef('')
@@ -190,26 +194,37 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   const centerActive = useRef(false)
   const scrollToTop = useRef(false)
 
-  const filter = useMemo(() => createSelectFilter(options), [options])
-  const shown = searchable ? filter(query) : options
-  const shownSelected = searchable ? shown.findIndex(option => option.value === value) : selectedIndex
+  // Only a searchable list folds its options for search, and only while open.
+  const filter = useMemo(() => searchable ? createSelectFilter(options) : null, [searchable, options])
+  const shown = useMemo(() => filter && open ? filter(query) : options, [filter, open, query, options])
+  const shownSelected = shown.findIndex(option => option.value === value)
+  // Where the highlight rests without a kept one: the current value, or with a query the first match.
+  const restingIndex = (list: readonly SelectOption[], search: string) => {
+    const current = list.findIndex(option => option.value === value)
+    return !search.trim() && current >= 0 && !list[current].disabled ? current : firstEnabledIndex(list)
+  }
+  const keptIndex = activeValue === null ? -1 : shown.findIndex(option => option.value === activeValue)
+  const active = !open ? -1 : keptIndex >= 0 && !shown[keptIndex].disabled ? keptIndex : restingIndex(shown, query)
+  const setActive = (index: number) => setActiveValue(index >= 0 ? shown[index]?.value ?? null : null)
 
   /** Closes the list; `restoreFocus` returns focus to the trigger from the search field or sheet. */
   const close = useCallback((restoreFocus = false) => {
+    // A modal sheet leaves the trigger inert until it closes.
+    if (sheetRef.current?.open) sheetRef.current.close()
     if (restoreFocus) triggerRef.current?.focus({ preventScroll: true })
     setOpen(false)
-    setActive(-1)
+    setActiveValue(null)
     setPlacement(null)
     setQuery('')
     typeaheadRef.current = ''
   }, [triggerRef])
 
-  const show = useCallback((index: number, initialQuery = '') => {
+  const show = (index: number, initialQuery = '') => {
     centerActive.current = true
     setQuery(initialQuery)
-    setActive(index)
+    setActiveValue(index >= 0 ? (initialQuery && filter ? filter(initialQuery) : options)[index]?.value ?? null : null)
     setOpen(true)
-  }, [])
+  }
 
   const commit = (index: number | undefined, restoreFocus: boolean) => {
     const option = index === undefined ? undefined : shown[index]
@@ -220,8 +235,19 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   useEffect(() => () => { if (typeaheadTimer.current !== null) window.clearTimeout(typeaheadTimer.current) }, [])
   useEffect(() => { if (disabled && open) close() }, [close, disabled, open])
 
-  // A sheet covers the page, so presses on its backdrop are its own; it stays open when an
-  // on-screen keyboard resizes the viewport.
+  // A modal sheet keeps focus inside and closes on the platform's close request (Escape, Back).
+  // It takes focus itself, so a phone raises its keyboard only when the search field is tapped.
+  useLayoutEffect(() => {
+    const dialog = sheetRef.current
+    if (!open || !asSheet || !dialog) return
+    if (!dialog.open) dialog.showModal()
+    sheetBodyRef.current?.focus({ preventScroll: true })
+    return () => { if (dialog.open) dialog.close() }
+  }, [open, asSheet])
+  const sheetBackdrop = useBackdropDismiss(() => close(true))
+
+  // The sheet covers the page and fits the visible viewport, so it stays open when an
+  // on-screen keyboard resizes it.
   useMenuDismissal({ open, menuRef: popupRef, insideRefs: [triggerRef], onDismiss: close, escape: false, resize: !asSheet })
   // The list follows its trigger while open, for example when the page scrolls underneath.
   const anchor = useAnchorBox(triggerRef.current, open && !asSheet)
@@ -237,9 +263,10 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     const naturalWidth = kept ? kept.width : Math.max(anchor.width, popup.scrollWidth)
     const horizontal = clampAnchoredMenuHorizontally({ anchorLeft: anchor.left, anchorRight: anchor.right, menuWidth: naturalWidth, viewport, align: 'start' })
     const limit = searchable ? SEARCH_LIST_MAX_HEIGHT : LIST_MAX_HEIGHT
+    // A panel opened by typing shows only the first matches; its limit must hold the whole list.
     const naturalHeight = kept
       ? kept.maxHeight
-      : Math.min(limit, searchable ? popup.offsetHeight - list.clientHeight + list.scrollHeight : list.scrollHeight)
+      : Math.min(limit, !searchable ? list.scrollHeight : query.trim() ? limit : popup.offsetHeight - list.clientHeight + list.scrollHeight)
     const vertical = placeAnchoredMenuVertically({ anchorTop: anchor.top, anchorBottom: anchor.bottom, menuHeight: naturalHeight, viewportHeight: window.innerHeight, shrinkToFit: true, gap: 4 })
     setPlacement({
       left: horizontal.left,
@@ -253,8 +280,8 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   }, [open, anchor])
 
   // Keep the active option visible: centered when the list opens, at the top when a search
-  // changes the matches, nearest edge afterwards. Following the trigger doesn't scroll the
-  // list back to the active option.
+  // changes the matches, nearest edge afterwards, also when new options move it. Following the
+  // trigger doesn't scroll the list back to the active option.
   const placed = asSheet || placement !== null
   useLayoutEffect(() => {
     const list = listRef.current
@@ -274,20 +301,17 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     }
     if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop
     else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight
-  }, [active, open, placed, query])
+  }, [active, activeValue, open, placed, query, shown])
 
-  // The anchored search field takes focus once the panel is visible. A sheet takes focus
-  // itself, so a phone doesn't raise its keyboard over the list until the field is tapped.
+  // The anchored search field takes focus once the panel is visible.
   useLayoutEffect(() => {
-    if (!open || !placed || !searchable) return
-    if (asSheet) panelRef.current?.querySelector<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true })
-    else inputRef.current?.focus({ preventScroll: true })
+    if (open && placed && searchable && !asSheet) inputRef.current?.focus({ preventScroll: true })
   }, [open, placed, searchable, asSheet])
 
   const handleKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return
     const input: SelectKeyInput = { key: event.key, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey }
-    if (searchable && !open && event.key.length === 1 && event.key !== ' ' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (filter && !open && event.key.length === 1 && event.key !== ' ' && !event.altKey && !event.ctrlKey && !event.metaKey) {
       // Typing on a closed searchable trigger starts a search with that character.
       event.preventDefault()
       event.stopPropagation()
@@ -314,7 +338,13 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   }
 
   const handleSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || !SEARCH_LIST_KEYS.has(event.key)) return
+    if (event.nativeEvent.isComposing) {
+      // Escape ends the composition; it isn't the modal sheet's close request.
+      if (event.key === 'Escape') event.preventDefault()
+      return
+    }
+    // In a modal sheet Tab moves between the sheet's controls.
+    if (!SEARCH_LIST_KEYS.has(event.key) || (asSheet && event.key === 'Tab')) return
     const input: SelectKeyInput = { key: event.key, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey }
     const result = reduceSelectKey({ open: true, active, selected: shownSelected, typeahead: '' }, input, shown)
     if (result.handled) {
@@ -329,11 +359,10 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     else close(true)
   }
 
-  const portalTarget = open ? menuPortalContainer(triggerRef.current) : null
-  const activeId = open && active >= 0 && active < shown.length ? optionId(active) : undefined
+  const activeId = active >= 0 ? optionId(active) : undefined
   const placeholder = searchPlaceholder ?? t('common.search')
-  // The popup belongs to the Select: presses inside it keep focus where it is (the trigger or
-  // the search field) and are not outside presses for an enclosing popover or dialog.
+  // The popup belongs to the Select: presses inside it keep focus where it is (the trigger, the
+  // search field or the sheet) and are not outside presses for an enclosing popover or dialog.
   const ownPresses = {
     onMouseDown: (event: MouseEvent) => {
       if (event.target !== inputRef.current) event.preventDefault()
@@ -344,7 +373,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     onClick: (event: MouseEvent) => event.stopPropagation(),
   }
 
-  const rows = shown.map((option, index) => {
+  const rows = open ? shown.map((option, index) => {
     const selected = option.value === value
     return (
       <div
@@ -371,7 +400,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         <SelectionMark checked={selected} kind="radio" />
       </div>
     )
-  })
+  }) : null
 
   const searchInput = (
     <input
@@ -392,16 +421,11 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
       value={query}
       onChange={event => {
         const next = event.currentTarget.value
-        const matches = filter(next)
-        const selectedMatch = matches.findIndex(option => option.value === value)
+        const matches = filter ? filter(next) : options
         setQuery(next)
-        if (next.trim()) {
-          scrollToTop.current = true
-          setActive(firstEnabledIndex(matches))
-        } else {
-          centerActive.current = true
-          setActive(selectedMatch >= 0 && !matches[selectedMatch].disabled ? selectedMatch : firstEnabledIndex(matches))
-        }
+        setActiveValue(matches[restingIndex(matches, next)]?.value ?? null)
+        if (next.trim()) scrollToTop.current = true
+        else centerActive.current = true
       }}
       onKeyDown={handleSearchKey}
       onBlur={event => {
@@ -419,31 +443,27 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
       {rows}
     </div>
   )
-  const noMatches = shown.length === 0
+  const noMatches = open && shown.length === 0
     ? <p role="status" data-select-empty className="flex-1 px-3 py-6 text-center text-sm text-fw-text-muted">{t('common.noMatches')}</p>
     : null
 
   let popup: ReactNode = null
-  if (open && portalTarget) {
-    if (asSheet) {
-      popup = (
-        <div
-          ref={panelRef}
-          data-select-sheet
-          className="fixed inset-0 z-[1200] flex bg-fw-surface sm:items-center sm:justify-center sm:bg-fw-overlay/40 sm:p-6"
-          {...ownPresses}
-          onClick={event => {
-            event.stopPropagation()
-            if (event.target === event.currentTarget) close(true)
-          }}
-          onKeyDown={event => {
-            if (event.key !== 'Escape') return
-            event.preventDefault()
-            event.stopPropagation()
-            close(true)
-          }}
-        >
-          <div role="dialog" aria-modal="true" aria-label={ariaLabel} tabIndex={-1} className="flex h-full w-full flex-col bg-fw-surface outline-none sm:h-[min(40rem,85vh)] sm:max-w-lg sm:overflow-hidden sm:rounded-2xl sm:border sm:border-fw-border sm:shadow-2xl">
+  if (open && asSheet) {
+    // A native modal dialog on the visible viewport (it shrinks with an on-screen keyboard), full
+    // screen on phones and a centered panel from `sm` up.
+    popup = (
+      <dialog
+        ref={sheetRef}
+        id={sheetId}
+        aria-label={ariaLabel}
+        data-select-sheet
+        onCancel={event => { event.preventDefault(); close(true) }}
+        className="fixed bottom-auto left-0 right-0 m-0 h-auto max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent p-0 text-fw-text backdrop:bg-fw-overlay/40"
+        style={{ top: 'var(--foxwarm-app-top-offset, 0px)', height: 'var(--foxwarm-app-height, 100dvh)' }}
+        {...ownPresses}
+      >
+        <div className="flex h-full w-full sm:items-center sm:justify-center sm:p-6" {...sheetBackdrop}>
+          <div ref={sheetBodyRef} tabIndex={-1} data-select-sheet-body className="flex h-full w-full flex-col bg-fw-surface outline-none sm:h-[min(40rem,100%)] sm:max-w-lg sm:overflow-hidden sm:rounded-2xl sm:border sm:border-fw-border sm:shadow-2xl">
             <div className="flex shrink-0 items-center gap-2 pb-2 pl-4 pr-2" style={{ paddingTop: 'max(var(--foxwarm-safe-area-top, 0px), 10px)' }}>
               <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-fw-text-strong">{ariaLabel}</h2>
               <button type="button" aria-label={t('common.close')} data-select-sheet-close onClick={() => close(true)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover">
@@ -458,51 +478,53 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
             </div>
             {listbox(`relative min-h-0 ${noMatches ? '' : 'flex-1'} overflow-y-auto overscroll-contain border-t border-fw-border py-1`)}
             {noMatches}
-            <div aria-hidden="true" className="shrink-0" style={{ height: 'var(--foxwarm-safe-area-bottom, 0px)' }} />
+            <div aria-hidden="true" className="shrink-0 sm:hidden" style={{ height: 'var(--foxwarm-app-safe-area-bottom, 0px)' }} />
           </div>
         </div>
-      )
-    } else if (searchable) {
-      popup = (
-        <div
-          ref={panelRef}
-          data-select-panel
-          className={`fixed z-[1200] flex flex-col overflow-hidden ${MENU_SURFACE_CLASS}`}
-          style={placement
-            // Below its trigger the panel shrinks to fewer matches; above it, it keeps its height
-            // so the field stays where it opened.
-            ? { left: placement.left, top: placement.top, width: placement.width, ...(placement.side === 'below' ? { maxHeight: placement.maxHeight } : { height: placement.maxHeight }) }
-            : { left: 0, top: 0, maxHeight: SEARCH_LIST_MAX_HEIGHT, visibility: 'hidden' }}
-          {...ownPresses}
-        >
-          <div className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3">
-            <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-fw-text-muted" />
-            {searchInput}
-          </div>
-          {listbox(`relative min-h-0 ${noMatches ? '' : 'flex-1'} overflow-y-auto overscroll-contain py-1.5`)}
-          {noMatches}
+      </dialog>
+    )
+  } else if (open && searchable) {
+    popup = (
+      <div
+        ref={panelRef}
+        data-select-panel
+        className={`fixed z-[1200] flex flex-col overflow-hidden ${MENU_SURFACE_CLASS}`}
+        style={placement
+          // Below its trigger the panel shrinks to fewer matches; above it, it keeps its height
+          // so the field stays where it opened.
+          ? { left: placement.left, top: placement.top, width: placement.width, ...(placement.side === 'below' ? { maxHeight: placement.maxHeight } : { height: placement.maxHeight }) }
+          : { left: 0, top: 0, maxHeight: SEARCH_LIST_MAX_HEIGHT, visibility: 'hidden' }}
+        {...ownPresses}
+      >
+        <div className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3">
+          <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-fw-text-muted" />
+          {searchInput}
         </div>
-      )
-    } else {
-      popup = (
-        <div
-          ref={listRef}
-          id={listId}
-          role="listbox"
-          aria-label={ariaLabel}
-          data-select-list
-          tabIndex={-1}
-          className={`fixed z-[1200] overflow-y-auto overscroll-contain py-1.5 ${MENU_SURFACE_CLASS}`}
-          style={placement
-            ? { left: placement.left, top: placement.top, minWidth: placement.minWidth, maxWidth: placement.maxWidth, maxHeight: placement.maxHeight }
-            : { left: 0, top: 0, maxHeight: LIST_MAX_HEIGHT, visibility: 'hidden' }}
-          {...ownPresses}
-        >
-          {rows}
-        </div>
-      )
-    }
+        {listbox(`relative min-h-0 ${noMatches ? '' : 'flex-1'} overflow-y-auto overscroll-contain py-1.5`)}
+        {noMatches}
+      </div>
+    )
+  } else if (open) {
+    popup = (
+      <div
+        ref={listRef}
+        id={listId}
+        role="listbox"
+        aria-label={ariaLabel}
+        data-select-list
+        tabIndex={-1}
+        className={`fixed z-[1200] overflow-y-auto overscroll-contain py-1.5 ${MENU_SURFACE_CLASS}`}
+        style={placement
+          ? { left: placement.left, top: placement.top, minWidth: placement.minWidth, maxWidth: placement.maxWidth, maxHeight: placement.maxHeight }
+          : { left: 0, top: 0, maxHeight: LIST_MAX_HEIGHT, visibility: 'hidden' }}
+        {...ownPresses}
+      >
+        {rows}
+      </div>
+    )
   }
+  const portalTarget = popup ? menuPortalContainer(triggerRef.current) : null
+  const openFromStart = () => show(shownSelected >= 0 && !shown[shownSelected].disabled ? shownSelected : firstEnabledIndex(shown))
 
   return (
     <>
@@ -513,7 +535,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         role="combobox"
         aria-haspopup={asSheet ? 'dialog' : 'listbox'}
         aria-expanded={open}
-        aria-controls={open ? listId : undefined}
+        aria-controls={open ? asSheet ? sheetId : listId : undefined}
         aria-activedescendant={searchable ? undefined : activeId}
         aria-label={ariaLabel}
         aria-describedby={ariaDescribedBy}
@@ -524,16 +546,23 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         data-select-mode={asSheet ? 'sheet' : 'list'}
         className={triggerClass}
         onMouseDown={event => {
-          if (event.button !== 0 || disabled) return
+          // A sheet opens on the click, so the press's release and click don't land in it.
+          if (event.button !== 0 || disabled || asSheet) return
           // Like a native select: the press opens or closes the list and focuses the trigger.
           event.preventDefault()
           triggerRef.current?.focus({ preventScroll: true })
           if (open) close()
-          else show(shownSelected >= 0 && !shown[shownSelected].disabled ? shownSelected : firstEnabledIndex(shown))
+          else openFromStart()
         }}
-        // A label click activates the trigger without a press: focus only, as a native select
-        // does. The press that opened a search leaves focus in its field.
-        onClick={() => { if (!popupRef.current?.contains(document.activeElement)) triggerRef.current?.focus({ preventScroll: true }) }}
+        onClick={event => {
+          // A label click activates the trigger without a press (detail 0): focus only, as a
+          // native select does. The press that opened a search leaves focus in its field.
+          if (asSheet && event.detail > 0) {
+            if (!open && !disabled) openFromStart()
+            return
+          }
+          if (!popupRef.current?.contains(document.activeElement)) triggerRef.current?.focus({ preventScroll: true })
+        }}
         onKeyDown={handleKey}
         onBlur={() => { if (open && !searchable) close() }}
         {...dataAttributes}
