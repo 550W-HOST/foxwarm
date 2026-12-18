@@ -162,6 +162,13 @@ test('behind a public address or in a container, the notice points there', async
     // The public address reaches Main through its proxy, so the local-only listener is fine.
     await until(async () => !(await page.$('[data-node-address-notice]')), 'no notice for the public address')
     await page.keyboard.press('Escape')
+    // A url on loopback is no public address: the usual advice stays.
+    listener = { publicAddress: 'http://127.0.0.1:3001' }
+    await openNewNodes()
+    notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
+    assert.ok(notice.includes('bot.httpHost') && !notice.includes("public address"), notice)
+    assert.ok(!(await page.$$eval('[data-node-network-address]', items => items.map(item => item.getAttribute('data-node-network-address')))).includes('http://127.0.0.1:3001'))
+    await page.keyboard.press('Escape')
     listener = { localOnly: false, container: true, networkAddresses: [] }
     await openNewNodes()
     notice = await page.$eval('[data-node-address-notice]', node => node.textContent)

@@ -19,7 +19,8 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
 }) {
   const { t, rich } = useI18n()
   const host = loopbackHost(address)
-  const publicAddress = listener?.publicAddress || null
+  // A configured url on loopback reaches this computer only, so it is no public address.
+  const publicAddress = listener?.publicAddress && !loopbackHost(listener.publicAddress) ? listener.publicAddress : null
   // Behind a configured public address (a proxy or tunnel), a local-only listener is intended.
   const localOnly = !!listener?.localOnly && !publicAddress
   if (!host && !localOnly) return null
