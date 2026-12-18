@@ -182,6 +182,35 @@ public sealed class SessionAutoTitleTests
     }
 
     [Fact]
+    public async Task A_rename_back_to_the_prepared_name_is_kept()
+    {
+        await using var peer = Peer(_ => "unexpected");
+        await using var f = await FixtureAsync(peer.BaseUri);
+        var id = await f.Manager.EnsureFirstRunSessionAsync(FirstRunWelcome.English, simple: true);
+        await f.Manager.RenameAsync(id!, "Chosen");
+        await f.Manager.RenameAsync(id!, "Welcome");
+        await RunUserTurnAsync(f.Manager, f.Manager.Find(id!)!, "Hello");
+        Assert.Null(f.Manager.Find(id!)!.AutoTitle.Pending);
+        Assert.Equal("Welcome", Name(f, id!));
+        Assert.Empty(Titles(peer));
+    }
+
+    [Fact]
+    public async Task A_name_cleared_before_the_first_message_lets_it_title_the_Session()
+    {
+        await using var peer = Peer(_ => "Learning English");
+        await using var f = await FixtureAsync(peer.BaseUri);
+        var id = await f.Manager.EnsureFirstRunSessionAsync(FirstRunWelcome.English, simple: true);
+        await f.Manager.RenameAsync(id!, "Chosen");
+        await f.Manager.RenameAsync(id!, null);
+        var welcome = f.Manager.Find(id!)!;
+        await RunUserTurnAsync(f.Manager, welcome, "I want to practise English");
+        await PendingTitleAsync(welcome);
+        Assert.Equal("Learning English", Name(f, id!));
+        Assert.Single(Titles(peer));
+    }
+
+    [Fact]
     public async Task A_rename_from_an_earlier_owner_lifetime_is_kept()
     {
         // The catalog alone records the rename, as after a restart: only the exact prepared

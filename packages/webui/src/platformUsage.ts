@@ -92,8 +92,10 @@ export function readPlatformUsage(value: unknown): PlatformUsage | null {
 /** The share of this week's allowance already used, rounded down so it reads 100% only when used up. */
 export function allowanceUsedShare(usage: Pick<PlatformUsage, 'budgetUsd' | 'spentUsd'>): number {
   if (usage.budgetUsd <= 0) return 0
-  // The tolerance keeps binary fractions from dropping a whole point (1.4 of 20 is 7%, not 6%).
-  return Math.min(1, Math.floor((usage.spentUsd / usage.budgetUsd) * 100 + 1e-6) / 100)
+  // The tolerance only absorbs floating-point rounding (1.4 of 20 is 7%, not 6%). Anything short of
+  // the budget shows at most 99%: 100% means used up.
+  const percent = Math.floor((usage.spentUsd / usage.budgetUsd) * 100 + 1e-9)
+  return Math.min(usage.spentUsd < usage.budgetUsd ? 99 : 100, percent) / 100
 }
 
 /**

@@ -124,6 +124,8 @@ test('the allowance share rounds down and stops at all of it', () => {
   assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 4.999 }), 0.99)
   assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 1.4 }), 0.07)
   assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 5.8 }), 0.29)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 19.9999999 }), 0.99)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 20 }), 1)
   assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 5.2 }), 1)
   assert.equal(allowanceUsedShare({ budgetUsd: 0, spentUsd: 0 }), 0)
 })

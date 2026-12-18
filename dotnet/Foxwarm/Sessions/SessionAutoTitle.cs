@@ -56,8 +56,18 @@ internal static class SessionAutoTitle
     internal sealed class OwnerState
     {
         private int settled;
+        private int userNamed;
 
+        // The first message was decided on: titled, or found not to qualify.
         internal bool Settled => Volatile.Read(ref settled) != 0;
+
+        // The current name was set by an explicit rename in this owner lifetime, so even a
+        // prepared name is the user's own. Clearing the name clears it.
+        internal bool UserNamed
+        {
+            get => Volatile.Read(ref userNamed) != 0;
+            set => Volatile.Write(ref userNamed, value ? 1 : 0);
+        }
 
         // Test observation of the detached request; not a completion contract.
         internal Task? Pending { get; set; }

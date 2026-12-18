@@ -36,7 +36,11 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
   const account = signedInAccount()
   const [language, setLanguage] = useLocalePreference()
   const [open, setOpen] = useState(false)
-  const [topics, setTopics] = useState<TopicSummary[] | null>(null)
+  // The list answers for the topic that was open when it was read: the server keeps that one even
+  // when it is empty, so a list read for another topic isn't shown (it would offer an empty topic
+  // the user has since left).
+  const [topicList, setTopicList] = useState<{ current: string | null; rows: TopicSummary[] } | null>(null)
+  const topics = topicList?.current === currentTopicId ? topicList.rows : null
   const [topicsFailed, setTopicsFailed] = useState(false)
   const [switchError, setSwitchError] = useState(false)
   const [switching, setSwitching] = useState(false)
@@ -51,7 +55,8 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
     setSwitchError(false)
     const controller = new AbortController()
     setTopicsFailed(false)
-    fetchTopics(20, controller.signal, { empty: 'hide', current: currentTopicId }).then(setTopics).catch(() => { if (!controller.signal.aborted) setTopicsFailed(true) })
+    const current = currentTopicId
+    fetchTopics(20, controller.signal, { empty: 'hide', current }).then(rows => setTopicList({ current, rows })).catch(() => { if (!controller.signal.aborted) setTopicsFailed(true) })
     // The allowance shows what this read finds; without platform models (404) it stays hidden.
     if (usage !== null) void refreshPlatformUsage().catch(() => undefined)
     const handlePointer = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false) }

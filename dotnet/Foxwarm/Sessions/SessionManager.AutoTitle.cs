@@ -25,7 +25,7 @@ internal sealed partial class SessionManager
             var provisional = SessionAutoTitle.ProvisionalName(snapshot.History, name)
                 ? name
                 : null;
-            if (name is { Length: > 0 } && provisional is null)
+            if (name is { Length: > 0 } && (provisional is null || state.UserNamed))
             {
                 state.Settle();
                 return;
@@ -116,6 +116,9 @@ internal sealed partial class SessionManager
                 return;
             // Resolve after the request: a move keeps an alias, deletion leaves nothing to label.
             if (SessionCatalog.Text(Catalog.Resolve(snapshot.Id)["sessionId"]) is not { } current)
+                return;
+            // A rename during the request makes even the prepared name the user's own.
+            if (provisional is not null && Find(current)?.AutoTitle.UserNamed == true)
                 return;
             RenameIfUnnamed(current, title, provisional);
         }
