@@ -191,6 +191,12 @@ test('Space time zone: a searchable picker with readable names, and the Timers l
     const listed = () => page.$$eval('[data-select-list] [role="option"]', rows => rows.map(row => row.getAttribute('data-select-option')))
     const typeSearch = async text => { await page.$eval(search, input => input.select()); await page.keyboard.sendCharacter(text) }
     const closed = () => page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-expanded') === 'false', {}, field)
+    // New York's offset today, read independently from the browser, so the test holds in summer too.
+    const newYork = await page.evaluate(() => {
+      const text = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'longOffset' }).formatToParts(new Date()).find(part => part.type === 'timeZoneName').value
+      const [, sign, hours, minutes] = /^GMT([+-])(\d\d):(\d\d)$/.exec(text)
+      return `UTC${sign === '-' ? '\u2212' : '+'}${hours}:${minutes}`
+    })
     const timerZone = async () => {
       await chooseManagementSection(page, 'timers')
       const label = await page.waitForSelector('[data-system-summary="timers"] [data-time-zone]', { visible: true })
@@ -222,13 +228,13 @@ test('Space time zone: a searchable picker with readable names, and the Timers l
     await shot('time-zone-search-en')
     await page.keyboard.press('Enter')
     await closed()
-    assert.deepEqual(await trigger(), ['America/New_York', 'UTC−05:00 · Eastern Time · New York', 'America/New_York'])
+    assert.deepEqual(await trigger(), ['America/New_York', `${newYork} · Eastern Time · New York`, 'America/New_York'])
     assert.equal(await page.$eval(save, el => el.disabled), false)
     await shot('time-zone-chosen-en')
     await page.click(save)
     await page.waitForFunction(selector => document.querySelector(selector).disabled, {}, save)
     assert.deepEqual(posted, [{ timeZone: 'America/New_York' }])
-    assert.deepEqual(await timerZone(), [timers.en.text('systemTimers.timeZone', { zone: 'UTC−05:00 · New York' }), 'America/New_York'])
+    assert.deepEqual(await timerZone(), [timers.en.text('systemTimers.timeZone', { zone: `${newYork} · New York` }), 'America/New_York'])
     await shot('time-zone-timers-en')
 
     // Chinese: localized names and cities; 上海 and 北京时间 find Shanghai.
@@ -236,7 +242,7 @@ test('Space time zone: a searchable picker with readable names, and the Timers l
     await page.click('[data-language-option="zh-CN"]')
     await page.waitForFunction(() => document.documentElement.lang === 'zh-CN')
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('纽约'), {}, field)
-    assert.deepEqual(await trigger(), ['America/New_York', 'UTC−05:00 · 北美东部时间 · 纽约', 'America/New_York'])
+    assert.deepEqual(await trigger(), ['America/New_York', `${newYork} · 北美东部时间 · 纽约`, 'America/New_York'])
     await shot('time-zone-closed-zh')
     await page.click(field)
     await page.waitForSelector(search, { visible: true })
@@ -281,14 +287,14 @@ test('Space time zone: a searchable picker with readable names, and the Timers l
     assert.equal(await page.$eval(field, el => el.dataset.selectMode), 'sheet')
     await shot('time-zone-phone-closed-zh')
     await page.tap(field)
-    await page.waitForSelector('[data-select-sheet] [role="dialog"]', { visible: true })
+    await page.waitForSelector('dialog[data-select-sheet][open]', { visible: true })
     await shot('time-zone-phone-sheet-zh')
     await page.tap(search)
     await page.keyboard.sendCharacter('纽约')
     assert.deepEqual(await listed(), ['America/New_York'])
     await shot('time-zone-phone-search-zh')
     await page.tap('[data-select-option="America/New_York"]')
-    await page.waitForSelector('[data-select-sheet]', { hidden: true })
+    await page.waitForSelector('dialog[data-select-sheet]', { hidden: true })
     assert.equal((await trigger())[0], 'America/New_York')
   } catch (error) {
     await fixture.retainDiagnostics()

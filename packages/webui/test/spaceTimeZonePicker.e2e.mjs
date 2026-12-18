@@ -8,8 +8,14 @@ import puppeteer from 'puppeteer-core'
 // Management › Appearance's space time zone, mounted from the real component over a fetch stub of
 // the WebUI settings: the searchable Select with readable zone names, search in both languages,
 // keyboard choice, a saved alias the browser doesn't list, saving, and the coarse-pointer sheet.
+// The page's clock is fixed (winter in New York unless a test picks another date), and the Chinese
+// city table is served as its own module, which a test can hold back or fail.
 const webui = new URL('..', import.meta.url).pathname
+const WINTER = '2027-01-15T12:00:00Z'
 let browser, page, server, fixtureUrl
+let citiesGate = null, citiesStatus = 200
+/** Holds the city table back until the returned function is called. */
+const holdCities = () => { let release; citiesGate = new Promise(resolve => { release = resolve }); return () => { citiesGate = null; release() } }
 
 before(async () => {
   const assets = new URL('../dist/assets/', import.meta.url)
@@ -23,6 +29,8 @@ before(async () => {
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
     import { initializeLocale } from './src/i18n'
     import { setSpaceTimeZone } from './src/webUiMode'
+    import { syncViewportHeight } from './src/viewportHeight'
+    window.__syncViewport = syncViewportHeight
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const params = new URLSearchParams(location.search)
@@ -41,11 +49,23 @@ before(async () => {
     setSpaceTimeZone(params.get('zone'))
     initializeLocale().then(() => createRoot(document.getElementById('root')).render(<div style={{ maxWidth: 720, margin: '24px auto', padding: '0 16px' }}><SpaceTimeZoneSettings /></div>))
   `
-  const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'time-zone-fixture.tsx', loader: 'tsx' }, bundle: true, splitting: false, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent', loader: { '.ttf': 'dataurl' } })
-  server = createServer((request, response) => {
-    const locale = new URL(request.url, 'http://fixture').searchParams.get('locale') || 'en'
+  // The city table stays a separate dynamic import, as in the built WebUI.
+  const citiesModule = { name: 'time-zone-cities', setup(builder) { builder.onResolve({ filter: /timeZoneCities\.json$/ }, () => ({ path: '/time-zone-cities.js', external: true })) } }
+  const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'time-zone-fixture.tsx', loader: 'tsx' }, bundle: true, splitting: false, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent', loader: { '.ttf': 'dataurl' }, plugins: [citiesModule] })
+  const cities = await readFile(new URL('../src/i18n/zh-CN/timeZoneCities.json', import.meta.url), 'utf8')
+  server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://fixture')
+    if (url.pathname === '/time-zone-cities.js') {
+      await citiesGate
+      response.writeHead(citiesStatus, { 'Content-Type': 'text/javascript; charset=utf-8' })
+      return response.end(citiesStatus === 200 ? `export default ${cities}` : '')
+    }
+    const locale = url.searchParams.get('locale') || 'en'
+    const now = Date.parse(url.searchParams.get('date') || WINTER)
+    // Every Date without arguments, and Date.now, read the fixed time.
+    const clock = `const RealDate = Date; globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [${now}])) } static now() { return ${now} } }`
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%}</style></head><body><div id="root"></div><script>localStorage.setItem('foxwarm_locale_v1', ${JSON.stringify(locale)})</script><script>${bundle.outputFiles[0].text}</script></body></html>`)
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%}</style></head><body><div id="root"></div><script>${clock}; localStorage.setItem('foxwarm_locale_v1', ${JSON.stringify(locale)})</script><script>${bundle.outputFiles[0].text}</script></body></html>`)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   fixtureUrl = `http://127.0.0.1:${server.address().port}`
@@ -58,10 +78,10 @@ const trigger = '#webui-time-zone'
 const search = '[data-select-search]'
 const save = '[data-space-time-zone] button[type="submit"]'
 
-async function load({ zone, device = 'America/New_York', locale = 'en', touch = false }) {
+async function load({ zone, device = 'America/New_York', locale = 'en', touch = false, date = WINTER }) {
   await page.emulateTimezone(device)
   await page.setViewport(touch ? { width: 390, height: 844, hasTouch: true, isMobile: true } : { width: 1100, height: 800 })
-  await page.goto(`${fixtureUrl}/?locale=${locale}&zone=${encodeURIComponent(zone)}`, { waitUntil: 'load' })
+  await page.goto(`${fixtureUrl}/?locale=${locale}&zone=${encodeURIComponent(zone)}&date=${date}`, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector(trigger)
 }
 
@@ -170,7 +190,7 @@ test('keyboard: type to search, arrows and Enter choose; save sends the IANA nam
   assert.equal((await triggerState()).value, 'Europe/Berlin')
 })
 
-test('a saved alias the browser does not list shows and is selected as saved', async () => {
+test('a saved alias the browser does not list shows and is selected as saved, and finds as its zone', async () => {
   // Chromium lists India as Asia/Calcutta; a space saved from Firefox holds Asia/Kolkata.
   await load({ zone: 'Asia/Kolkata', device: 'Asia/Calcutta' })
   assert.deepEqual(await triggerState(), { value: 'Asia/Kolkata', label: 'UTC+05:30 · India Standard Time · Kolkata', detail: 'Asia/Kolkata', expanded: 'false' })
@@ -180,15 +200,32 @@ test('a saved alias the browser does not list shows and is selected as saved', a
   assert.equal(rows[0], 'Asia/Kolkata', 'the saved alias is the device zone, so it leads')
   assert.ok(!rows.includes('Asia/Calcutta'), 'the alias replaces the browser entry')
   assert.equal(await page.$eval('[data-select-list] [aria-selected="true"]', row => row.getAttribute('data-select-option')), 'Asia/Kolkata')
+  await typeSearch('calcutta')
+  assert.deepEqual(await listed(), ['Asia/Kolkata'])
   await page.keyboard.press('Escape')
 
-  // A deprecated alias of another zone.
-  await load({ zone: 'Asia/Chongqing' })
-  assert.equal((await triggerState()).label, 'UTC+08:00 · China Standard Time · Chongqing')
+  // A deprecated alias of another zone still finds as that zone, with its city and common names.
+  await load({ zone: 'Asia/Chongqing', locale: 'zh-CN' })
   await page.click(trigger)
   await page.waitForSelector(search)
   assert.ok(!(await listed()).includes('Asia/Shanghai'))
   assert.equal(await activeOption(), 'Asia/Chongqing')
+  for (const query of ['上海', '北京时间', '北京', 'shanghai']) {
+    await typeSearch(query)
+    assert.deepEqual(await listed(), ['Asia/Chongqing'], query)
+  }
+})
+
+test('the device zone leads even when the browser does not list it; an unknown saved value follows', async () => {
+  // Chromium resolves fixed-offset zones such as Etc/GMT-8 but doesn't list them.
+  await load({ zone: 'Mars/Olympus_Mons', device: 'Etc/GMT-8' })
+  assert.equal((await triggerState()).label, 'Mars/Olympus_Mons')
+  await page.click(trigger)
+  await page.waitForSelector(search)
+  const rows = await listed()
+  assert.deepEqual(rows.slice(0, 2), ['Etc/GMT-8', 'Mars/Olympus_Mons'])
+  assert.equal(await page.$eval('[data-select-option="Etc/GMT-8"]', row => row.textContent), 'UTC+08:00Etc/GMT-8This device')
+  assert.equal(await page.$eval('[data-select-list] [aria-selected="true"]', row => row.getAttribute('data-select-option')), 'Mars/Olympus_Mons')
 })
 
 test('Chinese names and cities; 上海, 北京时间, 纽约 and new york find their zones', async () => {
@@ -206,25 +243,134 @@ test('Chinese names and cities; 上海, 北京时间, 纽约 and new york find t
   }
   await typeSearch('不存在的地方')
   assert.equal(await page.$eval('[data-select-empty]', element => element.textContent), '没有匹配项')
+
+  // The offset is the one at the time: New York in July.
+  await load({ zone: 'America/New_York', device: 'Asia/Shanghai', locale: 'zh-CN', date: '2027-07-15T12:00:00Z' })
+  await page.waitForFunction(selector => document.querySelector(selector).textContent.includes('纽约'), {}, trigger)
+  assert.equal((await triggerState()).label, 'UTC\u221204:00 · 北美东部时间 · 纽约')
 })
 
-test('a coarse pointer opens a full-screen sheet that searches and chooses', async () => {
+// The highlighted row and what Enter chooses while the city table arrives and re-sorts the list.
+const activeDescendant = () => page.$eval(search, input => {
+  const row = document.getElementById(input.getAttribute('aria-activedescendant') || '')
+  const list = row?.closest('[data-select-list]')
+  if (!row || !list) return null
+  const box = row.getBoundingClientRect(), view = list.getBoundingClientRect()
+  return { value: row.getAttribute('data-select-option'), visible: box.top >= view.top - 1 && box.bottom <= view.bottom + 1 }
+})
+
+test('cities arriving after the list opened keep the highlighted zone', async () => {
+  const release = holdCities()
+  await load({ zone: 'America/New_York', device: 'Asia/Shanghai', locale: 'zh-CN' })
+  await page.waitForFunction(selector => document.querySelector(selector).textContent.includes('New York'), {}, trigger)
+  await page.click(trigger)
+  await page.waitForSelector(search)
+  assert.deepEqual(await activeDescendant(), { value: 'America/New_York', visible: true })
+  release()
+  await page.waitForFunction(() => document.querySelector('[data-select-option="America/New_York"]')?.textContent.includes('纽约'))
+  assert.deepEqual(await activeDescendant(), { value: 'America/New_York', visible: true })
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(selector => document.querySelector(selector).getAttribute('aria-expanded') === 'false', {}, trigger)
+  assert.equal((await triggerState()).value, 'America/New_York')
+  assert.equal(await page.$eval(save, button => button.disabled), true, 'Enter chose the saved zone again')
+})
+
+test('cities arriving after a search matched nothing highlight the new match', async () => {
+  const release = holdCities()
+  await load({ zone: 'Asia/Shanghai', device: 'Asia/Shanghai', locale: 'zh-CN' })
+  await page.click(trigger)
+  await page.waitForSelector(search)
+  await page.keyboard.sendCharacter('纽约')
+  assert.deepEqual(await listed(), [])
+  release()
+  await page.waitForFunction(() => document.querySelectorAll('[data-select-list] [role="option"]').length === 1)
+  assert.deepEqual(await activeDescendant(), { value: 'America/New_York', visible: true })
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(selector => document.querySelector(selector).getAttribute('aria-expanded') === 'false', {}, trigger)
+  assert.equal((await triggerState()).value, 'America/New_York')
+})
+
+test('without the city table Chinese names keep the IANA city', async () => {
+  citiesStatus = 404
+  try {
+    await load({ zone: 'America/New_York', device: 'Asia/Shanghai', locale: 'zh-CN' })
+    await page.waitForFunction(selector => document.querySelector(selector).textContent.includes('北美东部时间'), {}, trigger)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal((await triggerState()).label, 'UTC\u221205:00 · 北美东部时间 · New York')
+  } finally { citiesStatus = 200 }
+})
+
+test('a search opened by typing keeps the full list height once the query is cleared', async () => {
+  await load({ zone: 'Asia/Shanghai' })
+  await page.click(trigger)
+  await page.waitForSelector('[data-select-panel]')
+  const opened = await page.$eval('[data-select-panel]', panel => panel.getBoundingClientRect().height)
+  await page.keyboard.press('Escape')
+  await page.focus(trigger)
+  await page.keyboard.type('!')
+  await page.waitForSelector('[data-select-empty]')
+  await page.keyboard.press('Backspace')
+  await page.waitForFunction(() => document.querySelectorAll('[data-select-list] [role="option"]').length > 400)
+  assert.equal(await page.$eval('[data-select-panel]', panel => panel.getBoundingClientRect().height), opened)
+})
+
+test('a coarse pointer opens a modal sheet that searches, chooses and fits the visible viewport', async () => {
   await load({ zone: 'Asia/Shanghai', touch: true })
   assert.equal(await page.$eval(trigger, element => element.getAttribute('data-select-mode')), 'sheet')
   await page.tap(trigger)
-  await page.waitForSelector('[data-select-sheet] [role="dialog"]')
-  const box = await page.$eval('[data-select-sheet] [role="dialog"]', element => { const rect = element.getBoundingClientRect(); return [rect.left, rect.top, rect.width, rect.height] })
-  assert.deepEqual(box, [0, 0, 390, 844])
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'dialog', 'the keyboard waits for a tap on the search field')
+  await page.waitForSelector('dialog[data-select-sheet][open]')
+  const sheet = await page.$eval('dialog[data-select-sheet]', dialog => {
+    const rect = dialog.getBoundingClientRect()
+    return { box: [rect.left, rect.top, rect.width, rect.height], modal: dialog.matches(':modal'), id: dialog.id, focusInside: dialog.contains(document.activeElement), focus: document.activeElement?.tagName }
+  })
+  assert.deepEqual(sheet.box, [0, 0, 390, 844])
+  assert.equal(sheet.modal, true)
+  assert.equal(await page.$eval(trigger, element => element.getAttribute('aria-controls')), sheet.id, 'the trigger controls the sheet')
+  assert.equal(await page.$eval(search, input => document.getElementById(input.getAttribute('aria-controls'))?.getAttribute('role')), 'listbox')
+  assert.equal(sheet.focusInside && sheet.focus === 'DIV', true, 'the sheet takes focus; the keyboard waits for a tap on the search field')
+  // Focus stays in the sheet.
+  for (let index = 0; index < 4; index++) {
+    await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
+    assert.equal(await page.$eval('dialog[data-select-sheet]', dialog => dialog.contains(document.activeElement) || document.activeElement === document.body), true)
+  }
   await page.tap(search)
+  // Escape while an input method composes belongs to it.
+  const escapeProceeds = await page.$eval(search, input => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })))
+  assert.equal(escapeProceeds, false, 'the dialog does not get the close request')
+  assert.ok(await page.$('dialog[data-select-sheet][open]'))
+
+  // An on-screen keyboard shrinks the visual viewport: the sheet ends above it and its last row scrolls into view.
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => 420 })
+    window.__syncViewport()
+  })
+  const fitted = await page.$eval('dialog[data-select-sheet]', dialog => {
+    const list = dialog.querySelector('[data-select-list]')
+    list.scrollTop = list.scrollHeight
+    const rows = list.querySelectorAll('[role="option"]')
+    return { bottom: dialog.getBoundingClientRect().bottom, last: rows[rows.length - 1].getBoundingClientRect().bottom }
+  })
+  assert.ok(fitted.bottom <= 420 && fitted.last <= 420, JSON.stringify(fitted))
+
   await page.keyboard.sendCharacter('tokyo')
   assert.deepEqual(await listed(), ['Asia/Tokyo'])
   await page.tap('[data-select-option="Asia/Tokyo"]')
-  await page.waitForSelector('[data-select-sheet]', { hidden: true })
+  await page.waitForSelector('dialog[data-select-sheet]', { hidden: true })
   assert.equal((await triggerState()).value, 'Asia/Tokyo')
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'webui-time-zone')
+  // Escape (the platform's close request) and the close button close it without a change.
+  await page.tap(trigger)
+  await page.waitForSelector('dialog[data-select-sheet][open]')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('dialog[data-select-sheet]', { hidden: true })
   await page.tap(trigger)
   await page.waitForSelector('[data-select-sheet-close]')
   await page.tap('[data-select-sheet-close]')
-  await page.waitForSelector('[data-select-sheet]', { hidden: true })
+  await page.waitForSelector('dialog[data-select-sheet]', { hidden: true })
   assert.equal((await triggerState()).value, 'Asia/Tokyo')
+  // A click on the field's label focuses the trigger without opening the sheet.
+  await page.$eval('#webui-time-zone', element => element.blur())
+  await page.click('label[for="webui-time-zone"]')
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'webui-time-zone')
+  assert.equal(await page.$('dialog[data-select-sheet]'), null)
 })

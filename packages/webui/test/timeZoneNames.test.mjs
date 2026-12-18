@@ -74,6 +74,23 @@ test('choices: by offset, this device first, a saved alias in place of the brows
   const unknown = timeZoneChoices({ value: 'Mars/Olympus_Mons', device: 'UTC', locale: 'en-US', date: winter, zones })
   assert.equal(unknown.unknown, 'Mars/Olympus_Mons')
   assert.equal(unknown.zones.length, zones.length)
+  // A device zone the browser resolves but doesn't list (Chromium's fixed-offset zones) leads.
+  const fixed = timeZoneChoices({ value: 'UTC', device: 'Etc/GMT-8', locale: 'en-US', date: winter, zones })
+  assert.equal(fixed.zones[0].id, 'Etc/GMT-8')
+  assert.equal(fixed.zones[0].label, 'UTC+08:00')
+  assert.equal(fixed.device, 'Etc/GMT-8')
+  // A device reported by an alias is the browser's entry.
+  assert.equal(timeZoneChoices({ value: 'UTC', device: 'Asia/Kolkata', locale: 'en-US', date: winter, zones }).device, 'Asia/Calcutta')
+})
+
+test('a saved alias keeps the replaced zone for search', () => {
+  const zones = ['Asia/Shanghai', 'Asia/Tokyo', 'UTC']
+  const { zones: named } = timeZoneChoices({ value: 'Asia/Chongqing', device: 'UTC', locale: 'zh-CN', cities, date: winter, zones })
+  const chongqing = named.find(zone => zone.id === 'Asia/Chongqing')
+  assert.equal(chongqing.replaces, 'Asia/Shanghai')
+  assert.ok(!named.some(zone => zone.id === 'Asia/Shanghai'))
+  const text = timeZoneSearchText(chongqing, cities)
+  for (const words of ['Asia/Chongqing', 'Asia/Shanghai', 'Asia Shanghai', '上海']) assert.ok(text.includes(words), words)
 })
 
 test('search text: the IANA name in words and the offset as typed', () => {

@@ -17,21 +17,21 @@ function Editor({ value }: { value: string }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const device = deviceTimeZone()
-  // Every zone the browser knows, this device's first; the saved value is listed as saved.
+  // Every zone the browser knows, this device's first; the saved value is listed as saved, and a
+  // saved value the browser can't name follows the device's zone.
   const options = useMemo<SelectOption[]>(() => {
     const { zones, device: deviceZone, unknown } = timeZoneChoices({ value, device, locale, cities })
     // Names people search for that the zone data doesn't use.
     const aliases: Readonly<Record<string, string>> = { 'Asia/Shanghai': t('appearance.timeZoneKeywordsShanghai') }
-    return [
-      ...(unknown ? [{ value: unknown, label: unknown }] : []),
-      ...zones.map(zone => ({
-        value: zone.id,
-        label: zone.label,
-        detail: zone.id,
-        ...(zone.id === deviceZone ? { tag: t('appearance.timeZoneDevice') } : {}),
-        keywords: [timeZoneSearchText(zone), aliases[zone.id]].filter(Boolean).join(' '),
-      })),
-    ]
+    const rows: SelectOption[] = zones.map(zone => ({
+      value: zone.id,
+      label: zone.label,
+      detail: zone.id,
+      ...(zone.id === deviceZone ? { tag: t('appearance.timeZoneDevice') } : {}),
+      keywords: [timeZoneSearchText(zone, cities), aliases[zone.id], zone.replaces && aliases[zone.replaces]].filter(Boolean).join(' '),
+    }))
+    if (unknown) rows.splice(deviceZone ? 1 : 0, 0, { value: unknown, label: unknown })
+    return rows
   }, [value, device, locale, cities, t])
   const current = draft ?? value
   const update = (next?: string) => { setDraft(next); setError('') }

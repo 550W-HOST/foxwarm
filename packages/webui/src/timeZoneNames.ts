@@ -25,6 +25,8 @@ export type TimeZoneName = {
   label: string
   /** Offset and city (or name): `UTC−05:00 · New York`. */
   short: string
+  /** The browser's ID of this zone, when `id` is a saved alias listed in its place. */
+  replaces?: string
 }
 
 const SEPARATOR = ' · '
@@ -107,28 +109,35 @@ export function supportedTimeZones(): string[] {
   return zones.includes('UTC') ? zones : ['UTC', ...zones]
 }
 
-/** Text a search matches besides the label: the IANA name and the offset as people type it. */
-export function timeZoneSearchText(zone: TimeZoneName): string {
+/**
+ * Text a search matches besides the label: the IANA name and the offset as people type it. A saved
+ * alias also matches as the zone it stands in for: its ID and its city in `cities`.
+ */
+export function timeZoneSearchText(zone: TimeZoneName, cities?: TimeZoneCities): string {
   const hours = Math.trunc(Math.abs(zone.offsetMinutes) / 60)
   const minutes = Math.abs(zone.offsetMinutes) % 60
   const sign = zone.offsetMinutes < 0 ? '-' : '+'
   const compact = `${sign}${hours}${minutes ? `:${String(minutes).padStart(2, '0')}` : ''}`
-  return [zone.id, zone.id.replace(/[/_]/g, ' '), `UTC${compact}`, `GMT${compact}`, `GMT${zone.offset.slice(3)}`].join(' ')
+  const ids = zone.replaces ? [zone.id, zone.replaces] : [zone.id]
+  const replacedCity = zone.replaces && (cities?.[zone.replaces] ?? timeZoneIdCity(zone.replaces))
+  return [...ids, ...ids.map(id => id.replace(/[/_]/g, ' ')), replacedCity, `UTC${compact}`, `GMT${compact}`, `GMT${zone.offset.slice(3)}`].filter(Boolean).join(' ')
 }
 
 export type TimeZoneChoices = {
-  /** The device's zone first, then by offset and name. */
+  /** The device's zone first, then by offset and label. */
   zones: TimeZoneName[]
   /** ID of the entry that is this device's zone. */
   device?: string
-  /** The saved value when the browser can't name it. */
+  /** The saved value when the browser can't name it; listed after the device's zone. */
   unknown?: string
 }
 
 /**
- * Every zone the browser knows, named in `locale`. The saved `value` stands in for the browser's
- * entry of the same zone when it is an alias the browser doesn't list (`Asia/Calcutta` in Firefox,
- * which lists `Asia/Kolkata`), so the current choice shows and is selected as saved.
+ * Every zone the browser lists, named in `locale`, with this `device`'s zone first, also when the
+ * browser resolves it without listing it (`Etc/GMT-8` in Chromium). The saved `value` stands in
+ * for the browser's entry of the same zone when it is an alias the browser doesn't list
+ * (`Asia/Calcutta` in Firefox, which lists `Asia/Kolkata`), so the current choice shows and is
+ * selected as saved; the entry keeps the replaced ID for search (`replaces`).
  */
 export function timeZoneChoices({ value, device, locale, cities, date = new Date(), zones = supportedTimeZones() }: {
   value?: string
@@ -140,19 +149,28 @@ export function timeZoneChoices({ value, device, locale, cities, date = new Date
 }): TimeZoneChoices {
   const ids = [...zones]
   let unknown: string | undefined
+  let replaced: string | undefined
   if (value && !ids.includes(value)) {
     const resolved = resolveTimeZone(value)
     const index = resolved ? ids.indexOf(resolved) : -1
-    if (index >= 0) ids[index] = value
-    else if (resolved) ids.push(value)
+    if (index >= 0) {
+      ids[index] = value
+      replaced = resolved
+    } else if (resolved) ids.push(value)
     else unknown = value
   }
-  const named = ids.flatMap(id => describeTimeZone(id, locale, cities, date) ?? [])
+  // The browser's own name for the device's zone, added when it resolves but isn't listed and the
+  // saved value doesn't already stand for it.
+  const deviceId = device ? resolveTimeZone(device) : undefined
+  const valueIsDevice = !!value && !!deviceId && value !== deviceId && resolveTimeZone(value) === deviceId
+  if (deviceId && !ids.includes(deviceId) && !(valueIsDevice && ids.includes(value))) ids.push(deviceId)
+  const named = ids.flatMap(id => {
+    const zone = describeTimeZone(id, locale, cities, date)
+    return !zone ? [] : id === value && replaced ? [{ ...zone, replaces: replaced }] : [zone]
+  })
   const collator = new Intl.Collator(locale)
   named.sort((a, b) => a.offsetMinutes - b.offsetMinutes || collator.compare(a.label, b.label))
-  // The browser reports the device's zone by its own name, which only the saved value can replace.
-  let deviceIndex = device ? named.findIndex(zone => zone.id === device) : -1
-  if (deviceIndex < 0 && device && value && resolveTimeZone(value) === resolveTimeZone(device)) deviceIndex = named.findIndex(zone => zone.id === value)
+  const deviceIndex = !deviceId ? -1 : named.findIndex(zone => zone.id === (valueIsDevice ? value : deviceId))
   if (deviceIndex > 0) named.unshift(...named.splice(deviceIndex, 1))
   return { zones: named, ...(deviceIndex >= 0 ? { device: named[0].id } : {}), ...(unknown ? { unknown } : {}) }
 }
