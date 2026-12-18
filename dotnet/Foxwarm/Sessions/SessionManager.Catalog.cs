@@ -687,9 +687,9 @@ internal sealed partial class SessionManager
         return Task.CompletedTask;
     }
 
-    internal bool RenameIfUnnamed(string id, string name)
+    internal bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
-        if (!Catalog.RenameIfUnnamed(id, name))
+        if (!Catalog.RenameIfUnnamed(id, name, provisional))
             return false;
         Find(id)?.PublishStateChanged();
         return true;

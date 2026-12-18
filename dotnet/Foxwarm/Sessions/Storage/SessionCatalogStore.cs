@@ -45,7 +45,8 @@ internal interface ISessionCatalogStore : IDisposable
     void PublishAuthority(JsonObject authority, bool allowInsert = false);
     Task PublishFinalAuthoritiesAsync(JsonObject[] authorities);
     void Rename(string id, string? name);
-    bool RenameIfUnnamed(string id, string name);
+    // Sets a label while none is present, or while it is still the given provisional name.
+    bool RenameIfUnnamed(string id, string name, string? provisional = null);
     Dictionary<string, double> SubtreeTimes(string[] ids);
     Dictionary<string, int> RecentChildCounts(string[] parents, double since, int cap);
     string[] RestartIds();

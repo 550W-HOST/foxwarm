@@ -155,6 +155,9 @@ public sealed class SessionRegistry
     public Func<string, Task>? TriggerOverride { get; set; }
     internal Func<Exception, bool, Task>? OnTurnFailure { get; set; }
     public Func<SessionEntry, Task>? OnTurnStarting { get; set; }
+
+    /// <summary>A turn's queued inputs are in history; runs before its model request.</summary>
+    public Action<SessionEntry>? OnInputsAppended { get; set; }
     public Func<SessionEntry, ChatResult, Task>? OnTurnCompleted { get; set; }
 
     /// <summary>Delivers the missing-report notice to the parent: entry, parent ID, last reply.</summary>

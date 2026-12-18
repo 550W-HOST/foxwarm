@@ -1124,12 +1124,16 @@ internal sealed partial class SessionManager : IAsyncDisposable
             catch (Exception error) when (error is IOException or InvalidOperationException) { }
             await MaybeRefreshStaleAsync(hosted);
         };
+        registry.OnInputsAppended = _ =>
+        {
+            // Detached; never delays the turn's model request.
+            if (!ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
+                StartAutoTitle(hosted);
+        };
         registry.OnTurnCompleted = (_, result) =>
         {
             if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
                 return Task.CompletedTask;
-            // Detached; never delays continuation maintenance or the next turn.
-            StartAutoTitle(hosted);
             return hosted.Compactor.AutoAfterTurnAsync(result);
         };
         registry.OnProcessorFinalizing = async (_, error, interrupted, suspended) =>

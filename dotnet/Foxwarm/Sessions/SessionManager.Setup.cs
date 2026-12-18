@@ -29,7 +29,8 @@ internal sealed partial class SessionManager
                 simple,
                 Capabilities.MasterNode
             );
-            var owner = await CreateNamedAsync("main", "main", null, null);
+            // A simple-mode topic list shows names, so the welcome topic gets one until its first exchange.
+            var owner = await CreateNamedAsync("main", "main", simple ? FirstRunWelcome.Title(language) : null, null);
             await AppendOwnedRowsAsync(
                 owner,
                 [

@@ -459,12 +459,12 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     }
 
     // Sets a label only while none is present; the check and write share the catalog gate.
-    public bool RenameIfUnnamed(string id, string name)
+    public bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
         lock (gate)
         {
             var row = Get(id);
-            if (row is null || !string.IsNullOrEmpty(Text(row["displayName"])))
+            if (row is null || Text(row["displayName"]) is { Length: > 0 } current && current != provisional)
                 return false;
             row["displayName"] = name;
             UpsertLocked([row]);

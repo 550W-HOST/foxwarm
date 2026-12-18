@@ -19,14 +19,44 @@ internal static class SessionAutoTitle
 
     internal const string Instructions = """
         You write short titles for conversations shown in a chat sidebar.
-        Read the first exchange below and reply with only a title that names its topic or task.
+        Read the user's first message below and reply with only a title that names its topic or task.
         Write the title in the same language as the user's message.
         Use at most 6 words, or at most 12 characters for Chinese, Japanese or Korean.
         Do not use quotation marks, ending punctuation, emoji or a prefix such as "Title:".
-        Do not answer, continue or comment on the conversation.
+        Do not answer, continue or comment on the message.
         """;
 
     private const string DirectInputPrefix = "<foxwarm-message type=\"channel\"";
+    private const string FirstRunPrefix =
+        "<foxwarm-system kind=\"session-boundary\" event=\"first-run\"";
+
+    // The first-run welcome Session opens with the first-run boundary. Its prepared name
+    // (FirstRunWelcome.Titles) stands in for a generated title, so the first exchange there
+    // replaces it like an empty one; any other name, including a rename, stays.
+    internal static bool ProvisionalName(IReadOnlyList<HistoryMessage> history, string? name)
+    {
+        if (name is null || !FirstRunWelcome.Titles.Contains(name))
+            return false;
+        foreach (var message in history)
+        {
+            var row = message.Data;
+            if (HistoryMessage.Text(row, "role") != "user")
+                continue;
+            if (
+                !row.TryGetProperty("parts", out var parts)
+                || parts.ValueKind != JsonValueKind.Array
+            )
+                return false;
+            return parts
+                .EnumerateArray()
+                .Any(part =>
+                    part.ValueKind == JsonValueKind.Object
+                    && HistoryMessage.Text(part, "system") is { } system
+                    && system.TrimStart().StartsWith(FirstRunPrefix, StringComparison.Ordinal)
+                );
+        }
+        return false;
+    }
 
     internal sealed class OwnerState
     {
@@ -48,7 +78,7 @@ internal static class SessionAutoTitle
 
     internal enum Outcome
     {
-        // Not decidable yet: no direct input or no text reply after it.
+        // Not decidable yet: no direct input so far.
         Pending,
 
         // Permanently not titled automatically from this owner lifetime.
@@ -56,17 +86,16 @@ internal static class SessionAutoTitle
         Ready,
     }
 
-    internal sealed record Exchange(string UserText, string ReplyText);
+    internal sealed record Exchange(string UserText);
 
     internal sealed record Selection(Outcome Outcome, Exchange? Exchange = null);
 
-    // The completed turn qualifies when the Session's first input is a direct user
-    // message and the first assistant text after that input was committed by this
-    // turn (seq at or after turnStartSeq). Rows before the first input, such as a
-    // prepared greeting, are not part of the exchange.
+    // Called once a turn has appended its inputs. The Session qualifies when its first
+    // input is a direct user message appended by this turn (seq at or after
+    // turnStartSeq) and carries text. Rows before the first input, such as a prepared
+    // greeting, are not part of it.
     internal static Selection Select(IReadOnlyList<HistoryMessage> history, long turnStartSeq)
     {
-        var first = -1;
         for (var index = 0; index < history.Count; index++)
         {
             var row = history[index].Data;
@@ -77,40 +106,22 @@ internal static class SessionAutoTitle
                 continue;
             if (kind == RowKind.OtherInput)
                 return new(Outcome.Ineligible);
-            first = index;
-            break;
-        }
-        if (first < 0)
-            return new(Outcome.Pending);
-        string? reply = null;
-        for (var index = first + 1; index < history.Count; index++)
-        {
-            var message = history[index];
-            if (!IsReply(message))
-                continue;
-            var text = ReplyText(message.Data);
-            if (text.Length == 0)
-                continue;
-            if (message.Sequence is not { } seq || seq < turnStartSeq)
+            if (history[index].Sequence is not { } seq || seq < turnStartSeq)
                 return new(Outcome.Ineligible);
-            reply = text;
+            var text = UserText(row);
+            return text.Length == 0 ? new(Outcome.Ineligible) : new(Outcome.Ready, new(Clip(text)));
         }
-        if (reply is null)
-            return new(Outcome.Pending);
-        return new(Outcome.Ready, new(Clip(UserText(history[first].Data)), Clip(reply)));
+        return new(Outcome.Pending);
     }
 
     internal static JsonObject RequestMessage(Exchange exchange)
     {
-        var text = new StringBuilder();
-        text.Append("<conversation>\n");
-        if (exchange.UserText.Length > 0)
-            text.Append("User:\n").Append(exchange.UserText).Append("\n\n");
-        text.Append("Assistant:\n").Append(exchange.ReplyText).Append("\n</conversation>");
         return new JsonObject
         {
             ["role"] = "user",
-            ["parts"] = new JsonArray(new JsonObject { ["text"] = text.ToString() }),
+            ["parts"] = new JsonArray(
+                new JsonObject { ["text"] = $"<message>\n{exchange.UserText}\n</message>" }
+            ),
         };
     }
 
@@ -276,37 +287,6 @@ internal static class SessionAutoTitle
             return RowKind.OtherInput;
         }
         return RowKind.Metadata;
-    }
-
-    private static bool IsReply(HistoryMessage message)
-    {
-        if (message.Role is not ("model" or "assistant") || !message.IsModelVisible)
-            return false;
-        return !(
-            message.Data.TryGetProperty("__meta", out var meta)
-            && meta.ValueKind == JsonValueKind.Object
-            && meta.TryGetProperty("noticeType", out var notice)
-            && notice.ValueKind != JsonValueKind.Null
-        );
-    }
-
-    private static string ReplyText(JsonElement row)
-    {
-        if (!row.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
-            return "";
-        var text = new StringBuilder();
-        foreach (var part in parts.EnumerateArray())
-        {
-            if (
-                part.ValueKind != JsonValueKind.Object
-                || part.TryGetProperty("thinking", out _)
-                || part.TryGetProperty("functionCall", out _)
-            )
-                continue;
-            if (HistoryMessage.Text(part, "text") is { } value)
-                text.Append(value);
-        }
-        return text.ToString().Trim();
     }
 
     private static string UserText(JsonElement row)

@@ -15,23 +15,28 @@ internal sealed partial class SessionManager
         owner.AutoTitle.TurnStarting(owner.Entry.WithState(state => state.NextMessageSeq));
     }
 
-    // Called from the foreground turn's completion callback. It decides synchronously
-    // from the committed snapshot and detaches the request; failures stay silent.
+    // Called once a turn has appended its inputs, before its model request. It decides
+    // synchronously from the committed snapshot and detaches the request; failures stay
+    // silent.
     private void StartAutoTitle(SessionOwner owner)
     {
         var state = owner.AutoTitle;
-        // Off when unconfigured. Not settling keeps a still-unanswered Session eligible
-        // if the setting is enabled live before its first reply.
+        // Off when unconfigured. Not settling keeps a Session without input eligible if
+        // the setting is enabled live before its first message.
         if (state.Settled || models.ConfigurationOwner?.SessionAutoTitleEnabled != true)
             return;
         try
         {
-            if (SessionCatalog.Text(Catalog.Get(owner.Id)?["displayName"]) is { Length: > 0 })
+            var snapshot = owner.Entry.Snapshot();
+            var name = SessionCatalog.Text(Catalog.Get(owner.Id)?["displayName"]);
+            var provisional = SessionAutoTitle.ProvisionalName(snapshot.History, name)
+                ? name
+                : null;
+            if (name is { Length: > 0 } && provisional is null)
             {
                 state.Settle();
                 return;
             }
-            var snapshot = owner.Entry.Snapshot();
             var selection = SessionAutoTitle.Select(snapshot.History, state.TurnStartSeq);
             if (selection.Outcome == SessionAutoTitle.Outcome.Pending)
                 return;
@@ -42,7 +47,7 @@ internal sealed partial class SessionManager
             var lifetime = TrackCreation();
             MainLog.Detached(() =>
                 state.Pending = Task.Run(() =>
-                    RunAutoTitleAsync(snapshot, selection.Exchange!, lifetime)
+                    RunAutoTitleAsync(snapshot, selection.Exchange!, provisional, lifetime)
                 )
             );
         }
@@ -55,6 +60,7 @@ internal sealed partial class SessionManager
     private async Task RunAutoTitleAsync(
         SessionSnapshot snapshot,
         SessionAutoTitle.Exchange exchange,
+        string? provisional,
         IDisposable lifetime
     )
     {
@@ -113,7 +119,7 @@ internal sealed partial class SessionManager
             // Resolve after the request: a move keeps an alias, deletion leaves nothing to label.
             if (SessionCatalog.Text(Catalog.Resolve(snapshot.Id)["sessionId"]) is not { } current)
                 return;
-            RenameIfUnnamed(current, title);
+            RenameIfUnnamed(current, title, provisional);
         }
         catch (Exception error)
         {

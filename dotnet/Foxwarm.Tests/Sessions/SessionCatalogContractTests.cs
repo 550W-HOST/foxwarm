@@ -574,12 +574,19 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         catalog.Rename("new", null);
         Assert.True(catalog.RenameIfUnnamed("new", "Later"));
         Assert.Equal("Later", catalog.Get("new")!["displayName"]!.GetValue<string>());
+        // A provisional name counts as unnamed only while it is still exactly that name.
+        Assert.False(catalog.RenameIfUnnamed("new", "Titled", "Welcome"));
+        catalog.Rename("new", "Welcome");
+        Assert.True(catalog.RenameIfUnnamed("new", "Titled", "Welcome"));
+        Assert.Equal("Titled", catalog.Get("new")!["displayName"]!.GetValue<string>());
+        catalog.Rename("new", "Later");
         Assert.False(catalog.RenameIfUnnamed("absent", "x"));
         Assert.Throws<InvalidDataException>(() => catalog.Rename("absent", "x"));
         var channel = catalog.SetLastChannel("new", new JsonObject { ["channelId"] = "c", ["channelUserId"] = "u" });
         Assert.Equal(["new"], channel.ChangedIds);
         Assert.Equal("c", catalog.Get("new")!["meta"]!["lastChannel"]!["channelId"]!.GetValue<string>());
-        Assert.Equal(7, changes);
+        // Three more: the rename to the provisional name, its replacement and the rename back.
+        Assert.Equal(10, changes);
         AssertMaintained(subject);
     }
 
