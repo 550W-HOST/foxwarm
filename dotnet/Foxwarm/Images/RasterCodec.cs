@@ -120,7 +120,7 @@ internal static class RasterCodec
                 1,
                 Math.Min(2560d / Math.Max(width, height), Math.Sqrt(4d * 1024 * 1024 / pixels))
             );
-            var threshold = Math.Min(1_000_000d, 96 * 1024 + 0.5 * pixels);
+            var threshold = Math.Min(256 * 1024, 32 * 1024 + 0.1 * pixels);
             if (!gif && scale >= 1 && !compatibility && bytes.Length <= threshold)
                 return new(bytes, mime, probe.Width, probe.Height);
             using var data = SKData.CreateCopy(bytes);
@@ -178,7 +178,7 @@ internal static class RasterCodec
                 : SKEncodedImageFormat.Jpeg;
             using var image = SKImage.FromBitmap(target);
             using var encoded =
-                image.Encode(format, 80)
+                image.Encode(format, 75)
                 ?? throw new ImageInputException("Provider image encoding failed.");
             var result = encoded.ToArray();
             if (!heif && !gif && scale >= 1 && !compatibility && result.Length >= bytes.Length)

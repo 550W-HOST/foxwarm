@@ -19,6 +19,50 @@ public sealed class ImageCodecTests
         return encoded.ToArray();
     }
 
+    [Theory]
+    [InlineData(896, 504, 77_926)]
+    [InlineData(2000, 1500, 256 * 1024)]
+    public void Provider_reencodes_only_above_the_density_or_byte_threshold(
+        int width,
+        int height,
+        int threshold
+    )
+    {
+        // Pad after the JPEG end marker to vary input size without changing the pixels.
+        var source = Raster(SKEncodedImageFormat.Jpeg, width, height);
+        Array.Resize(ref source, threshold);
+        Assert.Same(source, RasterCodec.Optimize(source, "image/jpeg", "webp").Bytes);
+
+        Array.Resize(ref source, threshold + 1);
+        var variant = RasterCodec.Optimize(source, "image/jpeg", "webp");
+        Assert.Equal("image/webp", variant.MimeType);
+        Assert.True(variant.Bytes.Length < source.Length);
+        Assert.Equal(width, variant.Width);
+        Assert.Equal(height, variant.Height);
+    }
+
+    [Theory]
+    [InlineData("jpeg", SKEncodedImageFormat.Jpeg)]
+    [InlineData("webp", SKEncodedImageFormat.Webp)]
+    public void Provider_compresses_detailed_images_between_quality_70_and_80(
+        string output,
+        SKEncodedImageFormat format
+    )
+    {
+        var random = new Random(42);
+        using var bitmap = new SKBitmap(320, 240, SKColorType.Rgba8888, SKAlphaType.Premul);
+        bitmap.Pixels = Enumerable.Range(0, bitmap.Width * bitmap.Height)
+            .Select(_ => new SKColor((uint)random.Next(1 << 24) | 0xff000000))
+            .ToArray();
+        using var image = SKImage.FromBitmap(bitmap);
+        using var source = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var low = image.Encode(format, 70);
+        using var high = image.Encode(format, 80);
+        var variant = RasterCodec.Optimize(source.ToArray(), "image/png", output);
+        Assert.Equal("image/" + output, variant.MimeType);
+        Assert.True(variant.Bytes.Length > low.Size && variant.Bytes.Length < high.Size);
+    }
+
     /// <summary>Synthetic HEIF fixtures copied to the test output (see Images/Fixtures/README.md).</summary>
     internal static string HeifPath(string name) =>
         Path.Combine(AppContext.BaseDirectory, "Images", "Fixtures", name);

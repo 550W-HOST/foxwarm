@@ -377,7 +377,7 @@ internal sealed partial class ImageBlobStore
                         + mime
                         + "\0"
                         + output
-                        + "\0skia4.153.1-heif1.23.5-edge2560-v2"
+                        + "\0skia4.153.1-heif1.23.5-edge2560-v3"
                 )
             )
         );
