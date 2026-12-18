@@ -38,6 +38,26 @@ public sealed class ToolResponseFormattingParityTests
     }
 
     [Fact]
+    public void ToolScriptTextsMatchTheSharedFormatter()
+    {
+        var cases = Fixtures()["toolScript"]!.AsArray();
+        Assert.NotEmpty(cases);
+        foreach (var item in cases)
+        {
+            var value = item!["value"]?.DeepClone();
+            var native = value?.ToJsonString();
+            Assert.Equal(
+                (Name: item["name"]!.GetValue<string>(), Text: item["text"]!.GetValue<string>()),
+                (
+                    Name: item["name"]!.GetValue<string>(),
+                    Text: ToolResponseFormatting.FormatToolScriptExecution(value)
+                )
+            );
+            Assert.Equal(native, value?.ToJsonString());
+        }
+    }
+
+    [Fact]
     public void ArgumentTextsMatchTheSharedFormatter()
     {
         var cases = Fixtures()["arguments"]!.AsArray();

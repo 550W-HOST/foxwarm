@@ -53,10 +53,30 @@ export function formatToolScriptExecutionResponse(response: unknown): string {
   if (result !== undefined) {
     appendSection('return', typeof result === 'string'
       ? result
-      : dumpToolYaml(result, -1))
+      : dumpToolYaml(withoutRepeatedContent(result), -1))
   }
   sections.push(`---\n${dumpToolYaml(metadata, -1)}`)
   return sections.join('')
+}
+
+function repeatsContent(value: Record<string, unknown>): boolean {
+  return value.truncated !== true && typeof value.output === 'string' && typeof value.content === 'string'
+    && value.output.startsWith(value.content)
+}
+
+/**
+ * Returned tool results such as exec and read carry both a readable `output` and its untruncated
+ * `content`; when `output` starts with the complete `content`, the text shows only `output`.
+ */
+function withoutRepeatedContent(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutRepeatedContent)
+  if (!isPlainObject(value)) return value
+  const omit = repeatsContent(value)
+  const copy: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (!(omit && key === 'content')) copy[key] = withoutRepeatedContent(item)
+  }
+  return copy
 }
 
 export type ToolArgumentsTextOptions = {

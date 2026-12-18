@@ -106,10 +106,51 @@ internal static class ToolResponseFormatting
                 response["result"] is JsonValue result
                 && result.GetValueKind() == JsonValueKind.String
                     ? result.GetValue<string>()
-                    : ToolResponseYaml.Dump(response["result"], -1)
+                    : ToolResponseYaml.Dump(WithoutRepeatedContent(response["result"]), -1)
             );
         return sections.Append("---\n").Append(ToolResponseYaml.Dump(metadata, -1)).ToString();
     }
+
+    // Returned tool results such as exec and read carry both a readable `output` and its untruncated
+    // `content`; when `output` starts with the complete `content`, the text shows only `output`.
+    private static JsonNode? WithoutRepeatedContent(JsonNode? value)
+    {
+        if (!HasRepeatedContent(value))
+            return value;
+        var copy = value!.DeepClone();
+        Omit(copy);
+        return copy;
+
+        static void Omit(JsonNode? node)
+        {
+            if (node is JsonArray array)
+                foreach (var item in array)
+                    Omit(item);
+            else if (node is JsonObject obj)
+            {
+                if (RepeatsContent(obj))
+                    obj.Remove("content");
+                foreach (var (_, item) in obj)
+                    Omit(item);
+            }
+        }
+    }
+
+    private static bool HasRepeatedContent(JsonNode? node) =>
+        node switch
+        {
+            JsonArray array => array.Any(HasRepeatedContent),
+            JsonObject obj => RepeatsContent(obj) || obj.Any(entry => HasRepeatedContent(entry.Value)),
+            _ => false,
+        };
+
+    private static bool RepeatsContent(JsonObject obj) =>
+        !Flag(obj["truncated"])
+        && obj["output"] is JsonValue output
+        && output.GetValueKind() == JsonValueKind.String
+        && obj["content"] is JsonValue content
+        && content.GetValueKind() == JsonValueKind.String
+        && output.GetValue<string>().StartsWith(content.GetValue<string>(), StringComparison.Ordinal);
 
     private static bool Flag(JsonNode? value) =>
         value is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
