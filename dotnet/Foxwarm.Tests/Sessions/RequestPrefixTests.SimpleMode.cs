@@ -74,14 +74,13 @@ public sealed partial class RequestPrefixTests
         Assert.DoesNotContain(SimpleSection, Instructions(otherRequest));
 
         // The mode is read when a snapshot is built, never per request: changing the setting
-        // alone leaves the next request's prompt unchanged.
+        // alone leaves the next request's prompt unchanged, even for an active topic.
         await File.WriteAllTextAsync(settings, "{\"mode\":\"full\"}");
         await Turn(topic);
         Assert.Equal(Instructions(first), Instructions(captures[4]));
 
-        // The mode change rebuilds a recently active topic's snapshot once, and only the topics.
-        var refreshed = await manager.RefreshSimpleModeSnapshotsAsync();
-        Assert.Equal([topic.Id], refreshed);
+        // Only a natural snapshot rebuild adopts the current mode; ordinary turns then keep it.
+        await manager.RefreshSnapshotAsync(topic);
         await Turn(topic);
         await Turn(topic);
         Assert.DoesNotContain(SimpleSection, Instructions(captures[5]));
@@ -90,6 +89,14 @@ public sealed partial class RequestPrefixTests
             Instructions(first).Replace(SimpleModeSectionText(Instructions(first)), ""),
             Instructions(captures[5])
         );
+
+        // Switching back to simple mode waits for the next rebuild too.
+        await File.WriteAllTextAsync(settings, "{\"mode\":\"simple\"}");
+        await Turn(topic);
+        Assert.Equal(Instructions(captures[5]), Instructions(captures[7]));
+        await manager.RefreshSnapshotAsync(topic);
+        await Turn(topic);
+        Assert.Equal(Instructions(first), Instructions(captures[8]));
     }
 
     // The section's memory block as it appears in a prompt; removing it leaves the full-mode prompt.

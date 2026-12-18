@@ -236,6 +236,8 @@ public sealed class SimpleModeTests
         );
         Assert.Equal(HttpStatusCode.OK, chosen.StatusCode);
         var receipt = (await chosen.Content.ReadFromJsonAsync<JsonObject>())!;
+        // A mode change never rebuilds snapshots, so the receipt carries no refresh count.
+        Assert.False(receipt.ContainsKey("refreshedSessions"));
         // The choice creates the first topic with the simple welcome in the client's language.
         Assert.Equal("main", receipt["firstSessionId"]!.GetValue<string>());
         Assert.Equal(await Welcome(temp.Path, "simple-zh.md"), await LastModelText(client, "main"));

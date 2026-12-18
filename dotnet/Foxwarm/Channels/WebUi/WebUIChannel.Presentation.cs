@@ -22,7 +22,6 @@ internal sealed partial class WebUIChannel
             "/api/webui/settings",
             async (HttpRequest request) =>
             {
-                var modeChanged = false;
                 var answeredChoice = false;
                 string? locale = null;
                 JsonObject? saved = null;
@@ -69,7 +68,6 @@ internal sealed partial class WebUIChannel
                         var mode =
                             WebUiMode.Parse(body["mode"])
                             ?? throw new InvalidDataException("mode must be simple or full.");
-                        modeChanged = (WebUiMode.Parse(settings["mode"]) ?? WebUiMode.Full) != mode;
                         settings["mode"] = mode;
                         // A recorded choice answers the first-run question, which creates the
                         // first topic in the chosen mode.
@@ -122,14 +120,10 @@ internal sealed partial class WebUIChannel
                 {
                     settingsGate.Release();
                 }
-                // The simple-mode prompt section follows the mode: recently active topics rebuild
-                // their snapshot once now, the others at their next turn.
-                var refreshed = modeChanged ? await sessions.RefreshSimpleModeSnapshotsAsync() : [];
                 var receipt = new JsonObject
                 {
                     ["success"] = true,
                     ["settings"] = JsonData.WebNode(Presented(saved!)),
-                    ["refreshedSessions"] = refreshed.Length,
                 };
                 // Only on an installation without Sessions; whether models were saved through
                 // Setup first doesn't matter (hosted tenants use platform models).

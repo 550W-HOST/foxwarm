@@ -8,44 +8,6 @@ internal sealed partial class SessionManager
     internal const int SubtreeRequestLimit = 32;
 
     /// <summary>
-    /// Rebuilds, once after a WebUI mode change, the snapshots of the default Agent's top-level
-    /// Sessions that were active in the last hour, so they gain or lose the simple-mode section.
-    /// Others adopt it at their next turn through the inactivity refresh. Returns the rebuilt IDs.
-    /// </summary>
-    internal async Task<string[]> RefreshSimpleModeSnapshotsAsync()
-    {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var refreshed = new List<string>();
-        foreach (var row in await Catalog.QueryAsync(() => Catalog.AgentRoots(WebUiMode.DefaultAgent, 200)))
-        {
-            var last = SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0;
-            // Rows are newest first: the rest were idle for longer.
-            if (Math.Max(0, now - last) > 60 * 60 * 1000)
-                break;
-            if (SessionCatalog.Text(row["id"]) is not { } id)
-                continue;
-            try
-            {
-                using var use = await UseRequiredAsync(id);
-                var owner = use.Owner;
-                if (Stale(owner, now))
-                    continue;
-                await RefreshSnapshotAsync(owner);
-                refreshed.Add(owner.Id);
-            }
-            catch (Exception error) when (error is not HostShuttingDownException)
-            {
-                MainLog.Diagnostic(
-                    $"Simple-mode snapshot refresh skipped Session '{id}': "
-                        + MainLog.SafeFailure(error),
-                    failure: true
-                );
-            }
-        }
-        return refreshed.ToArray();
-    }
-
-    /// <summary>
     /// The subtree of one Session for the simple-mode page and its dock: the root's presentation,
     /// up to <paramref name="limit"/> descendants, most recent first, each with the Task it works
     /// on, and the open questions and pending approvals of the root and its descendants, each

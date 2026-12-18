@@ -253,11 +253,12 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     await page.waitForSelector('[data-simple-app] .foxwarm-chat-root[data-chat-surface="simple"]', { timeout: 15_000 })
     assert.equal(await page.$eval('.foxwarm-chat-root', element => element.dataset.chatSessionId), topic)
 
-    // The mode change rebuilt the recently active topic's prompt once.
+    // A mode change never rebuilds the active topic's snapshot: its next turn keeps the
+    // full-mode prompt without the section until a natural rebuild.
     await send(topic, 'SM-TASK:topic-after Any update?')
     await said(topic, 'DONE-topic-after')
     const after = provider.requests.find(item => item.key === 'topic-after').prompt
-    assert(after.includes(SIMPLE_SECTION), 'simple mode adds the section to the topic')
+    assert(!after.includes(SIMPLE_SECTION), 'a mode change leaves the active topic prompt unchanged')
 
     // Background work: children and a grandchild of the topic, one per card state.
     const research = await child(topic, 'research', 'Research prices')
@@ -415,6 +416,10 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     const fresh = await page.$eval('.foxwarm-chat-root', element => element.dataset.chatSessionId)
     assert.equal(await page.$eval('[data-simple-topic-title]', element => element.textContent), 'New conversation')
     assert.equal(await page.$('[data-progress-cards]'), null)
+    // A new topic builds its snapshot now, so it reads the current mode.
+    await send(fresh, 'SM-TASK:fresh-topic Hello')
+    await said(fresh, 'DONE-fresh-topic')
+    assert(provider.requests.find(item => item.key === 'fresh-topic').prompt.includes(SIMPLE_SECTION), 'a new topic reads simple mode')
     const topics = await fixture.api('GET', '/api/session-list/topics')
     assert.deepEqual(topics.body.sessions.map(row => row.id), [fresh, topic])
     await page.click('[data-simple-menu-trigger]')
