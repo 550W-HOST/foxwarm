@@ -264,7 +264,8 @@ internal sealed partial class MessageRouter
         await command.Reply(
             SessionManager.ExecListText(
                 listed["execs"] as JsonArray ?? [],
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                runtime.Manager.Clock.Zone
             )
         );
     }

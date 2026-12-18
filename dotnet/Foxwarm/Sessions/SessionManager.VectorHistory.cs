@@ -82,7 +82,8 @@ internal sealed partial class SessionManager
                 : "current-agent",
             resolved,
             bounded: true,
-            cancellationToken: cancellationToken
+            cancellationToken: cancellationToken,
+            zone: Clock.Zone
         );
         var sources = search.Sources.OfType<JsonObject>().ToArray();
         if (topicOf is not null)

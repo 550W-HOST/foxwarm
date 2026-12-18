@@ -73,9 +73,9 @@ internal static class VectorRecall
         return copy;
     }
 
-    private static JsonObject BlockSource(ArchiveBlockRecord block)
+    private static JsonObject BlockSource(ArchiveBlockRecord block, TimeZoneInfo? zone)
     {
-        var message = block.ToMessage();
+        var message = block.ToMessage(zone);
         message["__meta"]!["contextArchiveItem"] = new JsonObject
         {
             ["kind"] = "block",
@@ -99,7 +99,8 @@ internal static class VectorRecall
         Func<string, bool>? sourceAllowed = null,
         bool filterSources = false,
         RecallNavigation? navigation = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        TimeZoneInfo? zone = null
     )
     {
         if (Trim(query).Length == 0)
@@ -181,7 +182,8 @@ internal static class VectorRecall
             sourceAllowed,
             filterSources,
             navigation: navigation,
-            cancellationToken: cancellationToken
+            cancellationToken: cancellationToken,
+            zone: zone
         );
         return selected with { SearchLabel = labelText };
     }
@@ -200,7 +202,8 @@ internal static class VectorRecall
         bool filterSources = false,
         bool strict = false,
         RecallNavigation? navigation = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        TimeZoneInfo? zone = null
     )
     {
         var renderer = new ContextPreviewRenderer(filters ?? new(), 1000);
@@ -264,7 +267,7 @@ internal static class VectorRecall
                 )
                 {
                     var block = ArchiveContextReader.HydrateBlock(archive, stored);
-                    var own = ArchiveContextReader.BlockItem(block, readId);
+                    var own = ArchiveContextReader.BlockItem(block, readId, zone);
                     if (excluding && navigation!.IsActiveBlock(block.SessionId, block.Id))
                     {
                         // Only a block the filters would keep counts as left out.
@@ -325,7 +328,7 @@ internal static class VectorRecall
                         ["anchorSeq"] = block.RawStartSeq,
                         ["blockId"] = block.Id,
                         ["placement"] = placement?.Full,
-                        ["messages"] = new JsonArray(BlockSource(block)),
+                        ["messages"] = new JsonArray(BlockSource(block, zone)),
                         ["matchedFacts"] = new JsonArray(
                             facts
                                 .Select(fact =>

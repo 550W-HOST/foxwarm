@@ -327,6 +327,9 @@ internal static class HostedEntry
                 // Both profiles take the tenant's limits from its row.
                 capabilities: RuntimeCapabilities.For(profile, deployment.Egress) with
                 {
+                    InitialTimeZone = RuntimeTimeZone.Read(
+                        await configuration.Documents.ReadAsync(ConfigDocumentName.WebUi, token)
+                    ),
                     Limits = limits,
                     AgentTransferAdmissions = deployment.AgentTransferAdmissions,
                     OperatorPrompt = deployment.OperatorPrompt,

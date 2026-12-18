@@ -65,6 +65,8 @@ Targeted commits retain display-only rows outside selected source spans and deri
 
 ## Recall and lineage contract
 
+New block headers and completion markers use the [runtime zone](./hosted-config.md#d-hosted-time-zone) captured for the commit. Recall and block expansion render stored epoch ranges in the current zone, preserving both offsets across a clock change. Retained history keeps its original text.
+
 Programmatic exact JSON and bounded semantic window continuation follow the canonical [structured recall contract](../threads/archive-and-recall.md#recall-and-preview). `RecallWindowStore` is owned by the live Session owner; `ArchiveContextReader.HydrateBlock` supplies canonical source endpoint times for source reload and dense/lexical indexing.
 
 `ArchiveRecallTool` also accepts `text_query` for one Session (default current), mutually exclusive with exact/semantic modes; `beforeSeq` is exclusive and literal-only. One native effective page (at most 100 selected records, with the existing per-lineage bounded reads) bounds each lookup; examination stops at the search-result limit (default 5, maximum 20), preserving older hits for continuation. Case-insensitive matching uses the shared meaningful content projection and CRLF-to-LF normalization, not serialized JSON or Vector. The reported extent follows examined rows across sequence gaps; the continuation retains result filters and preview settings. A one-row older existence read uses the same effective lineage caps. Literal reads resolve existing catalog identity and recheck authorization/canonical identity around the read without hydrating a target owner or creating state. Existing exact lookup retains its owner-admission path; retained/deleted-source navigation is not expanded.

@@ -34,7 +34,7 @@ internal sealed partial class SessionManager
             var title = simple ? FirstRunWelcome.Title(language) : null;
             var owner = await CreateNamedAsync("main", "main", title, null);
             var opening = SystemRow(
-                SessionBoundary.FirstRunOpening(owner.Id, owner.Entry.WithState(SessionBoundary.Placement))
+                SessionBoundary.FirstRunOpening(owner.Id, owner.Entry.WithState(SessionBoundary.Placement), Clock.Zone)
             );
             if (title is not null)
                 opening["__meta"] = new JsonObject { [SessionAutoTitle.ProvisionalNameKey] = title };

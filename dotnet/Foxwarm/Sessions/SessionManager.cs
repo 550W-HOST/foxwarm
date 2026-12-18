@@ -88,6 +88,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     /// <summary>The runtime's capability profile, fixed at construction.</summary>
     internal RuntimeCapabilities Capabilities { get; }
+    internal RuntimeTimeZone Clock { get; }
 
     /// <summary>The runtime's Node HTTP previews; null until its HTTP server starts them, and when no preview domain is configured.</summary>
     internal Foxwarm.Previews.PreviewService? Previews { get; set; }
@@ -100,6 +101,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Channels.WebUi.HostedUploadStaging? UploadStaging { get; }
 
     internal AgentCatalog AgentCatalog => agents;
+
+    internal Task ChangeTimeZoneAsync(TimeZoneInfo zone)
+    {
+        Clock.Publish(zone);
+        return Task.CompletedTask;
+    }
 
     public SessionManager(
         string root,
@@ -119,6 +126,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     )
     {
         Capabilities = capabilities ?? RuntimeCapabilities.File;
+        Clock = new(Capabilities.Profile is null ? null : Capabilities.InitialTimeZone);
         // The model client and Responses WebSockets are the tenant's: the egress guard is on
         // their handlers, and no connection is shared with another runtime.
         http = ProviderHttpRequest.CreateClient(Capabilities.Egress);
@@ -1096,6 +1104,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         )
         {
             MasterNode = Capabilities.MasterNode,
+            Clock = Clock,
             Traces = Traces,
         };
         if (secrets is { } owner)

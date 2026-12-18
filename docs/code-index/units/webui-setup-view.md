@@ -45,6 +45,8 @@ Overview saves through the same raw `{ yaml }` request as the YAML editor. The s
 
 ## Behavior
 
+When WebUI settings expose a [space time zone](./hosted-config.md#d-hosted-time-zone), Appearance shows `SpaceTimeZoneSettings` after instance identity. The editor offers IANA names and the device's current zone. It saves only `timeZone`, independently of branding drafts. Management search offers the same field only where available.
+
 Overview recognizes both [request image limits](../threads/image-blob-lifecycle.md#d-image-request-budget) as built-in provider fields.
 
 Config-save feedback preserves the .NET `reload.available: false` restart notice after checking explicit `notApplied` and `restartRequired` results. The host capability `managedChannels: false` hides unavailable external-channel controls while retaining the host-provided explanation.

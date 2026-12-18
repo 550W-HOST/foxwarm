@@ -80,7 +80,8 @@ internal sealed class SessionWaitTimeouts(SessionManager manager) : IAsyncDispos
                             "wait-timeout",
                             $"wait timeout reached after {rendered}s. No newer message or event triggered this session during the wait.",
                             new JsonObject { ["seconds"] = duration },
-                            new JsonObject { ["waitTimeoutId"] = id }
+                            new JsonObject { ["waitTimeoutId"] = id },
+                            manager.Clock.Zone
                         )
                     );
                 }

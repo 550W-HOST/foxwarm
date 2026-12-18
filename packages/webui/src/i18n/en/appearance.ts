@@ -1,6 +1,10 @@
 // Appearance: device preferences and instance identity.
 export default {
   'appearance.identity': 'Instance identity',
+  'appearance.timeZone': 'Space time zone',
+  'appearance.timeZoneHint': 'Changes apply to the assistant and repeating timers right away. Existing sandboxes keep their current time zone.',
+  'appearance.useDeviceZone': "Use this device's time zone",
+  'appearance.invalidTimeZone': 'Choose a valid time zone.',
   'appearance.visibleToAll': 'Visible to all users',
   'appearance.tabPreview': 'Tab preview',
   'appearance.defaultIcon': 'Default',

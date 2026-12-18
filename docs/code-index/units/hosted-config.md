@@ -54,6 +54,14 @@ The [administrator preview](./dotnet-webui-agents-setup.md) uses the same condit
   | `policy-read` rule protecting `PolicyPath` | `PolicyPath` is null: no policy file exists. The `ctl` and Setup operations keep their operation rules |
   | 10 s fresh-read interval | none: `DirectEdits` is false and the cached policy holds until an installation invalidates it |
 
+## D-hosted-time-zone
+
+[2026-12-19, user decision] Each hosted space has a shared IANA time zone. First-run mode choice takes the browser's zone once; the administrator can later change it in Appearance. A new sandbox takes the current zone at creation. File and Desktop installations use system local time.
+
+Both hosted profiles store `timeZone` in the tenant's `webui` document. Missing or invalid stored values use UTC; opening an existing space never adopts a visitor's zone. Provisioning only records the pending mode choice. Its answer writes `initialTimeZone` as `timeZone` in the same document replacement as `mode`, before the welcome, only for an unanswered choice without an explicit setting or existing Sessions. An unrecognized hint falls back to UTC. An explicit invalid edit fails. Hosts need IANA data including backward links for browser aliases (`tzdata` and `tzdata-legacy` in the hosted image).
+
+`HostedEntry` loads the zone before building the runtime. `SessionManager.Clock` is shared by that runtime's Session states and scheduling and Provider owners. A successful settings write publishes a new `TimeZoneInfo` for future civil-time conversions. Each operation captures a single zone; instants remain UTC. System logs, local execution hosts, ToolScript's UTC clock and the authorization script's clock restrictions retain their own contracts. Roll out support to every eligible owner before editing the setting: older owners can drop it on a settings save.
+
 ## D-hosted-operator-ceiling
 
 **Approved plan P2 §6.2 (track CP2).** The evaluation is [the ceiling layer](./tool-authorization.md#d-operator-ceiling); this is where a hosted runtime gets it.

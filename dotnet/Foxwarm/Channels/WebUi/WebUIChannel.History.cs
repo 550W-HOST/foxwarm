@@ -422,7 +422,8 @@ internal sealed partial class WebUIChannel
                     hosted.Archive,
                     hosted.Id,
                     index,
-                    preview
+                    preview,
+                    sessions.Clock.Zone
                 );
                 if (result is not null)
                 {
@@ -880,7 +881,7 @@ internal sealed partial class WebUIChannel
                 }
             );
         block = ArchiveContextReader.HydrateBlock(archive, block);
-        var card = block.ToMessage();
+        var card = block.ToMessage(sessions.Clock.Zone);
         card["__meta"]!["contextArchiveItem"] = new JsonObject
         {
             ["kind"] = "block",

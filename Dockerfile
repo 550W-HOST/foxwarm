@@ -54,7 +54,7 @@ RUN case "$(dpkg --print-architecture)" in amd64) rid=linux-x64 ;; arm64) rid=li
 # no tools for Agents: no Chromium, git or Python.
 FROM debian:trixie-slim AS hosted
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libicu76 libssl3t64 tini util-linux libseccomp2 \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata tzdata-legacy libicu76 libssl3t64 tini util-linux libseccomp2 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin foxwarm \
     && mkdir -p /scratch /etc/foxwarm \

@@ -153,7 +153,7 @@ internal sealed partial class SessionManager
     }
 
     // The text of `/exec list`: the running commands of a Session, as listed by exec list.
-    internal static string ExecListText(JsonArray execs, long now)
+    internal static string ExecListText(JsonArray execs, long now, TimeZoneInfo? zone = null)
     {
         var lines = new List<string>
         {
@@ -171,7 +171,7 @@ internal sealed partial class SessionManager
             var heading = "- " + SessionWait.Text(exec["execId"]);
             if (nodeId != "master")
                 heading += $" · Node `{nodeId}`";
-            heading += $" · started {StartedText(startedAt, now)} ({ExecDuration.Format(now - startedAt) ?? "unknown"} ago)";
+            heading += $" · started {StartedText(startedAt, now, zone)} ({ExecDuration.Format(now - startedAt) ?? "unknown"} ago)";
             if (SessionCatalog.Flag(exec["stopRequested"]))
                 heading += " · stop requested";
             lines.Add(heading);
@@ -196,10 +196,10 @@ internal sealed partial class SessionManager
             ["stopRequested"] = exec.StopRequested,
         };
 
-    private static string StartedText(long startedAt, long now)
+    private static string StartedText(long startedAt, long now, TimeZoneInfo? zone)
     {
-        var started = DateTimeOffset.FromUnixTimeMilliseconds(startedAt).ToLocalTime();
-        var current = DateTimeOffset.FromUnixTimeMilliseconds(now).ToLocalTime();
+        var started = RuntimeTimeZone.Local(DateTimeOffset.FromUnixTimeMilliseconds(startedAt), zone);
+        var current = RuntimeTimeZone.Local(DateTimeOffset.FromUnixTimeMilliseconds(now), zone);
         return started.ToString(
             started.Date == current.Date ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss",
             CultureInfo.InvariantCulture

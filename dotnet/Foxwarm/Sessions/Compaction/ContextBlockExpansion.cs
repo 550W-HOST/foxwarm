@@ -8,6 +8,7 @@ internal static class ContextBlockExpansion
         IArchiveSession archive,
         string id,
         long blockId,
-        int previewLength
-    ) => new ArchiveContextReader(archive).Expand(id, blockId, previewLength);
+        int previewLength,
+        TimeZoneInfo? zone = null
+    ) => new ArchiveContextReader(archive, zone).Expand(id, blockId, previewLength);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { API_BASE_PATH } from '../config'
+import { setSpaceTimeZone } from '../webUiMode'
 import { normalizeWebUiBranding, type WebUiBranding } from '../webUiBranding'
 import { useMobileChatViewport } from '../chatPreferences'
 import ManagementCenter from '../components/ManagementCenter'
@@ -33,12 +34,17 @@ export default function StandaloneManagement({ initialSection, onSelectSession, 
     return () => controller.abort()
   }, [])
   useEffect(() => {
-    if (setup.onBrandingSaved || section !== 'appearance' || loaded) return
+    if (setup.onBrandingSaved || loaded) return
     const controller = new AbortController()
     void fetch(`${API_BASE_PATH}/webui/settings`, { signal: controller.signal }).then(response => response.ok ? response.json() : null)
-      .then(data => { if (data) { setSettings(normalizeWebUiBranding(data.settings)); setLoaded(true) } }).catch(() => {})
+      .then(data => {
+        if (!data) return
+        if (typeof data.settings?.timeZone === 'string') setSpaceTimeZone(data.settings.timeZone)
+        setSettings(normalizeWebUiBranding(data.settings))
+        setLoaded(true)
+      }).catch(() => {})
     return () => controller.abort()
-  }, [section, loaded, setup.onBrandingSaved])
+  }, [loaded, setup.onBrandingSaved])
   return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession } : undefined}
     setup={{
       webUiSettings: loaded ? settings : undefined,

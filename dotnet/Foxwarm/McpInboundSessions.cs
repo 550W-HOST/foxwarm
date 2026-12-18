@@ -193,7 +193,7 @@ internal sealed class McpInboundSessions(
             + "\" contextId=\""
             + SecurityElement.Escape(context.Id)
             + "\" time=\""
-            + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz")
+            + RuntimeTimeZone.Local(DateTimeOffset.UtcNow, runtime.Manager.Clock.Zone).ToString("yyyy-MM-dd HH:mm:ss zzz")
             + (
                 allowReply
                     ? "\" channelTargetId=\""

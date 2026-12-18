@@ -29,7 +29,7 @@ interface ManagementHost {
 type Register = (id: string, host: ManagementHost | null) => void
 const Registration = createContext<Register | null>(null)
 
-export type AppearanceTarget = 'instanceName' | 'tabIcon' | 'theme' | 'language'
+export type AppearanceTarget = 'instanceName' | 'tabIcon' | 'timeZone' | 'theme' | 'language'
 export const AppearanceSearch = createContext<[AppearanceTarget | null, (target: AppearanceTarget | null) => void]>([null, () => {}])
 
 /** A tab or phone page lends the section its body and header slots for as long as it shows it. */

@@ -230,12 +230,27 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await page.reload()
     await waitForWebUiReady(page)
     await page.waitForSelector('[data-mode-choice]', { timeout: 30000 })
+    await page.emulateTimezone('Asia/Shanghai')
     await page.click('[data-mode-option="full"]')
     await page.click('[data-mode-choice-continue]')
     await page.waitForSelector('[data-mode-choice]', { hidden: true })
 
-    // Tenant runtimes can use outbound WeCom transports but cannot open a listener.
+    // First choice takes the browser zone once. A later device can change it explicitly.
+    const spaceZone = () => page.evaluate(async () => (await (await fetch('./api/webui/settings')).json()).settings.timeZone)
+    assert.equal(await spaceZone(), 'Asia/Shanghai')
+    await page.emulateTimezone('America/New_York')
     await page.click('[data-global-ui-settings-split] button')
+    await chooseManagementSection(page, 'appearance')
+    const zone = '#webui-time-zone'
+    await page.waitForSelector(zone, { visible: true })
+    assert.equal(await page.$eval(zone, field => field.value), 'Asia/Shanghai')
+    await page.$eval(zone, field => field.form.querySelector('button[type="button"]').click())
+    assert.equal(await page.$eval(zone, field => field.value), 'America/New_York')
+    await page.$eval(zone, field => field.form.requestSubmit())
+    await page.waitForFunction(selector => document.querySelector(selector).form.querySelector('button[type="submit"]').disabled && !document.querySelector(selector).disabled, {}, zone)
+    assert.equal(await spaceZone(), 'America/New_York')
+
+    // Tenant runtimes can use outbound WeCom transports but cannot open a listener.
     await chooseManagementSection(page, 'channels')
     await page.waitForSelector('[data-channel-add]')
     await page.click('[data-channel-add]')

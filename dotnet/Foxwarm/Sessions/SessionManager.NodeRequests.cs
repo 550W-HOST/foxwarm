@@ -112,7 +112,8 @@ internal sealed partial class SessionManager
                     {
                         ["system"] = SessionBoundary.SessionEvent(
                             eventType,
-                            SessionWait.Text(message["message"])!
+                            SessionWait.Text(message["message"])!,
+                            Clock.Zone
                         ),
                     },
                 ]

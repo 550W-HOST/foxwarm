@@ -20,13 +20,16 @@ export interface WebUiModeState {
   switchable: boolean
   /** The first topic the first-run choice created, for the chosen layout to open. */
   firstSessionId?: string
+  /** Only hosted settings offer a shared civil time zone. */
+  timeZone?: string
 }
 
-export function parseWebUiModeSettings(value: unknown): Pick<WebUiModeState, 'mode' | 'choicePending'> {
+export function parseWebUiModeSettings(value: unknown): Pick<WebUiModeState, 'mode' | 'choicePending' | 'timeZone'> {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {}
   return {
     mode: raw.mode === 'simple' ? 'simple' : 'full',
     choicePending: raw.modeChoicePending === true && raw.mode !== 'simple',
+    ...(typeof raw.timeZone === 'string' ? { timeZone: raw.timeZone } : {}),
   }
 }
 
@@ -45,6 +48,14 @@ function subscribe(listener: () => void) {
 }
 
 export const getWebUiModeState = () => state
+
+export function deviceTimeZone(): string | undefined {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return undefined }
+}
+
+export function setSpaceTimeZone(timeZone: string) {
+  publish({ timeZone })
+}
 
 /** Reads the settings once per page; a failed read keeps full mode. */
 export function loadWebUiMode(): Promise<void> {
@@ -74,7 +85,10 @@ export async function saveWebUiMode(mode: WebUiModeName): Promise<void> {
   const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode, locale: getLocale() }),
+    body: JSON.stringify({
+      mode, locale: getLocale(),
+      initialTimeZone: state.choicePending && state.timeZone ? deviceTimeZone() : undefined,
+    }),
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${response.status}`)

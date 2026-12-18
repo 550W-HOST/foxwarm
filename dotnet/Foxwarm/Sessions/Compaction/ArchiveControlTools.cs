@@ -133,8 +133,9 @@ internal static class ArchiveControlTools
         var first = Number(args["startId"]);
         var last = Number(args["endId"]);
         var blocks = archive.ReadEffectiveBlocksNumericRange(first, last);
+        var zone = manager.Clock.Zone;
         var items = blocks
-            .Select(block => ArchiveContextReader.BlockItem(block, archive.CanonicalSessionId))
+            .Select(block => ArchiveContextReader.BlockItem(block, archive.CanonicalSessionId, zone))
             .ToArray();
         var renderer = new ContextPreviewRenderer(args, 1000);
         var output = renderer.RenderItems(

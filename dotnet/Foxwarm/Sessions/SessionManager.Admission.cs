@@ -301,7 +301,7 @@ internal sealed partial class SessionManager
         }
     }
 
-    private static SessionSnapshot RecoverBusySnapshot(
+    private SessionSnapshot RecoverBusySnapshot(
         SessionSnapshot snapshot,
         string? expiredApprovals = null
     )
@@ -335,7 +335,8 @@ internal sealed partial class SessionManager
                             ["system"] = SessionBoundary.SystemEvent(
                                 "session-resumed",
                                 "The Foxwarm process restarted while this session was busy. Foxwarm is resuming session processing."
-                                    + (expiredApprovals is null ? "" : " " + expiredApprovals)
+                                    + (expiredApprovals is null ? "" : " " + expiredApprovals),
+                                Clock.Zone
                             ),
                         },
                     ]

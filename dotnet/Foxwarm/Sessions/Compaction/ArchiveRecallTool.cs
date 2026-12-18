@@ -349,6 +349,7 @@ internal static class ArchiveRecallTool
                             strict: true,
                             // Labels only: the window already holds the rows selected
                             // outside the caller's active context.
+                            zone: manager.Clock.Zone,
                             navigation: new RecallNavigation(
                                 manager.ArchiveReader,
                                 RecallActiveContext.For(source)
@@ -375,6 +376,7 @@ internal static class ArchiveRecallTool
                             sourceAllowed: id =>
                                 manager.VectorCanonicalSourceAllowed(id, scope.Options),
                             filterSources: true,
+                            zone: manager.Clock.Zone,
                             navigation: new RecallNavigation(
                                 manager.ArchiveReader,
                                 RecallActiveContext.For(source)
@@ -439,6 +441,7 @@ internal static class ArchiveRecallTool
                     args,
                     args["preferBlocks"]?.GetValue<bool>() == true,
                     sourceAllowed: id => manager.VectorCanonicalSourceAllowed(id, scope.Options),
+                    zone: manager.Clock.Zone,
                     navigation: new RecallNavigation(
                         manager.ArchiveReader,
                         RecallActiveContext.For(source)
@@ -513,7 +516,8 @@ internal static class ArchiveRecallTool
             );
             var target = Parse(args["target"]);
             var renderer = new ContextPreviewRenderer(args, 1000);
-            var reader = new ArchiveContextReader(owner.Archive);
+            var zone = manager.Clock.Hosted ? manager.Clock.Zone : null;
+            var reader = new ArchiveContextReader(owner.Archive, zone);
             string Advice(params string[] targets) =>
                 "Drill down: "
                 + string.Join(
@@ -569,7 +573,8 @@ internal static class ArchiveRecallTool
                             index.Interleaved(
                                 index.Row(frontierBlock.Id)
                                     ?? ArchiveCoverage.Topology(frontierBlock)
-                            )
+                            ),
+                            zone: zone
                         )
                     )
                     .ToArray();
@@ -617,7 +622,7 @@ internal static class ArchiveRecallTool
                 var own = ArchiveContextReader.HydrateBlock(owner.Archive, block);
                 // The block's own summary is always complete; the preview budget covers its children.
                 var lead =
-                    ArchiveCoverage.ListItem(own, Interleaved(own)).Heading.TrimEnd(':')
+                    ArchiveCoverage.ListItem(own, Interleaved(own), zone: zone).Heading.TrimEnd(':')
                     + (own.FrictionScore is int score ? $" frictionScore={score}" : "")
                     + (block.SessionId != id ? $" (inherited from `{block.SessionId}`)" : "")
                     + $" in session `{id}`.\n"
@@ -632,7 +637,8 @@ internal static class ArchiveRecallTool
                         .Select(child =>
                             ArchiveCoverage.ListItem(
                                 ArchiveContextReader.HydrateBlock(owner.Archive, child),
-                                Interleaved(child)
+                                Interleaved(child),
+                                zone: zone
                             )
                         )
                         .ToArray();
