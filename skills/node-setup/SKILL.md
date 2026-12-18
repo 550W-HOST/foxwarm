@@ -293,7 +293,7 @@ Use this when you want a direct host-side node client.
 
 ```bash
 curl -fsSL 'http://YOUR_MASTER:3001/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node
 ```
@@ -315,7 +315,7 @@ If you want background mode instead:
 
 ```bash
 curl -fsSL 'http://YOUR_MASTER:3001/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node \
   -d
@@ -329,7 +329,7 @@ For systemd-managed startup and restart supervision:
 
 ```bash
 curl -fsSL 'http://YOUR_MASTER:3001/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node \
   --install
@@ -347,7 +347,7 @@ Override the host explicitly only when needed:
 
 ```bash
 curl -fsSL "http://127.0.0.1:3001/node/run.sh" | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --host=http://192.168.1.50:3001 \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node
@@ -517,7 +517,7 @@ If you are debugging an older deployment or stale extracted directory, re-downlo
 Remove or reset the stored credentials file and pair again:
 
 ```bash
-rm -f /opt/foxwarm-node/data/state/node_credentials.json
+rm -f ~/foxwarm-node/data/state/node_credentials.json
 ```
 
 Then restart and re-approve.

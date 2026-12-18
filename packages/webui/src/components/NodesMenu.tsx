@@ -7,6 +7,7 @@ import { ExternalLink, Network, Plus } from 'lucide-react'
 import { MENU_SURFACE_CLASS } from './ContextMenu'
 import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
+import NodePendingList from './NodePendingList'
 import { NodeTargetStatus } from './StatusBadge'
 import TerminalList, { type TerminalListOptions } from './TerminalList'
 import { getNodeTargetAvailability, type WebUiNodeTarget } from '../nodeTargets'
@@ -34,6 +35,8 @@ export interface NodesMenuOptions extends NodeLaunchHandlers {
   pending: NodePendingApprovals
   onNodesChanged: () => Promise<void>
   onOpenAllNodes: () => void
+  /** Opens Management › Config file from New nodes' address notice. */
+  onOpenConfig?: () => void
   /** The focused workbench tab is Code or a terminal. */
   active: boolean
   /** No listed Node can host a terminal and the runtime offers no master. */
@@ -63,7 +66,7 @@ export function useNodesMenu(options: NodesMenuOptions, placement: 'below' | 'be
   const element = (
     <>
       {open ? <NodesPopover options={options} anchorRef={triggerRef} placement={placement} onClose={close} onOpenOnboarding={() => { setOpen(false); setOnboarding(true) }} /> : null}
-      {onboarding ? <NodeOnboardingModal pending={options.pending} onClose={() => setOnboarding(false)} onNodesChanged={options.onNodesChanged} nodes={options.nodeTargets} /> : null}
+      {onboarding ? <NodeOnboardingModal pending={options.pending} onClose={() => setOnboarding(false)} onNodesChanged={options.onNodesChanged} nodes={options.nodeTargets} onOpenConfig={options.onOpenConfig} /> : null}
     </>
   )
   return { open, toggle, triggerRef, element, pendingTotal }
@@ -111,6 +114,10 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   const pendingTotal = options.pending.error ? 0 : options.pending.total
   const watchPending = options.pending.watch
   useEffect(() => watchPending(), [watchPending])
+  // Once shown, the approvals stay while the menu is open, so an approval's result stays visible
+  // after the last request is gone.
+  const [pendingShown, setPendingShown] = useState(pendingTotal > 0)
+  useEffect(() => { if (pendingTotal > 0) setPendingShown(true) }, [pendingTotal])
 
   const place = useCallback(() => {
     const anchor = anchorRef.current?.getBoundingClientRect()
@@ -188,13 +195,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
       className={`fixed z-[80] flex max-h-[min(640px,calc(100dvh-16px))] flex-col overflow-hidden focus:outline-none ${MENU_SURFACE_CLASS}`}
       style={{ width: `min(${POPOVER_WIDTH}px, calc(100vw - ${MENU_VIEWPORT_GUTTER * 2}px))`, ...(position ? { left: position.left, top: position.top } : { left: 0, top: 0, visibility: 'hidden' }) }}
     >
-      {pendingTotal > 0 ? (
-        <button type="button" data-nodes-pending onClick={onOpenOnboarding}
-          className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2 text-left text-sm font-medium text-fw-accent hover:bg-fw-hover focus:outline-none focus-visible:bg-fw-hover">
-          <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-fw-warning" />
-          {pendingApprovalsLabel(pendingTotal)}
-        </button>
-      ) : null}
+      {pendingTotal > 0 || pendingShown ? <NodePendingList variant="menu" pending={options.pending} onNodesChanged={options.onNodesChanged} onShowAll={onOpenOnboarding} /> : null}
       <div className="shrink-0 p-2">
         <input
           ref={filterRef}

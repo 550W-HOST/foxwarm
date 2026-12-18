@@ -24,6 +24,32 @@ const target = (original: FunctionCall) => {
   }
 }
 
+/**
+ * The Node an Activity's own Node selections moved the Session to, or null. A builtin `node`
+ * select, in whatever form the model called it (`ctl node select`, `ctl tool call builtin:node`),
+ * moved it when the Session's Node at the call (`__meta.target.node`) differs from its Node once
+ * the call settled (`__meta.placementAfter.node`); a failed selection leaves them equal. Other
+ * tools are skipped: their target Node is where they ran, not the Session's Node. Moving away
+ * and back within the Activity is no move.
+ */
+export function activityNodeSwitch(messages: readonly Message[]): string | null {
+  let from: string | undefined
+  let to: string | undefined
+  for (const message of messages) {
+    for (const part of message.parts) {
+      const meta = part.functionResponse?.__meta
+      const selection = meta?.target as { source?: string; name?: string; node?: string; action?: string } | undefined
+      if (selection?.source !== 'builtin' || selection.name !== 'node' || selection.action !== 'select') continue
+      const before = selection.node
+      const after = meta?.placementAfter?.node
+      if (!before || !after || before === after) continue
+      from ??= before
+      to = after
+    }
+  }
+  return to && to !== from ? to : null
+}
+
 /** One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment. */
 export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages) {
   const calls = new Map<string, FunctionCall>()

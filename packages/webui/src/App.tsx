@@ -1348,6 +1348,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     pending: nodePendingApprovals,
     onNodesChanged: async () => { await refreshNodeDirectory() },
     onOpenAllNodes: () => openNodesTab(),
+    onOpenConfig: () => openManagementSection('config'),
     active: focusedActiveTab?.type === 'vscode' || focusedActiveTab?.type === 'terminal',
     noTerminalNode,
   }

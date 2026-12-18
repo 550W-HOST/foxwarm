@@ -1,6 +1,6 @@
 # Unit: webui-node-onboarding
 
-Files: packages/webui/src/components/NodeOnboardingModal.tsx, packages/webui/src/components/NodeReconnectPanel.tsx, packages/webui/src/nodeSetupPlatforms.ts, packages/webui/src/components/NodeSetupQr.tsx, packages/webui/src/components/AndroidPairingDetails.tsx
+Files: packages/webui/src/components/NodeOnboardingModal.tsx, packages/webui/src/components/NodeReconnectPanel.tsx, packages/webui/src/components/NodeAddressNotice.tsx, packages/webui/src/nodeSetupAddress.ts, packages/webui/src/components/NodePendingList.tsx, dotnet/Foxwarm/Nodes/NodeListener.cs, packages/webui/src/nodeSetupPlatforms.ts, packages/webui/src/components/NodeSetupQr.tsx, packages/webui/src/components/AndroidPairingDetails.tsx
 Secondary files: packages/webui/src/nodeAppPairing.ts, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/components/SystemNodes.tsx, packages/webui/src/nodeTargets.ts
 
 ## Purpose
@@ -27,7 +27,8 @@ Provides friendly, explicitly invoked Node setup and pending approval inside the
 - `selectPlatform(id)` — switches to another platform's recommended method and collapses Other methods; reselecting the current platform reselects its current method.
 - `selectMethod(method)` — switches setup methods; first Browser selection automatically loads its structured authenticated address/token response. A failed load can be retried by selecting Browser again.
 - `copyBrowserDetail(field)` — copies the current editable Main server address or shared pairing token, with field-specific feedback and manual-copy errors.
-- `approve(request)` — explicit pending approval, inline errors and Node/pending refresh after acceptance or stale state.
+- `NodePendingList` (NodePendingList.tsx) — the pending requests with Approve on each: the dialog's section (`variant="dialog"`: request IDs, paging, refresh) and the top of the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation) (`menu`: compact, the first three with Show all opening this dialog). Approval is explicit, reports "{node} approved." or the restart variant in place, shows errors inline and refreshes pending and the Node directory after acceptance or stale state.
+- `NodeAddressNotice` / `loopbackHost` / `addressWithHost` — see [Address notice](#address-notice).
 
 ## Behavior and integration
 
@@ -37,7 +38,13 @@ Provides friendly, explicitly invoked Node setup and pending approval inside the
 - The modal requests setup credentials only on modal open, the first Browser selection, explicit creation or explicit command update. Pending polling and ordinary Node status responses contain no credentials. All setup state remains within this mounted component; close aborts requests and discards it, without browser storage or token-bearing URLs/logs.
 - An unset configured address uses browser origin plus the deployment prefix derived from the existing API base. The server validates but never fetches that address. A created identity and its original address/name remain bound until close. Switching to pairing exposes independent editable drafts; switching back restores the bound identity, never a stale draft paired with its token. The installation directory follows the platform until edited: Main's `defaultInstallDirs` gives `/opt/foxwarm-node` for Linux CLI and `~/foxwarm-node` for macOS CLI, and requests without `installDir` generate each platform's command with its own default, so a platform switch needs no request. An edited directory is an override for both platforms and is sent with every update and creation. Interactive CLI has no directory field; its launcher uses `./data` and `./foxwarm-node` in the current directory. Directory edits invalidate bare-metal commands until explicit update; this submits the mounted credential for pure command regeneration without recovery, creation or rotation. Setup controls are disabled during an action to keep its result bound to the submitted inputs; close stays available.
 - Outside desktop App, the Nodes surface owns the hook only while visible or the modal is open. On desktop App owns one shared background poller for the Sidebar's Nodes dot, at 30 s until a surface watches it and 5 s while one does ([D-sidebar-navigation](./webui-sidebar-navigation.md#d-sidebar-navigation)). Hidden documents pause dispatch and abort current requests; unmount cancels timers and rejects late publication. No realtime topic is added.
-- The directory refresh is reused after actions. Architecture Session topology and Agent management remain separate.
+- The directory refresh is reused after actions.
+
+## Address notice
+
+[2026-12-18, user-approved] New nodes says when another computer can't reach Main with the entered address, instead of leaving it to the documentation. The `commands` response carries `listener` (`NodeListener`): `localOnly` (Main listens on a loopback address), `configurable` (the listener follows `bot.httpHost`; false on Desktop, which always listens on loopback) and `networkAddresses`, at most three hosts another computer could use: the listen address itself when it is one specific address, otherwise the IPv4 addresses of active non-loopback interfaces without link-local and container or VM bridge interfaces (`docker*`, `br-*`, `veth*`, `virbr*` and similar). A hosted runtime sends no `listener`; its ingress owns reachability.
+
+The notice sits under the address field of the command methods and Android, not the app method (its Connect step opens the app on the computer showing the WebUI) or Browser. A loopback host (`localhost` and its subdomains, `127.0.0.0/8`, `::1`) gets "Other computers can't connect with this address"; with a local-only configurable listener it also says to change `bot.httpHost` to `0.0.0.0` in the config file (a link to Management › Config file, which closes the dialog), restart Foxwarm and use this computer's network address. A non-loopback address with a local-only listener gets only the listener part. While the address can still be edited, the network addresses are offered as buttons that put the address's scheme, port and path on that host, which invalidates the command like typing does. [2026-12-18, user decision] Changing the listener from the WebUI is out of scope: it needs a restart Main can't perform under every launcher, and opening Main to the network stays an explicit edit of the config file. Architecture Session topology and Agent management remain separate.
 
 ## Reconnect mode
 
@@ -54,3 +61,5 @@ Provides friendly, explicitly invoked Node setup and pending approval inside the
 ## Tests
 
 Its pairing and pre-created-token passes include macOS CLI and macOS Interactive CLI.
+
+`mainHostSecondDevice.e2e.mjs` connects an official CLI Node to a loopback-only Main: the address notice, a network address and the config file link, the home-directory default, approval from the Nodes menu, the composer's Node name and the Activity's Node switch (`FOXWARM_SECOND_DEVICE_SHOTS` adds desktop and phone screenshots in both languages). `secondDevice.test.mjs` covers `loopbackHost`, `addressWithHost` and `activityNodeSwitch`; `NodeSetupDefaultsTests` the directory defaults and `NodeListener`.
