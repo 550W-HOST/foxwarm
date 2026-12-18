@@ -453,7 +453,7 @@ public sealed class ConnectedNodeWriteContentRefTests
     public async Task ToolScript_write_failure_exposes_contentRef_and_retry_writes_on_connected_node()
     {
         await using var fixture = await Fixture.Start();
-        await using var mcp = new Foxwarm.McpClient(fixture.Data);
+        await using var mcp = new Foxwarm.McpClient(Foxwarm.Net.EgressPolicy.Unguarded, fixture.Data);
         var definitions = WorkspaceTools.Definitions();
         foreach (var definition in ToolScriptToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
