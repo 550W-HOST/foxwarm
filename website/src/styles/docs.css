@@ -62,7 +62,6 @@
 
 body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 header.header { backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); }
-.site-title img { height: 1.9rem; width: auto; }
 
 .sl-markdown-content h1,
 .sl-markdown-content h2,
