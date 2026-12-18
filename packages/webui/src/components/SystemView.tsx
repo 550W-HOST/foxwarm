@@ -673,7 +673,7 @@ export default function SystemView({
     ) : (
       <>
         {nodeTargetsError ? <ManagementSectionActions>{renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning')}</ManagementSectionActions> : null}
-        <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
+        <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} onOpenConfig={() => setSection('config')} />
       </>
     )
   )

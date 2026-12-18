@@ -16,12 +16,12 @@ Nodes are managed in Full mode. If you use Simple mode, switch with **Switch to 
 1. Open **New nodes**: choose **Nodes** at the top of the sidebar, then **New nodes**, or open **Management › Nodes** and choose **New nodes**.
 2. Choose the platform: **Windows**, **macOS**, **Linux**, **Android** or **Browser**. Each platform shows a **Recommended** setup method; **Other methods** lists the alternatives.
 3. Check the fields and copy the command or pairing code:
-   - **Reachable address** is the address of your Foxwarm server as the new Node will see it. It starts out as the address of your current browser tab, so if you opened the WebUI as `127.0.0.1` or `localhost`, replace it with an address the other computer can reach. A new installation also accepts only connections from its own computer; see [Open the WebUI](/docs/installing/#open-the-webui) to allow other devices.
+   - **Reachable address** is the address of your Foxwarm server as the new Node will see it. It starts out as the address of your current browser tab, so if you opened the WebUI as `127.0.0.1` or `localhost`, replace it with an address the other computer can reach; the dialog warns about such an address and lists this computer's network addresses. A new installation also accepts only connections from its own computer, which the dialog points out too; see [Open the WebUI](/docs/installing/#open-the-webui) to allow other devices.
    - **Node name** becomes the Node's ID.
-   - **Installation directory** (CLI methods) must be writable by the user who runs the command. Choose **Update command** after changing a field.
+   - **Installation directory** (CLI methods) must be writable by the user who runs the command. On Linux and macOS it defaults to `~/foxwarm-node` in that user's home directory. Choose **Update command** after changing a field.
    - **Authentication**: with **Pairing approval**, the Node asks to join and you approve it; **Pre-created token** creates its credential in advance so no approval is needed.
 4. Run the command on the new computer, or follow the app's steps. A CLI Node started this way runs in the foreground of that terminal and stops when you close it; select **Start automatically with systemd** on Linux to keep it running.
-5. Under **Pending approvals**, choose **Approve** for the request from the Node you just started. Approve only requests you recognize.
+5. Choose **Approve** for the request from the Node you just started, at the top of the sidebar's **Nodes** menu or under **Pending approvals** in **New nodes**. Approve only requests you recognize.
 
 The setup command contains a credential; keep it private. The approved Node receives its own credentials for later connections.
 
@@ -53,7 +53,7 @@ Browser Node uses the same `browser_*` tools as a machine's headless browser (`b
 
 ## Select the execution Node
 
-In Full mode, the Node button in the message box (**Execution node**) shows the Session's current Node and switches it; the Node also appears next to the Session name in the header. An agent can switch its own Session's Node too, for example when you ask it to run something on another machine, and the choice stays until it is changed again. The **Nodes** button at the top of the sidebar lists every Node with its status.
+In Full mode, the Node button in the message box (**Execution node**) shows the Session's current Node and switches it; the Node also appears next to the Session name in the header. An agent can switch its own Session's Node too, for example when you ask it to run something on another machine; the conversation shows the switch next to that step's activity, and the choice stays until it is changed again. The **Nodes** button at the top of the sidebar lists every Node with its status.
 
 To select an approved or provider-created Node for the current Session with a command:
 

@@ -10,7 +10,8 @@ internal static class NodeRoutes
         WebApplication app,
         SessionManager sessions,
         PublicWebAddress address,
-        bool usePublicTemplateUrl = false
+        bool usePublicTemplateUrl = false,
+        NodeListener? listener = null
     )
     {
         var hub = sessions.Nodes;
@@ -116,6 +117,8 @@ internal static class NodeRoutes
                         : null
                 );
                 result["appDownloads"] = NodeBootstrap.AppDownloads();
+                if (listener is not null)
+                    result["listener"] = listener.ToJson(configuredBaseUrl);
                 return Task.FromResult(result);
             }
         );

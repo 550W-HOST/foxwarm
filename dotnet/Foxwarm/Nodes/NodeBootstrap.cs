@@ -67,10 +67,15 @@ internal sealed partial class NodeBootstrap(
 
     private static string ComposeQuote(string value) => "'" + value.Replace("'", "\\'") + "'";
 
-    /// <summary>Bare-metal installation roots used when the caller gives none, by command key.</summary>
-    internal const string LinuxInstallDirectory = "/opt/foxwarm-node";
-    /// <summary>run.sh expands the leading <c>~</c> on the Node's machine; the generated command keeps it quoted.</summary>
+    /// <summary>
+    /// Bare-metal installation roots used when the caller gives none, by command key. Both are in
+    /// the home directory of the user who runs the command, so the generated command needs no
+    /// sudo; run.sh expands the leading <c>~</c> on the Node's machine and the command keeps it quoted.
+    /// </summary>
+    internal const string LinuxInstallDirectory = "~/foxwarm-node";
     internal const string MacInstallDirectory = "~/foxwarm-node";
+    /// <summary>The Linux default before 2026-12-18, where Nodes without reported launch facts were installed.</summary>
+    internal const string EarlierLinuxInstallDirectory = "/opt/foxwarm-node";
 
     internal JsonObject Commands(
         string? baseUrl = null,

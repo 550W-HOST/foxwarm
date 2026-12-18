@@ -16,7 +16,7 @@ usage() {
   cat <<'EOF'
 Usage:
   curl -fsSL http(s)://master/node/run.sh | bash -s -- \
-    --dir=/opt/foxwarm-node \
+    --dir='~/foxwarm-node' \
     --pairing=PAIRING_TOKEN \
     --node-id=my-node
 

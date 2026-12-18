@@ -288,9 +288,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   currentHistoryRef.current = { mode: historyMode, messages }
   const continuousWindowRangeRef = useRef({ start: 0, count: CONTINUOUS_HISTORY_WINDOW_SIZE })
   const continuousWindowAtLatestRef = useRef(true)
-  const [layout, setLayout] = useState({ isMobile: true, compactModelSelector: true, compactComposer: false })
+  const [layout, setLayout] = useState({ isMobile: true, compactModelSelector: true, compactNodePicker: true, compactComposer: false })
   const layoutRef = useRef(layout)
-  const { isMobile, compactModelSelector, compactComposer } = layout
+  const { isMobile, compactModelSelector, compactNodePicker, compactComposer } = layout
   const mobileUi = useMobileChatViewport()
   const [creatingSession, setCreatingSession] = useState(false)
   const [followingBottom, setFollowingBottom] = useState(true)
@@ -472,8 +472,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const { width, height } = root.getBoundingClientRect()
       // Hidden panes keep their last layout until they have a measurable size.
       if (width <= 0 || height <= 0) return
-      const next = { isMobile: width < 768, compactModelSelector: width <= 640, compactComposer: height < 600 }
-      if (next.isMobile === layoutRef.current.isMobile && next.compactModelSelector === layoutRef.current.compactModelSelector && next.compactComposer === layoutRef.current.compactComposer) return
+      // Below 420 px the composer toolbar has no room for master's name beside the model.
+      const next = { isMobile: width < 768, compactModelSelector: width <= 640, compactNodePicker: width < 420, compactComposer: height < 600 }
+      if (next.isMobile === layoutRef.current.isMobile && next.compactModelSelector === layoutRef.current.compactModelSelector && next.compactNodePicker === layoutRef.current.compactNodePicker && next.compactComposer === layoutRef.current.compactComposer) return
       layoutRef.current = next
       setLayout(next)
     }
@@ -2443,6 +2444,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         ownerAgent={ownerAgent}
         simple={surface === 'simple'}
         compactModelSelector={compactModelSelector}
+        compactNodePicker={compactNodePicker}
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
         externalRuntimeLabel={externalRuntimeLabel(sessionRecord)}

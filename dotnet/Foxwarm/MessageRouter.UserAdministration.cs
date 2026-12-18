@@ -489,7 +489,7 @@ internal sealed partial class MessageRouter
         var url = SessionWait.Text(manager.Bootstrap!.Info()["baseUrl"])!;
         var quote = "'" + url.Replace("'", "'\"'\"'") + "'";
         await command.Reply(
-            $"✅ Created node `{result["nodeId"]}`. Its per-node auth token is in the command below. Save it now; it will not be shown again.\n\nStart the Node directly, without a pending approval:\n```bash\nBASE_URL={quote}\ncurl -fsSL \"$BASE_URL/node/run.sh\" | bash -s -- --dir=/opt/foxwarm-node --host=\"$BASE_URL\" --node-id={result["nodeId"]} --auth-token={result["authToken"]}\n```"
+            $"✅ Created node `{result["nodeId"]}`. Its per-node auth token is in the command below. Save it now; it will not be shown again.\n\nStart the Node directly, without a pending approval:\n```bash\nBASE_URL={quote}\ncurl -fsSL \"$BASE_URL/node/run.sh\" | bash -s -- --dir='~/foxwarm-node' --host=\"$BASE_URL\" --node-id={result["nodeId"]} --auth-token={result["authToken"]}\n```"
         );
     }
 

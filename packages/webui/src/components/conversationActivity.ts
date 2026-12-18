@@ -24,6 +24,28 @@ const target = (original: FunctionCall) => {
   }
 }
 
+/**
+ * The Node an Activity's own tool calls moved the Session to, or null. Main records
+ * `__meta.placementBefore` only on a top-level call after which the Session is on another Node
+ * (`placementAfter`): a Node selection in any form, including one inside a ToolScript. A repeated
+ * or failed selection records nothing. Moving away and back within the Activity is no move; a
+ * move to no Node (a runtime without master) isn't shown.
+ */
+export function activityNodeSwitch(messages: readonly Message[]): string | null {
+  let first = true
+  let from: string | undefined
+  let to: string | undefined
+  for (const message of messages) {
+    for (const part of message.parts) {
+      const meta = part.functionResponse?.__meta
+      if (!meta?.placementBefore) continue
+      if (first) { from = meta.placementBefore.node; first = false }
+      to = meta.placementAfter?.node
+    }
+  }
+  return to && to !== from ? to : null
+}
+
 /** One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment. */
 export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages) {
   const calls = new Map<string, FunctionCall>()

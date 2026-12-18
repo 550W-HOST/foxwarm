@@ -50,6 +50,7 @@ export default {
   'timeline.activity.expand': 'Expand activity',
   'timeline.activity.details': 'Activity details',
   'timeline.activity.calls': { one: '{count} call', other: '{count} calls' },
+  'timeline.activity.nodeSwitched': 'Execution node switched to {node}',
   'timeline.activity.childSessions': { one: '{count} child session', other: '{count} child sessions' },
   'timeline.activity.sent': '{count} sent',
   'timeline.activity.received': '{count} received',

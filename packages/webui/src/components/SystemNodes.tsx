@@ -32,8 +32,10 @@ const NO_PREVIEWS: NodePreviewSupport = { enabled: false, master: false }
 /** Code and Terminal on a Node row, opened like the Sidebar's Nodes menu does. */
 export type SystemNodeLaunch = NodeLaunchHandlers & { current: NodeLaunchContext }
 
-export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loaded = true, directoryLoaded = loaded, error, sessions, sessionCounts, startNodes = NO_START_NODES, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending }: {
+export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loaded = true, directoryLoaded = loaded, error, sessions, sessionCounts, startNodes = NO_START_NODES, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending, onOpenConfig }: {
   nodes: WebUiNodeTarget[]
+  /** Opens Management › Config file from New nodes' address notice. */
+  onOpenConfig?: () => void
   previewSupport?: NodePreviewSupport
   /** The first directory load has completed or failed; until then a Node it doesn't list is loading. */
   loaded?: boolean
@@ -217,7 +219,7 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
         onClose={() => { const trigger = menu?.trigger; setMenu(null); if (trigger?.isConnected) trigger.focus() }} />
       {deleting ? <NodeActionsModal key={deleting.id} node={deleting} onClose={() => setDeleting(null)} onNodesChanged={onNodesChanged} /> : null}
       {portsNode ? <NodePortsDialog key={portsNode.id} node={portsNode} onClose={() => setPortsNode(null)} /> : null}
-      {onboardingOpen || reconnecting ? <NodeOnboardingModal key={reconnecting?.id ?? ''} pending={pending} reconnect={reconnecting ?? undefined} onClose={() => { setOnboardingOpen(false); setReconnecting(null) }} onNodesChanged={onNodesChanged} nodes={nodes} /> : null}
+      {onboardingOpen || reconnecting ? <NodeOnboardingModal key={reconnecting?.id ?? ''} pending={pending} reconnect={reconnecting ?? undefined} onClose={() => { setOnboardingOpen(false); setReconnecting(null) }} onNodesChanged={onNodesChanged} nodes={nodes} onOpenConfig={onOpenConfig} /> : null}
     </div>
   )
 }

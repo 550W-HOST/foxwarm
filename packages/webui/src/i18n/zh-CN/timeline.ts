@@ -52,6 +52,7 @@ const zh: Translation<typeof en> = {
   'timeline.activity.expand': '展开活动',
   'timeline.activity.details': '活动详情',
   'timeline.activity.calls': '{count} 次调用',
+  'timeline.activity.nodeSwitched': '执行节点已切换到 {node}',
   'timeline.activity.childSessions': '{count} 个子会话',
   'timeline.activity.sent': '已发送 {count}',
   'timeline.activity.received': '已接收 {count}',

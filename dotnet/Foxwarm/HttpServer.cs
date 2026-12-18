@@ -489,7 +489,18 @@ internal sealed class HttpServer
             }
         );
         new WebhookHttp(accessConfiguration, new SessionRuntime(sessions)).Register(app, address);
-        Foxwarm.Nodes.NodeRoutes.Register(app, sessions, address, usePublicTemplateUrl: publicOriginOnly);
+        // A hosted runtime's listener sits behind its ingress; only an installation's own listener is described.
+        Foxwarm.Nodes.NodeRoutes.Register(
+            app,
+            sessions,
+            address,
+            usePublicTemplateUrl: publicOriginOnly,
+            listener: publicOriginOnly ? null : new Foxwarm.Nodes.NodeListener(
+                    bindAddress,
+                    Configurable: !desktop,
+                    Container: !desktop && Foxwarm.Nodes.NodeListener.DetectContainer()
+                )
+        );
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);
         InboundMcp.Register(app);

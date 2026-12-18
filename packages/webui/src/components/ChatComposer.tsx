@@ -67,6 +67,8 @@ export type ModelOption = {
 
 interface ChatComposerProps {
   compactModelSelector?: boolean
+  /** The chat is narrow enough that the Node button shows master by its icon only. */
+  compactNodePicker?: boolean
   sessionId: string
   sessionRuntime?: SessionRuntimeKind
   /** Product label of an external runtime, for example Claude Code. */
@@ -783,6 +785,7 @@ const ChatComposer = memo(function ChatComposer({
   externalRuntime,
   onChangeAcpSelection,
   compactModelSelector,
+  compactNodePicker,
   sessionId,
   webUiIdentityMode = false,
   simple = false,
@@ -1775,6 +1778,7 @@ const ChatComposer = memo(function ChatComposer({
               sessionId={sessionId}
               currentNode={currentNode}
               disabled={sessionMissing}
+              compact={compactNodePicker}
               onChangeNode={onChangeNode}
             />}
           </div>
