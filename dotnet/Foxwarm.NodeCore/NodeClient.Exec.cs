@@ -36,6 +36,8 @@ internal sealed partial class NodeClient
     ) =>
         new(paths, registry, deliver)
         {
+            Server = options.Host,
+            CurrentNode = () => nodeId,
             BaseEnvironment = options.BaseEnvironment,
             Changed = ActivityChanged,
             Launch = ExecLaunch ?? ExecNative.Start,

@@ -34,6 +34,18 @@ internal sealed partial class NodeExecManager(
     // The environment a command starts from instead of this process's, read at each launch.
     internal Func<IReadOnlyDictionary<string, string>>? BaseEnvironment { get; init; }
 
+    // The server address and the registered Node this client connects as. Session entries
+    // record the server beside their nodeId. An Agent directory can outlive its connection (a
+    // host forgets a server and pairs another one there), so a restored entry of another server
+    // or Node isn't tracked or delivered here: it stays in the registry for its own client until
+    // the retention period ends. Entries without a server (written before it was recorded) are
+    // tracked when their Node matches.
+    internal string? Server { get; init; }
+    internal Func<string?>? CurrentNode { get; init; }
+
+    // Entries of another server or Node, kept unchanged in the registry file.
+    private readonly List<JsonObject> foreign = [];
+
     // Called after each registry change (start, background, stop mark, removal).
     internal Action? Changed { get; init; }
 
@@ -56,6 +68,55 @@ internal sealed partial class NodeExecManager(
     // The registry's current record of an entry; Stop and Background replace records.
     internal JsonObject Current(JsonObject entry) =>
         entries.TryGetValue(Text(entry, "id")!, out var current) ? current : entry;
+
+    // Whether a stored Session entry belongs to this client's server and Node.
+    private bool Owned(JsonObject entry)
+    {
+        if (Text(entry, "server") is { Length: > 0 } server && Server is not null && !NodeServerAddress.Same(server, Server))
+            return false;
+        return Text(entry, "nodeId") is not { Length: > 0 } node
+            || CurrentNode?.Invoke() is not { Length: > 0 } current
+            || node == current;
+    }
+
+    // Records the server and Node on the registry's Session entries that don't name them yet,
+    // before a host lets another server use this Agent directory (it forgets the connection or
+    // pairs another Node in its place). Those entries then stay with their own server.
+    internal static void ClaimUnowned(string registryPath, string server, string nodeId)
+    {
+        JsonObject? data;
+        try
+        {
+            data = JsonNode.Parse(File.ReadAllText(registryPath)) as JsonObject;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or System.Text.Json.JsonException)
+        {
+            return;
+        }
+        if (data?["execs"] is not JsonArray execs)
+            return;
+        var changed = false;
+        foreach (var entry in execs.OfType<JsonObject>())
+        {
+            if (entry.ContainsKey("externalOwner"))
+                continue;
+            if (string.IsNullOrEmpty(Text(entry, "server")))
+            {
+                entry["server"] = server;
+                changed = true;
+            }
+            if (string.IsNullOrWhiteSpace(Text(entry, "nodeId")))
+            {
+                entry["nodeId"] = nodeId;
+                changed = true;
+            }
+        }
+        if (changed)
+            new AtomicJsonFile(Path.GetDirectoryName(registryPath)!, Path.GetFileName(registryPath)).WriteTextPayload(
+                data.ToJsonText(indented: true),
+                default
+            );
+    }
 
     internal Task Initialize()
     {
@@ -100,6 +161,12 @@ internal sealed partial class NodeExecManager(
                         || !double.IsFinite(Number(raw["pid"]))
                     )
                         continue;
+                    if (!ExternalNamespace && !Owned(raw))
+                    {
+                        if (Now() - Number(raw["startedAt"]) <= RetentionMilliseconds)
+                            foreign.Add((JsonObject)raw.DeepClone());
+                        continue;
+                    }
                     var entry = (JsonObject)raw.DeepClone();
                     if (entry["externalOwner"] is not null)
                         entry.Remove("agentName");
@@ -145,7 +212,7 @@ internal sealed partial class NodeExecManager(
             new JsonObject
             {
                 ["execs"] = new JsonArray(
-                    entries.Values.Select(entry => entry.DeepClone()).ToArray()
+                    entries.Values.Concat(foreign).Select(entry => entry.DeepClone()).ToArray()
                 ),
                 ["recentExecIds"] = new JsonArray(
                     recent.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
@@ -366,6 +433,8 @@ internal sealed partial class NodeExecManager(
             {
                 entry["sessionId"] = Text(frame, "sessionId") ?? Text(args, "sessionId") ?? "node";
                 entry["agentName"] = agent;
+                if (Server is not null)
+                    entry["server"] = Server;
             }
             if (raw is not null)
                 entry["cwdRaw"] = raw;

@@ -174,4 +174,53 @@ public sealed partial class CliNodeExecTests
             )
         );
     }
+
+    [Fact]
+    public async Task Commands_of_another_server_or_Node_stay_recorded_but_are_not_tracked_here()
+    {
+        using var owned = new OwnedPaths();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // Recorded before servers were recorded: tracked when the Node matches.
+        var unrecorded = Record(owned, "mine-otter", now);
+        var sameServer = Record(owned, "same-otter", now);
+        sameServer["server"] = "https://LAB.example/one/";
+        var otherServer = Record(owned, "other-otter", now);
+        otherServer["server"] = "https://lab.example/One";
+        var otherNode = Record(owned, "renamed-otter", now);
+        otherNode["nodeId"] = "another-node";
+        await Seed(owned, unrecorded, sameServer, otherServer, otherNode);
+        var delivered = new List<string>();
+        NodeExecManager Manager(string server) =>
+            new(owned.Paths, owned.Registry, (entry, _, _) =>
+            {
+                lock (delivered)
+                    delivered.Add(NodeExecManager.Text(entry, "id")!);
+                return Task.CompletedTask;
+            })
+            {
+                Server = server,
+                CurrentNode = () => "original-node",
+            };
+        await using (var manager = Manager("https://lab.example/one"))
+        {
+            await manager.Initialize();
+            Assert.Equal(["mine-otter", "same-otter"], manager.Tracked.Select(entry => NodeExecManager.Text(entry, "id")).Order());
+        }
+        var saved = JsonNode.Parse(await File.ReadAllTextAsync(owned.Registry))!["execs"]!.AsArray();
+        Assert.Equal(4, saved.Count);
+
+        // Claimed for its server before another one may use the folder: no longer tracked by
+        // a client of another server with a Node of the same name.
+        NodeExecManager.ClaimUnowned(owned.Registry, "https://lab.example/one", "original-node");
+        await using (var manager = Manager("https://other.example"))
+        {
+            await manager.Initialize();
+            Assert.Empty(manager.Tracked);
+        }
+        Assert.Empty(delivered);
+        var claimed = JsonNode.Parse(await File.ReadAllTextAsync(owned.Registry))!["execs"]!
+            .AsArray()
+            .Single(entry => entry!["id"]!.ToString() == "mine-otter")!;
+        Assert.Equal("https://lab.example/one", claimed["server"]!.ToString());
+    }
 }
