@@ -92,15 +92,19 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
     const session = (await fixture.api('GET', '/api/auth/session')).body
     const cloud = { signedIn: true, spent: 0.32 }
     await page.setRequestInterception(true)
-    page.on('request', request => {
+    const signOuts = []
+    const cloudAnswers = request => {
       const path = new URL(request.url()).pathname
       const json = body => request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+      if (path.endsWith('/api/auth/signout')) signOuts.push(request.method())
       if (path.endsWith('/api/auth/methods')) return json({ hosted: true })
       if (path.endsWith('/api/auth/session')) return json(cloud.signedIn ? { ...session, accountId: account.id, account } : session)
       if (path.endsWith('/api/platform-usage')) return json(usage(cloud.spent))
       return request.continue()
-    })
-    await page.evaluate(() => localStorage.setItem('foxwarm_cloud_space_v1', '1'))
+    }
+    page.on('request', cloudAnswers)
+    // The Cloud entries follow the server's `hosted` answer; nothing is remembered in this browser.
+    await page.evaluate(() => localStorage.removeItem('foxwarm_cloud_space_v1'))
     await reopen(page, DESKTOP, 'zh-CN')
     assert.equal(await page.$eval('[data-simple-topic-title]', element => element.textContent), '欢迎')
 
@@ -132,6 +136,12 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
     await page.click('[data-simple-new-topic]')
     await page.waitForFunction(id => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === id, { timeout: 15_000 }, fresh)
     assert.equal((await topics()).length, 2)
+    // Many newer empty topics (as repeated presses used to leave) don't push the open topic or
+    // older conversations out of the menu: the server leaves empty ones out before its limit.
+    for (let index = 0; index < 21; index++) await fixture.api('POST', '/api/sessions', {})
+    await openMenu(page)
+    assert.deepEqual(await menuTopics(page), [fresh, 'main'])
+    await page.keyboard.press('Escape')
     await page.evaluate(id => localStorage.setItem('foxwarm_simple_topic_v1', id), 'main')
 
     // The menu: this week's allowance as a share, help, the account and Sign out.
@@ -188,14 +198,25 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
       await page.click('[data-simple-setup-close]')
     }
 
-    // File mode shows none of the Cloud entries.
+    // File mode shows none of the Cloud entries, even with a stale remembered Cloud hint.
+    page.off('request', cloudAnswers)
     await page.setRequestInterception(false)
-    page.removeAllListeners('request')
-    await page.evaluate(() => localStorage.removeItem('foxwarm_cloud_space_v1'))
+    await page.evaluate(() => localStorage.setItem('foxwarm_cloud_space_v1', '1'))
     await reopen(page, DESKTOP, null)
     await openMenu(page)
     await sleep(500)
     assert.deepEqual(await page.evaluate(() => ['[data-simple-allowance]', '[data-simple-menu-help]', '[data-account-sign-out]'].map(selector => !!document.querySelector(selector))), [false, false, false])
+
+    // Signing out an access-token login to a Cloud space forgets it here; there is no server
+    // login to revoke, so no sign-out request is made.
+    await page.setRequestInterception(true)
+    page.on('request', cloudAnswers)
+    await reopen(page, DESKTOP, null)
+    await openMenu(page)
+    await page.waitForSelector('[data-simple-account] [data-account-sign-out]')
+    await Promise.all([page.waitForNavigation(), page.click('[data-simple-account] [data-account-sign-out]')])
+    assert.match(page.url(), /\/login\.html$/)
+    assert.deepEqual(signOuts, [])
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error

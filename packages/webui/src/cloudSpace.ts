@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react'
+
 // Whether this origin is a Foxwarm Cloud space. The sign-in page and the running app learn it from
 // the public sign-in methods (`hosted: true`), an arriving grant or an account login, and remember
 // it, so the next sign-in page and the startup screen can wear the Cloud's look from their first
@@ -41,6 +43,24 @@ export async function fetchSignInMethods(url: string, signal: AbortSignal): Prom
   }
   rememberCloudSpace(answer?.hosted === true)
   return answer
+}
+
+// The running app's answer from the server: whether this origin is a Cloud space. Unlike the
+// remembered hint above, which only styles first paints, it decides which menu entries show.
+let hostedSpace = false
+const hostedListeners = new Set<() => void>()
+
+/** Asks `./api/auth/methods` once per app start; without an answer the Cloud entries stay hidden. */
+export async function learnHostedSpace(url: string): Promise<void> {
+  const answer = await fetchSignInMethods(url, new AbortController().signal)
+  if (answer === undefined || (answer?.hosted === true) === hostedSpace) return
+  hostedSpace = answer?.hosted === true
+  for (const listener of hostedListeners) listener()
+}
+
+/** Whether the server said this is a Cloud space. */
+export function useHostedSpace(): boolean {
+  return useSyncExternalStore(listener => { hostedListeners.add(listener); return () => { hostedListeners.delete(listener) } }, () => hostedSpace)
 }
 
 /** Foxwarm Cloud's help page on the website, in the page's language. */

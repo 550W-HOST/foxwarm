@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
 
-const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic, emptyTopic, visibleTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic, reusableTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
 const { allowanceUsedShare } = await loadTypeScriptModule('../src/platformUsage.ts')
 const { readSignedInAccount } = await loadTypeScriptModule('../src/accountLogin.ts')
 const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule('../src/sessionApprovals.ts')
@@ -105,24 +105,25 @@ test('the remembered topic opens while it is still a topic, otherwise the newest
   assert.equal(chooseTopic([], 'old'), null)
 })
 
-test('empty topics are reused by New topic and left out of the menu, except the open one', () => {
+test('New topic reuses only a topic that is the same as a new one', () => {
   const topics = [
-    { id: 'sending', messageCount: 0, busy: true },
-    { id: 'queued', messageCount: 0, queueLength: 1 },
-    { id: 'empty', messageCount: 0 },
-    { id: 'talked', messageCount: 3 },
-    { id: 'older-empty', messageCount: 0 },
-    { id: 'unknown' },
+    { id: 'sending', messageCount: 0, latestMessageSeq: 0, busy: true, runtime: 'foxwarm' },
+    { id: 'queued', messageCount: 0, latestMessageSeq: 0, queueLength: 1, runtime: 'foxwarm' },
+    { id: 'external', messageCount: 0, latestMessageSeq: 0, runtime: 'acp' },
+    { id: 'cleared', messageCount: 0, latestMessageSeq: 12, runtime: 'foxwarm' },
+    { id: 'fresh', messageCount: 0, latestMessageSeq: 0, runtime: 'foxwarm' },
+    { id: 'older-fresh', messageCount: 0, latestMessageSeq: 0, runtime: 'foxwarm' },
   ]
-  assert.equal(emptyTopic(topics), 'empty')
-  assert.equal(emptyTopic([{ id: 'talked', messageCount: 1 }]), null)
-  assert.deepEqual(visibleTopics(topics, null).map(topic => topic.id), ['sending', 'queued', 'talked', 'unknown'])
-  assert.deepEqual(visibleTopics(topics, 'older-empty').map(topic => topic.id), ['sending', 'queued', 'talked', 'older-empty', 'unknown'])
+  assert.equal(reusableTopic(topics), 'fresh')
+  assert.equal(reusableTopic(topics.slice(0, 4)), null)
+  assert.equal(reusableTopic([{ id: 'unknown' }]), null)
 })
 
 test('the allowance share rounds down and stops at all of it', () => {
   assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 0.32 }), 0.06)
   assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 4.999 }), 0.99)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 1.4 }), 0.07)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 5.8 }), 0.29)
   assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 5.2 }), 1)
   assert.equal(allowanceUsedShare({ budgetUsd: 0, spentUsd: 0 }), 0)
 })

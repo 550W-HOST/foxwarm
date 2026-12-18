@@ -17,7 +17,7 @@ import { API_BASE_PATH } from './config'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
 import { confirmDiscardModels } from './management/modelsDraft'
-import { chooseTopic, createTopic, emptyTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
+import { chooseTopic, createTopic, fetchTopics, reusableTopic, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
 import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
@@ -136,7 +136,7 @@ export default function SimpleApp() {
     try {
       // A topic nobody has written in yet is reused, so the pen doesn't pile up empty "New
       // conversation" entries; the composer takes focus either way.
-      const empty = emptyTopic(await fetchTopics(20).catch(() => []))
+      const empty = reusableTopic(await fetchTopics(20, undefined, { empty: 'only' }).catch(() => []))
       openTopic(empty ?? await createTopic())
       setTopicName(null)
       window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
@@ -163,9 +163,10 @@ export default function SimpleApp() {
   // Open the remembered topic, otherwise the newest; an installation without one starts one.
   useEffect(() => {
     let active = true
-    fetchTopics(20).then(topics => {
+    const remembered = loadStoredTopic()
+    fetchTopics(20, undefined, { empty: 'hide', current: remembered }).then(topics => {
       if (!active) return
-      const chosen = chooseTopic(topics, loadStoredTopic())
+      const chosen = chooseTopic(topics, remembered)
       if (chosen) { openTopic(chosen); setTopicName(topics.find(topic => topic.id === chosen)?.displayName || null) }
       else { noTopicFound.current = true; void newTopic() }
     }).catch(() => { if (active) setStartError(t('simple.menu.topicsFailed')) })

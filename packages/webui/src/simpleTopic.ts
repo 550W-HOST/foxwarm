@@ -47,17 +47,28 @@ export interface TopicSubtree {
   requests: SubtreeRequests[]
 }
 
-export interface TopicSummary { id: string; displayName?: string | null; lastMessageTime?: number; messageCount?: number; busy?: boolean; queueLength?: number }
+export interface TopicSummary {
+  id: string
+  displayName?: string | null
+  lastMessageTime?: number
+  messageCount?: number
+  latestMessageSeq?: number
+  busy?: boolean
+  queueLength?: number
+  runtime?: string
+}
 
-/** A topic nobody has written in: no messages and nothing on the way. */
-export const isEmptyTopic = (topic: TopicSummary) => topic.messageCount === 0 && !topic.busy && !(topic.queueLength ?? 0)
+/**
+ * A topic New topic can open instead of starting another: a Foxwarm-runtime Session that has
+ * never had a message and has nothing on the way, so it is the same as a new one. (A cleared
+ * Session keeps its sequence; an external-runtime one would hand the next message to that
+ * runtime.) Hiding empty topics from the menu is the server's `empty=hide` filter.
+ */
+export const isReusableTopic = (topic: TopicSummary) =>
+  topic.runtime !== 'acp' && topic.latestMessageSeq === 0 && !topic.busy && !(topic.queueLength ?? 0)
 
-/** The newest empty topic, which New topic opens instead of starting another one. */
-export const emptyTopic = (topics: readonly TopicSummary[]): string | null => topics.find(isEmptyTopic)?.id ?? null
-
-/** The menu's topics: empty ones are left out, except the one that is open. */
-export const visibleTopics = (topics: readonly TopicSummary[], currentId: string | null) =>
-  topics.filter(topic => topic.id === currentId || !isEmptyTopic(topic))
+/** The newest reusable topic among the empty ones. */
+export const reusableTopic = (topics: readonly TopicSummary[]): string | null => topics.find(isReusableTopic)?.id ?? null
 
 /**
  * A background Session's card state. Failures come first, then anything that waits on the user,
@@ -162,8 +173,17 @@ export async function fetchTopicSubtree(sessionId: string, signal?: AbortSignal,
   return parseTopicSubtree(await response.json())
 }
 
-export async function fetchTopics(limit = 20, signal?: AbortSignal): Promise<TopicSummary[]> {
-  const response = await fetch(`${API_BASE_PATH}/session-list/topics?limit=${limit}`, { signal })
+/**
+ * Topics, most recent first. `hide` leaves out empty topics (no messages, not busy, nothing
+ * queued) before the limit applies, keeping `current`; `only` returns just the empty ones.
+ */
+export type TopicFilter = { empty: 'hide'; current?: string | null } | { empty: 'only' }
+
+export async function fetchTopics(limit = 20, signal?: AbortSignal, filter?: TopicFilter): Promise<TopicSummary[]> {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (filter) query.set('empty', filter.empty)
+  if (filter?.empty === 'hide' && filter.current) query.set('current', filter.current)
+  const response = await fetch(`${API_BASE_PATH}/session-list/topics?${query}`, { signal })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const data = await response.json().catch(() => ({}))
   return Array.isArray(data?.sessions) ? data.sessions.filter((row: unknown): row is TopicSummary => !!row && typeof (row as TopicSummary).id === 'string') : []

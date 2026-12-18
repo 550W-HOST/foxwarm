@@ -7,7 +7,7 @@ import { useI18n } from '../i18n/react'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
 import { canSignOut, signOutAccount } from '../accountLogin'
-import { cloudHelpUrl, isCloudSpace } from '../cloudSpace'
+import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 
 const COLOR_MODE_KEYS = {
   auto: 'sidebar.settings.colorMode.auto',
@@ -35,8 +35,8 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
   // A Cloud space's login can sign out (an account login is revoked on the server); file mode has no sign-out.
-  const signOut = canSignOut()
-  const cloud = isCloudSpace()
+  const cloud = useHostedSpace()
+  const signOut = canSignOut(cloud)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutFailed, setSignOutFailed] = useState(false)
   const menuId = useId()

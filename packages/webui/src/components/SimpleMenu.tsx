@@ -4,9 +4,9 @@ import { useTheme } from '../theme/useTheme'
 import { LOCALE_NAMES, type LocalePreference } from '../i18n'
 import { useI18n, useLocalePreference } from '../i18n/react'
 import { formatRelativeTime } from '../i18n/format'
-import { fetchTopics, visibleTopics, type TopicSummary } from '../simpleTopic'
+import { fetchTopics, type TopicSummary } from '../simpleTopic'
 import { canSignOut, signedInAccount, signOutAccount } from '../accountLogin'
-import { cloudHelpUrl, isCloudSpace } from '../cloudSpace'
+import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import { refreshPlatformUsage, usePlatformUsageSnapshot } from '../platformUsage'
 import SimpleAllowance from './SimpleAllowance'
 
@@ -32,7 +32,7 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
   const { t, locale } = useI18n()
   const theme = useTheme()
   const usage = usePlatformUsageSnapshot()
-  const cloud = isCloudSpace()
+  const cloud = useHostedSpace()
   const account = signedInAccount()
   const [language, setLanguage] = useLocalePreference()
   const [open, setOpen] = useState(false)
@@ -51,7 +51,7 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
     setSwitchError(false)
     const controller = new AbortController()
     setTopicsFailed(false)
-    fetchTopics(20, controller.signal).then(setTopics).catch(() => { if (!controller.signal.aborted) setTopicsFailed(true) })
+    fetchTopics(20, controller.signal, { empty: 'hide', current: currentTopicId }).then(setTopics).catch(() => { if (!controller.signal.aborted) setTopicsFailed(true) })
     // The allowance shows what this read finds; without platform models (404) it stays hidden.
     if (usage !== null) void refreshPlatformUsage().catch(() => undefined)
     const handlePointer = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false) }
@@ -90,7 +90,7 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
                 : topics.length === 0 ? <div className="px-1 text-sm text-fw-text-muted">{t('simple.menu.noTopics')}</div>
                   : (
                     <ul data-simple-topics className="flex flex-col gap-0.5">
-                      {visibleTopics(topics, currentTopicId).map(topic => (
+                      {topics.map(topic => (
                         <li key={topic.id}>
                           <button type="button" data-simple-topic={topic.id} aria-current={topic.id === currentTopicId ? 'true' : undefined}
                             onClick={() => { setOpen(false); onOpenTopic(topic.id) }} className={`${item} ${topic.id === currentTopicId ? 'bg-fw-selected' : ''}`}>
@@ -134,7 +134,7 @@ export default function SimpleMenu({ currentTopicId, onOpenTopic, onOpenModels, 
               <LayoutPanelLeft className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.switchToFull')}
             </button>
             {switchError && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
-            {canSignOut() && <div data-simple-account className="mt-1 space-y-0.5 border-t border-fw-border pt-2">
+            {canSignOut(cloud) && <div data-simple-account className="mt-1 space-y-0.5 border-t border-fw-border pt-2">
               {account && <div data-simple-account-name className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-sm text-fw-text">
                 {account.avatarUrl
                   ? <img src={account.avatarUrl} alt="" width={20} height={20} referrerPolicy="no-referrer" className="h-5 w-5 shrink-0 rounded-full" />

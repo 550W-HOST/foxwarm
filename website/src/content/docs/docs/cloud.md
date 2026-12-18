@@ -1,6 +1,6 @@
 ---
 title: Foxwarm Cloud help
-description: Spaces, the free weekly allowance, using Foxwarm Cloud from WeChat and Telegram, and common questions.
+description: Spaces, the free weekly allowance, using Foxwarm Cloud from WeChat, Telegram and QQ, and common questions.
 ---
 
 Foxwarm Cloud is an AI assistant you use in the browser, on your phone or your computer, with nothing to install. This page covers everyday use of Cloud. To run Foxwarm on your own computer or server, see the [Quick start](/docs/quick-start/).
@@ -27,11 +27,11 @@ During the Beta, each space has a free weekly allowance that pays for the AI mod
 
 **When it runs out:** Until it renews, the assistant can't reply, and work running in the background stops too. Where the reply would be, you'll see when your allowance renews. Your conversations, memory and files are all kept; nothing is lost.
 
-**When it renews:** Automatically, at the same time every week. The time is shown in the menu and in Model settings. After that, send a message, or press Continue on the work that stopped, to pick up where you left off.
+**When it renews:** Automatically, at the same time every week. The time is shown in the menu and in Model settings. After that, send a message, or press Retry or Continue on the work that stopped, to pick up where you left off.
 
 **If you don't want to wait:** If you have your own account with an AI model service (for example OpenAI), you can add it under Model settings › Your own models. Your own service doesn't count toward the free allowance; that service bills you for it.
 
-## Use it from WeChat or Telegram
+## Use it from WeChat, Telegram or QQ
 
 Besides the web page, you can talk to your assistant from a chat app. It's the same assistant, and it remembers the preferences you told it on the web.
 
@@ -82,7 +82,7 @@ Open [cloud.foxwarm.net](https://cloud.foxwarm.net/), sign in with the same acco
 
 ### A reply stopped or shows an error
 
-Read the reason in the message first. If this week's allowance has run out, continue once it renews. Otherwise press Continue to try again, or send your message again.
+Read the reason in the message first. If this week's allowance has run out, continue once it renews. Otherwise press Retry to try again, or Continue on work you stopped yourself; you can also send your message again.
 
 ### Can I install Foxwarm on my own computer?
 

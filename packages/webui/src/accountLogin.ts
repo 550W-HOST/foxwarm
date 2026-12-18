@@ -2,7 +2,6 @@
 // The authenticated session payload names the account; this module keeps it for the WebUI.
 import { API_BASE_PATH } from './config'
 import { clearBrowserAuth } from './browserAuth'
-import { isCloudSpace } from './cloudSpace'
 import { releaseModelsDraft } from './management/modelsDraft'
 
 /** The signed-in account as the menu shows it: name, picture and the sign-in it came through. */
@@ -40,22 +39,25 @@ export const signedInAccount = () => account
 
 /**
  * Whether this browser's login can sign out: an account login, or any login to a Cloud space
- * (its access token too, which then only forgets this browser's sign-in). File mode keeps no
- * sign-out.
+ * (`hosted`, from useHostedSpace; its access token then only forgets this browser's sign-in).
+ * File mode keeps no sign-out.
  */
-export const canSignOut = () => accountId !== null || isCloudSpace()
+export const canSignOut = (hosted: boolean) => accountId !== null || hosted
 
 /**
- * Revokes this browser's account login on the server, then forgets it locally and opens the sign-in
- * page. A refused revocation keeps the browser signed in so the user can try again; an already
- * revoked login (401) is simply forgotten. For an instance token the server only acknowledges.
+ * Signs this browser out and opens the sign-in page. An account login is revoked on the server
+ * first: a refused revocation keeps the browser signed in so the user can try again, and an
+ * already revoked login (401) is simply forgotten. An access token has nothing to revoke, so it
+ * is only forgotten here.
  */
 export async function signOutAccount(): Promise<boolean> {
-  try {
-    const response = await fetch(`${API_BASE_PATH}/auth/signout`, { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
-    if (!response.ok && response.status !== 401) return false
-  } catch {
-    return false
+  if (accountId !== null) {
+    try {
+      const response = await fetch(`${API_BASE_PATH}/auth/signout`, { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
+      if (!response.ok && response.status !== 401) return false
+    } catch {
+      return false
+    }
   }
   clearBrowserAuth()
   // Sign-out already asked before revoking access; don't prompt again on the redirect.
