@@ -142,7 +142,8 @@ try {
   assert.equal(await page.$eval(effort, el => el.value), 'high')
   await shot('04-mobile')
   await page.tap(trigger)
-  const resume = '[data-processing-status-slot] button::-p-text(继续)'
+  // The rejected prompt is a request failure: its card carries Retry, and the status row stays quiet.
+  const resume = '[data-event-action="retry"]'
   async function failAfterClear(text) {
     const before = prompts.length
     assert.equal((await fixture.api('POST', route + '/message', { text: '/session clear' })).status, 200)
@@ -177,7 +178,8 @@ try {
   await page.waitForSelector('[data-chat-session-id="controls"] ::-p-text(Recovered.)')
   await until(async () => {
     const session = await state()
-    return !session.busy && session.externalRuntime.status === 'complete'
+    // Clear needs the processor itself to have finished, not only the turn.
+    return !session.busy && !session.runtimeState?.processing && session.externalRuntime.status === 'complete'
   }, 'recovery completed')
   // A successful open that discovers no options still lets the operator clear the choice.
   retired = true

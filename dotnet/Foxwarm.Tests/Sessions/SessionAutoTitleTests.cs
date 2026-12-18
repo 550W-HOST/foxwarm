@@ -9,7 +9,7 @@ namespace Foxwarm.Tests;
 
 public sealed class SessionAutoTitleTests
 {
-    private const string TitleMarker = "short titles for conversations";
+    private const string TitleMarker = AutomaticTitleRequests.Marker;
 
     // Answers title requests with `title(body)` and turns with `reply`, in whatever order they
     // arrive; `hold` delays turn replies until it completes.
@@ -83,6 +83,8 @@ public sealed class SessionAutoTitleTests
         release.SetResult();
         await turn;
 
+        // The scripted servers recognize title requests by this phrase.
+        Assert.Contains(TitleMarker, SessionAutoTitle.Instructions);
         var title = JsonNode.Parse(Assert.Single(Titles(peer)).Body)!.AsObject();
         Assert.Equal(SessionAutoTitle.Instructions, ResponsesRequestShape.SystemPrompt(title));
         Assert.True(title["tools"] is null || title["tools"]!.AsArray().Count == 0);
