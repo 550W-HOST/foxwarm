@@ -40,7 +40,7 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
         var parts = message.Parts ?? [new JsonObject { ["text"] = message.Text }];
         var item = new QueueItem(
             QueueItemType.User,
-            SessionBoundary.ChannelInput(parts, context.Platform),
+            SessionBoundary.ChannelInput(parts, context.Platform, runtime.Manager.Clock.Zone),
             ClientMessageId: message.ClientMessageId,
             OpenFields: InputSender.With(
                 new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt },

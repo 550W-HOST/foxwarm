@@ -325,7 +325,7 @@ public sealed partial class LocalSessionTurnHost
                     )
                         firstResponse["previousLlmRequest"] = new JsonObject
                         {
-                            ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt),
+                            ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt, entry.State.Clock.Zone),
                             ["durationMs"] = duration,
                         };
                     StampInitiator(toolParts);

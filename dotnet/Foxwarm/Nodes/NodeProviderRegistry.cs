@@ -19,15 +19,18 @@ internal sealed partial class NodeProviderRegistry
     );
     private readonly PendingWriteRefs pending;
     private readonly bool grantFiltered;
+    private readonly RuntimeTimeZone? clock;
 
     internal NodeProviderRegistry(
         NodeConnectionHub native,
         JsonObject? configuration = null,
         PendingWriteRefs? pending = null,
-        TenantProviders? tenant = null
+        TenantProviders? tenant = null,
+        RuntimeTimeZone? clock = null
     )
     {
         this.native = native;
+        this.clock = clock;
         grantFiltered = tenant is not null;
         this.pending = pending ?? new();
         forwardEvent = value => ServiceReceived?.Invoke(value);

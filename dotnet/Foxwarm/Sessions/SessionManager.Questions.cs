@@ -175,7 +175,7 @@ internal sealed partial class SessionManager
         );
         var item = new QueueItem(
             QueueItemType.User,
-            SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui"),
+            SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui", Clock.Zone),
             OpenFields: InputSender.With(
                 new JsonObject { ["userInput"] = true, ["questionAnswer"] = stored },
                 sender

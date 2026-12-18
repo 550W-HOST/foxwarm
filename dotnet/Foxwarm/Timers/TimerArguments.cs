@@ -47,7 +47,7 @@ internal static class TimerArguments
         return CronFields.Number(Optional(node) ?? "");
     }
 
-    internal static Schedule Normalize(JsonObject args, bool required)
+    internal static Schedule Normalize(JsonObject args, bool required, TimeZoneInfo? zone = null)
     {
         var hasAt = Present(args["at"]);
         var rawAfter = Present(args["afterSeconds"]);
@@ -70,7 +70,7 @@ internal static class TimerArguments
         double? at = null;
         if (hasAt)
         {
-            at = Absolute(args["at"]!);
+            at = Absolute(args["at"]!, zone);
             if (at <= now)
                 throw new InvalidDataException("at must be in the future.");
         }
@@ -86,7 +86,7 @@ internal static class TimerArguments
         )
             throw new InvalidDataException("Unsupported absolute timer date.");
         if (cron is not null)
-            _ = new CronSchedule(cron, now).Next();
+            _ = new CronSchedule(cron, now, zone).Next();
         return new(at, cron, true);
     }
 
@@ -141,7 +141,7 @@ internal static class TimerArguments
                 DateTime.SpecifyKind(wall, DateTimeKind.Utc)
             ).ToUnixTimeMilliseconds();
             var zone = match.Groups["zone"].Value;
-            if (zone == "Z" || !match.Groups["hour"].Success)
+            if (zone == "Z" || timezone is null && !match.Groups["hour"].Success)
                 return localStamp;
             if (zone.Length > 0)
             {
@@ -152,30 +152,22 @@ internal static class TimerArguments
                     throw new InvalidDataException("Invalid absolute time offset.");
                 return localStamp - (zone[0] == '+' ? 1 : -1) * (hours * 60L + minutes) * 60_000;
             }
-            timezone ??= TimeZoneInfo.Local;
-            // Native Date.parse uses compatible disambiguation, unlike CronDate's
-            // guessed-offset-preserving Luxon operations: first fold, forward gap.
-            var offsets = new[] { localStamp - 172_800_000, localStamp, localStamp + 172_800_000 }
-                .Select(stamp =>
-                    (long)
-                        timezone
-                            .GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds(stamp))
-                            .TotalMilliseconds
-                )
-                .Distinct()
-                .ToArray();
-            var candidates = offsets.Select(offset => localStamp - offset).ToArray();
-            var valid = candidates
-                .Where(stamp =>
-                    stamp
-                        + (long)
-                            timezone
-                                .GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds(stamp))
-                                .TotalMilliseconds
-                    == localStamp
-                )
-                .ToArray();
-            return valid.Length > 0 ? valid.Min() : candidates.Max();
+            return WallTime(localStamp, timezone ?? TimeZoneInfo.Local);
+        }
+        // The permissive parser also accepts e.g. a space instead of T. Detect a
+        // missing offset before DateTimeOffset.TryParse supplies the host offset.
+        if (timezone is not null)
+        {
+            if (!DateTime.TryParse(text, CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.RoundtripKind | DateTimeStyles.NoCurrentDateDefault,
+                out var date))
+                throw new InvalidDataException("Invalid absolute time.");
+            if (date.Kind == DateTimeKind.Unspecified)
+            {
+                if (date.Date == DateTime.MinValue)
+                    date = RuntimeTimeZone.Local(DateTimeOffset.UtcNow, timezone).Date + date.TimeOfDay;
+                return WallTime(new DateTimeOffset(date, TimeSpan.Zero).ToUnixTimeMilliseconds(), timezone);
+            }
         }
         if (
             DateTimeOffset.TryParse(
@@ -187,6 +179,19 @@ internal static class TimerArguments
         )
             return parsed.ToUnixTimeMilliseconds();
         throw new InvalidDataException("Invalid absolute time.");
+    }
+
+    // Date.parse compatible disambiguation: first fold, forward gap.
+    private static long WallTime(long localStamp, TimeZoneInfo zone)
+    {
+        long Offset(long stamp) =>
+            (long)zone.GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds(stamp)).TotalMilliseconds;
+        var candidates = new[] { localStamp - 172_800_000, localStamp, localStamp + 172_800_000 }
+            .Select(stamp => localStamp - Offset(stamp))
+            .Distinct()
+            .ToArray();
+        var valid = candidates.Where(stamp => stamp + Offset(stamp) == localStamp).ToArray();
+        return valid.Length > 0 ? valid.Min() : candidates.Max();
     }
 
     internal static bool Script(JsonObject row) => MainTimers.Text(row["action"]) == "toolscript";

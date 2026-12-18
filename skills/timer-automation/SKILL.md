@@ -11,6 +11,8 @@ Before polling an external service, check whether it can push. When it can (GitH
 
 Timers are managed with the `ctl timer` commands. `ctl timer --help` lists them and `ctl timer <verb> --help` shows each command's options.
 
+In hosted mode (Foxwarm Cloud), each space has its own time zone, and timer results include it as `timeZone`, even when the list is empty. Cron schedules and `at` values without an offset use that zone; a date alone means midnight there. `nextRunLocal` gives the next run in that zone, with its offset. When the space time zone changes, repeating timers follow the new zone and one-time timers keep their instant. Other installations use the system time zone.
+
 ## Commands
 
 - `timer create` (`create_timer`) — create a one-shot or recurring timer.

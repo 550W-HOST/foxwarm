@@ -31,15 +31,11 @@ internal static class SessionWait
         string type,
         string body,
         JsonObject? attributes = null,
-        JsonObject? fields = null
+        JsonObject? fields = null,
+        TimeZoneInfo? zone = null
     )
     {
-        var now = DateTimeOffset.Now;
-        var time =
-            now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
-            + " "
-            + now.ToString("zzz", CultureInfo.InvariantCulture)
-                .Replace(":", "", StringComparison.Ordinal);
+        var time = RuntimeTimeZone.Timestamp(zone);
         var attrs = attributes is null
             ? ""
             : string.Concat(
@@ -61,7 +57,7 @@ internal static class SessionWait
             .Replace("\"", "&quot;", StringComparison.Ordinal)
             .Replace("<", "&lt;", StringComparison.Ordinal);
 
-    internal static IReadOnlyList<QueueItem> Apply(JsonObject meta, QueueItem item)
+    internal static IReadOnlyList<QueueItem> Apply(JsonObject meta, QueueItem item, TimeZoneInfo zone)
     {
         var wait = Current(meta);
         var diagnosticWaitId = Text(item.OpenFields?["waitLivenessWaitId"]);
@@ -125,7 +121,8 @@ internal static class SessionWait
                     Event(
                         "wait-all-pending",
                         $"waitAllSessions is still pending for: {string.Join(", ", remaining.Select(id => $"`{id}`"))}. This session was woken before every listed session sent a new message after the wait started.",
-                        new JsonObject { ["pendingSessions"] = string.Join(",", remaining) }
+                        new JsonObject { ["pendingSessions"] = string.Join(",", remaining) },
+                        zone: zone
                     )
                 );
             meta.Remove("wait");

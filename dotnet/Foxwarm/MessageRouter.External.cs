@@ -76,7 +76,7 @@ internal sealed partial class MessageRouter
         var sendOnly = runtime.Manager.IsChannelSendOnly(source.Target);
         var item = new QueueItem(
             QueueItemType.User,
-            SessionBoundary.ExternalChannelInput(parts, source, sendOnly),
+            SessionBoundary.ExternalChannelInput(parts, source, sendOnly, runtime.Manager.Clock.Zone),
             Source: new QueueSource(
                 source.Type,
                 source.Conversation,

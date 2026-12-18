@@ -443,7 +443,7 @@ internal sealed partial class MessageRouter
             await command.Reply($"No messages found in session `{owner.Id}` (total: {total} messages).");
             return;
         }
-        await command.Reply(ContextPreviewRenderer.CommandMessages(owner.Id, total, start, selected));
+        await command.Reply(ContextPreviewRenderer.CommandMessages(owner.Id, total, start, selected, runtime.Manager.Clock.Zone));
     }
 
     private async Task SessionDeleteMessagesAsync(UserCommand command)

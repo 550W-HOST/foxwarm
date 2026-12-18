@@ -267,7 +267,8 @@ public sealed partial class RequestPrefixTests
         bool routedSeparateImages = false,
         bool steering = false,
         TimeProvider? clock = null,
-        JsonObject? redaction = null
+        JsonObject? redaction = null,
+        RuntimeCapabilities? capabilities = null
     )
     {
         var data = Path.Combine(root, "data");
@@ -362,7 +363,7 @@ public sealed partial class RequestPrefixTests
         {
             Clock = clock,
         };
-        var manager = new SessionManager(data, work, options, models, Path.Combine(root, "skills"));
+        var manager = new SessionManager(data, work, options, models, Path.Combine(root, "skills"), capabilities: capabilities);
         await manager.LoadMainHostAsync();
         return manager;
     }

@@ -49,6 +49,7 @@ import SecretsPanel from './SecretsPanel'
 import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings from './WebUiBrandingSettings'
+import SpaceTimeZoneSettings from './SpaceTimeZoneSettings'
 import type { WebUiBranding } from '../webUiBranding'
 import PlatformModelsSection from './PlatformModelsSection'
 import ModelKeysCard from './ModelKeysCard'
@@ -181,7 +182,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   useEffect(() => {
     if (!appearanceActive || !appearanceFocus) return
     const selector = {
-      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon',
+      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon', timeZone: '#webui-time-zone',
       theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
     }[appearanceFocus]
     const field = document.querySelector<HTMLElement>(`#setup-panel-appearance ${selector}`)
@@ -1045,6 +1046,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         return <section id="setup-panel-appearance" data-setup-section="appearance" className={sectionClass}>
           <div className="mx-auto w-full max-w-3xl space-y-7">
             {webUiSettings && onBrandingSaved && <WebUiBrandingSettings value={webUiSettings} onSaved={onBrandingSaved} />}
+            <SpaceTimeZoneSettings />
             {appearanceActive && <section>
               <h2 className="mb-3 text-base font-semibold text-fw-text-strong">{t('appearance.thisDevice')}</h2>
               <LanguageSettings />

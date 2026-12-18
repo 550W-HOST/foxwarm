@@ -69,9 +69,7 @@ internal sealed partial class SessionManager
         {
             using var targetUse = await UseRequiredAsync(targetId);
             var target = targetUse.Owner;
-            var now = DateTimeOffset.Now;
-            var offset = now.ToString("zzz").Replace(":", "", StringComparison.Ordinal);
-            var time = now.ToString("yyyy-MM-dd HH:mm:ss") + " " + offset;
+            var time = RuntimeTimeZone.Timestamp(Clock.Zone);
             var wrapper =
                 $"<foxwarm-message type=\"task\" taskId=\"{Escape(taskId)}\" event=\"{Escape(eventName)}\" recipient=\"{Escape(TaskRecipientRole(recipient))}\" time=\"{Escape(time)}\" hint=\"task notification from an authenticated user\" sourceKind=\"user\">\n{message}\n</foxwarm-message>";
             var item = new QueueItem(

@@ -1,6 +1,6 @@
 # Unit: Management Center
 
-Files: packages/webui/src/components/ManagementCenter.tsx, packages/webui/src/management/ManagementRuntime.tsx, packages/webui/src/management/StandaloneManagement.tsx, packages/webui/src/management/sections.ts, packages/webui/src/management/icons.ts, packages/webui/src/management/offered.ts, packages/webui/test/mainHostManagement.e2e.mjs
+Files: packages/webui/src/components/ManagementCenter.tsx, packages/webui/src/components/SpaceTimeZoneSettings.tsx, packages/webui/src/management/ManagementRuntime.tsx, packages/webui/src/management/StandaloneManagement.tsx, packages/webui/src/management/sections.ts, packages/webui/src/management/icons.ts, packages/webui/src/management/offered.ts, packages/webui/test/mainHostManagement.e2e.mjs
 Secondary files: packages/webui/src/App.tsx, packages/webui/src/workbench/utils.ts, packages/webui/src/components/WorkbenchContentHost.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/src/index.css, packages/webui/src/i18n/en/management.ts, packages/webui/src/i18n/zh-CN/management.ts
 
 ## D-webui-management-center
@@ -8,6 +8,8 @@ Secondary files: packages/webui/src/App.tsx, packages/webui/src/workbench/utils.
 [2026-12-16, user decision] System, Setup and Session tasks share one Management Center. Grouped navigation and search make the individual pages reachable from one place. A section can occupy its own Workbench tab for side-by-side use. Keep the quick Proposals count and Nodes menu. [Task entry points](./webui-tasks.md#d-webui-tasks-navigation) and [settings placement](../modules/webui.md#d-webui-settings-placement) describe the shortcuts.
 
 ## Entry and visibility
+
+- When WebUI settings expose the [space time zone](./hosted-config.md#d-hosted-time-zone), [Appearance](./webui-setup-view.md) shows `SpaceTimeZoneSettings` after instance identity. The editor offers IANA names and the device's current zone. It saves only `timeZone`, independently of branding drafts. Management search offers the field under the same condition.
 
 - `App.openManagementSection` reveals a section's existing detached tab, otherwise switches or opens the center. **Manage** opens Overview. Direct requests carry their existing payloads: the chosen Agent, Session state, Activity filters, Usage period, Task or Proposal ID, or one-shot Models focus. A normal navigation doesn't manufacture a focus request.
 - `ManagementCenter` renders the section header, drag area, tab and pane controls. At 1004 px of actual pane width it can show a 212 px column and leave 760 px inside the system sections' gutters. A narrower pane or the user's Hide navigation choice uses the same list in a header picker. Group collapse and column hiding are browser preferences. `/` from non-input content focuses search; arrow keys and Enter select matches. This is local navigation over names, group labels, keywords and settings in offered sections; it doesn't query global search. Appearance search results can focus an individual setting in the section's current host, including the former General search terms for instance identity.

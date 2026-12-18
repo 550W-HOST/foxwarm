@@ -12,6 +12,8 @@ internal sealed partial class SessionManager
     internal string GenerateSessionId()
     {
         var now = SessionNameClock();
+        if (Clock.Hosted)
+            now = TimeZoneInfo.ConvertTime(now, Clock.Zone);
         return now.ToString("MMdd", CultureInfo.InvariantCulture) + "_" + RandomBase36Fraction(5);
     }
 

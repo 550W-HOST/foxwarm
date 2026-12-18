@@ -217,7 +217,7 @@ public sealed partial class SessionSaveLane
                 item = ShapeDelivery(state, meta, item, deliveredNow);
                 // Question answers resolve in the same staged meta as the wait they release.
                 item = SessionQuestions.ApplyAdmission(meta, item);
-                var items = SessionWait.Apply(meta, item);
+                var items = SessionWait.Apply(meta, item, state.Clock.Zone);
                 if (items.Count == 0 && JsonNode.DeepEquals(meta, snapshot.Meta))
                     return (Snapshot: (SessionSnapshot?)null, Items: items);
                 return (
@@ -397,12 +397,14 @@ public sealed partial class SessionSaveLane
                 meta["wait"] = wait;
                 // Fast replies/events were admitted while tools ran; apply exactly the same transition now.
                 var existing = queue.ToArray();
+                var zone = entry.State.Clock.Zone;
                 queue.Clear();
                 foreach (var item in existing)
                     queue.AddRange(
                         SessionWait.Apply(
                             meta,
-                            SessionQuestions.ApplyAdmission(meta, item, structured: false)
+                            SessionQuestions.ApplyAdmission(meta, item, structured: false),
+                            zone
                         )
                     );
                 return SessionWait.Text(wait["id"]);
@@ -514,7 +516,7 @@ public sealed partial class SessionSaveLane
                     {
                         item = SessionQuestions.ApplyAdmission(meta, item);
                         items = SessionWait
-                            .Apply(meta, item)
+                            .Apply(meta, item, state.Clock.Zone)
                             .Select(entry => entry with { UserReplacement = true })
                             .ToArray();
                     }

@@ -54,7 +54,7 @@ RUN case "$(dpkg --print-architecture)" in amd64) rid=linux-x64 ;; arm64) rid=li
 # no tools for Agents: no Chromium, git or Python.
 FROM debian:trixie-slim AS hosted
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libicu76 libssl3t64 tini util-linux libseccomp2 \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata tzdata-legacy libicu76 libssl3t64 tini util-linux libseccomp2 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin foxwarm \
     && mkdir -p /scratch /etc/foxwarm \
@@ -153,7 +153,7 @@ COPY --from=package . ./
 # The pinned operator runs the full local toolchain over hosted structured stores. The
 # persistent mount holds only its Agent directories, per-tenant scratch and local tool state.
 FROM base AS master-host
-RUN apt-get update && apt-get install -y --no-install-recommends tini libseccomp2 && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends tini libseccomp2 tzdata tzdata-legacy && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /master /etc/foxwarm && chown 1000:1000 /master
 COPY --from=hosted-build /out /app/
 COPY --from=hosted-decoder-build /decoder/Foxwarm.ImageDecoder /app/

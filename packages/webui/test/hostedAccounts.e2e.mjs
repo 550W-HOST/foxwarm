@@ -23,7 +23,7 @@ import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mj
 import { freePort } from '../../../deploy/hosted/drills/net.mjs'
 import { until } from '../../../deploy/hosted/drills/util.mjs'
 import { chooseManagementSection } from './mainHostFixture.mjs'
-import { readSelectOptions } from './selectDriver.mjs'
+import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
@@ -230,12 +230,50 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await page.reload()
     await waitForWebUiReady(page)
     await page.waitForSelector('[data-mode-choice]', { timeout: 30000 })
+    await page.emulateTimezone('Asia/Shanghai')
     await page.click('[data-mode-option="full"]')
     await page.click('[data-mode-choice-continue]')
     await page.waitForSelector('[data-mode-choice]', { hidden: true })
 
-    // Tenant runtimes can use outbound WeCom transports but cannot open a listener.
+    // First choice takes the browser zone once. A later device can change it explicitly.
+    const spaceZone = () => page.evaluate(async () => (await (await fetch('./api/webui/settings')).json()).settings.timeZone)
+    assert.equal(await spaceZone(), 'Asia/Shanghai')
+    await page.emulateTimezone('America/New_York')
     await page.click('[data-global-ui-settings-split] button')
+    await chooseManagementSection(page, 'appearance')
+    const zone = '#webui-time-zone'
+    await page.waitForSelector(zone, { visible: true })
+    assert.equal(await page.$eval(zone, field => field.value), 'Asia/Shanghai')
+    await page.$eval(zone, field => field.form.querySelector('button[type="button"]').click())
+    assert.equal(await page.$eval(zone, field => field.value), 'America/New_York')
+    await page.$eval(zone, field => field.form.requestSubmit())
+    await page.waitForFunction(selector => document.querySelector(selector).form.querySelector('button[type="submit"]').disabled && !document.querySelector(selector).disabled, {}, zone)
+    assert.equal(await spaceZone(), 'America/New_York')
+
+    // A device in another zone edits the scheduler's wall time, including the DST fold.
+    await page.emulateTimezone('Asia/Shanghai')
+    const created = await page.evaluate(async () => (await fetch('./api/sessions/main/message', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '/timer create --at 2099-01-01T09:00 Check the project digest' }),
+    })).status)
+    assert.equal(created, 200)
+    await chooseManagementSection(page, 'timers')
+    await page.waitForSelector('[data-system-timer-pause]', { visible: true })
+    assert.match(await page.$eval('[data-system-summary="timers"]', el => el.textContent), /America\/New_York/)
+    await page.click('[data-system-timer-pause] + button')
+    await chooseSelectOption(page, '[data-system-timer-editor] [role="combobox"]', 'at')
+    const time = '[data-system-timer-editor] input[type="datetime-local"]'
+    assert.equal(await page.$eval(time, el => el.value), '2099-01-01T09:00')
+    await page.$eval(time, el => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '2099-11-01T01:30')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.click('[data-system-timer-editor] button[type="submit"]')
+    await page.waitForSelector('[data-system-timer-editor]', { hidden: true })
+    const at = await page.evaluate(async () => (await (await fetch('./api/timers')).json()).timers[0].at)
+    assert.equal(at, Date.parse('2099-11-01T01:30:00-04:00'))
+
+    // Tenant runtimes can use outbound WeCom transports but cannot open a listener.
     await chooseManagementSection(page, 'channels')
     await page.waitForSelector('[data-channel-add]')
     await page.click('[data-channel-add]')

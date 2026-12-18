@@ -18,7 +18,8 @@ internal sealed class TimerCommittedException(string id, Exception error)
 internal sealed partial class MainTimers : IAsyncDisposable
 {
     private readonly Foxwarm.Storage.IStateDocument file;
-    private readonly Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver;
+    private readonly Func<JsonObject, TimeZoneInfo, CancellationToken, Task<JsonObject?>> deliver;
+    private readonly RuntimeTimeZone clock;
     private readonly CancellationTokenSource scriptShutdown = new();
     private readonly object gate = new();
     private readonly SemaphoreSlim saveLane = new(1, 1);
@@ -47,19 +48,21 @@ internal sealed partial class MainTimers : IAsyncDisposable
     };
     private static readonly JsonDocumentOptions ReadOptions = new() { MaxDepth = int.MaxValue };
 
-    internal MainTimers(string root, Func<JsonObject, Task> deliver)
+    internal MainTimers(string root, Func<JsonObject, Task> deliver, RuntimeTimeZone? clock = null)
         : this(
-            async (row, _) =>
+            new Foxwarm.Storage.FileStateDocuments(root),
+            async (row, _, _) =>
             {
                 await deliver(row);
                 return null;
             },
-            new Foxwarm.Storage.FileStateDocuments(root)
+            clock ?? new()
         ) { }
 
-    private MainTimers(
-        Func<JsonObject, CancellationToken, Task<JsonObject?>> reporting,
-        Foxwarm.Storage.IStateDocuments documents
+    internal MainTimers(
+        Foxwarm.Storage.IStateDocuments documents,
+        Func<JsonObject, TimeZoneInfo, CancellationToken, Task<JsonObject?>> reporting,
+        RuntimeTimeZone clock
     )
     {
         file = documents.Open(
@@ -67,19 +70,8 @@ internal sealed partial class MainTimers : IAsyncDisposable
             new(stage => WriteStage?.Invoke(stage))
         );
         deliver = reporting;
+        this.clock = clock;
     }
-
-    /// <summary>Creates timers whose delivery reports a ToolScript run outcome
-    /// (<c>status</c>, <c>runId</c>, <c>error</c>) for the recent-run record.</summary>
-    internal static MainTimers Reporting(
-        string root,
-        Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver
-    ) => new(deliver, new Foxwarm.Storage.FileStateDocuments(root));
-
-    internal static MainTimers Reporting(
-        Foxwarm.Storage.IStateDocuments documents,
-        Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver
-    ) => new(deliver, documents);
 
     internal string? Unavailable => unavailable;
 
@@ -199,7 +191,24 @@ internal sealed partial class MainTimers : IAsyncDisposable
         }
     }
 
-    private void Publish(JsonObject next, string? replacement, TimerRecord? preserve)
+    internal async Task ChangeTimeZoneAsync(TimeZoneInfo zone)
+    {
+        await saveLane.WaitAsync();
+        try
+        {
+            if (loaded && unavailable is null)
+                Publish(document, null, null, zone);
+            else
+                clock.Publish(zone);
+            NotifyChanged();
+        }
+        finally
+        {
+            saveLane.Release();
+        }
+    }
+
+    private void Publish(JsonObject next, string? replacement, TimerRecord? preserve, TimeZoneInfo? newZone = null)
     {
         Dictionary<string, TimerRecord> previous;
         bool arm;
@@ -214,6 +223,8 @@ internal sealed partial class MainTimers : IAsyncDisposable
             .Where(row => Text(row["id"]) is { Length: > 0 })
             .GroupBy(row => Text(row["id"])!, StringComparer.Ordinal);
         var updated = new Dictionary<string, TimerRecord>(StringComparer.Ordinal);
+        var zone = newZone ?? clock.Zone;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         foreach (var group in groups)
         {
             var row = group.First();
@@ -223,6 +234,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
             else if (
                 group.Key != replacement
                 && previous.TryGetValue(group.Key, out var old)
+                && (newZone is null || !old.Cron)
                 && (ReferenceEquals(old, preserve) || JsonNode.DeepEquals(old.Row, row))
             )
             {
@@ -230,13 +242,17 @@ internal sealed partial class MainTimers : IAsyncDisposable
                 record.Row = row;
             }
             else
-                record = Classify(row);
+                record = Classify(row, schedulesWakeups, zone, now);
             updated.Add(group.Key, record);
         }
         TimerRecord[] removed,
             added;
         lock (gate)
         {
+            // Starting and accepting deliveries use the same lock. A stale cron clock
+            // loses its record identity here; an accepted delivery keeps its captured zone.
+            if (newZone is not null)
+                clock.Publish(newZone);
             removed = records
                 .Values.Where(old =>
                     !updated.TryGetValue(old.Id, out var item) || !ReferenceEquals(old, item)

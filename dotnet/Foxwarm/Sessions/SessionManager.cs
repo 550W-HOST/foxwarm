@@ -88,6 +88,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     /// <summary>The runtime's capability profile, fixed at construction.</summary>
     internal RuntimeCapabilities Capabilities { get; }
+    internal RuntimeTimeZone Clock { get; }
 
     /// <summary>The runtime's Node HTTP previews; null until its HTTP server starts them, and when no preview domain is configured.</summary>
     internal Foxwarm.Previews.PreviewService? Previews { get; set; }
@@ -100,6 +101,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Channels.WebUi.HostedUploadStaging? UploadStaging { get; }
 
     internal AgentCatalog AgentCatalog => agents;
+
+    internal Task ChangeTimeZoneAsync(TimeZoneInfo zone) => timers.ChangeTimeZoneAsync(zone);
 
     public SessionManager(
         string root,
@@ -119,6 +122,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     )
     {
         Capabilities = capabilities ?? RuntimeCapabilities.File;
+        Clock = new(Capabilities.Profile is null ? null : Capabilities.InitialTimeZone);
         // The model client and Responses WebSockets are the tenant's: the egress guard is on
         // their handlers, and no connection is shared with another runtime.
         http = ProviderHttpRequest.CreateClient(Capabilities.Egress);
@@ -206,7 +210,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             Nodes,
             models.ConfigurationOwner?.AppConfiguration["nodeProviders"] as JsonObject,
             pendingWrites,
-            Capabilities.Providers
+            Capabilities.Providers,
+            Clock
         );
         Nodes.Changed += () => TopologyChanged?.Invoke();
         var workspaceRoot = Path.GetFullPath(workspace);
@@ -447,7 +452,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
         clientOptions = options with { Tools = tools.ModelDefinitions() };
         this.models = models;
-        timers = Foxwarm.Timers.MainTimers.Reporting(Storage.Documents, DeliverTimerAsync);
+        timers = new(Storage.Documents, DeliverTimerAsync, Clock);
         timers.ReportedModel = model => this.models.Canonical(model);
         waitTimeouts = new SessionWaitTimeouts(this);
         waitLiveness = new WaitLiveness(this);
@@ -1096,6 +1101,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         )
         {
             MasterNode = Capabilities.MasterNode,
+            Clock = Clock,
             Traces = Traces,
         };
         if (secrets is { } owner)

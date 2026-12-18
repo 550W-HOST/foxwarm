@@ -87,7 +87,8 @@ internal sealed partial class SessionManager
             // such a message in its range, and a range without one isn't listed.
             readable: topics
                 ? record => HistorySearchSnippet.Readable(record.Message, record.Seq)
-                : null
+                : null,
+            zone: Clock.Zone
         );
         var sources = search.Sources.OfType<JsonObject>().ToArray();
         if (topicOf is not null)

@@ -439,7 +439,8 @@ internal sealed partial class SessionManager
                             parentId,
                             child.Id,
                             inherited: false,
-                            child.Entry.WithState(SessionBoundary.Placement)
+                            child.Entry.WithState(SessionBoundary.Placement),
+                            Clock.Zone
                         )
                         + "\nYou are a child session (new, empty context). "
                         + SessionBoundary.Completion(
@@ -566,10 +567,7 @@ internal sealed partial class SessionManager
             : sourceParent == target.Id ? "direct-child"
             : targetParent == source.Id ? "parent"
             : "other";
-        var now = DateTimeOffset.Now;
-        var offset = now.ToString("zzz", CultureInfo.InvariantCulture)
-            .Replace(":", "", StringComparison.Ordinal);
-        var time = now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + offset;
+        var time = RuntimeTimeZone.Timestamp(Clock.Zone);
         var taskId = taskNotification?["taskId"]?.GetValue<string>() ?? "";
         if (taskId.Length > 128)
             taskId = taskId[..128];

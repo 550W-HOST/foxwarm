@@ -21,6 +21,7 @@ export type TimerScript = {
 }
 
 export type TimerRow = {
+  timeZone?: string
   id: string
   sessionId: string
   action?: 'message' | 'toolscript'
@@ -146,9 +147,10 @@ export function buildTimerUpdate(timer: TimerRow, draft: TimerEditDraft): Record
     if (!schedule.cron.trim()) throw new Error(t('systemTimers.error.cron'))
     if (schedule.cron.trim() !== timer.cron) body.cron = schedule.cron.trim()
   } else if (schedule.kind === 'at') {
-    const at = new Date(schedule.local).getTime()
+    // Hosted wall times are interpreted by the scheduler, including DST gaps and folds.
+    const at = new Date(timer.timeZone ? `${schedule.local}Z` : schedule.local).getTime()
     if (!schedule.local || !Number.isFinite(at)) throw new Error(t('systemTimers.error.dateTime'))
-    body.at = at
+    body.at = timer.timeZone ? schedule.local : at
   } else if (schedule.kind === 'after') {
     const seconds = Number(schedule.seconds)
     if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(t('systemTimers.error.seconds'))
@@ -174,15 +176,22 @@ export function buildTimerUpdate(timer: TimerRow, draft: TimerEditDraft): Record
 }
 
 /** Local `datetime-local` value for an epoch time. */
-export function toLocalInput(epoch?: number | null): string {
+export function toLocalInput(epoch?: number | null, timeZone?: string): string {
   if (!epoch) return ''
+  if (timeZone) {
+    const formatter = new Intl.DateTimeFormat('en', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    })
+    const parts = Object.fromEntries(formatter.formatToParts(epoch).map(part => [part.type, part.value]))
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
+  }
   const date = new Date(epoch)
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-export function formatTimerTime(epoch: number, now = Date.now()): string {
-  const time = formatDateTime(epoch, { dateStyle: 'medium', timeStyle: 'short' })
+export function formatTimerTime(epoch: number, now = Date.now(), timeZone?: string): string {
+  const time = formatDateTime(epoch, { dateStyle: 'medium', timeStyle: 'short', timeZone })
   const diff = epoch - now
   const span = Math.abs(diff)
   const unit = span < 60_000 ? t('systemTimers.time.underMinute') : span < 3_600_000 ? t('format.age.minutes', { count: Math.round(span / 60_000) }) : span < 86_400_000 ? t('format.age.hours', { count: Math.round(span / 3_600_000) }) : t('format.age.days', { count: Math.round(span / 86_400_000) })

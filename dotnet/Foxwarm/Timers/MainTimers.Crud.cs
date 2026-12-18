@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 
@@ -46,8 +47,11 @@ internal sealed partial class MainTimers
     private JsonArray ListWhere(Func<string, bool> owner, bool recentRuns)
     {
         RequireAvailable();
-        TimerRecord[] items;
+        (JsonObject Row, JsonNode? Next)[] items;
+        TimeZoneInfo? zone;
         lock (gate)
+        {
+            zone = clock.TenantZone;
             items = records
                 .Values.Where(record =>
                     !record.Internal
@@ -55,10 +59,12 @@ internal sealed partial class MainTimers
                     && record.Ordinary
                     && owner(Text(record.Row["sessionId"])!)
                 )
+                .Select(record => (record.Row, NextRun(record.Row, record)))
                 .ToArray();
+        }
         return new JsonArray(
             items
-                .Select(record => View(record.Row, recentRuns))
+                .Select(item => View(item.Row, recentRuns, item.Next, zone))
                 .OrderBy(row => Number(row["nextRunAt"]) ?? 9_007_199_254_740_991)
                 .ThenBy(row => Number(row["createdAt"]) ?? 0)
                 .Select(row => (JsonNode?)row)
@@ -66,9 +72,30 @@ internal sealed partial class MainTimers
         );
     }
 
-    /// <summary>Projects a stored row. Tool results show only the latest run; the WebUI
-    /// list shows the bounded recent-run record.</summary>
+    private static JsonNode? NextRun(JsonObject row, TimerRecord? current)
+    {
+        if (current is null || current.Reason is not null || Flag(row["paused"]))
+            return null;
+        if (Text(row["cron"]) is string expression && SessionGoal.Trim(expression).Length > 0)
+            return JsonValue.Create(current.Next);
+        return Number(row["at"]) is double at && at > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            ? JsonValue.Create(at) : null;
+    }
+
     private JsonObject View(JsonObject row, bool recentRuns = false)
+    {
+        JsonNode? next;
+        TimeZoneInfo? zone;
+        lock (gate)
+        {
+            zone = clock.TenantZone;
+            next = NextRun(row, records.GetValueOrDefault(Text(row["id"])!));
+        }
+        return View(row, recentRuns, next, zone);
+    }
+
+    /// <summary>Tool results show only the latest run; the WebUI list shows recent runs.</summary>
+    private JsonObject View(JsonObject row, bool recentRuns, JsonNode? next, TimeZoneInfo? zone)
     {
         var view = (JsonObject)row.DeepClone();
         if (schedulesWakeups)
@@ -88,23 +115,11 @@ internal sealed partial class MainTimers
         view["paused"] = paused;
         var cron =
             Text(row["cron"]) is string expression && SessionGoal.Trim(expression).Length > 0;
-        JsonNode? next = null;
-        lock (gate)
+        if (zone is not null)
         {
-            if (
-                !paused
-                && records.TryGetValue(Text(row["id"])!, out var current)
-                && current.Reason is null
-            )
-            {
-                if (cron)
-                    next = current.Next is long stamp ? JsonValue.Create(stamp) : null;
-                else if (
-                    Number(row["at"]) is double at
-                    && at > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                )
-                    next = JsonValue.Create(at);
-            }
+            view["timeZone"] = zone.Id;
+            if (!recentRuns && Number(next) is double stamp)
+                view["nextRunLocal"] = LocalDate((long)stamp, zone);
         }
         view["mode"] = cron ? "cron" : "once";
         view["nextRunAt"] = next;
@@ -211,9 +226,13 @@ internal sealed partial class MainTimers
         return result!.GetValue<bool>();
     }
 
-    internal static JsonObject CreateRow(string owner, JsonObject args, JsonObject target)
+    internal static string LocalDate(long stamp, TimeZoneInfo zone) =>
+        RuntimeTimeZone.Local(DateTimeOffset.FromUnixTimeMilliseconds(stamp), zone)
+            .ToString("yyyy-MM-dd'T'HH:mm:ss.FFFzzz", CultureInfo.InvariantCulture);
+
+    internal static JsonObject CreateRow(string owner, JsonObject args, JsonObject target, TimeZoneInfo? zone = null)
     {
-        var schedule = TimerArguments.Normalize(args, required: true);
+        var schedule = TimerArguments.Normalize(args, required: true, zone);
         var fresh = Flag(args["newSession"]);
         var prefix = args.ContainsKey("sessionPrefix")
             ? TimerArguments.Prefix(args["sessionPrefix"])
@@ -238,9 +257,9 @@ internal sealed partial class MainTimers
         return row;
     }
 
-    internal static JsonObject UpdateRow(JsonObject existing, JsonObject args, JsonObject owner)
+    internal static JsonObject UpdateRow(JsonObject existing, JsonObject args, JsonObject owner, TimeZoneInfo? zone = null)
     {
-        var schedule = TimerArguments.Normalize(args, required: false);
+        var schedule = TimerArguments.Normalize(args, required: false, zone);
         bool? paused = null;
         if (args.ContainsKey("paused"))
             paused =

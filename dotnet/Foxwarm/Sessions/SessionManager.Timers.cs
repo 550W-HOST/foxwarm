@@ -108,6 +108,23 @@ internal sealed partial class SessionManager
         };
         ToolRegistry.Keys(args, allowed);
         var requested = TimerOwner(source, args);
+        JsonObject Result(string key, JsonNode value)
+        {
+            var result = new JsonObject { [key] = value };
+            if (Clock.TenantZone is { } zone)
+            {
+                // Promote the same snapshot that formatted nextRunLocal, even during a change.
+                var first = value is JsonArray rows ? rows.FirstOrDefault() : value;
+                result["timeZone"] = first is JsonObject item ? SessionWait.Text(item["timeZone"]) : zone.Id;
+                if (value is JsonArray list)
+                    foreach (var row in list.OfType<JsonObject>())
+                        row.Remove("timeZone");
+                else if (value is JsonObject row)
+                    row.Remove("timeZone");
+            }
+            return result;
+        }
+
         using var admitted = BeginOwnerMutation(source);
         JsonObject? creationCandidate = null;
         async Task PrepareAsync()
@@ -138,7 +155,7 @@ internal sealed partial class SessionManager
         {
             if (name == "list_timers")
             {
-                return new JsonObject { ["timers"] = timers.List(requested) };
+                return Result("timers", timers.List(requested));
             }
             var id = name == "create_timer" ? null : ToolRegistry.Text(args, "timerId");
             if (id is not null && name == "update_timer")
@@ -149,7 +166,7 @@ internal sealed partial class SessionManager
             {
                 token.ThrowIfCancellationRequested();
                 var deleted = await timers.DeleteAsync(id!, requested, token, PrepareAsync);
-                return new JsonObject { ["deleted"] = deleted };
+                return Result("deleted", deleted);
             }
             var existing = name == "update_timer" ? timers.Get(id!, requested) : null;
             using var targetUse = await UseRequiredAsync(
@@ -174,9 +191,10 @@ internal sealed partial class SessionManager
                 ? MainTimers.CreateRow(
                     TimerArguments.Script(args) ? owner.Id : requested,
                     args,
-                    target
+                    target,
+                    Clock.TenantZone
                 )
-                : MainTimers.UpdateRow(existing, args, target);
+                : MainTimers.UpdateRow(existing, args, target, Clock.TenantZone);
             if (MainTimers.Flag(row["newSession"]))
             {
                 if (authorizeTool)
@@ -217,7 +235,7 @@ internal sealed partial class SessionManager
                             );
                     }
                 );
-            return new JsonObject { ["timer"] = timer };
+            return Result("timer", timer);
         }
         catch (TimerCommittedException error)
         {
@@ -254,7 +272,7 @@ internal sealed partial class SessionManager
             row.Remove("effort");
     }
 
-    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer, CancellationToken shutdown)
+    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer, TimeZoneInfo zone, CancellationToken shutdown)
     {
         var producerToken = producers?.StartupAborted ?? default;
         producerToken.ThrowIfCancellationRequested();
@@ -295,7 +313,7 @@ internal sealed partial class SessionManager
             target.Id,
             new QueueItem(
                 QueueItemType.Background,
-                [new JsonObject { ["system"] = MainTimers.TriggeredMessage(timer) }]
+                [new JsonObject { ["system"] = MainTimers.TriggeredMessage(timer, zone) }]
             )
         );
         Overview.InputAdmitted(target.Id, "timer", SessionWait.Text(timer["id"]));

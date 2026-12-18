@@ -129,6 +129,7 @@ public sealed class SessionState
     public JsonObject AuthorityEnvelope { get; } = new();
     // Runtime capability used when recording placement in model-facing history, not tenant data.
     internal bool MasterNode { get; init; } = true;
+    internal RuntimeTimeZone Clock { get; init; } = new();
 
     public SessionState(string id) => Id = id;
 

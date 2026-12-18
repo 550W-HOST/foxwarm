@@ -284,7 +284,8 @@ internal sealed partial class SessionManager
                                 parent.Id,
                                 id,
                                 inherited: true,
-                                SessionBoundary.Placement(envelope, Capabilities.MasterNode)
+                                SessionBoundary.Placement(envelope, Capabilities.MasterNode),
+                                Clock.Zone
                             )
                         )
                     );
@@ -390,7 +391,8 @@ internal sealed partial class SessionManager
                         SessionBoundary.UserChildCreated(
                             parentSessionId,
                             child.Id,
-                            child.Entry.WithState(SessionBoundary.Placement)
+                            child.Entry.WithState(SessionBoundary.Placement),
+                            Clock.Zone
                         )
                     ),
                     SystemRow(SessionBoundary.UserChildNotice(parentSessionId)),
@@ -463,7 +465,7 @@ internal sealed partial class SessionManager
         string? initialMessage
     )
     {
-        var text = SessionBoundary.ManualForkNotice(parent.Id, child.Id, initialMessage);
+        var text = SessionBoundary.ManualForkNotice(parent.Id, child.Id, initialMessage, Clock.Zone);
         if (parent.Entry.Snapshot().Busy)
             await parent.Registry.Ingress.EnqueueAsync(
                 parent.Id,

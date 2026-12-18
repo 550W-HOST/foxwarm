@@ -10,6 +10,7 @@ import { sectionLabel, SECTION_TEXT, MANAGEMENT_GROUPS, type ManagementSection }
 import { AppearanceSearch, useManagementHost, type AppearanceTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, useOfferedSections, type ManagementAvailability } from '../management/offered'
 import { writeModelsSource, type ModelsSource } from '../platformUsage'
+import { useWebUiMode } from '../webUiMode'
 
 /** Settings inside sections that search also finds. */
 // `models` opens that half of Models where the tenant has platform models.
@@ -23,6 +24,7 @@ const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSectio
   { label: 'management.anchor.theme', section: 'appearance', keywords: 'theme dark', focus: 'theme' },
   { label: 'management.anchor.instanceName', section: 'appearance', keywords: 'name general', focus: 'instanceName' },
   { label: 'management.anchor.tabIcon', section: 'appearance', keywords: 'icon favicon', focus: 'tabIcon' },
+  { label: 'appearance.timeZone', section: 'appearance', keywords: 'time zone timezone 时区', focus: 'timeZone' },
   { label: 'management.anchor.weixin', section: 'channels', keywords: 'weixin wechat qr' },
   { label: 'management.anchor.oauth', section: 'mcp', keywords: 'oauth' },
   { label: 'management.anchor.agentRules', section: 'agents', keywords: 'rules' },
@@ -66,6 +68,7 @@ type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey
 
 function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean) {
   const { t, locale } = useI18n()
+  const { timeZone } = useWebUiMode()
   return useMemo(() => {
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return null
@@ -78,6 +81,7 @@ function useNavSearch(query: string, sections: readonly ManagementSection[], ava
       if (matches([section, t(sectionLabel(section)), t(SECTION_TEXT[section].description), t(SECTION_TEXT[section].keywords), group ? t(group) : ''])) rows.push({ key: section, section })
     }
     for (const anchor of ANCHORS) {
+      if (anchor.focus === 'timeZone' && !timeZone) continue
       if (anchor.label === 'management.anchor.weixin' && !availability?.weixin) continue
       if (anchor.label === 'management.anchor.exportAgent' && !availability?.transfers?.export) continue
       if (anchor.label === 'management.anchor.importAgent' && !availability?.transfers?.import) continue
@@ -89,7 +93,7 @@ function useNavSearch(query: string, sections: readonly ManagementSection[], ava
     }
     return rows
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, sections, locale, availability, platform])
+  }, [query, sections, locale, availability, platform, timeZone])
 }
 
 function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }: {

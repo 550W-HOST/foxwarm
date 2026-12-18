@@ -219,12 +219,12 @@ internal sealed partial class MessageRouter
         }
     }
 
-    private static string TimerDate(JsonNode? value) =>
+    private string TimerDate(JsonNode? value) =>
         SessionWait.Number(value) is > 0 and var stamp
-            ? DateTimeOffset
-                .FromUnixTimeMilliseconds((long)stamp)
-                .ToString(
-                    "yyyy-MM-dd\'T\'HH:mm:ss.fff\'Z\'",
+            ? runtime.Manager.Clock.TenantZone is { } zone
+                ? MainTimers.LocalDate((long)stamp, zone)
+                : DateTimeOffset.FromUnixTimeMilliseconds((long)stamp).ToString(
+                    "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
                     System.Globalization.CultureInfo.InvariantCulture
                 )
             : "n/a";
@@ -264,7 +264,8 @@ internal sealed partial class MessageRouter
         await command.Reply(
             SessionManager.ExecListText(
                 listed["execs"] as JsonArray ?? [],
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                runtime.Manager.Clock.Zone
             )
         );
     }

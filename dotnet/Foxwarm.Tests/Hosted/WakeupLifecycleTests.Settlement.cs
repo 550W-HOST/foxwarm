@@ -59,7 +59,7 @@ public sealed partial class WakeupLifecycleTests
         var sessions = live.Current.Host.Sessions;
         var owner = await sessions.CreateNamedAsync("main", "cron", null, null);
         await sessions.Timers.CreateAsync(new JsonObject { ["sessionId"] = owner.Id, ["message"] = "carried across failed read",
-            ["cron"] = $"5 {(DateTime.Now.Hour + 4) % 24} * * *" }, ct);
+            ["cron"] = $"5 {(DateTime.UtcNow.Hour + 4) % 24} * * *" }, ct);
         Assert.True(await live.Generations.RetireForPlacementAsync(g1.Id, "move"));
         // Arm a real nomination just ahead of the clock. Its recovery backoff crosses the tick.
         var at = DateTimeOffset.UtcNow.AddSeconds(3).ToUnixTimeMilliseconds();

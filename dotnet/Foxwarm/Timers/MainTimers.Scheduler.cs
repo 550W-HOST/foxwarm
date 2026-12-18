@@ -7,17 +7,15 @@ namespace Foxwarm.Timers;
 
 internal sealed partial class MainTimers
 {
-    private TimerRecord Classify(JsonObject row) => Classify(row, schedulesWakeups);
-
     internal static void ValidatePausedMessage(JsonObject row)
     {
-        var record = Classify(row, schedulesWakeups: false);
+        var record = Classify(row, false, TimeZoneInfo.Local, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         record.StopSource.Dispose();
         if (record.Reason is not null || !record.Ordinary || !record.Paused || record.Internal || TimerArguments.Script(row))
             throw new InvalidDataException("Invalid paused message timer.");
     }
 
-    private static TimerRecord Classify(JsonObject row, bool schedulesWakeups)
+    private static TimerRecord Classify(JsonObject row, bool schedulesWakeups, TimeZoneInfo zone, long now)
     {
         string? reason = null;
         var at = Number(row["at"]);
@@ -83,7 +81,7 @@ internal sealed partial class MainTimers
         {
             try
             {
-                var next = new CronSchedule(cron!, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).Next();
+                var next = new CronSchedule(cron!, now, zone).Next();
                 // An edit already in the save lane may publish after StopFuture. Its durable
                 // replacement then supplies the release deadline without starting a clock.
                 if (schedulesWakeups)
@@ -135,6 +133,7 @@ internal sealed partial class MainTimers
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         long first;
+        TimeZoneInfo zone;
         lock (gate)
         {
             // A paused timer keeps its record but has no clock. Resume replaces the record,
@@ -149,6 +148,7 @@ internal sealed partial class MainTimers
             )
                 return;
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            zone = clock.Zone;
             if (record.Cron && carried is { } occurrence && occurrence.TimerId == record.Id
                 && occurrence.Generation == ScheduleGeneration(record.Row)
                 && Number(record.Row["settledNomination"]) != occurrence.ScheduledAt)
@@ -159,7 +159,7 @@ internal sealed partial class MainTimers
             }
             else
                 first = record.Cron
-                    ? new CronSchedule(Text(record.Row["cron"])!, now).Next()
+                    ? new CronSchedule(Text(record.Row["cron"])!, now, zone).Next()
                     : checked((long)Math.Truncate(Number(record.Row["at"])!.Value));
             record.Next = first;
             record.Clock = completion.Task;
@@ -167,7 +167,7 @@ internal sealed partial class MainTimers
         }
         // Neither registration's model turn nor its mutation/authorization scopes
         // belong to an independently scheduled invocation.
-        MainLog.Detached(() => _ = Task.Run(() => RunClockAsync(record, completion, first)));
+        MainLog.Detached(() => _ = Task.Run(() => RunClockAsync(record, completion, first, zone)));
     }
 
     // Message timers already have a durable queue. A script clock waits before
@@ -194,14 +194,14 @@ internal sealed partial class MainTimers
     private async Task RunClockAsync(
         TimerRecord record,
         TaskCompletionSource completion,
-        long first
+        long first,
+        TimeZoneInfo zone
     )
     {
         try
         {
             var row = record.Row;
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var cron = record.Cron ? new CronSchedule(Text(row["cron"])!, now) : null;
+            var cron = record.Cron;
             var next = first;
             while (!record.StopSource.IsCancellationRequested)
             {
@@ -219,7 +219,7 @@ internal sealed partial class MainTimers
                 Task? predecessor;
                 lock (gate)
                     predecessor =
-                        TimerArguments.Script(row) && cron is null
+                        TimerArguments.Script(row) && !cron
                             ? scriptInvocations.GetValueOrDefault(record.Id)
                             : null;
                 if (predecessor is not null)
@@ -230,13 +230,14 @@ internal sealed partial class MainTimers
                 }
                 var scheduledAt = next;
                 var exhausted = false;
-                if (cron is not null)
+                if (cron)
                 {
                     try
                     {
                         next = new CronSchedule(
                             Text(row["cron"])!,
-                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                            zone
                         ).Next();
                     }
                     catch (Exception error)
@@ -252,6 +253,7 @@ internal sealed partial class MainTimers
                 }
                 TaskCompletionSource? accepted = null;
                 JsonObject? captured = null;
+                TimeZoneInfo? deliveryZone = null;
                 var overlapped = false;
                 // Acquire outside the timer lock: the idle latch checks timer activity while
                 // it holds the generation gate. A refused clock leaves its instant pending.
@@ -280,7 +282,8 @@ internal sealed partial class MainTimers
                         if (TimerArguments.Script(row))
                             scriptInvocations.Add(record.Id, accepted.Task);
                         captured = record.Row;
-                        record.Next = cron is null || exhausted ? null : next;
+                        deliveryZone = clock.Zone;
+                        record.Next = !cron || exhausted ? null : next;
                     }
                 }
                 if (resume is not null)
@@ -291,14 +294,15 @@ internal sealed partial class MainTimers
                     continue;
                 }
                 if (accepted is not null)
-                    _ = FireAsync(record, captured!, accepted, producer, record.NominatedAt == scheduledAt ? scheduledAt : null);
+                    _ = FireAsync(record, captured!, deliveryZone!, accepted, producer,
+                        record.NominatedAt == scheduledAt ? scheduledAt : null);
                 else
                 {
                     using (producer)
                         if (overlapped)
                             await RecordSkippedAsync(record);
                 }
-                if (cron is null || exhausted)
+                if (!cron || exhausted)
                     break;
             }
         }
@@ -318,6 +322,7 @@ internal sealed partial class MainTimers
     private async Task FireAsync(
         TimerRecord record,
         JsonObject captured,
+        TimeZoneInfo zone,
         TaskCompletionSource accepted, IDisposable? producer, long? nominatedAt
     )
     {
@@ -338,7 +343,7 @@ internal sealed partial class MainTimers
                 var payload = (JsonObject)captured.DeepClone();
                 payload["__timerFiredAt"] = firedAt;
                 shutdown.ThrowIfCancellationRequested();
-                outcome = await deliver(payload, shutdown);
+                outcome = await deliver(payload, zone, shutdown);
                 delivered = true;
             }
             catch (OperationCanceledException) when (producerAdmission?.StartupAborted.IsCancellationRequested == true)
@@ -371,7 +376,8 @@ internal sealed partial class MainTimers
                         .First(pair => pair.row is JsonObject item && Text(item["id"]) == record.Id)
                         .position;
                     var row = rows[index]!.AsObject();
-                    if (ReferenceEquals(current, record))
+                    var sameClock = ReferenceEquals(current, record);
+                    if (sameClock)
                     {
                         if (!record.Cron)
                         {
@@ -380,9 +386,13 @@ internal sealed partial class MainTimers
                         }
                         if (nominatedAt is long settled)
                             row["settledNomination"] = settled;
-                        if (delivered || TimerArguments.Script(captured))
-                            row["lastTriggeredAt"] = firedAt;
                     }
+                    // A zone change replaces the cron clock without editing its schedule.
+                    // Keep the firing time, but never settle a nomination on a new clock.
+                    if ((delivered || TimerArguments.Script(captured))
+                        && (sameClock || schedulesWakeups && record.Cron && current.Cron
+                            && ScheduleGeneration(captured) == ScheduleGeneration(row)))
+                        row["lastTriggeredAt"] = firedAt;
                     // An accepted replacement keeps its own schedule but still records
                     // what the earlier invocation did.
                     AppendRun(row, run);
@@ -592,7 +602,7 @@ internal sealed partial class MainTimers
         saveLane.Release();
     }
 
-    internal static string TriggeredMessage(JsonObject timer)
+    internal static string TriggeredMessage(JsonObject timer, TimeZoneInfo zone)
     {
         static string Escape(string value) =>
             value
@@ -603,12 +613,10 @@ internal sealed partial class MainTimers
         var fired = DateTimeOffset.FromUnixTimeMilliseconds(
             (long)Number(timer["__timerFiredAt"])!.Value
         );
-        var local = fired.ToLocalTime();
         var cron =
             Text(timer["cron"]) is string expression && SessionGoal.Trim(expression).Length > 0;
         var body = Text(timer["message"]) ?? "";
-        var time = local.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
-        time = time[..^3] + time[^2..];
+        var time = RuntimeTimeZone.Timestamp(zone, fired);
         var open =
             $"<foxwarm-message type=\"timer\" timerId=\"{Escape(Text(timer["id"])!)}\" mode=\"{(cron ? "cron" : "once")}\" firedAt=\"{fired.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)}\" time=\"{time}\" hint=\"{(cron ? "Scheduled timer fired" : "Timer fired")}\">";
         return open + "\n" + (body.Length == 0 ? "" : body + "\n") + "</foxwarm-message>";
