@@ -264,6 +264,53 @@
         "runId": "tsr_history"
       },
       "text": "output: |-\n  head\n  [historical response pruned; recall msg#3]\n  tail\nstatus: completed\nrunId: tsr_history"
+    },
+    {
+      "name": "returned tool result shows output once",
+      "value": {
+        "status": "completed",
+        "runId": "tsr_tool",
+        "result": {
+          "output": "a\nb\n---\nExit code: 0",
+          "status": "completed",
+          "exitCode": 0,
+          "truncated": false,
+          "content": "a\nb\n"
+        }
+      },
+      "text": "--- return ---\noutput: |-\n  a\n  b\n  ---\n  Exit code: 0\nstatus: completed\nexitCode: 0\ntruncated: false\n---\nstatus: completed\nrunId: tsr_tool"
+    },
+    {
+      "name": "nested tool results keep content unless output starts with it complete",
+      "value": {
+        "status": "completed",
+        "runId": "tsr_tools",
+        "result": [
+          {
+            "output": "x\n---\nExit code: 0",
+            "truncated": false,
+            "content": "x\n"
+          },
+          {
+            "output": "head\n[omitted]\n---",
+            "truncated": false,
+            "content": "head\nmiddle\n"
+          },
+          {
+            "output": "y\n---",
+            "truncated": true,
+            "content": "y"
+          },
+          {
+            "label": "z",
+            "read": {
+              "output": "z\n---\nFile size: 2 bytes.",
+              "content": "z\n"
+            }
+          }
+        ]
+      },
+      "text": "--- return ---\n- output: |-\n    x\n    ---\n    Exit code: 0\n  truncated: false\n- output: |-\n    head\n    [omitted]\n    ---\n  truncated: false\n  content: |\n    head\n    middle\n- output: |-\n    y\n    ---\n  truncated: true\n  content: 'y'\n- label: z\n  read:\n    output: |-\n      z\n      ---\n      File size: 2 bytes.\n---\nstatus: completed\nrunId: tsr_tools"
     }
   ],
   "arguments": [

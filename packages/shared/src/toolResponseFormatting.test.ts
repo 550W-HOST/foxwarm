@@ -10,7 +10,9 @@ test('golden tool response texts', () => {
     assert.equal(formatToolResponsePayload(value), text, name)
   }
   for (const { name, value, text } of fixtures.toolScript) {
+    const native = JSON.stringify(value)
     assert.equal(formatToolScriptExecutionResponse(value), text, name)
+    assert.equal(JSON.stringify(value), native, `${name} (value unchanged)`)
   }
 })
 
