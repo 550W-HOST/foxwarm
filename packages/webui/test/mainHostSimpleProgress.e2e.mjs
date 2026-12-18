@@ -207,6 +207,7 @@ async function scenario(locale) {
     const latest = async () => (await fixture.api('GET', '/api/session-list/topics?limit=20')).body.sessions.find(row => row.id === mail).latestMessageSeq
     await until(async () => await page.evaluate((key, id) => JSON.parse(localStorage.getItem(key) || '{}')[id], 'foxwarm_simple_seen_seq_v1', mail) === await latest(), 'mail is seen up to the request')
     await page.click('[data-simple-menu-trigger]')
+    await page.waitForSelector(`[data-simple-topic="${think}"]`)
     await page.click(`[data-simple-topic="${think}"]`)
     await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${think}"]`)
     await page.click('[data-simple-menu-trigger]')

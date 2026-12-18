@@ -713,10 +713,15 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
             var localList = Parameters(local.Length, busy.Length + waiting.Length);
             var rootList = Parameters(roots.Length, busy.Length + waiting.Length + local.Length);
             // Local owners report their own state; persisted open requests count for the others.
+            // The local rows are found by ID through one list of both groups: an OR of two lists,
+            // one of them empty, makes SQLite read the whole catalog.
+            var localStart =
+                busy.Length + waiting.Length == 0
+                    ? ""
+                    : $"SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}) FROM session_catalog WHERE session_id IN ({Parameters(busy.Length + waiting.Length)})\nUNION ALL ";
             var sql = $"""
 WITH RECURSIVE start(id,parent,is_busy,is_waiting) AS (
-SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}) FROM session_catalog WHERE session_id IN ({busyList}) OR session_id IN ({waitingList})
-UNION ALL SELECT session_id,parent_session_id,0,1 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})),
+{localStart}SELECT session_id,parent_session_id,0,1 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})),
 ancestors(start_id,is_busy,is_waiting,session_id,parent_session_id,trail) AS (
 SELECT id,is_busy,is_waiting,id,parent,'|'||hex(id)||'|' FROM start
 UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id

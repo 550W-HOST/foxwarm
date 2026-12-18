@@ -12,7 +12,7 @@ globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' },
 const { plainActivitySteps, plainCallText } = await loadTypeScriptModule('../src/components/plainActivity.ts')
 const { buildConversationActivitySummary } = await loadTypeScriptModule('../src/components/conversationActivity.ts')
 const { getRuntimeActivityText, getRuntimeStatusView, plainRuntimeLabel } = await loadTypeScriptModule('../src/runtimeStatus.ts')
-const { topicMark, updateSeen, topicNotices, mergeSeen } = await loadTypeScriptModule('../src/topicActivity.ts')
+const { topicMark, nextSeen, topicNotices } = await loadTypeScriptModule('../src/topicActivity.ts')
 
 const call = (id, name, args) => ({ role: 'model', parts: [{ functionCall: { id, name, args } }], __meta: { timestamp: 1 } })
 const result = (id, name, response) => ({ role: 'user', parts: [{ functionResponse: { tool_use_id: id, name, response } }], __meta: { timestamp: 2 } })
@@ -111,24 +111,59 @@ test('topic marks: waiting first, then working, then a reply not yet seen', () =
   assert.equal(topicMark(idle, 4), null)
   // A topic never recorded isn't new.
   assert.equal(topicMark(idle, undefined), null)
+  // A request that failed in the end, while the user looked elsewhere: its error notice moved
+  // the sequence number, but nothing finished.
+  assert.equal(topicMark({ ...idle, runtimeState: { state: 'llm-failed' } }, 3), null)
+  assert.equal(topicMark({ ...idle, runtimeState: { state: 'idle', retry: { final: true } } }, 3), null)
+  const failed = [{ ...idle, id: 'b', displayName: 'Essay', runtimeState: { state: 'llm-failed' } }]
+  assert.deepEqual(topicNotices(new Map([['b', 'running']]), new Map([['b', topicMark(failed[0], 3)]]), failed, 'a', 5), [])
 })
 
 test('seen moves with the open, visible topic and starts at a new topic\'s latest message', () => {
   const topics = [{ id: 'a', latestMessageSeq: 5 }, { id: 'b', latestMessageSeq: 8 }]
-  const first = updateSeen({}, topics, 'a', true)
+  const first = nextSeen({}, {}, topics, 'a', true)
   assert.deepEqual(first, { a: 5, b: 8 })
   const later = [{ id: 'a', latestMessageSeq: 9 }, { id: 'b', latestMessageSeq: 12 }]
-  assert.deepEqual(updateSeen(first, later, 'a', true), { b: 8, a: 9 })
-  // A hidden page sees nothing.
-  assert.equal(updateSeen(first, later, 'a', false), first)
+  const moved = nextSeen(first, first, later, 'a', true)
+  assert.deepEqual(moved, { b: 8, a: 9 })
+  assert.deepEqual(Object.keys(moved), ['b', 'a'])
+  // A hidden page sees nothing, and an unchanged read returns the stored record itself.
+  assert.equal(nextSeen(first, first, later, 'a', false), first)
+  assert.equal(nextSeen(moved, moved, later, 'a', true), moved)
 })
 
 test('tabs share seen positions, which only move forward', () => {
-  const here = { a: 9, b: 3 }
-  // Another tab saw more of b, and less of a: b moves forward, a stays.
-  assert.deepEqual(mergeSeen(here, { a: 5, b: 7, c: 2 }), { a: 9, b: 7, c: 2 })
-  // Nothing further on: the same record, so nothing is written or rendered.
-  assert.equal(mergeSeen(here, { a: 9, b: 1 }), here)
+  // This tab saw more of b than storage holds, and less of a: b moves forward, a stays.
+  assert.deepEqual(nextSeen({ a: 9, b: 3, c: 2 }, { a: 5, b: 7 }, [], null, false), { a: 9, c: 2, b: 7 })
+  // Nothing further on: the stored record itself, so nothing is written.
+  const stored = { a: 9, b: 3 }
+  assert.equal(nextSeen(stored, { a: 9, b: 1 }, [], null, false), stored)
+})
+
+test('a full seen record keeps the topics just seen and stays put when nothing changes', () => {
+  const full = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`t${index + 1}`, 1]))
+  // Opening t1, the first stored topic, moves it last.
+  const opened = nextSeen(full, full, [{ id: 't1', latestMessageSeq: 5 }], 't1', true)
+  assert.equal(Object.keys(opened).length, 100)
+  assert.equal(Object.keys(opened).at(-1), 't1')
+  assert.equal(opened.t1, 5)
+  // A new topic takes the place of the oldest one, not of t1, and the list read keeps its topics.
+  const listed = [{ id: 't1', latestMessageSeq: 5 }, { id: 't2', latestMessageSeq: 1 }, { id: 't101', latestMessageSeq: 3 }]
+  const met = nextSeen(opened, opened, listed, 't101', true)
+  assert.equal(Object.keys(met).length, 100)
+  assert.equal(met.t1, 5)
+  assert.equal(met.t2, 1)
+  assert.equal(met.t3, undefined)
+  assert.equal(Object.keys(met).at(-1), 't101')
+  // A tab that still remembers the dropped topic doesn't bring it back.
+  assert.equal(nextSeen(met, { ...met, t3: 7 }, listed, 't101', true), met)
+  // Repeated reads with nothing new write nothing.
+  assert.equal(nextSeen(met, met, listed, 't101', true), met)
+  // A topic that went past the limit isn't kept past it either.
+  const over = { ...full, t101: 1, t102: 1 }
+  const trimmed = nextSeen(over, over, [], null, false)
+  assert.deepEqual(Object.keys(trimmed), Object.keys(over).slice(2))
+  assert.equal(nextSeen(trimmed, trimmed, [], null, false), trimmed)
 })
 
 test('a notice when another topic finishes or starts waiting, not for the open one', () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { webUiRealtime } from './realtime'
-import { progressState, type SubtreeSession } from './simpleTopic'
+import { fetchTopics, progressState, type SubtreeSession } from './simpleTopic'
 
 /**
  * Simple mode's view of the other topics: which are working, which wait for the user and which
@@ -9,8 +9,8 @@ import { progressState, type SubtreeSession } from './simpleTopic'
  * the topic's latest message sequence number while the user had it open, so a reply that arrived
  * while the page was closed, or while another topic was open, still counts as new. Unlike the
  * topic's last activity time, which only input moves, the sequence number moves with every
- * reply. A topic first met here counts as seen up to that moment. Tabs share the record: each
- * topic's position only moves forward.
+ * reply. A topic first met here counts as seen up to that moment. Tabs share the stored record,
+ * which only `nextSeen` advances and bounds.
  */
 export type TopicMark = 'running' | 'waiting' | 'new'
 
@@ -27,56 +27,71 @@ const MAX_SEEN = 100
 const REFRESH_DELAY_MS = 400
 const POLL_MS = 15_000
 
-export function loadSeen(): Record<string, number> {
+/** The stored record, or null where this browser keeps no storage. */
+export function loadSeen(): Record<string, number> | null {
   try {
     const value = JSON.parse(localStorage.getItem(SIMPLE_SEEN_STORAGE_KEY) || '{}')
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
     return Object.fromEntries(Object.entries(value).filter(([, at]) => typeof at === 'number')) as Record<string, number>
-  } catch { return {} }
+  } catch { return null }
 }
 
 function storeSeen(seen: Record<string, number>) {
-  try { localStorage.setItem(SIMPLE_SEEN_STORAGE_KEY, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-MAX_SEEN)))) } catch { /* storage unavailable */ }
+  try { localStorage.setItem(SIMPLE_SEEN_STORAGE_KEY, JSON.stringify(seen)) } catch { /* storage unavailable */ }
 }
 
-/** `base` with every position `other` has further on; `base` itself when `other` adds nothing. */
-export function mergeSeen(base: Record<string, number>, other: Record<string, number>): Record<string, number> {
-  let next = base
-  for (const [id, seq] of Object.entries(other)) {
-    if (base[id] !== undefined && base[id] >= seq) continue
-    if (next === base) next = { ...base }
-    next[id] = seq
-  }
-  return next
-}
-
-/** A topic's mark: waiting for the user first (itself or its background work), then working, then new. */
-export function topicMark(topic: TopicActivityRow, seenSeq: number | undefined): TopicMark | null {
-  const state = progressState(topic)
-  if (state === 'waiting' || (topic.backgroundWaiting ?? 0) > 0) return 'waiting'
-  if (state === 'running' || (topic.backgroundBusy ?? 0) > 0) return 'running'
-  if (seenSeq !== undefined && (topic.latestMessageSeq ?? 0) > seenSeq) return 'new'
-  return null
+function sameSeen(a: Record<string, number>, b: Record<string, number>) {
+  const ids = Object.keys(a)
+  return ids.length === Object.keys(b).length && ids.every(id => a[id] === b[id])
 }
 
 /**
- * The seen record after a read: the open topic is seen up to its latest message while the page is
- * visible, and a topic met for the first time is seen up to its latest message. Returns the same
- * object when nothing changed.
+ * The one seen record, kept by this tab and written to storage, after a read. It starts from the
+ * stored record, which tabs share, and takes this tab's further positions for the topics still in
+ * it. The open topic, while the page is visible, is then seen up to its latest message, and a
+ * topic met for the first time up to its current one. A topic whose position moved goes last;
+ * past MAX_SEEN the first ones go, never a topic just read. Returns `stored` itself when nothing
+ * changed, so nothing is written.
  */
-export function updateSeen(seen: Record<string, number>, topics: readonly TopicActivityRow[], openTopicId: string | null, visible: boolean): Record<string, number> {
-  let next = seen
+export function nextSeen(stored: Record<string, number>, memory: Record<string, number>, topics: readonly TopicActivityRow[], openTopicId: string | null, visible: boolean): Record<string, number> {
+  let next = stored
+  const move = (id: string, seq: number) => {
+    if (next === stored) next = { ...stored }
+    delete next[id]
+    next[id] = seq
+  }
+  for (const [id, seq] of Object.entries(memory)) if (stored[id] !== undefined && seq > stored[id]) move(id, seq)
   for (const topic of topics) {
     const last = topic.latestMessageSeq ?? 0
-    const current = seen[topic.id]
-    const open = topic.id === openTopicId && visible
-    if (current === undefined || (open && last > current)) {
-      if (next === seen) next = { ...seen }
-      delete next[topic.id]
-      next[topic.id] = open || current === undefined ? last : current
+    const current = next[topic.id]
+    if (current === undefined || (topic.id === openTopicId && visible && last > current)) move(topic.id, last)
+  }
+  const ids = Object.keys(next)
+  if (ids.length > MAX_SEEN) {
+    const listed = new Set(topics.map(topic => topic.id))
+    let excess = ids.length - MAX_SEEN
+    if (next === stored) next = { ...stored }
+    for (const id of ids) {
+      if (excess === 0) break
+      if (listed.has(id)) continue
+      delete next[id]
+      excess--
     }
   }
   return next
+}
+
+/**
+ * A topic's mark: waiting for the user first (itself or its background work), then working, then
+ * new. A topic whose request failed has no reply to show, so it gets no mark.
+ */
+export function topicMark(topic: TopicActivityRow, seenSeq: number | undefined): TopicMark | null {
+  const state = progressState(topic)
+  if (state === 'waiting' || (topic.backgroundWaiting ?? 0) > 0) return 'waiting'
+  if (state === 'failed') return null
+  if (state === 'running' || (topic.backgroundBusy ?? 0) > 0) return 'running'
+  if (seenSeq !== undefined && (topic.latestMessageSeq ?? 0) > seenSeq) return 'new'
+  return null
 }
 
 /** Something to tell the user about another topic: it finished, or it waits for them. */
@@ -94,11 +109,9 @@ export function topicNotices(previous: ReadonlyMap<string, TopicMark | null>, ma
   return notices
 }
 
-async function fetchTopicActivity(signal: AbortSignal): Promise<TopicActivityRow[]> {
-  const response = await fetch(`${API_BASE_PATH}/session-list/topics?limit=20`, { signal })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const data = await response.json().catch(() => ({}))
-  const topics: TopicActivityRow[] = Array.isArray(data?.sessions) ? data.sessions.filter((row: unknown): row is TopicActivityRow => !!row && typeof (row as TopicActivityRow).id === 'string') : []
+// The topics the menu lists: the same read, without empty topics other than the open one.
+async function fetchTopicActivity(openTopicId: string | null, signal: AbortSignal): Promise<TopicActivityRow[]> {
+  const topics = await fetchTopics(20, signal, { empty: 'hide', current: openTopicId }) as TopicActivityRow[]
   if (!topics.length) return topics
   const busy = await fetch(`${API_BASE_PATH}/session-list/descendant-activity`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: topics.map(topic => topic.id) }), signal,
@@ -115,10 +128,15 @@ async function fetchTopicActivity(signal: AbortSignal): Promise<TopicActivityRow
  */
 export function useTopicActivity(openTopicId: string | null) {
   const [topics, setTopics] = useState<TopicActivityRow[]>([])
-  const [seen, setSeen] = useState<Record<string, number>>(loadSeen)
+  const [seen, setSeen] = useState<Record<string, number>>(() => loadSeen() ?? {})
   const seenRef = useRef(seen)
-  const adoptSeen = useCallback((next: Record<string, number>) => {
-    if (next === seenRef.current) return
+  // The one path for the record: this tab keeps what `nextSeen` returns and writes it only when
+  // it differs from what storage holds.
+  const settleSeen = useCallback((topics: readonly TopicActivityRow[], openTopicId: string | null, visible: boolean) => {
+    const stored = loadSeen()
+    const next = nextSeen(stored ?? seenRef.current, seenRef.current, topics, openTopicId, visible)
+    if (stored && next !== stored) storeSeen(next)
+    if (sameSeen(next, seenRef.current)) return
     seenRef.current = next
     setSeen(next)
   }, [])
@@ -134,7 +152,7 @@ export function useTopicActivity(openTopicId: string | null) {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchTopicActivity(controller.signal).then(setTopics).catch(() => { /* Keep the last read. */ })
+    fetchTopicActivity(openTopicId, controller.signal).then(setTopics).catch(() => { /* Keep the last read. */ })
     return () => controller.abort()
   }, [nonce, openTopicId])
 
@@ -155,20 +173,13 @@ export function useTopicActivity(openTopicId: string | null) {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', visible) }
   }, [reload])
 
-  // The open topic is seen while the page is visible. Other tabs share the record: positions
-  // only move forward, and storage is written only when this tab moves one.
+  // The open topic is seen while the page is visible; another tab's write is taken up as it comes.
+  useEffect(() => { settleSeen(topics, openTopicId, document.visibilityState === 'visible') }, [topics, openTopicId, settleSeen])
   useEffect(() => {
-    const stored = loadSeen()
-    const next = updateSeen(mergeSeen(seenRef.current, stored), topics, openTopicId, document.visibilityState === 'visible')
-    const merged = mergeSeen(stored, next)
-    if (merged !== stored) storeSeen(merged)
-    adoptSeen(next)
-  }, [topics, openTopicId, adoptSeen])
-  useEffect(() => {
-    const changed = (event: StorageEvent) => { if (event.key === SIMPLE_SEEN_STORAGE_KEY) adoptSeen(mergeSeen(seenRef.current, loadSeen())) }
+    const changed = (event: StorageEvent) => { if (event.key === SIMPLE_SEEN_STORAGE_KEY) settleSeen([], null, false) }
     window.addEventListener('storage', changed)
     return () => window.removeEventListener('storage', changed)
-  }, [adoptSeen])
+  }, [settleSeen])
 
   const marks = useMemo(() => new Map(topics.map(topic => [topic.id, topic.id === openTopicId ? null : topicMark(topic, seen[topic.id])])), [topics, seen, openTopicId])
   useEffect(() => {
