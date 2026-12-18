@@ -141,13 +141,13 @@ test('signed out offers both providers; spaces open through the grant route', as
     assert.equal(await page.$eval('#providerGithub', link => link.getAttribute('href')), '/signin?provider=github')
     assert.equal(await page.$eval('#providerGoogle', link => link.getAttribute('href')), '/signin?provider=google')
     assert.equal(await visible(page, '#account'), false)
-    // It explains before asking: the examples and the Beta terms come before the providers, with the
-    // help and self-hosting links, all within one desktop screen.
+    // It explains before asking: the examples and the Beta terms come before the providers, and both
+    // providers are in the first desktop screen. The footer links may fall below it with wider fonts.
     for (const selector of ['#eyebrow', '.accounts-examples', '.accounts-terms', '#signinWhy', '#links']) assert.equal(await visible(page, selector), true, selector)
     assert.equal(await page.$$eval('.accounts-examples li', items => items.length), 3)
     assert.equal(await page.evaluate(() => !!(document.querySelector('.accounts-terms').compareDocumentPosition(document.querySelector('#signin')) & Node.DOCUMENT_POSITION_FOLLOWING)), true)
     assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/docs/', 'https://foxwarm.net/'])
-    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true, 'one desktop screen')
+    assert.deepEqual(await page.$$eval('#signin .login-provider', links => links.map(link => { const box = link.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight })), [true, true], 'providers in the first desktop screen')
   } finally { await done() }
   ;({ page, done } = await open({ locale: 'zh-CN' }))
   try {
