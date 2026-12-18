@@ -9,11 +9,15 @@ import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Globe, Hour
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
-  clearMessageAttachmentDraft,
   createMessageAttachmentDrafts,
   getMessageAttachmentFile,
+  noteMessageAttachmentRefs,
+  removeMessageAttachmentDraft,
   setMessageAttachmentFile,
 } from '../messageAttachmentDrafts'
+import { sendFailureText, type SendResult } from '../sendFailure'
+import { isKnownCommand } from '../commandIngress'
+import { beginSubmission, finishSubmission, getSessionSendState, newClientMessageId, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
 import {
   applySlashCommandSuggestion,
   getSlashCommandCompletion,
@@ -23,7 +27,7 @@ import {
 import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
 import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
-import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineComposerEditor'
+import InlineComposerEditor, { type DraftEdit, type InlineComposerEditorHandle } from './InlineComposerEditor'
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
 import { shouldShowImageInputHint } from '../imageInputSupport'
@@ -34,11 +38,12 @@ import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import FrozenAgentLine from './FrozenAgentLine'
 import { useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
-  clearComposerDraft,
   getPlainComposerDraftText,
   loadComposerDraft,
   makePlainComposerDraft,
   persistComposerDraft,
+  prependSubmittedDraft,
+  removeSubmittedDraft,
   serializeComposerDraft,
   type ComposerDraft,
   type ComposerAttachmentSegment,
@@ -119,7 +124,7 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
-  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => Promise<boolean>
+  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }) => Promise<SendResult>
   /** Offers the delivery choices (without waking, when idle) beside Send. */
   sendDeliveryChoices?: boolean
   onCreateStreamingTranscriber: (options: {
@@ -838,7 +843,12 @@ const ChatComposer = memo(function ChatComposer({
   // Simple mode's paused notice reads again on its own.
   useFrozenRecheck(agentFrozen && !simple)
   const unavailable = sessionMissing || agentFrozen
-  const loadedDraft = useMemo(() => loadComposerDraft(sessionId), [sessionId])
+  const loadedDraft = useMemo(() => {
+    const draft = loadComposerDraft(sessionId)
+    // Chips of the saved draft can come back by undo after they are removed: their refs stay taken.
+    noteMessageAttachmentRefs(sessionId, draft.segments.flatMap(segment => segment.type === 'attachment' ? [segment.ref] : []))
+    return draft
+  }, [sessionId])
   const [draftState, setDraftState] = useState<{ sessionId: string; draft: ComposerDraft }>(() => ({ sessionId, draft: loadedDraft }))
   const draft = draftState.sessionId === sessionId ? draftState.draft : loadedDraft
   const [draftPersistenceError, setDraftPersistenceError] = useState<string | null>(null)
@@ -913,7 +923,7 @@ const ChatComposer = memo(function ChatComposer({
       const current = editorRef.current?.flushForSubmit() || draftRef.current
       const saved = persistDraftSafely(sessionId, current)
       // Text persistence cannot recover file bytes or an active capture/send.
-      if (!saved || recordingLockRef.current || submitInFlightRef.current
+      if (!saved || recordingLockRef.current
         || current.segments.some(segment => segment.type === 'attachment')) event.preventDefault()
     }
     window.addEventListener(BEFORE_UPDATE_RELOAD, beforeReload)
@@ -922,6 +932,7 @@ const ChatComposer = memo(function ChatComposer({
 
   const commitDraft = useCallback((nextDraft: ComposerDraft, targetSessionId = sessionId) => {
     persistDraftSafely(targetSessionId, nextDraft)
+    noteDraftChange(targetSessionId, nextDraft)
     if (activeSessionIdRef.current !== targetSessionId) return
     draftRef.current = nextDraft
     setDraftState({ sessionId: targetSessionId, draft: nextDraft })
@@ -1142,9 +1153,46 @@ const ChatComposer = memo(function ChatComposer({
   const showAudioInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowAudioInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
+  // A Session's sends live outside this instance (composerSubmissions): a send in flight keeps Send
+  // disabled across remounts, and its answer edits whichever composer shows the Session then.
+  const sendState = useSessionSendState(sessionId)
+  const visibleSendFailure = sendState.failure
+
+  // The mounted composer of a Session takes failed sends back and drops ones that arrived after
+  // all ([D-webui-send-failure]); without one, the store edits the saved draft.
+  const editWhenIdle = useCallback((targetSessionId: string, edit: DraftEdit, onDone: (draft: ComposerDraft) => void, fallback: () => void) => {
+    const editor = editorRef.current
+    if (!editor || activeSessionIdRef.current !== targetSessionId) { fallback(); return }
+    editor.editWhenIdle(edit, draft => {
+      if (draft === 'detached') { fallback(); return }
+      if (!draft) return
+      onDone(draft)
+      commitDraft(draft, targetSessionId)
+      if (activeSessionIdRef.current === targetSessionId) setDismissedSlashQuery(null)
+    })
+  }, [commitDraft])
+  useEffect(() => registerLiveComposer(sessionId, {
+    restore: (content, done) => editWhenIdle(sessionId, current => {
+      const { draft, offset } = prependSubmittedDraft(content.draft, current)
+      return { draft, caretShift: offset }
+    }, () => { restoreSubmittedFiles(sessionId, content); done() }, () => { restoreToStoredDraft(sessionId, content); done() }),
+    removeConfirmed: content => {
+      let remainder: ComposerDraft | null = null
+      editWhenIdle(sessionId, current => {
+        remainder = removeSubmittedDraft(current, content.draft)
+        return remainder && { draft: remainder, caretShift: serializeComposerDraft(remainder).length - serializeComposerDraft(current).length }
+      }, draft => releaseConfirmedFiles(sessionId, content, draft), () => {
+        const stored = removeSubmittedDraft(loadComposerDraft(sessionId), content.draft)
+        if (!stored) return
+        releaseConfirmedFiles(sessionId, content, stored)
+        persistDraftSafely(sessionId, stored)
+      })
+    },
+  }), [editWhenIdle, persistDraftSafely, sessionId])
+
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
-    if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current) return
+    if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current || getSessionSendState(sessionId).sending) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
     if (!submittedInput.trim() && attachmentSegments.length === 0) return
@@ -1154,38 +1202,32 @@ const ChatComposer = memo(function ChatComposer({
     }
 
     const targetSessionId = sessionId
+    const attachments = availableAttachments
+    // Known commands carry no client ID; other sends are saved with theirs while in flight.
+    const clientMessageId = isKnownCommand(submittedInput.trim()) ? undefined : newClientMessageId()
+    const submission = beginSubmission(targetSessionId, { draft: submittedDraft, files: attachments }, clientMessageId)
+    if (!submission) return
+    // The submitted content leaves the draft now; a failure puts it back.
+    const focused = !!rootRef.current?.contains(document.activeElement)
+    for (const { ref } of attachments) removeMessageAttachmentDraft(targetSessionId, ref)
+    const empty = makePlainComposerDraft()
+    editorRef.current?.replaceDraft(empty, focused)
+    commitDraft(empty, targetSessionId)
+    setDismissedSlashQuery(null)
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
     const focusRequest = origin && rootRef.current?.contains(origin) ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
     submitInFlightRef.current = true
-    let accepted = false
+    let result: SendResult = { accepted: false }
     try {
-      accepted = await onSend({ text: submittedInput.trim(), attachments: availableAttachments, ...(delivery === 'now' ? {} : { delivery }) })
+      result = await onSend({ text: submittedInput.trim(), attachments, ...(clientMessageId ? { clientMessageId } : {}), ...(delivery === 'now' ? {} : { delivery }) })
     } finally {
       submitInFlightRef.current = false
-      if (!accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null
+      if (!result.accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null
+      finishSubmission(targetSessionId, submission, result)
     }
-    if (!accepted) return
-    if (focusRequest) focusRequest.accepted = true
-
-    clearMessageAttachmentDraft(targetSessionId)
-    if (activeSessionIdRef.current === targetSessionId) {
-      const emptyDraft = makePlainComposerDraft()
-      draftRef.current = emptyDraft
-      setDraftState({ sessionId: targetSessionId, draft: emptyDraft })
-      editorRef.current?.replaceDraft(emptyDraft)
-      setDismissedSlashQuery(null)
-    }
-    try {
-      clearComposerDraft(targetSessionId)
-      if (activeSessionIdRef.current === targetSessionId) setDraftPersistenceError(null)
-    } catch (error) {
-      console.error('Failed to clear composer draft:', error)
-      if (activeSessionIdRef.current === targetSessionId) {
-        setDraftPersistenceError(t('composer.draft.clearFailed'))
-      }
-    }
-  }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, unavailable])
+    if (result.accepted && focusRequest) focusRequest.accepted = true
+  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, onSend, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
@@ -1595,6 +1637,17 @@ const ChatComposer = memo(function ChatComposer({
         )}
 
         {aboveInput}
+        {visibleSendFailure && (
+          <div role="alert" data-composer-send-failure={visibleSendFailure.kind} className="mb-3 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/20">
+            {sendFailureText(visibleSendFailure)}
+            {visibleSendFailure.kind !== 'network' && visibleSendFailure.detail && (
+              <details className="mt-1 text-xs text-fw-text-muted">
+                <summary className="w-fit cursor-pointer hover:text-fw-text-strong">{t('timeline.notice.details')}</summary>
+                <p className="mt-1 whitespace-pre-wrap break-words">{visibleSendFailure.detail}</p>
+              </details>
+            )}
+          </div>
+        )}
         <div className="foxwarm-chat-composer-form-anchor relative">
           {showSlashCommandMenu && (
             <div className="absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex max-h-[min(20rem,calc(100vh-1rem))] flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-canvas" data-slash-command-overlay="true">
@@ -1659,6 +1712,7 @@ const ChatComposer = memo(function ChatComposer({
 
           <form
             onSubmit={handleSubmit}
+            aria-busy={sendState.sending || undefined}
             className={`foxwarm-chat-composer-form rounded-[30px] border border-fw-border/90 bg-fw-surface-sunken/75 shadow-[var(--foxwarm-panel-shadow)] backdrop-blur-[5px] transition focus-within:border-fw-border-strong focus-within:bg-fw-surface/92 dark:border-fw-border/90 dark:bg-fw-surface/70 dark:focus-within:border-fw-border-strong dark:focus-within:bg-fw-surface/92 ${
               isDragging ? 'border-fw-accent-border dark:border-fw-accent-border' : ''
             }`}
@@ -1678,7 +1732,7 @@ const ChatComposer = memo(function ChatComposer({
         <ComposerAttachmentGrid key={sessionId}
           attachments={attachmentSegments}
           resolveFile={ref => getMessageAttachmentFile(sessionId, ref)}
-          disabled={loading || unavailable || recordingLocked}
+          disabled={unavailable || recordingLocked}
           onOpen={ref => editorRef.current?.openAttachment(ref)}
           onRemove={ref => editorRef.current?.removeAttachment(ref)}
         />
@@ -1686,7 +1740,9 @@ const ChatComposer = memo(function ChatComposer({
           ref={editorRef}
           draftId={sessionId}
           value={draft}
-          disabled={loading || unavailable || recordingLocked}
+          // Editing continues while a send is in flight; only Send waits for it, and the
+          // accepted send takes just its own content out of the draft.
+          disabled={unavailable || recordingLocked}
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
             // Simple mode's paused notice already says why, without naming Agents.
@@ -1784,7 +1840,7 @@ const ChatComposer = memo(function ChatComposer({
           </div>
           {sendDeliveryChoices && !showStop && <button
             type="button"
-            disabled={unavailable || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            disabled={unavailable || recordingLocked || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
             className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
@@ -1809,7 +1865,7 @@ const ChatComposer = memo(function ChatComposer({
               if (serializeComposerDraft(current).trim() || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
-            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
+            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
             className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()

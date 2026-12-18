@@ -47,6 +47,50 @@ export function serializeComposerDraft(draft: ComposerDraft): string {
   }).join('')
 }
 
+/** Separates restored content from text the user wrote while it was being sent. */
+const RESTORE_SEPARATOR = '\n'
+
+/**
+ * Puts the content of a failed send back in front of `current` (what the user wrote meanwhile),
+ * separated by a line break. `offset` is how far the existing content moved.
+ */
+export function prependSubmittedDraft(submitted: ComposerDraft, current: ComposerDraft): { draft: ComposerDraft; offset: number } {
+  const hasCurrent = serializeComposerDraft(current).trim().length > 0 || current.segments.some(segment => segment.type !== 'text')
+  if (!hasCurrent) return { draft: makeComposerDraft(submitted.segments), offset: serializeComposerDraft(submitted).length }
+  const draft = makeComposerDraft([...submitted.segments, { type: 'text', text: RESTORE_SEPARATOR }, ...current.segments])
+  return { draft, offset: serializeComposerDraft(submitted).length + RESTORE_SEPARATOR.length }
+}
+
+/**
+ * What remains of `current` once restored content that arrived after all is taken off its start,
+ * with the whitespace after it. Null unless `current` starts with exactly that content, ending at
+ * whitespace or the end of the draft: anything edited in it means the draft is the user's now.
+ */
+export function removeSubmittedDraft(current: ComposerDraft, submitted: ComposerDraft): ComposerDraft | null {
+  const sent = normalizeComposerDraftSegments(submitted.segments)
+  const live = normalizeComposerDraftSegments(current.segments)
+  if (sent[sent.length - 1]?.type === 'text' && (sent[sent.length - 1] as ComposerTextSegment).text === '') sent.pop()
+  let rest: ComposerDraftSegment[] = live.slice(sent.length)
+  for (let index = 0; index < sent.length; index++) {
+    const expected = sent[index], actual = live[index]
+    if (!actual || actual.type !== expected.type) return null
+    if (expected.type === 'text') {
+      const text = (actual as ComposerTextSegment).text
+      if (index < sent.length - 1 ? text !== expected.text : !text.startsWith(expected.text)) return null
+      if (index === sent.length - 1) rest = [{ type: 'text', text: text.slice(expected.text.length) }, ...rest]
+    } else if (expected.type === 'pasted-text') {
+      if ((actual as ComposerPastedTextSegment).id !== expected.id || (actual as ComposerPastedTextSegment).text !== expected.text) return null
+    } else if ((actual as ComposerAttachmentSegment).ref !== expected.ref) return null
+  }
+  const following = serializeComposerDraft(makeComposerDraft(rest))
+  if (following && !/^\s/.test(following)) return null
+  if (rest[0]?.type === 'text') rest[0] = { type: 'text', text: rest[0].text.replace(/^\s+/, '') }
+  const remainder = makeComposerDraft(rest)
+  return serializeComposerDraft(remainder).trim() || remainder.segments.some(segment => segment.type !== 'text')
+    ? remainder
+    : makePlainComposerDraft()
+}
+
 export function getPlainComposerDraftText(draft: ComposerDraft): string | null {
   return draft.segments.length === 1 && draft.segments[0].type === 'text'
     ? draft.segments[0].text
@@ -86,6 +130,11 @@ function isStructuredDraft(value: unknown): value is ComposerDraft {
       && Number.isFinite(item.size)
       && item.size >= 0
   })
+}
+
+/** A draft from storage in the saved shape (`{ version, segments }`), or null when malformed. */
+export function parseStoredComposerDraft(value: unknown): ComposerDraft | null {
+  return isStructuredDraft(value) ? makeComposerDraft(value.segments) : null
 }
 
 export function loadComposerDraft(sessionId: string): ComposerDraft {

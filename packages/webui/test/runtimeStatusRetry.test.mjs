@@ -69,3 +69,28 @@ test('a foreground compaction planner retry offers Retry now; a background one s
   assert.equal(background.secondary, true)
   assert.ok(!background.retryWaitId)
 })
+
+test('a final request failure is explained in the interface language; the original stays in Details', async () => {
+  const en = await catalog('timeline')
+  const failure = (retry, text = 'LLM Error: provider text') => getSessionNotice({ role: 'model', modelVisible: false, parts: [{ text }],
+    __meta: { seq: 7, noticeType: 'llm-retry', retry: { attempt: 1, maxRetries: 6, final: true, modelId: 'custom/gpt-x', ...retry } } })
+  const denied = failure({ kind: 'http-error', status: '403', cause: 'permission', explanation: 'The custom provider denied access to the model gpt-x.' })
+  assert.equal(denied.id, 'retry:7')
+  assert.equal(denied.summary, en.text('timeline.notice.cause.permission', { model: 'custom/gpt-x' }))
+  assert.equal(denied.details, 'LLM Error: provider text')
+  assert.equal(denied.action, 'open-model-settings')
+  assert.equal(failure({ cause: 'model-not-found' }).summary, en.text('timeline.notice.cause.modelNotFound', { model: 'custom/gpt-x' }))
+  assert.equal(failure({ cause: 'authentication' }).summary, en.text('timeline.notice.cause.authentication'))
+  assert.equal(failure({ cause: 'missing-api-key' }).summary, en.text('timeline.notice.cause.missingApiKey'))
+  assert.equal(failure({ cause: 'something-new' }).summary, en.text('timeline.notice.cause.rejected'))
+  // Not a configuration problem: no settings action, and the next step is to try again.
+  const busy = failure({ kind: 'http-error', status: '429' })
+  assert.equal(busy.summary, en.text('timeline.notice.failure.busy'))
+  assert.equal(busy.action, undefined)
+  assert.equal(failure({ kind: 'http-error', status: '502' }).summary, en.text('timeline.notice.failure.serverError'))
+  // A request error can be a timeout or an in-stream refusal too: no guess at the connection.
+  assert.equal(failure({ kind: 'request-error' }).summary, en.text('timeline.notice.requestIncomplete'))
+  assert.equal(failure({ kind: 'response-error' }).summary, en.text('timeline.notice.requestIncomplete'))
+  // A retry that will be attempted again keeps the short warning.
+  assert.equal(failure({ final: false, kind: 'http-error', status: '500' }).summary, en.text('timeline.notice.attemptFailed'))
+})

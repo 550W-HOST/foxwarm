@@ -43,26 +43,50 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   if (message.__meta?.noticeType !== 'llm-retry' || !message.parts.every(part => typeof part.text === 'string' && Object.keys(part).every(key => key === 'text'))) return null
   const retry = message.__meta.retry
   const final = retry?.final === true
+  // The provider's and the server's own text stays in Details, untranslated.
   const details = message.parts.map(part => part.text).join('\n').slice(0, 32768)
-  // A final key, access or model-ID rejection names its cause and leads to model settings.
-  const explanation = final && typeof retry?.cause === 'string' && typeof retry?.explanation === 'string' && retry.explanation.trim()
-    ? retry.explanation.trim().slice(0, 240)
-    : null
+  const configuration = final && typeof retry?.cause === 'string'
   return withPlatformFailure({
     version: 1, id: `retry:${message.__meta.seq || message.__meta.timestamp || 'legacy'}`,
     source: 'model-request', severity: final ? 'error' : 'warning', title: final ? t('runtimeStatus.failed') : t('timeline.notice.retryTitle'),
-    summary: explanation ? t('timeline.notice.checkModelSettings', { explanation }) : final ? t('timeline.notice.requestIncomplete') : t('timeline.notice.attemptFailed'),
+    summary: final ? finalFailureSummary(retry) : t('timeline.notice.attemptFailed'),
     ...(details ? { details } : {}),
-    ...(explanation ? { action: 'open-model-settings' as const } : {}),
+    // A key, access or model-ID rejection leads to model settings.
+    ...(configuration ? { action: 'open-model-settings' as const } : {}),
   }, retry)
 }
 
-export function getLastSessionFailure(messages: readonly Message[]): { title: string; details?: string } | null {
+interface FinalFailure {
+  cause?: unknown
+  kind?: unknown
+  status?: unknown
+  modelId?: unknown
+}
+
+/** What went wrong and what to do next, from the structured retry metadata, in the interface language. */
+export function finalFailureSummary(retry?: FinalFailure): string {
+  const model = typeof retry?.modelId === 'string' && retry.modelId.trim() ? retry.modelId.trim().slice(0, 120) : null
+  switch (retry?.cause) {
+    case 'missing-api-key': return t('timeline.notice.cause.missingApiKey')
+    case 'authentication': return t('timeline.notice.cause.authentication')
+    case 'permission': return model ? t('timeline.notice.cause.permission', { model }) : t('timeline.notice.cause.rejected')
+    case 'model-not-found': return model ? t('timeline.notice.cause.modelNotFound', { model }) : t('timeline.notice.cause.rejected')
+  }
+  if (typeof retry?.cause === 'string') return t('timeline.notice.cause.rejected')
+  const status = Number(retry?.status)
+  if (status === 429) return t('timeline.notice.failure.busy')
+  if (status >= 500 && status <= 599) return t('timeline.notice.failure.serverError')
+  // `request-error` also covers timeouts, egress refusals and in-stream rejections, so it gets
+  // the general explanation rather than a guess at the connection.
+  return t('timeline.notice.requestIncomplete')
+}
+
+export function getLastSessionFailure(messages: readonly Message[]): { noticeId: string; title: string; details?: string } | null {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (message.__meta?.temporary || message.__meta?.optimistic || message.__meta?.compactPreview) continue
     const notice = getSessionNotice(message)
-    if (notice) return notice.severity === 'error' ? { title: notice.title, details: platformFailureText(message.__meta?.retry) ?? notice.details } : null
+    if (notice) return notice.severity === 'error' ? { noticeId: notice.id, title: notice.title, details: platformFailureText(message.__meta?.retry) ?? notice.details } : null
     if (message.modelVisible === false) continue
     return null
   }

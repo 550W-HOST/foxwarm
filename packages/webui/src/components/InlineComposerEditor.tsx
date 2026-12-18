@@ -33,6 +33,8 @@ import { formatCount } from '../i18n/format'
 
 const NO_DRAFT_IMAGES: readonly ImageGalleryEntry[] = []
 
+export type DraftEdit = (current: ComposerDraft) => { draft: ComposerDraft; caretShift: number } | null
+
 export interface InlineComposerEditorHandle {
   focus: () => void
   focusEnd: () => void
@@ -41,6 +43,12 @@ export interface InlineComposerEditorHandle {
   openAttachment: (ref: string) => void
   removeAttachment: (ref: string) => void
   replaceDraft: (draft: ComposerDraft, focusEnd?: boolean) => void
+  /**
+   * Replaces the draft with `edit(current)` once no composition, transcription or pasted-text
+   * editor is open, as a fresh editor state with the caret moved by `caretShift`. `done` gets the
+   * new draft, null when `edit` declined, or 'detached' when the editor went away first.
+   */
+  editWhenIdle: (edit: DraftEdit, done: (draft: ComposerDraft | null | 'detached') => void) => void
   beginTranscription: () => boolean
   updateTranscription: (text: string) => void
   endTranscription: (focus?: boolean) => void
@@ -294,6 +302,9 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   const focusAfterTranscriptionRef = useRef(false)
   const openChipKeyRef = useRef<string | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
+  const activeBlockIdRef = useRef(activeBlockId)
+  activeBlockIdRef.current = activeBlockId
+  const pendingRemovalsRef = useRef<Array<{ edit: DraftEdit; done: (draft: ComposerDraft | null | 'detached') => void }>>([])
   const [activeAttachmentRef, setActiveAttachmentRef] = useState<string | null>(null)
 
   const setCompositionPresence = useCallback((present: boolean) => {
@@ -322,8 +333,10 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       if (view.composing) { scheduleCompositionFlush(view); return }
       setCompositionPresence(false)
       emit(view)
+      applyRemovalsRef.current()
     })
   }, [emit, setCompositionPresence])
+  const applyRemovalsRef = useRef(() => {})
 
   const insertChips = useCallback((view: EditorView, segments: (ComposerAttachmentSegment | ComposerPastedTextSegment)[], range = view.state.selection.main) => {
     if (segments.length === 0) return
@@ -451,6 +464,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
         if (update.docChanged) scheduleCompositionFlush(update.view)
         return
       }
+      // A removal that waited for a composition runs once the editor is idle again.
+      if (pendingRemovalsRef.current.length) queueMicrotask(() => applyRemovalsRef.current())
       if (update.docChanged || update.transactions.some(tr => tr.effects.some(effect => effect.is(updateComposerChip) || effect.is(addComposerChips)))) {
         setCompositionPresence(false)
         emit(update.view)
@@ -501,6 +516,30 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     }
     // The view is created once; later drafts arrive through draftId changes or replaceDraft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Edits from outside (a failed send coming back, an arrived one leaving) wait until no
+  // composition, transcription or pasted-text editor is open, so none of them loses input. The
+  // result starts a fresh editor state (undo must not mix sent and unsent content), with the caret
+  // kept on the same text.
+  const applyRemovals = useCallback(() => {
+    const view = viewRef.current
+    if (!view || view.composing || activeBlockIdRef.current || transcriptionRef.current) return
+    for (const { edit, done } of pendingRemovalsRef.current.splice(0)) {
+      const result = edit(documentToDraft(view.state))
+      if (!result) { done(null); continue }
+      const focused = view.hasFocus
+      const head = Math.max(0, view.state.selection.main.head + result.caretShift)
+      resetState(result.draft)
+      view.dispatch({ selection: EditorSelection.cursor(snapOutsideChips(view.state, Math.min(head, view.state.doc.length))), annotations: Transaction.addToHistory.of(false) })
+      if (focused) view.focus()
+      done(result.draft)
+    }
+  }, [resetState])
+  applyRemovalsRef.current = applyRemovals
+  useEffect(() => { if (!activeBlockId) applyRemovals() }, [activeBlockId, applyRemovals])
+  useEffect(() => () => {
+    for (const { done } of pendingRemovalsRef.current.splice(0)) done('detached')
   }, [])
 
   const mountedDraftIdRef = useRef(draftId)
@@ -596,6 +635,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       if (disabledRef.current) focusAfterTranscriptionRef.current = true
       else view.focus()
     }
+    applyRemovalsRef.current()
   }, [])
 
   useImperativeHandle(forwardedRef, () => ({
@@ -619,10 +659,14 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       resetState(draft)
       if (shouldFocusEnd) focusEnd()
     },
+    editWhenIdle: (edit, done) => {
+      pendingRemovalsRef.current.push({ edit, done })
+      applyRemovals()
+    },
     beginTranscription,
     updateTranscription,
     endTranscription,
-  }), [beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, openChip, removeChip, resetState, updateTranscription])
+  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, openChip, removeChip, resetState, updateTranscription])
 
   const handleClick = useCallback((event: React.MouseEvent) => {
     const view = viewRef.current

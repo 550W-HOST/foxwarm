@@ -1,6 +1,8 @@
 import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
+import { getClientMessageId } from '../chatHistoryState'
+import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
@@ -22,7 +24,7 @@ import type { CodeCommitTarget } from '../commitMarker'
 import ContentHeader from './ContentHeader'
 import RunningCommands from './RunningCommands'
 import { QueuedMessageActionsContext, type QueuedMessageAction } from './MessageDeliveryNote'
-import ProcessingStatus, { QueuedMessageStatus } from './ProcessingStatus'
+import ProcessingStatus, { canContinueSession, QueuedMessageStatus } from './ProcessingStatus'
 import { isEffortChangeMessage, isInternalTimelineMessage, type Message } from './chatShared'
 import { buildStreamingAssistantMessage } from '../streamingAssistantDraft'
 import { useChatConversationSync } from './useChatConversationSync'
@@ -31,7 +33,7 @@ import SessionDebugModal from './SessionDebugModal'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
 import { SentVersionContext } from './SentVersionDialog'
-import { OpenModelSettingsContext } from './SystemEventCard'
+import { FailureRetryContext, OpenModelSettingsContext, type FailureRetry } from './SystemEventCard'
 import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
 import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
@@ -2126,7 +2128,38 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return () => controller.abort()
   }, [contextWindow, mergeConfirmedSettings, sessionId, sessionRecord?.modelKey, webUiIdentityMode])
 
+  // A send that got no response may still have arrived: once its message is among the loaded
+  // rows (active history, the queue or loaded pages of continuous history), it is confirmed.
+  const { unconfirmedId } = useSessionSendState(sessionId)
+  const unsentArrived = useMemo(() => !!unconfirmedId
+    && [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === unconfirmedId)),
+  [activeMessages, continuousMessages, queuedMessages, unconfirmedId])
+  useEffect(() => { if (unsentArrived && unconfirmedId) confirmDelivered(sessionId, unconfirmedId) }, [sessionId, unconfirmedId, unsentArrived])
+  // A send that was in flight when the page went away is settled once history has loaded.
+  useEffect(() => {
+    if (!historyLoaded) return
+    recoverPendingSend(sessionId, id => [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === id)))
+  }, [activeMessages, continuousMessages, historyLoaded, queuedMessages, sessionId])
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
+
+  // A request failure reads as one card: its own card carries Retry (Continue), and the status row
+  // stays quiet while that card is rendered (it may be folded into a collapsed tool run).
+  const lastFailure = getLastSessionFailure(messages)
+  const [failureCardShown, setFailureCardShown] = useState<string | null>(null)
+  const showFailureCard = useCallback((noticeId: string) => {
+    setFailureCardShown(noticeId)
+    return () => setFailureCardShown(current => current === noticeId ? null : current)
+  }, [])
+  const failureRetryable = displayingLatest && !noControls && canContinueSession({
+    runtimeState: sessionRecord?.runtimeState, sessionBusy, loading, pendingSend,
+    turnIncomplete: isRuntimeStateInactiveName(sessionRecord?.runtimeState?.state) && turnIncomplete,
+  })
+  const failureRetry = useMemo((): FailureRetry | null => lastFailure && {
+    noticeId: lastFailure.noticeId,
+    ...(failureRetryable ? { onRetry: handleContinue } : {}),
+    disabled: !!pendingControl,
+    onShown: showFailureCard,
+  }, [lastFailure?.noticeId, failureRetryable, handleContinue, pendingControl, showFailureCard])
 
   // Session-owned questions drive the answer dock and the timeline cards.
   const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions)
@@ -2365,6 +2398,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             <div ref={committedTimelineRef} data-chat-timeline="committed" className="min-w-0 max-w-full">
               <ThreadCardHeightContext.Provider value={cardHeightContext}>
                 <OpenModelSettingsContext.Provider value={noControls ? null : onOpenModelSettings ?? null}>
+                <FailureRetryContext.Provider value={failureRetry}>
                 <ToolCallActivityContext.Provider value={!displayingLatest ? NO_RUNNING_TOOL_CALLS : toolCallActivity?.runningCallIds ?? (sessionRecord?.runtimeState?.perCallToolActivity ? NO_RUNNING_TOOL_CALLS : undefined)}>
                 <ToolScriptProgressContext.Provider value={toolScriptProgress}>
                 <SentVersionContext.Provider value={sentVersion}>
@@ -2372,6 +2406,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 </SentVersionContext.Provider>
                 </ToolScriptProgressContext.Provider>
                 </ToolCallActivityContext.Provider>
+                </FailureRetryContext.Provider>
                 </OpenModelSettingsContext.Provider>
               </ThreadCardHeightContext.Provider>
             </div>
@@ -2395,7 +2430,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               pendingSend={pendingSend}
               pendingControl={pendingControl}
               controlFeedback={controlFeedback}
-              failure={getLastSessionFailure(messages)}
+              failure={lastFailure}
+              failureShown={!!lastFailure && failureCardShown === lastFailure.noticeId}
               onCancelCompaction={noControls ? undefined : handleCancelCompaction}
               isMobile={isMobile}
               onContinue={noControls ? undefined : handleContinue}

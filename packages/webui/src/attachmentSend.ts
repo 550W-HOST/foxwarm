@@ -30,10 +30,10 @@ export async function uploadReferencedFiles(
     const response = await fetchImpl(targetUrl, { method: 'POST', body: formData })
     if (!response.ok) {
       const detail = await response.json().catch(() => null) as { error?: string } | null
-      throw new Error(detail?.error ? `Failed to upload ${file.name}: ${detail.error}` : `Failed to upload ${file.name}`)
+      throw new AttachmentUploadError(file.name, detail?.error)
     }
     const data = await response.json()
-    if (!data || typeof data.path !== 'string' || !data.path) throw new Error(`Invalid upload response for ${file.name}`)
+    if (!data || typeof data.path !== 'string' || !data.path) throw new AttachmentUploadError(file.name, `Invalid upload response for ${file.name}`, `Invalid upload response for ${file.name}`)
     uploaded.push({
       ref,
       path: data.path,
@@ -57,13 +57,20 @@ export async function postReferencedMessage(
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined)
+    throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined, typeof data?.error === 'string' && data.error ? data.error : undefined)
+  }
+}
+
+/** An attachment the server did not take; `detail` is the server's own error text, when it sent one. */
+export class AttachmentUploadError extends Error {
+  constructor(readonly fileName: string, readonly detail?: string, message = detail ? `Failed to upload ${fileName}: ${detail}` : `Failed to upload ${fileName}`) {
+    super(message)
   }
 }
 
 /** A refused message; `code` is the server's stable error code, when it sends one (for example `agent_frozen`). */
 export class MessageSendError extends Error {
-  constructor(readonly status: number, readonly code?: string) {
+  constructor(readonly status: number, readonly code?: string, readonly detail?: string) {
     super(`Failed to send message (${status})`)
   }
 }
