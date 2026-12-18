@@ -38,6 +38,7 @@ public sealed class WebSearchSkillTests
                 ["providerType"] = "openai-responses",
                 ["baseUrl"] = peer.Uri.ToString(),
                 ["webSearch"] = true,
+                ["effort"] = new JsonObject { ["default"] = "low", ["allowed"] = new JsonArray("low", "high") },
                 ["models"] = new JsonArray("default", "session", "alias-target", "explicit"),
             },
         };
@@ -49,7 +50,19 @@ public sealed class WebSearchSkillTests
             new ResponsesClientOptions(peer.Uri, "default", "search/default", "", "", 713),
             models: catalog
         );
-        await fixture.Owner.UpdateModelAsync(new JsonObject { ["model"] = "search/session" });
+        await fixture.Owner.UpdateModelAsync(new JsonObject { ["model"] = "search/session", ["effort"] = "high" });
+        Assert.Equal("high", catalog.Select(fixture.Owner.Entry.Snapshot()).RawEffort);
+        if (!alias)
+        {
+            // Only the resolved Session key can be authorized; the missing implicit alias cannot.
+            await File.WriteAllTextAsync(Path.Combine(fixture.Data, "state", "tool-authorization.yaml"), """
+                version: 1
+                rules:
+                - {id: session-only, op: model.request, model: search/session, action: allow}
+                - {id: others, op: model.request, action: deny}
+                """);
+            fixture.Manager.Authorization.Invalidate();
+        }
         var args = new JsonObject { ["query"] = question };
         if (model is not null)
             args["model"] = model;
@@ -61,6 +74,7 @@ public sealed class WebSearchSkillTests
         Assert.True((string?)run["status"] == "completed", run.ToJsonString());
         var request = Assert.Single(peer.Requests);
         Assert.Equal(expected, (string?)request["model"]);
+        Assert.Equal("low", (string?)request["reasoning"]?["effort"]);
         Assert.Contains(question, request["input"]!.ToJsonString());
         Assert.Equal("web_search", (string?)Assert.Single(request["tools"]!.AsArray())!["type"]);
         var result = run["result"]!;
@@ -68,6 +82,48 @@ public sealed class WebSearchSkillTests
         var source = Assert.Single(result["sources"]!.AsArray());
         Assert.Equal("https://www.rfc-editor.org/rfc/rfc9114.html", (string?)source!["url"]);
         Assert.Equal("HTTP/3", (string?)source["title"]);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MissingSearchDeclarationStopsBeforeSending(bool alias, bool overrideTools)
+    {
+        await using var peer = await StreamingModelPeer.StartAsync(false, (context, _) =>
+            context.Send(JsonNode.Parse("""
+                {"type":"response.completed","response":{"output":[{"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":"unsupported answer"}]}]}}
+                """)!.AsObject()));
+        var provider = new JsonObject
+        {
+            ["providerType"] = "openai-responses",
+            ["baseUrl"] = peer.Uri.ToString(),
+            ["models"] = new JsonArray("session", "other"),
+        };
+        if (overrideTools)
+        {
+            provider["webSearch"] = true;
+            provider["extraFields"] = new JsonObject { ["tools"] = new JsonArray() };
+        }
+        var providers = new JsonObject { ["local"] = provider };
+        if (alias)
+            providers["web-search"] = "local/other";
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = providers }, new());
+        await using var fixture = await ScriptFixture.Create(
+            Path.Combine(AppContext.BaseDirectory, "skills"),
+            new ResponsesClientOptions(peer.Uri, "session", "local/session", "", "", 713),
+            models: catalog
+        );
+        var run = await fixture.Call("ctl", new()
+        {
+            ["command"] = "skill run web-search --args @args",
+            ["values"] = new JsonObject { ["args"] = new JsonObject { ["query"] = "public question" } },
+        });
+        Assert.Empty(peer.Requests);
+        Assert.Equal("failed", (string?)run["status"]);
+        Assert.Contains("web-search", (string?)run["error"]);
+        Assert.Null(run["result"]);
     }
 
     [Fact]

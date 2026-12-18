@@ -133,7 +133,7 @@ Unknown external calls are not described as supported host APIs. The runtime lis
 
 [2026-09-19] `request_model_without_context` uses configured native tools without Session history or Foxwarm tools. `SessionManager.ProjectToolScriptModelMessage` returns `text` and text/image-reference `parts`, omitting reasoning, calls, provider and transport metadata. Image bytes stay in the Blob store. Only canonical image references in returned parts are promoted and replaced by bounded placeholders.
 
-Optional `sources` (`url`, optional `title`) deduplicate safe URLs cited on visible text (`HostedSearchSources.AddCitations`, Responses and Anthropic). See [web search](./skills.md#bundled-web-search).
+Optional `sources` (`url`, optional `title`) deduplicate safe URLs cited on visible text (`HostedSearchSources.AddCitations`, Responses and Anthropic). `web_search=True` uses the [search model selection](./skills.md#bundled-web-search) and that model's default effort. `ModelRequestOwner` checks the final search declaration before sending. Other one-shots inherit Session effort.
 
 ### D-toolscript-request-model
 

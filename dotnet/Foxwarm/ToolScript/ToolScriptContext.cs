@@ -63,7 +63,8 @@ internal sealed record ToolScriptContext(
 internal sealed record ToolScriptModelCall(
     string? Model,
     string? Prompt = null,
-    ToolScriptConversation? Conversation = null
+    ToolScriptConversation? Conversation = null,
+    bool WebSearch = false
 );
 
 // The caller-supplied request of `request_model`: canonical messages, the system prompt, the

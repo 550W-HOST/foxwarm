@@ -243,6 +243,8 @@ return summary
 
 Pass `model="provider/model"` to select a model. If omitted, the owner session's selected model is used.
 
+Pass `web_search=True` to require native web search. With no explicit `model`, this uses the `web-search` key if configured, otherwise the Session model. The request uses the selected model’s default effort and fails before sending if it lacks a native search tool.
+
 The result contains `text` and `parts`. When the model cites web pages, the optional `sources` list contains their URLs and available titles. Image parts reference stored bytes rather than containing base64. Reasoning, tool calls, and provider metadata are not included. To return images to the calling session, return the result object, or an object containing its `parts`:
 
 ```python
