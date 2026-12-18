@@ -574,13 +574,48 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         catalog.Rename("new", null);
         Assert.True(catalog.RenameIfUnnamed("new", "Later"));
         Assert.Equal("Later", catalog.Get("new")!["displayName"]!.GetValue<string>());
+        // A provisional name counts as unnamed only while it is still exactly that name.
+        Assert.False(catalog.RenameIfUnnamed("new", "Titled", "Welcome"));
+        catalog.Rename("new", "Welcome");
+        Assert.True(catalog.RenameIfUnnamed("new", "Titled", "Welcome"));
+        Assert.Equal("Titled", catalog.Get("new")!["displayName"]!.GetValue<string>());
+        catalog.Rename("new", "Later");
         Assert.False(catalog.RenameIfUnnamed("absent", "x"));
         Assert.Throws<InvalidDataException>(() => catalog.Rename("absent", "x"));
         var channel = catalog.SetLastChannel("new", new JsonObject { ["channelId"] = "c", ["channelUserId"] = "u" });
         Assert.Equal(["new"], channel.ChangedIds);
         Assert.Equal("c", catalog.Get("new")!["meta"]!["lastChannel"]!["channelId"]!.GetValue<string>());
-        Assert.Equal(7, changes);
+        // Three more: the rename to the provisional name, its replacement and the rename back.
+        Assert.Equal(10, changes);
         AssertMaintained(subject);
+    }
+
+    [Fact]
+    public void Agent_roots_filter_empty_Sessions_before_the_limit()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        JsonObject With(JsonObject row, string key, JsonNode value)
+        {
+            if (key == "messageCount")
+                row["meta"]![key] = value;
+            else
+                row[key] = value;
+            return row;
+        }
+        catalog.Upsert([
+            With(Row("talked", 1), "messageCount", 4),
+            With(Row("sending", 2), "busy", true),
+            With(Row("queued", 3), "queueLength", 1),
+            Row("empty-old", 4),
+            Row("empty-new", 5),
+            With(Row("child", 6, "talked"), "messageCount", 2),
+            With(Row("other", 7, agent: "other"), "messageCount", 2),
+        ]);
+        Assert.Equal(["empty-new", "empty-old"], Ids(catalog.AgentRoots("main", 2)));
+        Assert.Equal(["queued", "sending"], Ids(catalog.AgentRoots("main", 2, empty: false)));
+        Assert.Equal(["queued", "sending", "talked"], Ids(catalog.AgentRoots("main", 10, empty: false)));
+        Assert.Equal(["empty-new", "empty-old"], Ids(catalog.AgentRoots("main", 10, empty: true)));
     }
 
     [Fact]

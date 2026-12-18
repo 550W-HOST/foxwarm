@@ -35,6 +35,7 @@ body[data-view=signedOut] .accounts-lead { margin-bottom: 18px; color: var(--fox
 .accounts-terms ul { display: grid; gap: 4px; margin: 0; padding: 0 0 0 16px; color: var(--foxwarm-color-text); font-size: 13px; line-height: 1.5; }
 .accounts-terms li::marker { color: var(--foxwarm-color-text-muted); }
 .accounts-why { margin: 2px 0 0; color: var(--foxwarm-color-text-muted); font-size: 12px; line-height: 1.5; }
+.accounts-why.accounts-need { margin: 0 0 2px; font-size: 13px; color: var(--foxwarm-color-text); }
 .accounts-links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--foxwarm-color-border); font-size: 13px; }
 .accounts-links a { display: inline-flex; align-items: center; min-height: 28px; color: var(--foxwarm-color-accent); text-decoration: none; }
 .accounts-links a:hover { text-decoration: underline; text-underline-offset: 3px; }

@@ -30,6 +30,9 @@ internal interface IHttpAuthentication
     );
 
     byte[]? LoginDigest(HttpContext context);
+
+    /// <summary>The signed-in account's profile for an account login, otherwise null.</summary>
+    Task<JsonObject?> SignedInAccountAsync(HttpContext context);
     Task<IDisposable?> TrackPreviewAsync(HttpContext context, byte[] digest);
 }
 

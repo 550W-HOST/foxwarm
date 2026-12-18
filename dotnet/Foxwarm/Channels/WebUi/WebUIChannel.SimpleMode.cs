@@ -43,14 +43,23 @@ internal sealed partial class WebUIChannel
             (HttpRequest request) =>
                 ListResult(async () =>
                 {
-                    SessionListQueries.Keys(request.Query.Keys, "limit");
+                    SessionListQueries.Keys(request.Query.Keys, "limit", "empty", "current");
                     var limit = SessionListQueries.Limit(Query(request.Query, "limit"), 20, 50);
+                    // empty=hide: topics someone has written in, plus `current`; empty=only: the rest.
+                    bool? empty = Query(request.Query, "empty") switch
+                    {
+                        null => null,
+                        "hide" => false,
+                        "only" => true,
+                        _ => throw new SessionListQueryException("SESSION_LIST_DTO_INVALID", "Request has an invalid shape."),
+                    };
+                    var current = empty == false ? Query(request.Query, "current") : null;
                     return new JsonObject
                     {
                         ["version"] = 1,
                         ["agent"] = WebUiMode.DefaultAgent,
                         ["sessions"] = new JsonArray(
-                            (await sessions.TopicRowsAsync(limit)).Select(row => (JsonNode?)row).ToArray()
+                            (await sessions.TopicRowsAsync(limit, empty, current)).Select(row => (JsonNode?)row).ToArray()
                         ),
                     };
                 })

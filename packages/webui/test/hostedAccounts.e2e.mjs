@@ -219,6 +219,10 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     const session = await page.evaluate(async () => (await fetch('./api/auth/session')).json())
     assert.equal(session.role, 'admin')
     assert.equal(typeof session.accountId, 'string')
+    // The menus label the signed-in account from the session's profile.
+    assert.equal(session.account.id, session.accountId)
+    assert.equal(session.account.displayName, 'Alice Example')
+    assert.deepEqual(session.account.identities.map(identity => [identity.provider, identity.value]), [['github', 'Alice']])
 
     // A model, so the WebUI opens its workbench, then the full mode.
     const models = { default: 'mock/wire', providers: { mock: { providerType: 'openai-responses', apiKey: 'synthetic', baseUrl: env.modelBaseUrl, models: ['wire'] } } }

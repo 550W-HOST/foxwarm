@@ -9,7 +9,9 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
 
-const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic, reusableTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { allowanceUsedShare } = await loadTypeScriptModule('../src/platformUsage.ts')
+const { readSignedInAccount } = await loadTypeScriptModule('../src/accountLogin.ts')
 const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule('../src/sessionApprovals.ts')
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
 
@@ -101,6 +103,42 @@ test('the remembered topic opens while it is still a topic, otherwise the newest
   assert.equal(chooseTopic(topics, 'gone'), 'new')
   assert.equal(chooseTopic(topics, null), 'new')
   assert.equal(chooseTopic([], 'old'), null)
+})
+
+test('New topic reuses only a topic that is the same as a new one', () => {
+  const topics = [
+    { id: 'sending', messageCount: 0, latestMessageSeq: 0, busy: true, runtime: 'foxwarm' },
+    { id: 'queued', messageCount: 0, latestMessageSeq: 0, queueLength: 1, runtime: 'foxwarm' },
+    { id: 'external', messageCount: 0, latestMessageSeq: 0, runtime: 'acp' },
+    { id: 'cleared', messageCount: 0, latestMessageSeq: 12, runtime: 'foxwarm' },
+    { id: 'fresh', messageCount: 0, latestMessageSeq: 0, runtime: 'foxwarm' },
+    { id: 'older-fresh', messageCount: 0, latestMessageSeq: 0, runtime: 'foxwarm' },
+  ]
+  assert.equal(reusableTopic(topics), 'fresh')
+  assert.equal(reusableTopic(topics.slice(0, 4)), null)
+  assert.equal(reusableTopic([{ id: 'unknown' }]), null)
+})
+
+test('the allowance share rounds down and stops at all of it', () => {
+  assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 0.32 }), 0.06)
+  assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 4.999 }), 0.99)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 1.4 }), 0.07)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 5.8 }), 0.29)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 19.9999999 }), 0.99)
+  assert.equal(allowanceUsedShare({ budgetUsd: 20, spentUsd: 20 }), 1)
+  assert.equal(allowanceUsedShare({ budgetUsd: 5, spentUsd: 5.2 }), 1)
+  assert.equal(allowanceUsedShare({ budgetUsd: 0, spentUsd: 0 }), 0)
+})
+
+test('the signed-in account reads its name, picture and sign-in', () => {
+  assert.deepEqual(readSignedInAccount({ id: 'a1', displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/a.png', identities: [{ provider: 'github', value: 'alice', emailVerified: false }] }),
+    { displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/a.png', provider: 'github', handle: 'alice' })
+  // Without a name, the handle stands in; an unknown provider shows no sign-in.
+  assert.deepEqual(readSignedInAccount({ displayName: ' ', avatarUrl: null, identities: [{ provider: 'google', value: 'bob@example.test' }] }),
+    { displayName: 'bob@example.test', avatarUrl: null, provider: 'google', handle: 'bob@example.test' })
+  assert.deepEqual(readSignedInAccount({ displayName: 'Carol', identities: [{ provider: 'other', value: 'c' }] }), { displayName: 'Carol', avatarUrl: null, provider: null, handle: 'c' })
+  assert.equal(readSignedInAccount({ identities: [] }), null)
+  assert.equal(readSignedInAccount(undefined), null)
 })
 
 test('an absent or unknown mode is full, and only a pending full mode shows the choice', () => {

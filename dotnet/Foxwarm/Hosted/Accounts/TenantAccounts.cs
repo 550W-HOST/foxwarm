@@ -211,6 +211,23 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         await result.ExecuteAsync(context);
     }
 
+    /// <summary>
+    /// The profile of the account behind this request's login, from the space's member list:
+    /// `{id,displayName,avatarUrl,identities}` as Members shows it. Null without an account login
+    /// or when the account is no longer a member.
+    /// </summary>
+    internal async Task<JsonObject?> SignedInAccountAsync(HttpContext context)
+    {
+        if (context.Features.Get<Login>() is not { } login)
+            return null;
+        var list = JsonNode.Parse((string)(await QueryAsync("SELECT foxwarm_members()::text"))!);
+        var id = login.Account.ToString();
+        return (list?["members"] as JsonArray ?? [])
+            .Select(member => member?["account"] as JsonObject)
+            .FirstOrDefault(account => SessionWait.Text(account?["id"]) == id)
+            ?.DeepClone() as JsonObject;
+    }
+
     private Task<object?> QueryAsync(string sql, params object?[] parameters) => db.WriteAsync(async (tx, ct) =>
     {
         await using var command = tx.Command(sql, parameters);

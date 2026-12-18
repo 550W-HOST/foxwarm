@@ -131,12 +131,20 @@ internal sealed partial class SessionCatalog
         }
     }
 
+    internal static string EmptyFilter(bool? empty) =>
+        empty switch
+        {
+            true => " AND message_count=0 AND busy=0 AND queue_length=0",
+            false => " AND (message_count>0 OR busy=1 OR queue_length>0)",
+            null => "",
+        };
+
     /// <summary>Unarchived top-level Sessions of one Agent, most recent first.</summary>
-    public JsonObject[] AgentRoots(string agent, int limit)
+    public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
     {
         lock (gate)
             return Rows(
-                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $p1",
+                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0{EmptyFilter(empty)} ORDER BY recent_rank,session_id LIMIT $p1",
                     agent,
                     limit
                 )

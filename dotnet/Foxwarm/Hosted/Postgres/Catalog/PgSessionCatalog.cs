@@ -318,10 +318,10 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
-    public JsonObject[] AgentRoots(string agent, int limit)
+    public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
     {
         using (ReadGate())
-            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE agent=$1 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $2", agent, limit)).ToArray();
+            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE agent=$1 AND parent_session_id IS NULL AND archived=0{SessionCatalog.EmptyFilter(empty)} ORDER BY recent_rank,session_id LIMIT $2", agent, limit)).ToArray();
     }
 
     public string[] SubtreeQuestionSessions(string root, int limit)
@@ -667,7 +667,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
     }
 
     // Sets a label only while none is present; the check and write share one transaction.
-    public bool RenameIfUnnamed(string id, string name)
+    public bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
         bool renamed;
         using (gate.Enter())
@@ -675,7 +675,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 tx =>
                 {
                     var row = Get(id);
-                    if (row is null || !string.IsNullOrEmpty(Text(row["displayName"])))
+                    if (row is null || Text(row["displayName"]) is { Length: > 0 } current && current != provisional)
                         return false;
                     row["displayName"] = name;
                     WriteRows(tx, [row]);

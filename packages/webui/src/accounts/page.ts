@@ -51,6 +51,7 @@ const staticText: Array<[string, PlainKey]> = [
   ['termsApply', 'accounts.terms.apply'],
   ['termsReview', 'accounts.terms.review'],
   ['termsAllowance', 'accounts.terms.allowance'],
+  ['signinNeed', 'accounts.signIn.existing'],
   ['signinWhy', 'accounts.signIn.why'],
   ['helpLink', 'accounts.links.help'],
   ['selfHostLink', 'accounts.links.selfHost'],
@@ -193,7 +194,7 @@ function render() {
   // Signed out, the page explains the product before asking for an account.
   for (const id of ['eyebrow', 'intro', 'signin', 'links']) $(id).hidden = view !== 'signedOut'
   const site = page.locale() === 'zh-CN' ? 'https://foxwarm.net/zh/' : 'https://foxwarm.net/'
-  $<HTMLAnchorElement>('helpLink').href = `${site}docs/`
+  $<HTMLAnchorElement>('helpLink').href = `${site}docs/cloud/`
   $<HTMLAnchorElement>('selfHostLink').href = site
   $('spaces').hidden = view !== 'spaces'
   $('apply').hidden = view !== 'apply'

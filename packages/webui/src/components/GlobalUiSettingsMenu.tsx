@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, FileText, LogOut, MessageCircle, RefreshCw, Settings } from 'lucide-react'
+import { ChevronDown, CircleHelp, FileText, LogOut, MessageCircle, RefreshCw, Settings } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
-import { accountLoginId, signOutAccount } from '../accountLogin'
+import { canSignOut, signOutAccount } from '../accountLogin'
+import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 
 const COLOR_MODE_KEYS = {
   auto: 'sidebar.settings.colorMode.auto',
@@ -27,14 +28,15 @@ interface GlobalUiSettingsMenuProps {
 /** Split button: the gear opens Appearance, the attached chevron opens the color-mode and Application menu. */
 export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bottom', variant = 'toolbar', onOpenSetup, onOpenLogs, setupActive = false }: GlobalUiSettingsMenuProps) {
   const theme = useTheme()
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [open, setOpen] = useState(false)
   // Only the standalone page switches modes; popups and embedded roots never do.
   const modeSwitch = useWebUiMode().switchable
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
-  // Only an account login can sign out: it is revoked on the server and signs in again through the account.
-  const accountLogin = accountLoginId() !== null
+  // A Cloud space's login can sign out (an account login is revoked on the server); file mode has no sign-out.
+  const cloud = useHostedSpace()
+  const signOut = canSignOut(cloud)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutFailed, setSignOutFailed] = useState(false)
   const menuId = useId()
@@ -191,7 +193,8 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
                 try { await saveWebUiMode('simple') } catch { setSwitchFailed(true) } finally { setSwitching(false) }
               }}><span className="inline-flex items-center gap-2"><MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />{t('simple.menu.switchToSimple')}</span></button>}
               {switchFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
-              {accountLogin && <button type="button" data-account-sign-out className={menuButtonClass} disabled={signingOut} onClick={async () => {
+              {cloud && <a data-cloud-help href={cloudHelpUrl(locale)} target="_blank" rel="noopener noreferrer" className={menuButtonClass} onClick={() => setOpen(false)}><span className="inline-flex items-center gap-2"><CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.help')}</span></a>}
+              {signOut && <button type="button" data-account-sign-out className={menuButtonClass} disabled={signingOut} onClick={async () => {
                 if (!confirmDiscardModels()) return
                 setSigningOut(true)
                 setSignOutFailed(false)

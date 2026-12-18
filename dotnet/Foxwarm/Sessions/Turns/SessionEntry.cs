@@ -179,6 +179,9 @@ public sealed class SessionEntry
     public Action<SessionSnapshot>? Committed { get; set; }
     internal Action<IReadOnlyList<JsonObject>>? HistoryAppended { get; set; }
     internal Action<SessionSnapshot, IReadOnlyList<JsonObject>>? QueueHistoryAppended { get; set; }
+
+    /// <summary>Queued input rows committed to history, by a turn or by a stop.</summary>
+    internal Action<IReadOnlyList<JsonObject>>? QueuedInputsAppended { get; set; }
     internal Func<Action>? CaptureForegroundRelease { get; set; }
 
     public SessionEntry(

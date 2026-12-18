@@ -143,15 +143,19 @@ test('signed out offers both providers; spaces open through the grant route', as
     assert.equal(await visible(page, '#account'), false)
     // It explains before asking: the examples and the Beta terms come before the providers, and both
     // providers are in the first desktop screen. The footer links may fall below it with wider fonts.
-    for (const selector of ['#eyebrow', '.accounts-examples', '.accounts-terms', '#signinWhy', '#links']) assert.equal(await visible(page, selector), true, selector)
+    for (const selector of ['#eyebrow', '.accounts-examples', '.accounts-terms', '#signinNeed', '#signinWhy', '#links']) assert.equal(await visible(page, selector), true, selector)
+    // Before either button, it says an existing account is needed.
+    assert.equal(await textOf(page, '#signinNeed'), en.text('accounts.signIn.existing'))
+    assert.equal(await page.evaluate(() => !!(document.querySelector('#signinNeed').compareDocumentPosition(document.querySelector('#providerGithub')) & Node.DOCUMENT_POSITION_FOLLOWING)), true)
     assert.equal(await page.$$eval('.accounts-examples li', items => items.length), 3)
     assert.equal(await page.evaluate(() => !!(document.querySelector('.accounts-terms').compareDocumentPosition(document.querySelector('#signin')) & Node.DOCUMENT_POSITION_FOLLOWING)), true)
-    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/docs/', 'https://foxwarm.net/'])
+    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/docs/cloud/', 'https://foxwarm.net/'])
     assert.deepEqual(await page.$$eval('#signin .login-provider', links => links.map(link => { const box = link.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight })), [true, true], 'providers in the first desktop screen')
   } finally { await done() }
   ;({ page, done } = await open({ locale: 'zh-CN' }))
   try {
-    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/zh/docs/', 'https://foxwarm.net/zh/'])
+    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/zh/docs/cloud/', 'https://foxwarm.net/zh/'])
+    assert.equal(await textOf(page, '#signinNeed'), zh.text('accounts.signIn.existing'))
   } finally { await done() }
   site.me = states.spaces
   ;({ page, done } = await open())

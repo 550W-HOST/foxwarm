@@ -18,7 +18,7 @@ import { isPreviewEnterPath } from './nodePreviews'
 import { useI18n } from './i18n/react'
 import { initializeLocale } from './i18n'
 import { rememberBootRoot } from './bootRoot'
-import { rememberCloudSpace } from './cloudSpace'
+import { learnHostedSpace, rememberCloudSpace } from './cloudSpace'
 
 const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
@@ -77,9 +77,11 @@ function AuthenticatedWebUiRoot() {
         setAuth({ role: 'webui', identityId: data.identityId, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
-        setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null)
+        setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null, data.account)
         // Only a Cloud space has account logins; the next start says it is opening the space.
         if (typeof data.accountId === 'string') rememberCloudSpace(true)
+        // The Cloud-only menu entries follow the server's answer, not the remembered hint.
+        void learnHostedSpace(`${API_BASE_PATH}/auth/methods`)
         setAuth({ role: 'admin' })
       } else setFailed(true)
     }).catch(() => { if (active) setFailed(true) })

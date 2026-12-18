@@ -680,16 +680,22 @@ internal sealed partial class SessionManager
             Changed?.Invoke(new(id, SessionEventKind.CommandReply, data));
     }
 
+    // An explicit rename by the user or an Agent. A name it sets is never replaced by an
+    // automatic title, even one equal to the welcome topic's prepared name; clearing it leaves
+    // the Session to be titled by its first message, if that is still to come.
     internal Task RenameAsync(string id, string? name)
     {
         Catalog.Rename(id, name);
-        Find(id)?.PublishStateChanged();
+        var owner = Find(id);
+        if (owner is not null)
+            owner.AutoTitle.UserNamed = name is not null;
+        owner?.PublishStateChanged();
         return Task.CompletedTask;
     }
 
-    internal bool RenameIfUnnamed(string id, string name)
+    internal bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
-        if (!Catalog.RenameIfUnnamed(id, name))
+        if (!Catalog.RenameIfUnnamed(id, name, provisional))
             return false;
         Find(id)?.PublishStateChanged();
         return true;
