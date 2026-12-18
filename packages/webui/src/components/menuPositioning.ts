@@ -151,7 +151,9 @@ export function listenForFocusIntoFrame(onDismiss: () => void): () => void {
  * Presses are seen in the capture phase, so a control that stops its press from
  * propagating (pane toolbar buttons, tab close buttons, another menu's trigger)
  * still closes the menu. A press inside `menuRef` or `insideRefs`, such as on
- * the menu's own trigger, is left to its owner.
+ * the menu's own trigger, is left to its owner. A surface that doesn't depend on
+ * the viewport's size, such as a full-screen sheet, keeps open on resize
+ * (`resize: false`), which phones fire when the on-screen keyboard appears.
  */
 export function useMenuDismissal({
   open,
@@ -159,12 +161,14 @@ export function useMenuDismissal({
   insideRefs = [],
   onDismiss,
   escape = true,
+  resize = true,
 }: {
   open: boolean
   menuRef: RefObject<HTMLElement | null>
   insideRefs?: ReadonlyArray<RefObject<Element | null>>
   onDismiss: () => void
   escape?: boolean
+  resize?: boolean
 }) {
   // Owners pass a new closure every render; the listeners call the latest one
   // without subscribing again.
@@ -188,7 +192,7 @@ export function useMenuDismissal({
     document.addEventListener('mousedown', handlePointerDown, true)
     document.addEventListener('touchstart', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('resize', dismiss)
+    if (resize) window.addEventListener('resize', dismiss)
     const stopFrameFocus = listenForFocusIntoFrame(dismiss)
     return () => {
       stopFrameFocus()
@@ -198,7 +202,7 @@ export function useMenuDismissal({
       window.removeEventListener('resize', dismiss)
     }
     // insideRefs holds stable ref objects; a new array each render must not re-subscribe.
-  }, [open, escape, menuRef])
+  }, [open, escape, resize, menuRef])
 }
 
 export type AnchorBox = {

@@ -22,6 +22,8 @@ const zh: Translation<typeof en> = {
   'common.save': '保存',
   'common.close': '关闭',
   'common.refresh': '刷新',
+  'common.search': '搜索',
+  'common.noMatches': '没有匹配项',
 }
 
 export default zh
