@@ -1,7 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Check, CircleAlert, CircleCheck, Ellipsis, FileCode2, PauseCircle, Pencil, Plus, Power, ScanLine, TriangleAlert, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { useWebUiMode } from '../webUiMode'
 import { ManagementSectionActions } from '../management/ManagementRuntime'
 import { adapters, channelError, channelNames, editableInstance, inspectChannels, labels, type Adapter, type ChannelReceipt, type ChannelStatus } from '../setupChannels'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
@@ -19,6 +18,8 @@ interface Props {
   unavailable?: string
   /** Opens the config file; absent where it isn't offered (simple mode's Settings). */
   openFile?: () => void
+  /** Simple mode's Settings: chat apps only (no built-in WebUI row) and its own wording. */
+  simple?: boolean
   refresh: ReactNode
   save: ChannelSave
 }
@@ -92,16 +93,19 @@ function ChannelRow({ row, node, callback, multiple, openFile, open }: {
     {!builtin && <div className="channel-actions">
       {open && editable ? <>
         <button data-channel-action={primary} className={`channel-button ${needs && !disabled ? 'highlight' : ''}`} onClick={() => open({ kind: primary, ...editable })}>{actionLabel}</button>
-        <button data-channel-action="more" aria-label={t('management.channels.more', { id })} className="channel-icon" aria-haspopup="menu" aria-expanded={!!trigger} onClick={e => setTrigger(trigger ? null : e.currentTarget)}><Ellipsis size={18} /></button>
-        <ContextMenu open={!!trigger} anchor={trigger} trigger={trigger} preferredPlacement="bottom-end" entries={entries} focusOnOpen onClose={() => { setTrigger(null); trigger?.focus({ preventScroll: true }) }} />
+        {/* Without the config file (simple mode's Settings), a disabled channel can have nothing more. */}
+        {entries.length > 0 && <>
+          <button data-channel-action="more" aria-label={t('management.channels.more', { id })} className="channel-icon" aria-haspopup="menu" aria-expanded={!!trigger} onClick={e => setTrigger(trigger ? null : e.currentTarget)}><Ellipsis size={18} /></button>
+          <ContextMenu open={!!trigger} anchor={trigger} trigger={trigger} preferredPlacement="bottom-end" entries={entries} focusOnOpen onClose={() => { setTrigger(null); trigger?.focus({ preventScroll: true }) }} />
+        </>}
       </> : node !== undefined && openFile && <button className="channel-button" onClick={openFile}>{t('management.section.config')}</button>}
     </div>}
   </li>
 }
 
-export default function ChannelsPanel({ channels, sharedAccess, rawYaml, dirty, saving, callback, unavailable, openFile, refresh, save }: Props) {
+export default function ChannelsPanel({ channels, sharedAccess, rawYaml, dirty, saving, callback, unavailable, openFile, simple = false, refresh, save }: Props) {
   const { t } = useI18n()
-  const { mode } = useWebUiMode()
+  const listed = useMemo(() => simple ? channels.filter(row => row.channelId !== 'webui') : channels, [channels, simple])
   const { writable, byId } = useMemo(() => inspectChannels(rawYaml), [rawYaml])
   const [dialog, setDialog] = useState<{ action: ChannelAction; baseline: string } | null>(null)
   const [receipt, setReceipt] = useState<{ id: string; data: ChannelReceipt } | null>(null)
@@ -110,7 +114,7 @@ export default function ChannelsPanel({ channels, sharedAccess, rawYaml, dirty, 
     setDialog({ action, baseline: rawYaml })
   }
   const fileLabel = t('management.channels.editConfig')
-  const addLabel = t('management.channels.add')
+  const addLabel = t(simple ? 'simple.settings.connectChatApp' : 'management.channels.add')
   return <div className="channel-list-wrap">
     <ManagementSectionActions>
       {openFile && <button data-setup-edit-config aria-label={fileLabel} title={fileLabel} onClick={openFile} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-fw-text hover:bg-fw-hover">
@@ -127,15 +131,15 @@ export default function ChannelsPanel({ channels, sharedAccess, rawYaml, dirty, 
     </div>}
     {receipt && <Receipt {...receipt} dismiss={() => setReceipt(null)} />}
     {/* Where a chat's messages go: a new conversation for each chat (ResolveChannelAsync). */}
-    {!unavailable && <p data-channels-destination className="mb-3 text-sm text-fw-text-muted">{t(mode === 'simple' ? 'management.channels.newTopic' : 'management.channels.newSession')}</p>}
-    {channels.length ? <ul data-setup-channels aria-label={t('management.section.channels')} className="overflow-hidden rounded-lg border border-fw-border">
-      {channels.map(row => <ChannelRow key={row.channelId} row={row} node={byId.get(row.channelId)} callback={callback}
-        multiple={channels.some(other => other !== row && other.type === row.type)} openFile={openFile} open={!unavailable && writable ? open : undefined} />)}
-    </ul> : <p className="text-sm text-fw-text-muted">{t('management.channels.empty')}</p>}
+    {!unavailable && <p data-channels-destination className="mb-3 text-sm text-fw-text-muted">{t(simple ? 'management.channels.newTopic' : 'management.channels.newSession')}</p>}
+    {listed.length ? <ul data-setup-channels aria-label={t('management.section.channels')} className="overflow-hidden rounded-lg border border-fw-border">
+      {listed.map(row => <ChannelRow key={row.channelId} row={row} node={byId.get(row.channelId)} callback={callback}
+        multiple={listed.some(other => other !== row && other.type === row.type)} openFile={openFile} open={!unavailable && writable ? open : undefined} />)}
+    </ul> : <p data-channels-empty className="text-sm text-fw-text-muted">{t(simple ? 'simple.settings.chatAppsEmpty' : 'management.channels.empty')}</p>}
     {unavailable && <p className="mt-4 text-sm text-fw-text">{unavailable}</p>}
     {dialog && <ChannelDialog key={dialog.action.kind} {...dialog} channels={channels} sharedAccess={sharedAccess} callback={callback} saving={saving} save={save}
       guard={dialog.baseline !== rawYaml ? 'management.channels.changed' : dirty ? 'management.channels.dirty' : null}
-      openFile={openFile} open={open} close={() => setDialog(null)}
+      openFile={openFile} addTitle={simple ? addLabel : undefined} open={open} close={() => setDialog(null)}
       onSaved={(id, data) => { setReceipt({ id, data }); setDialog(null) }} />}
   </div>
 }

@@ -91,10 +91,38 @@ export function reminderWhen(epoch: number, now = Date.now(), timeZone?: string,
   return withTime ? t('simple.reminders.onDate', { date, time }) : date
 }
 
-/** The row's second line: how it repeats and when it next fires, or that it is paused. */
+/** The wall-clock fields of an instant in a zone (the device's when absent). */
+function wallClock(epoch: number, timeZone?: string) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', hour: 'numeric', minute: 'numeric', day: 'numeric', weekday: 'short' }).formatToParts(epoch).map(part => [part.type, part.value]))
+  return { hour: Number(parts.hour) % 24, minute: Number(parts.minute), date: Number(parts.day), weekday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday) }
+}
+
+/** Whether a cron's own time and day are those of its next run on this device. */
+function cronMatchesDevice(cron: string | undefined, next: number): boolean {
+  const fields = (cron || '').trim().split(/\s+/)
+  const shape = cronRepeat(cron)
+  if (shape.kind === 'custom' || shape.kind === 'minutes') return shape.kind === 'minutes'
+  const local = wallClock(next)
+  if (Number(fields[0]) !== local.minute) return false
+  if (shape.kind === 'hourly') return true
+  if (Number(fields[1]) !== local.hour) return false
+  if (shape.kind === 'weekly') return shape.day === local.weekday
+  if (shape.kind === 'monthly') return shape.day === local.date
+  return true
+}
+
+/**
+ * The row's second line: how it repeats and when it next fires, or that it is paused. A cron's
+ * time is its schedule's zone's: the space's, or on a server without one (`timeZone` absent) the
+ * server's own. There it is shown only when the next run falls at that time on this device too;
+ * otherwise the line says it repeats, with the next run's full local date and time.
+ */
 export function reminderSchedule(timer: TimerRow, now = Date.now()): { text: string; paused: boolean } {
-  const shape = timer.mode === 'cron' ? cronRepeat(timer.cron) : null
+  const cron = timer.mode === 'cron'
+  const known = !cron || !!timer.timeZone || (!!timer.nextRunAt && cronMatchesDevice(timer.cron, timer.nextRunAt))
+  const shape = cron ? (known ? cronRepeat(timer.cron) : { kind: 'custom' as const }) : null
   const repeat = shape ? repeatText(shape) : null
+  if (cron && !known && timer.paused) return { text: t('simple.reminders.paused'), paused: true }
   // A repeat that names its time only needs the next day; the others need the time too.
   const dayOnly = shape?.kind === 'daily' || shape?.kind === 'weekdays' || shape?.kind === 'weekly' || shape?.kind === 'monthly'
   if (timer.paused) return { text: repeat ? t('simple.reminders.pausedRepeat', { repeat }) : t('simple.reminders.paused'), paused: true }

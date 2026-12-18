@@ -1,12 +1,14 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlarmClock, ChevronRight, CircleStop, LoaderCircle, MoreHorizontal, Pause, Play, Trash2, Repeat } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
+import { AlarmClock, ChevronRight, LoaderCircle, MoreHorizontal, Pause, Play, Trash2, Repeat, Square } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import { formatAge } from '../i18n/format'
 import type { TimerRow } from '../systemTimers'
 import { deviceTimeZone, useWebUiMode } from '../webUiMode'
+import { useTimeZoneName } from '../timeZoneNames'
 import { reminderSchedule, reminderText, setReminderPaused, deleteReminder } from '../simpleReminders'
-import { stopBackgroundWork, type BackgroundItem } from '../simpleBackground'
+import { useWorkStop, type BackgroundItem } from '../simpleBackground'
 import { progressCardName } from './ProgressCards'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 
 const SECTIONS_KEY = 'foxwarm_simple_sidebar_sections_v1'
 type SectionId = 'background' | 'reminders'
@@ -45,79 +47,47 @@ const rowClass = 'group/row relative flex w-full items-center gap-2 rounded-md p
 /** Running and waiting work under the topics; a row opens its view, the stop button stops it. Not shown while nothing runs. */
 export function BackgroundWorkSection({ items, onOpen, touch, now = Date.now() }: { items: readonly BackgroundItem[]; onOpen: (item: BackgroundItem) => void; touch: boolean; now?: number }) {
   const { t } = useI18n()
-  const [stopping, setStopping] = useState<Record<string, boolean>>({})
-  const [failed, setFailed] = useState<string | null>(null)
-  const untitled = t('simple.background.untitled')
-  const stop = async (item: BackgroundItem) => {
-    setFailed(null)
-    setStopping(current => ({ ...current, [item.session.id]: true }))
-    try { await stopBackgroundWork(item.session.id) }
-    catch { setFailed(item.session.id); setStopping(current => ({ ...current, [item.session.id]: false })) }
-  }
   return (
     <SidebarSection id="background" title={t('simple.sidebar.background')} count={items.length}>
       <ul data-simple-background-list className="flex flex-col gap-0.5">
-          {items.map(item => {
-            const name = progressCardName(item.session, untitled)
-            const since = item.session.busyStartedAt ?? item.session.lastMessageTime
-            const busy = stopping[item.session.id]
-            return (
-              <li key={item.session.id} className={rowClass}>
-                <button type="button" data-simple-background-item={item.session.id} onClick={() => onOpen(item)} className="flex min-w-0 flex-1 items-start gap-2 text-left">
-                  {item.state === 'waiting'
-                    ? <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-fw-warning" aria-hidden="true" />
-                    : <LoaderCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fw-accent motion-safe:animate-spin" aria-hidden="true" />}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{name}</span>
-                    <span className="block truncate text-xs text-fw-text-muted">
-                      {busy ? t('simple.sidebar.stopping') : item.state === 'waiting' ? <span className="text-fw-warning">{t('simple.menu.mark.waiting')}</span> : since && now - since >= 60_000 ? t('simple.sidebar.runningFor', { time: formatAge(since, now) }) : t('simple.background.state.running')}
-                      {' · '}{item.topicName?.trim() || t('simple.header.untitled')}
-                    </span>
-                  </span>
-                </button>
-                <button type="button" data-simple-background-stop={item.session.id} disabled={busy} onClick={() => void stop(item)}
-                  aria-label={t('simple.sidebar.stopNamed', { name })} title={t('simple.sidebar.stop')}
-                  className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-surface hover:text-fw-danger disabled:opacity-40 ${touch ? '' : 'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100'}`}>
-                  <CircleStop className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </li>
-            )
-          })}
+        {items.map(item => <BackgroundRow key={item.session.id} item={item} onOpen={onOpen} touch={touch} now={now} />)}
       </ul>
-      {failed && <p role="alert" className="px-2 text-xs text-fw-danger">{t('simple.sidebar.stopFailed')}</p>}
     </SidebarSection>
   )
 }
 
-function ReminderMenu({ timer, onOpenTopic, onClose }: { timer: TimerRow; onOpenTopic?: () => void; onClose: () => void }) {
+/** One piece of work; Stop only while it runs (not while it only waits for an answer), shared with its view. */
+function BackgroundRow({ item, onOpen, touch, now }: { item: BackgroundItem; onOpen: (item: BackgroundItem) => void; touch: boolean; now: number }) {
   const { t } = useI18n()
-  const ref = useRef<HTMLDivElement | null>(null)
-  const [error, setError] = useState(false)
-  useEffect(() => {
-    const away = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) onClose() }
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    document.addEventListener('mousedown', away)
-    document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key) }
-  }, [onClose])
-  const item = 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-fw-text hover:bg-fw-hover'
-  const run = async (work: () => Promise<void>) => { setError(false); try { await work(); onClose() } catch { setError(true) } }
+  const { available, stopping, failed, stop } = useWorkStop(item.session)
+  const name = progressCardName(item.session, t('simple.background.untitled'))
+  const since = item.session.busyStartedAt ?? item.session.lastMessageTime
   return (
-    <div ref={ref} role="menu" data-simple-reminder-menu className="absolute right-1 top-full z-30 mt-1 w-44 rounded-lg border border-fw-border bg-fw-surface p-1 shadow-lg">
-      <button type="button" role="menuitem" className={item} onClick={() => void run(() => setReminderPaused(timer, !timer.paused))}>
-        {timer.paused ? <Play className="h-4 w-4 text-fw-text-muted" aria-hidden="true" /> : <Pause className="h-4 w-4 text-fw-text-muted" aria-hidden="true" />}
-        {timer.paused ? t('simple.reminders.resume') : t('simple.reminders.pause')}
-      </button>
-      {onOpenTopic && <button type="button" role="menuitem" className={item} onClick={() => { onClose(); onOpenTopic() }}>
-        <ChevronRight className="h-4 w-4 text-fw-text-muted" aria-hidden="true" />{t('simple.reminders.openTopic')}
-      </button>}
-      <button type="button" role="menuitem" className={`${item} text-fw-danger`} onClick={() => {
-        if (window.confirm(t('simple.reminders.deleteConfirm', { name: reminderText(timer) }))) void run(() => deleteReminder(timer))
-      }}>
-        <Trash2 className="h-4 w-4" aria-hidden="true" />{t('simple.reminders.delete')}
-      </button>
-      {error && <p role="alert" className="px-2 pb-1 text-xs text-fw-danger">{t('simple.reminders.failed')}</p>}
-    </div>
+    <li className="flex flex-col">
+      <div className={rowClass}>
+        <button type="button" data-simple-background-item={item.session.id} onClick={() => onOpen(item)} className="flex min-w-0 flex-1 items-start gap-2 text-left">
+          {/* One icon column for every state, so the names line up. */}
+          <span className="mt-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+            {item.state === 'waiting'
+              ? <span className="h-2 w-2 rounded-full bg-fw-warning" />
+              : <LoaderCircle className="h-3.5 w-3.5 text-fw-accent motion-safe:animate-spin" />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{name}</span>
+            <span data-simple-background-state className="block truncate text-xs text-fw-text-muted">
+              {stopping ? t('simple.sidebar.stopping') : item.state === 'waiting' ? <span className="text-fw-warning">{t('simple.menu.mark.waiting')}</span> : since && now - since >= 60_000 ? t('simple.sidebar.runningFor', { time: formatAge(since, now) }) : t('simple.background.state.running')}
+              {' · '}{item.topicName?.trim() || t('simple.header.untitled')}
+            </span>
+          </span>
+        </button>
+        {available && <button type="button" data-simple-background-stop={item.session.id} disabled={stopping} onClick={stop}
+          aria-label={t('simple.sidebar.stop')} title={t('simple.sidebar.stop')}
+          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-surface hover:text-fw-danger disabled:opacity-40 ${touch ? '' : 'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100'}`}>
+          <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+        </button>}
+      </div>
+      {failed && <p role="alert" className="px-2 pb-1 text-xs text-fw-danger">{t('simple.sidebar.stopFailed')}</p>}
+    </li>
   )
 }
 
@@ -136,16 +106,18 @@ export function RemindersSection({ rows, loaded, error, touch, topicIds, onOpenT
   now?: number
 }) {
   const { t } = useI18n()
-  const [menu, setMenu] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ id: string; trigger: HTMLButtonElement } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const shown = all ? rows : rows.slice(0, REMINDERS_SHOWN)
   // Times are those of the space's zone; say which when this browser is elsewhere.
   const { timeZone: spaceZone } = useWebUiMode()
   const zone = rows.find(timer => timer.timeZone)?.timeZone ?? spaceZone
   const otherZone = zone && zone !== deviceTimeZone() ? zone : null
+  const zoneName = useTimeZoneName(otherZone ?? undefined)
   return (
     <SidebarSection id="reminders" title={t('simple.sidebar.reminders')} count={rows.length}>
-      {otherZone && rows.length > 0 && <p data-simple-reminders-zone className="px-2 pb-1 text-[11px] text-fw-text-muted">{t('systemTimers.timeZone', { zone: otherZone })}</p>}
+      {otherZone && rows.length > 0 && <p data-simple-reminders-zone title={otherZone} className="px-2 pb-1 text-[11px] text-fw-text-muted">{t('systemTimers.timeZone', { zone: zoneName?.short ?? otherZone })}</p>}
       {!loaded ? <p className="px-2 py-1 text-xs text-fw-text-muted">{t('common.loading')}</p>
         : error && rows.length === 0 ? <p className="px-2 py-1 text-xs text-fw-danger">{t('simple.reminders.loadFailed')}</p>
           : rows.length === 0 ? <p data-simple-reminders-empty className="px-2 py-1 text-xs leading-5 text-fw-text-muted">{t('simple.sidebar.remindersEmpty')}</p> : (
@@ -153,8 +125,19 @@ export function RemindersSection({ rows, loaded, error, touch, topicIds, onOpenT
               {shown.map(timer => {
                 const schedule = reminderSchedule(timer, now)
                 const text = reminderText(timer)
+                const open = menu?.id === timer.id
+                const run = (work: () => Promise<void>) => { setFailed(null); work().catch(() => setFailed(timer.id)) }
+                const entries: ContextMenuEntry[] = [
+                  timer.paused
+                    ? { key: 'resume', icon: <Play size={15} />, label: t('simple.reminders.resume'), onSelect: () => run(() => setReminderPaused(timer, false)) }
+                    : { key: 'pause', icon: <Pause size={15} />, label: t('simple.reminders.pause'), onSelect: () => run(() => setReminderPaused(timer, true)) },
+                  ...(topicIds.has(timer.sessionId) ? [{ key: 'topic', icon: <ChevronRight size={15} />, label: t('simple.reminders.openTopic'), onSelect: () => onOpenTopic(timer.sessionId) }] : []),
+                  { key: 'delete', icon: <Trash2 size={15} />, label: t('simple.reminders.delete'), danger: true, onSelect: () => {
+                    if (window.confirm(t('simple.reminders.deleteConfirm', { name: text }))) run(() => deleteReminder(timer))
+                  } },
+                ]
                 return (
-                  <li key={timer.id} className={`${rowClass} items-start`}>
+                  <li key={timer.id} className={`${rowClass} flex-wrap items-start`}>
                     {timer.mode === 'cron'
                       ? <Repeat className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${schedule.paused ? 'text-fw-text-muted' : 'text-fw-accent'}`} aria-hidden="true" />
                       : <AlarmClock className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${schedule.paused ? 'text-fw-text-muted' : 'text-fw-accent'}`} aria-hidden="true" />}
@@ -162,12 +145,14 @@ export function RemindersSection({ rows, loaded, error, touch, topicIds, onOpenT
                       <span data-simple-reminder={timer.id} className="block truncate">{text}</span>
                       <span className="block truncate text-xs text-fw-text-muted">{schedule.text}</span>
                     </span>
-                    <button type="button" data-simple-reminder-actions={timer.id} aria-label={t('simple.reminders.actions', { name: text })} aria-haspopup="menu" aria-expanded={menu === timer.id}
-                      onClick={() => setMenu(value => value === timer.id ? null : timer.id)}
-                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-surface hover:text-fw-text-strong ${touch || menu === timer.id ? '' : 'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100'}`}>
+                    <button type="button" data-simple-reminder-actions={timer.id} aria-label={t('simple.reminders.actions', { name: text })} aria-haspopup="menu" aria-expanded={open}
+                      onClick={event => { const trigger = event.currentTarget; setMenu(open ? null : { id: timer.id, trigger }) }}
+                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-surface hover:text-fw-text-strong ${touch || open ? '' : 'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100'}`}>
                       <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                     </button>
-                    {menu === timer.id && <ReminderMenu timer={timer} onClose={() => setMenu(null)} onOpenTopic={topicIds.has(timer.sessionId) ? () => onOpenTopic(timer.sessionId) : undefined} />}
+                    <ContextMenu open={open} anchor={open ? menu.trigger : null} trigger={open ? menu.trigger : null} preferredPlacement="bottom-end" entries={entries}
+                      onClose={() => { const trigger = menu?.trigger; setMenu(null); trigger?.focus({ preventScroll: true }) }} />
+                    {failed === timer.id && <p role="alert" className="basis-full pl-5 text-xs text-fw-danger">{t('simple.reminders.failed')}</p>}
                   </li>
                 )
               })}

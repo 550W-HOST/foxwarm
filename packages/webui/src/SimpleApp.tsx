@@ -8,7 +8,7 @@ import SimpleSidebar, { SimpleDrawer } from './components/SimpleSidebar'
 import SimpleAccountCard, { type SimpleSettingsSection } from './components/SimpleAccountCard'
 import { useLiveSystemRows } from './components/SystemShared'
 import { loadReminders } from './simpleReminders'
-import { useBackgroundWork, stopBackgroundWork } from './simpleBackground'
+import { useBackgroundWork, WORK_CHANGED_EVENT } from './simpleBackground'
 import type { TimerRow } from './systemTimers'
 import SimpleTopicPanel from './components/SimpleTopicPanel'
 import ChildConversationPanel from './components/ChildConversationPanel'
@@ -166,8 +166,14 @@ export default function SimpleApp() {
   // Setup edits the browser name and icon only once the saved values are known.
   const [brandingLoaded, setBrandingLoaded] = useState(false)
   const { subtree, reload } = useSessionSubtree(topicId)
-  const { topics, loaded: topicsLoaded, topicMarks, attention, notice, dismissNotice } = useTopicActivity(topicId)
+  const { topics, loaded: topicsLoaded, topicMarks, attention, notice, dismissNotice, reload: reloadTopics } = useTopicActivity(topicId)
   const background = useBackgroundWork(topics, topicId, subtree)
+  // After a Stop, the open topic and the topics' activity are read again at once.
+  useEffect(() => {
+    const changed = () => { reload(); reloadTopics() }
+    window.addEventListener(WORK_CHANGED_EVENT, changed)
+    return () => window.removeEventListener(WORK_CHANGED_EVENT, changed)
+  }, [reload, reloadTopics])
   const reminders = useLiveSystemRows<TimerRow>(loadReminders, 'timers-changed')
   const paused = useTopicsPaused()
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
@@ -259,7 +265,8 @@ export default function SimpleApp() {
   useEffect(() => { applyCustomTabIcon(branding.tabIcon) }, [branding.tabIcon])
 
   // A card's view follows the card: it closes when that work leaves the topic.
-  const child = openChild ? subtree?.sessions.find(session => session.id === openChild.id) ?? openChild : null
+  // The open view follows its work's latest state, also beyond the subtree's first page.
+  const child = openChild ? subtree?.sessions.find(session => session.id === openChild.id) ?? background.find(item => item.session.id === openChild.id)?.session ?? openChild : null
   const closeChild = useCallback(() => setOpenChild(null), [])
 
   const switchToFull = useCallback(async () => {
@@ -347,15 +354,19 @@ export default function SimpleApp() {
   // gives the entry back. Going from one to another (the drawer to a view) keeps the entry.
   const overlayOpen = isMobile && (drawerOpen || !!child || setupNonce > 0)
   const [historyTick, setHistoryTick] = useState(0)
+  // Giving the entry back is not the user's Back: its popstate closes nothing (for example when a
+  // wider window ends the phone layout while Settings or a view stays open).
+  const reclaiming = useRef(false)
   useEffect(() => {
     const ours = window.history.state?.[OVERLAY_STATE] === true
     if (overlayOpen && !ours) window.history.pushState({ ...(window.history.state ?? {}), [OVERLAY_STATE]: true }, '')
-    else if (!overlayOpen && ours) window.history.back()
+    else if (!overlayOpen && ours) { reclaiming.current = true; window.history.back() }
   }, [overlayOpen, historyTick])
   const overlays = useRef({ setup: false, child: false, drawer: false })
   useEffect(() => { overlays.current = { setup: setupNonce > 0, child: !!child, drawer: drawerOpen } }, [setupNonce, child, drawerOpen])
   useEffect(() => {
     const onPop = () => {
+      if (reclaiming.current) { reclaiming.current = false; return }
       if (window.history.state?.[OVERLAY_STATE] === true) return
       const open = overlays.current
       if (open.setup) { if (confirmDiscardModels()) setSetupNonce(0) }
@@ -429,8 +440,8 @@ export default function SimpleApp() {
         </SimpleDrawer>
       )}
       {child && (
-        <ChildConversationPanel sessionId={child.id} parentSessionId={child.parentSessionId} name={progressCardName(child, t('simple.background.untitled'))} state={progressState(child)} stateLabel={t(STATE_KEYS[progressState(child)])}
-          isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} onStop={() => stopBackgroundWork(child.id)} />
+        <ChildConversationPanel session={child} name={progressCardName(child, t('simple.background.untitled'))} state={progressState(child)} stateLabel={t(STATE_KEYS[progressState(child)])}
+          isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} />
       )}
       {!!messageGone && <div role="status" data-simple-message-gone
         className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">

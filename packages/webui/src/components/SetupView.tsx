@@ -977,7 +977,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       callback={status.capabilities?.weworkCallback === true}
       unavailable={status.capabilities?.managedChannels === false
         ? status.capabilities.externalChannelMessage || t('management.channels.unavailable') : undefined}
-      openFile={simple ? undefined : () => navigate?.('config')} refresh={refreshAction('channels')} />
+      openFile={simple ? undefined : () => navigate?.('config')} simple={simple} refresh={refreshAction('channels')} />
   </>
 
   const config = !status ? loadState : <div className="foxwarm-setup-editor-section">

@@ -30,6 +30,8 @@ interface Props {
   saving: boolean
   save: ChannelSave
   openFile?: () => void
+  /** The picker's title: the Add button's label. */
+  addTitle?: string
   open: (action: ChannelAction) => void
   close: () => void
   onSaved: (id: string, data: ChannelReceipt) => void
@@ -156,7 +158,7 @@ function WeixinLogin({ id, editId, saving, check, clearCheckError, inherited, re
   </>
 }
 
-export default function ChannelDialog({ action, baseline, callback, channels, sharedAccess, guard, saving, save, open, openFile, close, onSaved }: Props) {
+export default function ChannelDialog({ action, baseline, callback, channels, sharedAccess, guard, saving, save, open, openFile, addTitle, close, onSaved }: Props) {
   const { t, locale } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null)
   const visible = useContext(OverlayOwnerVisible)
@@ -206,7 +208,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
   const name = type ? t(channelNames[type]) : ''
   const withLeadingSpace = (text: string) => locale === 'zh-CN' && /^[a-z]/i.test(text) ? ` ${text}` : text
   const titleName = withLeadingSpace(name)
-  const title = discard ? t('management.channels.discardTitle') : kind === 'pick' ? t('management.channels.add')
+  const title = discard ? t('management.channels.discardTitle') : kind === 'pick' ? addTitle ?? t('management.channels.add')
     : kind === 'qr' ? t(row?.configured ? 'management.channels.weixin.reconnect' : 'management.channels.weixin.title')
     : kind === 'toggle' ? t(disabled ? 'management.channels.enableTitle' : 'management.channels.disableTitle', { name: titleName })
     : t(instance ? 'management.channels.editTitle' : 'management.channels.newTitle', { name: titleName })

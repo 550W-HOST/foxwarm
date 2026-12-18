@@ -19,7 +19,8 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-session-list-first-load](../units/webui-session-list-first-load.md) — loading, failed first load and Retry before the list's empty state, and rows kept across refreshes.
 - [webui-sidebar-navigation](../units/webui-sidebar-navigation.md) — the Sidebar navigation row, the Nodes menu and the rail entries.
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.
-- [webui-simple-mode](../units/webui-simple-mode.md) — one-conversation mode: mode setting and first-run choice, the sidebar (topics, background work, reminders, account menu), progress cards with read-only views, the topic's subtree dock, Settings and the behaviour prompt section.
+- [webui-simple-mode](../units/webui-simple-mode.md) — one-conversation mode: mode setting and first-run choice, topics, progress cards, the topic's subtree dock and the behaviour prompt section.
+- [webui-simple-sidebar](../units/webui-simple-sidebar.md) — simple mode's frame: the sidebar (topics by day, background work with Stop, reminders, account card and menu), the background-work view, Settings and the phone drawer.
 - [webui-session-panel](../units/webui-session-panel.md) — the workbench's optional right panel for the context Session: its subtree's requests and child Sessions.
 - [webui-session-question-hint](../units/webui-session-question-hint.md) — floating hint that leads back to the scrolled-away `Needs your answer` section.
 - [webui-nodes](../units/webui-nodes.md) — System's Nodes section: Node directory, status, Session placement and onboarding.

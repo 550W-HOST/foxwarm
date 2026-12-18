@@ -7,7 +7,7 @@ async function loadTypeScriptModule(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {} }
+globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, dispatchEvent() {} }
 
 const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic, reusableTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
 const { allowanceUsedShare } = await loadTypeScriptModule('../src/platformUsage.ts')
@@ -16,7 +16,7 @@ const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule(
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
 const { groupTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
 const { cronRepeat, repeatText, reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
-const { backgroundItems, orderBackgroundItems } = await loadTypeScriptModule('../src/simpleBackground.ts')
+const { backgroundItems, orderBackgroundItems, workMissing, readTopicWork, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
 const { plainCommunicationText } = await loadTypeScriptModule('../src/components/sessionCommunications.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
@@ -189,7 +189,16 @@ test('a reminder row says what, how it repeats and when it comes next, or that i
   assert.equal(reminderSchedule({ ...base, mode: 'cron', cron: '*/30 * * * *', nextRunAt: new Date(2026, 11, 19, 10, 30).getTime() }, now).text, 'Every 30 minutes · next Today 10:30 AM')
   assert.equal(reminderSchedule({ ...base, mode: 'once', at: tomorrow, nextRunAt: tomorrow }, now).text, 'Tomorrow 7:00 PM')
   assert.match(reminderSchedule({ ...base, mode: 'once', at: later, nextRunAt: later }, now).text, /^Wed, Dec 23, 9:00 AM$/)
-  assert.deepEqual(reminderSchedule({ ...base, mode: 'cron', cron: '0 21 * * *', paused: true }, now), { text: 'Paused · Daily, 9:00 PM', paused: true })
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  assert.deepEqual(reminderSchedule({ ...base, mode: 'cron', cron: '0 21 * * *', paused: true, timeZone: zone }, now), { text: 'Paused · Daily, 9:00 PM', paused: true })
+  // Without the schedule's zone (a server's own), the cron's time shows only where the next run
+  // falls at it here too; otherwise the next run's full local date and time.
+  const sevenAm = new Date(2026, 11, 20, 7, 0).getTime()
+  assert.equal(reminderSchedule({ ...base, mode: 'cron', cron: '0 23 * * *', nextRunAt: sevenAm }, now).text, 'Repeats · next Tomorrow 7:00 AM')
+  assert.equal(reminderSchedule({ ...base, mode: 'cron', cron: '0 7 * * 0', nextRunAt: sevenAm }, now).text, 'Sundays, 7:00 AM · next tomorrow')
+  assert.equal(reminderSchedule({ ...base, mode: 'cron', cron: '0 7 * * 1', nextRunAt: sevenAm }, now).text, 'Repeats · next Tomorrow 7:00 AM')
+  assert.equal(reminderSchedule({ ...base, mode: 'cron', cron: '0 7 * * 0', nextRunAt: sevenAm, timeZone: zone }, now).text, 'Sundays, 7:00 AM · next tomorrow')
+  assert.deepEqual(reminderSchedule({ ...base, mode: 'cron', cron: '0 21 * * *', paused: true }, now), { text: 'Paused', paused: true })
   assert.deepEqual(reminderSchedule({ ...base, mode: 'once', at: tomorrow, paused: true }, now), { text: 'Paused', paused: true })
 })
 
@@ -226,4 +235,58 @@ test('a background view shows a Task\'s brief and result without the generated l
   assert.equal(plainCommunicationText(completed), 'The Lakeside Inn, $180 a night.')
   // Anything else is shown as it is.
   assert.equal(plainCommunicationText({ key: 'k', direction: 'sent', peerSessionId: 'trip', message: 'Halfway there.' }), 'Halfway there.')
+})
+
+test('Stop is offered while work runs, not while it only waits for an answer', () => {
+  assert.equal(canStop({ busy: true }), true)
+  assert.equal(canStop({ busy: false }), false)
+  assert.equal(canStop({}), false)
+})
+
+test('one Stop per piece of work and turn: stopped, nothing to stop, or failed', async () => {
+  const realFetch = globalThis.fetch
+  const answer = (status, body) => async () => ({ ok: status < 300, status, json: async () => body })
+  try {
+    globalThis.fetch = answer(200, { stoppedCurrent: true, abortedInFlight: true })
+    const request = stopWork('trip_hotel', 5)
+    assert.deepEqual(stopState('trip_hotel', 5), { stopping: true, failed: false }, 'in flight')
+    await request
+    assert.deepEqual(stopState('trip_hotel', 5), { stopping: true, failed: false }, 'until that turn is over')
+    assert.deepEqual(stopState('trip_hotel', 6), { stopping: false, failed: false }, 'a new turn starts clean')
+    assert.deepEqual(stopState('trip_prices', 5), { stopping: false, failed: false }, 'other work is untouched')
+    // Already idle: nothing was stopped, so nothing stays Stopping.
+    globalThis.fetch = answer(200, { stoppedCurrent: false, abortedInFlight: false })
+    await stopWork('trip_dates', 7)
+    assert.deepEqual(stopState('trip_dates', 7), { stopping: false, failed: false })
+    globalThis.fetch = answer(500, {})
+    await stopWork('trip_prices', 3)
+    assert.deepEqual(stopState('trip_prices', 3), { stopping: false, failed: true })
+  } finally { globalThis.fetch = realFetch }
+})
+
+test('background work beyond the first subtree page is read from the next pages, within a limit', async () => {
+  const running = id => ({ id, busy: true, runtimeState: { state: 'requesting-model' } })
+  const done = id => ({ id, runtimeState: { state: 'idle' } })
+  assert.equal(workMissing([done('a'), running('b')], 1, 0), false)
+  assert.equal(workMissing([done('a')], 1, 0), true)
+  assert.equal(workMissing([{ id: 'q', runtimeState: { state: 'idle' }, questions: { open: 1 } }], 0, 1), false)
+  const realFetch = globalThis.fetch
+  const requested = []
+  const pages = [[done('a'), done('b')], [done('c'), done('d')], [running('e'), done('f')], [done('g')]]
+  globalThis.fetch = async url => {
+    const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset') ?? 0)
+    requested.push(offset)
+    const sessions = pages[offset / 2] ?? []
+    return { ok: true, status: 200, json: async () => ({ sessionId: 'trip', root: { id: 'trip' }, sessions, total: 7, truncated: offset + sessions.length < 7, requests: [] }) }
+  }
+  try {
+    assert.deepEqual((await readTopicWork('trip', 1, 0)).map(session => session.id), ['a', 'b', 'c', 'd', 'e', 'f'])
+    assert.deepEqual(requested, [0, 2, 4], 'stops once the counted work is found')
+    requested.length = 0
+    assert.deepEqual((await readTopicWork('trip', 0, 0)).map(session => session.id), ['a', 'b'])
+    assert.deepEqual(requested, [0], 'nothing missing, one page')
+    requested.length = 0
+    await readTopicWork('trip', 2, 0)
+    assert.deepEqual(requested, [0, 2, 4, 6], 'to the end when the work is not there')
+  } finally { globalThis.fetch = realFetch }
 })
