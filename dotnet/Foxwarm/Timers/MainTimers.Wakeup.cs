@@ -14,15 +14,21 @@ internal sealed record RuntimeSchedule(TimerOccurrence? Occurrence, IProducerAdm
 
 // Only a clean release nominates an occurrence. A cold start after an outage, without a
 // nomination, uses the existing cron rule: the next instant strictly after now.
-internal sealed record TimerOccurrence(string TimerId, long Generation, long ScheduledAt)
+internal sealed record TimerOccurrence(string TimerId, long Generation, long ScheduledAt, string TimeZone = "UTC")
 {
-    internal JsonObject ToJson() => new() { ["timerId"] = TimerId, ["generation"] = Generation, ["scheduledAt"] = ScheduledAt };
+    internal JsonObject ToJson() => new()
+    {
+        ["timerId"] = TimerId,
+        ["generation"] = Generation,
+        ["scheduledAt"] = ScheduledAt,
+        ["timeZone"] = TimeZone,
+    };
 
     internal static TimerOccurrence? FromJson(JsonObject? row) =>
         row?["timerId"] is JsonValue id && id.TryGetValue<string>(out var timerId)
         && row["generation"] is JsonValue gen && gen.TryGetValue<long>(out var generation)
         && row["scheduledAt"] is JsonValue at && at.TryGetValue<long>(out var scheduledAt)
-            ? new(timerId, generation, scheduledAt) : null;
+            ? new(timerId, generation, scheduledAt, MainTimers.Text(row["timeZone"]) ?? "UTC") : null;
 }
 
 internal sealed partial class MainTimers
@@ -35,7 +41,7 @@ internal sealed partial class MainTimers
     internal void EnableWakeups(TimerOccurrence? occurrence, IProducerAdmission? admission = null)
     {
         schedulesWakeups = true;
-        carried = occurrence;
+        carried = occurrence?.TimeZone == clock.Zone.Id ? occurrence : null;
         producerAdmission = admission;
     }
 
@@ -56,7 +62,7 @@ internal sealed partial class MainTimers
                 if (earliest is null || due < earliest.Value.DueAt
                     || due == earliest.Value.DueAt && record.Cron && (earliest.Value.Cron is null
                         || string.CompareOrdinal(record.Id, earliest.Value.Cron.TimerId) < 0))
-                    earliest = (due, record.Cron ? new(record.Id, ScheduleGeneration(record.Row), at) : null);
+                    earliest = (due, record.Cron ? new(record.Id, ScheduleGeneration(record.Row), at, clock.Zone.Id) : null);
             }
             return earliest;
         }

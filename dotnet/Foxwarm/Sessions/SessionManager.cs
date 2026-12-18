@@ -102,11 +102,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     internal AgentCatalog AgentCatalog => agents;
 
-    internal Task ChangeTimeZoneAsync(TimeZoneInfo zone)
-    {
-        Clock.Publish(zone);
-        return Task.CompletedTask;
-    }
+    internal Task ChangeTimeZoneAsync(TimeZoneInfo zone) => timers.ChangeTimeZoneAsync(zone);
 
     public SessionManager(
         string root,
@@ -455,7 +451,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
         clientOptions = options with { Tools = tools.ModelDefinitions() };
         this.models = models;
-        timers = Foxwarm.Timers.MainTimers.Reporting(Storage.Documents, DeliverTimerAsync);
+        timers = new(Storage.Documents, DeliverTimerAsync, Clock);
         timers.ReportedModel = model => this.models.Canonical(model);
         waitTimeouts = new SessionWaitTimeouts(this);
         waitLiveness = new WaitLiveness(this);

@@ -3,6 +3,7 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'systemTimers.summary': '{timers} 个定时器 · {paused} 个已暂停 · {failing} 个失败',
+  'systemTimers.timeZone': '时区：{zone}',
   'systemTimers.retry': '重试',
   'systemTimers.noMatches': '没有符合筛选条件的定时器。',
   'systemTimers.empty': '还没有定时器。会话可以用定时器工具或 /timer 创建。',

@@ -11,6 +11,7 @@ internal sealed class RuntimeTimeZone(TimeZoneInfo? tenantZone = null)
 {
     private volatile TimeZoneInfo? current = tenantZone;
     internal TimeZoneInfo Zone => current ?? TimeZoneInfo.Local;
+    internal TimeZoneInfo? TenantZone => current;
     internal bool Hosted => current is not null;
 
     internal void Publish(TimeZoneInfo zone) => current = zone;

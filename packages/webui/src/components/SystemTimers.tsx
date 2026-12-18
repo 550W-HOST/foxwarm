@@ -6,6 +6,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlarmClock, Bot, ChevronRight, Code2, ExternalLink, ListFilter, MessageSquare, Pause, Pencil, Play, Search, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
+import { useWebUiMode } from '../webUiMode'
 import FileViewerDialog from './FileViewerDialog'
 import Select from './Select'
 import {
@@ -50,9 +51,9 @@ const ActionIcon = ({ timer }: { timer: TimerRow }) => timerAction(timer) === 't
   : <MessageSquare aria-label={t('systemTimers.action.message')} className="h-4 w-4 shrink-0 text-fw-accent" />
 
 function scheduleText(timer: TimerRow, now: number) {
-  if (timer.paused) return timer.mode === 'cron' ? t('systemTimers.scheduleText.repeatsPaused', { cron: timer.cron || '' }) : t('systemTimers.scheduleText.oncePaused', { time: timer.at ? formatTimerTime(timer.at, now) : '—' })
-  if (timer.mode === 'cron') return timer.nextRunAt ? t('systemTimers.scheduleText.repeatsNext', { cron: timer.cron || '', time: formatTimerTime(timer.nextRunAt, now) }) : t('systemTimers.scheduleText.repeatsUnscheduled', { cron: timer.cron || '' })
-  return timer.at ? t('systemTimers.scheduleText.onceAt', { time: formatTimerTime(timer.at, now) }) : t('systemTimers.scheduleText.once')
+  if (timer.paused) return timer.mode === 'cron' ? t('systemTimers.scheduleText.repeatsPaused', { cron: timer.cron || '' }) : t('systemTimers.scheduleText.oncePaused', { time: timer.at ? formatTimerTime(timer.at, now, timer.timeZone) : '—' })
+  if (timer.mode === 'cron') return timer.nextRunAt ? t('systemTimers.scheduleText.repeatsNext', { cron: timer.cron || '', time: formatTimerTime(timer.nextRunAt, now, timer.timeZone) }) : t('systemTimers.scheduleText.repeatsUnscheduled', { cron: timer.cron || '' })
+  return timer.at ? t('systemTimers.scheduleText.onceAt', { time: formatTimerTime(timer.at, now, timer.timeZone) }) : t('systemTimers.scheduleText.once')
 }
 
 function StateBadge({ timer }: { timer: TimerRow }) {
@@ -92,7 +93,8 @@ function TimerEditor({ timer, onCancel, onSave }: { timer: TimerRow; onCancel: (
   useI18n()
   const [kind, setKind] = useState<'keep' | 'cron' | 'at' | 'after'>('keep')
   const [cron, setCron] = useState(timer.cron || '')
-  const [local, setLocal] = useState(toLocalInput(timer.at))
+  const [draftTime, setLocal] = useState<string>()
+  const local = draftTime ?? toLocalInput(timer.at, timer.timeZone)
   const [seconds, setSeconds] = useState('3600')
   const [message, setMessage] = useState(timer.message || '')
   const [script, setScript] = useState(JSON.stringify(timer.script || {}, null, 2))
@@ -112,6 +114,7 @@ function TimerEditor({ timer, onCancel, onSave }: { timer: TimerRow; onCancel: (
   const input = 'w-full rounded-md border border-fw-border bg-fw-surface px-2.5 py-1.5 text-xs text-fw-text-strong outline-none focus:border-fw-accent-border'
   return (
     <form onSubmit={submit} className={SYSTEM_INSPECTOR_SECTION_CLASS} data-system-timer-editor>
+      {timer.timeZone && <p className="mb-2 text-xs text-fw-text-muted">{t('systemTimers.timeZone', { zone: timer.timeZone })}</p>}
       <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('systemTimers.edit.title')}</h3>
       <label className="mt-2 block text-xs text-fw-text-muted">{t('systemTimers.edit.schedule')}
         <Select aria-label={t('systemTimers.edit.schedule')} value={kind} onChange={value => setKind(value as typeof kind)} className={`${input} mt-1`} options={SCHEDULE_KINDS.map(option => ({ value: option.value, label: t(option.label) }))} />
@@ -219,9 +222,9 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
       <section className={SYSTEM_INSPECTOR_SECTION_CLASS}>
         <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('systemTimers.edit.schedule')}</h3>
         <dl className="mt-1">
-          {timer.mode === 'cron' ? <SystemInspectorField label={t('systemTimers.field.repeats')} mono>{timer.cron}</SystemInspectorField> : <SystemInspectorField label={t('systemTimers.field.onceAt')}>{timer.at ? formatTimerTime(timer.at, now) : '—'}</SystemInspectorField>}
-          <SystemInspectorField label={t('systemTimers.field.nextRun')}>{timer.paused ? t('systemTimers.state.paused') : timer.nextRunAt ? formatTimerTime(timer.nextRunAt, now) : t('systemTimers.state.notScheduled')}</SystemInspectorField>
-          {timer.lastTriggeredAt ? <SystemInspectorField label={t('systemTimers.field.lastFired')}>{formatTimerTime(timer.lastTriggeredAt, now)}</SystemInspectorField> : null}
+          {timer.mode === 'cron' ? <SystemInspectorField label={t('systemTimers.field.repeats')} mono>{timer.cron}</SystemInspectorField> : <SystemInspectorField label={t('systemTimers.field.onceAt')}>{timer.at ? formatTimerTime(timer.at, now, timer.timeZone) : '—'}</SystemInspectorField>}
+          <SystemInspectorField label={t('systemTimers.field.nextRun')}>{timer.paused ? t('systemTimers.state.paused') : timer.nextRunAt ? formatTimerTime(timer.nextRunAt, now, timer.timeZone) : t('systemTimers.state.notScheduled')}</SystemInspectorField>
+          {timer.lastTriggeredAt ? <SystemInspectorField label={t('systemTimers.field.lastFired')}>{formatTimerTime(timer.lastTriggeredAt, now, timer.timeZone)}</SystemInspectorField> : null}
         </dl>
       </section>
 
@@ -254,7 +257,7 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
               <li key={`${entry.at}-${index}`} className="rounded-lg border border-fw-border-muted px-2.5 py-1.5 text-xs">
                 <div className="flex min-w-0 items-center gap-2">
                   <RunBadge run={entry} />
-                  <span className="min-w-0 flex-1 truncate text-fw-text-muted">{formatTimerTime(entry.at, now)}</span>
+                  <span className="min-w-0 flex-1 truncate text-fw-text-muted">{formatTimerTime(entry.at, now, timer.timeZone)}</span>
                   {entry.runId ? <button type="button" onClick={() => { void openRun(entry.runId!) }} className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] text-fw-accent hover:underline" data-system-timer-run={entry.runId}>{entry.runId}<ChevronRight className="h-3 w-3" /></button> : null}
                 </div>
                 {entry.error ? <p className="mt-1 break-words text-fw-danger">{entry.error}</p> : null}
@@ -300,6 +303,8 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
   const split = useSystemSplit(phone)
   const { timers, loaded, error, reload, setTimers } = useTimerList()
   const owners = useTimerOwners(timers)
+  const { timeZone } = useWebUiMode()
+  const zone = timers[0]?.timeZone ?? timeZone
   const now = useSystemRelativeTime()
   const [query, setQuery] = useState('')
   const [agent, setAgent] = useState<string | null>(null)
@@ -346,6 +351,7 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
           ) : null}
         </div>
         <div className="text-xs text-fw-text-muted" data-system-summary="timers">
+          {zone && <span className="mr-3 inline-block">{t('systemTimers.timeZone', { zone })}</span>}
           {rich('systemTimers.summary', { timers: <strong className="font-semibold tabular-nums text-fw-text-strong">{timers.length}</strong>, paused: <strong className="font-semibold tabular-nums text-fw-text-strong">{pausedCount}</strong>, failing: <strong className="font-semibold tabular-nums text-fw-text-strong">{failingCount}</strong> })}
         </div>
       </div>

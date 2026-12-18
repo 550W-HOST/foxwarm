@@ -15,6 +15,45 @@ public sealed class TimerWakeupTests
     }
 
     [Fact]
+    public async Task Replanning_updates_the_release_deadline_and_drops_cross_zone_nominations()
+    {
+        using var temp = new TempDirectory();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai");
+        TimerOccurrence first;
+        static Task Deliver(JsonObject row) => Task.CompletedTask;
+        await using (var timers = new MainTimers(temp.Path, Deliver, new(TimeZoneInfo.Utc)))
+        {
+            timers.EnableWakeups(null);
+            await timers.LoadAsync();
+            timers.Start();
+            var hour = (DateTimeOffset.UtcNow.Hour + 12) % 24;
+            var cron = $"0 {hour} * * *";
+            await timers.CreateAsync(new() { ["sessionId"] = "main", ["message"] = "daily", ["cron"] = cron }, default);
+            first = timers.NextWakeup()!.Value.Cron!;
+            var legacy = first.ToJson();
+            legacy.Remove("timeZone");
+            Assert.Equal(first, TimerOccurrence.FromJson(legacy));
+            var paused = await timers.CreateAsync(new()
+            {
+                ["sessionId"] = "main", ["message"] = "paused", ["cron"] = "* * * * *", ["paused"] = true,
+            }, default);
+            await timers.ChangeTimeZoneAsync(zone);
+            Assert.Null(timers.Detail(paused["id"]!.ToString(), "main")["nextRunAt"]);
+            var next = timers.NextWakeup()!.Value.Cron!;
+            Assert.Equal(first.Generation, next.Generation);
+            Assert.Equal(zone.Id, next.TimeZone);
+            Assert.Equal(next, TimerOccurrence.FromJson(next.ToJson()));
+            Assert.Equal(first.ScheduledAt - 8 * 3_600_000, next.ScheduledAt);
+        }
+        await using var later = new MainTimers(temp.Path, Deliver, new(zone));
+        later.EnableWakeups(first with { ScheduledAt = 1 });
+        await later.LoadAsync();
+        later.Start();
+        Assert.Equal(first.ScheduledAt - 8 * 3_600_000, later.NextWakeup()!.Value.Cron!.ScheduledAt);
+        Assert.True(later.Reconciled);
+    }
+
+    [Fact]
     public async Task A_held_script_keeps_its_due_instant_until_resume()
     {
         using var temp = new TempDirectory();

@@ -65,6 +65,48 @@ public sealed class TenantTimeZoneTests
     }
 
     [Fact]
+    public async Task Timer_commands_and_the_editor_use_the_owning_runtime_even_after_a_zone_change()
+    {
+        await using var harness = await HostedRuntimeHarness.CreateAsync();
+        await using var east = await harness.StartAsync("east");
+        await using var west = await harness.StartAsync("west");
+        await harness.InstallModelsAsync(east);
+        await harness.InstallModelsAsync(west);
+        await Save(east.Client, new { mode = "full", initialTimeZone = "Asia/Shanghai" });
+        await Save(west.Client, new { mode = "full", initialTimeZone = "America/New_York" });
+        var owner = east.Main.Sessions;
+        var empty = await owner.ExecuteTimerForOwnerAsync("main", "list_timers", new());
+        Assert.Empty(empty["timers"]!.AsArray());
+        Assert.Equal("Asia/Shanghai", empty["timeZone"]!.ToString());
+
+        static Task<JsonObject> Create(SessionManager manager, string key, string value) =>
+            manager.ExecuteTimerForOwnerAsync("main", "create_timer", new() { [key] = value, ["message"] = "digest" });
+        var daily = await Create(owner, "cron", "0 9 * * *");
+        var id = daily["timer"]!["id"]!.ToString();
+        var westDaily = await Create(west.Main.Sessions, "cron", "0 9 * * *");
+        Assert.Matches(@"T09:00:00-0[45]:00$", westDaily["timer"]!["nextRunLocal"]!.ToString());
+        Assert.EndsWith("T09:00:00+08:00", daily["timer"]!["nextRunLocal"]!.ToString());
+        var once = (await Create(owner, "at", "2099-01-01"))["timer"]!;
+        Assert.EndsWith("T00:00:00+08:00", once["nextRunLocal"]!.ToString());
+        var onceId = once["id"]!.ToString();
+        var original = owner.Timers.Get(id, "main").ToJsonString();
+        await Save(east.Client, new { timeZone = "Asia/Kathmandu" });
+        Assert.Equal(original, owner.Timers.Get(id, "main").ToJsonString());
+        var updated = await owner.ExecuteTimerForOwnerAsync("main", "list_timers", new());
+        Assert.Equal("Asia/Kathmandu", updated["timeZone"]!.ToString());
+        var rows = updated["timers"]!.AsArray().OfType<JsonObject>();
+        Assert.EndsWith("T09:00:00+05:45", rows.Single(t => t["id"]!.ToString() == id)["nextRunLocal"]!.ToString());
+        Assert.Equal(once["at"]!.ToString(), rows.Single(t => t["id"]!.ToString() == onceId)["at"]!.ToString());
+        var web = await east.Client.GetFromJsonAsync<JsonObject>("api/timers");
+        Assert.All(web!["timers"]!.AsArray(), row => Assert.Equal("Asia/Kathmandu", row!["timeZone"]!.ToString()));
+        var edit = await east.Client.PatchAsJsonAsync("api/timers/" + onceId, new { sessionId = "main", at = "2099-01-01T12:30" });
+        var edited = (await edit.Content.ReadFromJsonAsync<JsonObject>())!["timer"]!;
+        Assert.Equal("Asia/Kathmandu", edited["timeZone"]!.ToString());
+        Assert.Equal(DateTimeOffset.Parse("2099-01-01T06:45:00Z").ToUnixTimeMilliseconds(), edited["at"]!.GetValue<long>());
+        Assert.Equal("America/New_York", west.Main.Sessions.Clock.Zone.Id);
+    }
+
+    [Fact]
     public async Task Missing_or_unknown_initial_hints_leave_the_runtime_on_UTC()
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();

@@ -80,6 +80,8 @@ The client of the [live overview feed](./live-overview.md); the Flow layout and 
 
 ### Timers section
 
+- In hosted mode the list names the [tenant time zone](./hosted-config.md#d-hosted-time-zone). The list, inspector, recent results and editor format the row in that zone. A date-time edit sends the wall time to the [scheduler](./tasks-timers.md#civil-time-and-clock-replacement); keeping a schedule preserves its instant. File mode still uses browser local time and submits epoch milliseconds.
+
 - Lists every ordinary timer from `GET /api/timers` (internal wait timeouts excluded): action icon and summary (message text, inline script first line or script file), state (Scheduled, Paused, Not scheduled), schedule (cron with next run, or one-time time, in local time with a relative hint), owner Session and the latest result. Order: scheduled by next run, then unscheduled, then paused.
 - Filters: search (ID, owner ID/name, message, cron, script code/file/Node, new-Session Agent/prefix), Agent (owner's catalog Agent, falling back to the ID prefix), action (Message, ToolScript), state (Scheduled, Paused, Last run failed, Not scheduled), and a removable Session chip set by the inspector link. Owner names and Agents come from the exact `/session-list/by-id` lookup.
 - The inspector shows schedule (repeats/once, next run, last fired), owner (inspect in Sessions when loaded, otherwise open; separate open action), Agent, action, target (owner Session, new Session with Agent/prefix, or the owner for scripts), script file/source Node/timeout/inline code or the full message, and the recent results with errors. A result's run ID opens the run's diagnostics (`get_toolscript_run` projection) in the JSON inspector.
