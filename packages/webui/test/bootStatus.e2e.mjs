@@ -8,10 +8,11 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const dist = new URL('../dist/', import.meta.url)
 const PREFIX = '/space/'
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 let server, origin, browser
 const held = new Set()
 // The authenticated session answer, when a test wants the app to learn who signed in.
