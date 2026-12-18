@@ -35,8 +35,15 @@ internal static class NodeAppDialogs
 {
     // The pairing confirmation (design 1.1 and 1.3): names the server and the Node, states the
     // access granted, warns about plain http, and names the connection to the same server it
-    // replaces, or the connections to other servers that stay.
-    internal static NodeAppDialog Pairing(NodePairing pairing, NodeAppState replaces, IReadOnlyList<string> keeps, NodeAppStrings strings)
+    // replaces, or the connections to other servers that stay. Host is how the menu will name
+    // the server (NodeAppConnections.Labels).
+    internal static NodeAppDialog Pairing(
+        NodePairing pairing,
+        string host,
+        NodeAppState replaces,
+        IReadOnlyList<string> keeps,
+        NodeAppStrings strings
+    )
     {
         var body = new List<string> { strings[NodeAppText.PairAccess] };
         if (pairing.Unencrypted)
@@ -47,7 +54,7 @@ internal static class NodeAppDialogs
             body.Add(strings.Format(NodeAppText.PairKeeps, ("hosts", string.Join(strings[NodeAppText.ListSeparator], keeps))));
         return new(
             strings[NodeAppText.AppName],
-            strings.Format(NodeAppText.PairHeading, ("host", pairing.DisplayHost), ("node", pairing.NodeId)),
+            strings.Format(NodeAppText.PairHeading, ("host", host), ("node", pairing.NodeId)),
             body,
             [
                 new(NodeAppDialogResult.Accept, strings[NodeAppText.PairConnect]),
@@ -70,6 +77,9 @@ internal static class NodeAppDialogs
             [],
             NodeAppDialogIcon.Information
         );
+
+    internal static NodeAppDialog PairingNotSaved(NodeAppStrings strings) =>
+        Message(strings, strings[NodeAppText.PairSaveFailed], [], NodeAppDialogIcon.Error);
 
     internal static NodeAppDialog ClipboardEmpty(NodeAppStrings strings) =>
         Message(strings, strings[NodeAppText.PairClipboardEmpty], [strings[NodeAppText.PairCopyAgain]], NodeAppDialogIcon.Information);

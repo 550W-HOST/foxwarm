@@ -47,7 +47,8 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
         controller = new NodeAppController(
             new NodeAppOptions(
                 paths,
-                directory => new NodeCredentialFile(Path.Combine(directory, "credential.json")),
+                "credential.json",
+                file => new NodeCredentialFile(file),
                 launchAgent,
                 NodeAppPlatform.MacOS,
                 strings,
@@ -143,9 +144,11 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
             return;
         }
         var answer = await ShowDialog(request.Dialog);
-        var applied = await controller.CompletePairing(request, answer);
+        var outcome = await controller.CompletePairing(request, answer);
+        if (outcome.Message is { } message)
+            await ShowDialog(message);
         // The pasted code is a credential: don't leave it on the clipboard (or Universal Clipboard).
-        if (applied && pasted && ClipboardText() == text)
+        if (outcome.Applied && pasted && ClipboardText() == text)
             NSPasteboard.GeneralPasteboard.ClearContents();
     }
 
@@ -219,7 +222,7 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
                 Open(controller.GuideUrl);
                 break;
             case NodeAppCommand.RetryNow when connection is not null:
-                controller.RetryNow(connection);
+                await controller.RetryNow(connection);
                 break;
             case NodeAppCommand.Pause when connection is not null:
                 await controller.Pause(connection);
@@ -312,7 +315,7 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
     private async Task ForgetAsync(NodeAppConnection connection)
     {
         var running = connection.Activity()?.Execs.Count ?? 0;
-        switch (await ShowDialog(NodeAppDialogs.Forget(connection.State, running, strings)))
+        switch (await ShowDialog(NodeAppDialogs.Forget(controller.StateOf(connection), running, strings)))
         {
             case NodeAppDialogResult.Accept:
                 await controller.Forget(connection);

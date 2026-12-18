@@ -8,8 +8,9 @@ namespace Foxwarm.NodeApp;
 // host marshals them to its UI thread.
 internal sealed record NodeAppOptions(
     NodeAppPaths Paths,
-    // The credential store in a connection's state directory (DPAPI on Windows, the
-    // owner-only file on macOS).
+    // The credential file's name in a connection's state directory, and the store for such a
+    // file (DPAPI `credential.bin` on Windows, the owner-only `credential.json` on macOS).
+    string CredentialFileName,
     Func<string, INodeCredentialStore> Credentials,
     INodeAppLoginStart LoginStart,
     NodeAppPlatform Platform,
@@ -31,9 +32,17 @@ internal sealed record NodeAppOptions(
     // The platform's desktop driver; adds the desktop_* tools and the menu's Allow desktop
     // control toggle. Null on hosts without one.
     internal IDesktopDriver? Desktop { get; init; }
+
+    // Start reads a credential up to three times this far apart before it shows the
+    // connection as unreadable.
+    internal TimeSpan CredentialRetryDelay { get; init; } = TimeSpan.FromMilliseconds(500);
 }
 
 internal sealed record NodeAppNotice(string Title, string Text);
+
+// CompletePairing's result: whether a pairing was applied, and the message to show when it
+// couldn't be saved.
+internal sealed record NodePairingOutcome(bool Applied, NodeAppDialog? Message = null);
 
 // The result of a pairing link or pasted code: either a confirmation (Pairing set) or a
 // message. The host shows Dialog, then calls CompletePairing with the user's answer.
@@ -142,7 +151,24 @@ internal sealed class NodeAppController : IAsyncDisposable
     // Commands running on all connections, for Quit's question.
     internal int RunningCommands => Connections.Sum(connection => connection.Activity()?.Execs.Count ?? 0);
 
-    internal IReadOnlyList<NodeAppState> States => Connections.Select(connection => connection.State).ToArray();
+    // The connections' states with the names menus and dialogs use for their servers.
+    internal IReadOnlyList<NodeAppState> States => Named(Connections);
+
+    // One connection's state with its name, for its dialogs.
+    internal NodeAppState StateOf(NodeAppConnection connection)
+    {
+        var list = Connections;
+        var named = Named(list);
+        var index = list.ToList().IndexOf(connection);
+        return index < 0 ? connection.State : named[index];
+    }
+
+    private static NodeAppState[] Named(IReadOnlyList<NodeAppConnection> list)
+    {
+        var states = list.Select(connection => connection.State).ToArray();
+        var labels = NodeAppConnections.Labels(states.Select(state => state.BaseUrl).ToArray());
+        return states.Select((state, index) => state with { Label = labels[index] }).ToArray();
+    }
 
     // One icon for all connections: attention when any needs the user, paused when all are,
     // normal when any is connected, dimmed otherwise (not paired, or none connected yet).
@@ -168,9 +194,12 @@ internal sealed class NodeAppController : IAsyncDisposable
 
     internal bool DesktopInUse => Connections.Any(connection => connection.DesktopInUse);
 
-    internal IReadOnlyList<NodeAppMenuItem> Menu(DateTimeOffset? now = null) =>
-        NodeAppMenu.Build(
-            Connections.Select(connection => new NodeAppMenuConnection(connection.Id, connection.State, connection.Activity())).ToArray(),
+    internal IReadOnlyList<NodeAppMenuItem> Menu(DateTimeOffset? now = null)
+    {
+        var list = Connections;
+        var states = Named(list);
+        return NodeAppMenu.Build(
+            list.Select((connection, index) => new NodeAppMenuConnection(connection.Id, states[index], connection.Activity())).ToArray(),
             new NodeAppMenuOptions(NodeAppVersion.Current.Version)
             {
                 StartAtLogin = LoginStartEnabled(),
@@ -181,6 +210,7 @@ internal sealed class NodeAppController : IAsyncDisposable
             Strings,
             now ?? DateTimeOffset.UtcNow
         );
+    }
 
     internal string GuideUrl => NodeAppLinks.Guide(options.Platform, Strings.Language);
 
@@ -211,29 +241,37 @@ internal sealed class NodeAppController : IAsyncDisposable
             // A root credential without its entry (settings unreadable or lost) is still paired.
             if (entries.All(entry => !entry.Root))
                 entries.Insert(0, new NodeAppConnectionSettings("", "") { Id = NodeAppConnectionSettings.RootId });
-            var started = new List<(NodeAppConnection Connection, NodeCredential Credential, bool Paused)>();
+            var started = new List<(NodeAppConnection Connection, NodeCredential? Credential, bool Paused)>();
             var kept = new List<NodeAppConnectionSettings>();
             foreach (var entry in entries)
             {
-                var store = options.Credentials(options.Paths.ConnectionState(entry));
-                NodeCredential? credential = null;
-                try
+                var file = Path.Combine(options.Paths.ConnectionState(entry), options.CredentialFileName);
+                var (credential, missing) = await NodeAppConnection.ReadCredential(
+                    options.Credentials(file),
+                    file,
+                    (kind, detail) => options.Log.Write(kind, (entry.Root ? "" : "connection=" + entry.Id + " ") + detail),
+                    3,
+                    options.CredentialRetryDelay
+                );
+                if (credential?.BaseUrl is not { } baseUrl)
                 {
-                    credential = await store.Load();
+                    // Only a credential that is gone ends a listed connection. One that exists
+                    // but can't be read keeps its entry and shows as unreadable.
+                    if (missing || entry.BaseUrl.Length == 0 || kept.Any(other => NodeAppConnections.SameServer(other.BaseUrl, entry.BaseUrl)))
+                        continue;
+                    kept.Add(entry);
+                    started.Add((new NodeAppConnection(this, entry, desktop?.Scope(), NodeAppStatus.Unreadable), null, entry.Paused));
+                    continue;
                 }
-                catch (Exception error)
-                {
-                    options.Log.Write("credential_unreadable", (entry.Root ? "" : "connection=" + entry.Id + " ") + error.GetType().Name);
-                }
-                // Without its credential a connection isn't paired; one server has one connection.
-                if (credential?.BaseUrl is not { } baseUrl || kept.Any(other => NodeAppConnections.SameServer(other.BaseUrl, baseUrl)))
+                // One server has one connection.
+                if (kept.Any(other => NodeAppConnections.SameServer(other.BaseUrl, baseUrl)))
                     continue;
                 // The credential decides: settings of another connection are replaced.
                 var current = entry.Matches(baseUrl, credential.NodeId)
                     ? entry
                     : entry with { BaseUrl = baseUrl, NodeId = credential.NodeId, Paused = false };
                 kept.Add(current);
-                var connection = new NodeAppConnection(this, current, store, desktop?.Scope()) { StoredToken = credential.AuthToken };
+                var connection = new NodeAppConnection(this, current, desktop?.Scope()) { StoredToken = credential.AuthToken };
                 started.Add((connection, credential, current.Paused));
             }
             if (!kept.SequenceEqual(settings.Connections))
@@ -242,7 +280,8 @@ internal sealed class NodeAppController : IAsyncDisposable
                 connections.AddRange(started.Select(item => item.Connection));
             OnChanged();
             foreach (var (connection, credential, paused) in started)
-                await connection.StartClient(credential, paused);
+                if (credential is not null)
+                    await connection.StartClient(credential, paused);
         }
         finally
         {
@@ -273,14 +312,21 @@ internal sealed class NodeAppController : IAsyncDisposable
         var current = Connections;
         if (current.FirstOrDefault(connection => NodeAppConnections.SameServer(connection.State.BaseUrl, pairing.BaseUrl)) is { } same)
         {
-            var state = same.State;
+            var state = StateOf(same);
             if (pairing.SameNode(state.BaseUrl, state.NodeId) && same.StoredToken == pairing.AuthToken)
                 return new(NodeAppDialogs.AlreadyConnected(state, Strings)) { Pasted = pasted };
-            return new(NodeAppDialogs.Pairing(pairing, state, [], Strings)) { Pairing = pairing, Pasted = pasted, Replaces = same };
+            return new(NodeAppDialogs.Pairing(pairing, state.Host, state, [], Strings))
+            {
+                Pairing = pairing,
+                Pasted = pasted,
+                Replaces = same,
+            };
         }
         if (current.Count >= NodeAppConnections.MaxConnections)
             return new(NodeAppDialogs.PairingLimit(Strings)) { Pasted = pasted };
-        return new(NodeAppDialogs.Pairing(pairing, NodeAppState.NotPaired, current.Select(connection => connection.State.Host).ToArray(), Strings))
+        // Named as the menu will name them once the new server is added.
+        var labels = NodeAppConnections.Labels([.. current.Select(connection => connection.State.BaseUrl), pairing.BaseUrl]);
+        return new(NodeAppDialogs.Pairing(pairing, labels[^1], NodeAppState.NotPaired, labels[..^1], Strings))
         {
             Pairing = pairing,
             Pasted = pasted,
@@ -288,9 +334,9 @@ internal sealed class NodeAppController : IAsyncDisposable
     }
 
     // Ends the open pairing dialog. On Connect, stores the credential and connects: in place
-    // of the connection to the same server, or as a new connection. Returns whether a new
-    // pairing was applied.
-    internal async Task<bool> CompletePairing(NodePairingRequest request, NodeAppDialogResult result)
+    // of the connection to the same server, or as a new connection. A pairing that can't be
+    // saved changes nothing and returns the message to show.
+    internal async Task<NodePairingOutcome> CompletePairing(NodePairingRequest request, NodeAppDialogResult result)
     {
         try
         {
@@ -298,13 +344,13 @@ internal sealed class NodeAppController : IAsyncDisposable
             {
                 if (request.Pairing is not null)
                     options.Log.Write("pairing_cancelled");
-                return false;
+                return new(false);
             }
             await actions.WaitAsync();
             try
             {
                 if (Quitting)
-                    return false;
+                    return new(false);
                 var credential = new NodeCredential(pairing.NodeId, pairing.AuthToken)
                 {
                     BaseUrl = pairing.BaseUrl,
@@ -314,12 +360,19 @@ internal sealed class NodeAppController : IAsyncDisposable
                 bool replaced;
                 if (request.Replaces is { } existing && Connection(existing.Id) == existing)
                 {
-                    // In place: the same ID, state directory and Agent folder.
+                    // In place: the same ID, state directory and Agent folder. The credential is
+                    // saved first, so a failure leaves the connection as it was.
                     replaced = true;
                     connection = existing;
+                    var before = connection.State;
+                    if (!await SaveCredential(connection, credential))
+                        return new(false, NodeAppDialogs.PairingNotSaved(Strings));
                     await connection.StopClient(pause: true);
+                    // Commands of the replaced Node stay with it.
+                    if (before.NodeId != pairing.NodeId && before.BaseUrl is not null && before.NodeId is not null)
+                        connection.ClaimCommands(before.BaseUrl, before.NodeId);
                     connection.ForgetTrigger();
-                    await connection.Credentials.Save(credential);
+                    // Unsaved, the next start still finds the credential and corrects the entry.
                     lock (Gate)
                         SaveSettings(settings.With(Entry(connection, pairing)));
                 }
@@ -334,18 +387,29 @@ internal sealed class NodeAppController : IAsyncDisposable
                             ? new NodeAppConnectionSettings(pairing.BaseUrl, pairing.NodeId)
                             {
                                 Id = NodeAppConnections.NewId(connections.Select(other => other.Id)),
-                                Folder = NodeAppConnections.NewFolder(pairing.DisplayHost, connections.Select(other => other.Folder)),
+                                Folder = NodeAppConnections.NewFolder(
+                                    pairing.DisplayHost,
+                                    connections.Select(other => other.Folder),
+                                    folder => Directory.Exists(Path.Combine(Path.GetDirectoryName(options.Paths.Agents)!, folder))
+                                ),
                             }
                             : new NodeAppConnectionSettings(pairing.BaseUrl, pairing.NodeId);
                     }
-                    var store = options.Credentials(options.Paths.ConnectionState(entry));
-                    connection = new NodeAppConnection(this, entry, store, desktop?.Scope());
-                    await store.Save(credential);
+                    // The entry first: a further connection is found only through it.
+                    bool saved;
                     lock (Gate)
+                        saved = SaveSettings(settings.With(entry), required: true);
+                    if (!saved)
+                        return new(false, NodeAppDialogs.PairingNotSaved(Strings));
+                    connection = new NodeAppConnection(this, entry, desktop?.Scope());
+                    if (!await SaveCredential(connection, credential))
                     {
-                        connections.Add(connection);
-                        SaveSettings(settings.With(entry));
+                        lock (Gate)
+                            SaveSettings(settings.Without(entry.Id));
+                        return new(false, NodeAppDialogs.PairingNotSaved(Strings));
                     }
+                    lock (Gate)
+                        connections.Add(connection);
                 }
                 connection.StoredToken = credential.AuthToken;
                 connection.Log(
@@ -355,7 +419,7 @@ internal sealed class NodeAppController : IAsyncDisposable
                 );
                 connection.SetState(NodeAppState.For(NodeAppStatus.Connecting, pairing.BaseUrl, pairing.NodeId));
                 await connection.StartClient(credential, paused: false);
-                return true;
+                return new(true);
             }
             finally
             {
@@ -397,13 +461,35 @@ internal sealed class NodeAppController : IAsyncDisposable
 
     // Pause all and Resume all (two or more connections): each connection as its own Pause or
     // Resume would, so Pause stays one flag per connection.
+    // Pause all is for the whole computer: every connection that isn't paused is, also one that
+    // needs attention (so it doesn't reconnect at the next start) or can't read its credential.
+    // Each client's Pause refuses new work at once and then drains, so all of them stop taking
+    // work before any drain or close is awaited.
     internal async Task PauseAll()
     {
         await actions.WaitAsync();
         try
         {
+            var pausing = new List<Task>();
+            var paused = new List<string>();
             foreach (var connection in Connections)
-                await PauseLocked(connection);
+            {
+                if (connection.State.Status == NodeAppStatus.Paused)
+                    continue;
+                paused.Add(connection.Id);
+                connection.Log("pause");
+                if (connection.HasClient)
+                    pausing.Add(connection.Pause());
+            }
+            lock (Gate)
+            {
+                var next = settings;
+                foreach (var id in paused)
+                    if (next.Connection(id) is { Paused: false } entry)
+                        next = next.With(entry with { Paused = true });
+                SaveSettings(next);
+            }
+            await Task.WhenAll(pausing);
         }
         finally
         {
@@ -449,8 +535,57 @@ internal sealed class NodeAppController : IAsyncDisposable
         }
     }
 
-    // Retry now (Connecting): an immediate attempt.
-    internal void RetryNow(NodeAppConnection connection) => connection.Kick();
+    // Retry now: an immediate attempt while connecting; reading the credential again when it
+    // couldn't be read. A credential that is gone by now ends the connection.
+    internal async Task RetryNow(NodeAppConnection connection)
+    {
+        if (connection.State.Status != NodeAppStatus.Unreadable)
+        {
+            connection.Kick();
+            return;
+        }
+        await actions.WaitAsync();
+        try
+        {
+            if (Connection(connection.Id) != connection || connection.State.Status != NodeAppStatus.Unreadable)
+                return;
+            var (credential, missing) = await NodeAppConnection.ReadCredential(
+                connection.Credentials,
+                connection.CredentialFile,
+                connection.Log,
+                1,
+                TimeSpan.Zero
+            );
+            NodeAppConnectionSettings? entry;
+            lock (Gate)
+                entry = settings.Connection(connection.Id);
+            if (credential?.BaseUrl is { } baseUrl && entry is not null)
+            {
+                var paused = entry.Matches(baseUrl, credential.NodeId) && entry.Paused;
+                if (!entry.Matches(baseUrl, credential.NodeId))
+                    lock (Gate)
+                        SaveSettings(settings.With(entry with { BaseUrl = baseUrl, NodeId = credential.NodeId, Paused = false }));
+                connection.StoredToken = credential.AuthToken;
+                connection.Log("credential_read");
+                connection.SetState(NodeAppState.For(paused ? NodeAppStatus.Paused : NodeAppStatus.Connecting, baseUrl, credential.NodeId));
+                await connection.StartClient(credential, paused);
+            }
+            else if (missing)
+            {
+                lock (Gate)
+                {
+                    connections.Remove(connection);
+                    SaveSettings(settings.Without(connection.Id));
+                }
+                connection.Log("credential_missing");
+                OnChanged();
+            }
+        }
+        finally
+        {
+            actions.Release();
+        }
+    }
 
     // Reconnect here (In use elsewhere): takes the connection back.
     internal void ReconnectHere(NodeAppConnection connection)
@@ -492,7 +627,17 @@ internal sealed class NodeAppController : IAsyncDisposable
             if (Connection(connection.Id) != connection)
                 return;
             await connection.StopClient(pause: true);
-            await connection.Credentials.Delete();
+            // Commands still tracked for this server never report to the next one here.
+            if (connection.State is { BaseUrl: { } baseUrl, NodeId: { } nodeId })
+                connection.ClaimCommands(baseUrl, nodeId);
+            try
+            {
+                await connection.Credentials.Delete();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                connection.Log("credential_undeletable", error.GetType().Name);
+            }
             connection.StoredToken = null;
             connection.ForgetTrigger();
             lock (Gate)
@@ -626,21 +771,29 @@ internal sealed class NodeAppController : IAsyncDisposable
     // A connection's state changed through a core event.
     internal void Applied(NodeAppConnection connection, NodeConnectionEvent change, NodeAppState before, NodeAppState after)
     {
+        // The first registration of any connection claims the default under the lock, so it is
+        // applied once even when two connections register together.
         var applyDefault = false;
         lock (Gate)
             if (change.State == NodeConnectionState.Registered && !settings.LoginStartDefaulted)
+            {
                 applyDefault = true;
+                SaveSettings(settings with { LoginStartDefaulted = true });
+            }
         if (applyDefault)
             ApplyLoginStartDefault();
         if (after.NeedsAttention && before.Status != after.Status)
+        {
+            var named = StateOf(connection);
             options.Notify?.Invoke(
                 new(
                     Strings[NodeAppText.AppName],
                     Connections.Count > 1
-                        ? Strings.Format(NodeAppText.NoticeConnection, ("host", after.Host), ("state", after.Line(Strings)))
-                        : after.Line(Strings)
+                        ? Strings.Format(NodeAppText.NoticeConnection, ("host", named.Host), ("state", named.Line(Strings)))
+                        : named.Line(Strings)
                 )
             );
+        }
         if (before != after)
             OnChanged();
     }
@@ -667,8 +820,6 @@ internal sealed class NodeAppController : IAsyncDisposable
         {
             options.Log.Write("login_start_failed", error.GetType().Name);
         }
-        lock (Gate)
-            SaveSettings(settings with { LoginStartDefaulted = true });
     }
 
     private async Task CheckDaily(CancellationToken cancellation)
@@ -717,19 +868,39 @@ internal sealed class NodeAppController : IAsyncDisposable
                 SaveSettings(settings.With(entry with { Paused = paused }));
     }
 
-    private void SaveSettings(NodeAppSettings next)
+    // Writes the settings; returns whether they reached the file. When required, a failed write
+    // leaves the settings as they were; otherwise they apply for this run anyway.
+    private bool SaveSettings(NodeAppSettings next, bool required = false)
     {
         lock (Gate)
         {
-            settings = next;
             try
             {
                 next.Save(options.Paths.Settings);
+                settings = next;
+                return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 options.Log.Write("settings_unwritable", error.GetType().Name);
+                if (!required)
+                    settings = next;
+                return false;
             }
+        }
+    }
+
+    private async Task<bool> SaveCredential(NodeAppConnection connection, NodeCredential credential)
+    {
+        try
+        {
+            await connection.Credentials.Save(credential);
+            return true;
+        }
+        catch (Exception error)
+        {
+            connection.Log("credential_unwritable", error.GetType().Name);
+            return false;
         }
     }
 }

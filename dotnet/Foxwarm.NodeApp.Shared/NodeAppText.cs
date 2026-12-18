@@ -19,6 +19,7 @@ internal static partial class NodeAppText
         [StateRemovedReissued] = "New credentials were issued — pair it again",
         [StateElsewhere] = "In use on another computer",
         [StateIncompatible] = "Update needed for {host}",
+        [StateUnreadable] = "Couldn't read the saved pairing code",
 
         [FailureAddressNotFound] = "address not found",
         [FailureRefused] = "connection refused",
@@ -68,6 +69,7 @@ internal static partial class NodeAppText
         [ShortRemoved] = "Removed",
         [ShortElsewhere] = "In use elsewhere",
         [ShortIncompatible] = "Update needed",
+        [ShortUnreadable] = "Can't read pairing code",
         [MenuPauseAll] = "Pause all",
         [MenuResumeAll] = "Resume all",
         [NoticeConnection] = "{host}: {state}",
@@ -89,6 +91,7 @@ internal static partial class NodeAppText
         [PairAlreadyConnected] = "This computer is already connected to {host} as {node}.",
         [PairKeeps] = "It stays connected to {hosts}.",
         [PairLimit] = "Foxwarm Node connects to at most {count} servers. Forget a connection first.",
+        [PairSaveFailed] = "Couldn't save the connection. Try again.",
 
         [StopHeading] = "Stop this command?",
         [StopNote] = "Its Agent sees that it was stopped on this computer.",
@@ -151,6 +154,7 @@ internal static partial class NodeAppText
         [StateRemovedReissued] = "凭据已重新签发，请重新配对",
         [StateElsewhere] = "正在另一台电脑上使用",
         [StateIncompatible] = "需要更新才能连接 {host}",
+        [StateUnreadable] = "无法读取已保存的配对码",
 
         [FailureAddressNotFound] = "找不到地址",
         [FailureRefused] = "连接被拒绝",
@@ -200,6 +204,7 @@ internal static partial class NodeAppText
         [ShortRemoved] = "已移除",
         [ShortElsewhere] = "正在别处使用",
         [ShortIncompatible] = "需要更新",
+        [ShortUnreadable] = "无法读取配对码",
         [MenuPauseAll] = "全部暂停",
         [MenuResumeAll] = "全部恢复",
         [NoticeConnection] = "{host}：{state}",
@@ -221,6 +226,7 @@ internal static partial class NodeAppText
         [PairAlreadyConnected] = "这台电脑已作为 {node} 连接到 {host}。",
         [PairKeeps] = "与 {hosts} 的连接会保留。",
         [PairLimit] = "Foxwarm Node 最多连接 {count} 个服务器，请先忘记一个连接。",
+        [PairSaveFailed] = "无法保存此连接，请重试。",
 
         [StopHeading] = "停止此命令？",
         [StopNote] = "运行它的 Agent 会看到命令已在这台电脑上停止。",

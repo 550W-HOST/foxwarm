@@ -18,16 +18,21 @@ internal sealed class NodeAppConnection
 
     private sealed record ClientRun(NodeClient Client, CancellationTokenSource Stop, Task Task);
 
-    internal NodeAppConnection(NodeAppController owner, NodeAppConnectionSettings settings, INodeCredentialStore credentials, DesktopTools? desktop)
+    internal NodeAppConnection(NodeAppController owner, NodeAppConnectionSettings settings, DesktopTools? desktop, NodeAppStatus? status = null)
     {
         this.owner = owner;
         Id = settings.Id;
         Folder = settings.Folder;
         StateDirectory = owner.Paths.ConnectionState(settings);
         AgentsDirectory = owner.Paths.ConnectionAgents(settings);
-        Credentials = credentials;
+        CredentialFile = Path.Combine(StateDirectory, owner.Options.CredentialFileName);
+        Credentials = owner.Options.Credentials(CredentialFile);
         Desktop = desktop;
-        state = NodeAppState.For(settings.Paused ? NodeAppStatus.Paused : NodeAppStatus.Connecting, settings.BaseUrl, settings.NodeId);
+        state = NodeAppState.For(
+            status ?? (settings.Paused ? NodeAppStatus.Paused : NodeAppStatus.Connecting),
+            settings.BaseUrl,
+            settings.NodeId
+        );
     }
 
     internal string Id { get; }
@@ -35,6 +40,7 @@ internal sealed class NodeAppConnection
     internal bool Root => Id == NodeAppConnectionSettings.RootId;
     internal string StateDirectory { get; }
     internal string AgentsDirectory { get; }
+    internal string CredentialFile { get; }
     internal INodeCredentialStore Credentials { get; }
     // This connection's scope of the app's desktop tools: the shared desktop, its own frames.
     internal DesktopTools? Desktop { get; }
@@ -124,16 +130,60 @@ internal sealed class NodeAppConnection
         return outcome;
     }
 
-    internal async Task<NodeCredential?> LoadCredential()
+    internal async Task<NodeCredential?> LoadCredential() =>
+        (await ReadCredential(Credentials, CredentialFile, Log, 1, TimeSpan.Zero)).Credential;
+
+    // Reads a credential, trying again after a short delay when reading fails (a scanner can
+    // hold the file for a moment). Missing is true only when the file doesn't exist; a file
+    // that can't be read or holds no app pairing is neither paired nor missing.
+    internal static async Task<(NodeCredential? Credential, bool Missing)> ReadCredential(
+        INodeCredentialStore store,
+        string file,
+        Action<string, string> log,
+        int attempts,
+        TimeSpan delay
+    )
     {
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            return await Credentials.Load() is { BaseUrl: not null } credential ? credential : null;
+            try
+            {
+                if (await store.Load() is { BaseUrl: not null } credential)
+                    return (credential, false);
+                if (!File.Exists(file))
+                    return (null, true);
+                log("credential_invalid", "");
+                return (null, false);
+            }
+            catch (Exception error)
+            {
+                log("credential_unreadable", error.GetType().Name);
+                if (attempt >= attempts)
+                    return (null, false);
+            }
+            await Task.Delay(delay);
         }
-        catch (Exception error)
+    }
+
+    // Before another server may use this Agent folder (Forget, or another Node of the server in
+    // its place): records this server and Node on the commands tracked there that don't name
+    // them yet, so their results are never delivered to the next connection here.
+    internal void ClaimCommands(string baseUrl, string nodeId)
+    {
+        if (!Directory.Exists(AgentsDirectory))
+            return;
+        foreach (var agent in Directory.EnumerateDirectories(AgentsDirectory))
         {
-            Log("credential_unreadable", error.GetType().Name);
-            return null;
+            if ((File.GetAttributes(agent) & FileAttributes.ReparsePoint) != 0)
+                continue;
+            try
+            {
+                NodeExecManager.ClaimUnowned(Path.Combine(agent, ".temp", "exec", "running-exec.json"), baseUrl, nodeId);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Log("commands_unclaimed", error.GetType().Name);
+            }
         }
     }
 

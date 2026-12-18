@@ -5,7 +5,7 @@ using Foxwarm.NodeApp;
 
 namespace Foxwarm.Tests;
 
-public sealed class NodeAppControllerTests
+public sealed partial class NodeAppControllerTests
 {
     private sealed class LoginStart : INodeAppLoginStart
     {
@@ -14,11 +14,12 @@ public sealed class NodeAppControllerTests
         public void ApplyDefault() => SetEnabled(true);
     }
 
-    private static NodeAppOptions Options(NodeAppPaths paths, NodeAppLog log) =>
+    private static NodeAppOptions Options(NodeAppPaths paths, NodeAppLog log, INodeAppLoginStart? loginStart = null) =>
         new(
             paths,
-            directory => new NodeCredentialFile(Path.Combine(directory, "credential.json")),
-            new LoginStart(),
+            "credential.json",
+            file => new NodeCredentialFile(file),
+            loginStart ?? new LoginStart(),
             NodeAppPlatform.Windows,
             NodeAppStrings.English,
             log
@@ -39,7 +40,7 @@ public sealed class NodeAppControllerTests
     {
         var request = app.BeginPairing(NodePairingLinkTests.PairingLink(peer.Url, nodeId, token), pasted: false);
         Assert.NotNull(request?.Pairing);
-        Assert.True(await app.CompletePairing(request, NodeAppDialogResult.Accept));
+        Assert.True((await app.CompletePairing(request, NodeAppDialogResult.Accept)).Applied);
         var socket = await peer.Accept();
         Assert.Contains("id=" + nodeId, socket.Query);
         await socket.Register(nodeId);
@@ -128,7 +129,7 @@ public sealed class NodeAppControllerTests
             Assert.Null(request!.Replaces);
             var host = NodePairing.DisplayHostOf(first.Url);
             Assert.Contains(strings.Format(NodeAppText.PairKeeps, ("hosts", host)), request.Dialog.Body);
-            Assert.True(await app.CompletePairing(request, NodeAppDialogResult.Accept));
+            Assert.True((await app.CompletePairing(request, NodeAppDialogResult.Accept)).Applied);
             var secondSocket = await second.Accept();
             await secondSocket.Register("two");
             Assert.Equal(2, app.Connections.Count);
@@ -189,7 +190,7 @@ public sealed class NodeAppControllerTests
                 strings.Format(NodeAppText.PairReplaces, ("host", NodePairing.DisplayHostOf(second.Url)), ("node", "two")),
                 request.Dialog.Body
             );
-            Assert.True(await reopened.CompletePairing(request, NodeAppDialogResult.Accept));
+            Assert.True((await reopened.CompletePairing(request, NodeAppDialogResult.Accept)).Applied);
             Assert.Equal(WebSocketCloseStatus.NormalClosure, (await secondSocket.Closed.WaitAsync(TimeSpan.FromSeconds(10))).Item1);
             await (await second.Accept()).Register("three");
             Assert.Equal(2, reopened.Connections.Count);

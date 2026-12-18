@@ -131,7 +131,8 @@ internal static class NodeAppMenu
             );
         }
         items.Add(NodeAppMenuItem.Separator);
-        if (connections.Any(connection => connection.State.Status is NodeAppStatus.Connected or NodeAppStatus.Connecting))
+        // Pause all also pauses connections that need attention, so none reconnects on its own.
+        if (connections.Any(connection => connection.State.Status is not (NodeAppStatus.Paused or NodeAppStatus.Unreadable)))
             items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuPauseAll], NodeAppCommand.PauseAll));
         else if (connections.Any(connection => connection.State.Status == NodeAppStatus.Paused))
             items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuResumeAll], NodeAppCommand.ResumeAll));
@@ -174,6 +175,7 @@ internal static class NodeAppMenu
                 NodeAppStatus.Removed => NodeAppText.ShortRemoved,
                 NodeAppStatus.Elsewhere => NodeAppText.ShortElsewhere,
                 NodeAppStatus.Incompatible => NodeAppText.ShortIncompatible,
+                NodeAppStatus.Unreadable => NodeAppText.ShortUnreadable,
                 _ => NodeAppText.ShortConnecting,
             }
         ];
@@ -220,7 +222,7 @@ internal static class NodeAppMenu
                 items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuPastePairingCode], NodeAppCommand.PastePairingCode));
                 items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuHowToConnect], NodeAppCommand.HowToConnect));
                 return true;
-            case NodeAppStatus.Connecting:
+            case NodeAppStatus.Connecting or NodeAppStatus.Unreadable:
                 items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuRetryNow], NodeAppCommand.RetryNow, connection));
                 return false;
             case NodeAppStatus.Removed:

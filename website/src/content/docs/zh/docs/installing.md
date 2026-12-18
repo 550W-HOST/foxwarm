@@ -76,9 +76,9 @@ Foxwarm Node 把 Windows 电脑作为节点连接到已有的 Foxwarm 服务器�
 
 安装程序为当前 Windows 账户安装 Foxwarm Node，不需要管理员权限，安装位置是 `%LOCALAPPDATA%\Programs\Foxwarm Node`，并在开始菜单和**设置 → 应用**中添加它。**登录 Windows 时启动 Foxwarm Node** 默认已勾选。安装后，应用启动时不再出现这些询问。
 
-要连接这台电脑，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **Windows** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Edge 询问是否打开 Foxwarm Node 时，选择**打开**；Edge 默认选中的是**取消**。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。此后，该服务器上的 Agent 无需询问即可在这台电脑上运行命令、读取和修改文件。要连接另一台电脑，在 WebUI 中选择**复制配对码**，再在那台电脑上的 Foxwarm Node 菜单中选择**粘贴配对码**。
+要连接这台电脑，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **Windows** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Edge 询问是否打开 Foxwarm Node 时，选择**打开**；Edge 默认选中的是**取消**。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。此后，该服务器上的 Agent 无需询问即可在这台电脑上运行命令、读取和修改文件。要连接另一台电脑，在 WebUI 中选择**复制配对码**，再在那台电脑上的 Foxwarm Node 菜单中选择**粘贴配对码**。一台电脑最多可以连接 5 个 Foxwarm 服务器，在每个服务器上各是一个节点：在另一个服务器的**添加节点**中按同样的步骤连接即可。来自已连接服务器的配对码会替换该服务器的连接。
 
-Foxwarm Node 把 Agent 文件保存在 `%USERPROFILE%\Foxwarm\agents`，把连接、设置和日志保存在 `%LOCALAPPDATA%\Foxwarm\Node`。它的菜单显示连接状态和正在运行的命令，可以暂停连接或停止命令。菜单出现**有可用更新**时，选择它下载新的安装程序并运行；更新会保留连接。卸载时，在**设置 → 应用**中选择 Foxwarm Node 并卸载。卸载时会询问是否同时移除这台电脑的连接，Agent 文件夹中的文件会保留。
+Foxwarm Node 把 Agent 文件保存在 `%USERPROFILE%\Foxwarm\agents`（之后添加的服务器保存在 `%USERPROFILE%\Foxwarm\<服务器>\agents`），把连接、设置和日志保存在 `%LOCALAPPDATA%\Foxwarm\Node`。它的菜单显示每个连接的状态和正在运行的命令，可以暂停某个连接、全部暂停或停止命令；连接多个服务器时，每个服务器有自己的子菜单。菜单出现**有可用更新**时，选择它下载新的安装程序并运行；更新会保留所有连接。卸载时，在**设置 → 应用**中选择 Foxwarm Node 并卸载。卸载时会询问是否同时移除这台电脑的所有连接，各 Agent 文件夹中的文件会保留。
 
 <a id="node-app-macos"></a>
 
@@ -94,11 +94,11 @@ Foxwarm Node 把 Mac 作为节点连接到已有的 Foxwarm 服务器。它在�
 
 如果习惯使用终端，也可以改为对你决定信任的应用移除隔离标记：`xattr -dr com.apple.quarantine "/Applications/Foxwarm Node.app"`。
 
-要连接这台 Mac，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **macOS** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Safari 询问是否允许此网站打开“Foxwarm Node”时，选择**允许**；选择**始终允许**后，下次连接该服务器时不再询问。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。要连接另一台 Mac，在 WebUI 中选择**复制配对码**，再在那台 Mac 上的 Foxwarm Node 菜单中选择**粘贴配对码**。
+要连接这台 Mac，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **macOS** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Safari 询问是否允许此网站打开“Foxwarm Node”时，选择**允许**；选择**始终允许**后，下次连接该服务器时不再询问。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。要连接另一台 Mac，在 WebUI 中选择**复制配对码**，再在那台 Mac 上的 Foxwarm Node 菜单中选择**粘贴配对码**。一台 Mac 最多可以连接 5 个 Foxwarm 服务器，在每个服务器上各是一个节点：在另一个服务器的**添加节点**中按同样的步骤连接即可。来自已连接服务器的配对码会替换该服务器的连接；连接多个服务器时，每个服务器有自己的子菜单。
 
-当 Foxwarm Node 的命令或文件操作要使用“文稿”“桌面”“下载”文件夹或可移除宗卷、网络宗卷，或者命令要控制其他应用时，macOS 会先询问你，Agent 会等到你回答。Agent 文件保存在这些文件夹之外的 `~/Foxwarm/agents`。如果希望 Agent 无需询问即可使用受保护的文件夹，在**系统设置 → 隐私与安全性 → 完全磁盘访问权限**中打开 Foxwarm Node。由于应用未签名，更新后 macOS 可能会再次询问。
+当 Foxwarm Node 的命令或文件操作要使用“文稿”“桌面”“下载”文件夹或可移除宗卷、网络宗卷，或者命令要控制其他应用时，macOS 会先询问你，Agent 会等到你回答。Agent 文件保存在这些文件夹之外的 `~/Foxwarm/agents`（之后添加的服务器保存在 `~/Foxwarm/<服务器>/agents`）。如果希望 Agent 无需询问即可使用受保护的文件夹，在**系统设置 → 隐私与安全性 → 完全磁盘访问权限**中打开 Foxwarm Node。由于应用未签名，更新后 macOS 可能会再次询问。
 
-Foxwarm Node 把连接和设置保存在 `~/Library/Application Support/Foxwarm/Node`，把日志保存在 `~/Library/Logs/Foxwarm Node`。菜单出现**有可用更新**时，选择它下载新版本，退出 Foxwarm Node，替换“应用程序”中的应用后重新打开；macOS 会像第一次启动时一样询问。卸载时，在菜单中选择**更多 → 卸载 Foxwarm Node…**。它会询问是否同时移除这台 Mac 的连接，保留 Agent 文件夹中的文件，并把应用移到废纸篓。如果你自己删除了应用，还要删除 `~/Library/LaunchAgents/net.foxwarm.node.plist` 和上面两个文件夹。
+Foxwarm Node 把所有连接和设置保存在 `~/Library/Application Support/Foxwarm/Node`，把日志保存在 `~/Library/Logs/Foxwarm Node`。菜单出现**有可用更新**时，选择它下载新版本，退出 Foxwarm Node，替换“应用程序”中的应用后重新打开；macOS 会像第一次启动时一样询问。卸载时，在菜单中选择**更多 → 卸载 Foxwarm Node…**。它会询问是否同时移除这台 Mac 的所有连接，保留各 Agent 文件夹中的文件，并把应用移到废纸篓。如果你自己删除了应用，还要删除 `~/Library/LaunchAgents/net.foxwarm.node.plist` 和上面两个文件夹。
 
 ## 环境要求
 

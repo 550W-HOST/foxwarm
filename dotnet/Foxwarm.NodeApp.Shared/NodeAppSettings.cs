@@ -25,9 +25,7 @@ internal sealed record NodeAppConnectionSettings(string BaseUrl, string NodeId)
 
     // Whether the credential belongs to this connection.
     internal bool Matches(string? baseUrl, string? nodeId) =>
-        baseUrl is not null
-        && NodeId == nodeId
-        && string.Equals(BaseUrl.TrimEnd('/'), baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+        NodeId == nodeId && Foxwarm.CliNode.NodeServerAddress.Same(BaseUrl, baseUrl);
 }
 
 // settings.json in the state directory:

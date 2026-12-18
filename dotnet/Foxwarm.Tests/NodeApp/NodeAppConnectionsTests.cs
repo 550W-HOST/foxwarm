@@ -102,6 +102,8 @@ public sealed partial class NodeAppConnectionsTests
         Assert.Equal("lab.example-3", NodeAppConnections.NewFolder("LAB.example", ["lab.example", "lab.example-2"]));
         Assert.Equal("agents-2", NodeAppConnections.NewFolder("agents", []));
         Assert.Equal("state-2", NodeAppConnections.NewFolder("state", []));
+        // A folder left by a forgotten connection isn't reused.
+        Assert.Equal("lab.example-2", NodeAppConnections.NewFolder("lab.example", [null], folder => folder == "lab.example"));
         Assert.Matches("^[a-z0-9]{6}$", NodeAppConnections.NewId(["c0"]));
     }
 
@@ -111,8 +113,48 @@ public sealed partial class NodeAppConnectionsTests
     [InlineData("https://lab.example", "http://lab.example", false)]
     [InlineData("http://127.0.0.1:3002", "http://127.0.0.1:3003", false)]
     [InlineData("https://lab.example/foxwarm", "https://lab.example", false)]
-    public void One_connection_per_server_address(string first, string second, bool same) =>
+    [InlineData("https://lab.example/foxwarm/", "https://lab.example/foxwarm", true)]
+    // A path's letter case can route to another server; a host's can't.
+    [InlineData("https://lab.example/Alpha", "https://lab.example/alpha", false)]
+    [InlineData("https://bücher.example", "https://xn--bcher-kva.example", true)]
+    public void One_connection_per_server_address(string first, string second, bool same)
+    {
         Assert.Equal(same, NodeAppConnections.SameServer(first, second));
+        // The pairing link and the settings use the same rule.
+        var pairing = NodePairingLink.Parse(NodePairingLinkTests.PairingLink(second, "one", "synthetic")).Pairing!;
+        Assert.Equal(same, pairing.SameNode(first, "one"));
+        Assert.Equal(same, new NodeAppConnectionSettings(first, "one").Matches(second, "one"));
+    }
+
+    [Fact]
+    public void Servers_are_named_by_host_and_by_path_or_scheme_only_where_hosts_repeat()
+    {
+        Assert.Equal(["lab.example:3002"], NodeAppConnections.Labels(["http://lab.example:3002"]));
+        Assert.Equal(
+            ["lab.example/one", "lab.example/two", "other.example", "lab.example"],
+            NodeAppConnections.Labels(["https://lab.example/one", "https://lab.example/two/", "https://other.example", "https://lab.example"])
+        );
+        Assert.Equal(["http://lab.example", "https://lab.example"], NodeAppConnections.Labels(["http://lab.example", "https://lab.example"]));
+    }
+
+    [Theory]
+    // Pause all reaches connections that need attention; an unreadable one is paused through
+    // its entry alone.
+    [InlineData("Paused Elsewhere", "PauseAll")]
+    [InlineData("Paused Removed", "PauseAll")]
+    [InlineData("Paused Unreadable", "ResumeAll")]
+    [InlineData("Paused Paused", "ResumeAll")]
+    public void Pause_all_is_offered_while_any_connection_could_reconnect(string statuses, string expected)
+    {
+        var connections = statuses
+            .Split(' ')
+            .Select((status, index) => new NodeAppMenuConnection("c" + index, State(Enum.Parse<NodeAppStatus>(status)), null))
+            .ToArray();
+        var menu = NodeAppMenu.Build(connections, new NodeAppMenuOptions("1.0"), NodeAppStrings.English, DateTimeOffset.UtcNow);
+        var commands = menu.Select(item => item.Command).ToArray();
+        Assert.Contains(Enum.Parse<NodeAppCommand>(expected), commands);
+        Assert.False(commands.Contains(NodeAppCommand.PauseAll) && commands.Contains(NodeAppCommand.ResumeAll));
+    }
 
     [Theory]
     [InlineData("", "Dimmed")]
@@ -123,6 +165,7 @@ public sealed partial class NodeAppConnectionsTests
     [InlineData("Connected Removed", "Attention")]
     [InlineData("Paused Elsewhere", "Attention")]
     [InlineData("Incompatible", "Attention")]
+    [InlineData("Paused Unreadable", "Attention")]
     [InlineData("Paused", "Paused")]
     [InlineData("Connecting", "Dimmed")]
     public void The_icon_shows_attention_then_all_paused_then_any_connected(string statuses, string expected)
@@ -260,7 +303,8 @@ public sealed partial class NodeAppConnectionsTests
             Shape(removed[1].Children).Take(3)
         );
         Assert.Single(Shape(removed), text => text.Contains("[PastePairingCode]"));
-        Assert.Contains("Resume all [ResumeAll]", Shape(removed));
+        // Pause all also pauses the removed connection, which still retries now and then.
+        Assert.Contains("Pause all [PauseAll]", Shape(removed));
     }
 
     [Fact]

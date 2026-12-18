@@ -476,7 +476,8 @@ public sealed class DesktopToolsTests
         using var log = new NodeAppLog(paths.Logs);
         var options = new NodeAppOptions(
             paths,
-            directory => new NodeCredentialFile(Path.Combine(directory, "credential.json")),
+            "credential.json",
+            file => new NodeCredentialFile(file),
             new NoLoginStart(),
             NodeAppPlatform.Windows,
             NodeAppStrings.English,

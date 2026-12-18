@@ -121,6 +121,7 @@ internal static partial class NodeAppText
     internal const string StateRemovedReissued = "state.removed.reissued";
     internal const string StateElsewhere = "state.elsewhere";
     internal const string StateIncompatible = "state.incompatible";
+    internal const string StateUnreadable = "state.unreadable";
 
     internal const string FailureAddressNotFound = "failure.addressNotFound";
     internal const string FailureRefused = "failure.refused";
@@ -171,6 +172,7 @@ internal static partial class NodeAppText
     internal const string ShortRemoved = "short.removed";
     internal const string ShortElsewhere = "short.elsewhere";
     internal const string ShortIncompatible = "short.incompatible";
+    internal const string ShortUnreadable = "short.unreadable";
     internal const string MenuPauseAll = "menu.pauseAll";
     internal const string MenuResumeAll = "menu.resumeAll";
     internal const string NoticeConnection = "notice.connection";
@@ -193,6 +195,7 @@ internal static partial class NodeAppText
     internal const string PairAlreadyConnected = "pair.alreadyConnected";
     internal const string PairKeeps = "pair.keeps";
     internal const string PairLimit = "pair.limit";
+    internal const string PairSaveFailed = "pair.saveFailed";
 
     internal const string StopHeading = "stop.heading";
     internal const string StopNote = "stop.note";

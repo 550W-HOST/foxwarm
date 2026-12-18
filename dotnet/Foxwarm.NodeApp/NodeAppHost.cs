@@ -46,7 +46,8 @@ internal sealed class NodeAppHost
         controller = new NodeAppController(
             new NodeAppOptions(
                 paths,
-                directory => new DpapiCredentialStore(Path.Combine(directory, "credential.bin")),
+                "credential.bin",
+                file => new DpapiCredentialStore(file),
                 new WindowsLoginStart(),
                 NodeAppPlatform.Windows,
                 strings,
@@ -290,7 +291,7 @@ internal sealed class NodeAppHost
                     Open(controller.GuideUrl);
                     break;
                 case NodeAppCommand.RetryNow when connection is not null:
-                    controller.RetryNow(connection);
+                    await controller.RetryNow(connection);
                     break;
                 case NodeAppCommand.ReconnectHere when connection is not null:
                     controller.ReconnectHere(connection);
@@ -345,7 +346,7 @@ internal sealed class NodeAppHost
                         Open(controller.DownloadUrl());
                     break;
                 case NodeAppCommand.Forget when connection is not null:
-                    var answer = Show(NodeAppDialogs.Forget(connection.State, connection.Activity()?.Execs.Count ?? 0, strings));
+                    var answer = Show(NodeAppDialogs.Forget(controller.StateOf(connection), connection.Activity()?.Execs.Count ?? 0, strings));
                     if (answer == NodeAppDialogResult.Accept)
                         await controller.Forget(connection);
                     else if (answer == NodeAppDialogResult.Secondary && connection.NodesUrl is { } url)
@@ -370,8 +371,10 @@ internal sealed class NodeAppHost
         if (request is null)
             return;
         var answer = Show(request.Dialog);
-        var paired = await controller.CompletePairing(request, answer);
-        if (paired && pasted && text is not null)
+        var outcome = await controller.CompletePairing(request, answer);
+        if (outcome.Message is { } message)
+            Show(message);
+        if (outcome.Applied && pasted && text is not null)
             WindowsClipboard.ClearIf(window, text);
         Refresh();
     }
