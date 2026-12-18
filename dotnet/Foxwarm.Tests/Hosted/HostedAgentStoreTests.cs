@@ -274,6 +274,16 @@ public sealed partial class HostedAgentStoreTests
         Assert.Contains("child-demo", expected);
         Assert.Contains("helper-demo", expected);
         Assert.DoesNotContain("NOT INJECTED", expected);
+        Assert.Contains(
+            "<memory_file agent=framework; ownership=inherited; path="
+                + AgentMemory.InstallationPromptPath
+                + ">\nLOCAL ADDITION\n",
+            expected
+        );
+        Assert.Contains("<memory_file agent=helper; ownership=inherited; path=A.md>\nHELPER A\n", expected);
+        Assert.Contains("<memory_file agent=child; ownership=self; path=USER.md>\nUSER NOTES\n", expected);
+        Assert.Contains("<memory_file agent=helper; ownership=inherited; path=MEMORY.md>\nHELPER MEMORY\n", expected);
+        Assert.DoesNotContain(folders.Inner.Temp.Path, expected);
         Assert.Equal(expected, actual);
     }
 

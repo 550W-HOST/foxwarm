@@ -229,13 +229,18 @@ public sealed partial class HostedAgentStoreTests
         {
             await WriteAgentFileAsync(fixture, "main", "docs/p.md", "PROMPT P\n");
             await WriteAgentFileAsync(fixture, "main", "docs/q.md", "PROMPT Q\n");
+            await WriteAgentFileAsync(fixture, "main", "memory/notes/project.md", "PROJECT\n");
             var created = await fixture.Call(
                 "create_session",
                 new()
                 {
                     ["agentName"] = "main",
                     ["sessionName"] = "selected",
-                    ["systemPromptFiles"] = new JsonArray("docs/p.md", "./docs/x/../q.md"),
+                    ["systemPromptFiles"] = new JsonArray(
+                        "docs/p.md",
+                        "./docs/x/../q.md",
+                        "memory/notes/project.md"
+                    ),
                 }
             );
             Assert.Null(created.FailureMessage());
@@ -249,6 +254,12 @@ public sealed partial class HostedAgentStoreTests
         var actual = await PromptAsync(store);
         Assert.Contains("PROMPT P", actual);
         Assert.Contains("PROMPT Q", actual);
+        Assert.Contains("<memory_file agent=main; ownership=self; path=docs/p.md>\nPROMPT P\n", actual);
+        Assert.Contains("<memory_file agent=main; ownership=self; path=docs/q.md>\nPROMPT Q\n", actual);
+        Assert.Contains(
+            "<memory_file agent=main; ownership=self; path=notes/project.md>\nPROJECT\n",
+            actual
+        );
         Assert.Equal(expected, actual);
         // A `$fw_agentdir/` reference names the folder there (in a folder it is a relative name).
         var variable = await store.Call(

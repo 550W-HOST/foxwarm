@@ -17,8 +17,8 @@ internal sealed partial class AgentMemory(
     // null, or a null result, lists every skill as it is.
     Func<string, string, Func<SkillInfo, SkillAccess>?>? skillAccess = null,
     IAgentFileStore? files = null,
-    // RuntimeCapabilities.MasterNode. Without master, the prompt names no Main-local paths: memory
-    // blocks have no path and there is no agent_folder line.
+    // RuntimeCapabilities.MasterNode. Without master, the prompt has no agent_folder line; memory
+    // block paths stay model-relative.
     bool masterNode = true,
     // The hosted tenant profile the runtime builds prompts for, recorded beside each persisted
     // snapshot (persistentMemoryProfile); null in file mode, which records none.
@@ -203,7 +203,7 @@ internal sealed partial class AgentMemory(
                     blocks,
                     replacementAgent ?? "framework",
                     replacementAgent is null || agentName != "main" ? "inherited" : "self",
-                    files.Locator(replacementAgent, replacement),
+                    null,
                     FilterSource(
                         await files.ReadTextAsync(replacementAgent, replacement, cancellationToken),
                         concreteModelId,
@@ -217,7 +217,7 @@ internal sealed partial class AgentMemory(
                     blocks,
                     "framework",
                     "inherited",
-                    frameworkTemplatePath,
+                    null,
                     FilterSource(
                         await File.ReadAllTextAsync(frameworkTemplatePath, cancellationToken),
                         concreteModelId,
@@ -226,7 +226,7 @@ internal sealed partial class AgentMemory(
                     )
                 );
             if (SimpleModeApplies(agentName, topLevel) && SimpleModeSectionPath() is { } simplePath)
-                AppendBlock(blocks, "framework", "inherited", simplePath,
+                AppendBlock(blocks, "framework", "inherited", null,
                     FilterSource(await File.ReadAllTextAsync(simplePath, cancellationToken), concreteModelId, runtime, searching));
             if (operatorPrompt is not null)
                 AppendBlock(blocks, "framework", "inherited", null,
@@ -236,7 +236,7 @@ internal sealed partial class AgentMemory(
                     blocks,
                     "framework",
                     "inherited",
-                    files.Locator(null, FrameworkPrompt.LocalFileName),
+                    InstallationPromptModelPath(),
                     FilterSource(
                         await files.ReadTextAsync(
                             null,
@@ -258,7 +258,7 @@ internal sealed partial class AgentMemory(
                 )
                 {
                     var fileName = entry.Name;
-                    var path = entry.Locator;
+                    var path = fileName; // Relative to the Agent's memory directory.
                     if (
                         fileName == FrameworkPrompt.FileName
                         || fileName.Equals("ONBOOT.md", StringComparison.OrdinalIgnoreCase)
@@ -360,6 +360,35 @@ internal sealed partial class AgentMemory(
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal);
 
+    // Relative to the installation root, matching the framework prompt's own spelling.
+    internal const string InstallationPromptPath = "agents/" + FrameworkPrompt.LocalFileName;
+
+    // The installation addition's path when it is a regular editable file; a link or other
+    // special file gets none.
+    private string? InstallationPromptModelPath()
+    {
+        try
+        {
+            return files.Kind(null, FrameworkPrompt.LocalFileName) is { Kind: "file" }
+                ? InstallationPromptPath
+                : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    // The path a memory block shows the model: relative to the Agent's memory directory for a
+    // file under memory/ (the form `ctl memory` takes), otherwise relative to the Agent folder.
+    private static string PromptPath(string agentRelative)
+    {
+        const string memory = "memory/";
+        return agentRelative.StartsWith(memory, StringComparison.Ordinal)
+            ? agentRelative[memory.Length..]
+            : agentRelative;
+    }
+
     private void AppendBlock(
         StringBuilder output,
         string agent,
@@ -369,7 +398,7 @@ internal sealed partial class AgentMemory(
     )
     {
         output.Append("\n<memory_file agent=").Append(agent).Append("; ownership=").Append(ownership);
-        if (masterNode && path is not null)
+        if (path is not null)
             output.Append("; path=").Append(path);
         output.Append(">\n").Append(body).Append("\n</memory_file>");
     }

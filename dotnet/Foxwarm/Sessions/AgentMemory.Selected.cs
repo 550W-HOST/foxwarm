@@ -74,14 +74,29 @@ internal sealed partial class AgentMemory
                     blocks,
                     agentName,
                     "self",
-                    path,
+                    SelectedModelPath(agentName, path),
                     FilterSource(body, modelId, runtime, webSearch)
                 );
         }
     }
 
-    // A selected file in the Agent store: a reference inside the Agent's folder, read and shown
-    // by its folder-relative path, with the folder's checks.
+    // A selected file in the Agent's folder, shown relative to its memory directory or folder.
+    // A file outside the folder gets no path.
+    private string? SelectedModelPath(string agentName, string path)
+    {
+        var directory = Path.GetFullPath(agents.AgentDirectory(agentName));
+        var relative = Path
+            .GetRelativePath(directory, Path.GetFullPath(path))
+            .Replace('\\', '/');
+        if (
+            relative is "." or ".."
+            || relative.StartsWith("../", StringComparison.Ordinal)
+            || Path.IsPathRooted(relative)
+        )
+            return null;
+        return PromptPath(relative);
+    }
+
     private async Task AppendStoredSelectionAsync(
         StringBuilder blocks,
         string agentName,
@@ -104,7 +119,7 @@ internal sealed partial class AgentMemory
                 blocks,
                 agentName,
                 "self",
-                path,
+                PromptPath(path),
                 FilterSource(body, modelId, runtime, webSearch)
             );
     }

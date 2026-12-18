@@ -4,7 +4,7 @@ namespace Foxwarm.Tests;
 
 public sealed class AgentFilesTests
 {
-    // The composed prompt shows these locators, so they must stay the paths it showed before.
+    // Locators name physical file locations; memory blocks show model-relative paths instead.
     [Fact]
     public async Task Locators_are_the_existing_prompt_paths()
     {
