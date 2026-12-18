@@ -244,9 +244,13 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     const zone = '#webui-time-zone'
     await page.waitForSelector(zone, { visible: true })
     assert.equal(await page.$eval(zone, field => field.value), 'Asia/Shanghai')
-    await page.$eval(zone, field => field.form.querySelector('button[type="button"]').click())
+    // This device's zone leads the picker's list.
+    await page.click(zone)
+    const deviceZone = await page.waitForSelector('[data-select-list] [role="option"]')
+    assert.equal(await deviceZone.evaluate(row => row.dataset.selectOption), 'America/New_York')
+    await deviceZone.click()
     assert.equal(await page.$eval(zone, field => field.value), 'America/New_York')
-    await page.$eval(zone, field => field.form.requestSubmit())
+    await page.click('[data-space-time-zone] button[type="submit"]')
     await page.waitForFunction(selector => document.querySelector(selector).form.querySelector('button[type="submit"]').disabled && !document.querySelector(selector).disabled, {}, zone)
     assert.equal(await spaceZone(), 'America/New_York')
 
@@ -259,7 +263,7 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     assert.equal(created, 200)
     await chooseManagementSection(page, 'timers')
     await page.waitForSelector('[data-system-timer-pause]', { visible: true })
-    assert.match(await page.$eval('[data-system-summary="timers"]', el => el.textContent), /America\/New_York/)
+    assert.deepEqual(await page.$eval('[data-system-summary="timers"] [data-time-zone]', el => [/New York/.test(el.textContent), el.title]), [true, 'America/New_York'])
     await page.click('[data-system-timer-pause] + button')
     await chooseSelectOption(page, '[data-system-timer-editor] [role="combobox"]', 'at')
     const time = '[data-system-timer-editor] input[type="datetime-local"]'

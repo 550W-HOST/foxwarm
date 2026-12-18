@@ -401,6 +401,8 @@ journeys:
         titleZh: 外观与语言
         sources:
           - tour: management
+          - test: mainHostAppearance.e2e.mjs
+            shots: ['time-zone-*']
       - id: notifications
         title: Notifications
         titleZh: 通知

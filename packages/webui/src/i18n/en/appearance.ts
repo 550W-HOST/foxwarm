@@ -3,7 +3,11 @@ export default {
   'appearance.identity': 'Instance identity',
   'appearance.timeZone': 'Space time zone',
   'appearance.timeZoneHint': 'Changes apply to the assistant and repeating timers right away. Existing sandboxes keep their current time zone.',
-  'appearance.useDeviceZone': "Use this device's time zone",
+  'appearance.timeZoneSearch': 'Search by city or time zone',
+  // Marks the device's own zone at the top of the list.
+  'appearance.timeZoneDevice': 'This device',
+  // Search words for Asia/Shanghai that the time zone data doesn't contain; not shown.
+  'appearance.timeZoneKeywordsShanghai': 'Beijing',
   'appearance.invalidTimeZone': 'Choose a valid time zone.',
   'appearance.visibleToAll': 'Visible to all users',
   'appearance.tabPreview': 'Tab preview',

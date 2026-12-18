@@ -21,4 +21,6 @@ export default {
   'common.save': 'Save',
   'common.close': 'Close',
   'common.refresh': 'Refresh',
+  'common.search': 'Search',
+  'common.noMatches': 'No matches',
 } as const
