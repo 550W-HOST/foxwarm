@@ -49,6 +49,32 @@ public sealed class ToolOutputGuardTests
     }
 
     [Fact]
+    public async Task Shortened_exec_display_keeps_the_native_CRLF_log_without_spilling_a_duplicate()
+    {
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, "command.log");
+        var content = string.Concat(Enumerable.Repeat(new string('a', 100) + "\r\n", 240));
+        await File.WriteAllTextAsync(path, content);
+        var entry = new JsonObject { ["id"] = "exec", ["logPath"] = path };
+        var status = new JsonObject { ["exitCode"] = 0, ["durationMs"] = 1 };
+        var output = await ExecOutput.Foreground(entry, status, null);
+        Assert.Contains("[foxwarm: ", output);
+        var response = new JsonObject
+        {
+            ["status"] = "completed",
+            ["result"] = await ExecOutput.Result(entry, status, output, programmatic: true),
+        };
+
+        var guarded = await ToolOutputGuard.GuardAsync(
+            response,
+            _ => throw new Xunit.Sdk.XunitException("The displayed excerpt fits the output guard."),
+            toolScriptExecution: true
+        );
+        Assert.Equal(content, guarded!["result"]!["content"]!.GetValue<string>());
+        Assert.Equal(output, guarded["result"]!["output"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Failed_second_save_does_not_advertise_first_stage_file_as_the_complete_response()
     {
         using var temp = new TempDirectory();

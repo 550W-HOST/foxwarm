@@ -66,13 +66,22 @@ function repeatsContent(value: Record<string, unknown>): boolean {
 
 const PLACEHOLDER = '[foxwarm: '
 
+function trimTrailingLineBreaks(text: string): string {
+  let end = text.length
+  while (end > 0 && (text[end - 1] === '\r' || text[end - 1] === '\n')) end--
+  return text.slice(0, end)
+}
+
 /**
  * `output` shows a head and a tail of `content` around display placeholders: the text before the
  * first placeholder starts `content`, and the text after the last one, up to the footer, ends it.
  */
 function shortensContent(output: string, content: string): boolean {
+  // The display excerpt rejoins physical lines with LF; the captured content keeps its endings.
+  output = output.replace(/\r\n?/g, '\n')
   const first = output.indexOf(PLACEHOLDER)
   if (first < 0) return false
+  content = content.replace(/\r\n?/g, '\n')
   let head = output.slice(0, first)
   if (head.endsWith('...')) head = head.slice(0, -3)
   else if (head.endsWith('--- ')) head = head.slice(0, -4)
@@ -84,9 +93,9 @@ function shortensContent(output: string, content: string): boolean {
   let tail = output.slice(close + 1, footer)
   if (tail.startsWith('...')) tail = tail.slice(3)
   else if (tail.startsWith(' ---')) tail = tail.slice(4)
-  tail = tail.replace(/[\r\n]+$/, '')
+  tail = trimTrailingLineBreaks(tail)
   return head.length > 0 && tail.length > 0 && head.length + tail.length < content.length
-    && content.startsWith(head) && content.replace(/[\r\n]+$/, '').endsWith(tail)
+    && content.startsWith(head) && trimTrailingLineBreaks(content).endsWith(tail)
 }
 
 /**

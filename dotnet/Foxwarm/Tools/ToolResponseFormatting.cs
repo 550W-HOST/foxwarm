@@ -162,9 +162,12 @@ internal static class ToolResponseFormatting
     // first placeholder starts `content`, and the text after the last one, up to the footer, ends it.
     private static bool ShortensContent(string output, string content)
     {
+        // ExecDisplay rejoins physical lines with LF; the captured content keeps its endings.
+        output = output.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var first = output.IndexOf(Placeholder, StringComparison.Ordinal);
         if (first < 0)
             return false;
+        content = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var head = output[..first];
         if (head.EndsWith("...", StringComparison.Ordinal))
             head = head[..^3];
