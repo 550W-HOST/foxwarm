@@ -120,7 +120,6 @@ const zh: Translation<typeof en> = {
   'timeline.notice.requestIncomplete': '模型请求没有完成，请稍后再试。',
   'timeline.notice.failure.busy': '模型服务繁忙，或已达到用量上限，请稍后再试。',
   'timeline.notice.failure.serverError': '模型服务出错了，请稍后再试。',
-  'timeline.notice.failure.unreachable': '连接不到模型服务，请稍后再试。',
   'timeline.notice.cause.missingApiKey': '这个模型服务还没有填写 API 密钥。请在模型设置里填写。',
   'timeline.notice.cause.authentication': '模型服务不接受当前的 API 密钥。请在模型设置里更新密钥。',
   'timeline.notice.cause.permission': '模型服务拒绝使用模型 {model}。请换一个模型，或在模型设置里检查这个模型。',

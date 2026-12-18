@@ -52,7 +52,6 @@ export default {
   'composer.model.configure': 'Configure models',
   'composer.draft.saveFailed': 'Draft could not be saved in this browser. Copy it before leaving this session.',
   'composer.draft.reattach': 'One or more attachments must be reattached or removed before sending.',
-  'composer.draft.clearFailed': 'The sent draft could not be cleared from browser storage.',
   'composer.sendFailed.network': "Message not sent: the connection was lost. Your text is still in the box. Send it again when you're back online.",
   'composer.sendFailed.rejected': "Message not sent: the server didn't accept it ({status}). Your text is still in the box.",
   'composer.sendFailed.upload': "Message not sent: {name} couldn't be uploaded. Your text and attachments are still in the box.",

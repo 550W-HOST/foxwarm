@@ -230,3 +230,94 @@ test('typing goes on during a slow send, and a send that arrived anyway leaves t
     assert.equal((await timelineText(page)).split('arrived anyway').length - 1, 1)
   })
 })
+
+test('a send in flight survives switching away, clearing, Chinese input and an open pasted-text editor', async () => {
+  await withHost('send-held', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })
+    assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'other' })).status, 200)
+    const held = [], posts = []
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/sessions/main/message')) { posts.push(request.postData()); held.push(request); return }
+      void request.continue()
+    })
+    const release = async text => {
+      await until(() => held.length > 0, 'a held send')
+      void held.shift().continue()
+      await until(async () => (await timelineText(page)).includes(text), `"${text}" in the conversation`)
+    }
+    const saved = () => page.evaluate(() => {
+      const value = localStorage.getItem('composer_draft_v1_main')
+      return value ? JSON.parse(value).segments.map(segment => segment.text ?? '').join('') : ''
+    })
+    const clear = async () => {
+      await page.click(EDITOR)
+      await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+      await page.keyboard.press('Backspace')
+    }
+    const sendDisabled = () => page.$eval(`${CHAT} form button[type="submit"]`, button => button.disabled)
+
+    // Switching away and back: Send stays disabled until the first send is answered, and the
+    // answer edits the draft of the composer that is mounted then.
+    await type(page, 'prefix')
+    await send(page)
+    await page.keyboard.type(' tail')
+    await page.evaluate(() => window.foxwarmTest.switchToSession('other'))
+    await page.waitForSelector(`${CHAT}[data-chat-session-id="other"] .cm-content`)
+    await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
+    await page.waitForSelector(`${CHAT}[data-chat-session-id="main"] .cm-content`)
+    await until(async () => await composerText(page) === 'prefix tail', 'the draft after switching back')
+    assert.equal(await sendDisabled(), true, 'the first send is still in flight')
+    await page.click(EDITOR)
+    await page.keyboard.press('End')
+    await page.keyboard.type(' more')
+    await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control')
+    await release('prefix')
+    await until(async () => await composerText(page) === 'tail more' && await saved() === 'tail more', 'only the sent prefix leaves the draft')
+    assert.equal(posts.length, 1, 'no second send while the first was in flight')
+
+    // Cleared during the send and typed again with the same start: nothing is taken off.
+    await clear()
+    await type(page, 'yes')
+    await send(page)
+    await clear()
+    await page.keyboard.type('yesterday')
+    await release('yes')
+    await sleep(300)
+    assert.equal(await composerText(page), 'yesterday')
+    assert.equal(await saved(), 'yesterday')
+
+    // Chinese input still composing when the answer arrives: the sent text goes once it is committed.
+    await clear()
+    await type(page, 'first')
+    await send(page)
+    const cdp = await page.createCDPSession()
+    await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
+    await release('first')
+    await sleep(300)
+    assert.equal(await composerText(page), 'firstni', 'the composition is left alone')
+    await cdp.send('Input.insertText', { text: '你' })
+    await until(async () => await composerText(page) === '你' && await saved() === '你', 'the committed character without the sent text')
+
+    // A pasted block open for editing when the answer arrives keeps its unsaved edit.
+    await clear()
+    await type(page, 'p1')
+    await send(page)
+    await page.$eval(EDITOR, (element, text) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', text)
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    }, 'long pasted line\n'.repeat(80))
+    await page.click(`${CHAT} [data-composer-block-open]`)
+    const textarea = '[role="dialog"] textarea'
+    await page.waitForSelector(textarea)
+    await page.$eval(textarea, element => { element.select() })
+    await page.keyboard.type('newly edited')
+    await release('p1')
+    await sleep(300)
+    assert.equal(await page.$eval(textarea, element => element.value), 'newly edited', 'the editor stays open with its edit')
+    await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent === 'Save').click())
+    await until(async () => !await page.$(textarea), 'the pasted-text editor closed')
+    await until(async () => (await saved()).trim() === 'newly edited', 'the saved block without the sent text')
+  })
+})

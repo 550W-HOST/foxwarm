@@ -118,7 +118,6 @@ export default {
   'timeline.notice.requestIncomplete': "The model request didn't complete. Try again in a little while.",
   'timeline.notice.failure.busy': 'The model service is busy, or a usage limit was reached. Try again in a little while.',
   'timeline.notice.failure.serverError': 'The model service ran into an error. Try again in a little while.',
-  'timeline.notice.failure.unreachable': "Couldn't reach the model service. Try again in a little while.",
   'timeline.notice.cause.missingApiKey': 'This model service has no API key yet. Add one in model settings.',
   'timeline.notice.cause.authentication': "The model service didn't accept the API key. Update the key in model settings.",
   'timeline.notice.cause.permission': 'The model service refused access to {model}. Choose another model, or check this model in model settings.',

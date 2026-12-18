@@ -88,7 +88,8 @@ test('a final request failure is explained in the interface language; the origin
   assert.equal(busy.summary, en.text('timeline.notice.failure.busy'))
   assert.equal(busy.action, undefined)
   assert.equal(failure({ kind: 'http-error', status: '502' }).summary, en.text('timeline.notice.failure.serverError'))
-  assert.equal(failure({ kind: 'request-error' }).summary, en.text('timeline.notice.failure.unreachable'))
+  // A request error can be a timeout or an in-stream refusal too: no guess at the connection.
+  assert.equal(failure({ kind: 'request-error' }).summary, en.text('timeline.notice.requestIncomplete'))
   assert.equal(failure({ kind: 'response-error' }).summary, en.text('timeline.notice.requestIncomplete'))
   // A retry that will be attempted again keeps the short warning.
   assert.equal(failure({ final: false, kind: 'http-error', status: '500' }).summary, en.text('timeline.notice.attemptFailed'))

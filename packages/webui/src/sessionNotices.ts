@@ -76,7 +76,8 @@ export function finalFailureSummary(retry?: FinalFailure): string {
   const status = Number(retry?.status)
   if (status === 429) return t('timeline.notice.failure.busy')
   if (status >= 500 && status <= 599) return t('timeline.notice.failure.serverError')
-  if (retry?.kind === 'request-error') return t('timeline.notice.failure.unreachable')
+  // `request-error` also covers timeouts, egress refusals and in-stream rejections, so it gets
+  // the general explanation rather than a guess at the connection.
   return t('timeline.notice.requestIncomplete')
 }
 

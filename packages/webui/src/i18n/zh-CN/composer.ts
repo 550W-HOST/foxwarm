@@ -54,7 +54,6 @@ const zh: Translation<typeof en> = {
   'composer.model.configure': '配置模型',
   'composer.draft.saveFailed': '无法在此浏览器中保存草稿。离开此会话前请先复制草稿。',
   'composer.draft.reattach': '发送前，需要重新附加或移除部分附件。',
-  'composer.draft.clearFailed': '无法从浏览器存储中清除已发送的草稿。',
   'composer.sendFailed.network': '消息没有发出去：网络连接中断了。文字还在输入框里，连上网络后再点发送。',
   'composer.sendFailed.rejected': '消息没有发出去：服务器没有接受（{status}）。文字还在输入框里。',
   'composer.sendFailed.upload': '消息没有发出去：{name} 没有上传成功。文字和附件还在输入框里。',

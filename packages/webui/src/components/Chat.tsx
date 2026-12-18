@@ -2,6 +2,7 @@ import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '.
 import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { getClientMessageId } from '../chatHistoryState'
+import { confirmDelivered, useSessionSendState } from '../composerSubmissions'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
@@ -2126,12 +2127,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return () => controller.abort()
   }, [contextWindow, mergeConfirmedSettings, sessionId, sessionRecord?.modelKey, webUiIdentityMode])
 
-  // A send that failed without a response: if its message turns up in the history or queue after
-  // a reconnect, it did arrive, and the composer drops it from the draft.
-  const [unsentClientMessageId, setUnsentClientMessageId] = useState<string | null>(null)
-  const unsentArrived = useMemo(() => !!unsentClientMessageId && [...activeMessages, ...queuedMessages].some(message => (
-    !message.__meta?.optimistic && getClientMessageId(message) === unsentClientMessageId
-  )), [activeMessages, queuedMessages, unsentClientMessageId])
+  // Sends that got no response may still have arrived: once one shows up in the history or the
+  // queue, the composer drops it from the draft.
+  const { unconfirmedIds } = useSessionSendState(sessionId)
+  const arrivedSendIds = useMemo(() => {
+    if (!unconfirmedIds.length) return []
+    const seen = new Set([...activeMessages, ...queuedMessages].filter(message => !message.__meta?.optimistic).map(getClientMessageId))
+    return unconfirmedIds.filter(id => seen.has(id))
+  }, [activeMessages, queuedMessages, unconfirmedIds])
+  useEffect(() => { for (const id of arrivedSendIds) confirmDelivered(sessionId, id) }, [arrivedSendIds, sessionId])
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
   // A request failure reads as one card: its own card carries Retry (Continue), and the status row
@@ -2514,8 +2518,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sendKeyMode={sendKeyMode}
         onHeightChange={handleComposerHeightChange}
         onSend={handleSend}
-        onUnsentChange={setUnsentClientMessageId}
-        unsentArrived={unsentArrived}
         sendDeliveryChoices={!webUiIdentityMode && workbench}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}

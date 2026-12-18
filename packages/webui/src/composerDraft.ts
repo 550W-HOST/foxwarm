@@ -53,6 +53,20 @@ export function serializeComposerDraft(draft: ComposerDraft): string {
  * submitted draft (it was edited meanwhile), so the caller keeps everything.
  */
 export function removeSubmittedDraft(current: ComposerDraft, submitted: ComposerDraft): ComposerDraft | null {
+  return matchSubmittedDraft(current, submitted)?.remainder ?? null
+}
+
+/**
+ * How many characters of `current`'s serialized document the submitted draft and the whitespace
+ * after it take up (the whole document when only whitespace would remain), or null as above.
+ */
+export function submittedDraftLength(current: ComposerDraft, submitted: ComposerDraft): number | null {
+  const match = matchSubmittedDraft(current, submitted)
+  if (!match) return null
+  return serializeComposerDraft(current).length - serializeComposerDraft(match.remainder).length
+}
+
+function matchSubmittedDraft(current: ComposerDraft, submitted: ComposerDraft): { remainder: ComposerDraft } | null {
   const sent = normalizeComposerDraftSegments(submitted.segments)
   const live = normalizeComposerDraftSegments(current.segments)
   if (sent[sent.length - 1]?.type === 'text' && (sent[sent.length - 1] as ComposerTextSegment).text === '') sent.pop()
@@ -71,9 +85,11 @@ export function removeSubmittedDraft(current: ComposerDraft, submitted: Composer
   // The separator typed after the sent text isn't part of the next message.
   if (rest[0]?.type === 'text') rest[0] = { type: 'text', text: rest[0].text.replace(/^\s+/, '') }
   const remainder = makeComposerDraft(rest)
-  return serializeComposerDraft(remainder).trim() || remainder.segments.some(segment => segment.type !== 'text')
-    ? remainder
-    : makePlainComposerDraft()
+  return {
+    remainder: serializeComposerDraft(remainder).trim() || remainder.segments.some(segment => segment.type !== 'text')
+      ? remainder
+      : makePlainComposerDraft(),
+  }
 }
 
 export function getPlainComposerDraftText(draft: ComposerDraft): string | null {
