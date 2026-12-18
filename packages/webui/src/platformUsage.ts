@@ -42,6 +42,8 @@ export type PlatformModel = {
   key: string
   label: string
   contextLimit: number | null
+  defaultContextLimit: number | null
+  maxContextLimit: number | null
   pricing: { cached: number | null; input: number; output: number }
   /** A higher rate above an input size, when the provider bills one. */
   longContext: { aboveInputTokens: number; input: number; output: number } | null
@@ -71,6 +73,8 @@ function readModel(value: unknown): PlatformModel | null {
     key: model.key,
     label: typeof model.label === 'string' && model.label.trim() ? model.label : model.key,
     contextLimit: finite(model.contextLimit),
+    defaultContextLimit: finite(model.defaultContextLimit),
+    maxContextLimit: finite(model.maxContextLimit),
     pricing: { cached: finite(pricing.cached), input, output },
     longContext: above !== null && longInput !== null && longOutput !== null ? { aboveInputTokens: above, input: longInput, output: longOutput } : null,
   }

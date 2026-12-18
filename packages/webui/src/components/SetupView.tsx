@@ -24,6 +24,7 @@ import {
   setDefaultModelInYaml,
   setModelConnectionInYaml,
   setModelFieldInYaml,
+  setPlatformContextLimitInYaml,
   updateProviderSettingsInYaml,
   type AddProviderInput,
   type EffectivePreview,
@@ -38,7 +39,7 @@ import ProviderSettingsDialog from './ProviderSettingsDialog'
 import AddProviderDialog from './AddProviderDialog'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
-import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
+import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, HOSTED_MODELS_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import ThemeManager from './ThemeManager'
 import LanguageSettings from './LanguageSettings'
@@ -258,7 +259,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   rawModelsYamlRef.current = rawModelsYaml
   configYamlRef.current = configYaml
   configDirtyRef.current = configDirty
-  const modelsOutline = useMemo(() => inspectModelsYaml(rawModelsYaml), [rawModelsYaml])
+  const hasPlatform = !!platform
+  const modelsOutline = useMemo(() => inspectModelsYaml(rawModelsYaml, hasPlatform), [rawModelsYaml, hasPlatform])
   const hasUnsavedModels = savedModelsYaml !== null && rawModelsYaml !== savedModelsYaml
 
   const platformCollisions = status?.models.platformNameCollisions ?? []
@@ -765,7 +767,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         </div>
       ) : platform && !showOwnModels ? (
         <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
-          <PlatformModelsSection usage={platform} />
+          <PlatformModelsSection
+            usage={platform}
+            limits={modelsOutline.ok ? modelsOutline.platformContextLimits : null}
+            onOpenYaml={() => { writeModelsSource('own'); setModelsView('yaml') }}
+            onLimitChange={(key, value) => updateModelsYaml(setPlatformContextLimitInYaml(rawModelsYamlRef.current, key, value))}
+          />
           {keysCard && <div className="mt-4">{keysCard}</div>}
         </div>
       ) : (
@@ -806,7 +813,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           }}
           language="yaml"
           height="100%"
-          modelUri={MODELS_YAML_MODEL_URI}
+          modelUri={platform ? HOSTED_MODELS_YAML_MODEL_URI : MODELS_YAML_MODEL_URI}
           focusRequest={modelsEditorFocusRequest}
           ariaLabel="Models YAML editor"
         />
@@ -989,7 +996,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             {/* Wait for the platform answer too, so a hosted tenant doesn't see its own models flash first. */}
             {modelsReady ? modelsBody : loadState}
           </div>
-          {/* The platform view edits only the default model and aliases; Save shows once they change. */}
+          {/* Both views share the same draft. The platform view shows Save after an edit. */}
           {modelsReady && (showOwnModels || hasUnsavedModels || savingModels || modelsSaveResult) && <footer data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 [scrollbar-gutter:stable] md:px-5">
             {modelsSave}
           </footer>}

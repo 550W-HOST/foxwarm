@@ -23,7 +23,7 @@ All requests append to `API_BASE_PATH` and use normal authenticated WebUI routes
 | `GET /setup/models/services` | Embedded built-in service catalog, recommended model IDs and known model table for service tiles, smart paste detection and the `knownAs` picker |
 | `POST /setup/models/effective` | Debounced preview of unsaved `{ yaml }` returning effective per-field values with provenance, match info, endpoint-feature suggestions, warnings, batch-safe `redundant` settings, `pricingNotes` and `defaultsShadowing` |
 | `POST /setup/models` | Validate and save raw models YAML byte-for-byte |
-| `GET /platform-usage` | Hosted platform models: `{ budgetUsd, spentUsd, periodStart, periodEnd, models: [{ key, label, contextLimit, pricing }] }`, or 404 where the deployment has none (and in file mode). Owned by the hosted platform-models backend |
+| `GET /platform-usage` | [Hosted platform models and budget](./hosted-platform-models.md#api-and-evidence), including each model's effective, default and maximum context sizes; 404 without a catalog |
 | `POST /setup/models/list` | List models for one transient concrete-provider connection (accepting `service` or `providerType`/`baseUrl`): used by the add-provider flow, Overview connection checks and YAML editor completion. Each entry carries `{ id }`, provider-declared limits/imageInput, and matched `known` built-in facts |
 | `POST /setup/models/test` | Send one short transient request for services that do not support model listing (**Test connection**); nothing is saved |
 | `POST /setup/config` | Save a raw file or one channel's changes against its original text; both validate/install the complete app configuration, apply identities, reload managed channels and report pending restarts |
@@ -154,7 +154,7 @@ After the first save, App opens the Session named by the receipt's `firstSession
 
 ### D-setup-model-connection
 
-[2026-12-17, user decision] A concrete model may set its own `baseUrl` and `apiKey`, each overriding its provider for that model only ([D-config-model-connection](./model-configuration.md#d-config-model-connection)). Setup edits them only in the Model Sheet, with the provider key flow (secret storage by default) and a per-model **Test**; Overview's provider rows, connection check and Add models keep using the provider's connection, and a model with its own connection is marked in the provider's model table so the provider's key and URL are not assumed to apply. Models without the fields look and behave as before; platform models stay read-only and show no connection details.
+[2026-12-17, user decision] A concrete model may set its own `baseUrl` and `apiKey`, each overriding its provider for that model only ([D-config-model-connection](./model-configuration.md#d-config-model-connection)). Setup edits them only in the Model Sheet, with the provider key flow (secret storage by default) and a per-model **Test**; Overview's provider rows, connection check and Add models keep using the provider's connection, and a model with its own connection is marked in the provider's model table so the provider's key and URL are not assumed to apply. Models without the fields look and behave as before; platform connections stay read-only and show no connection details.
 
 ### D-setup-models-brand-marks
 

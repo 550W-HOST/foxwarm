@@ -342,8 +342,9 @@ internal sealed partial class HostModels
         JsonObject root,
         JsonObject app,
         KnownModels? knownModels = null,
-        HostModels? platform = null,
-        Func<string, string?>? lookupSecret = null
+        PlatformModels? platform = null,
+        Func<string, string?>? lookupSecret = null,
+        bool install = false
     )
     {
         var known = knownModels ?? KnownModels.Default;
@@ -366,10 +367,9 @@ internal sealed partial class HostModels
                 "Expected root providers (preferred) or legacy models object in models config."
             );
         // Platform leaves were resolved at deployment startup with no tenant app, defaults or secrets.
-        var models = platform is null ? new Dictionary<string, ConcreteHostModel>(StringComparer.Ordinal)
-            : platform.Entries.ToDictionary(p => p.Key, p => p.Value with { IsPlatform = true }, StringComparer.Ordinal);
+        var models = platform?.TenantEntries(root, install) ?? new Dictionary<string, ConcreteHostModel>(StringComparer.Ordinal);
         var display = new List<string>();
-        var platformProviders = platform?.Options.Select(leaf => leaf.ProviderKey).ToHashSet(StringComparer.Ordinal);
+        var platformProviders = platform?.Catalog.Options.Select(leaf => leaf.ProviderKey).ToHashSet(StringComparer.Ordinal);
         var virtuals = new List<(string Key, JsonObject Config)>();
         var aliases = new List<(string Key, string Target)>();
         var connections = new Dictionary<string, Connection>(StringComparer.Ordinal);
@@ -568,7 +568,7 @@ internal sealed partial class HostModels
             models[spec.Key] = leaf;
             // The bare provider key of a single-model provider stays a lookup alias; the
             // provider-qualified key is the one listed and reported.
-            if (spec.SingleModelAlias && platform?.Contains(spec.ProviderKey) != true && platformProviders?.Contains(spec.ProviderKey) != true)
+            if (spec.SingleModelAlias && platform?.Catalog.Contains(spec.ProviderKey) != true && platformProviders?.Contains(spec.ProviderKey) != true)
                 models[spec.ProviderKey] = leaf;
         }
         // A string alias selects its target leaf: the same entry, without routing or settings of
@@ -668,14 +668,14 @@ internal sealed partial class HostModels
         var compatibility = ModelHistoryCompatibility.Build(models);
         foreach (var key in models.Keys.ToArray())
             models[key] = models[key] with { HistoryCompatibility = compatibility };
-        var ordered = (platform?.displayKeys ?? []).Concat(source
+        var ordered = (platform?.Catalog.displayKeys ?? []).Concat(source
             .SelectMany(provider =>
                 display.Where(key =>
                     (aliasKeys.Contains(key) ? key : models[key].ProviderKey) == provider.Key
                 )
             ))
             .ToArray();
-        var requested = platform is null ? SessionWait.Text(root["default"]) : Text(root, "default") ?? platform.DefaultKey;
+        var requested = platform is null ? SessionWait.Text(root["default"]) : Text(root, "default") ?? platform.Catalog.DefaultKey;
         var selected =
             requested is not null && aliasKeys.Contains(requested) ? requested
             : requested is not null && models.TryGetValue(requested, out var named) ? named.Key
@@ -757,10 +757,11 @@ internal sealed partial class HostModels
     internal static string? Text(JsonObject data, string key) =>
         SessionWait.Text(data[key]) is { Length: > 0 } value ? value : null;
 
-    internal static double PositiveSetting(JsonNode? data, double fallback, string label)
+    internal static double PositiveSetting(JsonNode? data, double fallback, string label) =>
+        data is null ? fallback : PositiveSetting(data, label);
+
+    internal static double PositiveSetting(JsonNode? data, string label)
     {
-        if (data is null)
-            return fallback;
         var number = SessionWait.Number(data);
         return
             number is > 0

@@ -104,6 +104,80 @@ public sealed class PlatformModelTests
     }
 
     [Fact]
+    public async Task PlatformContextIsTenantLocalAndReachesAliasesRoutesAndCompaction()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        await File.WriteAllTextAsync(key, "fixture");
+        var deployment = DeploymentConfiguration.Parse(Definition(key)
+            .Replace("id: chat,", "id: chat, contextLimit: 300000, maxContextLimit: 1000000,"));
+        var paths = HostPaths.ForDataRoot(temp.Path);
+        var docs = new FileConfigDocuments(paths);
+        var platform = deployment.Platform!;
+        var config = new ModelConfiguration(paths, new ConfigurationSources(
+            docs, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)
+        ) { Platform = platform });
+        const string routes = """
+            defaults: {contextLimit: 240000}
+            providers:
+              mine: {model: local}
+              shortcut: shared
+              mixed: {providerType: failover, targets: [shortcut, mine]}
+            """;
+        static string WithLimit(string value) => $"platformContextLimits: {{shared/chat: {value}}}\n" + routes;
+        var initial = config.Capture();
+        Assert.Equal(300000, initial.Resolve("shared").ContextLimit);
+        await config.SaveAsync(new() { ["yaml"] = WithLimit("180000") });
+        var tenant = config.Capture();
+        var options = WebUiContract.Models(tenant)["models"]!.AsArray();
+        foreach (var name in new[] { "shared/chat", "shortcut", "mixed" })
+        {
+            Assert.Equal(180000, tenant.Resolve(name).ContextLimit);
+            Assert.Equal(153000, SessionModelSettings.EffectiveThreshold(new() { ["model"] = name }, tenant));
+            var option = options.Single(item => (string?)item!["key"] == name)!;
+            Assert.Equal(180000, (double)option["contextLimit"]!);
+        }
+        Assert.Equal(180000, (double)tenant.Resolve("shared").Configuration["contextLimit"]!);
+        Assert.Equal(240000, tenant.Resolve("mine").ContextLimit);
+        Assert.Equal(300000, initial.Resolve("shared").ContextLimit);
+        Assert.Equal(300000, (double)platform.Catalog.Resolve("shared").Configuration["contextLimit"]!);
+        foreach (var invalid in new[] { "0", "-1", "1.5", "null", "'100'", "1000001", "{apiKey: private}" })
+        {
+            Assert.Throws<InvalidDataException>(() => config.PreviewEffective(WithLimit(invalid)));
+            await Assert.ThrowsAsync<InvalidDataException>(() => config.SaveAsync(new() { ["yaml"] = WithLimit(invalid) }));
+        }
+        Assert.Equal(WithLimit("180000"), (string?)config.Diagnostics()["rawYaml"]);
+        await config.SaveAsync(new() { ["yaml"] = WithLimit("1000000") });
+        Assert.Equal(1000000, config.Capture().Resolve("shared").ContextLimit);
+        Assert.Equal(240000, config.Capture().Resolve("mixed").ContextLimit);
+        await config.SaveAsync(new() { ["yaml"] = routes });
+        Assert.Equal(300000, config.Capture().Resolve("shared").ContextLimit);
+
+        var stored = WithLimit("1100000");
+        await docs.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(stored), default);
+        Assert.Equal(1000000, config.Capture().Resolve("shortcut").ContextLimit);
+        Assert.Equal(stored, (string?)config.Diagnostics()["rawYaml"]);
+    }
+
+    [Fact]
+    public void ContextMaximumDefaultsToTheDeploymentWindowAndCanBeInheritedOrOverridden()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "fixture");
+        var yaml = Definition(key).Replace("id: chat,", "id: chat, contextLimit: 120000,");
+        var tenant = ConfigurationYaml.Parse("providers: {}\nplatformContextLimits: {shared/chat: 130000}", "models");
+        var legacy = DeploymentConfiguration.Parse(yaml).Platform!;
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(tenant, new(), platform: legacy, install: true));
+        var inherited = yaml.Replace("apiKeyFile:", "maxContextLimit: 150000\n      apiKeyFile:");
+        var platform = DeploymentConfiguration.Parse(inherited).Platform!;
+        Assert.Equal(130000, HostModels.Parse(tenant, new(), platform: platform, install: true).Resolve("shared").ContextLimit);
+        foreach (var value in new[] { "119999", "-1", "1.5", "null" })
+            Assert.Contains("maxContextLimit", Assert.Throws<HostedBootstrapException>(() =>
+                DeploymentConfiguration.Parse(inherited.Replace("id: chat,", $"id: chat, maxContextLimit: {value},"))).Message);
+    }
+
+    [Fact]
     public void DeploymentRefusesUnpricedLeavesInvalidDefaultsAndInlineOrMissingKeys()
     {
         using var temp = new TempDirectory();
@@ -208,7 +282,7 @@ public sealed class PlatformModelTests
               personal: {providerType: openai-responses, model: private}
               alias: shared/chat
               pool: {providerType: failover, targets: [alias,shared/other,personal]}
-            """, "models"), new(), platform: platform.Catalog);
+            """, "models"), new(), platform: platform);
         var now = DateTimeOffset.UtcNow;
         catalog.PlatformBudget = new(now, .01m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
         var sent = new List<string>();

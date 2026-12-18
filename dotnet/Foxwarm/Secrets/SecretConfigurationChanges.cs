@@ -176,7 +176,7 @@ internal static class SecretConfigurationChanges
             models = models.DeepClone().AsObject();
             platform.RemoveCollisions(models, install: false);
         }
-        foreach (var (_, leaf) in HostModels.Parse(models, app, platform: platform?.Catalog).Entries)
+        foreach (var (_, leaf) in HostModels.Parse(models, app, platform: platform).Entries)
         {
             if (leaf.IsVirtual || leaf.IsPlatform)
                 continue;

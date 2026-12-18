@@ -77,6 +77,8 @@ public sealed partial class HostedStartupTests
                   models:
                     - {id: chat, pricing: {{prices}} }
                     - id: other
+                      contextLimit: 300000
+                      maxContextLimit: 1000000
                       upstreamModelId: vendor/other
                       baseUrl: {{relay.BaseUri}}
                       apiKeyFile: {{relayKey}}
@@ -167,6 +169,14 @@ public sealed partial class HostedStartupTests
             status = (await Status())!;
             Assert.Equal(initialEnd, status["periodStart"]!.GetValue<DateTimeOffset>());
             Assert.Equal(0m, (decimal)status["spentUsd"]!);
+            (await client.PostAsJsonAsync("api/setup/models", new
+            {
+                yaml = "providers: {}\nplatformContextLimits: {shared/other: 180000}"
+            })).EnsureSuccessStatusCode();
+            var other = (await Status())!["models"]!.AsArray().Single(row => (string?)row!["key"] == "shared/other")!;
+            Assert.Equal(180000, (int)other["contextLimit"]!);
+            Assert.Equal(300000, (int)other["defaultContextLimit"]!);
+            Assert.Equal(1000000, (int)other["maxContextLimit"]!);
             (await client.PostAsJsonAsync("api/sessions/budget/model", new { model = "shared/other" })).EnsureSuccessStatusCode();
             await Turn("New week", "relay-answer");
             Assert.Equal(1, upstream.RequestCount);

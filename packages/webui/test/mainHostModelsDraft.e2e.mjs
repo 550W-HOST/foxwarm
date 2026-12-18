@@ -97,7 +97,7 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
       if (new URL(request.url()).pathname.endsWith('/api/platform-usage')) {
         void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
           budgetUsd: 20, spentUsd: 1.5, periodStart: '2026-12-07T04:00:00Z', periodEnd: '2026-12-14T04:00:00Z',
-          models: [{ key: 'cloud/gpt-6-luna', label: 'gpt-6-luna', contextLimit: 272000, pricing: { cached: 0.01, input: 0.1, output: 0.5 } }],
+          models: [{ key: 'cloud/gpt-6-luna', label: 'gpt-6-luna', contextLimit: 272000, defaultContextLimit: 272000, maxContextLimit: 272000, pricing: { cached: 0.01, input: 0.1, output: 0.5 } }],
         }) })
       } else void request.continue()
     })
@@ -134,9 +134,12 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     assert.equal(await page.$eval('[data-overview-default-model]', node => node.value), 'local/model-2')
     // The default model is reachable here too, including platform models.
     await chooseSelectOption(page, '[data-overview-default-model]', 'cloud/gpt-6-luna')
+    const contextField = '[data-platform-model="cloud/gpt-6-luna"] input'
+    await page.type(contextField, '160000')
     await click('[data-models-source="own"]')
     await visible(yaml)
     assert.match(await page.$eval(yaml, node => node.textContent), /default: cloud\/gpt-6-luna/)
+    assert.match(await page.$eval(yaml, node => node.textContent), /cloud\/gpt-6-luna: 160000/)
     await page.evaluate(() => location.reload())
     await until(() => dialogs.length > 0, 'browser asks before unloading')
     assert.deepEqual(dialogs.splice(0), ['beforeunload'])
@@ -154,6 +157,9 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     await chooseManagementSection(page, 'models')
     await visible(pressed('own'))
     await visible('[data-provider-add-models="local"]')
+    await click('[data-models-source="platform"]')
+    await visible(contextField)
+    assert.equal(await page.$eval(contextField, field => field.value), '160000')
     assert.deepEqual(dialogs, [])
   } finally { await fixture.cleanup() }
 })

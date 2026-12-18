@@ -22,6 +22,14 @@ Deployment parsing disables built-in list prices, even for a recognized model ID
 
 The tenant parser starts with independently resolved platform leaves, then resolves the tenant leaves, aliases and virtual routes in the combined namespace. Tenant `default` takes precedence. Platform provider IDs and lookup keys are reserved on save. In pre-existing documents, a colliding definition cannot replace a platform key; noncolliding concrete leaves retain their own connection and prices. Setup returns the colliding names in `models.platformNameCollisions`, keeping the original tenant YAML available for repair. Without a models document the tenant sees only its platform catalog; activation seeds the missing tenant app config. Login and setup-token redemption follow the ordinary hosted path.
 
+## D-hosted-platform-context
+
+**User decision (2026-12-18).** The platform sets a maximum and a recommended default context size for each model. A tenant can choose any positive whole number of tokens up to that maximum, or leave the setting unset to follow the default. The size drives [automatic compaction](../threads/context-compaction.md) from reported usage. The exact token count of the next request is unknown before dispatch; the setting enforces no request-size or pricing cutoff.
+
+- Deployment: the resolved `contextLimit` is the default. A model can set `maxContextLimit` or inherit it from its provider. With neither, the maximum equals that leaf's default, preserving existing deployments. Startup rejects a nonpositive or fractional maximum or one below the resolved default. For example, `contextLimit: 300000` and `maxContextLimit: 1000000` allow a tenant to choose a larger or smaller value than 300000.
+- Tenant `models.yaml`: `platformContextLimits: {shared/chat: 180000}` alongside `providers: {}`. Keys are [canonical platform keys](./model-configuration.md#d-config-canonical-model-keys) as listed by the catalog. This map grants no provider settings. Preview and installation reject invalid values, unlisted keys and values above the maximum. On load, a retired key is ignored and a value above a lowered maximum is clamped with a warning. The original document stays available for correction in [Models](./webui-models-platform.md). Without a platform catalog this map has no effect.
+- `PlatformModels.TenantEntries` applies the setting to a tenant-local copy before `HostModels.Parse` expands aliases and computes the virtual route minimum. The deployment catalog stays independent of tenant settings. `/api/models`, Session context usage and the automatic threshold use the same selection. An explicit Session threshold still takes precedence.
+
 ## Admission, settlement and persistence
 
 Detached Session reviews and weekly fact promotion use the same model request owner, concrete-leaf admission and settlement as a turn ([review jobs](./proposals.md#review-job-and-read-only-gate)).
@@ -38,6 +46,6 @@ Migration `1301_platform_spend.sql` is expand-only (reader floor 1). A cluster r
 
 ## API and evidence
 
-Administrator `GET /api/platform-usage` returns `{budgetUsd,spentUsd,periodStart,periodEnd,models}` or 404 without a platform catalog; times are ISO timestamps and each model is `{key,label,contextLimit,pricing,webSearch,imageGeneration}` (the two tool flags are booleans; `pricing` includes the configured tool rates). The tenant sees the local counter immediately. The [operator](./hosted-operator.md) sees committed spend, with zero for an expired period until the first new settlement.
+Administrator `GET /api/platform-usage` returns `{budgetUsd,spentUsd,periodStart,periodEnd,models}` or 404 without a platform catalog; times are ISO timestamps and each model is `{key,label,contextLimit,defaultContextLimit,maxContextLimit,pricing,webSearch,imageGeneration}` where `contextLimit` is the tenant's effective value (the two tool flags are booleans; `pricing` includes the configured tool rates). The tenant sees the local counter immediately. The [operator](./hosted-operator.md) sees committed spend, with zero for an expired period until the first new settlement.
 
 Source entry points: `Hosted/Config/PlatformModelCatalog.cs`, `Models/PlatformModels.cs`, `Models/PlatformBudget.cs`, `Hosted/Postgres/PlatformSpend.cs`, `Models/ModelRequestOwner.cs` under `dotnet/Foxwarm`. Tests: `PlatformModelTests`, `HostedStartupTests.Platform`, `ClusterSchemaTests`, `OperatorProjectionTests`.

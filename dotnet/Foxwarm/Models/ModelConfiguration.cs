@@ -310,7 +310,7 @@ internal sealed partial class ModelConfiguration
     {
         var document = ConfigurationYaml.Parse(raw, "models config");
         Platform?.RemoveCollisions(document, install);
-        var next = HostModels.Parse(document, app, platform: Platform?.Catalog, lookupSecret: LookupModelSecret);
+        var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
         next.LogPricingWarnings();
         next.PlatformBudget = PlatformBudget;
         return next;
@@ -330,7 +330,7 @@ internal sealed partial class ModelConfiguration
             var savedLocked = resolvedWhileLocked;
             try
             {
-                catalog = HostModels.Parse(rawRoot, app, platform: Platform?.Catalog, lookupSecret: LookupModelSecret);
+                catalog = HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true);
             }
             finally
             {

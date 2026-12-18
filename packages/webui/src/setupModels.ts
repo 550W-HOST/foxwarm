@@ -331,6 +331,8 @@ export type ModelsYamlOutline =
       rootKey: 'providers' | 'models'
       defaultModel: string
       defaultEditability: EditabilityInfo
+      /** Null when the platform mapping cannot be edited safely in the form. */
+      platformContextLimits: Map<string, number> | null
       providersEditability: EditabilityInfo
       advisorTarget: string
       /** True when `advisor` exists as a non-string provider or virtual route (must not be overwritten). */
@@ -1066,7 +1068,21 @@ function readExtraHeaders(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-export function inspectModelsYaml(raw: string): ModelsYamlOutline {
+function platformLimits(root: YAMLMap, aliasCounts: Map<string, number>) {
+  if (!nodeEditability(root, aliasCounts).editable) return null
+  const map = root.get('platformContextLimits', true)
+  const values = new Map<string, number>()
+  if (map === undefined) return { map, values }
+  if (!isMap(map) || !nodeEditability(map, aliasCounts, true).editable) return null
+  for (const pair of map.items) {
+    const key = scalarString(pair.key)
+    if (!key || !isScalar(pair.value) || typeof pair.value.value !== 'number') return null
+    values.set(key, pair.value.value)
+  }
+  return { map, values }
+}
+
+export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlOutline {
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return parsed
   const { doc } = parsed
@@ -1116,11 +1132,11 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   const modelConnections: Record<string, ModelConnectionFields> = {}
   const otherEntries: YamlOtherEntry[] = []
 
-  // Top-level keys outside default / providers / models
+  // Offer YAML links only for settings outside the form.
   for (const item of root.items) {
     if (!isPair(item)) continue
     const k = scalarString(item.key)
-    if (!k || k === 'default' || k === 'providers' || k === 'models') continue
+    if (!k || k === 'default' || k === 'providers' || k === 'models' || (hasPlatform && k === 'platformContextLimits')) continue
     if (k === 'defaults') {
       const defMap = resolveYamlAlias(doc, item.value)
       const subKeys = isMap(defMap)
@@ -1315,6 +1331,7 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
     rootKey: key,
     defaultModel,
     defaultEditability,
+    platformContextLimits: hasPlatform && rawProvidersNode ? platformLimits(root, aliasCounts)?.values ?? null : null,
     providersEditability,
     advisorTarget,
     advisorConflict,
@@ -2315,6 +2332,37 @@ export function setDefaultModelInYaml(raw: string, modelKey: string): string {
   const root = ensureRootMap(doc)
   if (trimmed) setScalarOrNodeInMap(doc, root, 'default', trimmed)
   else root.delete('default')
+  return finalizeDoc(doc)
+}
+
+export function setPlatformContextLimitInYaml(raw: string, key: string, value: number | null): string {
+  const parsed = parseYamlDoc(raw)
+  if (!parsed.ok || !isMap(parsed.doc.contents)) return raw
+  const { doc } = parsed
+  const root: YAMLMap = parsed.doc.contents
+  const limits = platformLimits(root, collectAliasCounts(doc))
+  if (!limits) return raw
+  const { map } = limits
+  const field = 'platformContextLimits'
+  if (value === null) {
+    if (!map?.has(key)) return raw
+    const last = map.items.length === 1
+    const parent = last ? root : map
+    const target = last ? field : key
+    const spliced = trySpliceDeleteMapField(raw, parent, target)
+    if (spliced !== null) return spliced
+    parent.delete(target)
+  } else if (!map) {
+    const entry = { [key]: value }
+    const spliced = trySpliceInsertMapField(raw, root, field, entry)
+    if (spliced !== null) return spliced
+    root.set(field, doc.createNode(entry))
+  } else {
+    const splice = map.has(key) ? trySpliceUpdateMapField : trySpliceInsertMapField
+    const spliced = splice(raw, map, key, value)
+    if (spliced !== null) return spliced
+    map.set(key, value)
+  }
   return finalizeDoc(doc)
 }
 

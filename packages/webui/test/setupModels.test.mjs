@@ -850,6 +850,26 @@ providers:
   assert.deepEqual(c['direct/own'], { apiKey: 'synthetic-own-key' })
 })
 
+test('platform context edits preserve tenant declarations, comments and unrelated settings', () => {
+  const base = '# my routes\r\nproviders: {fast: cloud/chat}\r\n'
+  const key = 'cloud/chat'
+  const set = (raw, value) => mod.setPlatformContextLimitInYaml(raw, key, value)
+  const added = set(base, 150000)
+  const outline = mod.inspectModelsYaml(added, true)
+  assert.equal(outline.platformContextLimits.get(key), 150000)
+  assert.deepEqual(outline.otherEntries, [])
+  assert.equal(set(added, null), base)
+  const raw = base + 'platformContextLimits:\r\n  cloud/chat: 100000 # short\r\n  cloud/other: 200000\r\n'
+  assert.equal(set(raw, 123456), raw.replace('100000', '123456'))
+  assert.equal(set(raw, null), raw.replace('  cloud/chat: 100000 # short\r\n', ''))
+  const flow = base + 'platformContextLimits: {cloud/chat: 100000, cloud/other: 200000}\r\n'
+  const next = mod.inspectModelsYaml(set(flow, 123456), true)
+  assert.deepEqual([...next.platformContextLimits], [[key, 123456], ['cloud/other', 200000]])
+  const shared = base + 'platformContextLimits: &shared {cloud/chat: 100000}\r\nextra: *shared\r\n'
+  assert.equal(mod.inspectModelsYaml(shared, true).platformContextLimits, null)
+  assert.equal(set(shared, 123456), shared)
+})
+
 test('removing the last entry of a nested block map keeps an explicit empty mapping', () => {
   // The last alias of a platform-only file: `providers:` alone would be null, which Main rejects.
   assert.equal(mod.setAliasInYaml('providers:\n  only: cloud/gpt-6-luna\n', 'only', null), 'providers: {}\n')

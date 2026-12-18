@@ -1,4 +1,4 @@
-// Setup › Models for a hosted tenant with platform models: the read-only list, this week's budget
+// Setup › Models for a hosted tenant with platform models: context sizes, this week's budget
 // (also shown by Management › Usage), the tenant's own models and reserved-name diagnostics.
 export default {
   'platformModels.title': 'Platform models',
@@ -20,7 +20,12 @@ export default {
   'platformModels.addOwn': 'To keep going now, add a model of your own.',
   'platformModels.spendWriteFailed': 'We couldn’t save your platform model usage. Try again shortly.',
   'platformModels.model': 'Model',
-  'platformModels.context': 'Context',
+  'platformModels.context': 'Context (tokens)',
+  'platformModels.contextHint': 'A smaller context size triggers automatic compaction sooner.',
+  'platformModels.contextLabel': 'Context size for {model} (tokens)',
+  'platformModels.contextRange': 'Default {standard} · Max {max}',
+  'platformModels.contextInvalid': 'Enter a whole number from 1 to {max}. Currently using {current}.',
+  'platformModels.resetContext': 'Restore the default context size for {model}',
   'platformModels.input': 'Input',
   'platformModels.cached': 'Cached input',
   'platformModels.output': 'Output',

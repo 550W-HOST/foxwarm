@@ -51,7 +51,7 @@ Setup previews the provider default separately from each owned leaf's sanitized 
 
 `SetupProviderRequests.ListAsync` returns `SetupListedModel` entries (`{ id, contextLimit?, maxOutput?, imageInput? }` on the wire) with metadata only when the provider declares it: Anthropic `max_input_tokens`, `max_tokens` and `capabilities.image_input.supported`; OpenRouter-style gateways `context_length`, `top_provider.max_completion_tokens` and `architecture.input_modalities` (image support only from a complete string list). Limits must be positive integers. OpenAI's list has identifiers only. The YAML completion caller uses only `id`; the add-provider flow's use, including writing `imageInput` when it differs from the built-in or standard value, is [D-setup-models-declared-limits](./webui-setup-view.md#d-setup-models-declared-limits).
 
-In hosted mode an optional [platform catalog](./hosted-platform-models.md) supplies independently resolved leaves before tenant aliases and routes are expanded. Only the tenant document participates in Setup editing and tenant secret management.
+In hosted mode an optional [platform catalog](./hosted-platform-models.md) supplies independently resolved leaves before tenant aliases and routes are expanded. For those leaves, the tenant's root [`platformContextLimits`](./hosted-platform-models.md#d-hosted-platform-context) map overrides the platform default within its maximum. Tenant `defaults` and app `llm` settings do not enter platform leaf resolution. Only the tenant document participates in Setup editing and tenant secret management.
 
 ### First-run key check
 

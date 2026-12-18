@@ -97,6 +97,16 @@ test('Agent rule layer schema accepts policy rules without caller selectors', ()
   assert.equal(documentUris.agentRulesYamlModelUri('docs writer'), 'inmemory://foxwarm/system/agents/docs%20writer/foxwarm-agent-rules.yaml')
 })
 
+test('platform models allow an empty tenant catalog with positive context sizes', () => {
+  const { schema } = schemas.YAML_CONFIG_SCHEMAS.find(entry => entry.fileMatch.includes('**/foxwarm-hosted-models.yaml'))
+  const validate = new Ajv({ strict: false }).compile(schema)
+  const document = limit => ({ providers: {}, platformContextLimits: { 'shared/chat': limit } })
+  assert.ok(validate(document(180000)))
+  assert.equal(validate(document(1.5)), false)
+  assert.equal(validate(document(0)), false)
+  assert.equal(new Ajv({ strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)(document(180000)), false)
+})
+
 test('models config schema validates service shorthand, knownAs, listPrices and longContext pricing', () => {
   assert.deepEqual(schemas.MODELS_CONFIG_SCHEMA, sharedSchemas.MODELS_CONFIG_SCHEMA)
   const validate = new Ajv({ allErrors: true, strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)

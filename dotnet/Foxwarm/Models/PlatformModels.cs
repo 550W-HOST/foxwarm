@@ -4,15 +4,59 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
-internal sealed record PlatformModels(HostModels Catalog, decimal DefaultBudget)
+internal sealed record PlatformModels(
+    HostModels Catalog,
+    decimal DefaultBudget,
+    IReadOnlyDictionary<string, double> MaxContextLimits
+)
 {
-    internal JsonArray PublicModels() => new(Catalog.Options.Select(m => (JsonNode?)new JsonObject
+    private double Maximum(ConcreteHostModel model) => MaxContextLimits.GetValueOrDefault(model.Key, model.ContextLimit);
+
+    internal JsonArray PublicModels(HostModels tenant) => new(Catalog.Options.Select(m => (JsonNode?)new JsonObject
     {
         ["key"] = m.Key, ["label"] = m.ModelId.Length == 0 ? m.Key : m.ModelId,
-        ["contextLimit"] = m.ContextLimit, ["pricing"] = m.Configuration["pricing"]!.DeepClone(),
+        ["contextLimit"] = tenant.Resolve(m.Key).ContextLimit,
+        ["defaultContextLimit"] = m.ContextLimit, ["maxContextLimit"] = Maximum(m),
+        ["pricing"] = m.Configuration["pricing"]!.DeepClone(),
         ["webSearch"] = m.Configuration["webSearch"]?["enabled"]?.GetValue<bool>() == true,
         ["imageGeneration"] = m.Configuration["imageGeneration"]?["enabled"]?.GetValue<bool>() == true,
     }).ToArray());
+
+    // Bind each override to one canonical platform leaf before expanding tenant aliases and routes.
+    internal Dictionary<string, ConcreteHostModel> TenantEntries(JsonObject root, bool install)
+    {
+        var leaves = Catalog.Options.ToDictionary(m => m.Key, m => m with { IsPlatform = true }, StringComparer.Ordinal);
+        if (root.ContainsKey("platformContextLimits"))
+        {
+            if (root["platformContextLimits"] is not JsonObject limits)
+                throw new InvalidDataException("platformContextLimits must be a mapping of platform model keys to token counts.");
+            foreach (var (key, raw) in limits)
+            {
+                if (!leaves.TryGetValue(key, out var leaf))
+                {
+                    // A deployment may have retired the model since this document was saved.
+                    if (install)
+                        throw new InvalidDataException($"platformContextLimits requires a listed platform model key: {key}.");
+                    continue;
+                }
+                var label = $"platformContextLimits.{key}";
+                var value = HostModels.PositiveSetting(raw, label);
+                var maximum = Maximum(leaf);
+                if (value > maximum)
+                {
+                    var message = $"{label} ({value}) exceeds the platform maximum ({maximum}).";
+                    if (install)
+                        throw new InvalidDataException(message);
+                    Console.Error.WriteLine($"{message} Using {maximum}.");
+                    value = maximum;
+                }
+                var config = leaf.Configuration.DeepClone().AsObject();
+                config["contextLimit"] = value;
+                leaves[key] = leaf with { ContextLimit = value, Configuration = config };
+            }
+        }
+        return Catalog.Entries.ToDictionary(p => p.Key, p => leaves[p.Value.Key], StringComparer.Ordinal);
+    }
 
     // Inspect the tenant document before secret resolution. During rolling deployment keep its
     // noncolliding leaves and route references, but never let it replace an operator's entry.

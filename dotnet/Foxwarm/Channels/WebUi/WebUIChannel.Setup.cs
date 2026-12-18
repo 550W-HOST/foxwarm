@@ -12,12 +12,12 @@ internal sealed partial class WebUIChannel
         var configuration = sessions.Models.ConfigurationOwner;
         if (configuration is null)
             return;
-        app.MapGet("/api/platform-usage", () =>
+        app.MapGet("/api/platform-usage", async (CancellationToken token) =>
         {
             if (configuration.PlatformBudget is not { } budget || configuration.Platform is not { } platform)
                 return Results.NotFound();
             var status = budget.Status();
-            status["models"] = platform.PublicModels();
+            status["models"] = platform.PublicModels(await configuration.CaptureAsync(token));
             return Results.Ok(status);
         });
         app.MapGet(

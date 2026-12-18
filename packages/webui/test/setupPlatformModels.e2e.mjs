@@ -1,5 +1,5 @@
 // Management › Models with and without hosted platform models, against a mock API: the platform /
-// own models switch and its remembered choice, the read-only model list with family marks, this
+// own models switch and its remembered choice, the model list with context settings and family marks, this
 // week's budget and reset time, the Models tab state for a tenant with only platform models,
 // the own view's empty state, reserved-name diagnostics, the Chinese catalog and file mode (404).
 // Management › Usage shows the same budget, and its This week is the budget week.
@@ -34,9 +34,9 @@ const usage = {
   periodStart: '2026-12-07T04:00:00Z',
   periodEnd: '2026-12-14T04:00:00Z',
   models: [
-    { key: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', contextLimit: 272000, pricing: { cached: 0.1, input: 2, output: 10, cacheWrite: 2.5, cacheWrite12h: 4, futureRate: 1, longContext: { aboveInputTokens: 272000, cached: 0.2, input: 4, output: 15, cacheWrite: 5 } } },
-    { key: 'openai/gpt-6-luna', label: 'GPT-6 Luna', contextLimit: 128000, pricing: { cached: 0.0125, input: 0.125, output: 1 } },
-    { key: 'cloud/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', contextLimit: 1000000, pricing: { cached: 0.006, input: 0.3, output: 1.2 } },
+    { key: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', contextLimit: 272000, defaultContextLimit: 272000, maxContextLimit: 272000, pricing: { cached: 0.1, input: 2, output: 10, cacheWrite: 2.5, cacheWrite12h: 4, futureRate: 1, longContext: { aboveInputTokens: 272000, cached: 0.2, input: 4, output: 15, cacheWrite: 5 } } },
+    { key: 'openai/gpt-6-luna', label: 'GPT-6 Luna', contextLimit: 128000, defaultContextLimit: 128000, maxContextLimit: 128000, pricing: { cached: 0.0125, input: 0.125, output: 1 } },
+    { key: 'cloud/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', contextLimit: 300000, defaultContextLimit: 300000, maxContextLimit: 1000000, pricing: { cached: 0.006, input: 0.3, output: 1.2 } },
     { key: 'cloud/house-model', label: 'cloud/house-model', contextLimit: null, pricing: { cached: null, input: 1, output: 2 } },
   ],
 }
@@ -189,7 +189,7 @@ async function shoot(page, name) {
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
 }
 
-test('a tenant with only platform models starts on the platform view, read-only with this week’s budget, and nothing to configure', async () => {
+test('a tenant with only platform models starts on the platform view with this week’s budget and default context sizes', async () => {
   const page = await open({ platform: usage, ownModels: false })
   await page.waitForSelector('[data-platform-models]')
   assert.deepEqual(await page.$$eval('[data-models-source]', (buttons) => buttons.map((button) => [button.textContent, button.getAttribute('aria-pressed')])),
@@ -204,9 +204,9 @@ test('a tenant with only platform models starts on the platform view, read-only 
   assert.deepEqual(
     await page.$$eval('[data-platform-model]', (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent))),
     [
-      ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), '272K', '$2.00', '$0.10', '$10.00'],
-      ['GPT-6 Lunaopenai/gpt-6-luna', '128K', '$0.125', '$0.0125', '$1.00'],
-      ['DeepSeek V4.1 Flashcloud/deepseek-v4.1-flash', '1M', '$0.30', '$0.006', '$1.20'],
+      ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), en.text('platformModels.contextRange', { standard: '272,000', max: '272,000' }), '$2.00', '$0.10', '$10.00'],
+      ['GPT-6 Lunaopenai/gpt-6-luna', en.text('platformModels.contextRange', { standard: '128,000', max: '128,000' }), '$0.125', '$0.0125', '$1.00'],
+      ['DeepSeek V4.1 Flashcloud/deepseek-v4.1-flash', en.text('platformModels.contextRange', { standard: '300,000', max: '1,000,000' }), '$0.30', '$0.006', '$1.20'],
       ['cloud/house-model', '—', '$1.00', '—', '$2.00'],
     ],
   )
@@ -264,6 +264,44 @@ test('a tenant with only platform models starts on the platform view, read-only 
   await page.reload()
   await page.waitForSelector('[data-platform-models]')
   assert.ok(await page.$(pressed('platform')))
+  await page.close()
+})
+
+const contextRow = '[data-platform-model="cloud/deepseek-v4.1-flash"]'
+const contextInput = `${contextRow} input`
+
+for (const [locale, strings] of [['en', en], ['zh-CN', zh]]) test(`platform context edits, shared draft and reset (${locale})`, async () => {
+  const page = await open({ platform: usage, ownModels: false }, locale)
+  await page.waitForSelector(contextInput)
+  assert.equal(await page.$eval(contextInput, field => field.placeholder), '300000')
+  await page.type(contextInput, '180000')
+  await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]')
+  await choose(page, 'own')
+  await page.click('[data-models-view="yaml"]')
+  await page.waitForSelector('[data-editor-model-uri$="/foxwarm-hosted-models.yaml"][data-editor-ready="true"]')
+  await choose(page, 'platform')
+  assert.equal(await page.$eval(contextInput, field => field.value), '180000')
+  await shoot(page, `models-platform-context-${locale}`)
+  await page.click('[data-models-save-bar] button')
+  await page.waitForSelector('[data-models-save-bar] [role="status"]')
+  assert.equal(scenario.saved, 'providers: {}\nplatformContextLimits:\n  cloud/deepseek-v4.1-flash: 180000\n')
+  await page.type(contextInput, '0')
+  assert.equal(await text(page, `${contextRow} [role="alert"]`), strings.text('platformModels.contextInvalid', { max: '1,000,000', current: '300,000' }))
+  await page.click(`${contextRow} [data-context-reset]`)
+  assert.equal(await page.$eval(contextInput, field => field.value), '')
+  await page.click('[data-models-save-bar] button')
+  await page.waitForSelector('[data-models-save-bar] [role="status"]')
+  assert.equal(scenario.saved, 'providers: {}\n')
+  await page.close()
+})
+
+test('a saved size above the new maximum shows the effective size and keeps the original draft for correction', async () => {
+  const platform = { ...usage, models: [{ ...usage.models[2], contextLimit: 1000000 }] }
+  const page = await open({ platform, ownModels: true, rawYaml: 'providers: {}\nplatformContextLimits: {cloud/deepseek-v4.1-flash: 1200000}\n' })
+  await page.waitForSelector(contextInput)
+  assert.equal(await page.$eval(contextInput, field => field.value), '1200000')
+  assert.equal(await text(page, `${contextRow} [role="alert"]`), en.text('platformModels.contextInvalid', { max: '1,000,000', current: '1,000,000' }))
+  assert.equal(await page.$('[data-models-save-bar]'), null)
   await page.close()
 })
 
