@@ -1009,6 +1009,8 @@ public sealed partial class LocalSessionTurnHost
                         && (item.Message is not null || item.Parts is { Count: > 0 }))
                         inputSeq++;
                 }
+                // Session MCP mounts carried by consumed input take effect with this append.
+                Foxwarm.SessionMcpServers.Activate(live, selectedItems);
                 foreach (var (index, marked) in budgetMarks)
                     live.History.Replace(index, marked);
                 live.History.AddRange(appended);

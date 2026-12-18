@@ -28,7 +28,10 @@ internal sealed record ExternalChannelMessage(
     Func<SessionOwner, Task<IReadOnlyList<JsonObject>>>? MaterializeParts = null,
     // Already received bounded files: the routing instance determines the receiving owner,
     // including a newly provisioned guest. This callback does not fetch remote media.
-    Func<SessionOwner, Task<IReadOnlyList<JsonObject>>>? BindReceivedFiles = null
+    Func<SessionOwner, Task<IReadOnlyList<JsonObject>>>? BindReceivedFiles = null,
+    // Runtime-only Session MCP mount from a trusted in-process channel. It replaces the
+    // Session's mount when this input is canonically appended and is never persisted.
+    Foxwarm.SessionMcpMount? SessionMcp = null
 )
 {
     // Only the adapter builds markup. Keep the sender's caption separate for command

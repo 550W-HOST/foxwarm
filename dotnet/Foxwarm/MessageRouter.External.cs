@@ -23,6 +23,10 @@ internal sealed partial class MessageRouter
             if (source.Polled) throw new OperationCanceledException();
             return;
         }
+        // Reject a malformed mount before any effect, and register its credentials for masking
+        // before the input can reach the queue or a log.
+        if (message.SessionMcp is { } mount)
+            runtime.Manager.OutboundMcp.SessionServers.Admit(mount);
         var text = message.Text;
         if (await TryExternalCommandAsync(source, text, whoamiOnly: true))
             return;
@@ -87,7 +91,10 @@ internal sealed partial class MessageRouter
                 source.Sender
             ),
             OpenFields: new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }
-        );
+        )
+        {
+            SessionMcp = message.SessionMcp is { } pending ? new SessionMcpPending(pending) : null,
+        };
         // Ordinary channel input uses the existing best-effort queue lane; external identity is not Session authority.
         try
         {

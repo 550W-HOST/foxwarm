@@ -1,7 +1,7 @@
 # Unit: Outbound MCP client
 
-Files: `dotnet/Foxwarm/McpClient.Connections.cs`, `dotnet/Foxwarm/McpClient.External.cs`, `dotnet/Foxwarm/McpClient.ExternalResults.cs`, `dotnet/Foxwarm/McpClient.cs`, `dotnet/Foxwarm/McpClient.Authorizations.cs`, `dotnet/Foxwarm/McpClient.Setup.cs`, `dotnet/Foxwarm/McpConfiguration.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.SetupMcp.cs`
-Secondary files: `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`
+Files: `dotnet/Foxwarm/SessionMcpServers.cs`, `dotnet/Foxwarm/McpClient.Connections.cs`, `dotnet/Foxwarm/McpClient.External.cs`, `dotnet/Foxwarm/McpClient.ExternalResults.cs`, `dotnet/Foxwarm/McpClient.cs`, `dotnet/Foxwarm/McpClient.Authorizations.cs`, `dotnet/Foxwarm/McpClient.Setup.cs`, `dotnet/Foxwarm/McpConfiguration.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.SetupMcp.cs`
+Secondary files: `dotnet/Foxwarm.Tests/Mcp/SessionMcpServersTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`
 
 ## Purpose
 
@@ -18,6 +18,7 @@ Loads configured outbound MCP servers, maintains official SDK clients/transports
 - `NormalizeResult`, `PlainText`, and `NormalizeImages` apply [Source MCP normalization](#d-mcp-source-normalization) at this source boundary, before the ordinary tool/history or native ToolScript projections.
 - `AuthorizationServer`, `Authorizations`, `SetAuthorizationAsync`, and `UpdateConfigurationAsync` supply safe administrator account status/settings. Configuration publication hooks run in the existing serialized mutation lane, after durable publication. OAuth rejects stdio/static Authorization conflicts; configuration uses private temporary files through the existing atomic writer.
 - `McpConfiguration.Get` returns a server with `${secret:NAME}` references resolved, or throws a safe unavailable-secret error; `Snapshot` keeps the configured text for Setup and summaries. OAuth compares resolved settings and records the configured URL in grants; see [secret references and redaction](../threads/secret-references-and-redaction.md#references-and-failure).
+- `SessionServers` (`SessionMcpServers`) owns [Session-scoped servers](#d-mcp-session-servers): `Admit`, `Renew`, `Restore`, `Clear`, `Active`, `Names` and `Holds` for trusted in-process channels; `Activate` runs in canonical append publication; `RetireSessionConnections` closes a Session's replaced bindings.
 - `FenceServer` closes all affected named-server bindings after an account-generation change. [Instance-shared OAuth](./dotnet-mcp-oauth.md) injects resource authentication and result/error guards without changing trusted caller ownership or same-grant SDK Session state. Shared initialization uses an independent bounded guard so a cancelled first waiter cannot remove protection from errors published to surviving leases.
 
 ## Connection and cancellation contract
@@ -57,6 +58,18 @@ Model/admin summaries expose configuration shape, names, and counts, never token
 - **Delete.** `RemoveServerAsync` → `McpConfiguration.RemoveAsync` in the same lane with the same revision check, then clears the server's stored OAuth record (`ConfigurationChanged(name, clearGrant: true)`) and closes its bindings. `mcp_config` and `ctl mcp` have no delete.
 - **Status.** The last observed outcome per server (time, OK or the safe error, tool count) lives in process memory only. It is recorded by a Session's discovery (`ListToolsAsync` without an external context) and by `ProbeAsync`, and only while the stored definition still has the revision the outcome was obtained with; a committed change of the server forgets it. `ProbeAsync` is the administrator check: one unpooled connection through `ConnectAsync` and the OAuth guard, without notification capability, that pages `tools/list` and closes, bounded at 20 seconds. Loading the tab never connects; Setup checks only on an explicit Check, after a save that leaves the server enabled, and on enabling.
 - Route errors: validation messages are returned as written; other failures pass `McpConfiguration.Redact`.
+
+### D-mcp-session-servers
+
+**Derived design for dispatch-scoped connections (user decisions 2026-12-17).** A public, generic capability with only an in-process API for trusted channels; child Sessions do not inherit; the switch happens when the Session actually reads the input that carries it; the dispatcher's URL is trusted without an allowlist. The channel owns any durable grant; Main keeps no state across restarts.
+
+- **Mount.** `{grantKey, revision, servers[{name, url, headers, expiresAt}]}` lives only in the owner's in-memory `SessionState.SessionMcp`; `grantKey` and `revision` are opaque to Main. At most 4 servers; names match `[a-z0-9][a-z0-9_-]{0,63}`, are unique and differ from every configured server (checked at admission); http(s) URL; header names and values at most 8 KiB per server.
+- **With input.** A channel sets `ExternalChannelMessage.SessionMcp`. Ingress `Admit`s it before any effect and carries it on the runtime-only `QueueItem.SessionMcp`. It replaces the Session's mount in the publication of the canonical append that consumes the input (`PrepareCanonicalAppend`): turn start, provider/tool and retry safe points, Stop finalization and the external runtime's `AppendMidTurnInputAsync`. Input without a mount keeps the current one; withdrawn input never mounts.
+- **Renew** replaces the active mount, the newest pending mount, or both, only where the grant key matches and the revision is not older, so it never overwrites a newer dispatch. **Restore** activates at once only when the Session has neither a live nor a pending mount. **Clear** drops the active and pending mounts of one grant.
+- **Resolution.** List, call and connection acquisition use a trusted internal owner's live Session server before the installation configuration. External contexts and every other Session, including children and forks, see only configured servers. Broad discovery adds the owner's live names. Authorization is unchanged: mounting grants nothing, and `mcp:<name>/<tool>` rules apply.
+- **Connections.** Streamable HTTP only: no stdio, OAuth, SSE fallback or notification reception, and no redirects. Changed credentials or URL never reuse a binding; after a mount changes, bindings whose server is gone or changed close once their admitted calls finish, so late calls of the previous turn keep their credentials. Setup status ignores them.
+- **Lifetime.** A server disappears at `expiresAt`. `InvalidateOwner` (identity move, deletion) drops active and pending mounts. Queue JSON, history and Archive never contain them, so a restart starts without mounts. A live or pending mount blocks idle owner release (`session-mcp`).
+- **Masking.** `Admit` registers each header value, and the credential after an auth scheme, as `InstanceSecrets` source `session-mcp` before the input is queued; values stay known until a day after the later of now and their expiry.
 
 ### D-mcp-unified-tools
 

@@ -438,6 +438,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         {
             mcp.Configuration.SecretLookup = owned.Lookup;
             owned.AddSource("mcp", () => McpSecretLiterals(mcp));
+            owned.AddSource("session-mcp", mcp.SessionServers.KnownSecrets);
+            mcp.SessionServers.SecretsChanged = owned.Invalidate;
             tools.Redaction = (result, sessionId) => owned.Redact(result, "tool-output", sessionId);
             tools.KnownSecretLabel = label => owned.Redactor.HasLabel(label);
             executor.InheritedSecret = value => owned.Redactor.IsKnownValue(value);
@@ -1110,6 +1112,22 @@ internal sealed partial class SessionManager : IAsyncDisposable
             // matcher there. Queue admission (outside the gate) refreshes it.
             registry.HistoryRedaction = (sessionId, message, source) =>
                 owner.RedactMessage(owner.Redactor, message, source, sessionId);
+        // Runs under the Session state gate: connection cleanup happens afterwards.
+        registry.SessionMcpActivated = () =>
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    mcp.RetireSessionConnections(hosted);
+                }
+                catch (Exception error)
+                {
+                    MainLog.Diagnostic(
+                        "Session MCP connection cleanup failed: " + MainLog.SafeFailure(error),
+                        failure: true
+                    );
+                }
+            });
         hosted.Registry = registry;
         hosted.Compactor = new SessionCompactor(
             hosted,

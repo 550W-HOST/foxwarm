@@ -42,9 +42,27 @@ internal sealed partial class McpClient : IAsyncDisposable
             documents: documents,
             egress: egress
         );
+        SessionServers = new(() => configuration.Snapshot().Select(pair => pair.Key));
     }
 
     internal McpConfiguration Configuration => configuration;
+
+    /// <summary>Session-scoped servers mounted by trusted in-process channels.</summary>
+    internal SessionMcpServers SessionServers { get; }
+
+    // A trusted internal Session's live Session-scoped server, or null. External contexts and
+    // every other Session see only the installation's servers.
+    private JsonObject? SessionConfiguration(
+        string server,
+        SessionOwner? owner,
+        McpExternalContext? external
+    ) => owner is not null && external is null ? SessionServers.Resolve(owner, server) : null;
+
+    private JsonObject ResolveConfiguration(
+        string server,
+        SessionOwner? owner,
+        McpExternalContext? external
+    ) => SessionConfiguration(server, owner, external) ?? configuration.Get(server);
 
     private Task<T> RunAsync<T>(
         Func<CancellationToken, Task<T>> operation,
@@ -328,8 +346,11 @@ internal sealed partial class McpClient : IAsyncDisposable
         RunAsync(
             async token =>
             {
-                var revision = Revision(configuration.Snapshot()[server]);
-                var config = configuration.Get(server);
+                var scoped = SessionConfiguration(server, owner, external);
+                // Setup status describes the installation's servers only.
+                var observe = external is null && scoped is null;
+                var revision = observe ? Revision(configuration.Snapshot()[server]) : "";
+                var config = scoped ?? configuration.Get(server);
                 try
                 {
                     return await WithClientAsync(
@@ -343,7 +364,7 @@ internal sealed partial class McpClient : IAsyncDisposable
                             await foreach (var tool in ListDiscoveredToolsAsync(server, client, requestToken, perPageDeadline: true))
                                 tools.Add(tool);
                             // A Session's discovery is the server's last observed outcome.
-                            if (external is null)
+                            if (observe)
                                 RecordObservation(server, revision, true, null, tools.Count);
                             return (IReadOnlyList<JsonObject>)tools;
                         },
@@ -357,7 +378,7 @@ internal sealed partial class McpClient : IAsyncDisposable
                 catch (Exception error) when (!token.IsCancellationRequested)
                 {
                     var safe = SafeError(error.Message, config);
-                    if (external is null)
+                    if (observe)
                         RecordObservation(server, revision, false, safe, null);
                     throw new InvalidOperationException(safe);
                 }
@@ -429,7 +450,7 @@ internal sealed partial class McpClient : IAsyncDisposable
         RunAsync<JsonNode?>(
             async token =>
             {
-                var config = configuration.Get(server);
+                var config = ResolveConfiguration(server, owner, external);
                 try
                 {
                     return await WithClientAsync(

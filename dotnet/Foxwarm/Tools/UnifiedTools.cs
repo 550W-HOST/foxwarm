@@ -202,6 +202,12 @@ internal static partial class UnifiedTools
                 warnings.Add("MCP server discovery failed; configuration is unavailable.");
                 servers = [];
             }
+            // This Session's own Session-scoped servers join a broad search.
+            if (string.IsNullOrEmpty(filter) && owner is not null)
+                servers = servers
+                    .Concat(registry.Mcp.SessionServers.Names(owner))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
             // Policy failures propagate rather than reading as unavailable configuration.
             if (string.IsNullOrEmpty(filter) && broadServerVisible is not null)
                 servers = servers.Where(broadServerVisible).ToArray();

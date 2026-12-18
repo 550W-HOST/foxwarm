@@ -193,6 +193,8 @@ public sealed class SessionRegistry
 
     internal Func<string, JsonObject, string, JsonObject>? HistoryRedaction { get; set; }
 
+    internal Action? SessionMcpActivated { get; set; }
+
     public SessionEntry Add(string sessionId, SessionSnapshot? snapshot = null)
     {
         var state = new SessionState(sessionId)
@@ -200,6 +202,7 @@ public sealed class SessionRegistry
             HistoryRedaction = HistoryRedaction,
             MasterNode = MasterNode,
             Clock = Clock,
+            SessionMcpActivated = SessionMcpActivated,
         };
         if (snapshot is not null)
             Restore(state, snapshot);

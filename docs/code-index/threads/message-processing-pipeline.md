@@ -38,10 +38,11 @@ Both Router ingress and direct adapter command dispatch handle this exact comman
 
 ## Queue and source behavior
 
-- Busy-time ordinary input is queued without an obsolete automatic queue acknowledgement.
+- Busy-time ordinary input is queued without an automatic acknowledgement.
 - Ordinary follow-ups merge in queue order at the established provider/tool safe points and immediately before an eligible bounded provider retry, regardless of source platform, channel instance, or conversation.
 - Source metadata is persisted only as message provenance; it never selects a queue batch or an output target.
-- Stop, Run queued and Continue have the observable meanings in [execution and waiting](../behaviors/execution-and-waiting.md#stop-run-queued-and-continue). Exact-owner scheduling, interruption classification and transport boundaries are below at [D-pipeline-control-commands](#d-pipeline-control-commands).
+- A [Session MCP mount](../units/mcp.md#d-mcp-session-servers) on input applies at its canonical append.
+- Stop, Run queued and Continue have the observable meanings in [execution and waiting](../behaviors/execution-and-waiting.md#stop-run-queued-and-continue). Scheduling, interruption and transport details: [D-pipeline-control-commands](#d-pipeline-control-commands).
 
 After a normal provider assistant append, generated images use a best-effort post-commit attachment file delivery independently of the iteration’s text/NO_ACTION and tool-continuation decisions. The canonical image lifecycle and same/cross-model local-ID guidance contract is [D-image-generated-output-replay](./image-blob-lifecycle.md#d-image-generated-output-replay).
 

@@ -33,6 +33,7 @@ The redactor masks the store's current values and values retired within 90 days,
 - URL fields count only user info and query values under credential-like parameter names.
 - MCP `env` entries count only under credential-like variable names.
 - MCP `args` count only in credential-shaped forms: `Name: value` with a credential-like name, `--name=value`, or `--name value` where the option name is credential-like.
+- Session MCP header values and the credential after an auth scheme, registered as source `session-mcp` when a channel admits a mount and kept a day after their expiry ([D-mcp-session-servers](../units/mcp.md#d-mcp-session-servers)).
 - Access identity tokens (including webhook verification secrets), the instance token, the Node event capability secret, the Node pairing token and MCP OAuth tokens also feed the redactor without entering the store. Access identity tokens are inbound credentials, not sinks: a reference there is a validation error.
 
 Values shorter than 12 characters are neither masked nor treated as known anywhere, including the master `exec` environment drop.
@@ -63,6 +64,7 @@ Reasoning is never rewritten: thinking parts, provider reasoning metadata and le
 | Channel | channel type and its configured server: Matrix `homeserver`, Weixin `baseUrl`, WeWork `aibot.websocket.url` (for `aibot.websocket.secret`); Telegram and QQ Bot use fixed service hosts | credential fields; WeWork `webhookUrl` is its own destination, and WeWork `token`/`encodingAESKey` only verify inbound callbacks |
 | MCP HTTP server | transport and `url` | `token`, `headers`, a reference in `url`, `oauth.clientSecret` (sent to the authorization server discovered from the URL) |
 | MCP stdio server | `command`, `args`, `cwd` and `env` together, since they decide which code receives the values | `env`, `args` |
+| Session MCP server (runtime mount) | the mount's `url` | its `headers`; the channel supplies the values, never the store, so no stored secret becomes a fact |
 
 The `llm` keys reach providers only through the catalog. Existing routes are those under both the app settings the running catalog captured and the saved app file, which takes effect on restart, and a models candidate is resolved under both, so a pending `llm` base URL cannot later be adopted without a fact. As a result, model lists, `contextLimit`, feature flags, timeouts, descriptions, enablement, renamed entries, removals and another entry that reuses an existing destination and key produce no fact; changing a destination, adding or moving a reference, or an entry that newly inherits a destination does. A candidate the catalog cannot resolve counts every reference in it; installation rejects it anyway.
 

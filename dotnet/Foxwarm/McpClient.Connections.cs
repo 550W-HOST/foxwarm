@@ -92,7 +92,7 @@ internal sealed partial class McpClient
         McpExternalContext? external = null
     ) =>
         await OAuth.GuardAsync(
-            configuration.Get(server),
+            ResolveConfiguration(server, owner, external),
             () => WithClientCoreAsync(server, token, owner, ownerGeneration, operation, external),
             external is null ? null : (value, secrets) => ValidateExternalResult(value, secrets)
         );
@@ -125,7 +125,7 @@ internal sealed partial class McpClient
                         "MCP caller lifetime changed before execution."
                     );
             }
-            config = configuration.Get(server);
+            config = ResolveConfiguration(server, owner, external);
             var stdio = SessionWait.Text(config["transport"]) == "stdio";
             var key = new ConnectionKey(
                 server,
@@ -135,7 +135,12 @@ internal sealed partial class McpClient
                 stdio ? null : external
             );
             if (pool.TryGetValue(key, out entry!) && !MatchesConfiguration(entry, config))
-                InvalidateEntry(entry, preserveActiveStdio: true);
+                // A replaced Session-scoped credential lets calls already sent on it finish.
+                InvalidateEntry(
+                    entry,
+                    preserveActiveStdio: true,
+                    drainActive: SessionMcpServers.IsSessionConfiguration(entry.Config)
+                );
             if (entry is null || entry.Invalid)
             {
                 entry = new(key, config, shutdown.Token);
@@ -251,7 +256,7 @@ internal sealed partial class McpClient
                 if (
                     !entry.Invalid
                     && !entry.Lifetime.IsCancellationRequested
-                    && MatchesConfiguration(entry, CurrentConfiguration(entry.Key.Server))
+                    && MatchesConfiguration(entry, CurrentConfiguration(entry))
                 )
                 {
                     entry.Connected.TrySetResult(connection);
@@ -348,6 +353,7 @@ internal sealed partial class McpClient
         lock (poolGate)
         {
             owner.AdvanceMcpGeneration();
+            SessionMcpServers.Drop(owner);
             foreach (
                 var entry in pool
                     .Values.Where(entry => ReferenceEquals(entry.Key.Owner, owner))
@@ -384,6 +390,30 @@ internal sealed partial class McpClient
         await Task.WhenAll(pending);
     }
 
+    // After a Session's mount changed: close its Session-scoped connections whose server or
+    // credentials are gone once their admitted calls finish.
+    internal void RetireSessionConnections(SessionOwner owner)
+    {
+        lock (poolGate)
+            foreach (
+                var entry in pool
+                    .Values.Where(entry =>
+                        ReferenceEquals(entry.Key.Owner, owner)
+                        && SessionMcpServers.IsSessionConfiguration(entry.Config)
+                    )
+                    .ToArray()
+            )
+                if (!MatchesConfiguration(entry, CurrentConfiguration(entry)))
+                    InvalidateEntry(entry, drainActive: true);
+    }
+
+    private JsonObject? CurrentConfiguration(PoolEntry entry) =>
+        SessionMcpServers.IsSessionConfiguration(entry.Config)
+            ? entry.Key.Owner is { } owner
+                ? SessionServers.Resolve(owner, entry.Key.Server)
+                : null
+            : CurrentConfiguration(entry.Key.Server);
+
     private JsonObject? CurrentConfiguration(string server)
     {
         try
@@ -416,7 +446,10 @@ internal sealed partial class McpClient
         {
             var current = CurrentConfiguration(server);
             foreach (var entry in pool.Values.Where(entry => entry.Key.Server == server).ToArray())
-                if (!MatchesConfiguration(entry, current))
+                if (
+                    !SessionMcpServers.IsSessionConfiguration(entry.Config)
+                    && !MatchesConfiguration(entry, current)
+                )
                     InvalidateEntry(entry, preserveActiveStdio: true);
         }
     }
@@ -424,7 +457,14 @@ internal sealed partial class McpClient
     private void FenceServer(string server)
     {
         lock (poolGate)
-            foreach (var entry in pool.Values.Where(entry => entry.Key.Server == server).ToArray())
+            foreach (
+                var entry in pool
+                    .Values.Where(entry =>
+                        entry.Key.Server == server
+                        && !SessionMcpServers.IsSessionConfiguration(entry.Config)
+                    )
+                    .ToArray()
+            )
                 InvalidateEntry(entry);
     }
 
@@ -458,7 +498,8 @@ internal sealed partial class McpClient
     /// </summary>
     internal static HttpClient PlainHttp(
         Foxwarm.Net.EgressPolicy egress,
-        Func<HttpMessageHandler, HttpMessageHandler> observe
+        Func<HttpMessageHandler, HttpMessageHandler> observe,
+        bool allowRedirects = true
     ) =>
         Foxwarm.Net.EgressHttp.Client(
             egress,
@@ -466,6 +507,7 @@ internal sealed partial class McpClient
             new Foxwarm.Net.EgressHandlerOptions
             {
                 FileHandler = Foxwarm.Net.EgressFileHandler.Client,
+                AllowAutoRedirect = allowRedirects,
             },
             observe
         );
@@ -543,7 +585,11 @@ internal sealed partial class McpClient
                 );
             var http = config["oauth"] is not null
                 ? OAuth.ResourceClient(server, config, Observe)
-                : PlainHttp(OAuth.Egress, Observe);
+                : SessionMcpServers.IsSessionConfiguration(config)
+                    // Session-scoped servers come from a remote dispatcher: never follow a
+                    // redirect that could carry their credentials elsewhere.
+                    ? PlainHttp(OAuth.Egress, Observe, allowRedirects: false)
+                    : PlainHttp(OAuth.Egress, Observe);
             transport = new HttpClientTransport(options, http, ownsHttpClient: true);
         }
         try

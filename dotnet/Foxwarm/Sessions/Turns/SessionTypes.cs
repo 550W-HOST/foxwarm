@@ -80,6 +80,9 @@ public sealed record QueueItem(
     // An owner wake is opaque on disk; this exact identity survives only runtime clones.
     internal object? CompactOwner { get; init; }
 
+    // Runtime-only Session MCP mount that takes effect when this input is canonically appended.
+    internal Foxwarm.SessionMcpPending? SessionMcp { get; init; }
+
     public static QueueItem UserText(
         string text,
         QueueSource? source = null,
@@ -144,6 +147,11 @@ public sealed class SessionState
 
     internal JsonObject RedactForHistory(JsonObject message, string source) =>
         HistoryRedaction is { } redact ? redact(Id, message, source) : message;
+
+    // Runtime-only Session-scoped MCP servers (never persisted), and the host's notice that
+    // they changed. The notice runs under the state gate and must only schedule work.
+    internal Foxwarm.SessionMcpMount? SessionMcp { get; set; }
+    internal Action? SessionMcpActivated { get; set; }
 
     // Invoked only after the staged Archive→JSON rewrite has committed, while
     // SessionEntry owns the short publication gate. Queue/Stop/model metadata

@@ -136,6 +136,9 @@ internal sealed partial class SessionManager
             return "node";
         if (mcp.HoldsOwner(owner))
             return "mcp";
+        // Session MCP mounts live only in this owner's memory.
+        if (mcp.SessionServers.Holds(owner))
+            return "session-mcp";
         lock (copyGate)
             if (copies.Values.Any(transfer => ReferenceEquals(transfer.Owner, owner)))
                 return "copy-transfer";
