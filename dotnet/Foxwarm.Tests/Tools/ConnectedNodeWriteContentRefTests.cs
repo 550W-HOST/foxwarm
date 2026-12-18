@@ -267,6 +267,38 @@ public sealed class ConnectedNodeWriteContentRefTests
     }
 
     [Fact]
+    public async Task Failed_write_and_contentRef_retry_each_acquire_one_resident_call_slot()
+    {
+        await using var fixture = await Fixture.Start();
+        var slots = new Foxwarm.Limits.AdmissionSlots(1);
+        var admissions = 0;
+        fixture.Manager.Nodes.AdmitCall = token =>
+        {
+            admissions++;
+            return slots.EnterAsync(token);
+        };
+
+        var (_, error) = await fixture.FailWrite(
+            new JsonObject { ["filePath"] = "file.txt", ["content"] = "new" },
+            "File already exists: file.txt."
+        );
+        Assert.Equal(1, admissions);
+        Assert.Equal(0, slots.InUse);
+
+        var (request, _) = await fixture.SucceedWrite(
+            new JsonObject
+            {
+                ["filePath"] = "file.txt",
+                ["contentRef"] = Reference(error.Message),
+                ["overwrite"] = true,
+            }
+        );
+        Assert.Equal("new", request["args"]!["content"]!.GetValue<string>());
+        Assert.Equal(2, admissions);
+        Assert.Equal(0, slots.InUse);
+    }
+
+    [Fact]
     public async Task Missing_parent_failure_hints_createDirs_and_retry_forwards_createDirs()
     {
         await using var fixture = await Fixture.Start();
