@@ -39,7 +39,7 @@ public static class FunctionCallArguments
             try
             {
                 var clone = (JsonObject)obj.DeepClone();
-                _ = clone.Count;
+                ValidatePropertyNames(clone);
                 return new ParsedArguments(clone);
             }
             catch (ArgumentException error)
@@ -77,6 +77,22 @@ public static class FunctionCallArguments
                 text,
                 $"Invalid tool arguments JSON: {error.Message}"
             );
+        }
+    }
+
+    // Direct input (including assembled Anthropic tool_use blocks) can still contain
+    // lazy objects. Enumerate each dictionary while failures are local to this call.
+    private static void ValidatePropertyNames(JsonNode? node)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var (_, child) in obj)
+                ValidatePropertyNames(child);
+        }
+        else if (node is JsonArray array)
+        {
+            foreach (var child in array)
+                ValidatePropertyNames(child);
         }
     }
 
