@@ -29,7 +29,7 @@ interface Props {
   guard: 'management.channels.changed' | 'management.channels.dirty' | null
   saving: boolean
   save: ChannelSave
-  openFile: () => void
+  openFile?: () => void
   open: (action: ChannelAction) => void
   close: () => void
   onSaved: (id: string, data: ChannelReceipt) => void
@@ -291,7 +291,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
       <div className="body">{t(guard)}</div>
       <footer>{guard === 'management.channels.changed'
         ? <button className="channel-button primary" onClick={close}>{t('common.close')}</button>
-        : <>{cancel}<button className="channel-button primary" onClick={() => { close(); openFile() }}>{t('management.channels.openFile')}</button></>}
+        : <>{cancel}{openFile && <button className="channel-button primary" onClick={() => { close(); openFile() }}>{t('management.channels.openFile')}</button>}</>}
       </footer>
     </> : !type ? <div className="chooser">{adapters.map(key => <button key={key} data-channel-pick={key} onClick={() => open({ kind: key === 'weixin' ? 'qr' : 'form', type: key })}>
       <ChannelMark kind={key} /><span className="flex-1"><strong>{t(channelNames[key])}</strong>

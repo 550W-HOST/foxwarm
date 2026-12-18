@@ -285,7 +285,7 @@ test('Models keeps its footer and draft across navigation, confirms destructive 
     await expectConfirm('[data-switch-simple-mode]')
     await visible(dirty)
     await expectConfirm('[data-switch-simple-mode]', true)
-    await click('[data-simple-menu-trigger]'); await click('[data-simple-menu-models]')
+    await click('[data-simple-account-card]'); await click('[data-simple-menu-model]')
     await click('[data-models-view="yaml"]'); await prepend(yaml, '# simple mode\n')
     await expectConfirm('[data-simple-setup-close]')
     await visible(dirty)

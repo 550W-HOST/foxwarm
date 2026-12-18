@@ -174,10 +174,19 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     await visible('[data-setup-section="appearance"]')
     assert.equal(await page.$('[data-management-nav="general"]'), null)
     await visible('#webui-instance-name')
+    // The interface mode is in Appearance, and search finds it by either mode's name.
+    assert.equal(await page.$eval('[data-interface-mode="full"]', node => node.getAttribute('aria-pressed')), 'true')
+    for (const query of ['simple', '简洁']) {
+      await page.type('[data-management-search]', query)
+      await visible('[data-management-nav-anchor="appearance"]')
+      await page.keyboard.press('Enter')
+      await page.waitForFunction(() => document.activeElement?.matches('[data-interface-mode="full"]'))
+    }
     await page.type('[data-management-search]', 'weixin')
     await visible('[data-management-nav-anchor="channels"]')
     await page.keyboard.press('Enter')
     await visible('[data-channel-add]')
+    assert.equal(await page.$eval('[data-channels-destination]', node => node.textContent), 'Each chat becomes a new Session.')
     assert.equal(await page.$('[data-setup-weixin]'), null)
     const channelLabel = await page.$eval('[data-setup-channel="webui"]', node => node.innerText)
     assert.equal(channelLabel.match(/webui/gi)?.length, 1)
@@ -318,13 +327,22 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     await visible('[data-models-view]')
     assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
     await open('')
-    await click('[data-simple-menu-trigger]')
-    await click('[data-simple-menu-models]')
+    await click('[data-simple-account-card]')
+    await click('[data-simple-menu-model]')
     await visible('[data-simple-setup] [data-models-view]')
+    // Simple mode's Settings: its whitelist only, under simple names, without the instance identity.
+    assert.deepEqual(await page.$$eval('[data-simple-setup] [data-management-nav]', nodes => nodes.map(node => [node.dataset.managementNav, node.textContent])),
+      [['models', 'Model'], ['channels', 'Chat apps'], ['appearance', 'Appearance'], ['notifications', 'Notifications']])
     await choose('appearance')
-    await visible('[data-simple-setup] #webui-tab-icon')
-    assert.equal(await page.$('[data-management-nav="overview"]'), null)
-    await click('[data-simple-setup-close]')
+    await visible('[data-simple-setup] [data-interface-mode="simple"][aria-pressed="true"]')
+    assert.equal(await page.$('[data-simple-setup] #webui-tab-icon, [data-simple-setup] #webui-instance-name'), null)
+    await page.type('[data-simple-setup] [data-management-search]', 'tab icon')
+    assert.equal(await page.$('[data-simple-setup] [data-management-nav-anchor]'), null)
+    await page.keyboard.press('Escape')
+    // The interface mode row switches this page to full mode.
+    await click('[data-simple-setup] [data-interface-mode="full"]')
+    await page.waitForFunction(() => !document.querySelector('[data-simple-app]') && !!document.querySelector('[data-sidebar-nav="management"]'), { timeout: 15_000 })
+    assert.equal((await fixture.api('GET', '/api/webui/settings')).body.settings.mode, 'full')
     assert.deepEqual(errors, [])
   } catch (error) {
     if (page) await shot(page, 'failure')

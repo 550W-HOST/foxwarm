@@ -7,13 +7,17 @@ async function loadTypeScriptModule(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
+globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {} }
 
 const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic, reusableTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
 const { allowanceUsedShare } = await loadTypeScriptModule('../src/platformUsage.ts')
 const { readSignedInAccount } = await loadTypeScriptModule('../src/accountLogin.ts')
 const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule('../src/sessionApprovals.ts')
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
+const { groupTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { cronRepeat, repeatText, reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
+const { backgroundItems, orderBackgroundItems } = await loadTypeScriptModule('../src/simpleBackground.ts')
+const { plainCommunicationText } = await loadTypeScriptModule('../src/components/sessionCommunications.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
 
@@ -148,4 +152,78 @@ test('an absent or unknown mode is full, and only a pending full mode shows the 
   assert.deepEqual(parseWebUiModeSettings({ mode: 'full', modeChoicePending: true }), { mode: 'full', choicePending: true })
   assert.deepEqual(parseWebUiModeSettings({ mode: 'simple', modeChoicePending: true }), { mode: 'simple', choicePending: false })
   assert.deepEqual(parseWebUiModeSettings({ modeChoicePending: 'yes' }), { mode: 'full', choicePending: false })
+})
+
+test('the sidebar groups topics by the local day of their last activity, in order', () => {
+  const now = new Date(2026, 11, 19, 10, 30).getTime()
+  const at = (day, hour) => new Date(2026, 11, day, hour).getTime()
+  const topics = [{ id: 'a', lastMessageTime: at(19, 9) }, { id: 'b', lastMessageTime: at(19, 0) }, { id: 'c', lastMessageTime: at(18, 23) }, { id: 'd', lastMessageTime: at(18, 0) }, { id: 'e', lastMessageTime: at(17, 23) }, { id: 'new' }]
+  assert.deepEqual(groupTopics(topics, now, 'new').map(({ group, topics }) => [group, topics.map(topic => topic.id)]), [['today', ['a', 'b', 'new']], ['yesterday', ['c', 'd']], ['earlier', ['e']]])
+  // A topic without activity that isn't open is earlier; empty groups are left out.
+  assert.deepEqual(groupTopics([{ id: 'x' }, { id: 'y', lastMessageTime: at(19, 1) }], now).map(({ group }) => group), ['today', 'earlier'])
+  assert.deepEqual(groupTopics([], now), [])
+})
+
+test('reminders read their common repeats in words, and anything else as a repeat', () => {
+  assert.deepEqual(cronRepeat('0 19 * * 0'), { kind: 'weekly', day: 0, time: '7:00 PM' })
+  assert.deepEqual(cronRepeat('30 9 * * 7'), { kind: 'weekly', day: 0, time: '9:30 AM' })
+  assert.deepEqual(cronRepeat('0 9 * * 1-5'), { kind: 'weekdays', time: '9:00 AM' })
+  assert.deepEqual(cronRepeat('0 9 1 * *'), { kind: 'monthly', day: 1, time: '9:00 AM' })
+  assert.deepEqual(cronRepeat('15 * * * *'), { kind: 'hourly', minute: 15 })
+  assert.deepEqual(cronRepeat('*/30 * * * *'), { kind: 'minutes', every: 30 })
+  for (const cron of ['0 9 * 1 *', '0 9,18 * * *', '0 9 * * 1,3', '@daily', undefined]) assert.deepEqual(cronRepeat(cron), { kind: 'custom' }, String(cron))
+  assert.deepEqual(['0 21 * * *', '0 19 * * 0', '0 9 1 * *', '*/30 * * * *', '0 9 * 1 *'].map(cron => repeatText(cronRepeat(cron))),
+    ['Daily, 9:00 PM', 'Sundays, 7:00 PM', 'Monthly, day 1, 9:00 AM', 'Every 30 minutes', 'Repeats'])
+})
+
+test('a reminder row says what, how it repeats and when it comes next, or that it is paused', () => {
+  const now = new Date(2026, 11, 19, 10, 0).getTime()
+  const tomorrow = new Date(2026, 11, 20, 19, 0).getTime()
+  const later = new Date(2026, 11, 23, 9, 0).getTime()
+  const base = { id: 't', sessionId: 'main', action: 'message', message: 'Call Mum\nand ask about Sunday' }
+  assert.equal(reminderText(base), 'Call Mum')
+  assert.equal(reminderText({ ...base, message: '  ' }), 'Reminder')
+  assert.equal(reminderText({ ...base, action: 'toolscript', message: undefined }), 'A scheduled check')
+  // A repeat names its time, so only the next day follows; a one-off gives the time.
+  assert.equal(reminderSchedule({ ...base, mode: 'cron', cron: '0 19 * * 0', nextRunAt: tomorrow }, now).text, 'Sundays, 7:00 PM · next tomorrow')
+  assert.equal(reminderSchedule({ ...base, mode: 'cron', cron: '*/30 * * * *', nextRunAt: new Date(2026, 11, 19, 10, 30).getTime() }, now).text, 'Every 30 minutes · next Today 10:30 AM')
+  assert.equal(reminderSchedule({ ...base, mode: 'once', at: tomorrow, nextRunAt: tomorrow }, now).text, 'Tomorrow 7:00 PM')
+  assert.match(reminderSchedule({ ...base, mode: 'once', at: later, nextRunAt: later }, now).text, /^Wed, Dec 23, 9:00 AM$/)
+  assert.deepEqual(reminderSchedule({ ...base, mode: 'cron', cron: '0 21 * * *', paused: true }, now), { text: 'Paused · Daily, 9:00 PM', paused: true })
+  assert.deepEqual(reminderSchedule({ ...base, mode: 'once', at: tomorrow, paused: true }, now), { text: 'Paused', paused: true })
+})
+
+test('reminders are the topics\' timers, soonest first and paused ones last', () => {
+  assert.equal(isTopicReminder({ id: 'a', sessionId: 'trip' }), true)
+  assert.equal(isTopicReminder({ id: 'b', sessionId: 'trip_prices' }), true)
+  assert.equal(isTopicReminder({ id: 'c', sessionId: 'ops/main' }), false)
+  const rows = [{ id: 'p', paused: true, nextRunAt: 1 }, { id: 'late', nextRunAt: 30 }, { id: 'none' }, { id: 'soon', nextRunAt: 10 }]
+  assert.deepEqual(orderReminders(rows).map(row => row.id), ['soon', 'late', 'none', 'p'])
+})
+
+test('background work is what runs or waits under a topic, waiting first, then the longest-running', () => {
+  const subtree = { sessions: [
+    { id: 'a', runtimeState: { state: 'running-tool' }, busyStartedAt: 30 },
+    { id: 'b', runtimeState: { state: 'idle' } },
+    { id: 'c', runtimeState: { state: 'requesting-model' }, busyStartedAt: 10 },
+    { id: 'd', runtimeState: { state: 'idle' }, questions: { open: 1 }, lastMessageTime: 50 },
+    { id: 'e', runtimeState: { state: 'llm-failed' } },
+  ] }
+  const items = backgroundItems(subtree, 'trip', 'Trip')
+  assert.deepEqual(items.map(item => [item.session.id, item.state, item.topicName]), [['a', 'running', 'Trip'], ['c', 'running', 'Trip'], ['d', 'waiting', 'Trip']])
+  assert.deepEqual(orderBackgroundItems(items).map(item => item.session.id), ['d', 'c', 'a'])
+  assert.deepEqual(backgroundItems(null, 'trip', null), [])
+})
+
+test('a background view shows a Task\'s brief and result without the generated lines', () => {
+  const assigned = body => ({ key: 'k', direction: 'received', peerSessionId: 'trip', message: body, task: { taskId: 'task_1a2b3c', event: 'assigned', recipient: 'owner' } })
+  const lead = 'You have been assigned a task: task_1a2b3c — Find a hotel\nStatus: active\n'
+  assert.equal(plainCommunicationText(assigned(lead + 'Near the lake.\n\nAdditional instruction:\nNear the lake.')), 'Near the lake.')
+  assert.equal(plainCommunicationText(assigned(lead + 'Near the lake.\n\nAdditional instruction:\nUnder $200 a night.')), 'Near the lake.\n\nUnder $200 a night.')
+  assert.equal(plainCommunicationText(assigned(lead + 'Near the lake.')), 'Near the lake.')
+  const completed = { key: 'k', direction: 'sent', peerSessionId: 'trip', task: { taskId: 'task_1a2b3c', event: 'completed', recipient: 'creator' },
+    message: 'Task completed: task_1a2b3c — Find a hotel\nStatus: completed\nThe Lakeside Inn, $180 a night.\n\nTask owner usage: wire; estimated cost unavailable.' }
+  assert.equal(plainCommunicationText(completed), 'The Lakeside Inn, $180 a night.')
+  // Anything else is shown as it is.
+  assert.equal(plainCommunicationText({ key: 'k', direction: 'sent', peerSessionId: 'trip', message: 'Halfway there.' }), 'Halfway there.')
 })

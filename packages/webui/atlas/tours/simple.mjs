@@ -1,5 +1,5 @@
-// J12 simple and full mode: one topic with a background helper, the topic menu and the
-// switch back to the workbench. The mode is an installation setting, so this tour restores
+// J12 simple and full mode: one topic with a background helper, the sidebar with its account
+// menu and the switch back to the workbench. The mode is an installation setting, so this tour restores
 // full mode before it returns.
 import { call, text } from '../../demo/scripts/scripted-model.mjs'
 import { shot } from '../../test/screenshots.mjs'
@@ -35,7 +35,7 @@ export default async function simple(t) {
       const page = await t.open({ locale, device, storage: { foxwarm_simple_topic_v1: topic } })
       await page.waitForSelector('[data-simple-app]', { timeout: 20000 })
       await settle(page, 1500)
-      await step(`simple-home ${locale} ${device}`, () => shot(page, { journey: 'J12', step: 'simple-home', caption: 'Simple mode: one conversation, no workbench' }))
+      await step(`simple-home ${locale} ${device}`, () => shot(page, { journey: 'J12', step: 'simple-home', caption: 'Simple mode: the conversation beside a sidebar of topics, background work and reminders' }))
       await step(`progress ${locale} ${device}`, async () => {
         const card = await page.$('[data-simple-progress-card], [data-progress-card]')
         if (!card) throw new Error('no progress card')
@@ -50,19 +50,27 @@ export default async function simple(t) {
           await settle(page, 400)
         }
       })
-      if (device === 'phone') continue
+      if (device === 'phone') {
+        await step(`drawer ${locale}`, async () => {
+          await page.click('[data-simple-drawer-open]')
+          await page.waitForSelector('[data-simple-drawer] [data-simple-topics]')
+          await settle(page, 500)
+          await shot(page, { journey: 'J12', step: 'topics', caption: 'On a phone the sidebar is a drawer from the left' })
+        })
+        continue
+      }
       await step(`menu ${locale}`, async () => {
-        await page.click('[data-simple-menu-trigger]')
+        await page.click('[data-simple-account-card]')
         await page.waitForSelector('[data-simple-menu]')
         await settle(page, 500)
-        await shot(page, { journey: 'J12', step: 'topics', caption: 'The menu lists topics, starts a new one and switches to full mode' })
+        await shot(page, { journey: 'J12', step: 'topics', caption: 'The account card opens the menu: model, chat apps, appearance, language and full mode' })
         await page.keyboard.press('Escape')
       })
     }
     await step('switch-to-full', async () => {
       const page = await t.open({ locale: 'en', storage: { foxwarm_simple_topic_v1: topic } })
       await page.waitForSelector('[data-simple-app]', { timeout: 20000 })
-      await page.click('[data-simple-menu-trigger]')
+      await page.click('[data-simple-account-card]')
       await page.waitForSelector('[data-simple-menu]')
       await page.click('[data-simple-menu-full]')
       await page.waitForFunction(() => !document.querySelector('[data-simple-app]'), { timeout: 15000 })

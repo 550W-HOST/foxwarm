@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { refreshPlatformUsage, usePlatformUsageSnapshot } from '../platformUsage'
 import { parseTransferCapability } from '../agentTransfers'
-import { MANAGEMENT_SECTIONS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
+import { MANAGEMENT_SECTIONS, SETUP_SECTION_IDS, SIMPLE_SECTION_IDS, type ManagementSection } from './sections'
 import { useLiveSystemRows } from '../components/SystemShared'
 import type { WebhookRow } from '../systemWebhooks'
 import { t } from '../i18n'
@@ -64,15 +64,15 @@ const readWebhooks = () => webhookRequest<{ webhooks: WebhookRow[] }>('/webhooks
 export const useManagementWebhooks = (enabled: boolean) => useLiveSystemRows(readWebhooks, 'webhooks-changed', enabled)
 export const ManagementWebhooks = createContext<ReturnType<typeof useManagementWebhooks> | null>(null)
 
-/** The Webhook list itself also works via a direct link when the list is empty. */
-export function useOfferedSections(current: ManagementSection | null, availability: ManagementAvailability | undefined, settingsOnly: boolean) {
+/** The Webhook list itself also works via a direct link when the list is empty. Simple mode's Settings offer only their whitelist. */
+export function useOfferedSections(current: ManagementSection | null, availability: ManagementAvailability | undefined, settingsOnly: boolean, simple = false) {
   const { rows } = useContext(ManagementWebhooks)!
   const { members } = useContext(ManagementOffers)
   const showWebhooks = rows.length > 0 || current === 'webhooks'
-  return useMemo(() => (settingsOnly ? SETUP_SECTION_IDS : MANAGEMENT_SECTIONS).filter(section => {
+  return useMemo<readonly ManagementSection[]>(() => simple ? SIMPLE_SECTION_IDS : (settingsOnly ? SETUP_SECTION_IDS : MANAGEMENT_SECTIONS).filter(section => {
     if (section === 'members') return !!members
     if (section === 'transfers') return !!availability?.transfers
     if (section === 'webhooks') return showWebhooks
     return true
-  }), [settingsOnly, availability?.transfers, members, showWebhooks])
+  }), [simple, settingsOnly, availability?.transfers, members, showWebhooks])
 }

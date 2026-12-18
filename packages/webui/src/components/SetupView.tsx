@@ -50,6 +50,7 @@ import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings from './WebUiBrandingSettings'
 import SpaceTimeZoneSettings from './SpaceTimeZoneSettings'
+import InterfaceModeSettings from './InterfaceModeSettings'
 import type { WebUiBranding } from '../webUiBranding'
 import PlatformModelsSection from './PlatformModelsSection'
 import ModelKeysCard from './ModelKeysCard'
@@ -116,6 +117,8 @@ export interface SetupViewProps {
   onFocusModelsRequestHandled?: (request: number) => void
   webUiSettings?: WebUiBranding
   onBrandingSaved?: (value: WebUiBranding) => void
+  /** Simple mode's Settings: no instance identity and no way into the config file. */
+  simple?: boolean
 }
 
 const DEFAULT_MODELS_YAML = defaultModelsYaml()
@@ -172,7 +175,7 @@ function SaveFeedback({ section, result }: { section: 'models' | 'config'; resul
  * Models step. One instance owns `/setup/status`, the Models and config YAML drafts and their
  * saves, and renders each requested section; a section mounts its panel when first requested.
  */
-export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved }: SetupViewProps) {
+export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved, simple = false }: SetupViewProps) {
   const { t } = useI18n()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
@@ -182,7 +185,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   useEffect(() => {
     if (!appearanceActive || !appearanceFocus) return
     const selector = {
-      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon', timeZone: '#webui-time-zone',
+      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon', timeZone: '#webui-time-zone', interfaceMode: '[data-interface-mode][aria-pressed="true"]',
       theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
     }[appearanceFocus]
     const field = document.querySelector<HTMLElement>(`#setup-panel-appearance ${selector}`)
@@ -974,7 +977,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       callback={status.capabilities?.weworkCallback === true}
       unavailable={status.capabilities?.managedChannels === false
         ? status.capabilities.externalChannelMessage || t('management.channels.unavailable') : undefined}
-      openFile={() => navigate?.('config')} refresh={refreshAction('channels')} />
+      openFile={simple ? undefined : () => navigate?.('config')} refresh={refreshAction('channels')} />
   </>
 
   const config = !status ? loadState : <div className="foxwarm-setup-editor-section">
@@ -1045,7 +1048,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       case 'appearance':
         return <section id="setup-panel-appearance" data-setup-section="appearance" className={sectionClass}>
           <div className="mx-auto w-full max-w-3xl space-y-7">
-            {webUiSettings && onBrandingSaved && <WebUiBrandingSettings value={webUiSettings} onSaved={onBrandingSaved} />}
+            {!simple && webUiSettings && onBrandingSaved && <WebUiBrandingSettings value={webUiSettings} onSaved={onBrandingSaved} />}
+            <InterfaceModeSettings />
             <SpaceTimeZoneSettings />
             {appearanceActive && <section>
               <h2 className="mb-3 text-base font-semibold text-fw-text-strong">{t('appearance.thisDevice')}</h2>

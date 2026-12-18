@@ -13,7 +13,7 @@ import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
-import { usePlainPresentation } from '../plainPresentation'
+import { useChildView, usePlainPresentation } from '../plainPresentation'
 import { isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import PlainActivitySteps from './PlainActivitySteps'
 import { plainActivitySteps } from './plainActivity'
@@ -1338,6 +1338,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
 }) {
   useI18n()
   const plain = usePlainPresentation()
+  const childView = useChildView()
   const activity = row.activity!
   const live = !!rowProps.activityLive && !activity.closedAt
   const plainSteps = useMemo(() => plain ? plainActivitySteps(activity.messages, live) : null, [plain, activity.messages, live])
@@ -1355,6 +1356,8 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const previewKey = previewIndex >= 0 ? getMessageStableKey(preview!.message, previewIndex) : undefined
   const previewSearch = previewKey && rowProps.searchTarget?.rowKey === row.key
     ? { ...rowProps.searchTarget, rowKey: previewKey } : null
+  // A background-work view leaves out an Activity with neither steps nor text (its start notice).
+  if (childView && rowProps.nestedDepth === 0 && plainSteps?.length === 0 && !preview) return null
   return (
     <div ref={ref} data-timeline-activity data-activity-expanded={expanded}
       data-chat-message-anchor-key={row.anchorKey} data-context-scrollbar-anchor-key={row.scrollbarAnchorKey}
@@ -1487,6 +1490,18 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
 const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState }: ChatTimelineProps) {
   const { locale } = useI18n()
   const plainActivity = usePlainPresentation()
+  const childView = useChildView()
+  const communicationPeer = nestedDepth === 0 ? childView?.parentSessionId ?? null : null
+  const childMode = nestedDepth === 0 && !!childView
+  const activitiesOpen = childMode && !!childView?.activitiesExpanded
+  // Activities whose disclosure the user flipped from the default (open in a running child view).
+  const [flippedActivities, setFlippedActivities] = useState<Set<string>>(new Set())
+  const toggleActivity = useCallback((key: string, expanded: boolean) => setFlippedActivities(prev => {
+    const next = new Set(prev)
+    if (expanded !== activitiesOpen) next.add(key); else next.delete(key)
+    return next
+  }), [activitiesOpen])
+  useEffect(() => { setFlippedActivities(new Set()) }, [activitiesOpen])
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
@@ -1525,7 +1540,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   ), [timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, timelineView, showInterAgentMessages, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1540,7 +1555,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
     rowsCacheRef.current = result.cache
     return result.rows
-  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, plainActivity, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
+  }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
   // A loaded predecessor can change the projected first row without changing the process being read.
@@ -1721,7 +1736,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       {groupedRows.flatMap((item, index) => index < windowStart || index > windowEnd ? [] : [
         ...(item.rows[0].timeMarker ? [<TimelineTimeSeparator key={`${item.key}-time`} marker={item.rows[0].timeMarker} />] : []),
         item.rows[0].activity
-          ? <TimelineActivity key={activityKeys.get(item.key) || item.key} identityKey={activityKeys.get(item.key) || item.key} row={item.rows[0]} rowProps={rowProps} expanded={expandedToolGroups.has(activityKeys.get(item.key) || item.key)} onToggle={handleGroupToggle} />
+          ? <TimelineActivity key={activityKeys.get(item.key) || item.key} identityKey={activityKeys.get(item.key) || item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(activityKeys.get(item.key) || item.key) : expandedToolGroups.has(activityKeys.get(item.key) || item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
           : item.group
           ? <TimelineGroup key={item.key} group={item.group} rows={item.rows} rowProps={rowProps} onToggle={handleGroupToggle} />
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,

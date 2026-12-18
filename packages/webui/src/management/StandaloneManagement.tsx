@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { API_BASE_PATH } from '../config'
 import { setSpaceTimeZone } from '../webUiMode'
 import { normalizeWebUiBranding, type WebUiBranding } from '../webUiBranding'
@@ -7,14 +7,22 @@ import ManagementCenter from '../components/ManagementCenter'
 import type { SetupViewProps } from '../components/SetupView'
 import { ManagementRuntimeProvider } from './ManagementRuntime'
 import { managementAvailability, type ManagementAvailability } from './offered'
-import type { ManagementSection } from './sections'
+import { SIMPLE_SECTION_IDS, type ManagementSection } from './sections'
 
-/** Popups and the embedded System can open Sessions. Embedded Setup and Simple stay in settings. */
-export default function StandaloneManagement({ initialSection, onSelectSession, ...setup }: {
+/**
+ * Popups and the embedded System can open Sessions. Embedded Setup stays in settings; simple mode's
+ * Settings (`simple`) offer only its whitelist, even to a link inside a section.
+ */
+export default function StandaloneManagement({ initialSection, onSelectSession, simple = false, footer, ...setup }: {
   initialSection: ManagementSection
   onSelectSession?: (id: string) => void
+  simple?: boolean
+  footer?: ReactNode
 } & Pick<SetupViewProps, 'focusModelsRequest' | 'onFocusModelsRequestHandled' | 'webUiSettings' | 'onBrandingSaved'>) {
-  const [section, setSection] = useState<ManagementSection | null>(initialSection)
+  const [section, setShownSection] = useState<ManagementSection | null>(initialSection)
+  const setSection = useCallback((next: ManagementSection | null) => {
+    if (!simple || next === null || (SIMPLE_SECTION_IDS as readonly ManagementSection[]).includes(next)) setShownSection(next)
+  }, [simple])
   const [availability, setAvailability] = useState<ManagementAvailability>()
   const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   const [loaded, setLoaded] = useState(false)
@@ -49,9 +57,9 @@ export default function StandaloneManagement({ initialSection, onSelectSession, 
     setup={{
       webUiSettings: loaded ? settings : undefined,
       onBrandingSaved: setSettings,
-      ...setup, onAvailability: setAvailability,
+      ...setup, simple, onAvailability: setAvailability,
     }}>
     <ManagementCenter hostId="standalone" variant={phone ? 'phone' : 'standalone'} section={section}
-      onSelect={setSection} onBack={section ? () => setSection(null) : undefined} settingsOnly={!onSelectSession} availability={availability} />
+      onSelect={setSection} onBack={section ? () => setSection(null) : undefined} settingsOnly={!onSelectSession} availability={availability} simple={simple} footer={footer} />
   </ManagementRuntimeProvider>
 }

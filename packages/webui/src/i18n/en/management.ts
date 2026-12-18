@@ -116,6 +116,8 @@ export default {
   'management.badge.nodesLong': '{online}/{total} online',
 
   'management.channels.empty': 'No chat channels are configured.',
+  'management.channels.newTopic': 'Each chat becomes a new topic.',
+  'management.channels.newSession': 'Each chat becomes a new Session.',
   'management.channels.running': 'Running',
   'management.channels.stopped': 'Stopped',
   'management.channels.needsSetup': 'Needs setup',

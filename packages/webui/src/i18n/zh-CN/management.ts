@@ -117,6 +117,8 @@ const zh: Translation<typeof en> = {
   'management.badge.nodesLong': '{online}/{total} 在线',
 
   'management.channels.empty': '还没有配置聊天渠道。',
+  'management.channels.newTopic': '每个聊天都会成为一个新话题。',
+  'management.channels.newSession': '每个聊天都会成为一个新会话。',
   'management.channels.running': '运行中',
   'management.channels.stopped': '已停止',
   'management.channels.needsSetup': '待配置',

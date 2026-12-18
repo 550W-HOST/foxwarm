@@ -1,14 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Search, SquarePen, X } from 'lucide-react'
+import { ChevronRight, LayoutPanelLeft, Menu, SquarePen, X } from 'lucide-react'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { requestMessageReveal, type MessageHit } from './globalSearch'
-import { modalUiActive, shortcutPlatform, workbenchShortcut, workbenchShortcutLabel } from './workbenchShortcuts'
+import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 import Chat from './components/Chat'
-import SimpleMenu from './components/SimpleMenu'
+import SimpleSidebar, { SimpleDrawer } from './components/SimpleSidebar'
+import SimpleAccountCard, { type SimpleSettingsSection } from './components/SimpleAccountCard'
+import { useLiveSystemRows } from './components/SystemShared'
+import { loadReminders } from './simpleReminders'
+import { useBackgroundWork, stopBackgroundWork } from './simpleBackground'
+import type { TimerRow } from './systemTimers'
 import SimpleTopicPanel from './components/SimpleTopicPanel'
 import ChildConversationPanel from './components/ChildConversationPanel'
 import { progressCardName } from './components/ProgressCards'
-import { FoxwarmMark } from './components/FoxwarmMark'
 import { WebUiImageSessionContext } from './components/ImageParts'
 import { useChatPreferences, useMobileChatViewport } from './chatPreferences'
 import { useTheme } from './theme/useTheme'
@@ -28,6 +32,9 @@ const StandaloneManagement = lazy(() => import('./management/StandaloneManagemen
 
 /** The Agent whose top-level Sessions are the topics. */
 const TOPIC_AGENT = 'main'
+const SIDEBAR_COLLAPSED_KEY = 'foxwarm_simple_sidebar_collapsed_v1'
+/** Marks the history entry that an open phone overlay (drawer, background-work view, Settings) holds. */
+const OVERLAY_STATE = 'simpleOverlay'
 
 /**
  * Whether the topics' Agent is frozen for a transfer (an export from Setup). Read again after
@@ -101,6 +108,26 @@ function TopicNoticeToast({ notice, onOpen, onDismiss }: { notice: TopicNotice; 
   )
 }
 
+/** Settings' way to everything else: full mode on the Management Center, after the Models draft check. */
+function MoreSettings({ onOpen }: { onOpen: () => Promise<void> }) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  return <>
+    <button type="button" data-simple-settings-more disabled={busy} onClick={async () => {
+      if (!confirmDiscardModels()) return
+      setBusy(true)
+      setFailed(false)
+      try { await onOpen() } catch { setFailed(true); setBusy(false) }
+    }} className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-fw-text hover:bg-fw-hover disabled:opacity-50">
+      <LayoutPanelLeft className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+      <span className="min-w-0 flex-1">{t('simple.settings.more')}</span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+    </button>
+    {failed && <p role="alert" className="px-2 pb-1 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</p>}
+  </>
+}
+
 const STATE_KEYS = {
   running: 'simple.background.state.running',
   waiting: 'simple.background.state.waiting',
@@ -125,11 +152,23 @@ export default function SimpleApp() {
   const [creating, setCreating] = useState(false)
   const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
   const [setupNonce, setSetupNonce] = useState(0)
+  const [setupSection, setSetupSection] = useState<SimpleSettingsSection>('models')
+  const openSettings = useCallback((section: SimpleSettingsSection) => { setSetupSection(section); setSetupNonce(value => value + 1) }, [])
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY); return stored === null ? window.innerWidth < 1024 : stored === 'true' } catch { return false }
+  })
+  const toggleSidebar = useCallback(() => setSidebarCollapsed(value => {
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(!value)) } catch { /* storage unavailable */ }
+    return !value
+  }), [])
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const [branding, setBranding] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   // Setup edits the browser name and icon only once the saved values are known.
   const [brandingLoaded, setBrandingLoaded] = useState(false)
   const { subtree, reload } = useSessionSubtree(topicId)
-  const { topicMarks, attention, notice, dismissNotice } = useTopicActivity(topicId)
+  const { topics, loaded: topicsLoaded, topicMarks, attention, notice, dismissNotice } = useTopicActivity(topicId)
+  const background = useBackgroundWork(topics, topicId, subtree)
+  const reminders = useLiveSystemRows<TimerRow>(loadReminders, 'timers-changed')
   const paused = useTopicsPaused()
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
   useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
@@ -230,6 +269,13 @@ export default function SimpleApp() {
     try { await saveWebUiMode('full') }
     catch (error) { window.history.replaceState(null, '', previous || window.location.pathname + window.location.search); throw error }
   }, [topicId])
+  // Settings' More settings: full mode, on the Management Center.
+  const openFullSettings = useCallback(async () => {
+    const previous = window.location.hash
+    window.history.replaceState(null, '', '#system')
+    try { await saveWebUiMode('full') }
+    catch (error) { window.history.replaceState(null, '', previous || window.location.pathname + window.location.search); throw error }
+  }, [])
 
 
   // Search (D-webui-global-search): topics by name and the conversations of every topic,
@@ -280,23 +326,88 @@ export default function SimpleApp() {
     <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
   ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
 
+  // Desktop: Ctrl/Cmd+B folds the sidebar to its rail, as in full mode.
+  useEffect(() => {
+    if (isMobile) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (workbenchShortcut(event, shortcutPlatform()) !== 'toggle-sidebar' || modalUiActive()) return
+      event.preventDefault()
+      if (!event.repeat) toggleSidebar()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isMobile, toggleSidebar])
+
+  const openDrawer = useCallback(() => setDrawerOpen(true), [])
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
+  useEffect(() => { if (!isMobile) setDrawerOpen(false) }, [isMobile])
+
+  // Phone: while the drawer, a background-work view or Settings is open, one history entry is
+  // ours, so Back closes the topmost of them instead of leaving the page; closing them otherwise
+  // gives the entry back. Going from one to another (the drawer to a view) keeps the entry.
+  const overlayOpen = isMobile && (drawerOpen || !!child || setupNonce > 0)
+  const [historyTick, setHistoryTick] = useState(0)
+  useEffect(() => {
+    const ours = window.history.state?.[OVERLAY_STATE] === true
+    if (overlayOpen && !ours) window.history.pushState({ ...(window.history.state ?? {}), [OVERLAY_STATE]: true }, '')
+    else if (!overlayOpen && ours) window.history.back()
+  }, [overlayOpen, historyTick])
+  const overlays = useRef({ setup: false, child: false, drawer: false })
+  useEffect(() => { overlays.current = { setup: setupNonce > 0, child: !!child, drawer: drawerOpen } }, [setupNonce, child, drawerOpen])
+  useEffect(() => {
+    const onPop = () => {
+      if (window.history.state?.[OVERLAY_STATE] === true) return
+      const open = overlays.current
+      if (open.setup) { if (confirmDiscardModels()) setSetupNonce(0) }
+      else if (open.child) setOpenChild(null)
+      else if (open.drawer) setDrawerOpen(false)
+      // Whatever is still open takes a new entry.
+      setHistoryTick(value => value + 1)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const fromDrawer = useCallback((action: () => void) => () => { if (isMobile) closeDrawer(); action() }, [isMobile, closeDrawer])
+
+  const openBackground = useCallback((item: { session: SubtreeSession; topicId: string; topicName: string | null }) => {
+    if (item.topicId !== topicId) { openTopic(item.topicId); setTopicName(item.topicName) }
+    setOpenChild(item.session)
+  }, [openTopic, topicId])
+
+  const sidebarProps = {
+    instanceName: branding.instanceName,
+    topics, topicsLoaded, currentTopicId: topicId, topicMarks, attention, background,
+    reminders: { rows: reminders.rows, loaded: reminders.loaded, error: reminders.error },
+    newTopicDisabled: creating || paused,
+    onNewTopic: fromDrawer(() => void newTopic()),
+    onOpenSearch: fromDrawer(openSearch),
+    onOpenTopic: (id: string) => { if (isMobile) closeDrawer(); if (id !== topicId) { openTopic(id); setTopicName(null) } },
+    onOpenBackground: (item: { session: SubtreeSession; topicId: string; topicName: string | null }) => { if (isMobile) closeDrawer(); openBackground(item) },
+    touch: isMobile,
+  }
+  const accountCard = (variant: 'panel' | 'rail') => (
+    <SimpleAccountCard variant={variant} instanceName={branding.instanceName} onOpenSettings={section => { if (isMobile) closeDrawer(); openSettings(section) }} onSwitchToFull={switchToFull} />
+  )
+
   return (
     <PlainPresentationContext.Provider value={true}>
-    <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col overflow-hidden bg-fw-canvas">
+    <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas">
+      {!isMobile && (sidebarCollapsed
+        ? <SimpleSidebar variant="rail" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('rail')} />
+        : <SimpleSidebar variant="panel" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('panel')} />)}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-simple-header data-frame-row="inline" data-frame-drag className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2">
-        <FoxwarmMark className="h-6 w-6 shrink-0" />
-        <h1 data-simple-topic-title className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fw-text-strong" title={title}>{title}</h1>
-        <button type="button" data-simple-search onClick={openSearch} aria-label={t('globalSearch.field')} title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
-          <Search className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <button type="button" data-simple-new-topic disabled={creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
-          className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm text-fw-text-strong hover:bg-fw-hover disabled:opacity-50 ${isMobile ? 'w-9' : 'border border-fw-border px-3'}`}>
+        {isMobile && <button type="button" data-simple-drawer-open onClick={openDrawer}
+          aria-label={attention > 0 ? t('simple.header.menuAttention', { count: attention }) : t('simple.header.menu')} title={t('simple.header.menu')}
+          className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
+          <Menu className="h-5 w-5" aria-hidden="true" />
+          {attention > 0 && <span data-simple-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-canvas" />}
+        </button>}
+        <h1 data-simple-topic-title className={`min-w-0 flex-1 truncate py-1 text-[15px] font-semibold text-fw-text-strong ${isMobile ? '' : 'px-2'}`} title={title}>{title}</h1>
+        {isMobile && <button type="button" data-simple-new-topic disabled={creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
           <SquarePen className="h-4 w-4" aria-hidden="true" />
-          {!isMobile && <span>{t('simple.header.newTopic')}</span>}
-        </button>
-        <SimpleMenu currentTopicId={topicId} onOpenTopic={sessionId => { openTopic(sessionId); setTopicName(null) }} onOpenModels={() => setSetupNonce(value => value + 1)} onSwitchToFull={switchToFull}
-          topicMarks={topicMarks} attention={attention} />
+        </button>}
       </header>
       {paused && <PausedNotice />}
       {/* While paused, the notice above explains why no topic could start. */}
@@ -306,14 +417,20 @@ export default function SimpleApp() {
           <WebUiImageSessionContext.Provider value={topicId}>
             <Chat key={topicId} sessionId={topicId} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
-              showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={preferences.fullWidth}
-              onOpenModelSettings={() => setSetupNonce(value => value + 1)} />
+              showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={false}
+              onOpenModelSettings={() => openSettings('models')} />
           </WebUiImageSessionContext.Provider>
         ) : !startError ? <div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div> : null}
       </main>
+      </div>
+      {isMobile && drawerOpen && (
+        <SimpleDrawer onClose={closeDrawer}>
+          <SimpleSidebar variant="drawer" {...sidebarProps} onToggle={closeDrawer} account={accountCard('panel')} />
+        </SimpleDrawer>
+      )}
       {child && (
-        <ChildConversationPanel sessionId={child.id} name={progressCardName(child, t('simple.background.untitled'))} stateLabel={t(STATE_KEYS[progressState(child)])}
-          isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} />
+        <ChildConversationPanel sessionId={child.id} parentSessionId={child.parentSessionId} name={progressCardName(child, t('simple.background.untitled'))} state={progressState(child)} stateLabel={t(STATE_KEYS[progressState(child)])}
+          isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} onStop={() => stopBackgroundWork(child.id)} />
       )}
       {!!messageGone && <div role="status" data-simple-message-gone
         className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
@@ -335,8 +452,8 @@ export default function SimpleApp() {
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
-              <StandaloneManagement initialSection="models" webUiSettings={brandingLoaded ? branding : undefined}
-                onBrandingSaved={setBranding} />
+              <StandaloneManagement key={setupNonce} simple initialSection={setupSection} webUiSettings={brandingLoaded ? branding : undefined}
+                onBrandingSaved={setBranding} footer={<MoreSettings onOpen={openFullSettings} />} />
             </Suspense>
           </div>
         </div>

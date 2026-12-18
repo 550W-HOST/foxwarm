@@ -64,9 +64,17 @@ async function reopen(page, viewport, locale) {
   await page.waitForSelector('[data-simple-app] .foxwarm-chat-root')
 }
 
-async function openMenu(page) {
-  if (!await page.$('[data-simple-menu]')) await page.click('[data-simple-menu-trigger]')
+// The topics are in the sidebar; on a phone it is a drawer that ☰ opens.
+async function openSidebar(page) {
+  if (await page.$('[data-simple-drawer-open]') && !await page.$('[data-simple-drawer]')) await page.click('[data-simple-drawer-open]')
   await page.waitForSelector('[data-simple-topics]', { timeout: 15_000 })
+}
+
+// The account card at the sidebar's foot opens the menu.
+async function openMenu(page) {
+  await openSidebar(page)
+  if (!await page.$('[data-simple-menu]')) await page.click('[data-simple-account-card]')
+  await page.waitForSelector('[data-simple-menu]', { timeout: 15_000 })
 }
 
 const menuTopics = page => page.$$eval('[data-simple-topic]', rows => rows.map(row => row.dataset.simpleTopic))
@@ -125,23 +133,21 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
     assert.equal(await page.$eval('.foxwarm-chat-root', element => element.dataset.chatSessionId), fresh)
     assert.deepEqual((await topics()).map(row => row.id).sort(), ['main', fresh].sort())
     // The open empty topic is listed; once another topic is open it isn't.
-    await openMenu(page)
-    assert.deepEqual(await menuTopics(page), [fresh, 'main'])
+    await openSidebar(page)
+    await until(async () => JSON.stringify(await menuTopics(page)) === JSON.stringify([fresh, 'main']), 'the sidebar lists the open empty topic')
     await page.click('[data-simple-topic="main"]')
     await page.waitForFunction(() => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main', { timeout: 15_000 })
-    await openMenu(page)
-    assert.deepEqual(await menuTopics(page), ['main'])
+    await until(async () => JSON.stringify(await menuTopics(page)) === JSON.stringify(['main']), 'the sidebar leaves out the empty topic once another is open')
     // From another topic, New topic opens the empty one instead of starting a third.
-    await page.keyboard.press('Escape')
     await page.click('[data-simple-new-topic]')
     await page.waitForFunction(id => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === id, { timeout: 15_000 }, fresh)
     assert.equal((await topics()).length, 2)
     // Many newer empty topics (as repeated presses used to leave) don't push the open topic or
     // older conversations out of the menu: the server leaves empty ones out before its limit.
     for (let index = 0; index < 21; index++) await fixture.api('POST', '/api/sessions', {})
-    await openMenu(page)
-    assert.deepEqual(await menuTopics(page), [fresh, 'main'])
-    await page.keyboard.press('Escape')
+    await reopen(page, DESKTOP, 'zh-CN')
+    await openSidebar(page)
+    await until(async () => JSON.stringify(await menuTopics(page)) === JSON.stringify([fresh, 'main']), 'empty topics stay out of the sidebar')
     await page.evaluate(id => localStorage.setItem('foxwarm_simple_topic_v1', id), 'main')
 
     // The menu: this week's allowance as a share, help, the account and Sign out.
@@ -153,8 +159,11 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
       assert.match(await page.$eval('[data-simple-allowance-renews]', element => element.textContent), locale ? /恢复$/ : /^Renews /)
       assert.equal(await page.$eval('[data-simple-menu-help]', link => link.href), locale ? 'https://foxwarm.net/zh/docs/cloud/' : 'https://foxwarm.net/docs/cloud/')
       assert.equal(await page.$eval('[data-simple-menu-help]', link => link.target), '_blank')
-      assert.match(await page.$eval('[data-simple-account-name]', element => element.textContent), /Alice Example · GitHub alice/)
-      assert.ok(await page.$('[data-simple-account] [data-account-sign-out]'))
+      assert.match(await page.$eval('[data-simple-account-name]', element => element.innerText), /Alice Example\s+GitHub alice/)
+      assert.ok(await page.$('[data-simple-menu] [data-account-sign-out]'))
+      // The card itself names the account and shows the allowance bar.
+      assert.match(await page.$eval('[data-simple-account-card]', element => element.textContent), /Alice Example/)
+      assert.ok(await page.$('[data-simple-account-card] [data-simple-account-allowance]'))
       await shot(page, name + '-simple-menu')
     }
 
@@ -175,7 +184,7 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
     cloud.spent = 0.32
     await reopen(page, DESKTOP, null)
     await openMenu(page)
-    assert.ok(await page.$('[data-simple-account] [data-account-sign-out]'))
+    await page.waitForSelector('[data-simple-menu] [data-account-sign-out]')
     assert.equal(await page.$('[data-simple-account-name]'), null)
 
     // Management › Notifications speaks the page's language.
@@ -183,7 +192,7 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
     for (const [locale, viewport, name, text] of [['zh-CN', DESKTOP, 'zh-CN-desktop', notifications], ['zh-CN', MOBILE, 'zh-CN-mobile', notifications], [null, DESKTOP, 'en-desktop', notificationsEn], [null, MOBILE, 'en-mobile', notificationsEn]]) {
       await reopen(page, viewport, locale)
       await openMenu(page)
-      await page.click('[data-simple-menu-models]')
+      await page.click('[data-simple-menu-model]')
       await page.waitForSelector('[data-simple-setup] [data-management-center]', { timeout: 15_000 })
       if (viewport === MOBILE) {
         await page.waitForSelector('[data-simple-setup] [data-management-section="models"] .mobile-header-circle', { visible: true })
@@ -213,8 +222,8 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
     page.on('request', cloudAnswers)
     await reopen(page, DESKTOP, null)
     await openMenu(page)
-    await page.waitForSelector('[data-simple-account] [data-account-sign-out]')
-    await Promise.all([page.waitForNavigation(), page.click('[data-simple-account] [data-account-sign-out]')])
+    await page.waitForSelector('[data-simple-menu] [data-account-sign-out]')
+    await Promise.all([page.waitForNavigation(), page.click('[data-simple-menu] [data-account-sign-out]')])
     assert.match(page.url(), /\/login\.html$/)
     assert.deepEqual(signOuts, [])
   } catch (error) {
