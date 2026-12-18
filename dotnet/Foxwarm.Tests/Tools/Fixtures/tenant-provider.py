@@ -67,6 +67,9 @@ if operation == 'describe':
     if mode == 'broken':
         sys.exit(1)
     result = dict(label='fixture', description='tenant-aware fixture', lifecycle=['create', 'ensure', 'inspect', 'destroy'])
+    zone_flag = root / ('create-time-zone-' + request['providerId'])
+    if zone_flag.exists():
+        result['createTimeZone'] = json.loads(zone_flag.read_text())
     if mode == 'extended':
         result['tenancy'] = 'per-tenant'
         if tenant is not None:

@@ -153,7 +153,7 @@ COPY --from=package . ./
 # The pinned operator runs the full local toolchain over hosted structured stores. The
 # persistent mount holds only its Agent directories, per-tenant scratch and local tool state.
 FROM base AS master-host
-RUN apt-get update && apt-get install -y --no-install-recommends tini libseccomp2 && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends tini libseccomp2 tzdata tzdata-legacy && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /master /etc/foxwarm && chown 1000:1000 /master
 COPY --from=hosted-build /out /app/
 COPY --from=hosted-decoder-build /decoder/Foxwarm.ImageDecoder /app/

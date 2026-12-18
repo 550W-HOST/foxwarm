@@ -210,7 +210,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             Nodes,
             models.ConfigurationOwner?.AppConfiguration["nodeProviders"] as JsonObject,
             pendingWrites,
-            Capabilities.Providers
+            Capabilities.Providers,
+            Clock
         );
         Nodes.Changed += () => TopologyChanged?.Invoke();
         var workspaceRoot = Path.GetFullPath(workspace);
