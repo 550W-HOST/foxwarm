@@ -53,6 +53,56 @@ public sealed class TimerWakeupTests
         Assert.True(later.Reconciled);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_in_flight_cron_keeps_its_firing_time_across_a_zone_change_but_not_a_schedule_edit(bool edit)
+    {
+        using var temp = new TempDirectory();
+        var started = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var timers = new MainTimers(temp.Path, row =>
+        {
+            started.TrySetResult(row["__timerFiredAt"]!.GetValue<long>());
+            return resume.Task;
+        }, new(TimeZoneInfo.Utc));
+        await timers.LoadAsync();
+        var daily = await timers.CreateAsync(new()
+        {
+            ["sessionId"] = "main", ["message"] = "daily", ["cron"] = $"0 {(DateTime.UtcNow.Hour + 12) % 24} * * *",
+        }, default);
+        var id = daily["id"]!.ToString();
+        timers.EnableWakeups(new TimerOccurrence(id, 0, 1));
+        timers.Start();
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        long firedAt;
+        try
+        {
+            firedAt = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await timers.ChangeTimeZoneAsync(TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai"));
+            if (edit)
+            {
+                var replacement = timers.Get(id, "main");
+                replacement["cron"] = $"30 {(DateTime.UtcNow.Hour + 12) % 24} * * *";
+                await timers.UpdateAsync(id, replacement, default);
+            }
+            timers.Changed += () => settled.TrySetResult();
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+        await settled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var row = timers.Get(id, "main");
+        if (edit)
+            Assert.False(row.ContainsKey("lastTriggeredAt"));
+        else
+            Assert.Equal(firedAt, row["lastTriggeredAt"]!.GetValue<long>());
+        Assert.Equal(firedAt, Assert.Single(row["recentRuns"]!.AsArray())!["at"]!.GetValue<long>());
+        Assert.False(row.ContainsKey("settledNomination"));
+        Assert.Equal("Asia/Shanghai", timers.NextWakeup()!.Value.Cron!.TimeZone);
+    }
+
     [Fact]
     public async Task A_held_script_keeps_its_due_instant_until_resume()
     {

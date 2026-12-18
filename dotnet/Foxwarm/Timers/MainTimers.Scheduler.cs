@@ -376,7 +376,8 @@ internal sealed partial class MainTimers
                         .First(pair => pair.row is JsonObject item && Text(item["id"]) == record.Id)
                         .position;
                     var row = rows[index]!.AsObject();
-                    if (ReferenceEquals(current, record))
+                    var sameClock = ReferenceEquals(current, record);
+                    if (sameClock)
                     {
                         if (!record.Cron)
                         {
@@ -385,9 +386,13 @@ internal sealed partial class MainTimers
                         }
                         if (nominatedAt is long settled)
                             row["settledNomination"] = settled;
-                        if (delivered || TimerArguments.Script(captured))
-                            row["lastTriggeredAt"] = firedAt;
                     }
+                    // A zone change replaces the cron clock without editing its schedule.
+                    // Keep the firing time, but never settle a nomination on a new clock.
+                    if ((delivered || TimerArguments.Script(captured))
+                        && (sameClock || schedulesWakeups && record.Cron && current.Cron
+                            && ScheduleGeneration(captured) == ScheduleGeneration(row)))
+                        row["lastTriggeredAt"] = firedAt;
                     // An accepted replacement keeps its own schedule but still records
                     // what the earlier invocation did.
                     AppendRun(row, run);

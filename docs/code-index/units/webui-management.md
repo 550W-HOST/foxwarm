@@ -1,6 +1,6 @@
 # Unit: Management Center
 
-Files: packages/webui/src/components/ManagementCenter.tsx, packages/webui/src/management/ManagementRuntime.tsx, packages/webui/src/management/StandaloneManagement.tsx, packages/webui/src/management/sections.ts, packages/webui/src/management/icons.ts, packages/webui/src/management/offered.ts, packages/webui/test/mainHostManagement.e2e.mjs
+Files: packages/webui/src/components/ManagementCenter.tsx, packages/webui/src/components/SpaceTimeZoneSettings.tsx, packages/webui/src/management/ManagementRuntime.tsx, packages/webui/src/management/StandaloneManagement.tsx, packages/webui/src/management/sections.ts, packages/webui/src/management/icons.ts, packages/webui/src/management/offered.ts, packages/webui/test/mainHostManagement.e2e.mjs
 Secondary files: packages/webui/src/App.tsx, packages/webui/src/workbench/utils.ts, packages/webui/src/components/WorkbenchContentHost.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/src/index.css, packages/webui/src/i18n/en/management.ts, packages/webui/src/i18n/zh-CN/management.ts
 
 ## D-webui-management-center
