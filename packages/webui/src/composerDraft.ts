@@ -47,6 +47,35 @@ export function serializeComposerDraft(draft: ComposerDraft): string {
   }).join('')
 }
 
+/**
+ * What remains of `current` once a sent `submitted` draft is taken off its start: text typed and
+ * attachments added while the send was in flight. Null when `current` no longer starts with the
+ * submitted draft (it was edited meanwhile), so the caller keeps everything.
+ */
+export function removeSubmittedDraft(current: ComposerDraft, submitted: ComposerDraft): ComposerDraft | null {
+  const sent = normalizeComposerDraftSegments(submitted.segments)
+  const live = normalizeComposerDraftSegments(current.segments)
+  if (sent[sent.length - 1]?.type === 'text' && (sent[sent.length - 1] as ComposerTextSegment).text === '') sent.pop()
+  let rest: ComposerDraftSegment[] = live.slice(sent.length)
+  for (let index = 0; index < sent.length; index++) {
+    const expected = sent[index], actual = live[index]
+    if (!actual || actual.type !== expected.type) return null
+    if (expected.type === 'text') {
+      const text = (actual as ComposerTextSegment).text
+      if (index < sent.length - 1 ? text !== expected.text : !text.startsWith(expected.text)) return null
+      if (index === sent.length - 1) rest = [{ type: 'text', text: text.slice(expected.text.length) }, ...rest]
+    } else if (expected.type === 'pasted-text') {
+      if ((actual as ComposerPastedTextSegment).id !== expected.id || (actual as ComposerPastedTextSegment).text !== expected.text) return null
+    } else if ((actual as ComposerAttachmentSegment).ref !== expected.ref) return null
+  }
+  // The separator typed after the sent text isn't part of the next message.
+  if (rest[0]?.type === 'text') rest[0] = { type: 'text', text: rest[0].text.replace(/^\s+/, '') }
+  const remainder = makeComposerDraft(rest)
+  return serializeComposerDraft(remainder).trim() || remainder.segments.some(segment => segment.type !== 'text')
+    ? remainder
+    : makePlainComposerDraft()
+}
+
 export function getPlainComposerDraftText(draft: ComposerDraft): string | null {
   return draft.segments.length === 1 && draft.segments[0].type === 'text'
     ? draft.segments[0].text

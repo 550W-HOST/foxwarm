@@ -14,6 +14,8 @@ const {
   loadComposerDraft,
   makeComposerDraft,
   persistComposerDraft,
+  removeSubmittedDraft,
+  serializeComposerDraft,
 } = await loadTypeScriptModule('../src/composerDraft.ts')
 
 function storageFixture(initial = {}) {
@@ -57,4 +59,27 @@ test('structured storage reads old plain strings and writes only the versioned s
   } finally {
     globalThis.localStorage = previousStorage
   }
+})
+
+test('an accepted send leaves only what was typed or attached while it was in flight', () => {
+  const attachment = ref => ({ type: 'attachment', ref, name: ref + '.png', mimeType: 'image/png', size: 1 })
+  const sent = makeComposerDraft([{ type: 'text', text: 'first message' }, attachment('attachment1')])
+  const rest = current => serializeComposerDraft(removeSubmittedDraft(makeComposerDraft(current), sent) ?? { segments: [] }) || null
+  // Unchanged: the box empties.
+  assert.equal(rest(sent.segments), null)
+  // Typed and attached afterwards: kept, without the separating whitespace.
+  assert.equal(rest([...sent.segments, { type: 'text', text: '\n second draft' }, attachment('attachment2')]), 'second draft<attachment-ref ref="attachment2" />')
+  // Text after the last sent text segment joins it in one segment.
+  const plain = makeComposerDraft([{ type: 'text', text: 'hello' }])
+  assert.equal(serializeComposerDraft(removeSubmittedDraft(makeComposerDraft([{ type: 'text', text: 'hello world' }]), plain)), 'world')
+  assert.equal(serializeComposerDraft(removeSubmittedDraft(makeComposerDraft([{ type: 'text', text: 'hello  ' }]), plain)), '')
+  // Edited inside the sent part, or the attachment removed: nothing is guessed.
+  assert.equal(removeSubmittedDraft(makeComposerDraft([{ type: 'text', text: 'first massage' }, attachment('attachment1')]), sent), null)
+  assert.equal(removeSubmittedDraft(makeComposerDraft([{ type: 'text', text: 'first message' }]), sent), null)
+  assert.equal(removeSubmittedDraft(makeComposerDraft([{ type: 'text', text: 'first message' }, attachment('attachment3')]), sent), null)
+  // A pasted block has to be the same block.
+  const block = { type: 'pasted-text', id: 'p1', text: 'long' }
+  const withBlock = makeComposerDraft([{ type: 'text', text: 'see ' }, block])
+  assert.equal(serializeComposerDraft(removeSubmittedDraft(makeComposerDraft([{ type: 'text', text: 'see ' }, block, { type: 'text', text: ' and more' }]), withBlock)), 'and more')
+  assert.equal(removeSubmittedDraft(makeComposerDraft([{ type: 'text', text: 'see ' }, { ...block, text: 'longer' }]), withBlock), null)
 })

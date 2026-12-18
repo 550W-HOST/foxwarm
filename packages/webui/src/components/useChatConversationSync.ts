@@ -20,6 +20,7 @@ import { isSessionRuntimeActive, type SessionRuntimeState } from '../sessionRunt
 import { shouldAppendOptimisticMessage } from '../utils/chatOptimistic'
 import { buildReferencedAttachmentParts } from '../attachmentRefs'
 import { MessageSendError, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { classifySendError, type SendResult } from '../sendFailure'
 import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
 import { SESSION_STATE_UNAVAILABLE, webUiRealtime } from '../realtime'
@@ -1287,9 +1288,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now' }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => {
-    if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return false
-    if (!webUiIdentityMode && attachments.length === 0 && getSessionControlAction(text)) return sendSessionCommand(text.trim())
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now' }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }): Promise<SendResult> => {
+    if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return { accepted: false }
+    if (!webUiIdentityMode && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
 
     setControlFeedback(null)
     setLoading(true)
@@ -1310,8 +1311,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     } catch (err) {
       console.error('File upload failed:', err)
       setLoading(false)
-      setMessages(prev => [...prev, { role: 'model', parts: [{ text: t('chat.error.uploadAttachment', { error: err instanceof Error ? err.message : t('chat.error.uploadAttachmentFallback') }) }], __meta: { temporary: true, timestamp: Date.now() } }])
-      return false
+      // The composer keeps the draft and explains the failure next to it.
+      return { accepted: false, failure: classifySendError(err) }
     }
 
     const attachmentDisplays = uploadedFiles.map(file => ({
@@ -1380,22 +1381,19 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             && getClientMessageId(message) === clientMessageId
           ))
           if (appendOptimistic && (hasReconciledRow || !hasPendingOptimisticRow)) return prev
-          return [
-            ...prev.filter(message => !(
-              message.__meta?.optimistic
-              && getClientMessageId(message) === clientMessageId
-            )),
-            frozen
-              ? createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))
-              : createLocalSessionNotice(t('chat.send.notConfirmed'), t('chat.send.draftKept'), e instanceof Error ? e.message : t('chat.send.failed')),
-          ]
+          const withoutPreview = prev.filter(message => !(
+            message.__meta?.optimistic
+            && getClientMessageId(message) === clientMessageId
+          ))
+          // A frozen Agent explains itself in the timeline; other failures show at the composer.
+          return frozen ? [...withoutPreview, createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))] : withoutPreview
       })
       setLoading(false)
-      return false
+      return { accepted: false, ...(frozen ? {} : { failure: classifySendError(e, isSlashCommand ? undefined : clientMessageId) }) }
     }
 
     setLoading(false)
-    return true
+    return { accepted: true }
   }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
 

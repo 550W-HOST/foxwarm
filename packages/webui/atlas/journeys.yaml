@@ -123,6 +123,12 @@ journeys:
         titleZh: 停止与继续
         sources:
           - tour: conversation
+      - id: send-failed
+        title: A message that could not be sent
+        titleZh: 消息没有发出去
+        sources:
+          - test: mainHostSendFailure.e2e.mjs
+            shots: ['send-failed-*']
       - id: queued-input
         title: Send more while the Agent works
         titleZh: 工作中继续输入（排队）
@@ -604,6 +610,8 @@ journeys:
           - tour: timeline
           - test: mainHostRetryNow.e2e.mjs
             shots: ['*']
+          - test: mainHostSendFailure.e2e.mjs
+            shots: ['request-failed-*']
 
   - id: J16
     slug: workbench

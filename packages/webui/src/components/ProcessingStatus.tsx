@@ -22,6 +22,8 @@ interface ProcessingStatusProps {
   pendingControl?: SessionControlAction | null
   controlFeedback?: SessionControlFeedback | null
   failure?: { title: string; details?: string } | null
+  /** The failure's own card is on screen with Retry, so this row doesn't repeat it. */
+  failureShown?: boolean
   onContinue?: () => void
   /** Ends the named retry wait; resolves false when the request didn't reach the server. */
   onRetryNow?: (waitId: string) => Promise<boolean>
@@ -34,7 +36,7 @@ const controlButtonClass = 'inline-flex shrink-0 items-center rounded-md px-2 te
 const toneClasses = { accent: 'text-fw-accent', special: 'text-fw-special', warning: 'text-fw-warning', danger: 'text-fw-danger', muted: 'text-fw-text-muted' }
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, onContinue, onRetryNow, onCancelCompaction, backgroundControl }: ProcessingStatusProps) {
+const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, failureShown = false, onContinue, onRetryNow, onCancelCompaction, backgroundControl }: ProcessingStatusProps) {
   const { t } = useI18n()
   const [now, setNow] = useState(Date.now)
   const [open, setOpen] = useState(false)
@@ -57,7 +59,7 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
 
   let view: RuntimeStatusView | null = getRuntimeStatusView(runtimeState, sessionBusy, now)
   const state = runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')
-  const continuable = isRuntimeStateInactiveName(state) && !runtimeState?.processing && turnIncomplete && !loading && !pendingSend
+  const continuable = canContinueSession({ runtimeState, sessionBusy, turnIncomplete, loading, pendingSend })
   const interrupted = state === 'idle' && continuable
   if (interrupted) view = { kind: failure ? 'error' : 'interrupted', tone: failure ? 'danger' : 'warning', label: failure?.title || t('status.interrupted'), details: failure?.details ? [[t('runtimeStatus.detail.error'), failure.details]] : [] }
   // One send phase owns the window until the runtime reports real work: the pending input row is
@@ -72,6 +74,7 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
     tone: pendingControl === 'stop' || pendingControl === 'cancel-compaction' ? 'warning' : 'accent',
     label: pendingControl === 'stop' ? t('runtimeStatus.stopping') : pendingControl === 'cancel-compaction' ? t('status.cancellingCompaction') : pendingControl === 'dequeue' ? t('status.startingQueued') : pendingControl === 'compact' ? t('status.startingCompaction') : t('status.continuing'), details: view?.details || [],
   }
+  if (failureShown && view?.kind === 'error') view = null
   const hasDetails = !!view?.details.length || !!runtimeState?.compaction && !!onCancelCompaction
   const visible = !!view
 
@@ -139,6 +142,18 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
 })
 
 export default ProcessingStatus
+
+/** Continue (Retry, after a failure) can resume the Session's unfinished turn now. */
+export function canContinueSession({ runtimeState, sessionBusy, turnIncomplete, loading, pendingSend = false }: {
+  runtimeState?: SessionRuntimeState
+  sessionBusy: boolean
+  turnIncomplete: boolean
+  loading: boolean
+  pendingSend?: boolean
+}): boolean {
+  const state = runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')
+  return isRuntimeStateInactiveName(state) && !runtimeState?.processing && turnIncomplete && !loading && !pendingSend
+}
 /** Queue controls belong to the final visible message, not the runtime status row. */
 export const QueuedMessageStatus = memo(function QueuedMessageStatus({ count, alignment, isMobile, onRunQueued, disabled = false }: {
   count: number
