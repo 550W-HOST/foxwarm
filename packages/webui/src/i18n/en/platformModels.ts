@@ -21,7 +21,7 @@ export default {
   'platformModels.spendWriteFailed': 'We couldn’t save your platform model usage. Try again shortly.',
   'platformModels.model': 'Model',
   'platformModels.context': 'Context (tokens)',
-  'platformModels.contextHint': 'A smaller context compacts conversations sooner and lowers the cost of each request.',
+  'platformModels.contextHint': 'A smaller context compacts conversations sooner and usually costs less.',
   'platformModels.contextLabel': 'Context size for {model} (tokens)',
   'platformModels.contextMax': 'Max {max}',
   'platformModels.contextRange': 'Default {standard} · Max {max}',

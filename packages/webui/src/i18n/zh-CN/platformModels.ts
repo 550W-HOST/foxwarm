@@ -22,7 +22,7 @@ const zh: Translation<typeof en> = {
   'platformModels.spendWriteFailed': '暂时无法保存平台模型用量，请稍后重试。',
   'platformModels.model': '模型',
   'platformModels.context': '上下文大小（token）',
-  'platformModels.contextHint': '上下文越小，对话越早自动压缩，每次请求的花费也越低。',
+  'platformModels.contextHint': '上下文越小，对话越早自动压缩，通常也更省钱。',
   'platformModels.contextLabel': '{model} 的上下文大小（token）',
   'platformModels.contextMax': '最大 {max}',
   'platformModels.contextRange': '默认 {standard} · 最大 {max}',
