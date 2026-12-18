@@ -445,11 +445,9 @@ internal sealed partial class QQBotChannel
             );
         if (items.Count == 0)
             return null;
-        var context =
-            $"<foxwarm-qqbot-context count=\"{items.Count}\" untrusted=\"true\">\n"
+        return $"<foxwarm-qqbot-context count=\"{items.Count}\" untrusted=\"true\">\n"
             + string.Join("\n", items)
             + "\n</foxwarm-qqbot-context>";
-        return context + (current.Content.Length > 0 ? "\n\n" : "");
     }
 
     private async Task DispatchAsync(Batch batch)

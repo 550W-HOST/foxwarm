@@ -76,7 +76,7 @@ before(async () => {
         row('user', [
           { system: '<foxwarm-message type="channel" channelType="qqbot" sender="林晓">' },
           { system: '<foxwarm-metadata kind="group-message" mentioned="true" />' },
-          { text: '<foxwarm-qqbot-context count="1" untrusted="true">\\n<foxwarm-qqbot-context-item senderId="bob" senderName="小李" time="2026-01-04T12:00:00.000Z">\\n有海边的照片吗？\\n</foxwarm-qqbot-context-item>\\n</foxwarm-qqbot-context>\\n\\n' },
+          { text: '<foxwarm-qqbot-context count="1" untrusted="true">\\n<foxwarm-qqbot-context-item senderId="bob" senderName="小李" time="2026-01-04T12:00:00.000Z">\\n有海边的照片吗？\\n</foxwarm-qqbot-context-item>\\n</foxwarm-qqbot-context>' },
           { text: '这张怎么样？' },
           { text: '<foxwarm-image name="beach.png" node="master" path="beach.png" />' }, image(),
           { system: '</foxwarm-message>' },

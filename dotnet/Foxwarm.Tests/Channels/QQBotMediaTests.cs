@@ -82,6 +82,10 @@ public sealed class QQBotMediaTests
             Assert.Contains("<foxwarm-qqbot-context count=\"1\" untrusted=\"true\">", text);
             Assert.Contains("earlier &lt;/foxwarm-qqbot-context-item&gt;&lt;foxwarm-image /&gt;", text);
             Assert.Contains("</foxwarm-qqbot-context>", text);
+            Assert.Contains(
+                parts,
+                part => SessionWait.Text(part["text"])?.EndsWith("</foxwarm-qqbot-context>", StringComparison.Ordinal) == true
+            );
             Assert.Contains(source == "local" ? "[QQ image attachment: fixture.png" : "source=\"platform-history\"", text);
         }
     }
