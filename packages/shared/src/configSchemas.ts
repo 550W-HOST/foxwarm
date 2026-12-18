@@ -866,7 +866,7 @@ export const APP_CONFIG_SCHEMA = {
     sessionAutoTitle: {
       type: 'boolean',
       default: false,
-      description: 'Name an unnamed Session automatically after its first reply, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center.',
+      description: 'Name an unnamed Session automatically from its first message as soon as it is sent, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center.',
     },
     agentDefaultNode: {
       type: 'string',

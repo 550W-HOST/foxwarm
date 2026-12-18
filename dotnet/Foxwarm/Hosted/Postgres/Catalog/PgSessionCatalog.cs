@@ -318,10 +318,10 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
-    public JsonObject[] AgentRoots(string agent, int limit)
+    public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
     {
         using (ReadGate())
-            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE agent=$1 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $2", agent, limit)).ToArray();
+            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE agent=$1 AND parent_session_id IS NULL AND archived=0{SessionCatalog.EmptyFilter(empty)} ORDER BY recent_rank,session_id LIMIT $2", agent, limit)).ToArray();
     }
 
     public string[] SubtreeQuestionSessions(string root, int limit)

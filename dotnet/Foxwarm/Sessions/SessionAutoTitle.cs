@@ -27,51 +27,40 @@ internal static class SessionAutoTitle
         """;
 
     private const string DirectInputPrefix = "<foxwarm-message type=\"channel\"";
-    private const string FirstRunPrefix =
-        "<foxwarm-system kind=\"session-boundary\" event=\"first-run\"";
 
-    // The first-run welcome Session opens with the first-run boundary. Its prepared name
-    // (FirstRunWelcome.Titles) stands in for a generated title, so the first exchange there
-    // replaces it like an empty one; any other name, including a rename, stays.
+    // Key in the first-run boundary row's __meta naming the welcome topic's prepared name.
+    internal const string ProvisionalNameKey = "provisionalName";
+
+    // The simple-mode welcome topic opens with a first-run boundary row that records its
+    // prepared name. While the Session still carries exactly that name, the first message
+    // there replaces it like an empty one; any other name stays. An explicit rename also
+    // settles the live owner (SessionManager.RenameAsync).
     internal static bool ProvisionalName(IReadOnlyList<HistoryMessage> history, string? name)
     {
-        if (name is null || !FirstRunWelcome.Titles.Contains(name))
+        if (name is null)
             return false;
         foreach (var message in history)
         {
             var row = message.Data;
             if (HistoryMessage.Text(row, "role") != "user")
                 continue;
-            if (
-                !row.TryGetProperty("parts", out var parts)
-                || parts.ValueKind != JsonValueKind.Array
-            )
-                return false;
-            return parts
-                .EnumerateArray()
-                .Any(part =>
-                    part.ValueKind == JsonValueKind.Object
-                    && HistoryMessage.Text(part, "system") is { } system
-                    && system.TrimStart().StartsWith(FirstRunPrefix, StringComparison.Ordinal)
-                );
+            return row.TryGetProperty("__meta", out var meta)
+                && meta.ValueKind == JsonValueKind.Object
+                && meta.TryGetProperty(ProvisionalNameKey, out var prepared)
+                && prepared.ValueKind == JsonValueKind.String
+                && prepared.GetString() == name;
         }
         return false;
     }
 
     internal sealed class OwnerState
     {
-        // No turn has started in this owner lifetime yet, so nothing qualifies.
-        private long turnStartSeq = long.MaxValue;
         private int settled;
 
-        internal long TurnStartSeq => Interlocked.Read(ref turnStartSeq);
         internal bool Settled => Volatile.Read(ref settled) != 0;
 
         // Test observation of the detached request; not a completion contract.
         internal Task? Pending { get; set; }
-
-        internal void TurnStarting(long nextMessageSeq) =>
-            Interlocked.Exchange(ref turnStartSeq, nextMessageSeq);
 
         internal bool Settle() => Interlocked.Exchange(ref settled, 1) == 0;
     }
@@ -90,11 +79,11 @@ internal static class SessionAutoTitle
 
     internal sealed record Selection(Outcome Outcome, Exchange? Exchange = null);
 
-    // Called once a turn has appended its inputs. The Session qualifies when its first
-    // input is a direct user message appended by this turn (seq at or after
-    // turnStartSeq) and carries text. Rows before the first input, such as a prepared
+    // Called once queued input is committed. The Session qualifies when its first input
+    // is a direct user message committed by this append (seq at or after firstAppended)
+    // and carries text. Rows before the first input, such as a prepared
     // greeting, are not part of it.
-    internal static Selection Select(IReadOnlyList<HistoryMessage> history, long turnStartSeq)
+    internal static Selection Select(IReadOnlyList<HistoryMessage> history, long firstAppended)
     {
         for (var index = 0; index < history.Count; index++)
         {
@@ -106,7 +95,7 @@ internal static class SessionAutoTitle
                 continue;
             if (kind == RowKind.OtherInput)
                 return new(Outcome.Ineligible);
-            if (history[index].Sequence is not { } seq || seq < turnStartSeq)
+            if (history[index].Sequence is not { } seq || seq < firstAppended)
                 return new(Outcome.Ineligible);
             var text = UserText(row);
             return text.Length == 0 ? new(Outcome.Ineligible) : new(Outcome.Ready, new(Clip(text)));

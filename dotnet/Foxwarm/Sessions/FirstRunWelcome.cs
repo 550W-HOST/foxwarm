@@ -13,14 +13,8 @@ internal static class FirstRunWelcome
     internal const string Chinese = "zh";
 
     // The simple-mode welcome topic's prepared name, in the welcome's language. It counts as
-    // an automatic title: the first exchange there replaces it (SessionAutoTitle.ProvisionalName).
+    // an automatic title: the first message there replaces it (SessionAutoTitle.ProvisionalName).
     internal static string Title(string language) => language == Chinese ? "欢迎" : "Welcome";
-
-    internal static readonly IReadOnlySet<string> Titles = new HashSet<string>(StringComparer.Ordinal)
-    {
-        Title(English),
-        Title(Chinese),
-    };
 
     /// <summary>
     /// Chooses the welcome language. An explicit client locale wins; otherwise the

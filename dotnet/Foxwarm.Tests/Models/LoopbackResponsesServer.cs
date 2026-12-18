@@ -208,3 +208,76 @@ internal sealed class ScriptedResponsesSequenceServer : IAsyncDisposable
         catch (Exception) when (serverTask.IsFaulted || serverTask.IsCanceled) { }
     }
 }
+
+/// <summary>
+/// Accepts any number of requests at once, each on its own task, so tests don't depend on the
+/// order in which independent requests (a turn and a background request) arrive.
+/// </summary>
+internal sealed class ConcurrentResponsesServer : IAsyncDisposable
+{
+    private readonly TcpListener listener;
+    private readonly Func<CapturedHttpRequest, NetworkStream, Task> respond;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<CapturedHttpRequest> requests =
+        new();
+    private readonly System.Collections.Concurrent.ConcurrentBag<Task> handlers = [];
+    private readonly Task serverTask;
+
+    public ConcurrentResponsesServer(Func<CapturedHttpRequest, NetworkStream, Task> respond)
+    {
+        this.respond = respond;
+        listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        BaseUri = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/v1");
+        serverTask = RunAsync();
+    }
+
+    public Uri BaseUri { get; }
+    public IReadOnlyCollection<CapturedHttpRequest> Requests => requests;
+    public int RequestCount => requests.Count;
+
+    private async Task RunAsync()
+    {
+        while (true)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+            }
+            catch (Exception) when (!listener.Server.IsBound)
+            {
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            catch (SocketException)
+            {
+                return;
+            }
+            handlers.Add(HandleAsync(client));
+        }
+    }
+
+    private async Task HandleAsync(TcpClient client)
+    {
+        using var _ = client;
+        await using var stream = client.GetStream();
+        var captured = await LoopbackResponsesServer.ReadRequestAsync(stream).ConfigureAwait(false);
+        requests.Enqueue(captured);
+        await respond(captured, stream).ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        listener.Stop();
+        try
+        {
+            await Task.WhenAll([serverTask, .. handlers])
+                .WaitAsync(TimeSpan.FromSeconds(5))
+                .ConfigureAwait(false);
+        }
+        catch (Exception) { }
+    }
+}

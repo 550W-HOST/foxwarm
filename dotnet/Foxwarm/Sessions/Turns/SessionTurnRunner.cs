@@ -332,8 +332,6 @@ public sealed class SessionTurnRunner
                         continue;
                     }
                     AssertCanContinue();
-                    if (batch is not null)
-                        registry.OnInputsAppended?.Invoke(entry);
                 }
                 catch (Exception error)
                 {

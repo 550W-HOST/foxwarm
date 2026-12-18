@@ -127,12 +127,25 @@ internal sealed partial class SessionManager
         };
     }
 
-    /// <summary>The default Agent's unarchived top-level Sessions, most recent first.</summary>
-    internal async Task<JsonObject[]> TopicRowsAsync(int limit)
+    /// <summary>
+    /// The default Agent's unarchived top-level Sessions, most recent first. `empty` filters
+    /// before the limit applies (see ISessionCatalogStore.AgentRoots); `current` is added when
+    /// the filter or the limit left it out and it is still such a topic.
+    /// </summary>
+    internal async Task<JsonObject[]> TopicRowsAsync(int limit, bool? empty = null, string? current = null)
     {
-        var rows = await Catalog.QueryAsync(() => Catalog.AgentRoots(WebUiMode.DefaultAgent, limit));
-        return (await new SessionRuntime(this)
-            .ProjectionsAsync(rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray()))
+        var rows = await Catalog.QueryAsync(() => Catalog.AgentRoots(WebUiMode.DefaultAgent, limit, empty));
+        var ids = rows.Select(row => SessionCatalog.Text(row["id"])!).ToList();
+        if (
+            current is not null
+            && !ids.Contains(current)
+            && Catalog.Get(current) is { } row
+            && SessionCatalog.Text(row["agent"]) == WebUiMode.DefaultAgent
+            && SessionCatalog.Text(row["parentSessionId"]) is null
+            && !SessionCatalog.Flag(row["archived"])
+        )
+            ids.Add(current);
+        return (await new SessionRuntime(this).ProjectionsAsync(ids.ToArray()))
             .OrderByDescending(row => SessionCatalog.Number(row["lastMessageTime"]) ?? 0)
             .ThenBy(row => SessionCatalog.Text(row["id"]), StringComparer.Ordinal)
             .ToArray();

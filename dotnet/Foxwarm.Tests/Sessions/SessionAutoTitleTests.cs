@@ -11,54 +11,60 @@ public sealed class SessionAutoTitleTests
 {
     private const string TitleMarker = "short titles for conversations";
 
-    // Answers title requests with `title` and turns with `reply`, whatever order they arrive in.
-    private static ScriptedResponsesSequenceServer Peer(
-        int requests,
+    // Answers title requests with `title(body)` and turns with `reply`, in whatever order they
+    // arrive; `hold` delays turn replies until it completes.
+    private static ConcurrentResponsesServer Peer(
         Func<string, string> title,
-        string reply = "Sure."
+        string reply = "Sure.",
+        Task? hold = null
     ) =>
         new(
-            requests,
-            async (index, stream, request) =>
-                await SendAsync(
-                    stream,
-                    request.Body.Contains(TitleMarker) ? title(request.Body) : reply
-                )
+            async (request, stream) =>
+            {
+                if (request.Body.Contains(TitleMarker))
+                {
+                    await SendAsync(stream, title(request.Body));
+                    return;
+                }
+                if (hold is not null)
+                    await hold.WaitAsync(TimeSpan.FromSeconds(10));
+                await SendAsync(stream, reply);
+            }
         );
 
-    private static async Task<JsonObject> TitleRequestAsync(ScriptedResponsesSequenceServer peer)
-    {
-        for (var index = 0; index < peer.RequestCount; index++)
-        {
-            var request = await peer.RequestAt(index);
-            if (request.Body.Contains(TitleMarker))
-                return JsonNode.Parse(request.Body)!.AsObject();
-        }
-        throw new InvalidOperationException("No title request.");
-    }
+    private static CapturedHttpRequest[] Titles(ConcurrentResponsesServer peer) =>
+        peer.Requests.Where(request => request.Body.Contains(TitleMarker)).ToArray();
 
     private static string? Name(Fixture f, string id) =>
         SessionCatalog.Text(f.Manager.Catalog.Get(id)?["displayName"]);
 
+    private static async Task<Task> PendingTitleAsync(SessionOwner owner)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (owner.AutoTitle.Pending is null && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+        var pending = owner.AutoTitle.Pending;
+        Assert.NotNull(pending);
+        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        return pending;
+    }
+
+    private static QueueItem UserMessage(string text) =>
+        new(
+            QueueItemType.User,
+            SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui")
+        );
+
     [Fact]
     public async Task First_user_message_titles_an_unnamed_Session_once_outside_its_history()
     {
-        // User decision (2026-12-18): the title comes from the first message as soon as it is sent.
+        // User decision (2026-12-18): the title comes from the first message as soon as it is
+        // sent. The reply is held until the title is in, so titling doesn't wait for it.
         var release = new TaskCompletionSource();
-        await using var peer = new ScriptedResponsesSequenceServer(
-            3,
-            async (index, stream, request) =>
-            {
-                if (request.Body.Contains(TitleMarker))
-                {
-                    await SendAsync(stream, "\"Check Nginx Config.\"");
-                    return;
-                }
-                // The first reply waits until the title is in: titling doesn't wait for it.
-                if (request.Body.Contains("nginx config"))
-                    await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                await SendAsync(stream, "Use `nginx -t` first.");
-            }
+        await using var peer = Peer(
+            _ => "\"Check Nginx Config.\"",
+            "Use `nginx -t` first.",
+            release.Task
         );
         await using var f = await FixtureAsync(peer.BaseUri);
         var owner = await f.Manager.CreateNamedAsync("main", "plain", null, null);
@@ -69,19 +75,15 @@ public sealed class SessionAutoTitleTests
                 states.Enqueue(owner.Metadata().DisplayName);
         };
         var turn = RunUserTurnAsync(f.Manager, owner, "How do I check my nginx config?");
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (owner.AutoTitle.Pending is null && DateTime.UtcNow < deadline)
-            await Task.Delay(20);
-        var pending = owner.AutoTitle.Pending;
-        Assert.NotNull(pending);
-        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        var pending = await PendingTitleAsync(owner);
         Assert.Equal("Check Nginx Config", owner.Metadata().DisplayName);
         Assert.Equal("Check Nginx Config", Name(f, owner.Id));
         Assert.Contains("Check Nginx Config", states);
+        Assert.False(turn.IsCompleted);
         release.SetResult();
         await turn;
 
-        var title = await TitleRequestAsync(peer);
+        var title = JsonNode.Parse(Assert.Single(Titles(peer)).Body)!.AsObject();
         Assert.Equal(SessionAutoTitle.Instructions, ResponsesRequestShape.SystemPrompt(title));
         Assert.True(title["tools"] is null || title["tools"]!.AsArray().Count == 0);
         // The system prompt leads; the title request carries one item after it: the message.
@@ -116,46 +118,44 @@ public sealed class SessionAutoTitleTests
     }
 
     [Fact]
-    public async Task A_first_message_is_titled_while_its_turn_still_runs()
+    public async Task A_first_message_stopped_while_waiting_for_a_turn_is_titled()
     {
-        var reply = new TaskCompletionSource();
-        await using var peer = new ScriptedResponsesSequenceServer(
-            2,
-            async (index, stream, request) =>
-            {
-                if (request.Body.Contains(TitleMarker))
-                    await SendAsync(stream, "Long travel guide");
-                else
-                {
-                    await reply.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    await SendAsync(stream, "Here is the guide.");
-                }
-            }
-        );
+        await using var peer = Peer(_ => "Long travel guide");
         await using var f = await FixtureAsync(peer.BaseUri);
         var owner = await f.Manager.CreateNamedAsync("main", "stopped", null, null);
-        var turn = RunUserTurnAsync(f.Manager, owner, "Write a 2000-word travel guide");
+        // A busy-turn slot that never frees: the message waits in the queue until Stop.
+        owner.Registry.TurnAdmission = async token =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException("unreachable");
+        };
+        var runtime = new SessionRuntime(f.Manager);
+        await runtime.SubmitAndRunAsync(owner.Id, UserMessage("Write a 2000-word travel guide"));
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (owner.AutoTitle.Pending is null && DateTime.UtcNow < deadline)
+        while (owner.Entry.Snapshot().Queue.Count == 0 && DateTime.UtcNow < deadline)
             await Task.Delay(20);
-        await owner.AutoTitle.Pending!.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(owner.AutoTitle.Pending);
+        await runtime.StopAsync(owner.Id);
+        await PendingTitleAsync(owner);
         Assert.Equal("Long travel guide", Name(f, owner.Id));
-        Assert.False(turn.IsCompleted);
-        reply.SetResult();
-        await turn;
+        Assert.Contains(
+            owner.History(),
+            row => row.ToJsonString().Contains("Write a 2000-word travel guide")
+        );
+        Assert.Equal(1, peer.RequestCount);
     }
 
     [Fact]
     public async Task Simple_welcome_topic_name_gives_way_to_the_first_message_title()
     {
-        await using var peer = Peer(3, body => body.Contains("小王") ? "称呼和用途" : "unexpected");
+        await using var peer = Peer(body => body.Contains("小王") ? "称呼和用途" : "unexpected");
         await using var f = await FixtureAsync(peer.BaseUri);
         var id = await f.Manager.EnsureFirstRunSessionAsync(FirstRunWelcome.Chinese, simple: true);
         Assert.Equal("欢迎", Name(f, id!));
         var welcome = f.Manager.Find(id!)!;
 
         await RunUserTurnAsync(f.Manager, welcome, "叫我小王，我想学英语");
-        await welcome.AutoTitle.Pending!.WaitAsync(TimeSpan.FromSeconds(10));
+        await PendingTitleAsync(welcome);
         Assert.Equal("称呼和用途", Name(f, id!));
 
         // The same name on an ordinary Session, set by the user, is kept.
@@ -169,24 +169,44 @@ public sealed class SessionAutoTitleTests
     [Fact]
     public async Task A_rename_of_the_welcome_topic_is_kept()
     {
-        await using var peer = Peer(1, _ => "unexpected", "Nice to meet you.");
+        await using var peer = Peer(_ => "unexpected", "Nice to meet you.");
         await using var f = await FixtureAsync(peer.BaseUri);
         var id = await f.Manager.EnsureFirstRunSessionAsync(FirstRunWelcome.English, simple: true);
         Assert.Equal("Welcome", Name(f, id!));
-        await f.Manager.RenameAsync(id!, "Getting started");
+        // Renamed to the other language's prepared name: still the user's choice.
+        await f.Manager.RenameAsync(id!, "欢迎");
         await RunUserTurnAsync(f.Manager, f.Manager.Find(id!)!, "Call me Sam.");
         Assert.Null(f.Manager.Find(id!)!.AutoTitle.Pending);
-        Assert.Equal("Getting started", Name(f, id!));
+        Assert.Equal("欢迎", Name(f, id!));
         Assert.Equal(1, peer.RequestCount);
     }
 
     [Fact]
-    public async Task Full_mode_welcome_stays_unnamed_until_titled()
+    public async Task A_rename_from_an_earlier_owner_lifetime_is_kept()
     {
-        await using var peer = Peer(1, _ => "unused");
+        // The catalog alone records the rename, as after a restart: only the exact prepared
+        // name recorded in the welcome history counts as provisional.
+        await using var peer = Peer(_ => "unexpected");
+        await using var f = await FixtureAsync(peer.BaseUri);
+        var id = await f.Manager.EnsureFirstRunSessionAsync(FirstRunWelcome.Chinese, simple: true);
+        f.Manager.Catalog.Rename(id!, "Welcome");
+        await RunUserTurnAsync(f.Manager, f.Manager.Find(id!)!, "你好");
+        Assert.Null(f.Manager.Find(id!)!.AutoTitle.Pending);
+        Assert.Equal("Welcome", Name(f, id!));
+    }
+
+    [Fact]
+    public async Task Full_mode_welcome_is_unnamed_and_a_name_the_user_gives_it_is_kept()
+    {
+        await using var peer = Peer(_ => "unexpected");
         await using var f = await FixtureAsync(peer.BaseUri);
         var id = await f.Manager.EnsureFirstRunSessionAsync(FirstRunWelcome.English);
         Assert.Null(Name(f, id!));
+        await f.Manager.RenameAsync(id!, "Welcome");
+        await RunUserTurnAsync(f.Manager, f.Manager.Find(id!)!, "Hello");
+        Assert.Null(f.Manager.Find(id!)!.AutoTitle.Pending);
+        Assert.Equal("Welcome", Name(f, id!));
+        Assert.Empty(Titles(peer));
     }
 
     private static async Task RunUserTurnAsync(
@@ -195,13 +215,7 @@ public sealed class SessionAutoTitleTests
         string text
     )
     {
-        await new SessionRuntime(manager).SubmitAndRunAsync(
-            owner.Id,
-            new QueueItem(
-                QueueItemType.User,
-                SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui")
-            )
-        );
+        await new SessionRuntime(manager).SubmitAndRunAsync(owner.Id, UserMessage(text));
         await owner.DrainForegroundAsync().WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
     }

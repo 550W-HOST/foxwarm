@@ -8,17 +8,10 @@ internal sealed partial class SessionManager
 {
     private static readonly TimeSpan AutoTitleTimeout = TimeSpan.FromMinutes(2);
 
-    private static void AutoTitleTurnStarting(SessionOwner owner)
-    {
-        if (owner.AutoTitle.Settled)
-            return;
-        owner.AutoTitle.TurnStarting(owner.Entry.WithState(state => state.NextMessageSeq));
-    }
-
-    // Called once a turn has appended its inputs, before its model request. It decides
-    // synchronously from the committed snapshot and detaches the request; failures stay
-    // silent.
-    private void StartAutoTitle(SessionOwner owner)
+    // Called once queued input rows are committed to history, by a turn before its model
+    // request or by a stop. It decides synchronously from the committed snapshot and
+    // detaches the request; failures stay silent.
+    private void StartAutoTitle(SessionOwner owner, IReadOnlyList<JsonObject> appended)
     {
         var state = owner.AutoTitle;
         // Off when unconfigured. Not settling keeps a Session without input eligible if
@@ -37,7 +30,12 @@ internal sealed partial class SessionManager
                 state.Settle();
                 return;
             }
-            var selection = SessionAutoTitle.Select(snapshot.History, state.TurnStartSeq);
+            var firstAppended = appended
+                .Select(row => SessionCatalog.Number(row["__meta"]?["seq"]))
+                .Min();
+            if (firstAppended is not { } since)
+                return;
+            var selection = SessionAutoTitle.Select(snapshot.History, (long)since);
             if (selection.Outcome == SessionAutoTitle.Outcome.Pending)
                 return;
             if (!state.Settle() || selection.Outcome != SessionAutoTitle.Outcome.Ready)

@@ -29,12 +29,19 @@ internal sealed partial class SessionManager
                 simple,
                 Capabilities.MasterNode
             );
-            // A simple-mode topic list shows names, so the welcome topic gets one until its first exchange.
-            var owner = await CreateNamedAsync("main", "main", simple ? FirstRunWelcome.Title(language) : null, null);
+            // A simple-mode topic list shows names, so the welcome topic gets one until its first
+            // message; the boundary row records it as provisional.
+            var title = simple ? FirstRunWelcome.Title(language) : null;
+            var owner = await CreateNamedAsync("main", "main", title, null);
+            var opening = SystemRow(
+                SessionBoundary.FirstRunOpening(owner.Id, owner.Entry.WithState(SessionBoundary.Placement))
+            );
+            if (title is not null)
+                opening["__meta"] = new JsonObject { [SessionAutoTitle.ProvisionalNameKey] = title };
             await AppendOwnedRowsAsync(
                 owner,
                 [
-                    SystemRow(SessionBoundary.FirstRunOpening(owner.Id, owner.Entry.WithState(SessionBoundary.Placement))),
+                    opening,
                     new JsonObject
                     {
                         ["role"] = "model",

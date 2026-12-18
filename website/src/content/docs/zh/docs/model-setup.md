@@ -61,7 +61,7 @@ providers:
 
 如果你选择了自定义数据目录，这些路径也随之变化。
 
-新安装的实例会在 `state/config.yaml` 里开启 `sessionAutoTitle: true`，即在每个新会话第一次回复后自动为它命名。这个文件由安装脚本写入；没有它时，首次设置会在保存模型时创建。已有的 `config.yaml` 不会被修改，包括你事先创建的文件（例如为了设置 `httpPort`）。如果你自己创建 `models.yaml` 跳过了首次设置，在 `config.yaml` 中加入 `sessionAutoTitle: true` 即可开启自动标题。没有这一项时，会话会一直显示 ID，直到你重命名。
+新安装的实例会在 `state/config.yaml` 里开启 `sessionAutoTitle: true`，即在你发出新会话的第一条消息后，马上根据这条消息自动为它命名。这个文件由安装脚本写入；没有它时，首次设置会在保存模型时创建。已有的 `config.yaml` 不会被修改，包括你事先创建的文件（例如为了设置 `httpPort`）。如果你自己创建 `models.yaml` 跳过了首次设置，在 `config.yaml` 中加入 `sessionAutoTitle: true` 即可开启自动标题。没有这一项时，会话会一直显示 ID，直到你重命名。
 
 ## 第一次对话
 

@@ -966,6 +966,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
         owner.Entry.InputAdmission = () => BeginTransferInput(owner);
         owner.Entry.PauseTurns = () => turnsPaused;
+        owner.Entry.QueuedInputsAppended = rows =>
+        {
+            // Detached; never delays the turn's model request.
+            if (!ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
+                StartAutoTitle(owner, rows);
+        };
         owner.Entry.ExternalTurn = (host, token) =>
         {
             RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);
@@ -1115,7 +1121,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         };
         registry.OnTurnStarting = async _ =>
         {
-            AutoTitleTurnStarting(hosted);
             StartChannelTurn(hosted);
             try
             {
@@ -1123,12 +1128,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
             }
             catch (Exception error) when (error is IOException or InvalidOperationException) { }
             await MaybeRefreshStaleAsync(hosted);
-        };
-        registry.OnInputsAppended = _ =>
-        {
-            // Detached; never delays the turn's model request.
-            if (!ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
-                StartAutoTitle(hosted);
         };
         registry.OnTurnCompleted = (_, result) =>
         {

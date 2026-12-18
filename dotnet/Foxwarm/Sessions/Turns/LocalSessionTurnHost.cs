@@ -104,6 +104,8 @@ public sealed partial class LocalSessionTurnHost
             .ConfigureAwait(false);
         NoteInitiator(appended);
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        if (appended.Count > 0)
+            entry.QueuedInputsAppended?.Invoke(appended);
         return appended.Count > 0;
     }
 
@@ -715,6 +717,8 @@ public sealed partial class LocalSessionTurnHost
         if (entry.TurnStopped is { } stopped)
             await stopped();
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        if (appended.Count > 0)
+            entry.QueuedInputsAppended?.Invoke(appended);
     }
 
     private static CanonicalAppendPreparation PrepareQueuedAppend(

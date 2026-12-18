@@ -420,11 +420,10 @@ internal sealed partial class SessionManager
                 .Select(row =>
                 {
                     var copy = (JsonObject)row.DeepClone();
-                    copy["__meta"] = new JsonObject
-                    {
-                        ["seq"] = next++,
-                        ["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    };
+                    var meta = copy["__meta"] as JsonObject ?? new JsonObject();
+                    meta["seq"] = next++;
+                    meta["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    copy["__meta"] = meta;
                     InputWrapperMetadata.StampSequence(copy);
                     return copy;
                 })

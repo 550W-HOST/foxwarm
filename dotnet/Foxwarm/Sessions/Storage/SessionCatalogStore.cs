@@ -37,7 +37,9 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject[] GetMany(IEnumerable<string> requested);
     JsonObject[] List(int limit = int.MaxValue, int offset = 0);
     JsonObject[] QuestionRows(int limit);
-    JsonObject[] AgentRoots(string agent, int limit);
+    // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
+    // busy, nothing queued), false for all others.
+    JsonObject[] AgentRoots(string agent, int limit, bool? empty = null);
     string[] SubtreeQuestionSessions(string root, int limit);
     JsonObject Resolve(string requested);
     JsonObject? Presentation(string id);

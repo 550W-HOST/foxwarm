@@ -63,7 +63,7 @@ Keep real API keys in your own `foxwarm-data/state/models.yaml`. Do not commit t
 
 These paths follow the custom data directory if you chose one.
 
-A new installation turns on `sessionAutoTitle: true` in `state/config.yaml`, which names each new Session after its first reply. The installer writes this file; without one, first-run setup creates it when it saves your models. An existing `config.yaml` is never edited, including one you created beforehand (for example, to set `httpPort`). If you skip first-run setup by creating `models.yaml` yourself, add `sessionAutoTitle: true` to `config.yaml` to turn automatic titles on. Without the key, Sessions keep their ID until you rename them.
+A new installation turns on `sessionAutoTitle: true` in `state/config.yaml`, which names each new Session from its first message as soon as you send it. The installer writes this file; without one, first-run setup creates it when it saves your models. An existing `config.yaml` is never edited, including one you created beforehand (for example, to set `httpPort`). If you skip first-run setup by creating `models.yaml` yourself, add `sessionAutoTitle: true` to `config.yaml` to turn automatic titles on. Without the key, Sessions keep their ID until you rename them.
 
 ## Try a first conversation
 

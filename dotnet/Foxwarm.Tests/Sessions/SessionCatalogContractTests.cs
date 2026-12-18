@@ -591,6 +591,34 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Agent_roots_filter_empty_Sessions_before_the_limit()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        JsonObject With(JsonObject row, string key, JsonNode value)
+        {
+            if (key == "messageCount")
+                row["meta"]![key] = value;
+            else
+                row[key] = value;
+            return row;
+        }
+        catalog.Upsert([
+            With(Row("talked", 1), "messageCount", 4),
+            With(Row("sending", 2), "busy", true),
+            With(Row("queued", 3), "queueLength", 1),
+            Row("empty-old", 4),
+            Row("empty-new", 5),
+            With(Row("child", 6, "talked"), "messageCount", 2),
+            With(Row("other", 7, agent: "other"), "messageCount", 2),
+        ]);
+        Assert.Equal(["empty-new", "empty-old"], Ids(catalog.AgentRoots("main", 2)));
+        Assert.Equal(["queued", "sending"], Ids(catalog.AgentRoots("main", 2, empty: false)));
+        Assert.Equal(["queued", "sending", "talked"], Ids(catalog.AgentRoots("main", 10, empty: false)));
+        Assert.Equal(["empty-new", "empty-old"], Ids(catalog.AgentRoots("main", 10, empty: true)));
+    }
+
+    [Fact]
     public void Identity_rewrite_moves_the_lifetime_its_children_and_aliases()
     {
         using var subject = Create();
