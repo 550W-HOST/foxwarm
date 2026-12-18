@@ -61,12 +61,38 @@ export function formatToolScriptExecutionResponse(response: unknown): string {
 
 function repeatsContent(value: Record<string, unknown>): boolean {
   return value.truncated !== true && typeof value.output === 'string' && typeof value.content === 'string'
-    && value.output.startsWith(value.content)
+    && (value.output.startsWith(value.content) || shortensContent(value.output, value.content))
+}
+
+const PLACEHOLDER = '[foxwarm: '
+
+/**
+ * `output` shows a head and a tail of `content` around display placeholders: the text before the
+ * first placeholder starts `content`, and the text after the last one, up to the footer, ends it.
+ */
+function shortensContent(output: string, content: string): boolean {
+  const first = output.indexOf(PLACEHOLDER)
+  if (first < 0) return false
+  let head = output.slice(0, first)
+  if (head.endsWith('...')) head = head.slice(0, -3)
+  else if (head.endsWith('--- ')) head = head.slice(0, -4)
+  const last = output.lastIndexOf(PLACEHOLDER)
+  const close = output.indexOf(']', last)
+  if (close < 0) return false
+  let footer = output.lastIndexOf('\n---\n')
+  if (footer <= close) footer = output.length
+  let tail = output.slice(close + 1, footer)
+  if (tail.startsWith('...')) tail = tail.slice(3)
+  else if (tail.startsWith(' ---')) tail = tail.slice(4)
+  tail = tail.replace(/[\r\n]+$/, '')
+  return head.length > 0 && tail.length > 0 && head.length + tail.length < content.length
+    && content.startsWith(head) && content.replace(/[\r\n]+$/, '').endsWith(tail)
 }
 
 /**
  * Returned tool results such as exec and read carry both a readable `output` and its untruncated
- * `content`; when `output` starts with the complete `content`, the text shows only `output`.
+ * `content`; when `output` starts with the complete `content`, or shortens it around `[foxwarm: …]`
+ * placeholders, the text shows only `output`.
  */
 function withoutRepeatedContent(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutRepeatedContent)

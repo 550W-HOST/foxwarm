@@ -311,6 +311,53 @@
         ]
       },
       "text": "--- return ---\n- output: |-\n    x\n    ---\n    Exit code: 0\n  truncated: false\n- output: |-\n    head\n    [omitted]\n    ---\n  truncated: false\n  content: |\n    head\n    middle\n- output: |-\n    y\n    ---\n  truncated: true\n  content: 'y'\n- label: z\n  read:\n    output: |-\n      z\n      ---\n      File size: 2 bytes.\n---\nstatus: completed\nrunId: tsr_tools"
+    },
+    {
+      "name": "shortened output with placeholders shows output once",
+      "value": {
+        "status": "completed",
+        "runId": "tsr_short",
+        "result": [
+          {
+            "output": "1\n2\n--- [foxwarm: 3 lines (line range 3-5) omitted because this file is too long] ---\n6\n7\n---\nExit code: 0\nOutput was shortened for inline display.",
+            "truncated": false,
+            "content": "1\n2\n3\n4\n5\n6\n7\n"
+          },
+          {
+            "output": "xxxx...[foxwarm: line too long (12 chars at line 1)]...xxxx\nend\n---\nExit code: 0",
+            "truncated": false,
+            "content": "xxxxxxxxxxxx\nend\n"
+          }
+        ]
+      },
+      "text": "--- return ---\n- output: |-\n    1\n    2\n    --- [foxwarm: 3 lines (line range 3-5) omitted because this file is too long] ---\n    6\n    7\n    ---\n    Exit code: 0\n    Output was shortened for inline display.\n  truncated: false\n- output: |-\n    xxxx...[foxwarm: line too long (12 chars at line 1)]...xxxx\n    end\n    ---\n    Exit code: 0\n  truncated: false\n---\nstatus: completed\nrunId: tsr_short"
+    },
+    {
+      "name": "placeholders that do not shorten content keep it",
+      "value": {
+        "status": "completed",
+        "runId": "tsr_keep",
+        "result": [
+          {
+            "output": "note [foxwarm: example] text",
+            "content": "unrelated"
+          },
+          {
+            "output": "1\n--- [foxwarm: 1 lines (line range 2-2) omitted because this file is too long] ---\n9\n---\nExit code: 0",
+            "content": "1\n2\n3\n"
+          },
+          {
+            "output": "[foxwarm: 1 lines (line range 1-1) omitted because this file is too long] ---\n2\n---",
+            "content": "1\n2\n"
+          },
+          {
+            "output": "1\n--- [foxwarm: 1 lines (line range 2-2) omitted because this file is too long] ---\n3\n---",
+            "truncated": true,
+            "content": "1\n2\n3\n"
+          }
+        ]
+      },
+      "text": "--- return ---\n- output: 'note [foxwarm: example] text'\n  content: unrelated\n- output: |-\n    1\n    --- [foxwarm: 1 lines (line range 2-2) omitted because this file is too long] ---\n    9\n    ---\n    Exit code: 0\n  content: |\n    1\n    2\n    3\n- output: |-\n    [foxwarm: 1 lines (line range 1-1) omitted because this file is too long] ---\n    2\n    ---\n  content: |\n    1\n    2\n- output: |-\n    1\n    --- [foxwarm: 1 lines (line range 2-2) omitted because this file is too long] ---\n    3\n    ---\n  truncated: true\n  content: |\n    1\n    2\n    3\n---\nstatus: completed\nrunId: tsr_keep"
     }
   ],
   "arguments": [

@@ -112,7 +112,8 @@ internal static class ToolResponseFormatting
     }
 
     // Returned tool results such as exec and read carry both a readable `output` and its untruncated
-    // `content`; when `output` starts with the complete `content`, the text shows only `output`.
+    // `content`; when `output` starts with the complete `content`, or shortens it around `[foxwarm: …]`
+    // placeholders, the text shows only `output`.
     private static JsonNode? WithoutRepeatedContent(JsonNode? value)
     {
         if (!HasRepeatedContent(value))
@@ -150,7 +151,44 @@ internal static class ToolResponseFormatting
         && output.GetValueKind() == JsonValueKind.String
         && obj["content"] is JsonValue content
         && content.GetValueKind() == JsonValueKind.String
-        && output.GetValue<string>().StartsWith(content.GetValue<string>(), StringComparison.Ordinal);
+        && (
+            output.GetValue<string>().StartsWith(content.GetValue<string>(), StringComparison.Ordinal)
+            || ShortensContent(output.GetValue<string>(), content.GetValue<string>())
+        );
+
+    private const string Placeholder = "[foxwarm: ";
+
+    // `output` shows a head and a tail of `content` around display placeholders: the text before the
+    // first placeholder starts `content`, and the text after the last one, up to the footer, ends it.
+    private static bool ShortensContent(string output, string content)
+    {
+        var first = output.IndexOf(Placeholder, StringComparison.Ordinal);
+        if (first < 0)
+            return false;
+        var head = output[..first];
+        if (head.EndsWith("...", StringComparison.Ordinal))
+            head = head[..^3];
+        else if (head.EndsWith("--- ", StringComparison.Ordinal))
+            head = head[..^4];
+        var last = output.LastIndexOf(Placeholder, StringComparison.Ordinal);
+        var close = output.IndexOf(']', last);
+        if (close < 0)
+            return false;
+        var footer = output.LastIndexOf("\n---\n", StringComparison.Ordinal);
+        if (footer <= close)
+            footer = output.Length;
+        var tail = output[(close + 1)..footer];
+        if (tail.StartsWith("...", StringComparison.Ordinal))
+            tail = tail[3..];
+        else if (tail.StartsWith(" ---", StringComparison.Ordinal))
+            tail = tail[4..];
+        tail = tail.TrimEnd('\r', '\n');
+        return head.Length > 0
+            && tail.Length > 0
+            && head.Length + tail.Length < content.Length
+            && content.StartsWith(head, StringComparison.Ordinal)
+            && content.TrimEnd('\r', '\n').EndsWith(tail, StringComparison.Ordinal);
+    }
 
     private static bool Flag(JsonNode? value) =>
         value is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
