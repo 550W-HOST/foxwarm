@@ -27,7 +27,7 @@ During the Beta, each space has a free weekly allowance that pays for the AI mod
 
 **When it runs out:** Until it renews, the assistant can't reply, and work running in the background stops too. Where the reply would be, you'll see when your allowance renews. Your conversations, memory and files are all kept; nothing is lost.
 
-**When it renews:** Automatically, at the same time every week. The time is shown in the menu and in Model settings. After that, send a message, or press Retry or Continue on the work that stopped, to pick up where you left off.
+**When it renews:** Automatically, at the same time every week. The time is shown in the menu and in Model settings. After that, send a message, or press Retry on the failure notice, to pick up where you left off.
 
 **If you don't want to wait:** If you have your own account with an AI model service (for example OpenAI), you can add it under Model settings › Your own models. Your own service doesn't count toward the free allowance; that service bills you for it.
 
