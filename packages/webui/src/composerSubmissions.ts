@@ -1,55 +1,58 @@
 import { useSyncExternalStore } from 'react'
-import { clearComposerDraft, loadComposerDraft, persistComposerDraft, removeSubmittedDraft, serializeComposerDraft, type ComposerDraft } from './composerDraft'
-import { clearMessageAttachmentDraft, removeMessageAttachmentDraft } from './messageAttachmentDrafts'
+import { clearComposerDraft, loadComposerDraft, persistComposerDraft, prependSubmittedDraft, removeSubmittedDraft, serializeComposerDraft, type ComposerDraft } from './composerDraft'
+import { removeMessageAttachmentDraft, setMessageAttachmentFile } from './messageAttachmentDrafts'
 import type { SendFailure, SendResult } from './sendFailure'
+import { BEFORE_UPDATE_RELOAD } from './updateReload'
 
 /**
- * Sends of the composer, per Session and outside any one Chat: a Chat that is unmounted and
- * mounted again (switching Sessions in a pane) still sees a send in flight, still shows the last
- * failure, and an answer that arrives after unmount still edits that Session's draft.
+ * Sends of the composer, per Session and outside any one Chat, so a Chat mounted again (switching
+ * Sessions in a pane) still sees a send in flight and its failure.
  *
- * A submission's content leaves the draft once it is accepted, or once a send that got no
- * response shows up in the history. Content is only taken off the start of the draft, and never
- * after the draft was emptied in between: what the user typed after that is new.
+ * Sending takes the submitted content out of the draft at once and keeps it here with its Files.
+ * Success needs nothing more. A failure puts it back in front of whatever the draft holds then.
+ * A send that got no response is remembered until its message shows up in the loaded history:
+ * then the notice goes, and the restored content leaves the draft if the draft still starts with
+ * it. A new send, an emptied draft or a deleted Session ends that record.
  */
-interface Submission {
-  submitted: ComposerDraft
-  /** The draft was empty at some point after this submission. */
-  emptied: boolean
+export interface SubmittedContent {
+  draft: ComposerDraft
+  files: readonly { ref: string; file: File }[]
+}
+
+interface FailedSend {
+  failure: SendFailure | null
+  content: SubmittedContent
+  /** Set for a send without a response, which may still have arrived. */
   clientMessageId?: string
 }
 
 interface SessionSends {
-  inFlight: Submission | null
-  /** Sends without a response that the history may still confirm, oldest first. */
-  unconfirmed: Submission[]
-  failure: { failure: SendFailure; clientMessageId?: string } | null
+  inFlight: SubmittedContent | null
+  failed: FailedSend | null
 }
 
 export interface SessionSendState {
   sending: boolean
   failure: SendFailure | null
-  unconfirmedIds: readonly string[]
+  /** The send without a response that its message in the history would confirm. */
+  unconfirmedId: string | null
 }
 
-/** The mounted composer of a Session: it takes submitted content off its live editor. */
-export type LiveComposerRelease = (submitted: ComposerDraft) => void
+/** The mounted composer of a Session puts content back into, or takes it out of, its editor. */
+export interface LiveComposer {
+  restore(content: SubmittedContent): void
+  removeConfirmed(content: SubmittedContent): void
+}
 
 const sessions = new Map<string, SessionSends>()
 const snapshots = new Map<string, SessionSendState>()
-const live = new Map<string, LiveComposerRelease>()
+const live = new Map<string, LiveComposer>()
 const listeners = new Set<() => void>()
-const IDLE: SessionSendState = { sending: false, failure: null, unconfirmedIds: [] }
-
-function entry(sessionId: string): SessionSends {
-  let value = sessions.get(sessionId)
-  if (!value) sessions.set(sessionId, value = { inFlight: null, unconfirmed: [], failure: null })
-  return value
-}
+const IDLE: SessionSendState = { sending: false, failure: null, unconfirmedId: null }
 
 function changed(sessionId: string) {
   const value = sessions.get(sessionId)
-  if (value && !value.inFlight && !value.unconfirmed.length && !value.failure) sessions.delete(sessionId)
+  if (value && !value.inFlight && !value.failed) sessions.delete(sessionId)
   snapshots.delete(sessionId)
   for (const listener of [...listeners]) listener()
 }
@@ -60,8 +63,8 @@ export function getSessionSendState(sessionId: string): SessionSendState {
   let snapshot = snapshots.get(sessionId)
   if (!snapshot) snapshots.set(sessionId, snapshot = {
     sending: !!value.inFlight,
-    failure: value.failure?.failure ?? null,
-    unconfirmedIds: value.unconfirmed.flatMap(item => item.clientMessageId ? [item.clientMessageId] : []),
+    failure: value.failed?.failure ?? null,
+    unconfirmedId: value.failed?.clientMessageId ?? null,
   })
   return snapshot
 }
@@ -75,84 +78,105 @@ export function useSessionSendState(sessionId: string): SessionSendState {
   return useSyncExternalStore(subscribe, () => getSessionSendState(sessionId), () => IDLE)
 }
 
-/** Starts a send, or returns null while another send of this Session is in flight. */
-export function beginSubmission(sessionId: string, submitted: ComposerDraft): Submission | null {
-  const value = entry(sessionId)
-  if (value.inFlight) return null
-  value.inFlight = { submitted, emptied: false }
+/**
+ * Starts a send of `content`, which the caller then takes out of the draft. Returns null while
+ * another send of this Session is in flight. A new send ends the record of an earlier failure.
+ */
+export function beginSubmission(sessionId: string, content: SubmittedContent): SubmittedContent | null {
+  let value = sessions.get(sessionId)
+  if (value?.inFlight) return null
+  if (!value) sessions.set(sessionId, value = { inFlight: null, failed: null })
+  value.inFlight = content
+  value.failed = null
   changed(sessionId)
-  return value.inFlight
+  return content
 }
 
-export function finishSubmission(sessionId: string, submission: Submission, result: SendResult) {
-  const value = entry(sessionId)
-  if (value.inFlight === submission) value.inFlight = null
-  if (result.accepted) {
-    value.failure = null
-    changed(sessionId)
-    release(sessionId, submission)
-    return
-  }
-  const failure = result.failure
-  if (failure?.kind === 'network' && failure.clientMessageId) {
-    value.unconfirmed.push({ ...submission, clientMessageId: failure.clientMessageId })
-  }
-  // A draft emptied meanwhile has nothing left to send again.
-  if (failure && !submission.emptied) value.failure = { failure, clientMessageId: failure.kind === 'network' ? failure.clientMessageId : undefined }
+export function finishSubmission(sessionId: string, content: SubmittedContent, result: SendResult) {
+  const value = sessions.get(sessionId)
+  if (!value || value.inFlight !== content) return
+  value.inFlight = null
+  if (result.accepted) { changed(sessionId); return }
+  const failure = result.failure ?? null
+  const clientMessageId = failure?.kind === 'network' ? failure.clientMessageId : undefined
+  value.failed = failure ? { failure, content, clientMessageId } : null
   changed(sessionId)
+  const composer = live.get(sessionId)
+  if (composer) composer.restore(content)
+  else restoreToStoredDraft(sessionId, content)
 }
 
-/** Every committed draft change of a Session's composer. */
+/** Every committed draft change of a Session's composer: an emptied draft ends the failure record. */
 export function noteDraftChange(sessionId: string, draft: ComposerDraft) {
   const value = sessions.get(sessionId)
-  if (!value || serializeComposerDraft(draft).length > 0) return
-  if (value.inFlight) value.inFlight.emptied = true
-  for (const item of value.unconfirmed) item.emptied = true
-  if (value.failure) value.failure = null
+  if (!value?.failed || serializeComposerDraft(draft).length > 0) return
+  value.failed = null
   changed(sessionId)
 }
 
-/** A send without a response turned up in the history: it arrived after all. */
+/** The send without a response turned up in the history: it arrived after all. */
 export function confirmDelivered(sessionId: string, clientMessageId: string) {
   const value = sessions.get(sessionId)
-  const index = value?.unconfirmed.findIndex(item => item.clientMessageId === clientMessageId) ?? -1
-  if (!value || index < 0) return
-  const [submission] = value.unconfirmed.splice(index, 1)
-  if (value.failure?.clientMessageId === clientMessageId) value.failure = null
+  const failed = value?.failed
+  if (!value || !failed || failed.clientMessageId !== clientMessageId) return
+  value.failed = null
   changed(sessionId)
-  release(sessionId, submission)
+  const composer = live.get(sessionId)
+  if (composer) composer.removeConfirmed(failed.content)
+  else removeFromStoredDraft(sessionId, failed.content)
 }
 
-export function registerLiveComposer(sessionId: string, handle: LiveComposerRelease): () => void {
-  live.set(sessionId, handle)
-  return () => { if (live.get(sessionId) === handle) live.delete(sessionId) }
+/** The Session was deleted; nothing of its sends is useful any more. */
+export function forgetSessionSends(sessionId: string) {
+  if (!sessions.delete(sessionId)) return
+  changed(sessionId)
 }
 
-function release(sessionId: string, submission: Submission) {
-  if (submission.emptied) return
-  const handle = live.get(sessionId)
-  if (handle) handle(submission.submitted)
-  else releaseFromStoredDraft(sessionId, submission.submitted)
+export function registerLiveComposer(sessionId: string, composer: LiveComposer): () => void {
+  live.set(sessionId, composer)
+  return () => { if (live.get(sessionId) === composer) live.delete(sessionId) }
 }
 
-/** Takes submitted content off the saved draft of a Session that has no mounted composer. */
-export function releaseFromStoredDraft(sessionId: string, submitted: ComposerDraft) {
-  try {
-    const remainder = removeSubmittedDraft(loadComposerDraft(sessionId), submitted)
-    if (!remainder) return
-    releaseSubmittedFiles(sessionId, submitted, remainder)
-    if (serializeComposerDraft(remainder).length === 0) clearComposerDraft(sessionId)
-    else persistComposerDraft(sessionId, remainder)
-  } catch (error) {
-    console.error('Failed to update the saved draft after a send:', error)
-  }
+/** Gives the submitted Files back to the Session's page-memory attachments. */
+export function restoreSubmittedFiles(sessionId: string, content: SubmittedContent) {
+  for (const { ref, file } of content.files) setMessageAttachmentFile(sessionId, ref, file)
 }
 
-/** Page-memory Files of submitted attachments that are no longer in the draft. */
-export function releaseSubmittedFiles(sessionId: string, submitted: ComposerDraft, remainder: ComposerDraft) {
-  if (serializeComposerDraft(remainder).length === 0) { clearMessageAttachmentDraft(sessionId); return }
+/** Releases the Files of confirmed content that the draft no longer holds. */
+export function releaseConfirmedFiles(sessionId: string, content: SubmittedContent, remainder: ComposerDraft) {
   const kept = new Set(remainder.segments.flatMap(segment => segment.type === 'attachment' ? [segment.ref] : []))
-  for (const segment of submitted.segments) {
-    if (segment.type === 'attachment' && !kept.has(segment.ref)) removeMessageAttachmentDraft(sessionId, segment.ref)
+  for (const { ref } of content.files) if (!kept.has(ref)) removeMessageAttachmentDraft(sessionId, ref)
+}
+
+function saveDraft(sessionId: string, draft: ComposerDraft) {
+  if (serializeComposerDraft(draft).length === 0) clearComposerDraft(sessionId)
+  else persistComposerDraft(sessionId, draft)
+}
+
+/** A failed send of a Session without a mounted composer goes back into its saved draft. */
+export function restoreToStoredDraft(sessionId: string, content: SubmittedContent) {
+  try {
+    restoreSubmittedFiles(sessionId, content)
+    saveDraft(sessionId, prependSubmittedDraft(content.draft, loadComposerDraft(sessionId)).draft)
+  } catch (error) {
+    console.error('Failed to restore an unsent message to the saved draft:', error)
   }
+}
+
+function removeFromStoredDraft(sessionId: string, content: SubmittedContent) {
+  try {
+    const remainder = removeSubmittedDraft(loadComposerDraft(sessionId), content.draft)
+    if (!remainder) return
+    releaseConfirmedFiles(sessionId, content, remainder)
+    saveDraft(sessionId, remainder)
+  } catch (error) {
+    console.error('Failed to update the saved draft after a send arrived:', error)
+  }
+}
+
+// A send in flight holds content that is in no draft: an update reload would lose it.
+if (typeof window !== 'undefined') {
+  window.addEventListener(BEFORE_UPDATE_RELOAD, event => {
+    if ([...sessions.values()].some(value => value.inFlight)) event.preventDefault()
+  })
 }

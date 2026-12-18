@@ -2127,15 +2127,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return () => controller.abort()
   }, [contextWindow, mergeConfirmedSettings, sessionId, sessionRecord?.modelKey, webUiIdentityMode])
 
-  // Sends that got no response may still have arrived: once one shows up in the history or the
-  // queue, the composer drops it from the draft.
-  const { unconfirmedIds } = useSessionSendState(sessionId)
-  const arrivedSendIds = useMemo(() => {
-    if (!unconfirmedIds.length) return []
-    const seen = new Set([...activeMessages, ...queuedMessages].filter(message => !message.__meta?.optimistic).map(getClientMessageId))
-    return unconfirmedIds.filter(id => seen.has(id))
-  }, [activeMessages, queuedMessages, unconfirmedIds])
-  useEffect(() => { for (const id of arrivedSendIds) confirmDelivered(sessionId, id) }, [arrivedSendIds, sessionId])
+  // A send that got no response may still have arrived: once its message is among the loaded
+  // rows (active history, the queue or loaded pages of continuous history), it is confirmed.
+  const { unconfirmedId } = useSessionSendState(sessionId)
+  const unsentArrived = useMemo(() => !!unconfirmedId
+    && [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === unconfirmedId)),
+  [activeMessages, continuousMessages, queuedMessages, unconfirmedId])
+  useEffect(() => { if (unsentArrived && unconfirmedId) confirmDelivered(sessionId, unconfirmedId) }, [sessionId, unconfirmedId, unsentArrived])
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
   // A request failure reads as one card: its own card carries Retry (Continue), and the status row

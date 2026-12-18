@@ -38,6 +38,7 @@ import {
   reconcileHistoryMessage,
 } from '../chatHistoryState'
 import { t } from '../i18n/core'
+import { forgetSessionSends } from '../composerSubmissions'
 
 const HISTORY_BOOTSTRAP_TAIL_LENGTH = CHAT_BOOTSTRAP_TAIL_LENGTH
 // 'around' replaces the loaded pages with two pages surrounding a chosen seq (a turn jump).
@@ -1029,6 +1030,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             historyRefreshTimeoutRef.current = null
           }
           setSessionMissing(true)
+          forgetSessionSends(sessionId)
           setToolCallActivity(undefined)
           setSessionBusy(false)
           setSessionQueueLength(0)

@@ -2,92 +2,110 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 
+const values = new Map()
+globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) }
+// The store guards update reloads through a window event.
+globalThis.window = new EventTarget()
+
 // One bundle, so the store, the draft storage and the attachment owners are the same modules.
 const result = await build({
-  stdin: { contents: "export * from './composerSubmissions.ts'; export * from './composerDraft.ts'; export * from './messageAttachmentDrafts.ts'", resolveDir: new URL('../src/', import.meta.url).pathname, loader: 'ts' },
+  stdin: { contents: "export * from './composerSubmissions.ts'; export * from './composerDraft.ts'; export * from './messageAttachmentDrafts.ts'; export { BEFORE_UPDATE_RELOAD } from './updateReload.ts'", resolveDir: new URL('../src/', import.meta.url).pathname, loader: 'ts' },
   bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
 })
 const {
-  beginSubmission, finishSubmission, noteDraftChange, confirmDelivered, registerLiveComposer, getSessionSendState,
-  makeComposerDraft, makePlainComposerDraft, loadComposerDraft, persistComposerDraft, serializeComposerDraft,
-  createMessageAttachmentDrafts, getMessageAttachmentFile, removeMessageAttachmentDraft,
+  beginSubmission, finishSubmission, noteDraftChange, confirmDelivered, forgetSessionSends, getSessionSendState,
+  makePlainComposerDraft, makeComposerDraft, loadComposerDraft, persistComposerDraft, serializeComposerDraft,
+  createMessageAttachmentDrafts, getMessageAttachmentFile, removeMessageAttachmentDraft, noteMessageAttachmentRefs,
+  BEFORE_UPDATE_RELOAD,
 } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 
-const values = new Map()
-globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) }
-const text = value => makePlainComposerDraft(value)
+const text = value => ({ draft: makePlainComposerDraft(value), files: [] })
 const saved = session => serializeComposerDraft(loadComposerDraft(session))
 const network = id => ({ accepted: false, failure: { kind: 'network', clientMessageId: id } })
+const updateReloadAllowed = () => window.dispatchEvent(new Event(BEFORE_UPDATE_RELOAD, { cancelable: true }))
 
-test('one send per Session at a time, also for a composer mounted again meanwhile', () => {
+test('one send per Session at a time, also for a composer mounted again meanwhile; an update reload waits for it', () => {
   const first = beginSubmission('s-busy', text('hello'))
   assert.ok(first)
   assert.equal(getSessionSendState('s-busy').sending, true)
   assert.equal(beginSubmission('s-busy', text('hello')), null)
+  assert.equal(updateReloadAllowed(), false, 'the sent text is in no draft while in flight')
   finishSubmission('s-busy', first, { accepted: true })
   assert.equal(getSessionSendState('s-busy').sending, false)
+  assert.equal(updateReloadAllowed(), true)
+  assert.equal(saved('s-busy'), '', 'success leaves the draft alone')
 })
 
-test('an answer after unmount edits the saved draft, and a mounted composer gets it instead', () => {
-  persistComposerDraft('s-saved', text('prefix tail more'))
-  const unmounted = beginSubmission('s-saved', text('prefix'))
-  finishSubmission('s-saved', unmounted, { accepted: true })
-  assert.equal(saved('s-saved'), 'tail more')
-
-  const released = []
-  const unregister = registerLiveComposer('s-saved', submitted => released.push(serializeComposerDraft(submitted)))
-  const mounted = beginSubmission('s-saved', text('tail'))
-  finishSubmission('s-saved', mounted, { accepted: true })
-  unregister()
-  assert.deepEqual(released, ['tail'])
-  assert.equal(saved('s-saved'), 'tail more', 'the live composer owns the draft')
+test('a failure after switching away goes back in front of the saved draft, with its files', () => {
+  persistComposerDraft('s-away', makePlainComposerDraft('written meanwhile'))
+  const file = new File(['x'], 'a.txt')
+  const content = { draft: makeComposerDraft([{ type: 'text', text: 'prefix ' }, { type: 'attachment', ref: 'attachment1', name: 'a.txt', mimeType: '', size: 1 }]), files: [{ ref: 'attachment1', file }] }
+  const submission = beginSubmission('s-away', content)
+  finishSubmission('s-away', submission, network('id-away'))
+  assert.equal(saved('s-away'), 'prefix <attachment-ref ref="attachment1" />\nwritten meanwhile')
+  assert.equal(getMessageAttachmentFile('s-away', 'attachment1'), file)
+  assert.equal(getSessionSendState('s-away').failure.kind, 'network')
 })
 
-test('a draft emptied during the send keeps what was typed afterwards', () => {
-  const submission = beginSubmission('s-empty', text('yes'))
-  noteDraftChange('s-empty', text(''))
-  persistComposerDraft('s-empty', text('yesterday'))
-  finishSubmission('s-empty', submission, { accepted: true })
-  assert.equal(saved('s-empty'), 'yesterday')
+test('a resend of the same text ends the earlier record, so its late arrival removes nothing', () => {
+  const first = beginSubmission('s-retry', text('yes'))
+  finishSubmission('s-retry', first, network('id-1'))
+  assert.equal(saved('s-retry'), 'yes')
+  persistComposerDraft('s-retry', makePlainComposerDraft('')) // the composer sends it again
+  const second = beginSubmission('s-retry', text('yes'))
+  assert.equal(getSessionSendState('s-retry').unconfirmedId, null)
+  persistComposerDraft('s-retry', makePlainComposerDraft('yesterday'))
+  confirmDelivered('s-retry', 'id-1')
+  finishSubmission('s-retry', second, { accepted: true })
+  assert.equal(saved('s-retry'), 'yesterday')
 })
 
-test('every send without a response can still be confirmed; the notice follows the latest', () => {
-  persistComposerDraft('s-two', text('letterA letterB'))
-  const first = beginSubmission('s-two', text('letterA'))
-  finishSubmission('s-two', first, network('id-a'))
-  const second = beginSubmission('s-two', text('letterA letterB'))
-  finishSubmission('s-two', second, network('id-b'))
-  assert.deepEqual(getSessionSendState('s-two').unconfirmedIds, ['id-a', 'id-b'])
-  assert.equal(getSessionSendState('s-two').failure.kind, 'network')
+test('an arrived send leaves the draft only while the draft starts with exactly it', () => {
+  const first = beginSubmission('s-arrive', text('start'))
+  finishSubmission('s-arrive', first, network('id-start'))
+  persistComposerDraft('s-arrive', makePlainComposerDraft('start\nend'))
+  confirmDelivered('s-arrive', 'id-start')
+  assert.equal(saved('s-arrive'), 'end')
+  assert.equal(getSessionSendState('s-arrive').failure, null)
 
-  confirmDelivered('s-two', 'id-a')
-  assert.equal(saved('s-two'), 'letterB', 'only the first message leaves the draft')
-  assert.deepEqual(getSessionSendState('s-two').unconfirmedIds, ['id-b'])
-  assert.ok(getSessionSendState('s-two').failure, 'the notice belongs to the later send')
-  confirmDelivered('s-two', 'id-b')
-  assert.equal(getSessionSendState('s-two').failure, null)
-  assert.equal(saved('s-two'), 'letterB', 'the later send no longer starts the draft')
+  const again = beginSubmission('s-arrive', text('love'))
+  finishSubmission('s-arrive', again, network('id-love'))
+  persistComposerDraft('s-arrive', makePlainComposerDraft('lovely'))
+  confirmDelivered('s-arrive', 'id-love')
+  assert.equal(saved('s-arrive'), 'lovely', 'a word that starts the same is not the sent text')
 })
 
-test('emptying the draft clears the notice, and a later confirmation leaves new text alone', () => {
-  persistComposerDraft('s-cleared', text('umbrella'))
-  const submission = beginSubmission('s-cleared', text('umbrella'))
-  finishSubmission('s-cleared', submission, network('id-c'))
-  assert.ok(getSessionSendState('s-cleared').failure)
-  noteDraftChange('s-cleared', text(''))
-  assert.equal(getSessionSendState('s-cleared').failure, null)
-  persistComposerDraft('s-cleared', text('umbrella stand'))
-  confirmDelivered('s-cleared', 'id-c')
-  assert.equal(saved('s-cleared'), 'umbrella stand')
+test('emptying the draft or deleting the Session ends the record', () => {
+  for (let index = 0; index < 500; index++) {
+    const submission = beginSubmission('s-many', text('note ' + index))
+    finishSubmission('s-many', submission, network('id-' + index))
+    noteDraftChange('s-many', makePlainComposerDraft(''))
+  }
+  assert.deepEqual(getSessionSendState('s-many'), { sending: false, failure: null, unconfirmedId: null })
+
+  const submission = beginSubmission('s-gone', text('bye'))
+  finishSubmission('s-gone', submission, network('id-gone'))
+  forgetSessionSends('s-gone')
+  assert.equal(getSessionSendState('s-gone').failure, null)
 })
 
-test('attachment refs are never handed out twice in a page', () => {
+test('a refused send without a failure to show still comes back', () => {
+  const submission = beginSubmission('s-frozen', text('hello'))
+  finishSubmission('s-frozen', submission, { accepted: false })
+  assert.equal(saved('s-frozen'), 'hello')
+  assert.equal(getSessionSendState('s-frozen').failure, null)
+})
+
+test('attachment refs are never handed out twice, also after loading a saved draft', () => {
   const file = name => new File(['x'], name)
   const [first] = createMessageAttachmentDrafts('s-refs', [file('public.txt')])
   assert.equal(first.ref, 'attachment1')
   removeMessageAttachmentDraft('s-refs', 'attachment1')
   const [second] = createMessageAttachmentDrafts('s-refs', [file('private.txt')])
   assert.equal(second.ref, 'attachment2', 'undo may still restore attachment1')
-  assert.equal(getMessageAttachmentFile('s-refs', 'attachment1'), undefined)
-  assert.ok(makeComposerDraft([{ type: 'attachment', ref: second.ref, name: 'private.txt', mimeType: '', size: 1 }]))
+
+  // After a reload the saved chip has no File; once removed, undo can still restore it.
+  noteMessageAttachmentRefs('s-reloaded', ['attachment1'])
+  const [next] = createMessageAttachmentDrafts('s-reloaded', [file('private.txt')])
+  assert.equal(next.ref, 'attachment2')
 })

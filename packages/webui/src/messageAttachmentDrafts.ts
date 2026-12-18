@@ -29,6 +29,15 @@ export function createMessageAttachmentDrafts(sessionId: string, files: readonly
   return drafts
 }
 
+/**
+ * Marks refs of a draft loaded from storage as taken. An editor's undo history lasts only for the
+ * page, so the refs it can bring back were either loaded or handed out in this page.
+ */
+export function noteMessageAttachmentRefs(sessionId: string, refs: readonly string[]): void {
+  const highest = Math.max(0, ...refs.map(ref => Number(/^attachment(\d+)$/.exec(ref)?.[1] || 0)))
+  if (highest > (allocatedRefNumbers.get(sessionId) ?? 0)) allocatedRefNumbers.set(sessionId, highest)
+}
+
 export function getMessageAttachmentFile(sessionId: string, ref: string): File | undefined {
   return attachmentDrafts.get(sessionId)?.get(ref)
 }
