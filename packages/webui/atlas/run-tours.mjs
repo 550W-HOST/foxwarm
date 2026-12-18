@@ -70,6 +70,28 @@ function sessionHelpers(api) {
 
 export async function runTours({ names, attach, log = console.log } = {}) {
   const tours = await loadTours(names)
+  // Main runs in a process group of its own, so a signal to this process doesn't reach it:
+  // close what was started on every way out, including SIGTERM from the generator's timeout.
+  const owned = { extra: [] }
+  let closing
+  const close = () => closing ||= (async () => {
+    for (const release of owned.extra) await release().catch(error => log(`Cleaning up: ${error.message}`))
+    await owned.browser?.close().catch(error => log(`Closing the browser: ${error.message}`))
+    await owned.tidepool?.close().catch(error => log(`Stopping Tidepool: ${error.message}`))
+  })()
+  const interrupt = signal => { log(`Stopping on ${signal}`); close().finally(() => process.exit(1)) }
+  process.once('SIGTERM', interrupt)
+  process.once('SIGINT', interrupt)
+  try {
+    return await runWith(tours, attach, log, owned)
+  } finally {
+    process.off('SIGTERM', interrupt)
+    process.off('SIGINT', interrupt)
+    await close()
+  }
+}
+
+async function runWith(tours, attach, log, owned) {
   let tidepool
   if (attach) {
     const served = JSON.parse(await readFile(attach, 'utf8'))
@@ -85,34 +107,32 @@ export async function runTours({ names, attach, log = console.log } = {}) {
     log('Starting Tidepool (about a minute and a half)')
     tidepool = await startTidepool({ log: () => {}, turns: context => all.flatMap(tour => tour.module.turns?.(context) || []) })
   }
+  owned.tidepool = tidepool
   Object.assign(tidepool, sessionHelpers(tidepool.api))
-  const browser = await launchBrowser()
+  const browser = owned.browser = await launchBrowser()
   const failures = []
-  try {
-    for (const tour of tours) {
-      log(`Tour ${tour.name}`)
-      const pages = []
-      const t = {
-        tidepool,
-        browser,
-        workspace: tidepool.workspace || join(tidepool.root || '', 'work/tidepool'),
-        async open(options) { const page = await openPage(browser, tidepool, options); pages.push(page); return page },
-        async step(label, action) {
-          try { await action() } catch (error) {
-            failures.push(`${tour.name}: ${label}: ${error.message}`)
-            log(`  FAILED ${label}: ${error.stack || error}`)
-          }
-        },
-      }
-      try { await tour.module.default(t) } catch (error) {
-        failures.push(`${tour.name}: ${error.message}`)
-        log(`  FAILED ${tour.name}: ${error.stack || error}`)
-      }
-      for (const page of pages) await page.closeContext?.().catch(() => {})
+  for (const tour of tours) {
+    log(`Tour ${tour.name}`)
+    const pages = []
+    const t = {
+      tidepool,
+      browser,
+      workspace: tidepool.workspace || join(tidepool.root || '', 'work/tidepool'),
+      async open(options) { const page = await openPage(browser, tidepool, options); pages.push(page); return page },
+      // Also runs when the runner is stopped mid-tour; it must tolerate running twice.
+      closeOnExit(release) { owned.extra.push(release) },
+      async step(label, action) {
+        try { await action() } catch (error) {
+          failures.push(`${tour.name}: ${label}: ${error.message}`)
+          log(`  FAILED ${label}: ${error.stack || error}`)
+        }
+      },
     }
-  } finally {
-    await browser.close()
-    await tidepool.close()
+    try { await tour.module.default(t) } catch (error) {
+      failures.push(`${tour.name}: ${error.message}`)
+      log(`  FAILED ${tour.name}: ${error.stack || error}`)
+    }
+    for (const page of pages) await page.closeContext?.().catch(() => {})
   }
   return failures
 }

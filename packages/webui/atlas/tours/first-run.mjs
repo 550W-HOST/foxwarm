@@ -26,6 +26,7 @@ export default async function firstRun(t) {
   for (const [locale, device] of [['en', 'desktop'], ['zh-CN', 'phone']]) {
     const root = await mkdtemp(join(process.env.FOXWARM_TEST_TEMP_ROOT || tmpdir(), 'fw-atlas-first-'))
     const host = await startMain({ dataRoot: root, providerUrl: tidepool.modelUrl || 'http://127.0.0.1:9/v1', models: false })
+    t.closeOnExit(async () => { await stopMain(host); await rm(root, { recursive: true, force: true }) })
     const installation = { baseUrl: host.baseUrl, token: demoToken }
     try {
       const page = await openPage(browser, installation, { locale, device, signedIn: false })

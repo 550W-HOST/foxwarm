@@ -4,11 +4,13 @@
 //
 //   npm run atlas -- --out <dir> [options]
 //
-//   --out <dir>          output directory (required); replaced on each run
+//   --out <dir>          output directory (required); replaced on each run, so it must be
+//                        empty, missing or an earlier atlas
 //   --journeys J03,J05   only these journeys (default: all)
 //   --tours a,b | none   tours to run (default: every tour a selected journey uses)
 //   --tests a,b | none   test files to run (default: every test a selected journey uses)
-//   --raw <dir>          where tours and tests write screenshots (default: <out>.raw)
+//   --raw <dir>          where tours and tests write screenshots (default: <out>.raw); cleared
+//                        before a run, so it must be empty, missing or an earlier raw directory
 //   --render-only        reuse the screenshots already in --raw; run nothing
 //   --parallel <n>       browser tests to run at once (default: 1; at most 2)
 //
@@ -18,7 +20,8 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import yaml from 'js-yaml'
 import { renderHtml } from './render-html.mjs'
 import { renderMarkdown } from './render-markdown.mjs'
@@ -61,6 +64,22 @@ function parseArgs(argv) {
   return options
 }
 
+const within = (path, parent) => { const rel = relative(parent, path); return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel)) }
+
+// Both directories are deleted and recreated, so they may hold nothing but the atlas's own
+// output: they can't overlap, contain the checkout or the home directory, or hold other files.
+// A re-render reads --raw and leaves it alone.
+export async function checkDirectories({ out, raw, renderOnly }) {
+  if (within(out, raw) || within(raw, out)) throw new Error(`--out ${out} and --raw ${raw} must be separate directories, neither inside the other`)
+  const cleared = [['--out', out, 'atlas.json'], ...(renderOnly ? [] : [['--raw', raw, '_logs']])]
+  for (const [flag, dir, marker] of cleared) {
+    for (const keep of [repoRoot, process.cwd(), homedir()]) if (within(keep, dir)) throw new Error(`${flag} ${dir} contains ${keep}; choose a directory of its own`)
+    if (!existsSync(dir)) continue
+    const entries = await readdir(dir)
+    if (entries.length && !entries.includes(marker)) throw new Error(`${flag} ${dir} has other files and no ${marker}; choose an empty or new directory`)
+  }
+}
+
 const sourcesOf = journeys => journeys.flatMap(journey => journey.steps.flatMap(step => step.sources || []))
 
 function run(command, args, { env, log, timeoutMs }) {
@@ -68,8 +87,16 @@ function run(command, args, { env, log, timeoutMs }) {
     const child = spawn(command, args, { cwd: repoRoot, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     child.stdout.on('data', bytes => log.write(bytes))
     child.stderr.on('data', bytes => log.write(bytes))
-    const timer = timeoutMs && setTimeout(() => { log.write(`\nTimed out after ${timeoutMs / 1000}s\n`); try { process.kill(-child.pid, 'SIGKILL') } catch {} }, timeoutMs)
-    child.on('close', code => { clearTimeout(timer); done(code) })
+    // On timeout, SIGTERM first: the tour runner then stops the Main and browser it started,
+    // which run in process groups of their own. SIGKILL follows if it doesn't exit.
+    let kill
+    const signal = name => { try { process.kill(-child.pid, name) } catch {} }
+    const timer = timeoutMs && setTimeout(() => {
+      log.write(`\nTimed out after ${timeoutMs / 1000}s\n`)
+      signal('SIGTERM')
+      kill = setTimeout(() => signal('SIGKILL'), 45_000)
+    }, timeoutMs)
+    child.on('close', code => { clearTimeout(timer); clearTimeout(kill); done(code) })
   })
 }
 
@@ -105,7 +132,7 @@ async function runSources(options, journeys, commit) {
   }
   if (tests.length) console.log(`Tests: ${tests.length}`)
   await Promise.all(Array.from({ length: options.parallel }, worker))
-  await writeFile(join(options.raw, '_logs/results.json'), JSON.stringify(results, null, 2) + '\n')
+  await writeFile(join(options.raw, '_logs/run.json'), JSON.stringify({ commit, results }, null, 2) + '\n')
   return results
 }
 
@@ -122,18 +149,19 @@ const globToRegExp = glob => new RegExp(`^${glob.split('*').map(part => part.rep
 const humanize = stem => stem.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
 
 // Screenshots from tests that use page.screenshot() directly carry no record; the manifest's
-// `shots` patterns place them and their names suggest the variant.
-function inferRecord(stem, size, test, commit) {
+// `shots` patterns place them and their names suggest the variant. A source's `mode` states
+// it where the name doesn't. The viewport is unknown; the image size is kept instead.
+function inferRecord(stem, size, source, commit) {
   const lower = stem.toLowerCase()
   const phone = /(^|[-_])(mobile|phone|narrow|390)([-_]|$)/.test(lower)
   return {
     caption: humanize(stem),
     locale: /(^|[-_])zh(-cn)?([-_]|$)/.test(lower) ? 'zh-CN' : 'en',
     device: phone ? 'phone' : 'desktop',
-    mode: /simple/.test(lower) ? 'simple' : 'full',
+    mode: source.mode || (/simple/.test(lower) ? 'simple' : 'full'),
     theme: /dark/.test(lower) ? 'dark' : 'light',
-    viewport: { width: size.width, height: size.height },
-    source: `packages/webui/test/${test}`,
+    imageSize: { width: size.width, height: size.height },
+    source: `packages/webui/test/${source.test}`,
     commit,
     inferred: true,
   }
@@ -145,7 +173,7 @@ async function collect(raw, journeys, commit) {
   for (const journey of journeys) {
     for (const step of journey.steps) {
       for (const source of step.sources || []) {
-        if (source.test && source.shots) testPatterns.push({ dir: source.test.replace(/\.mjs$/, ''), test: source.test, patterns: source.shots.map(globToRegExp), key: `${journey.id}.${step.id}` })
+        if (source.test && source.shots) testPatterns.push({ dir: source.test.replace(/\.mjs$/, ''), source, patterns: source.shots.map(globToRegExp), key: `${journey.id}.${step.id}` })
       }
     }
   }
@@ -168,7 +196,7 @@ async function collect(raw, journeys, commit) {
       const match = testPatterns.find(entry => entry.dir === dir && entry.patterns.some(pattern => pattern.test(stem)))
       if (!match) { unassigned.push({ raw: file, reason: 'no journey step lists it' }); continue }
       const size = await pngSize(file)
-      byStep.get(match.key).shots.push({ ...inferRecord(stem, size, match.test, commit), raw: file, sourceDir: dir, stem })
+      byStep.get(match.key).shots.push({ ...inferRecord(stem, size, match.source, commit), raw: file, sourceDir: dir, stem })
     }
   }
   return { byStep, unassigned }
@@ -219,10 +247,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const all = await loadJourneys()
   const journeys = options.journeys ? all.filter(journey => options.journeys.includes(journey.id)) : all
   if (!journeys.length) throw new Error('No journeys selected')
-  const commit = gitCommit()
-  let results = []
-  if (!options.renderOnly) results = await runSources(options, journeys, commit)
-  else if (existsSync(join(options.raw, '_logs/results.json'))) results = JSON.parse(await readFile(join(options.raw, '_logs/results.json'), 'utf8'))
+  await checkDirectories(options)
+  // A re-render keeps the commit the screenshots were taken at; unknown when the raw
+  // directory doesn't record it.
+  let commit = '', results = []
+  if (!options.renderOnly) results = await runSources(options, journeys, commit = gitCommit())
+  else if (!existsSync(options.raw)) throw new Error(`--raw ${options.raw} doesn't exist; nothing to render`)
+  else if (existsSync(join(options.raw, '_logs/run.json'))) ({ commit, results } = JSON.parse(await readFile(join(options.raw, '_logs/run.json'), 'utf8')))
   const model = await buildAtlas({ out: options.out, raw: options.raw, journeys, commit, results })
   const shots = model.journeys.reduce((sum, journey) => sum + journey.steps.reduce((count, step) => count + step.shots.length, 0), 0)
   const empty = model.journeys.flatMap(journey => journey.steps.filter(step => !step.shots.length).map(step => `${journey.id}.${step.id}`))

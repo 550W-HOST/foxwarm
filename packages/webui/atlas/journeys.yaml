@@ -9,7 +9,10 @@
 #   tour: <name>          a tour script in tours/<name>.mjs that calls shot() for this step
 #   test: <file>          a browser e2e test under packages/webui/test; `shots` lists the
 #   shots: [<glob>...]    PNG names (without .png) it writes that belong to this step.
-# Tests that call shot() with this journey and step need no `shots` list.
+#   mode: simple          optional: these PNGs show simple mode although their names don't say so.
+# A PNG goes to the first step whose patterns match it, so keep patterns of one test disjoint.
+# Tests that call shot() with this journey and step need no `shots` list. The atlas runs the
+# tours a selected journey lists, so list every tour that shoots a step.
 # `behaviors` names files in docs/code-index/behaviors/ (without .md).
 
 journeys:
@@ -53,6 +56,7 @@ journeys:
           - tour: first-run
           - test: mainHostSimpleMode.e2e.mjs
             shots: ['*-simple-welcome']
+            mode: simple
 
   - id: J02
     slug: models
@@ -88,7 +92,7 @@ journeys:
         titleZh: 平台模型与额度（托管版）
         sources:
           - test: setupPlatformModels.e2e.mjs
-            shots: ['*']
+            shots: ['models-*']
 
   - id: J03
     slug: conversation
@@ -198,6 +202,7 @@ journeys:
         titleZh: 后台运行的命令
         sources:
           - tour: background
+          - tour: timeline
       - id: delegation
         title: Delegate to a child Session
         titleZh: 委派给子会话
@@ -243,6 +248,7 @@ journeys:
         title: Connect a chat app
         titleZh: 接入聊天软件
         sources:
+          - tour: management
           - test: mainHostChannels.e2e.mjs
             shots: ['channels-picker-*', 'channels-edit-*', 'channels-phone-*']
       - id: channel-message
@@ -301,7 +307,7 @@ journeys:
         title: Create an Agent
         titleZh: 创建 Agent
         sources:
-          - tour: agents
+          - tour: sessions
       - id: agent-detail
         title: An Agent's settings
         titleZh: Agent 设置
@@ -321,12 +327,14 @@ journeys:
         titleZh: 工具权限
         sources:
           - tour: management
+          - tour: agents
       - id: approval
         title: Approve a tool call
         titleZh: 审批工具调用
         sources:
           - test: mainHostSimpleMode.e2e.mjs
             shots: ['*-simple-approval-*']
+            mode: simple
       - id: transfers
         title: Export and import Agents
         titleZh: 导出与导入 Agent
@@ -439,6 +447,7 @@ journeys:
         sources:
           - test: mainHostSimpleMode.e2e.mjs
             shots: ['*-mobile']
+            mode: simple
 
   - id: J12
     slug: simple-full
@@ -454,6 +463,7 @@ journeys:
           - tour: simple
           - test: mainHostSimpleMode.e2e.mjs
             shots: ['*-simple-page', '*-child-view', '*-finished-chip*']
+            mode: simple
       - id: progress-cards
         title: Progress of background work
         titleZh: 后台工作进度卡
@@ -461,6 +471,7 @@ journeys:
           - tour: simple
           - test: mainHostSimpleMode.e2e.mjs
             shots: ['*-simple-page-cards-dock']
+            mode: simple
       - id: topics
         title: Topics
         titleZh: 话题
@@ -468,13 +479,14 @@ journeys:
           - tour: simple
           - test: mainHostSimpleMode.e2e.mjs
             shots: ['*-topic-list-menu']
+            mode: simple
       - id: switch-mode
         title: Switch between modes
         titleZh: 切换模式
         sources:
           - tour: simple
           - test: mainHostSimpleMode.e2e.mjs
-            shots: ['*-full-menu-switch']
+            shots: ['*-full-menu-switch', '*-phone-tools-switch']
 
   - id: J13
     slug: nodes
@@ -527,7 +539,7 @@ journeys:
         title: Review a change
         titleZh: 查看改动
         sources:
-          - tour: files
+          - tour: timeline
       - id: session-files
         title: Session files panel
         titleZh: 会话文件面板

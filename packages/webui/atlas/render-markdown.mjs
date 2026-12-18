@@ -5,7 +5,8 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const short = commit => (commit || '').slice(0, 10)
+const short = commit => commit ? commit.slice(0, 10) : 'unknown'
+const size = shot => shot.viewport ? `${shot.viewport.width}×${shot.viewport.height}` : shot.imageSize ? `image ${shot.imageSize.width}×${shot.imageSize.height}` : 'size unknown'
 const variant = shot => [shot.locale, shot.device, shot.mode, shot.theme].join(', ')
 const stepCount = journey => journey.steps.reduce((sum, step) => sum + step.shots.length, 0)
 
@@ -22,7 +23,8 @@ export async function renderMarkdown(out, model) {
     `Generated ${model.generatedAt} from commit ${short(model.commit)}. ${total} screenshots in ${model.journeys.length} journeys.`,
     '',
     'Each journey file lists its steps in order. Under each step, every screenshot is one line:',
-    'image path, caption, variant (locale, device, mode, theme), source and commit. Image paths are',
+    'image path, caption, variant (locale, device, mode, theme), viewport (or the image size when the',
+    'viewport is unknown), source and commit. Image paths are',
     'relative to this directory. Open `index.html` in a browser for the same atlas with filters.',
     'Journey and step IDs (`J03.streaming`) are stable and are shared with the reference library',
     'of comparable products. Behavior docs are under `docs/code-index/behaviors/` in the repository.',
@@ -52,7 +54,7 @@ export async function renderMarkdown(out, model) {
       lines.push(`Sources: ${step.sources.map(sourceLine).join('; ')}`, '')
       if (!step.shots.length) lines.push('No screenshots in this run.', '')
       for (const shot of step.shots) {
-        lines.push(`- \`${shot.image}\` — ${shot.caption} — ${variant(shot)}, ${shot.viewport?.width}×${shot.viewport?.height} — \`${shot.source}\` @ ${short(shot.commit)}${shot.inferred ? ' (variant inferred from the file name)' : ''}`)
+        lines.push(`- \`${shot.image}\` — ${shot.caption} — ${variant(shot)}, ${size(shot)} — \`${shot.source}\` @ ${short(shot.commit)}${shot.inferred ? ' (variant inferred from the file name)' : ''}`)
       }
       if (step.shots.length) lines.push('')
     }

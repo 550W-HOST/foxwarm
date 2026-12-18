@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
-const short = commit => (commit || '').slice(0, 10)
+const short = commit => commit ? commit.slice(0, 10) : 'unknown'
 const count = journey => journey.steps.reduce((sum, step) => sum + step.shots.length, 0)
 
 const CSS = `
@@ -60,8 +60,9 @@ const params = new URLSearchParams(location.search)
 const state = Object.fromEntries(FILTERS.map(name => [name, params.get(name) || stored[name] || 'all']))
 function apply() {
   for (const button of document.querySelectorAll('.filters button')) button.setAttribute('aria-pressed', String(state[button.dataset.filter] === button.dataset.value))
-  const matches = element => FILTERS.every(name => state[name] === 'all' || element.dataset[name] === state[name])
-  for (const figure of document.querySelectorAll('figure[data-locale]')) figure.classList.toggle('hidden', !matches(figure))
+  // Takes a figure's dataset or a card's thumbnail record: both carry the four variant fields.
+  const matches = variant => FILTERS.every(name => state[name] === 'all' || variant[name] === state[name])
+  for (const figure of document.querySelectorAll('figure[data-locale]')) figure.classList.toggle('hidden', !matches(figure.dataset))
   for (const step of document.querySelectorAll('.step')) {
     const any = step.querySelector('figure[data-locale]:not(.hidden)')
     step.querySelector('.filtered-empty')?.classList.toggle('hidden', !!any || !step.querySelector('figure[data-locale]'))
@@ -119,7 +120,7 @@ const page = ({ title, prefix, header, body }) => `<!doctype html>
 function figure(shot, prefix) {
   const narrow = shot.device === 'phone'
   const clipped = !narrow && shot.viewport?.width && shot.clip
-  const badges = [shot.locale, shot.device, shot.mode, shot.theme, shot.viewport ? `${shot.viewport.width}×${shot.viewport.height}` : ''].filter(Boolean)
+  const badges = [shot.locale, shot.device, shot.mode, shot.theme, shot.viewport ? `${shot.viewport.width}×${shot.viewport.height}` : shot.imageSize ? `image ${shot.imageSize.width}×${shot.imageSize.height}` : ''].filter(Boolean)
   return `<figure class="${narrow ? 'phone' : clipped ? 'clip' : ''}" data-locale="${escape(shot.locale)}" data-device="${escape(shot.device)}" data-mode="${escape(shot.mode)}" data-theme="${escape(shot.theme)}">
 <img loading="lazy" src="${prefix}${escape(shot.image)}" alt="${escape(shot.caption)}">
 <figcaption>${escape(shot.caption)}</figcaption>
