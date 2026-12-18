@@ -37,6 +37,9 @@ export default defineConfig({
         zh: { label: '简体中文', lang: 'zh-CN' }
       },
       sidebar: [
+        { label: 'Foxwarm Cloud', items: [
+          { label: 'Using Foxwarm Cloud', translations: { 'zh-CN': '使用帮助' }, slug: 'docs/cloud' }
+        ] },
         { label: 'Get started', translations: { 'zh-CN': '开始' }, items: [
           { label: 'Overview', translations: { 'zh-CN': '概览' }, slug: 'docs' },
           { label: 'Quick start', translations: { 'zh-CN': '快速开始' }, slug: 'docs/quick-start' },
