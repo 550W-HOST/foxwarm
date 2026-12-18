@@ -52,7 +52,9 @@ function ContextSize({ model, limits, onLimitChange }: ContextEditor & { model: 
         />
       </div>
       <div id={hintId} className="mt-1 text-[11px] text-fw-text-muted">
-        {t('platformModels.contextRange', { standard: formatCount(defaultContextLimit), max: formatCount(maxContextLimit) })}
+        {defaultContextLimit === maxContextLimit
+          ? t('platformModels.contextMax', { max: formatCount(maxContextLimit) })
+          : t('platformModels.contextRange', { standard: formatCount(defaultContextLimit), max: formatCount(maxContextLimit) })}
         {invalid && (
           <div role="alert" className="ml-auto mt-1 max-w-48 whitespace-normal text-fw-danger">
             {t('platformModels.contextInvalid', { max: formatCount(maxContextLimit), current: formatCount(model.contextLimit) })}

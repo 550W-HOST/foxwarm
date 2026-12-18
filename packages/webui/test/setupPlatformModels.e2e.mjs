@@ -204,8 +204,8 @@ test('a tenant with only platform models starts on the platform view with this w
   assert.deepEqual(
     await page.$$eval('[data-platform-model]', (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent))),
     [
-      ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), en.text('platformModels.contextRange', { standard: '272,000', max: '272,000' }), '$2.00', '$0.10', '$10.00'],
-      ['GPT-6 Lunaopenai/gpt-6-luna', en.text('platformModels.contextRange', { standard: '128,000', max: '128,000' }), '$0.125', '$0.0125', '$1.00'],
+      ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), en.text('platformModels.contextMax', { max: '272,000' }), '$2.00', '$0.10', '$10.00'],
+      ['GPT-6 Lunaopenai/gpt-6-luna', en.text('platformModels.contextMax', { max: '128,000' }), '$0.125', '$0.0125', '$1.00'],
       ['DeepSeek V4.1 Flashcloud/deepseek-v4.1-flash', en.text('platformModels.contextRange', { standard: '300,000', max: '1,000,000' }), '$0.30', '$0.006', '$1.20'],
       ['cloud/house-model', '—', '$1.00', '—', '$2.00'],
     ],
