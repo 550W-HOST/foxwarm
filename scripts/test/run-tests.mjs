@@ -153,6 +153,8 @@ function managedGroup() {
   const hosted = managedHostedSelection(managedFilter)
   if (hosted.notice) console.log(hosted.notice)
   const testArgs = filter => ['test', 'dotnet/Foxwarm.sln', '--no-restore', '--logger', 'console;verbosity=minimal',
+    '--blame-hang', '--blame-hang-timeout', '3m', '--blame-hang-dump-type', 'none',
+    '--results-directory', path.join(runBase, 'managed-results'),
     ...(filter ? ['--filter', filter] : []),
     '--', 'RunConfiguration.TreatNoTestsAsError=true']
   return {

@@ -236,6 +236,7 @@ jobs:
             ${{ runner.temp }}/foxwarm-test-artifacts/*/inventory.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/summary.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/logs/**/*.log
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/managed-results/**/Sequence_*.xml
             ${{ runner.temp }}/foxwarm-test-artifacts/*/screenshots/**/*
           if-no-files-found: ignore
           include-hidden-files: false
@@ -309,6 +310,7 @@ jobs:
             ${{ runner.temp }}/foxwarm-test-artifacts/*/inventory.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/summary.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/logs/**/*.log
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/managed-results/**/Sequence_*.xml
           if-no-files-found: ignore
           include-hidden-files: false
           retention-days: 7

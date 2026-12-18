@@ -47,17 +47,20 @@ public sealed partial class RequestPrefixTests
             });
         var owner = await manager.CreateNamedAsync("main", "dated", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
-        async Task Input(string text)
+        async Task Input(string text, int expectedRequests)
         {
             await owner.Registry.Ingress.EnqueueAsync(owner.Id, new QueueItem(
                 QueueItemType.User,
                 SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui", manager.Clock.Zone)
             ));
             await owner.StartProcessing().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
+            // Once the turn ends, a missing request would leave RequestAt waiting forever.
+            Assert.Equal(expectedRequests, peer.RequestCount);
         }
-        await Input("first");
+        await Input("first", 2);
         await manager.ChangeTimeZoneAsync(TimeZoneInfo.Utc);
-        await Input("second");
+        await Input("second", 3);
         using var before = JsonDocument.Parse((await peer.RequestAt(1)).Body);
         using var after = JsonDocument.Parse((await peer.RequestAt(2)).Body);
         var first = before.RootElement.GetProperty("input");
