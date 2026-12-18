@@ -141,9 +141,10 @@ try {
   }
   await send(main, 'OV:turn')
   const row = `[data-overview-session="${main}"]`
+  // Start each activity timeout after the scripted response, excluding queueing and retries.
+  const waitForCall = (key, tool) => until(() => requests.some(request => request.key === key && request.calls?.includes(tool)), `${key} ${tool} response`)
   const waitForAsk = async key => {
-    // Queue admission, the scripted 503 and its retry precede the response that can trigger an ask.
-    await until(() => requests.some(request => request.key === key && request.calls?.includes('write')), `${key} write response`)
+    await waitForCall(key, 'write')
     await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
   }
   await page.waitForSelector(`${row}[data-overview-activity="input"], ${row}[data-overview-activity="model"]`, { timeout: 10000 })
@@ -177,6 +178,7 @@ try {
   await until(() => holds.has('hold-watch'), 'the held request')
   await page.waitForSelector(`[data-overview-session="${watch}"][data-overview-activity="model"]`, { timeout: 10000 })
   await send(helper, 'OV:helper')
+  await waitForCall('helper', 'exec')
   await page.waitForSelector(`[data-overview-session="${helper}"][data-overview-activity="tool"]`, { timeout: 10000 })
   // The exec gives master a card with its kind and what runs there.
   await page.waitForSelector('[data-ov-anchor="node:master"]')
