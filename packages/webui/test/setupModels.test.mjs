@@ -106,6 +106,20 @@ function diffLineCount(before, after) {
   return changed
 }
 
+test('Overview recognizes request image limits and still lists custom provider fields', () => {
+  const raw = `providers:
+  relay:
+    providerType: openai-responses
+    maxRequestImageBytes: 1048576
+    maxRequestImages: 8
+    customFlag: true
+    models: [m]
+`
+  assert.deepEqual(mod.inspectModelsYaml(raw).otherEntries, [
+    { kind: 'providerExtra', key: 'relay', detail: 'customFlag' },
+  ])
+})
+
 test('provider idle Session lists preserve the distinction between inherited and empty', () => {
   const raw = `defaults:
   idleCompactSessions: &sessions ["*/main", "team/*"]

@@ -53,7 +53,7 @@ internal sealed class ImageRequestBudget(int maxBytes, int maxImages, bool label
         var data = SessionWait.Text(inline["data"]) ?? "";
         if (labelsOnly || data.Length > AvailableBytes)
         {
-            Omit(part, oversized: !labelsOnly);
+            Omit(part, oversized: !labelsOnly && data.Length > maxBytes);
             return;
         }
         // A legacy part without a safe dedup identity still consumes its own slot.

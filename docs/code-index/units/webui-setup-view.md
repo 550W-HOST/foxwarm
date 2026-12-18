@@ -45,6 +45,8 @@ Overview saves through the same raw `{ yaml }` request as the YAML editor. The s
 
 ## Behavior
 
+Overview recognizes both [request image limits](../threads/image-blob-lifecycle.md#d-image-request-budget) as built-in provider fields.
+
 Config-save feedback preserves the .NET `reload.available: false` restart notice after checking explicit `notApplied` and `restartRequired` results. The host capability `managedChannels: false` hides unavailable external-channel controls while retaining the host-provided explanation.
 
 - Models has an **Overview** / **YAML** view switch over one `models.yaml` text (first run shows a quiet **Edit YAML instead** link). Overview edits surgically via source-range splicing and `yaml`'s document tree so comments, ordering, quoting, flow collections and unknown fields survive. Inspection and edits follow `HostModels` precedence: `providers` then `models` for the root mapping, `models` then `model` for each provider's sequence, and `providerType` then `provider` for explicit protocols. Edits target the original keys, including model additions, removals, field resets and cleanup. Removing the last entry of a nested block map leaves `{}`, not a null value the document rejects. Nodes reached through YAML aliases, shared anchored nodes, `<<` merge keys, and scalar-only member declarations stay read-only in Overview with **Edit in YAML** links.

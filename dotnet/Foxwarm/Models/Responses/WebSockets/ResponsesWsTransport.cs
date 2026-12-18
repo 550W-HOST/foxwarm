@@ -541,6 +541,16 @@ internal sealed class ResponsesWsTransport(
                 throw new OperationCanceledException(caller);
             if (deadline.IsCancellationRequested)
                 throw new TimeoutException("OpenAI Responses WebSocket request timed out.", error);
+            // A close frame can interrupt a send, the completion task or a steering read.
+            // Preserve the peer's signal for the request owner's size policy in all three cases.
+            if (resource?.Socket.CloseStatus == WebSocketCloseStatus.MessageTooBig)
+                throw new ModelAttemptFailure(
+                    "OpenAI Responses WebSocket closed with code 1009 (Message Too Big).",
+                    "request-error",
+                    true,
+                    true,
+                    inner: error
+                ) { LimitCode = "1009" };
             throw;
         }
     }

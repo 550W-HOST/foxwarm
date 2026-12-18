@@ -114,6 +114,8 @@ effort:
 | `pricing` | `{ cached, input, output }`，单位为每百万 token 的美元价格。设置后，Foxwarm 会在每条回复的 token 用量旁保存估算费用（仅限模型对象）。可选字段用于缓存写入（`cacheWrite`、`cacheWrite12h`）、按次计费的托管搜索（`webSearchPerCall`）、图像生成（`imageGeneration`）以及长提示词的更高价格档位（`longContext`）。不认识的价格字段会被忽略并给出警告；0.12 之前的版本会拒绝这些可选字段。 |
 | `extraFields`、`extraHeaders` | 端点需要的额外请求体字段或 HTTP 头。 |
 | `providerImageOutputFormat` | Foxwarm 发送前优化图片时使用的格式：`webp`（默认）或 `jpeg`。 |
+| `maxRequestImageBytes` | 单次请求的图片预算，按 base64 编码后的字节数计算。请给文本、音频和工具定义留出空间。 |
+| `maxRequestImages` | 单次请求中输入图片的张数上限，按去重后的数量计算。 |
 | `imageInput` | 纯文本模型设为 `false`。图片仍保存在会话中，但发给该模型的请求只带一句“未发送图片”的简短说明；切回支持图片的模型后会重新发送。默认 `true`。 |
 | `audioInput` | 支持音频输入的模型设为 `true`（仅 OpenAI Responses 提供方）。此后音频片段（wav、mp3、m4a、webm、ogg；单段最长 20 分钟，每次请求合计最长 20 分钟）会以音频发送；其他模型只收到一句“未发送音频”的简短说明。默认 `false`。 |
 
@@ -128,6 +130,8 @@ defaults:
 ```
 
 每一项取第一个设置了它的地方：模型自己、所属服务商、`defaults`、`state/config.yaml` 里旧的 `llm` 设置、Foxwarm 对常见模型的内置信息，最后是通用默认值（上下文 200,000 token、输出 32,768 token、`webp`）。上下文和输出上限必须是正整数；上下文上限请按端点实际接受的长度设置。服务商的 `extraFields` 仍可能覆盖请求的输出 token 数。`providerImageOutputFormat` 只影响 Foxwarm 发送前优化的图片，不改变原始图片和图像生成设置；使用 `jpeg` 时，带透明通道的图片仍以 PNG 发送。
+
+会话通过 Responses（含 WebSocket）或 Chat Completions 发请求时，可以分别设置这两个图片上限。每项都用正整数，按模型、服务商、`defaults` 的顺序取值。默认值取决于实际端点：OpenAI 为 128 MiB、1,500 张，Google 为 12 MiB、3,600 张，其他端点为 24 MiB、600 张。超过任一上限时，Foxwarm 会把请求中一批较旧的图片换成标签，原图仍保存在会话里。编辑生成的图片时会优先回传原图，这部分可能超出字节预算。
 
 压缩相关设置仍在 `state/config.yaml` 的 `llm` 下，见[长对话与历史检索](/zh/docs/history-search/#压缩)。
 

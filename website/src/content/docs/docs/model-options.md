@@ -114,6 +114,8 @@ These go on a model object (`- id: ...`) or, for all of a provider's models, on 
 | `pricing` | `{ cached, input, output }` in USD per million tokens. Foxwarm then saves an estimated cost with each reply's token usage (model objects only). Optional fields price cache writes (`cacheWrite`, `cacheWrite12h`), hosted web search per call (`webSearchPerCall`), image generation (`imageGeneration`) and a higher tier for long prompts (`longContext`). Unknown pricing fields are ignored with a warning; releases before 0.12 reject these optional fields. |
 | `extraFields`, `extraHeaders` | Extra request-body fields or HTTP headers an endpoint needs. |
 | `providerImageOutputFormat` | Format for images Foxwarm optimizes before sending them: `webp` (default) or `jpeg`. |
+| `maxRequestImageBytes` | Image budget per request, in bytes after base64 encoding. Leave room for text, audio and tool definitions. |
+| `maxRequestImages` | Maximum number of input images per request after deduplication. |
 | `imageInput` | Set `false` for a text-only model. Images stay in the Session, but requests to this model carry a short note that the image was not sent. Switching back to an image-capable model sends them again. Default `true`. |
 | `audioInput` | Set `true` for a model that accepts audio input (OpenAI Responses providers only). Audio clips (wav, mp3, m4a, webm, ogg; up to 20 minutes each and 20 minutes per request) are then sent as audio; other models get a short note that the audio was not sent. Default `false`. |
 
@@ -128,6 +130,8 @@ defaults:
 ```
 
 Each value comes from the first place that sets it: the model, its provider, `defaults`, an older `llm` value in `state/config.yaml`, Foxwarm's built-in information for well-known models, and finally the standard default (200,000 tokens of context, 32,768 output tokens, `webp`). Context and output limits must be positive integers; set the context limit to what your endpoint actually accepts. A provider's `extraFields` can still override the requested output tokens. `providerImageOutputFormat` affects only images Foxwarm optimizes before sending; original images and image-generation settings are unchanged. With `jpeg`, images with transparency are sent as PNG.
+
+For Session requests using Responses (including WebSocket) or Chat Completions, set either image limit to a positive integer on the model, its provider or `defaults`, in that order of precedence. The defaults depend on the endpoint: OpenAI uses 128 MiB and 1,500 images, Google uses 12 MiB and 3,600 images, and other endpoints use 24 MiB and 600 images. When either limit is exceeded, Foxwarm replaces a batch of older images with labels in the request. Originals stay in the Session. Replaying generated images for editing takes priority and can exceed the byte budget.
 
 Compaction settings stay under `llm` in `state/config.yaml`; see [Long conversations](/docs/history-search/#compaction).
 

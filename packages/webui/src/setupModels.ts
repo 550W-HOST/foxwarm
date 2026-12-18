@@ -383,6 +383,8 @@ const KNOWN_PROVIDER_FIELDS = new Set([
   'listPrices',
   'historyReasoningField',
   'providerImageOutputFormat',
+  'maxRequestImageBytes',
+  'maxRequestImages',
   'asyncCompact',
   'disallowEmptyResponse',
   'idleCompactMinutes',

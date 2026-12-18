@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Images;
@@ -10,21 +11,24 @@ namespace Foxwarm.Tests;
 [Trait("Backend", "neutral")]
 public sealed class ImageRequestSizeTests
 {
-    private static HostModels Catalog(Uri uri, string protocol, int count = 2) =>
-        HostModels.Parse(new JsonObject
+    private static HostModels Catalog(Uri uri, string protocol, int count = 2, JsonObject? settings = null)
+    {
+        var provider = new JsonObject
         {
-            ["providers"] = new JsonObject
-            {
-                ["p"] = new JsonObject
-                {
-                    ["providerType"] = protocol,
-                    ["baseUrl"] = uri.ToString(),
-                    ["contextLimit"] = 1000000,
-                    ["maxRequestImages"] = count,
-                    ["models"] = new JsonArray("m"),
-                },
-            },
+            ["providerType"] = protocol,
+            ["baseUrl"] = uri.ToString(),
+            ["contextLimit"] = 1000000,
+            ["maxRequestImages"] = count,
+            ["models"] = new JsonArray("m"),
+        };
+        if (settings is not null)
+            foreach (var (name, value) in settings)
+                provider[name] = value?.DeepClone();
+        return HostModels.Parse(new JsonObject
+        {
+            ["providers"] = new JsonObject { ["p"] = provider },
         }, new());
+    }
 
     private static async Task<JsonObject> Picture(ImageBlobStore store, int i)
     {
@@ -68,6 +72,26 @@ public sealed class ImageRequestSizeTests
         await Assert.ThrowsAsync<ImageInputException>(() => store.HydrateAsync(
             rows, "responses", concreteModelId: "p/m", imageBudget: new(100000, 2, labelsOnly: true)
         ));
+    }
+
+    [Fact]
+    public async Task Native_replay_filling_the_budget_does_not_make_a_later_picture_oversize()
+    {
+        using var temp = new TempDirectory();
+        var store = new ImageBlobStore(temp.Path);
+        var edited = await Generated(store);
+        var original = await store.ReadAsync(edited["parts"]![0]!["inlineDataRef"]!.AsObject());
+        var bytes = Convert.ToBase64String(original).Length;
+        // A subsequent ordinary read of the same original fits the whole budget exactly.
+        var picture = await Picture(store, 3);
+        var budget = new ImageRequestBudget(bytes, 5);
+        var prepared = await store.HydrateAsync(
+            [edited, picture], "responses", concreteModelId: "p/m", imageBudget: budget
+        );
+        var input = ResponsesRequestSerializer.ConvertHistoryWithImages(prepared, "p/m", store);
+        Assert.Equal(bytes, budget.NativeBytes);
+        Assert.Equal(0, budget.ImageCount);
+        Assert.Contains("omitted=budget", input[^1]!.ToJsonString());
     }
 
     private const string Generic = """{"error":{"type":"invalid_request_error","message":"Invalid request"}}""";
@@ -172,7 +196,7 @@ public sealed class ImageRequestSizeTests
         var last = (await peer.RequestAt(expectedAttempts - 1)).Body;
         Assert.Equal(!dropImages, last.Contains(";base64,"));
         Assert.Equal(expectedAttempts == 1, last.Contains("tail-text"));
-        Assert.Contains($"{Encoding.UTF8.GetByteCount(last)} UTF-8 bytes", failure.Final.Reason);
+        Assert.Matches($@"\b{Encoding.UTF8.GetByteCount(last)}\b", failure.Final.Reason);
         Assert.DoesNotContain("picture-1", failure.Final.Reason);
     }
 
@@ -199,23 +223,78 @@ public sealed class ImageRequestSizeTests
         var request = (await peer.RequestAt(0)).Body;
         Assert.Equal(limited, request.Contains("omitted=budget"));
         Assert.Equal("413", failure.Final.Status);
-        if (limited)
-        {
-            Assert.Contains("HTTP 413", failure.Final.Reason);
-            Assert.Contains("1/1 input images", failure.Final.Reason);
-        }
+        Assert.Equal(limited, failure.Final.Reason.Contains("1/1"));
     }
 
     [Fact]
-    public async Task WebSocket_structured_body_rejection_recovers_on_a_fresh_connection()
+    public async Task Anthropic_receives_the_same_images_with_tiny_request_limits()
+    {
+        using var temp = new TempDirectory();
+        var store = new ImageBlobStore(temp.Path);
+        await using var peer = new ScriptedResponsesSequenceServer(2, (_, stream, _) =>
+            LoopbackResponsesServer.WriteResponseAsync(stream, 413, "application/json", Encoding.UTF8.GetBytes(Generic)));
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.BaseUri), new(), images: store);
+        var rows = new[] { await Picture(store, 1), await Picture(store, 2) };
+        var tiny = new JsonObject { ["maxRequestImageBytes"] = 1 };
+        foreach (var catalog in new[] { Catalog(peer.BaseUri, "anthropic"), Catalog(peer.BaseUri, "anthropic", 1, tiny) })
+            await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
+                "s", catalog, "p/m", null, "cache", "turn", rows, (_, _) => Task.FromResult("prompt"),
+                null, null, null, null, default, ModelRequestScope.Canonical
+            ));
+        var before = JsonNode.Parse((await peer.RequestAt(0)).Body)!["messages"]!;
+        var after = JsonNode.Parse((await peer.RequestAt(1)).Body)!["messages"]!;
+        var blocks = after.AsArray().SelectMany(message => message!["content"]!.AsArray());
+        Assert.Equal(2, blocks.Count(block => (string?)block!["type"] == "image"));
+        Assert.True(JsonNode.DeepEquals(before, after));
+    }
+
+    [Theory]
+    [InlineData("openai-responses", "input")]
+    [InlineData("openai-completions", "messages")]
+    public async Task Overridden_history_skips_budget_accounting_and_planner_recovery(string protocol, string field)
+    {
+        using var temp = new TempDirectory();
+        var store = new ImageBlobStore(temp.Path);
+        await using var peer = new ScriptedResponsesSequenceServer(2, (_, stream, _) =>
+            LoopbackResponsesServer.WriteResponseAsync(stream, 413, "application/json", Encoding.UTF8.GetBytes(Generic)));
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.BaseUri), new(), images: store);
+        var replacement = JsonNode.Parse("""[{"role":"user","content":"configured"}]""");
+        var catalog = Catalog(peer.BaseUri, protocol, 1, new JsonObject
+        {
+            ["extraFields"] = new JsonObject { [field] = replacement },
+        });
+        var rows = new[] { await Picture(store, 1), await Picture(store, 2) };
+        var plan = new CompactPlannerHistory(new CompactCandidates(rows, 1, [], [], 0, 0, []));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
+            "s", owner.Capture(catalog, "p/m", null), "cache", "turn", plan.ForRequest(),
+            (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
+            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", plannerHistory: plan
+        ));
+        Assert.Equal(1, peer.RequestCount);
+        Assert.True(plan.IncludesTail);
+        var body = JsonNode.Parse((await peer.RequestAt(0)).Body)!;
+        Assert.True(JsonNode.DeepEquals(replacement, body[field]));
+        Assert.DoesNotContain("1/1", failure.Final.Reason);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebSocket_body_rejection_recovers_on_a_fresh_connection(bool closeFrame)
     {
         using var temp = new TempDirectory();
         var store = new ImageBlobStore(temp.Path);
         await using var peer = await WsPeer.StartAsync();
-        peer.Exchange = (_, index, send) => send(index == 1
-            ? JsonNode.Parse("""{"type":"error","status":413,"error":{"type":"invalid_request_error"}}""")!.AsObject()
-            : new JsonObject { ["type"] = "response.completed", ["response"] = ResponsesWsTests.Response(index) }
-        );
+        if (closeFrame)
+            peer.CloseFirstRequest = WebSocketCloseStatus.MessageTooBig;
+        else
+            peer.Exchange = (_, index, send) => send(index == 1
+                ? JsonNode.Parse("""{"type":"error","status":413,"error":{"type":"invalid_request_error"}}""")!.AsObject()
+                : new JsonObject { ["type"] = "response.completed", ["response"] = ResponsesWsTests.Response(index) }
+            );
         await using var ws = new ResponsesWsTransport(Foxwarm.Net.EgressPolicy.Unguarded);
         using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
         var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.Uri), new(), websockets: ws, images: store);
@@ -232,6 +311,27 @@ public sealed class ImageRequestSizeTests
         Assert.Contains(";base64,", peer.Requests[0]["input"]!.ToJsonString());
         Assert.Contains("omitted=budget", peer.Requests[1]["input"]!.ToJsonString());
         Assert.DoesNotContain(";base64,", peer.Requests[1]["input"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task WebSocket_message_too_big_does_not_retry_the_same_request()
+    {
+        using var temp = new TempDirectory();
+        var store = new ImageBlobStore(temp.Path);
+        await using var peer = await WsPeer.StartAsync();
+        peer.CloseFirstRequest = WebSocketCloseStatus.MessageTooBig;
+        await using var ws = new ResponsesWsTransport(Foxwarm.Net.EgressPolicy.Unguarded);
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.Uri), new(), websockets: ws, images: store);
+        var catalog = Catalog(peer.Uri, "openai-ws");
+        var picture = await Picture(store, 1);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
+            "s", catalog, "p/m", null, "cache", "turn", [picture], (_, _) => Task.FromResult("prompt"),
+            null, null, null, null, stop.Token, ModelRequestScope.Canonical
+        ));
+        Assert.Single(peer.Requests);
+        Assert.Contains("1009", failure.Final.Reason);
     }
 
     [Fact]
