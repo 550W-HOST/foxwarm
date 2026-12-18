@@ -625,6 +625,14 @@ html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:wher
 
   .foxwarm-context-scrollbar-usage-bar > span { height: 100%; }
 
+  .foxwarm-context-scrollbar-usage-note {
+    margin: -3px 0 4px;
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--foxwarm-color-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
   .foxwarm-context-scrollbar-tooltip {
     position: absolute;
     right: 0;

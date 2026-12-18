@@ -290,6 +290,7 @@ journeys:
         titleZh: 上下文压缩与回忆
         sources:
           - tour: background
+          - test: mainHostContextThreshold.e2e.mjs
 
   - id: J08
     slug: agents

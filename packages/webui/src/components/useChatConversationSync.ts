@@ -81,6 +81,8 @@ type ChatSessionRecord = {
   effectiveChildEffort?: string
   childEffortAllowed?: string[]
   childModelEffortDefault?: string | null
+  /** Token count at which automatic compaction runs: the Session override or the model-derived default. */
+  effectiveCompactThresholdTokens?: number
   questions?: SessionQuestionsProjection
   /** Requests on the current model replace private text before sending. */
   textRedaction?: boolean
@@ -185,6 +187,7 @@ type ConfirmedSessionSettings = Partial<Pick<ChatSessionRecord,
   | 'childModelDefault' | 'childModelPolicySource' | 'childPolicyChain' | 'effectiveChildModelKey'
   | 'effort' | 'effectiveEffort' | 'effortAllowed' | 'effortDefault'
   | 'childEffortDefault' | 'effectiveChildEffort' | 'childEffortAllowed' | 'childModelEffortDefault'
+  | 'effectiveCompactThresholdTokens'
 >>
 
 /** One mounted Chat's history, queue, draft and send lifetime; viewport and physical transport stay separate. */

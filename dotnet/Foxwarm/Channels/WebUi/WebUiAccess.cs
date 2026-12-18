@@ -331,6 +331,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "effectiveChildEffort",
                 "childEffortAllowed",
                 "childModelEffortDefault",
+                "effectiveCompactThresholdTokens",
                 "questions",
                 "textRedaction",
             }

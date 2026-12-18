@@ -2099,7 +2099,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // rail reserves on desktop (the rail leaves its slot free), once active history is complete.
   const showConversationUsage = workbench && showTurnRail && !isMobile && isFullHistoryLoaded
   const reportedContext = isExternalRuntime(sessionRecord?.runtime) ? externalContextUsage(sessionRecord?.externalRuntime?.lastResult) : undefined
-  const contextLimit = useMemo(() => {
+  // Native usage is measured against the automatic compaction threshold, so 100% is where the
+  // Session compacts; the model's context window is shown beside it in the legend.
+  const compactThreshold = isExternalRuntime(sessionRecord?.runtime) ? null : sessionRecord?.effectiveCompactThresholdTokens ?? null
+  const contextWindow = useMemo(() => {
     if (isExternalRuntime(sessionRecord?.runtime)) return null
     const currentModelKey = sessionRecord?.modelKey
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
@@ -2279,7 +2282,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               />}
               {showConversationUsage && (
                 <div className="foxwarm-context-usage-slot">
-                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} contextLimit={contextLimit} reportedContext={reportedContext} memorySize={webUiIdentityMode ? null : memorySize} />
+                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} compactThreshold={compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={webUiIdentityMode ? null : memorySize} />
                 </div>
               )}
             </div>
@@ -2292,7 +2295,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 contextMessages={activeMessages}
                 persistentMemorySnapshot={snapshotSystemMessage}
                 memorySize={webUiIdentityMode ? null : memorySize}
-                contextLimit={contextLimit}
+                compactThreshold={compactThreshold}
+                contextWindow={contextWindow}
                 reportedContext={reportedContext}
                 historyComplete={isFullHistoryLoaded}
                 containerId={chatMessageContainerId}
