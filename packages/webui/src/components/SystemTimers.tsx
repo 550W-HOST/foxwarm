@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlarmClock, Bot, ChevronRight, Code2, ExternalLink, ListFilter, MessageSquare, Pause, Pencil, Play, Search, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useWebUiMode } from '../webUiMode'
+import { useTimeZoneName } from '../timeZoneNames'
 import FileViewerDialog from './FileViewerDialog'
 import Select from './Select'
 import {
@@ -22,6 +23,12 @@ async function timerRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(payload.error || t('systemTimers.error.request', { status: response.status }))
   return payload as T
+}
+
+/** `Time zone: UTC−05:00 · New York`, with the IANA name on hover. */
+function TimeZoneLabel({ zone, className }: { zone: string; className?: string }) {
+  const name = useTimeZoneName(zone)
+  return <span className={className} title={zone} data-time-zone={zone}>{t('systemTimers.timeZone', { zone: name?.short ?? zone })}</span>
 }
 
 const SCHEDULE_KINDS = [
@@ -114,7 +121,7 @@ function TimerEditor({ timer, onCancel, onSave }: { timer: TimerRow; onCancel: (
   const input = 'w-full rounded-md border border-fw-border bg-fw-surface px-2.5 py-1.5 text-xs text-fw-text-strong outline-none focus:border-fw-accent-border'
   return (
     <form onSubmit={submit} className={SYSTEM_INSPECTOR_SECTION_CLASS} data-system-timer-editor>
-      {timer.timeZone && <p className="mb-2 text-xs text-fw-text-muted">{t('systemTimers.timeZone', { zone: timer.timeZone })}</p>}
+      {timer.timeZone && <p className="mb-2 text-xs text-fw-text-muted"><TimeZoneLabel zone={timer.timeZone} /></p>}
       <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('systemTimers.edit.title')}</h3>
       <label className="mt-2 block text-xs text-fw-text-muted">{t('systemTimers.edit.schedule')}
         <Select aria-label={t('systemTimers.edit.schedule')} value={kind} onChange={value => setKind(value as typeof kind)} className={`${input} mt-1`} options={SCHEDULE_KINDS.map(option => ({ value: option.value, label: t(option.label) }))} />
@@ -351,7 +358,7 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
           ) : null}
         </div>
         <div className="text-xs text-fw-text-muted" data-system-summary="timers">
-          {zone && <span className="mr-3 inline-block">{t('systemTimers.timeZone', { zone })}</span>}
+          {zone && <TimeZoneLabel zone={zone} className="mr-3 inline-block" />}
           {rich('systemTimers.summary', { timers: <strong className="font-semibold tabular-nums text-fw-text-strong">{timers.length}</strong>, paused: <strong className="font-semibold tabular-nums text-fw-text-strong">{pausedCount}</strong>, failing: <strong className="font-semibold tabular-nums text-fw-text-strong">{failingCount}</strong> })}
         </div>
       </div>
