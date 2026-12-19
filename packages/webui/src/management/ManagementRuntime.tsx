@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { MANAGEMENT_TAB_ID, RETAINED_SECTIONS, SYSTEM_SECTION_IDS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
 import type { WorkbenchTab } from '../workbench/types'
 import { OverlayOwnerVisible } from '../components/menuPositioning'
+import { HeaderActions } from './sectionActions'
 import type { SystemViewProps } from '../components/SystemView'
 import type { SetupViewProps } from '../components/SetupView'
 import type { TaskFocusRequest } from '../components/TasksView'
@@ -50,11 +51,7 @@ export interface ManagementTarget<S extends ManagementSection> {
   render: (content: ReactNode) => ReactNode
 }
 
-const HeaderActions = createContext<HTMLElement | null>(null)
-export function ManagementSectionActions({ children }: { children: ReactNode }) {
-  const element = useContext(HeaderActions)
-  return element ? createPortal(children, element) : null
-}
+export { ManagementSectionActions } from './sectionActions'
 
 interface ManagementRuntimeProps {
   /** Workbench tabs outlive their visible hosts, e.g. when their pane is collapsed. */

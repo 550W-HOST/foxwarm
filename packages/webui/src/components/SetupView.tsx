@@ -57,6 +57,7 @@ import ModelKeysCard from './ModelKeysCard'
 import SegmentedControl from './SegmentedControl'
 import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
+import SaveBar from './SaveBar'
 import MembersPanel from './MembersPanel'
 import AgentTransfersPanel from './AgentTransfersPanel'
 import { parseTransferCapability } from '../agentTransfers'
@@ -667,8 +668,19 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setAddProviderOpen(false)
   }
 
-  const modelsSave = (
-    <div className={forced ? 'mt-4 flex shrink-0 flex-wrap items-center gap-3' : `flex w-full items-center gap-3 border-t border-fw-border py-2.5 ${modelsYamlShown ? '' : 'mx-auto max-w-5xl'}`}>
+  const modelsUnsaved = hasUnsavedModels && (!forced || !modelsSaveResult) && (
+    <span data-models-unsaved className="inline-flex items-center gap-1.5 text-fw-small text-fw-text-muted">
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-fw-warning" />{t('setup.models.unsaved')}
+    </span>
+  )
+  // Management keeps Cancel and Save at the bottom right of the page, the draft state at the left.
+  const modelsSave = !forced ? (
+    <SaveBar dirty={hasUnsavedModels} saving={savingModels} onSave={() => void saveModels()}
+      onCancel={() => { if (savedModelsYaml !== null) updateModelsYaml(savedModelsYaml) }}
+      saveLabel={t('setup.models.save')} className={`border-fw-border ${modelsYamlShown ? '' : 'max-w-5xl'}`}
+      status={modelsUnsaved || modelsSaveResult ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{modelsUnsaved}<SaveFeedback section="models" result={modelsSaveResult} /></div> : null} />
+  ) : (
+    <div className="mt-4 flex shrink-0 flex-wrap items-center gap-3">
       <button
         disabled={savingModels}
         onClick={() => void saveModels()}
@@ -676,12 +688,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       >
         {savingModels ? t('setup.models.saving') : forced ? t('setup.models.saveAndContinue') : t('setup.models.save')}
       </button>
-      <div className={forced ? 'contents' : 'min-w-0 flex-1'}>
-        {hasUnsavedModels && (!forced || !modelsSaveResult) && (
-          <span data-models-unsaved className="block text-xs font-medium text-fw-warning">
-            {t('setup.models.unsaved')}
-          </span>
-        )}
+      <div className="contents">
+        {modelsUnsaved}
         <SaveFeedback section="models" result={modelsSaveResult} />
       </div>
     </div>
@@ -702,7 +710,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   ) : null
 
   const modelsBody = (
-    <div className={modelsYamlShown && !forced ? 'foxwarm-setup-editor-section' : 'mx-auto flex w-full max-w-5xl flex-col'}>
+    <div className={modelsYamlShown && !forced ? 'foxwarm-setup-editor-section' : forced ? 'mx-auto flex w-full max-w-5xl flex-col' : 'flex w-full max-w-5xl flex-col'}>
       <div className={`flex shrink-0 flex-wrap items-start gap-3 ${forced ? 'justify-end' : 'justify-between'}`}>
         {!forced && <div className="min-w-0">
           {platform && <SegmentedControl
@@ -713,11 +721,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             className="mb-2"
             options={[{ value: 'platform', label: t('platformModels.title') }, { value: 'own', label: t('platformModels.ownTitle') }]}
           />}
-          <p className="mt-1 text-sm text-fw-text">{!showOwnModels
+          {/* The section header already says what the page holds; own models without a platform need no second line. */}
+          {(!showOwnModels || platform || modelsView !== 'overview') && <p className="mt-1 text-fw-ui text-fw-text">{!showOwnModels
             ? t('platformModels.subtitle')
             : modelsView === 'overview'
-              ? platform ? t('platformModels.ownSubtitle') : t('setup.models.subtitleOverview')
-              : t('setup.models.subtitleYaml')}</p>
+              ? t('platformModels.ownSubtitle')
+              : t('setup.models.subtitleYaml')}</p>}
           {!!ignoredLimits?.length && <p data-ignored-context-limits role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.ignoredContext', { names: ignoredLimits.join(', ') })}</p>}
           {showOwnModels && platformCollisions.length > 0 && <p data-platform-collisions role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.collisions', { names: platformCollisions.join(', ') })}</p>}
         </div>}
@@ -738,23 +747,17 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         ) : (
           <ManagementSectionActions>
           {/* Overview and YAML are two views of the tenant's own models file. */}
-          {showOwnModels && <div role="group" aria-label={t('setup.models.viewGroupLabel')} className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
-            {(['overview', 'yaml'] as const).map((view) => (
-              <button
-                key={view}
-                type="button"
-                aria-pressed={modelsView === view}
-                data-models-view={view}
-                onClick={() => {
-                  setModelsView(view)
-                  setModelsSaveResult(null)
-                }}
-                className={`rounded-md px-3 py-1 text-sm font-medium ${modelsView === view ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface' : 'text-fw-text hover:bg-fw-hover'}`}
-              >
-                {view === 'overview' ? t('setup.models.viewOverview') : t('setup.models.viewYaml')}
-              </button>
-            ))}
-          </div>}
+          {showOwnModels && <SegmentedControl
+            label={t('setup.models.viewGroupLabel')}
+            value={modelsView}
+            size="compact"
+            attribute="data-models-view"
+            onChange={(view) => {
+              setModelsView(view)
+              setModelsSaveResult(null)
+            }}
+            options={[{ value: 'overview', label: t('setup.models.viewOverview') }, { value: 'yaml', label: t('setup.models.viewYaml') }]}
+          />}
           {refreshAction('models')}
           </ManagementSectionActions>
         )}
@@ -1013,7 +1016,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         return <section ref={modelsSectionRef} id="setup-panel-models" data-setup-section="models" className="flex min-h-0 flex-1 flex-col">
           <div data-models-scroll className={`${fillClass} [scrollbar-gutter:stable]`}>
             {statusError}
-            {platformFailed && !platform && <div role="alert" className="mx-auto mb-6 w-full max-w-5xl shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
+            {platformFailed && !platform && <div role="alert" className="mb-6 w-full max-w-5xl shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
             {/* Wait for the platform answer too, so a hosted tenant doesn't see its own models flash first. */}
             {modelsReady ? modelsBody : loadState}
           </div>

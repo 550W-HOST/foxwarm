@@ -48,6 +48,7 @@ export type SystemSplitState = ReturnType<typeof useSystemSplit>
 /**
  * A System section with an optional toolbar, a list and a detail pane. When wide, the toolbar
  * stays put and the list and the details scroll independently inside the section's height.
+ * Without `detail` (an empty section) the list takes the whole width.
  */
 export function SystemSplit({ split, name, toolbar, list, detail, backLabel, detailWidth = 'minmax(360px,440px)' }: {
   split: SystemSplitState
@@ -60,15 +61,17 @@ export function SystemSplit({ split, name, toolbar, list, detail, backLabel, det
 }) {
   // One element tree across width changes keeps the Agent settings and rule drafts intact.
   const { narrow, detailOpen } = split
+  const hasDetail = detail != null && detail !== false
+  const columns = hasDetail ? `minmax(0,1fr) ${detailWidth}` : 'minmax(0,1fr)'
   return (
     <div ref={split.ref} className={narrow ? 'pb-4' : 'flex h-full min-h-0 flex-col'} data-system-split={name} data-system-split-layout={narrow ? detailOpen ? 'detail' : 'list' : 'split'}>
       {detailOpen && <button type="button" onClick={split.close} data-system-split-back className="mb-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-fw-accent hover:bg-fw-accent-surface">
         <ArrowLeft className="h-4 w-4" />{backLabel}
       </button>}
       {!detailOpen && toolbar && <div className="mb-3 shrink-0">{toolbar}</div>}
-      <div className={narrow ? '' : 'grid min-h-0 flex-1 gap-4'} style={narrow ? undefined : { gridTemplateColumns: `minmax(0,1fr) ${detailWidth}` }}>
+      <div className={narrow ? '' : 'grid min-h-0 flex-1 gap-4'} style={narrow ? undefined : { gridTemplateColumns: columns }}>
         {!detailOpen && <div className={narrow ? '' : 'min-h-0 overflow-y-auto pr-1'} data-system-split-list data-system-pane-scroll={narrow ? undefined : 'list'}>{list}</div>}
-        {(!narrow || detailOpen || name === 'agents') && <div hidden={narrow && !detailOpen} className={narrow ? '' : 'min-h-0 overflow-y-auto'} data-system-split-detail data-system-pane-scroll={narrow ? undefined : 'detail'}>{detail}</div>}
+        {(!narrow || detailOpen || name === 'agents') && hasDetail && <div hidden={narrow && !detailOpen} className={narrow ? '' : 'min-h-0 overflow-y-auto'} data-system-split-detail data-system-pane-scroll={narrow ? undefined : 'detail'}>{detail}</div>}
       </div>
     </div>
   )

@@ -1,6 +1,5 @@
 // Setup › Models overview, model sheet, add-provider flow and first-run connect screen.
 export default {
-  'setup.models.subtitleOverview': 'Manage your providers, models and aliases. Built-in values fill in what you leave unset.',
   'setup.models.subtitleYaml': 'Configure model providers, routing, and your default model in YAML.',
   'setup.models.viewGroupLabel': 'Model settings view',
   'setup.models.viewOverview': 'Overview',

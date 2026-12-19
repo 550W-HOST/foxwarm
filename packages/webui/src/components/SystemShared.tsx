@@ -151,4 +151,5 @@ export const SystemInspectorField = ({ label, children, mono = false }: { label:
 )
 
 export const SYSTEM_INSPECTOR_SECTION_CLASS = 'mt-4 border-t border-fw-border-muted pt-4'
-export const SYSTEM_INSPECTOR_HEADING_CLASS = 'text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'
+/** An inspector sub-section title: the `inspector` level of SectionHeading, for plain `<h3>`s. */
+export const SYSTEM_INSPECTOR_HEADING_CLASS = 'text-fw-control font-semibold text-fw-text-strong'

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { clearComposerDraft, loadComposerDraft, parseStoredComposerDraft, persistComposerDraft, prependSubmittedDraft, removeSubmittedDraft, serializeComposerDraft, type ComposerDraft } from './composerDraft'
+import { clearComposerDraft, loadComposerDraft, makePlainComposerDraft, parseStoredComposerDraft, persistComposerDraft, prependSubmittedDraft, removeSubmittedDraft, serializeComposerDraft, type ComposerDraft } from './composerDraft'
 import { removeMessageAttachmentDraft, setMessageAttachmentFile } from './messageAttachmentDrafts'
 import type { SendFailure, SendResult } from './sendFailure'
 import { BEFORE_UPDATE_RELOAD } from './updateReload'
@@ -207,6 +207,17 @@ export function forgetSessionSends(sessionId: string) {
 export function registerLiveComposer(sessionId: string, composer: LiveComposer): () => void {
   live.set(sessionId, composer)
   return () => { if (live.get(sessionId) === composer) live.delete(sessionId) }
+}
+
+/**
+ * Puts text in front of a Session's draft: in its mounted composer, or in the saved draft its
+ * composer loads when it opens. Management › Timers starts a `/timer` command this way.
+ */
+export function prefillComposer(sessionId: string, text: string) {
+  const content: SubmittedContent = { draft: makePlainComposerDraft(text), files: [] }
+  const composer = live.get(sessionId)
+  if (composer) composer.restore(content, () => {})
+  else restoreToStoredDraft(sessionId, content)
 }
 
 /** Gives the submitted Files back to the Session's page-memory attachments. */

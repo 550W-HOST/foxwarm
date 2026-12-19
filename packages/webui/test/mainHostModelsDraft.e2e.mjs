@@ -19,13 +19,13 @@ const config = '#setup-panel-config [role="textbox"]'
 const dirty = '[data-models-unsaved]'
 const detached = '[data-management-center="detached"]'
 const center = '[data-management-center="center"]'
-const save = `${bar} button`
+const save = `${bar} [data-save-bar-save]`
 const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`
 
 async function checkScroll(page) {
   const state = await page.evaluate(() => {
     const scroller = document.querySelector('[data-models-scroll]')
-    const action = document.querySelector('[data-models-save-bar] button')
+    const action = document.querySelector('[data-models-save-bar] [data-save-bar-save]')
     const last = document.querySelector('[data-add-alias-btn]')
     const reachable = element => {
       const rect = element.getBoundingClientRect()

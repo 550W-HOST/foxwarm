@@ -14,6 +14,7 @@ const result = await build({
 })
 const {
   beginSubmission, finishSubmission, noteDraftChange, noteConnectionRestored, confirmDelivered, forgetSessionSends, getSessionSendState, recoverPendingSend,
+  prefillComposer, registerLiveComposer,
   makePlainComposerDraft, makeComposerDraft, loadComposerDraft, persistComposerDraft, serializeComposerDraft,
   createMessageAttachmentDrafts, getMessageAttachmentFile, removeMessageAttachmentDraft, noteMessageAttachmentRefs,
   BEFORE_UPDATE_RELOAD,
@@ -171,4 +172,19 @@ test('a request aborted by the page going away is left for the next load', () =>
   window.dispatchEvent(new Event('pageshow'))
   assert.equal(saved('s-unload'), '', 'not put back by the page that is going away')
   assert.equal(JSON.parse(values.get('composer_pending_v1_s-unload')).clientMessageId, 'id-unload')
+})
+
+test('a prefill goes in front of the draft: the mounted composer\'s, or the saved one', () => {
+  persistComposerDraft('s-prefill', makePlainComposerDraft('notes'))
+  prefillComposer('s-prefill', '/timer ')
+  assert.equal(saved('s-prefill'), '/timer \nnotes')
+  prefillComposer('s-prefill-empty', '/timer ')
+  assert.equal(saved('s-prefill-empty'), '/timer ')
+
+  const restored = []
+  const unregister = registerLiveComposer('s-prefill-live', { restore: (content, done) => { restored.push(serializeComposerDraft(content.draft)); done() }, removeConfirmed: () => {} })
+  prefillComposer('s-prefill-live', '/timer ')
+  unregister()
+  assert.deepEqual(restored, ['/timer '])
+  assert.equal(saved('s-prefill-live'), '', 'the mounted composer owns its draft')
 })
