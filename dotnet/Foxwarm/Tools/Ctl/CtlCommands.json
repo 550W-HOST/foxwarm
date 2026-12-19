@@ -2633,6 +2633,9 @@
         },
         {
           "name": "oldText",
+          "aliases": [
+            "old"
+          ],
           "type": "string",
           "kind": "flag",
           "required": true,
@@ -2640,6 +2643,9 @@
         },
         {
           "name": "newText",
+          "aliases": [
+            "new"
+          ],
           "type": "string",
           "kind": "flag",
           "required": true,

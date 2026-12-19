@@ -6,7 +6,7 @@ import { readStreamingArguments } from './partialJson'
  * former unified `call_tool` descriptor, so existing timeline, activity and card projections
  * apply unchanged. Main resolves and authorizes commands; this grants nothing.
  */
-interface Parameter { name: string; arg?: string; type: string; items?: string; kind?: string; variadic?: boolean; const?: unknown }
+interface Parameter { name: string; arg?: string; aliases?: string[]; type: string; items?: string; kind?: string; variadic?: boolean; const?: unknown }
 interface Command { path: string; aliases?: string[]; ingress?: string[]; target: { source?: string; name?: string; fixed?: Record<string, unknown>; local?: string }; params?: Parameter[] }
 
 const commands = (registry as { commands: Command[] }).commands
@@ -133,7 +133,7 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
     if (!flagsEnded && token.startsWith('--') && token.length > 2 && plain >= nameEnd) {
       const body = token.slice(2), equals = body.indexOf('=')
       const flag = equals < 0 ? body : body.slice(0, equals)
-      let parameter = params.find(item => kebab(item.name) === flag || item.name === flag)
+      let parameter = params.find(item => kebab(item.name) === flag || item.name === flag || item.aliases?.includes(flag))
       let value: unknown = equals < 0 ? undefined : valueOf(body.slice(equals + 1), values)
       if (!parameter && flag.startsWith('no-')) {
         parameter = params.find(item => item.type === 'boolean' && (kebab(item.name) === flag.slice(3) || item.name === flag.slice(3)))

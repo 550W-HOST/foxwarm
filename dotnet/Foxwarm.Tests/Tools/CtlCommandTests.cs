@@ -323,6 +323,37 @@ public sealed class CtlCommandTests
     }
 
     [Fact]
+    public void Hidden_memory_edit_flag_aliases_parse_without_appearing_in_help_or_usage()
+    {
+        var alias = Target("memory edit MEMORY.md --old a --new b");
+        Assert.Equal("a", alias.Args["oldText"]!.GetValue<string>());
+        Assert.Equal("b", alias.Args["newText"]!.GetValue<string>());
+        var mixed = Target("memory edit MEMORY.md --old-text a --new b");
+        Assert.Equal("a", mixed.Args["oldText"]!.GetValue<string>());
+        Assert.Equal("b", mixed.Args["newText"]!.GetValue<string>());
+        Assert.Contains(
+            "is given more than once",
+            Error("memory edit MEMORY.md --old a --old-text b --new c").Message
+        );
+        var command = CtlRegistry.Find("memory", "edit")!;
+        var help = CtlHelp.Command(command);
+        var synopsis = CtlHelp.Synopsis(command, compact: false);
+        var compact = CtlHelp.Synopsis(command, compact: true);
+        foreach (var text in new[] { help, synopsis, compact })
+        {
+            Assert.DoesNotContain("--old ", text);
+            Assert.DoesNotContain("--new ", text);
+        }
+        Assert.Contains("--old-text", help);
+        Assert.Contains("--new-text", help);
+        var written = CtlCommandText.For("edit_memory", alias.Args);
+        Assert.Contains("--old-text", written);
+        Assert.Contains("--new-text", written);
+        Assert.DoesNotContain("--old ", written);
+        Assert.DoesNotContain("--new ", written);
+    }
+
+    [Fact]
     public async Task Registry_commands_target_registered_builtins_with_their_declared_arguments()
     {
         await using var f = await ScriptFixture.Create();
