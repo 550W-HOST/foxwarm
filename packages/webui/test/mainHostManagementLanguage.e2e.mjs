@@ -1,7 +1,8 @@
 // Management pages, workbench surfaces and first run in English and Chinese, on a desktop and a
 // phone viewport. Expected text comes from the catalogs; server-produced text stays as received.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { catalog } from './i18nCatalog.mjs'
 import { createHostFixture } from './mainHostFixture.mjs'
@@ -90,7 +91,7 @@ const layoutWith = tabsById => {
   return JSON.stringify({ state: { version: 4, tabsById, root, focusedPaneId: root.id, recentPaneIds: [root.id] }, version: 1 })
 }
 
-test('terminal, Code placeholder, empty workbench, theme preview and New session follow the chosen language', async () => {
+test('terminal, empty workbench, theme preview and New session follow the chosen language', async () => {
   const host = await createHostFixture('workbench-language')
   try {
     await host.start()
@@ -101,7 +102,7 @@ test('terminal, Code placeholder, empty workbench, theme preview and New session
     const textOf = selector => page.$eval(selector, node => node.textContent.trim())
     const restart = async (locale, layout, hash = '') => {
       // Leave the app first: an open WebUI saves its own layout as it unloads.
-      await page.goto(host.origin + '/vscode-web/', { waitUntil: 'domcontentloaded' })
+      await page.goto(host.origin + '/favicon.svg', { waitUntil: 'domcontentloaded' })
       await page.evaluate((value, key, state) => {
         localStorage.setItem('foxwarm_locale_v1', value)
         if (state) localStorage.setItem(key, state)
@@ -161,13 +162,6 @@ test('terminal, Code placeholder, empty workbench, theme preview and New session
         assert.match(await page.$eval('[data-theme-workbench-preview]', node => node.textContent), new RegExp(appearance.text('appearance.sample.composer')))
         await capture('J10', 'theme-preview', 'Theme preview')
         await page.keyboard.press('Escape')
-
-        // The Code placeholder is served by Main outside the bundle and picks the language itself.
-        await page.goto(host.origin + '/vscode-web/', { waitUntil: 'domcontentloaded' })
-        await page.waitForFunction(value => document.documentElement.lang === value, {}, locale)
-        const heading = await page.$eval('h1', node => node.innerText.trim())
-        assert.equal(heading, locale === 'zh-CN' ? 'Code 未安装' : 'Code is not installed')
-        await capture('J14', 'code-missing', 'Code is not installed')
       }
     }
   } catch (error) {
@@ -175,6 +169,56 @@ test('terminal, Code placeholder, empty workbench, theme preview and New session
     throw error
   } finally {
     await host.cleanup()
+  }
+})
+
+// The browser build carries the optional Code assets. A Main without them runs from a view of
+// that build: files are hard links, so the runtime resolves its own base directory to the view,
+// directories are symbolic links, and packages/vscode-web/assets is left out.
+async function buildWithoutCode() {
+  const build = resolve('dotnet/Foxwarm/bin/Debug/net10.0')
+  const view = await mkdtemp(join(dirname(build), 'without-code-'))
+  const mirror = async (source, target, skip) => {
+    for (const entry of await readdir(source, { withFileTypes: true })) {
+      const from = join(source, entry.name), to = join(target, entry.name)
+      if (skip.includes(from)) continue
+      if (entry.isDirectory() && [join(build, 'packages'), join(build, 'packages/vscode-web')].includes(from)) {
+        await mkdir(to)
+        await mirror(from, to, skip)
+      } else if (entry.isDirectory()) await symlink(from, to)
+      else await link(from, to)
+    }
+  }
+  await mirror(build, view, [join(build, 'packages/vscode-web/assets')])
+  return view
+}
+
+test('the Code placeholder follows the chosen language', async () => {
+  const view = await buildWithoutCode()
+  const host = await createHostFixture('code-placeholder-language', { corePath: join(view, 'Foxwarm.dll') })
+  try {
+    await host.start()
+    const page = await host.openApp()
+    page.setDefaultTimeout(20_000)
+    for (const locale of ['en', 'zh-CN']) {
+      for (const [device, viewport] of Object.entries(viewports)) {
+        await page.setViewport(viewport)
+        await page.evaluate(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+        // Main serves this page outside the bundle; its inline script picks the language.
+        const response = await page.goto(host.origin + '/vscode-web/', { waitUntil: 'domcontentloaded' })
+        assert.equal(response.status(), 503)
+        await page.waitForFunction(value => document.documentElement.lang === value, {}, locale)
+        const heading = await page.$eval('h1', node => node.innerText.trim())
+        assert.equal(heading, locale === 'zh-CN' ? 'Code 未安装' : 'Code is not installed')
+        await shot(page, { journey: 'J14', step: 'code-missing', caption: 'Code is not installed', name: `code-missing-${locale}-${device}` })
+      }
+    }
+  } catch (error) {
+    await host.retainDiagnostics()
+    throw error
+  } finally {
+    await host.cleanup()
+    await rm(view, { recursive: true, force: true })
   }
 })
 
