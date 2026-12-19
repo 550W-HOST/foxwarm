@@ -112,6 +112,13 @@ public sealed class CodeRoutesTests
         var missing = await f.Client.GetAsync("/vscode-web/");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, missing.StatusCode);
         Assert.Contains("no-store", missing.Headers.CacheControl!.ToString());
+        // The page is outside the WebUI bundle: it carries both languages and picks one itself.
+        var placeholder = await missing.Content.ReadAsStringAsync();
+        Assert.Contains(
+            "<span lang=\"en\">Code is not installed</span><span lang=\"zh-CN\">Code 未安装</span>",
+            placeholder
+        );
+        Assert.Contains("foxwarm_locale_v1", placeholder);
         Assert.Equal(
             HttpStatusCode.NotFound,
             (await f.Client.GetAsync("/vscode-web/static/missing.js")).StatusCode

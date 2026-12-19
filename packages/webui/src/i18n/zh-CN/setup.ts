@@ -169,7 +169,7 @@ const setup: Translation<typeof en> = {
   'setup.models.sheet.emptyRetry': '重试',
   'setup.models.sheet.idleCompact': '空闲压缩',
   'setup.models.sheet.idleOff': '关',
-  'setup.models.sheet.idleAfter': '空闲 {minutes} 分钟后',
+  'setup.models.sheet.idleAfter': '空闲 {count} 分钟后',
   'setup.models.sheet.historyReasoningField': '历史推理字段',
   'setup.models.sheet.ctxBuiltinHint': '内置值：{value}。',
   'setup.models.sheet.ctxLongHint': '内置值：{value}。超过它的请求整体按长上下文价格计费。',
@@ -275,6 +275,10 @@ const setup: Translation<typeof en> = {
   'setup.firstRun.pastePlaceholder': '粘贴 API 密钥、地址或 curl 命令',
   'setup.firstRun.editYamlInstead': '改为编辑 YAML',
   'setup.firstRun.backToServices': '返回选择服务',
+  'setup.models.yamlEditor': '模型 YAML 编辑器',
+  'setup.secret.locked': '密钥存储已锁定。',
+  'setup.secret.saveFailed': '无法保存密钥（{status}）。',
+  'setup.secret.noFreeName': '找不到可用的密钥名称。',
 }
 
 export default setup

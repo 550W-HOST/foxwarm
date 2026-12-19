@@ -931,7 +931,7 @@ export default function ModelSheet({
               ) : (
                 <div className="text-fw-text-strong">
                   {typeof idleField?.value === 'number' && idleField.value > 0
-                    ? t('setup.models.sheet.idleAfter', { minutes: idleField.value })
+                    ? t('setup.models.sheet.idleAfter', { count: idleField.value })
                     : t('setup.models.sheet.idleOff')}
                 </div>
               )}

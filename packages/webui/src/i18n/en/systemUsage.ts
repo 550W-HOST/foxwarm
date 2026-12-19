@@ -44,7 +44,7 @@ export default {
   'systemUsage.chart.tokensPerDay': 'Tokens per day',
   'systemUsage.tokensValue': '{tokens} tokens',
   'systemUsage.tokensOnly': 'Tokens only',
-  'systemUsage.unpricedOf': '{unpriced} of {count} requests had no price',
+  'systemUsage.unpricedOf': { one: '{unpriced} of {count} request had no price', other: '{unpriced} of {count} requests had no price' },
   'systemUsage.column.requests': 'Requests',
   'systemUsage.column.tokens': 'Tokens',
   'systemUsage.column.costShort': 'Cost',

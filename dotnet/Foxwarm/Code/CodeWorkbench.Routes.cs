@@ -12,22 +12,56 @@ internal sealed partial class CodeWorkbench
     // the only installation where the npm preparation commands work.
     private bool SourceCheckout => Path.Exists(Path.Combine(applicationRoot, ".git"));
 
-    private string SourceOptionsHtml() =>
-        SourceCheckout
+    private string SourceOptionsHtml()
+    {
+        var assetsPath = $"<span class=\"path\">{WebUtility.HtmlEncode(Assets)}</span>";
+        return SourceCheckout
             ? $$"""
                 <section class="option">
-                  <strong>Build the MIT-licensed Code - OSS workbench from source</strong>
+                  <strong>{{Localized(
+                "Build the MIT-licensed Code - OSS workbench from source",
+                "从源码构建 MIT 许可的 Code - OSS 工作台"
+            )}}</strong>
                   <code>npm run build:code</code>
                 </section>
                 <section class="option">
-                  <strong>Download Microsoft's prebuilt workbench for development or licensed internal use</strong>
+                  <strong>{{Localized(
+                "Download Microsoft's prebuilt workbench for development or licensed internal use",
+                "下载 Microsoft 预构建的工作台，用于开发或获得许可的内部使用"
+            )}}</strong>
                   <code>npm run download:code</code>
                 </section>
-                <p class="hint">The npm commands require a source checkout. Code assets are stored in <span class="path">{{WebUtility.HtmlEncode(
-                Assets
-            )}}</span>.</p>
+                <p class="hint">{{Localized(
+                $"The npm commands require a source checkout. Code assets are stored in {assetsPath}.",
+                $"npm 命令需要源码检出。Code 资源保存在 {assetsPath}。"
+            )}}</p>
                 """
             : "";
+    }
+
+    // This page is served before the WebUI bundle could run, so it carries both languages and a
+    // small script shows one by the WebUI's rule: the stored choice, otherwise the browser
+    // language. Both texts are HTML.
+    private static string Localized(string english, string chinese) =>
+        $"<span lang=\"en\">{english}</span><span lang=\"zh-CN\">{chinese}</span>";
+
+    private const string LocaleScript = """
+        (() => {
+          const root = document.documentElement
+          const pick = () => {
+            let choice = null
+            try { choice = localStorage.getItem('foxwarm_locale_v1') } catch {}
+            const languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']
+            const locale = choice === 'en' || choice === 'zh-CN' ? choice : /^zh(?:-|_|$)/i.test((languages[0] || '').trim()) ? 'zh-CN' : 'en'
+            root.lang = locale
+            root.dataset.locale = locale
+            document.title = locale === 'zh-CN' ? root.dataset.titleZh : root.dataset.titleEn
+          }
+          pick()
+          addEventListener('storage', pick)
+          addEventListener('languagechange', pick)
+        })()
+        """;
 
     private string UnavailableHtml(HttpContext context)
     {
@@ -35,6 +69,7 @@ internal sealed partial class CodeWorkbench
         var htmlAttrs = cookieColor is not null
             ? $" data-theme=\"{(cookieDark ? "dark" : "light")}\" style=\"--fw-bg:{cookieColor}\""
             : "";
+        htmlAttrs += " data-title-en=\"Code is not installed · Foxwarm\" data-title-zh=\"Code 未安装 · Foxwarm\"";
         return $$"""
             <!doctype html>
             <html lang="en"{{htmlAttrs}}>
@@ -42,7 +77,9 @@ internal sealed partial class CodeWorkbench
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
               <title>Code is not installed · Foxwarm</title>
+              <script>{{LocaleScript}}</script>
               <style>
+                :root[data-locale="zh-CN"] [lang="en"], :root:not([data-locale="zh-CN"]) [lang="zh-CN"] { display: none; }
                 :root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
                 :root[data-theme="light"] { color-scheme: light; }
                 :root[data-theme="dark"] { color-scheme: dark; }
@@ -75,8 +112,8 @@ internal sealed partial class CodeWorkbench
             </head>
             <body>
               <main>
-                <p class="eyebrow">Optional component</p>
-                <h1>Code is not installed</h1>
+                <p class="eyebrow">{{Localized("Optional component", "可选组件")}}</p>
+                <h1>{{Localized("Code is not installed", "Code 未安装")}}</h1>
             {{(nodes.MasterNode ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
               </main>
             </body>
@@ -86,17 +123,28 @@ internal sealed partial class CodeWorkbench
 
     // Only someone who runs the Main server can install the component. Without a master Node the
     // runtime is a hosted deployment whose operator does that, so the page shows no commands.
-    private const string MissingInDeploymentHtml =
-        "    <p>The Code component isn't installed in this deployment.</p>";
+    private static readonly string MissingInDeploymentHtml =
+        $"    <p>{Localized("The Code component isn't installed in this deployment.", "这个部署没有安装 Code 组件。")}</p>";
 
-    private string InstallOptionsHtml() =>
-        $$"""
-                <p>This Foxwarm installation does not currently include the optional browser workbench assets.{{(SourceCheckout ? " Choose one preparation method, then reload this page." : "")}}</p>
+    private string InstallOptionsHtml()
+    {
+        var version = WebUtility.HtmlEncode(ProductVersion.Value);
+        return $$"""
+                <p>{{Localized(
+                "This Foxwarm installation does not currently include the optional browser workbench assets."
+                    + (SourceCheckout ? " Choose one preparation method, then reload this page." : ""),
+                "这个 Foxwarm 安装目前没有包含可选的浏览器工作台资源。"
+                    + (SourceCheckout ? "选择一种准备方式，完成后重新加载此页面。" : "")
+            )}}</p>
                 <section class="option">
-                  <strong>Download Code OSS for Foxwarm {{WebUtility.HtmlEncode(
-                ProductVersion.Value
+                  <strong>{{Localized(
+                $"Download Code OSS for Foxwarm {version}",
+                $"下载适用于 Foxwarm {version} 的 Code OSS"
             )}}</strong>
-                  <p>Run on the computer running Foxwarm, then reload this page.</p>
+                  <p>{{Localized(
+                "Run on the computer running Foxwarm, then reload this page.",
+                "在运行 Foxwarm 的电脑上执行，然后重新加载此页面。"
+            )}}</p>
                   <details><summary>Linux / macOS</summary><code>{{WebUtility.HtmlEncode(
                 InstallCommand(Assets, false)
             )}}</code></details>
@@ -106,6 +154,7 @@ internal sealed partial class CodeWorkbench
                 </section>
             {{SourceOptionsHtml()}}
             """;
+    }
 
     internal bool IsCapabilityRequest(HttpContext context) =>
         context.Request.Method == "GET" && PreFile(context.Request.Path, out _);

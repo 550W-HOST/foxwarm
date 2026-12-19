@@ -2,6 +2,8 @@
 // separate section tabs and the phone index, plus the Channels section.
 export default {
   'management.title': 'Management Center',
+  // The navigation column's heading, which has room for one short line.
+  'management.columnTitle': 'Management',
   'management.navigation': 'Management sections',
   'management.search': 'Search here',
   'management.search.clear': 'Clear search',

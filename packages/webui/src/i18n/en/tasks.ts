@@ -76,7 +76,7 @@ export default {
   'tasks.create.close': 'Close',
   'tasks.create.closeLabel': 'Close new task',
   'tasks.create.title': 'Title',
-  'tasks.create.owner': 'Owner Session',
+  'tasks.create.owner': 'Owner',
   'tasks.create.notify': 'Notify the owner',
   'tasks.create.submit': 'Create task',
   'tasks.create.creating': 'Creating…',

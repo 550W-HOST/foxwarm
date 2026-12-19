@@ -3,6 +3,7 @@ import { useDndContext } from '@dnd-kit/core'
 import { useTheme } from '../theme'
 import { CODE_BRIDGE_CHANNEL, CODE_BRIDGE_VERSION, type CodeOpenRequest } from '../vscodeWeb'
 import { listenForCloseWindow } from '../workbenchShortcuts'
+import { t } from '../i18n'
 
 type PendingRequest = {
   request: CodeOpenRequest
@@ -36,7 +37,7 @@ export function createCodeFrame(src: string) {
       return new Promise((resolve, reject) => {
         const timer = window.setTimeout(() => {
           pending.delete(requestId)
-          reject(new Error('Code did not respond to the open request.'))
+          reject(new Error(t('workbench.code.noResponse')))
         }, 30_000)
         pending.set(requestId, { request, sent: false, resolve, reject, timer })
         flush()
@@ -59,7 +60,7 @@ export function createCodeFrame(src: string) {
         pending.delete(message.requestId)
         window.clearTimeout(entry.timer)
         if (message.ok === true) entry.resolve(message.result)
-        else entry.reject(new Error(typeof message.error === 'string' ? message.error : 'Code open request failed.'))
+        else entry.reject(new Error(typeof message.error === 'string' ? message.error : t('workbench.code.openFailed')))
       }
     },
     onLoad() {

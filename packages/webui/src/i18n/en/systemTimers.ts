@@ -1,6 +1,9 @@
 // System › Timers (SystemTimers, systemTimers.ts) and the Timers section of the Session inspector.
 export default {
-  'systemTimers.summary': '{timers} timers · {paused} paused · {failing} failing',
+  'systemTimers.summary': {
+    one: '{timers} timer · {paused} paused · {failing} failing',
+    other: '{timers} timers · {paused} paused · {failing} failing',
+  },
   'systemTimers.timeZone': 'Time zone: {zone}',
   'systemTimers.retry': 'Retry',
   'systemTimers.noMatches': 'No timers match these filters.',

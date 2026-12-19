@@ -52,7 +52,7 @@ const zh: Translation<typeof en> = {
   'secrets.source.history': '会话历史',
   'secrets.source.modelRequest': '模型请求',
   'secrets.source.embedding': '搜索索引',
-  'secrets.source.reasoning': '模型推理（未脱敏）',
+  'secrets.source.reasoning': '模型推理（未隐藏）',
 
   'secrets.keyFile': '值用密钥文件 {file} 加密。请另外备份它：恢复的实例没有它就读不出密钥。',
 

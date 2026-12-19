@@ -207,7 +207,7 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     await until(async () => (await api('GET', '/api/nodes')).body.nodes?.some(item => item.id === node && item.services?.['vscode-pty']), 'the sandbox Node with a terminal service', 60_000)
     await page.click(statusTerminal)
     const terminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal on the sandbox Node', 30_000)
-    await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
+    await page.waitForFunction(id => !!document.querySelector(`[data-terminal-header] [data-terminal-node="${CSS.escape(id)}"]`), {}, node)
     assert.equal(await page.$('[data-status-terminal-no-node]'), null)
     await page.click('[data-sidebar-nav="nodes"]')
     await page.waitForSelector(`[data-nodes-row="${node}"]`)
@@ -228,7 +228,7 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     await page.waitForSelector(statusTerminal + ':not([aria-haspopup])')
     await page.click(statusTerminal)
     const agentTerminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal from the Agent files workspace', 30_000)
-    await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
+    await page.waitForFunction(id => !!document.querySelector(`[data-terminal-header] [data-terminal-node="${CSS.escape(id)}"]`), {}, node)
     assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(agentTerminal.id))).status, 200)
 
     // Management › Sessions: the default Session, which still has no Node, is on no Node rather

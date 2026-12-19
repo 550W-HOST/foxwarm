@@ -96,6 +96,9 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `toolAuthorization` | Management › Tool authorization: the policy editor, absent and invalid states, save feedback and the expanded-rules preview |
 | `secrets` | Management › Secrets: saved and missing secrets, their usage lines and row actions, Add secret, Detected values and the key-file note |
 | `logs` | Management › [Logs](./webui-logs.md): the toolbar, line count, located time and empty states |
+| `terminal` | [Terminal](./webui-terminal.md) tabs and panel: the header status, Node and PID, reconnect, fallback errors, the Web keyboard's word labels and clipboard feedback |
+
+Main's Code placeholder (`/vscode-web` without assets) is served outside the bundle, so it carries English and Chinese and picks one by the same rule ([Code services](./code-services.md)). The login form validates in the page (`novalidate`), so an empty submit shows the localized message instead of the browser's bubble. A count in an English message uses plural forms even where Chinese has none; a summary with several counts composes per-count messages (`systemWebhooks.summary.*`, `systemOverview.counter.*`).
 
 In extracted areas these stay as they are in every language: content from the model, tools, Sessions and the backend (messages, tool names, arguments and results, error text received from the server, Session and model names); protocol names shown as tags (system message kinds such as `event` or `wait-timeout`); compact unit-letter durations in standalone timing badges (tool cards, usage badges, the sequence view: `5m3s`, `450ms`), while a duration inside a translated phrase uses the localized `formatPhraseDuration` (`Elapsed 7m 3s`); key names in shortcuts (`Ctrl+Enter`); LaTeX and Mermaid source labels; `ctl` command syntax; and the debug snapshot's JSON.
 

@@ -20,4 +20,9 @@ export default {
   'notifications.questions.offHint': 'Questions still appear in the session list and the conversation.',
   'notifications.idle.title': 'Idle sessions',
   'notifications.idle.lead': 'To be notified when a session finishes its work, turn on Notify on idle from that session’s menu.',
+  // Browser notification titles; the body is the session's name.
+  'notifications.browser.idle': 'Session idle',
+  'notifications.browser.failed': 'Request failed',
+  'notifications.browser.approval': 'Approval needed',
+  'notifications.browser.question': 'Question for you',
 } as const

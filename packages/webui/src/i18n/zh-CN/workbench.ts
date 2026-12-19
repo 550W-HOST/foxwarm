@@ -96,6 +96,14 @@ const zh: Translation<typeof en> = {
   'workbench.drag.droppedOver': '可拖动项目 {item} 已放到放置区域 {target}',
   'workbench.drag.dropped': '可拖动项目 {item} 已放下。',
   'workbench.drag.cancelled': '已取消拖动。可拖动项目 {item} 已放下。',
+
+  'workbench.empty.title': '开始对话',
+  'workbench.empty.body': '从列表中选一个会话，或在这里新建一个。',
+  'workbench.empty.newSession': '新建会话',
+  'workbench.loadingManagement': '正在加载管理中心…',
+  'workbench.dismissNotice': '关闭',
+  'workbench.code.noResponse': 'Code 没有响应打开请求。',
+  'workbench.code.openFailed': 'Code 无法打开。',
 }
 
 export default zh

@@ -30,6 +30,8 @@ const zh: Translation<typeof en> = {
   'agentCreation.error.agentIdRequired': '请填写 Agent ID。',
   'agentCreation.error.agentIdCharacters': '只能使用字母、数字、连字符和下划线。',
   'agentCreation.error.sessionIdSlash': '会话 ID 不能包含“/”。',
+  'agentCreation.error.createAgent': '无法创建 Agent',
+  'agentCreation.error.createSession': '无法创建会话',
 
   'agentCreation.settings.identity': '名称与描述',
   'agentCreation.settings.displayName': '显示名称',
