@@ -236,6 +236,18 @@ test('remaining dismissals still close an open menu', async () => {
   await closes('history navigation', () => page.evaluate(() => { history.pushState(history.state, '', location.href); history.back() }))
 })
 
+test('the app moving its own hash, as opening another Session does, leaves an open menu alone', async () => {
+  await closeMenu()
+  await openDisplayMenu()
+  const before = await page.evaluate(() => location.hash)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), rowIds[3])
+  await page.waitForFunction(previous => location.hash !== previous, {}, before)
+  await sleep(300)
+  assert.ok(await page.$('[role="menu"]'), 'the menu stays open')
+  await closeMenu()
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), streamId)
+})
+
 test('a row menu button opened from the keyboard focuses its first item and takes focus back', async () => {
   await closeMenu()
   const id = await middleRow()

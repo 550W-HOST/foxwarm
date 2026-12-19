@@ -4,17 +4,20 @@
 
 let appHash: string | null = null
 let appHashAt = 0
+let assigning = false
 
 /** Sets the location hash as the app's own navigation. */
 export function setAppHash(hash: string) {
-  window.location.hash = hash
+  // The browser fires `popstate` during the assignment itself and `hashchange` after it.
+  assigning = true
+  try { window.location.hash = hash } finally { assigning = false }
   appHash = window.location.hash
   appHashAt = performance.now()
 }
 
 /** Whether the `popstate` or `hashchange` being handled comes from `setAppHash` rather than the user. */
 export function isAppNavigation(): boolean {
-  return appHash === window.location.hash && performance.now() - appHashAt < 1000
+  return assigning || appHash === window.location.hash && performance.now() - appHashAt < 1000
 }
 
 /** Calls `onNavigate` when the user goes Back or Forward or edits the hash. Returns the unsubscribe. */
