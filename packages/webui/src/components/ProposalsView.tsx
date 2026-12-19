@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Lightbulb, RefreshCw, Settings2, X } from 'lucide-react'
 import { ManagementSectionActions } from '../management/ManagementRuntime'
 import Select from './Select'
+import SegmentedControl from './SegmentedControl'
+import EmptyState from './EmptyState'
 import ProposalDetailPanel from './ProposalDetailPanel'
 import AgentReviewPanel from './AgentReviewPanel'
 import { ProposalChip, ProposalText, PROPOSAL_STATUSES, proposalKindLabel, proposalStatusLabel } from './proposalLabels'
@@ -105,18 +107,17 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
         : status === 'accepted' ? t('proposals.empty.accepted')
           : status === 'rejected' ? t('proposals.empty.rejected')
             : t('proposals.empty.stale')
-    return <div className="tasks-empty" data-proposals-empty>
-      <Lightbulb size={28} />
-      <p>{title}</p>
-      {!onlyIds && filteredAgent && !filteredAgent.review && <>
-        <p className="max-w-md text-center text-xs">{t('proposals.empty.agentOff', { agent: filteredAgent.name })}</p>
-        <div className="proposals-empty-actions"><button type="button" className="task-button task-primary" data-proposal-enable={filteredAgent.name} disabled={enabling === filteredAgent.name} onClick={() => void enable(filteredAgent.name)}>{t('proposals.empty.turnOn', { agent: filteredAgent.name })}</button></div>
-      </>}
-      {!onlyIds && !agentFilter && !anyReview && agents.length > 0 && <>
-        <p className="max-w-md text-center text-xs">{t('proposals.empty.allOff')}</p>
-        <div className="proposals-empty-actions"><button type="button" className="task-button task-primary" data-proposal-open-settings onClick={() => openSettings()}>{t('proposals.agent.title')}</button></div>
-      </>}
-    </div>
+    // One sentence and at most one action: turn review on where it is off, otherwise say what shows up here.
+    const agentOff = !onlyIds && filteredAgent && !filteredAgent.review ? filteredAgent : null
+    const allOff = !onlyIds && !agentFilter && !anyReview && agents.length > 0
+    const description = agentOff ? t('proposals.empty.agentOff', { agent: agentOff.name })
+      : allOff ? t('proposals.empty.allOff')
+      : !onlyIds && status === 'open' ? t('proposals.empty.openText')
+      : undefined
+    const action = agentOff ? <button type="button" className="fw-button fw-button-primary" data-proposal-enable={agentOff.name} disabled={enabling === agentOff.name} onClick={() => void enable(agentOff.name)}>{t('proposals.empty.turnOn', { agent: agentOff.name })}</button>
+      : allOff ? <button type="button" className="fw-button fw-button-primary" data-proposal-open-settings onClick={() => openSettings()}>{t('proposals.agent.title')}</button>
+      : undefined
+    return <div data-proposals-empty><EmptyState icon={<Lightbulb />} title={title} description={description} action={action} /></div>
   }
 
   const row = (proposal: Proposal) => <button key={proposal.id} type="button" data-proposal-row={proposal.id} data-selected={panel?.kind === 'proposal' && panel.id === proposal.id || undefined}
@@ -162,10 +163,9 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
       <ManagementSectionActions>{actions}</ManagementSectionActions>
       <div className="tasks-toolbar-region foxwarm-content-gutter">
         <div className="tasks-toolbar foxwarm-content-column">
-          <div role="group" aria-label={t('proposals.filter.status')} className="tasks-scope-tabs" data-proposal-statuses>
-            {PROPOSAL_STATUSES.map(next => <button key={next} type="button" data-proposal-status={next} aria-pressed={!onlyIds && status === next} onClick={() => { setOnlyIds(null); setStatus(next) }}>
-              {proposalStatusLabel(next)}{next === 'open' && list ? ` ${list.openCount}` : ''}
-            </button>)}
+          <div className="tasks-scope-tabs" data-proposal-statuses>
+            <SegmentedControl label={t('proposals.filter.status')} attribute="data-proposal-status" value={onlyIds ? null : status} onChange={next => { setOnlyIds(null); setStatus(next) }}
+              options={PROPOSAL_STATUSES.map(next => ({ value: next, label: `${proposalStatusLabel(next)}${next === 'open' && list ? ` ${list.openCount}` : ''}` }))} />
           </div>
           <div className="tasks-toolbar-actions">
             <Select variant="toolbar" aria-label={t('proposals.filter.agent')} data-proposal-agent-filter value={agentFilter} onChange={value => { setOnlyIds(null); setAgentFilter(value) }} className="tasks-agent-select"

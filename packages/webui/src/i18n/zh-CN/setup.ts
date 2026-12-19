@@ -3,7 +3,6 @@ import type en from '../en/setup'
 import type { Translation } from '../types'
 
 const setup: Translation<typeof en> = {
-  'setup.models.subtitleOverview': '管理 Provider、模型和别名。未填写的项会自动使用内置值。',
   'setup.models.subtitleYaml': '在 YAML 中配置模型 Provider、路由和默认模型。',
   'setup.models.viewGroupLabel': '模型设置视图',
   'setup.models.viewOverview': '概览',

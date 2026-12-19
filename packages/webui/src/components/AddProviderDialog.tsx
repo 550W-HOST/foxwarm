@@ -882,7 +882,7 @@ export default function AddProviderDialog({
           )}
           {groupedServices.popular.length > 0 && (
             <div>
-              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+              <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
                 {t('setup.models.add.groupPopular')}
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -893,7 +893,7 @@ export default function AddProviderDialog({
 
           {groupedServices.more.length > 0 && (
             <div>
-              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+              <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
                 {t('setup.models.add.groupMore')}
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -903,7 +903,7 @@ export default function AddProviderDialog({
           )}
 
           <div>
-            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+            <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
               {t('setup.models.add.groupLocal')}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">

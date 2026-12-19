@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { makeApiUrl } from '../config'
-import { formatDateTime, t } from '../i18n'
+import { formatEventTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { webUiRealtime } from '../realtime'
 
@@ -140,7 +140,7 @@ export default function LogsView() {
     setLive(true)
     setLiveEpoch(value => value + 1)
   }
-  const buttonClass = 'rounded border border-fw-border px-2 py-1.5 text-xs text-fw-text hover:bg-fw-hover disabled:opacity-40'
+  const buttonClass = 'fw-button fw-button-compact'
 
   return <section data-logs-view aria-busy={busy} className="flex h-full min-h-0 flex-col bg-fw-canvas text-fw-text">
     <div data-logs-toolbar className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-b border-fw-border bg-fw-surface p-3">
@@ -149,7 +149,7 @@ export default function LogsView() {
         <button type="button" className={buttonClass} disabled={busy || live || !last || last.endOffset >= last.size - last.pendingBytes} onClick={() => void load('after')}>{t('logs.newer')}</button>
         <button type="button" className={buttonClass} onClick={latest}>{t('logs.latest')}</button>
         <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void load('time') }}>
-          <input type="datetime-local" step="1" aria-label={t('logs.time')} value={time} onChange={event => setTime(event.target.value)} className="min-w-0 rounded border border-fw-border bg-fw-surface px-2 py-1 text-xs text-fw-text" />
+          <input type="datetime-local" step="1" aria-label={t('logs.time')} value={time} onChange={event => setTime(event.target.value)} className="h-fw-control-compact min-w-0 rounded-fw-control border border-fw-border bg-fw-surface px-2 text-xs text-fw-text" />
           <button type="submit" className={buttonClass} disabled={busy || !first?.fileId || !time} title={t('logs.jumpHint')}>{t('logs.jump')}</button>
         </form>
       </div>
@@ -158,11 +158,11 @@ export default function LogsView() {
       </div>
     </div>
     {error && <div role="alert" className="shrink-0 border-b border-fw-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">{error}</div>}
-    {locatedTime && <div className="shrink-0 px-3 py-2 text-xs text-fw-text-muted">{t('logs.located', { time: formatDateTime(new Date(locatedTime)) })}</div>}
+    {locatedTime && <div className="shrink-0 px-3 py-2 text-xs text-fw-text-muted">{t('logs.located', { time: formatEventTime(new Date(locatedTime), true) })}</div>}
     {first?.missing ? <div className="p-4 text-sm text-fw-text-muted">{t('logs.noFile')}</div> : !busy && last && last.size === (last.earliestOffset ?? 0) ? <div className="p-4 text-sm text-fw-text-muted">{t('logs.emptyFile')}</div> : null}
     <pre ref={viewport} data-logs-text data-start-offset={first?.startOffset} data-end-offset={last?.endOffset} onScroll={() => {
       const element = viewport.current
       if (element) follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 4
-    }} className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre p-3 font-mono text-xs leading-5" tabIndex={0}>{text}</pre>
+    }} className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre p-3 font-mono text-xs leading-5 max-md:whitespace-pre-wrap max-md:[overflow-wrap:anywhere]" tabIndex={0}>{text}</pre>
   </section>
 }

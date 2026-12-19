@@ -302,7 +302,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
       <div className="body"><p>{t(disabled ? 'management.channels.enableBody' : 'management.channels.disableBody', { id })}</p>
         <small className="mt-3">{t('management.channels.restarts')}</small></div>
       <footer>{cancel}<button data-channel-confirm className={`channel-button ${disabled ? 'primary' : 'danger'}`} disabled={saving} onClick={() => void run(() => apply({ enabled: disabled }))}>
-        {saving ? t('management.config.saving') : t(disabled ? 'management.channels.enable' : 'management.channels.disable')}</button></footer>
+        {saving ? t('common.saving') : t(disabled ? 'management.channels.enable' : 'management.channels.disable')}</button></footer>
     </> : needsStore && !store ? <div className="body">{error ? cancel : t('common.loading')}</div>
       : kind === 'qr' ? store?.locked ? <div className="body"><Warning>{t('management.channels.locked')}</Warning></div>
       : <WeixinLogin id={id} saving={saving} clearCheckError={() => setError('')} replacing={!!row?.configured} inherited={id !== type && sharedAccess.includes(type)} editId={instance ? undefined : next => {
@@ -343,7 +343,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
         </fieldset>
         <footer><small>{t('management.channels.restarts')}</small><div className="flex flex-wrap justify-end gap-2">{cancel}
           <button type="submit" data-channel-save disabled={!!guard || saving || (!!instance && !touched)} className={`channel-button ${disabled ? '' : 'primary'}`}>
-            {saving ? t('management.config.saving') : instance ? t('common.save') : t('management.channels.addEnable')}</button>
+            {saving ? t('common.saving') : instance ? t('common.save') : t('management.channels.addEnable')}</button>
           {disabled && <button type="submit" value="activate" className="channel-button primary" disabled={!!guard || saving}>{t('management.channels.saveEnable')}</button>}
         </div></footer>
       </form>}

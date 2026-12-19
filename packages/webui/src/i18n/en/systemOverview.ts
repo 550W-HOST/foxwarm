@@ -140,7 +140,7 @@ export default {
   'systemOverview.mcp.noneInUse': { one: '{count} server, not in use', other: '{count} servers, none in use' },
 
   'systemOverview.latest': 'Latest',
-  'systemOverview.latest.none': 'Nothing has finished recently.',
+  'systemOverview.latest.none': 'Nothing has finished yet.',
   'systemOverview.latest.answered': 'answered by {model} in {duration}',
   'systemOverview.latest.retrying': '{model} answered {status}, trying again',
   'systemOverview.latest.failed': '{model} failed: {status}',

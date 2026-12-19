@@ -239,14 +239,14 @@ export function SkillLayers({ agentId, onOpen, onShowAgent }: { agentId: string;
       {state.error ? <div role="alert" data-skill-refresh-error className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-fw-danger-surface px-3 py-1.5 text-xs text-fw-danger"><span>{state.error}</span>{retry}</div> : null}
       <div className="mb-3 flex items-start justify-between gap-3">
         <p className="text-xs leading-5 text-fw-text-muted">{t('systemAgents.skills.intro')}</p>
-        <button type="button" data-skill-new onClick={() => setCreating('own')} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"><Plus className="h-3.5 w-3.5" />{t('systemAgents.skills.new')}</button>
+        <button type="button" data-skill-new onClick={() => setCreating('own')} className="fw-button fw-button-compact shrink-0"><Plus className="h-3.5 w-3.5" />{t('systemAgents.skills.new')}</button>
       </div>
       <div className="space-y-4">
         {groups.map(group => (
           <SkillGroup key={group.kind === 'inherited' ? `inherited:${group.agent}` : group.kind} group={group}
             root={group.kind === 'own' ? catalog.local : group.kind === 'shared' ? catalog.shared : undefined}
             onOpen={onOpen} onView={setViewing} onShowAgent={onShowAgent}
-            onNew={group.kind === 'own' ? () => setCreating('own') : group.kind === 'shared' ? () => setCreating('shared') : undefined} />
+            onNew={group.kind === 'shared' ? () => setCreating('shared') : undefined} />
         ))}
       </div>
       {viewing ? <BuiltInSkillDialog agentId={agentId} name={viewing} onClose={() => setViewing(null)} /> : null}

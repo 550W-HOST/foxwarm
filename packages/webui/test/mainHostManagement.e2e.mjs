@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chooseManagementSection, createHostFixture, NEW_SESSION_DIALOG_TRIGGER, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
@@ -104,7 +104,7 @@ test('Management: moving back into an unmounted center keeps drafts, and hidden 
     await hidden('[data-select-list]')
     await page.goForward(); await visible(center)
     await choose('agents')
-    await click(`[data-management-section-content="agents"] ${NEW_SESSION_DIALOG_TRIGGER}`)
+    await click('[data-management-actions] button[aria-label="New agent"]')
     await visible('#creation-dialog-title')
     await page.goBack(); await visible(search)
     assert.equal(await page.$('#creation-dialog-title'), null)

@@ -77,6 +77,27 @@
   }
 }
 
+/*
+ * Shared buttons. `fw-button` alone is the bordered secondary button; a variant class changes its
+ * role and a size class its height. One primary per page header, dialog or form.
+ */
+@layer components {
+  .fw-button {
+    @apply inline-flex h-fw-control shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-fw-control border border-fw-border bg-fw-surface px-3 text-fw-control font-medium text-fw-text-strong transition-colors duration-fw;
+  }
+  .fw-button:hover:not(:disabled) { @apply bg-fw-hover; }
+  .fw-button:focus-visible { @apply outline-none ring-2 ring-fw-focus-ring; }
+  .fw-button:disabled { @apply cursor-not-allowed opacity-50; }
+  .fw-button-primary { @apply border-transparent bg-fw-accent text-fw-accent-text; }
+  .fw-button-primary:hover:not(:disabled) { @apply bg-fw-accent/90; }
+  .fw-button-ghost { @apply border-transparent bg-transparent text-fw-text-muted; }
+  .fw-button-ghost:hover:not(:disabled) { @apply text-fw-text-strong; }
+  .fw-button-danger { @apply border-fw-danger-border text-fw-danger; }
+  .fw-button-danger:hover:not(:disabled) { @apply bg-fw-danger-surface; }
+  .fw-button-compact { @apply h-fw-control-compact px-2.5; }
+  .fw-button-icon { @apply aspect-square px-0; }
+}
+
 @supports (padding: env(safe-area-inset-top, 0px)) {
   :root {
     /* Replace safe-area defaults with the actual device insets when supported. */
@@ -2609,6 +2630,7 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   [data-management-header] { padding-inline: 6px; gap: 4px; }
   [data-management-actions] { gap: 4px; }
   [data-management-actions] .management-action-label { display: none; }
+  [data-management-actions] .fw-button:has(> .management-action-label) { aspect-ratio: 1; padding-inline: 0; }
   [data-management-actions] [data-models-view] { padding-inline: 6px; font-size: 12px; }
 }
 

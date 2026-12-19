@@ -25,6 +25,7 @@ import { buildMainPackage } from './agentTransferSource.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
 import { screenshotDir } from './screenshots.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
@@ -287,7 +288,7 @@ test('Migrate export: the file on disk has the job\'s digest, Range resumes it, 
   await question
   await page.waitForFunction(() => !document.querySelector('[data-transfer-still-frozen]'))
   assert.equal(await frozen('evals'), false)
-  const discard = confirmNext()
+  const discard = answerConfirm(page, true)
   await page.click('[data-transfer-discard]')
   await discard
   await until(async () => (await api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'slot freed', 30_000)

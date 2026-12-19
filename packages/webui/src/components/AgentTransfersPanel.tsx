@@ -17,7 +17,7 @@ import { clearUpload } from '../agentTransferUpload'
 import AgentTransferImportJob from './AgentTransferImportJob'
 import AgentTransferImportSection, { failedUploadHolds, OCCUPIED_HINTS, useImportHashing, usePreviewExpiry } from './AgentTransferImportSection'
 
-const headingClass = 'text-base font-semibold text-fw-text-strong'
+const headingClass = 'text-fw-ui font-semibold text-fw-text-strong'
 const sectionClass = 'border-t border-fw-border pt-5 dark:border-fw-border-muted'
 const inputClass = 'w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-70'
 const alertClass = 'rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger'
@@ -216,7 +216,7 @@ export default function AgentTransfersPanel({ capability, active, refreshRequest
         <button type="button" className="underline" onClick={() => void load()}>{t('agentTransfers.retryLoad')}</button>
       </div>}
       {focus && <div className="mt-4">
-        <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('agentTransfers.job.current')}</h3>
+        <h3 className="mb-2 text-fw-control font-semibold text-fw-text-strong">{t('agentTransfers.job.current')}</h3>
         {focus.operation === 'import'
           ? <AgentTransferImportJob job={focus} agents={agents} capability={capability} reconnecting={reconnecting} onJob={showJob} onDiscarded={discarded} />
           : <AgentTransferJob job={focus} agents={agents} capability={capability} reconnecting={reconnecting} onJob={showJob} onDiscarded={discarded} onExportAgain={exportAgain} unfreeze={unfreeze} />}

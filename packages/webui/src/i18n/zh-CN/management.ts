@@ -129,7 +129,6 @@ const zh: Translation<typeof en> = {
   'management.config.description': '在 YAML 中管理 Foxwarm 和渠道设置。',
   'management.config.editor': '应用配置 YAML 编辑器',
   'management.config.save': '保存配置',
-  'management.config.saving': '正在保存…',
   'management.config.saved': '配置已保存。',
   'management.config.partial': '已保存。部分更改未能生效。',
   'management.config.restart': '已保存。重启后其余更改会生效。',

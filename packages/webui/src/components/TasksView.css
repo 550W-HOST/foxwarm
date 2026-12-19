@@ -9,10 +9,7 @@
 .task-primary { border-color: transparent; background: var(--foxwarm-color-accent); color: var(--foxwarm-color-accent-text); font-weight: 550; }
 .task-primary:hover { background: var(--foxwarm-color-accent); filter: brightness(.96); }
 .tasks-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 16px; }
-.tasks-scope-tabs { display: flex; align-self: stretch; gap: 22px; flex: none; }
-.tasks-scope-tabs button { padding: 10px 0 14px; font-size: 13px; color: var(--foxwarm-color-text-muted); border-bottom: 2px solid transparent; }
-.tasks-scope-tabs button[aria-pressed="true"] { border-bottom-color: var(--foxwarm-color-accent); color: var(--foxwarm-color-text); font-weight: 600; }
-.tasks-scope-tabs button:hover { color: var(--foxwarm-color-text); }
+.tasks-scope-tabs { display: flex; flex: none; min-width: 0; max-width: 100%; padding-bottom: 9px; }
 .tasks-toolbar-actions { padding-bottom: 9px; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .tasks-search { display: flex; align-items: center; gap: 7px; width: 180px; color: var(--foxwarm-color-text-muted); }
 .tasks-search input { min-width: 0; width: 100%; font-size: 12px; background: transparent; padding: 6px 0; color: var(--foxwarm-color-text); outline: none; }
@@ -95,7 +92,6 @@ html[data-foxwarm-frame] .tasks-detail-panel[data-task-narrow="true"] > .tasks-d
 }
 @container tasks (max-width: 650px) {
   .tasks-toolbar-actions { flex-basis: 100%; justify-content: flex-start; padding-bottom: 12px; }
-  .tasks-scope-tabs { gap: 26px; }
   .tasks-search { flex: 1; min-width: 90px; }
   .tasks-agent-select.foxwarm-select { width: 115px; }
 }

@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { MoreHorizontal } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { MoreHorizontal, Plug, Plus } from 'lucide-react'
+import EmptyState from './EmptyState'
+import { ManagementSectionActions } from '../management/sectionActions'
+import { useConfirm } from './ConfirmDialog'
 import { API_BASE_PATH } from '../config'
-import { formatDateTime, formatRelativeTime, t, type PlainMessageKey } from '../i18n'
+import { formatEventTime, formatRelativeTime, t, type PlainMessageKey } from '../i18n'
 import { useI18n } from '../i18n/react'
 import ContextMenu from './ContextMenu'
 import Select from './Select'
@@ -78,7 +81,6 @@ const nameClass = 'break-all font-mono text-sm font-medium text-fw-text-strong'
 const metaClass = 'mt-1 break-words text-xs text-fw-text-muted'
 const buttonBase = 'inline-flex shrink-0 items-center justify-center rounded-lg text-sm font-medium disabled:cursor-not-allowed'
 const secondaryButtonClass = `${buttonBase} border border-fw-border px-3 py-1.5 text-fw-text hover:bg-fw-hover disabled:opacity-50`
-const dangerButtonClass = `${buttonBase} border border-fw-border px-3 py-1.5 text-fw-text hover:border-fw-danger-border hover:bg-fw-danger-surface hover:text-fw-danger disabled:opacity-50`
 const primaryButtonClass = `${buttonBase} bg-fw-accent px-4 py-2 text-fw-accent-text hover:bg-fw-accent disabled:opacity-60`
 const formSecondaryButtonClass = `${buttonBase} border border-fw-border px-3 py-2 text-fw-text hover:bg-fw-hover disabled:opacity-50`
 const alertClass = 'rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger'
@@ -144,7 +146,7 @@ function statusText(entry: ServerEntry, checking: boolean): { text: string; tone
   const observed = entry.observed
   if (!observed) return { text: t('mcp.status.unknown'), tone: 'muted' }
   const time = formatRelativeTime(observed.at)
-  const title = formatDateTime(observed.at)
+  const title = formatEventTime(observed.at)
   if (observed.ok) return { text: t('mcp.status.connected', { count: observed.toolCount ?? 0, time }), tone: 'success', title }
   // The reason is the server's own text.
   return { text: t('mcp.status.failed', { time, error: observed.error ?? t('common.unknownError') }), tone: 'danger', title }
@@ -289,8 +291,13 @@ function ServerForm({ initial, revision, existing, onSaved, onCancel, onReload }
 // Setup's MCP panel: outbound MCP servers. Each change carries the revision of the server it
 // was made from; a refusal offers to reload. Connection status is the last observed outcome,
 // from Sessions or an explicit check; opening the panel never connects.
-export default function McpServersPanel({ refreshRequest = 0, onFailures }: { refreshRequest?: number; onFailures?: (count: number) => void }) {
-  const { t, rich } = useI18n()
+export default function McpServersPanel({ refreshRequest = 0, onFailures, headerActions }: {
+  refreshRequest?: number
+  onFailures?: (count: number) => void
+  /** The section's other header controls (Refresh), drawn before Add server. */
+  headerActions?: ReactNode
+}) {
+  const { t } = useI18n()
   const [data, setData] = useState<Payload | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   // `null` closed, '' a new server, otherwise the server being edited.
@@ -372,12 +379,15 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
     if (ok && enable) void check(entry.name)
   }
 
-  // The row whose Delete is awaiting confirmation.
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const { confirm, dialog } = useConfirm()
   const remove = async (entry: ServerEntry) => {
-    // A refusal is shown on the row in place of the confirmation.
+    if (!await confirm({
+      title: t('mcp.deleteTitle'),
+      body: <><p className="font-mono font-medium text-fw-text-strong">{entry.name}</p><p className="mt-1 text-fw-text-muted">{t('mcp.deleteConfirm')}</p></>,
+      confirmLabel: t('mcp.delete'),
+    })) return
+    // A refusal is shown on the row.
     await perform(entry, () => request(serverPath(entry.name, '/delete'), json('POST', { revision: entry.revision })))
-    if (mounted.current) setConfirming(null)
   }
 
   const signIn = async (entry: ServerEntry) => {
@@ -422,9 +432,16 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
   }
   const editedEntry = editing ? servers.find(entry => entry.name === editing) : undefined
   return <div className="flex flex-col gap-4" data-setup-mcp>
+    <ManagementSectionActions>
+      {headerActions}
+      <button type="button" data-mcp-add className="fw-button fw-button-primary fw-button-compact" aria-label={t('mcp.add')} title={t('mcp.add')} disabled={editing === ''} onClick={() => openForm('')}>
+        <Plus className="h-4 w-4" aria-hidden="true" /><span className="management-action-label">{t('mcp.add')}</span>
+      </button>
+    </ManagementSectionActions>
+    {dialog}
     <ContextMenu open={!!menuEntry} anchor={rowMenu?.trigger ?? null} preferredPlacement="bottom-end" onClose={closeRowMenu} entries={menuEntry ? [
       { key: 'toggle', label: enabledOf(menuEntry.server) ? t('mcp.disable') : t('mcp.enable'), onSelect: () => void toggle(menuEntry) },
-      { key: 'delete', label: t('mcp.delete'), danger: true, onSelect: () => setConfirming(menuEntry.name) },
+      { key: 'delete', label: `${t('mcp.delete')}…`, danger: true, onSelect: () => void remove(menuEntry) },
     ] : []} />
     <datalist id={SECRET_LIST_ID}>
       {(data?.secrets ?? []).map(name => <option key={name} value={`\${secret:${name}}`} />)}
@@ -432,16 +449,14 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
     <section aria-label={t('mcp.sectionLabel')}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="min-w-0 flex-1 basis-64 text-sm text-fw-text">{t('mcp.description')}</p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" data-mcp-check-all className={secondaryButtonClass} disabled={!servers.some(entry => enabledOf(entry.server))} onClick={checkAll}>{t('mcp.checkAll')}</button>
-          <button type="button" data-mcp-add className={secondaryButtonClass} disabled={editing === ''} onClick={() => openForm('')}>{t('mcp.add')}</button>
-        </div>
+        {servers.some(entry => enabledOf(entry.server)) && <button type="button" data-mcp-check-all className="fw-button fw-button-compact" onClick={checkAll}>{t('mcp.checkAll')}</button>}
       </div>
       {loadError && <p role="alert" className={`${alertClass} mt-4`}>{loadError}</p>}
       {editing === '' && <div className="mt-4">
         <ServerForm key={formKey} initial={emptyForm()} revision="absent" existing={false} onSaved={saved} onCancel={() => setEditing(null)} onReload={async () => { await refresh(); setEditing(null) }} />
       </div>}
-      {data && servers.length === 0 && editing !== '' && <p className="mt-4 text-sm text-fw-text-muted" data-mcp-empty>{t('mcp.empty')}</p>}
+      {data && servers.length === 0 && editing !== '' && <div data-mcp-empty><EmptyState icon={<Plug />} title={t('mcp.empty')}
+        action={<button type="button" className="fw-button fw-button-primary" onClick={() => openForm('')}><Plus className="h-4 w-4" aria-hidden="true" />{t('mcp.add')}</button>} /></div>}
       {servers.length > 0 && <ul className={listClass}>
         {servers.map(entry => {
           const status = statusText(entry, checking.has(entry.name))
@@ -456,12 +471,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
               <p title={status.title} data-mcp-status={!enabled ? 'disabled' : checking.has(entry.name) ? 'checking' : !entry.observed ? 'unknown' : entry.observed.ok ? 'connected' : 'failing'} className={`mt-1 break-words text-xs ${status.tone === 'success' ? 'text-fw-success' : status.tone === 'danger' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{status.text}</p>
               {entry.oauth && <p className={metaClass} data-mcp-oauth={entry.oauth.state}>{oauthText(entry.oauth)}</p>}
             </div>
-            {editing !== entry.name && confirming === entry.name && <div data-mcp-confirm-delete className="flex basis-full flex-wrap items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2">
-              <p className="min-w-0 flex-1 basis-64 break-words text-sm text-fw-text-strong">{rich('mcp.deleteConfirm', { name: <code className="font-mono font-semibold">{entry.name}</code> })}</p>
-              <button type="button" data-mcp-action="confirm-delete" className={dangerButtonClass} disabled={busy} onClick={() => void remove(entry)}>{t('mcp.delete')}</button>
-              <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => setConfirming(null)} autoFocus>{t('common.cancel')}</button>
-            </div>}
-            {editing !== entry.name && confirming !== entry.name && <div className="flex flex-wrap gap-2">
+            {editing !== entry.name && <div className="flex flex-wrap gap-2">
               {entry.oauth && entry.oauth.state !== 'authorized' && entry.oauth.state !== 'authorizing' && enabled && <button type="button" data-mcp-action="sign-in" className={secondaryButtonClass} disabled={busy} onClick={() => void signIn(entry)}>{t('mcp.signIn')}</button>}
               {enabled && <button type="button" data-mcp-action="check" className={secondaryButtonClass} disabled={busy || checking.has(entry.name)} onClick={() => void check(entry.name)}>{t('mcp.check')}</button>}
               <button type="button" data-mcp-action="edit" className={secondaryButtonClass} disabled={busy} onClick={() => openForm(entry.name)}>{t('mcp.edit')}</button>

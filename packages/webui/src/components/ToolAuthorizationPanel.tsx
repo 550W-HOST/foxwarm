@@ -7,6 +7,7 @@ import { TOOL_AUTHORIZATION_YAML_MODEL_URI } from '../yamlDocumentUris'
 import { yamlErrorPosition, yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import SetupLoadState from './SetupLoadState'
+import SaveBar from './SaveBar'
 import { RuleList, pill } from './SystemAgentLayers'
 
 type PolicyState = {
@@ -48,6 +49,22 @@ function looksScriptedYaml(text: string): boolean {
   }
 }
 
+/**
+ * What the editor starts from while no policy file exists: the same policy as the absent file, with
+ * a commented example. Saving it unchanged isn't offered, so the file is created only by an edit.
+ */
+export const TOOL_AUTHORIZATION_TEMPLATE = `# Tool authorization for every agent and connected client.
+# Rules are checked in order and the first match decides; an agent's own rules can only narrow this.
+# defaultAction applies to agents; a connected client can use only what an allow rule grants.
+# Example: ask before an agent runs a command on a Node.
+#   - id: ask-exec
+#     tool: {source: node, name: exec}
+#     action: ask
+version: 1
+defaultAction: allow
+rules: []
+`
+
 // Setup > Authorization: the complete global tool authorization policy in the schema-aware YAML
 // editor. Every save carries the revision the text was loaded from; the server refuses it when the
 // active policy changed meanwhile, and the panel then offers to reload.
@@ -85,12 +102,13 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
   }
 
   const hydrate = (next: PolicyState) => {
+    const shown = next.exists ? next.yaml : TOOL_AUTHORIZATION_TEMPLATE
     baseRevisionRef.current = next.revision
-    loadedTextRef.current = next.yaml
+    loadedTextRef.current = shown
     setPolicy(next)
-    textRef.current = next.yaml
+    textRef.current = shown
     editRevisionRef.current += 1
-    setText(next.yaml)
+    setText(shown)
     setPreview(
       next.scripted && !next.error
         ? { draft: false, rules: next.expandedRules, defaultAction: next.defaultAction }
@@ -169,7 +187,9 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
   }
 
   const save = async () => {
-    if (savingRef.current || baseRevisionRef.current === null) return
+    // Unedited text is never saved: the button is off then, and Ctrl/Meta+S follows it, so an
+    // absent policy file is created only by an edit.
+    if (savingRef.current || baseRevisionRef.current === null || textRef.current === loadedTextRef.current) return
     savingRef.current = true
     const generation = ++saveGenerationRef.current
     const submittedEdit = editRevisionRef.current
@@ -216,6 +236,17 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
     }
   }
 
+  // Cancel returns to the policy as loaded, with its own preview. After a refusal that text is out
+  // of date, so Cancel loads the current policy instead, as Reload does.
+  const cancel = () => {
+    previewGenerationRef.current += 1
+    setPreviewing(false)
+    if (saveResult?.conflict) { void load(true); return }
+    updateText(loadedTextRef.current ?? '')
+    setSaveResult(null)
+    setPreview(policy?.scripted && !policy.error ? { draft: false, rules: policy.expandedRules, defaultAction: policy.defaultAction } : null)
+  }
+
   const handleSaveShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!active
       || event.key.toLowerCase() !== 's'
@@ -253,27 +284,29 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
       <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
         <SimpleCodeEditor value={text} onChange={updateText} revealRequest={errorAt} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel={t('toolAuthorization.editor')} />
       </div>
-      <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
-        <button disabled={saving || !policy} onClick={() => void save()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{saving ? t('toolAuthorization.saving') : t('toolAuthorization.save')}</button>
+      <SaveBar className="mt-4 shrink-0" dirty={text !== loadedTextRef.current} saving={saving} saveLabel={t('toolAuthorization.save')} onSave={() => void save()}
+        onCancel={cancel}
+        status={<div className="flex min-w-0 flex-wrap items-center gap-2">
         {hasScript && (
-          <button type="button" data-authorization-preview disabled={previewing || !policy} onClick={() => void runPreview()} className="rounded-lg border border-fw-border px-3 py-2 text-sm font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-60">
+          <button type="button" data-authorization-preview disabled={previewing || !policy} onClick={() => void runPreview()} className="fw-button fw-button-compact">
             {previewing ? t('toolAuthorization.previewing') : t('toolAuthorization.preview')}
           </button>
         )}
+        {!saveResult && text !== loadedTextRef.current && <span data-save-bar-unsaved className="inline-flex items-center gap-1.5 text-fw-text-muted"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-fw-warning" />{t('common.unsavedChanges')}</span>}
         {saveResult && (
           <div
             role={isError ? 'alert' : 'status'}
             aria-live={isError ? 'assertive' : 'polite'}
             data-save-feedback="authorization"
-            className={`min-w-0 basis-full whitespace-pre-wrap break-words text-sm sm:basis-auto ${isError ? 'text-fw-danger' : 'text-fw-success'}`}
+            className={`min-w-0 whitespace-pre-wrap break-words ${isError ? 'text-fw-danger' : 'text-fw-success'}`}
           >
             {saveResult.message}
           </div>
         )}
         {saveResult?.conflict && (
-          <button type="button" data-authorization-reload onClick={() => void load(true)} className="rounded-lg border border-fw-border px-3 py-1.5 text-sm font-medium text-fw-text hover:bg-fw-hover">{t('toolAuthorization.reload')}</button>
+          <button type="button" data-authorization-reload onClick={() => void load(true)} className="fw-button fw-button-compact">{t('toolAuthorization.reload')}</button>
         )}
-      </div>
+      </div>} />
 
       {showPreviewPanel && (
         <div className="mt-4 shrink-0 rounded-lg border border-fw-border bg-fw-surface-sunken/60 px-3 py-2" data-authorization-expanded-preview>

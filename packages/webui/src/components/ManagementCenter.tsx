@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n/core'
 import { sectionText, SECTION_TEXT, MANAGEMENT_GROUPS, SIMPLE_GROUPS, type ManagementSection } from '../management/sections'
 import { AppearanceSearch, useManagementHost, type AppearanceTarget } from '../management/ManagementRuntime'
+import { MANAGEMENT_DETAIL_BACK_EVENT, MANAGEMENT_HEADER_BACK_ATTRIBUTE } from '../management/sectionActions'
 import { ManagementOffers, useOfferedSections, type ManagementAvailability } from '../management/offered'
 import { writeModelsSource, type ModelsSource } from '../platformUsage'
 import { useWebUiMode } from '../webUiMode'
@@ -229,6 +230,18 @@ export default function ManagementCenter({
   const title = t(simple ? 'simple.settings.title' : 'management.title')
   const rootRef = useRef<HTMLDivElement>(null)
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  // On a phone the header's Back first leaves a details page the slot shows (`SystemSplit`).
+  const [detailShown, setDetailShown] = useState(false)
+  useEffect(() => {
+    if (!slot || !phone) return
+    const DETAIL = '[data-system-split-layout="detail"]'
+    const update = () => setDetailShown(!!slot.querySelector(DETAIL))
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(slot, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-system-split-layout'] })
+    return () => observer.disconnect()
+  }, [slot, phone])
+  const leaveDetail = () => slot?.querySelector('[data-system-split-layout="detail"]')?.dispatchEvent(new CustomEvent(MANAGEMENT_DETAIL_BACK_EVENT))
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -337,7 +350,7 @@ export default function ManagementCenter({
   }, [switcherOpen])
 
   const label = section ? t(sectionText(section, simple).label) : title
-  const body = <div ref={setSlot} data-management-slot={section || ''} className="flex min-h-0 min-w-0 flex-1 flex-col" />
+  const body = <div ref={setSlot} data-management-slot={section || ''} {...(phone && onBack ? { [MANAGEMENT_HEADER_BACK_ATTRIBUTE]: '' } : {})} className="flex min-h-0 min-w-0 flex-1 flex-col" />
 
   if (phone) {
     return <div ref={rootRef} data-management-center="phone" data-management-section={section || undefined} className="h-full min-h-0 overflow-hidden bg-fw-canvas">
@@ -351,7 +364,7 @@ export default function ManagementCenter({
         </div>
       </div>
       {section && <div className="mobile-page-root mobile-management-section flex h-full min-h-0 flex-col overflow-hidden">
-        <MobilePageHeader title={label} leading={onBack && <button type="button" onClick={onBack} aria-label={t('management.back')} className="mobile-header-circle"><ArrowLeft size={20} /></button>}
+        <MobilePageHeader title={label} leading={onBack && <button type="button" onClick={detailShown ? leaveDetail : onBack} aria-label={detailShown ? t('common.back') : t('management.back')} className="mobile-header-circle"><ArrowLeft size={20} /></button>}
           actions={<div ref={setActions} data-management-actions className="flex items-center gap-2" />} />
         {body}
       </div>}
@@ -363,7 +376,7 @@ export default function ManagementCenter({
   const SectionIcon = section ? SECTION_ICONS[section] : LayoutDashboard
   const switcher = <div ref={switcherRef} className="relative min-w-0">
     <button type="button" data-management-switcher aria-expanded={switcherOpen} aria-haspopup="dialog" aria-label={t('management.switchSection')}
-      onClick={() => setSwitcherOpen(open => !open)} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left hover:bg-fw-hover">
+      onClick={() => setSwitcherOpen(open => !open)} className="flex h-fw-control-compact w-full min-w-0 items-center gap-1.5 rounded-fw-control border border-fw-border bg-fw-surface px-2 text-left hover:bg-fw-hover">
       {width >= 570 && <><span className="shrink truncate text-[13px] text-fw-text-muted">{title}</span>
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" aria-hidden="true" /></>}
       <span className="truncate text-[15px] font-semibold text-fw-text-strong">{label}</span>

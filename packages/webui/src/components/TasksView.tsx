@@ -6,6 +6,7 @@ import { makeApiUrl } from '../config'
 import { ManagementSectionActions } from '../management/ManagementRuntime'
 import SessionSelector from './SessionSelector'
 import Select from './Select'
+import SegmentedControl from './SegmentedControl'
 import { TaskStatusBadge, taskStatusLabel } from './StatusBadge'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -486,8 +487,9 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
       <ManagementSectionActions>{desktopActions}</ManagementSectionActions>
       <div className="tasks-toolbar-region foxwarm-content-gutter">
         <div className="tasks-toolbar foxwarm-content-column">
-          <div role="group" aria-label={t('tasks.scopeLabel')} className="tasks-scope-tabs" data-task-scopes>
-            {TASK_SCOPES.map(nextScope => <button key={nextScope} type="button" data-task-scope={nextScope} aria-pressed={scope === nextScope} onClick={() => setScope(nextScope)}>{t(TASK_SCOPE_LABELS[nextScope])}</button>)}
+          <div className="tasks-scope-tabs" data-task-scopes>
+            <SegmentedControl label={t('tasks.scopeLabel')} attribute="data-task-scope" value={scope} onChange={setScope}
+              options={TASK_SCOPES.map(nextScope => ({ value: nextScope, label: t(TASK_SCOPE_LABELS[nextScope]) }))} />
           </div>
           <div className="tasks-toolbar-actions" data-task-filters>
             <label className="tasks-search"><Search size={14} aria-hidden="true" /><input aria-label={t('tasks.search')} placeholder={t('tasks.search')} value={search} onChange={event => setSearch(event.target.value)} /></label>

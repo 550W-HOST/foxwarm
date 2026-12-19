@@ -142,7 +142,7 @@ const zh: Translation<typeof en> = {
   'systemOverview.mcp.noneInUse': '{count} 个服务器，暂无调用',
 
   'systemOverview.latest': '最近',
-  'systemOverview.latest.none': '最近没有完成的操作。',
+  'systemOverview.latest.none': '还没有完成的操作。',
   'systemOverview.latest.answered': '{model} 用时 {duration} 完成回答',
   'systemOverview.latest.retrying': '{model} 返回 {status}，正在重试',
   'systemOverview.latest.failed': '{model} 失败：{status}',

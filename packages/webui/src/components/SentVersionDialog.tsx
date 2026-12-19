@@ -52,7 +52,7 @@ export function SentVersionButton({ targets, size = 12 }: { targets: SentVersion
 function SlotText({ slot }: { slot: SentVersionSlot }) {
   const { t } = useI18n()
   return (
-    <pre className="max-w-full whitespace-pre-wrap break-words rounded-lg bg-fw-section px-3 py-2 font-mono text-xs leading-relaxed text-fw-text-strong" data-sent-version-text>
+    <pre className="max-w-full whitespace-pre-wrap break-words rounded-lg bg-fw-surface-sunken px-3 py-2 font-mono text-xs leading-relaxed text-fw-text-strong" data-sent-version-text>
       {sentVersionSegments(slot.text, slot.ranges).map((segment, index) => {
         if (!segment.range) return <span key={index}>{segment.text}</span>
         const label = formatRedactionLabel(segment.range.label)

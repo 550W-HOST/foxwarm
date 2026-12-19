@@ -12,6 +12,7 @@ import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
 import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -132,7 +133,7 @@ async function shot(page, name) {
   await page.screenshot({ path: `${screenshotDir}/${name}.png` })
 }
 /** Answers the next confirmation, returning its message. */
-const confirmNext = (page, accept) => new Promise(resolve => page.once('dialog', dialog => { resolve(dialog.message()); void (accept ? dialog.accept() : dialog.dismiss()) }))
+const confirmNext = (page, accept) => answerConfirm(page, accept)
 
 test('members and invitations list with the signed-in account marked, in both languages', async () => {
   for (const [locale, messages] of [['en', en], ['zh-CN', zh]])
@@ -190,14 +191,14 @@ test('cancelling and removing ask first; the last member is protected', async ()
 
     question = confirmNext(page, true)
     await page.click(`[data-member="${bob.id}"] button`)
-    assert.equal(await question, en.text('members.removeConfirm', { name: 'bob@example.test' }))
+    assert.equal(await question, en.text('members.removeTitle'))
     await waitText(page, '[data-setup-members] [role=status]', en.text('members.removed', { name: 'bob@example.test' }))
     await page.waitForFunction(id => !document.querySelector(`[data-member="${id}"]`), {}, bob.id)
 
     api.refuse = [409, 'last_member']
     question = confirmNext(page, true)
     await page.click(`[data-member="${alice.id}"] button`)
-    assert.equal(await question, en.text('members.removeSelfConfirm'))
+    assert.equal(await question, en.text('members.removeSelfTitle'))
     await waitText(page, '[data-setup-members] > section > [role=alert]', en.text('members.error.lastMember'))
     await shot(page, 'setup-members-last-member-desktop-en')
   } finally { await page.close() }

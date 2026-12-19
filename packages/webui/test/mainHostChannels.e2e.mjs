@@ -91,7 +91,7 @@ test('a later Models reload cannot manufacture a Config draft after saving a cha
       else if (saveModels && !channelReload && request.url().endsWith('/api/setup/status')) channelReload = request
       else void request.continue()
     })
-    const save = '[data-models-save-bar] button:enabled'
+    const save = '[data-models-save-bar] [data-save-bar-save]:enabled'
     await click(save)
     await until(() => saveModels, 'pending Models save')
     await click(action('office', 'more'))
@@ -99,7 +99,7 @@ test('a later Models reload cannot manufacture a Config draft after saving a cha
     await click('[data-channel-confirm]')
     await until(() => channelReload, 'channel installed, status pending')
     await saveModels.continue()
-    await page.waitForSelector(save)
+    await page.waitForSelector('[data-models-save-bar] [data-save-feedback][role="status"]')
     await channelReload.continue()
     await page.waitForSelector('[data-channel-saved="office"]')
     await page.waitForSelector(action('office', 'toggle'))
