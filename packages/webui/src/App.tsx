@@ -140,27 +140,27 @@ function formatSessionMoveError(details: ApiErrorDetails): string {
   const statusLabel = `${details.status} ${details.statusText}`.trim()
 
   if (details.status === 401) {
-    return 'Could not reorganize the sidebar.\n\nReason: WebUI is not authorized. Refresh the page or sign in again, then retry.'
+    return `${t('sidebar.moveError.reorganize')}\n\n${t('sidebar.moveError.reason', { reason: t('sidebar.moveError.unauthorized') })}`
   }
 
   if (details.status === 404 && !code) {
-    return `Could not reorganize the sidebar.\n\nReason: this Foxwarm backend does not seem to have the sidebar move API loaded yet (${statusLabel}).\n\nTry restarting Foxwarm and refreshing the WebUI.`
+    return `${t('sidebar.moveError.reorganize')}\n\n${t('sidebar.moveError.reason', { reason: t('sidebar.moveError.noApi', { status: statusLabel }) })}\n\n${t('sidebar.moveError.restartHint')}`
   }
 
   switch (code) {
     case 'PARENT_CYCLE_NOT_ALLOWED':
-      return 'Could not move that session there.\n\nReason: it would create a parent/child loop. A parent session cannot be placed under one of its own descendants.'
+      return `${t('sidebar.moveError.moveThere')}\n\n${t('sidebar.moveError.reason', { reason: t('sidebar.moveError.cycle') })}`
     case 'SELF_PARENT_NOT_ALLOWED':
-      return 'Could not move that session there.\n\nReason: a session cannot be assigned as a child of itself.'
+      return `${t('sidebar.moveError.moveThere')}\n\n${t('sidebar.moveError.reason', { reason: t('sidebar.moveError.self') })}`
     case 'SESSION_NOT_FOUND':
     case 'TARGET_PARENT_NOT_FOUND':
     case 'PARENTSESSIONID_NOT_FOUND':
-      return 'Could not move that session.\n\nReason: one of the sessions involved no longer exists. Refresh the session list and try again.'
+      return `${t('sidebar.moveError.move')}\n\n${t('sidebar.moveError.reason', { reason: t('sidebar.moveError.gone') })}`
     default:
       if (backendMessage && !/^<!doctype html/i.test(backendMessage)) {
-        return `Could not reorganize the sidebar.\n\nReason: ${backendMessage}\n\nStatus: ${statusLabel || 'request failed'}${code ? `\nCode: ${code}` : ''}`
+        return `${t('sidebar.moveError.reorganize')}\n\n${t('sidebar.moveError.reason', { reason: backendMessage })}\n\n${t('sidebar.moveError.status', { status: statusLabel || t('sidebar.moveError.requestFailed') })}${code ? `\n${t('sidebar.moveError.code', { code })}` : ''}`
       }
-      return `Could not reorganize the sidebar.\n\nStatus: ${statusLabel || 'request failed'}\n\nTry refreshing the page; if this continues, restart Foxwarm so frontend and backend are on the same version.`
+      return `${t('sidebar.moveError.reorganize')}\n\n${t('sidebar.moveError.status', { status: statusLabel || t('sidebar.moveError.requestFailed') })}\n\n${t('sidebar.moveError.versionHint')}`
   }
 }
 

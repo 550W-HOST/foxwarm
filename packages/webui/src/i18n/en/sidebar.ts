@@ -35,4 +35,20 @@ export default {
   'sidebar.settings.signOut': 'Sign out',
   'sidebar.settings.help': 'Help',
   'sidebar.settings.signOutFailed': 'Couldn’t sign out. Try again.',
+
+  // Alerts when moving a session in the sidebar fails: a title, then paragraphs.
+  'sidebar.moveError.reorganize': 'Could not reorganize the sidebar.',
+  'sidebar.moveError.moveThere': 'Could not move that session there.',
+  'sidebar.moveError.move': 'Could not move that session.',
+  'sidebar.moveError.reason': 'Reason: {reason}',
+  'sidebar.moveError.unauthorized': 'WebUI is not authorized. Refresh the page or sign in again, then retry.',
+  'sidebar.moveError.noApi': 'this Foxwarm backend does not seem to have the sidebar move API loaded yet ({status}).',
+  'sidebar.moveError.restartHint': 'Try restarting Foxwarm and refreshing the WebUI.',
+  'sidebar.moveError.cycle': 'it would create a parent/child loop. A parent session cannot be placed under one of its own descendants.',
+  'sidebar.moveError.self': 'a session cannot be assigned as a child of itself.',
+  'sidebar.moveError.gone': 'one of the sessions involved no longer exists. Refresh the session list and try again.',
+  'sidebar.moveError.status': 'Status: {status}',
+  'sidebar.moveError.requestFailed': 'request failed',
+  'sidebar.moveError.code': 'Code: {code}',
+  'sidebar.moveError.versionHint': 'Try refreshing the page; if this continues, restart Foxwarm so frontend and backend are on the same version.',
 } as const

@@ -37,6 +37,21 @@ const zh: Translation<typeof en> = {
   'sidebar.settings.signOut': '退出登录',
   'sidebar.settings.help': '帮助',
   'sidebar.settings.signOutFailed': '无法退出登录，请重试。',
+
+  'sidebar.moveError.reorganize': '无法整理侧栏。',
+  'sidebar.moveError.moveThere': '无法把这个会话移到那里。',
+  'sidebar.moveError.move': '无法移动这个会话。',
+  'sidebar.moveError.reason': '原因：{reason}',
+  'sidebar.moveError.unauthorized': 'WebUI 未获授权。请刷新页面或重新登录后再试。',
+  'sidebar.moveError.noApi': '这个 Foxwarm 后端似乎还没有加载侧栏移动接口（{status}）。',
+  'sidebar.moveError.restartHint': '请重启 Foxwarm 并刷新 WebUI。',
+  'sidebar.moveError.cycle': '这样会形成父子循环：父会话不能放到它自己的后代之下。',
+  'sidebar.moveError.self': '会话不能成为自己的子会话。',
+  'sidebar.moveError.gone': '涉及的某个会话已不存在。请刷新会话列表后再试。',
+  'sidebar.moveError.status': '状态：{status}',
+  'sidebar.moveError.requestFailed': '请求失败',
+  'sidebar.moveError.code': '错误码：{code}',
+  'sidebar.moveError.versionHint': '请刷新页面；如果问题仍然存在，请重启 Foxwarm，让前端和后端保持同一版本。',
 }
 
 export default zh
