@@ -252,8 +252,9 @@ public static class SessionContinuation
             );
     }
 
+    // The marker alone, or (a model-created child) the marker and its note in one string.
     private static readonly Regex SessionOpeningMarker = new(
-        "^<foxwarm-system kind=\"session-boundary\"[^>]*\\bevent=\"(?:new-child|history-inherited|user-child-created)\"[^>]*\\/>$",
+        "^<foxwarm-system kind=\"session-boundary\"[^>]*\\bevent=\"(?:new-child|history-inherited|user-child-created)\"[^>]*\\/>(?:\\n([\\s\\S]*))?$",
         RegexOptions.ECMAScript
     );
 
@@ -281,14 +282,21 @@ public static class SessionContinuation
     // Whether the history ends with a new Session's opening rows and nothing after them: the
     // session-boundary marker a child or fork starts with, followed only by the plain system note
     // explaining its origin. A Session the user just created or forked has no input waiting yet.
+    // A fork a tool call created is different: its instructions are the inherited call, whose
+    // child-side result sits right before the marker, so it still has a turn to run.
     private static bool EndsWithSessionOpening(IReadOnlyList<HistoryMessage> messages, int last)
     {
         for (var index = last; index >= 0; index--)
         {
             if (SystemOnlyUserText(messages[index].Data) is not { } texts)
                 return false;
-            if (texts.Length == 1 && SessionOpeningMarker.IsMatch(texts[0]))
-                return true;
+            var opening = texts.Length == 1 ? SessionOpeningMarker.Match(texts[0]) : null;
+            if (opening is { Success: true })
+                return !opening
+                        .Groups[1]
+                        .Value.TrimStart()
+                        .StartsWith("<foxwarm-", StringComparison.Ordinal)
+                    && (index == 0 || Text(Property(messages[index - 1].Data, "role")) != "tool");
             // Input, events and other wrapped rows are work for the model; only plain notes may follow the marker.
             if (texts.Any(text => text.StartsWith("<foxwarm-", StringComparison.Ordinal)))
                 return false;

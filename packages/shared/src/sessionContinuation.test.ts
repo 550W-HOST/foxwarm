@@ -64,6 +64,14 @@ test('a new child or fork with only its opening rows has no unfinished turn', ()
   assert.equal(isSessionTurnIncomplete([opening('user-child-created'), note]), false);
   assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, reply, opening('history-inherited'), note]), false);
   assert.equal(isSessionTurnIncomplete([opening('new-child')]), false);
+  // A model-created child writes the marker and its note in one string.
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ system: `${opening('new-child').parts[0].system}\nYou are a child session (new, empty context).` }] }]), false);
+});
+
+test('a fork a tool call created still runs its inherited call', () => {
+  const call: ContinuationMessage = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'create_child_session', args: { fork: true, message: 'Please reply.' } } }] };
+  const result: ContinuationMessage = { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'c1', name: 'create_child_session', response: { output: 'You are the forked child.' } } }] };
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, call, result, opening('history-inherited'), note]), true);
 });
 
 test('input or an event after the opening rows is still waiting for a reply', () => {

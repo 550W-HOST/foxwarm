@@ -205,7 +205,8 @@ function isTerminalToolCompletion(messages: readonly ContinuationMessage[], mess
     && responsesById.get(call.id!)?.response?.canceled !== true);
 }
 
-const SESSION_OPENING_MARKER = /^<foxwarm-system kind="session-boundary"[^>]*\bevent="(?:new-child|history-inherited|user-child-created)"[^>]*\/>$/;
+// The marker alone, or (a model-created child) the marker and its note in one string.
+const SESSION_OPENING_MARKER = /^<foxwarm-system kind="session-boundary"[^>]*\bevent="(?:new-child|history-inherited|user-child-created)"[^>]*\/>(?:\n([\s\S]*))?$/;
 
 function systemOnlyUserText(message: ContinuationMessage): string[] | null {
   if (message.role !== 'user' || message.parts.length === 0) return null;
@@ -221,12 +222,15 @@ function systemOnlyUserText(message: ContinuationMessage): string[] | null {
  * Whether the history ends with a new Session's opening rows and nothing after them: the
  * session-boundary marker a child or fork starts with, followed only by the plain system note
  * explaining its origin. A Session the user just created or forked has no input waiting yet.
+ * A fork a tool call created is different: its instructions are the inherited call, whose
+ * child-side result sits right before the marker, so it still has a turn to run.
  */
 function endsWithSessionOpening(messages: readonly ContinuationMessage[], lastIndex: number): boolean {
   for (let index = lastIndex; index >= 0; index -= 1) {
     const texts = systemOnlyUserText(messages[index]);
     if (!texts) return false;
-    if (texts.length === 1 && SESSION_OPENING_MARKER.test(texts[0])) return true;
+    const opening = texts.length === 1 ? SESSION_OPENING_MARKER.exec(texts[0]) : null;
+    if (opening) return !(opening[1] ?? '').trimStart().startsWith('<foxwarm-') && messages[index - 1]?.role !== 'tool';
     // Input, events and other wrapped rows are work for the model; only plain notes may follow the marker.
     if (texts.some(text => text.startsWith('<foxwarm-'))) return false;
   }

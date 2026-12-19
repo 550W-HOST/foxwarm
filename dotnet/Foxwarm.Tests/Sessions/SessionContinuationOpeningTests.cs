@@ -45,6 +45,63 @@ public sealed class SessionContinuationOpeningTests
             ])
         );
         Assert.False(SessionContinuation.IsIncomplete([Opening("new-child")]));
+        // A model-created child writes the marker and its note in one string.
+        Assert.False(
+            SessionContinuation.IsIncomplete([
+                System(
+                    (string)Opening("new-child")["parts"]![0]!["system"]!
+                        + "\nYou are a child session (new, empty context)."
+                ),
+            ])
+        );
+    }
+
+    [Fact]
+    public void A_fork_a_tool_call_created_still_runs_its_inherited_call()
+    {
+        var call = new JsonObject
+        {
+            ["role"] = "model",
+            ["parts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["functionCall"] = new JsonObject
+                    {
+                        ["id"] = "c1",
+                        ["name"] = "create_child_session",
+                        ["args"] = new JsonObject
+                        {
+                            ["fork"] = true,
+                            ["message"] = "Please reply.",
+                        },
+                    },
+                }
+            ),
+        };
+        var result = new JsonObject
+        {
+            ["role"] = "tool",
+            ["parts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["functionResponse"] = new JsonObject
+                    {
+                        ["tool_use_id"] = "c1",
+                        ["name"] = "create_child_session",
+                        ["response"] = new JsonObject { ["output"] = "You are the forked child." },
+                    },
+                }
+            ),
+        };
+        Assert.True(
+            SessionContinuation.IsIncomplete([
+                UserText("go"),
+                call,
+                result,
+                Opening("history-inherited"),
+                Note(),
+            ])
+        );
     }
 
     [Fact]
