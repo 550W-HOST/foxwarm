@@ -158,13 +158,13 @@ const SESSION_LIST_GROUPING_LABELS = {
 } as const satisfies Record<SessionListGrouping, string>
 
 const SESSION_LIST_VIEW_MODE_LABELS = {
-  time: 'sessionList.view.time',
+  time: 'sessionList.view.tree',
   'flat-time': 'sessionList.view.flat',
 } as const satisfies Record<SessionListViewMode, string>
 
 // One muted line under each view says how it orders and nests the list.
 const SESSION_LIST_VIEW_MODE_DETAILS = {
-  time: 'sessionList.view.timeDetail',
+  time: 'sessionList.view.treeDetail',
   'flat-time': 'sessionList.view.flatDetail',
 } as const satisfies Record<SessionListViewMode, string>
 

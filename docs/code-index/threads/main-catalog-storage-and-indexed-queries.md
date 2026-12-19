@@ -243,7 +243,7 @@ legacy catalog retirement or make migration fail; they may not survive as a
 generic catalog compatibility bag.
 
 [2026-08-10] Bounded WebUI navigation uses fixed product-neutral APIs rather
-than a generic catalog query DSL. Sidebar pages preserve Time/Flat
+than a generic catalog query DSL. Sidebar pages preserve Tree/Flat
 presentation, pinned elevation, forced focus paths, and stateless cursor reset;
 Architecture and destructive-confirmation previews remain read-only catalog
 projections. Explicit search preserves the current JavaScript field matching

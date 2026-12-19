@@ -1,7 +1,7 @@
 // The Sidebar's tree view orders by activity only. A pinned parent with many old children, some
 // still carrying a saved order from the retired manual ordering, opens with its recently active
-// children first; a stored `default` view preference reads as Time and is rewritten; the
-// display menu offers Time and Flat; and the list API no longer accepts the retired mode.
+// children first; a stored `default` view preference reads as `time` and is rewritten; the
+// display menu offers Tree and Flat; and the list API no longer accepts the retired mode.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -100,10 +100,10 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     await page.waitForFunction(() => document.querySelectorAll('[data-session-list-scroll-container] [data-session-id^="lead-old-"]').length === 11)
     assert.deepEqual(await branchRows(page, 'lead'), ['lead-active-b', 'lead-active-a', ...Array.from({ length: 11 }, (_, index) => 'lead-old-' + String(24 - index).padStart(2, '0'))])
 
-    // The display menu offers Time and Flat only (each label above its one-line detail).
+    // The display menu offers Tree and Flat only (each label above its one-line detail).
     await page.click('[data-session-list-display-options]')
     const views = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.querySelector('[data-context-menu-label]').textContent.trim()))
-    assert.deepEqual(views.filter(label => ['Default', 'Time', 'Flat'].includes(label)), ['Time', 'Flat'])
+    assert.deepEqual(views.filter(label => ['Default', 'Time', 'Tree', 'Flat'].includes(label)), ['Tree', 'Flat'])
     await page.keyboard.press('Escape')
 
     // The collapsed rail lists its roots by activity too.
