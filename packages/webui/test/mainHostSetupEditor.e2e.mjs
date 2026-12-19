@@ -87,7 +87,7 @@ const configSaveSettled = page => page.evaluate(() => {
   const feedback = document.querySelector('[data-save-feedback="config"]')?.textContent.trim()
   const button = [...document.querySelectorAll('button')].find(node => ['Save config', 'Saving…'].includes(node.textContent.trim()))
   // Save is off again once the saved text is what the editor shows.
-  return feedback === 'Config saved.' && button?.textContent.trim() === 'Save config'
+  return feedback === 'Config saved.' && button?.textContent.trim() === 'Save config' && button.disabled
 })
 const markerCount = (page, section) => page.$eval(`[aria-label="${LABEL[section]}"]`, node => Number(node.dataset.markerCount))
 

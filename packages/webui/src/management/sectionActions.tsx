@@ -2,11 +2,12 @@ import { createContext, useContext, useLayoutEffect, useState, type ReactNode } 
 import { createPortal } from 'react-dom'
 
 /**
- * On a phone, a section whose details page is open dispatches this event (bubbling, `detail` the
- * function that returns to its list, or null once closed) so the page header's Back returns to the
- * list instead of the section adding a second Back link.
+ * A phone Management page marks its body slot with this attribute: its header's Back returns from
+ * a section's details page, so the section draws no second Back. The header finds the visible
+ * `[data-system-split-layout="detail"]` in the slot and sends it `MANAGEMENT_DETAIL_BACK_EVENT`.
  */
-export const MANAGEMENT_DETAIL_EVENT = 'foxwarm:management-detail'
+export const MANAGEMENT_HEADER_BACK_ATTRIBUTE = 'data-management-header-back'
+export const MANAGEMENT_DETAIL_BACK_EVENT = 'foxwarm:management-detail-back'
 
 /** The header element that shows the current section's actions; provided by ManagementRuntime. */
 export const HeaderActions = createContext<HTMLElement | null>(null)

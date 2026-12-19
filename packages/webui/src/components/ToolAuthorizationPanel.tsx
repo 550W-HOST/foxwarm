@@ -55,6 +55,7 @@ function looksScriptedYaml(text: string): boolean {
  */
 export const TOOL_AUTHORIZATION_TEMPLATE = `# Tool authorization for every agent and connected client.
 # Rules are checked in order and the first match decides; an agent's own rules can only narrow this.
+# defaultAction applies to agents; a connected client can use only what an allow rule grants.
 # Example: ask before an agent runs a command on a Node.
 #   - id: ask-exec
 #     tool: {source: node, name: exec}
@@ -186,7 +187,9 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
   }
 
   const save = async () => {
-    if (savingRef.current || baseRevisionRef.current === null) return
+    // Unedited text is never saved: the button is off then, and Ctrl/Meta+S follows it, so an
+    // absent policy file is created only by an edit.
+    if (savingRef.current || baseRevisionRef.current === null || textRef.current === loadedTextRef.current) return
     savingRef.current = true
     const generation = ++saveGenerationRef.current
     const submittedEdit = editRevisionRef.current
@@ -233,6 +236,17 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
     }
   }
 
+  // Cancel returns to the policy as loaded, with its own preview. After a refusal that text is out
+  // of date, so Cancel loads the current policy instead, as Reload does.
+  const cancel = () => {
+    previewGenerationRef.current += 1
+    setPreviewing(false)
+    if (saveResult?.conflict) { void load(true); return }
+    updateText(loadedTextRef.current ?? '')
+    setSaveResult(null)
+    setPreview(policy?.scripted && !policy.error ? { draft: false, rules: policy.expandedRules, defaultAction: policy.defaultAction } : null)
+  }
+
   const handleSaveShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!active
       || event.key.toLowerCase() !== 's'
@@ -271,7 +285,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
         <SimpleCodeEditor value={text} onChange={updateText} revealRequest={errorAt} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel={t('toolAuthorization.editor')} />
       </div>
       <SaveBar className="mt-4 shrink-0" dirty={text !== loadedTextRef.current} saving={saving} saveLabel={t('toolAuthorization.save')} onSave={() => void save()}
-        onCancel={() => { updateText(loadedTextRef.current ?? ''); setSaveResult(null) }}
+        onCancel={cancel}
         status={<div className="flex min-w-0 flex-wrap items-center gap-2">
         {hasScript && (
           <button type="button" data-authorization-preview disabled={previewing || !policy} onClick={() => void runPreview()} className="fw-button fw-button-compact">

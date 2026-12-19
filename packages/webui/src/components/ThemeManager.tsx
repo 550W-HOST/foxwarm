@@ -59,6 +59,8 @@ export default function ThemeManager() {
     siblings.forEach(element => { element.inert = true })
     modal?.querySelector<HTMLButtonElement>('[data-theme-preview-close]')?.focus({ preventScroll: true })
     const keydown = (event: KeyboardEvent) => {
+      // A confirmation opened from the preview (Delete theme) handles its own keys.
+      if (document.querySelector('dialog[open]:modal')) return
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPreview(null); return }
       if (event.key !== 'Tab' || !modal) return
       const controls = [...modal.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, [tabindex="0"]')]
@@ -160,7 +162,7 @@ export default function ThemeManager() {
                 const selected = option.id === choiceId
                 return <div key={option.id} className={`theme-option-card relative ${selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border bg-fw-surface hover:bg-fw-hover'}`}>
                   <button type="button" data-theme-option={option.id} data-theme-option-mode={mode} data-theme-surface="medium" aria-pressed={selected} aria-label={t('appearance.applyTheme', { name: option.name, mode: modeText(mode) })}
-                    onClick={() => { if (!selected) status.markSaved(); theme.setThemeForMode(mode, option.id); setMessage(null) }} className="theme-option-select w-full text-left">
+                    onClick={() => { theme.setThemeForMode(mode, option.id); if (!selected) status.markSaved(); setMessage(null) }} className="theme-option-select w-full text-left">
                     <ThemePreview variant={option.variants[mode]} />
                     <span className="theme-option-caption flex min-w-0 items-center gap-1 pl-1 pr-8"><span title={option.name} className="min-w-0 flex-1 truncate text-[13px] font-medium text-fw-text-strong">{option.name}</span>{selected && <Check className="h-3 w-3 shrink-0 text-fw-accent" aria-hidden="true" />}</span>
                   </button>

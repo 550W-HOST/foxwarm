@@ -41,7 +41,13 @@ export async function chooseManagementSection(page, section) {
   const picker = `${root} [data-management-switcher]`
   if (await page.$(picker)) await page.click(picker)
   else if (await page.$(`${root}[data-management-center="phone"][data-management-section]`)) {
-    await page.click(`${root} .mobile-management-section .mobile-header-circle`)
+    // The header's Back first leaves an open details page, then returns to the index.
+    const back = `${root} .mobile-management-section .mobile-header-circle`
+    for (let step = 0; step < 3 && await page.$(back); step += 1) {
+      const leavesDetails = await page.$eval(back, button => button.getAttribute('aria-label') === 'Back').catch(() => false)
+      await page.click(back)
+      if (!leavesDetails) break
+    }
   }
   const selector = `${root} [data-management-nav="${section}"]`
   await page.waitForSelector(selector, { visible: true })

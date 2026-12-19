@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { MANAGEMENT_DETAIL_EVENT } from '../management/sectionActions'
+import { MANAGEMENT_DETAIL_BACK_EVENT, MANAGEMENT_HEADER_BACK_ATTRIBUTE } from '../management/sectionActions'
 import { ArrowLeft } from 'lucide-react'
 
 /** Pane width from which a System section shows its list and details side by side. */
@@ -41,17 +41,19 @@ export function useSystemSplit(phone: boolean) {
     setDetailOpen(false)
     requestAnimationFrame(() => scroller()?.scrollTo({ top: listScroll.current }))
   }
-  // On a phone the page header's Back returns from the details; it takes over when the
-  // Management page acknowledges the event.
-  const [headerBack, setHeaderBack] = useState(false)
   const shown = narrow && detailOpen
+  // Inside a phone Management page the header's Back returns from the details: it finds the
+  // split showing `detail` and sends it this event. The content then draws no Back of its own.
+  const closeRef = useRef(close)
+  closeRef.current = close
+  const [headerBack, setHeaderBack] = useState(false)
   useLayoutEffect(() => {
     const host = element.current
     if (!phone || !host) return
-    const announce = (value: (() => void) | null) => !host.dispatchEvent(new CustomEvent(MANAGEMENT_DETAIL_EVENT, { bubbles: true, cancelable: true, detail: value }))
-    setHeaderBack(shown && announce(close))
-    return () => { if (shown) announce(null) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setHeaderBack(!!host.closest(`[${MANAGEMENT_HEADER_BACK_ATTRIBUTE}]`))
+    const back = () => closeRef.current()
+    host.addEventListener(MANAGEMENT_DETAIL_BACK_EVENT, back)
+    return () => host.removeEventListener(MANAGEMENT_DETAIL_BACK_EVENT, back)
   }, [phone, shown])
   return { ref, narrow, detailOpen: shown, open, close, headerBack: shown && headerBack }
 }
@@ -76,6 +78,8 @@ export function SystemSplit({ split, name, toolbar, list, detail, backLabel, det
   const { narrow, detailOpen } = split
   const hasDetail = detail != null && detail !== false
   const columns = hasDetail ? `minmax(0,1fr) ${detailWidth}` : 'minmax(0,1fr)'
+  // Details that went away (the last timer deleted, the row filtered out) return to the list.
+  useEffect(() => { if (detailOpen && !hasDetail) split.close() }, [detailOpen, hasDetail])
   return (
     <div ref={split.ref} className={narrow ? 'pb-4' : 'flex h-full min-h-0 flex-col'} data-system-split={name} data-system-split-layout={narrow ? detailOpen ? 'detail' : 'list' : 'split'}>
       {detailOpen && !split.headerBack && <button type="button" onClick={split.close} data-system-split-back className="mb-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-fw-accent hover:bg-fw-accent-surface">
