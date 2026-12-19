@@ -43,7 +43,11 @@ export default function TimelineViewSwitch({ view, onChange }: { view: TimelineV
         preferredPlacement="bottom-end"
         focusOnOpen={keyboard}
         title={t('sessionMenu.timelineView')}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false)
+          // Escape or a choice from the keyboard leaves focus on the switch, not on the page.
+          if (keyboard || buttonRef.current?.ownerDocument.activeElement?.closest('[role="menu"]')) buttonRef.current?.focus({ preventScroll: true })
+        }}
         entries={[
           { key: 'header', type: 'header', label: t('sessionMenu.timelineView') },
           ...VIEWS.map(mode => {

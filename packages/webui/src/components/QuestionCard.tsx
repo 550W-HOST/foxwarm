@@ -260,19 +260,18 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
 }
 
 /**
- * A resolved question set: each question with its answer, the question muted above the answer.
- * The options as the form showed them, with the chosen ones marked, are one click away; a skipped
- * set shows its questions and options there, none marked. A closed one shows its note.
+ * A resolved question set: every question stays readable whatever its outcome, muted, with its
+ * answer below when it was answered, then the note (the answer's or skip's, or the close note).
+ * The options as the form showed them, with any chosen ones marked, are one click away.
  */
 export function QuestionOutcome({ record }: { record: QuestionRecord }) {
   const { t } = useI18n()
   const [options, setOptions] = useState(false)
   const answered = record.status === 'answered'
-  const skipped = record.status === 'skipped'
-  const hasOptions = (skipped || answered && !record.answer?.viaMessage) && record.questions.some(question => question.options?.length)
+  const hasOptions = record.questions.some(question => question.options?.length)
   return (
     <div className="min-w-0 text-sm">
-      {(answered || skipped && options) && (
+      {(
         <dl data-question-outcome="" className="flex flex-col gap-2.5">
           {record.questions.map((question, index) => {
             const entry = !record.answer?.viaMessage ? record.answer?.answers?.[index] : undefined
@@ -280,13 +279,13 @@ export function QuestionOutcome({ record }: { record: QuestionRecord }) {
             return (
               <div key={index} className="min-w-0">
                 <dt className="text-fw-small text-fw-text-muted"><QuestionContent text={question.question} /></dt>
-                <dd className="mt-0.5 min-w-0 font-medium text-fw-text-strong">
+                {(answered || options && !!question.options?.length) && <dd className="mt-0.5 min-w-0 font-medium text-fw-text-strong">
                   {options && question.options?.length ? <>
                     <div className="mt-1 font-normal"><QuestionOptionRows question={question} selected={entry?.selected || []} compact /></div>
                     {entry?.text && <div className="mt-1"><QuestionContent text={entry.text} /></div>}
-                    {answered && !entry?.selected?.length && !entry?.text && <div className="mt-1 font-normal text-fw-text-muted">{t('questions.noAnswer')}</div>}
+                    {answered && !record.answer?.viaMessage && !entry?.selected?.length && !entry?.text && <div className="mt-1 font-normal text-fw-text-muted">{t('questions.noAnswer')}</div>}
                   </> : <QuestionContent text={answer || t('questions.noAnswer')} viaMessage={record.answer?.viaMessage} />}
-                </dd>
+                </dd>}
               </div>
             )
           })}
@@ -529,6 +528,8 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
   const questions = useSessionQuestionsContext()
   const cards = useContext(QuestionCardRevealContext)
   const approvals = items.filter(item => item.kind === 'approval').length
+  // Questions count one by one, as the timeline card and the form's "Question 1 of 2" do.
+  const questionCount = items.reduce((sum, item) => sum + (item.kind === 'question' ? item.record.questions.length : 0), 0)
   const waitingAny = items.some(item => item.waiting)
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
@@ -576,16 +577,15 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
   useLayoutEffect(() => { shownKeyRef.current = isExpanded ? currentKey : null })
   if (!current || !currentKey) return null
   const Icon = approvals ? ShieldAlert : MessageCircleQuestion
-  const waitingLabel = approvals ? t('approvals.status.pending') : t('questions.waitingForAnswer')
   const itemFocus = currentKey === requestKey ? focusToken : 0
   return (
     <div data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
       <button type="button" aria-expanded={isExpanded} onClick={() => { setExpanded(!isExpanded); if (!isExpanded) requestReveal(currentKey) }} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
-        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, items.length - approvals)}</span>
+        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, questionCount)}</span>
         {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {current.ownerLabel ? `${current.ownerLabel}: ` : ''}{dockItemTitle(current, simple)}</span>}
-        {waitingAny && <span className="ml-auto shrink-0 text-xs font-medium text-fw-warning">{isMobile ? t('questions.waiting') : waitingLabel}</span>}
-        <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
+        {/* No waiting label here: the runtime line and the timeline card already say the turn waits. */}
+        <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
         <div data-question-dock-body className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] overflow-y-auto '}border-t border-fw-border px-3 pb-3 pt-2`}>

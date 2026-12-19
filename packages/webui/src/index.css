@@ -1630,10 +1630,6 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-composer-send-button:n
   background: color-mix(in srgb, var(--foxwarm-color-accent) 84%, white) !important;
 }
 
-/* Small text buttons that act on a request (answer, skip, approve) get a full touch target on touch screens. */
-@media (pointer: coarse) {
-  .foxwarm-touch-target { min-height: 44px; min-width: 44px; }
-}
 
 /* The phone layout's menu sheet (ContextMenu): it rises from the bottom edge above the home indicator. */
 .foxwarm-menu-sheet {

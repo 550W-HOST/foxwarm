@@ -29,7 +29,7 @@ import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
-import { sessionDisplayTitle } from '../sessionTitle'
+import { isGeneratedSessionName, sessionDisplayTitle } from '../sessionTitle'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 
 export interface Session {
@@ -893,14 +893,18 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     void loadRelationParent(sessionId)
   }
 
-  // Handle menu button click (for mobile)
+  // The row's menu button. Opened from the keyboard (a click without a pointer, detail 0), the
+  // menu focuses its first item and gives focus back to the button when it closes.
   const handleMenuClick = (e: React.MouseEvent, sessionId: string) => {
     e.stopPropagation()
+    const button = e.currentTarget as HTMLElement
+    const keyboard = e.detail === 0
     // Below the button, right-aligned to prevent overflow on mobile
     setContextMenu({
       sessionId,
-      anchor: e.currentTarget as HTMLElement,
+      anchor: button,
       preferredPlacement: 'bottom-end',
+      returnFocus: keyboard ? button : undefined,
     })
     void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
@@ -1049,9 +1053,12 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       console.log('[FORK] Sending request to:', url)
       console.log('[FORK] Token:', token ? 'present' : 'missing')
       
-      // The fork is named after its source, "<name> (fork)", in the user's language. Its first input
-      // is inherited, so it never receives an automatic title.
-      const displayName = t('sessionList.forkName', { name: sessionDisplayTitle(sessionMap.get(sessionId), sessionId) })
+      // The fork is named after its source, "<name> (fork)", in the user's language: its first input
+      // is inherited, so it never receives an automatic title. A source still unnamed (its title is
+      // the New session fallback) gives no name; automatic titling names the fork later.
+      const source = sessionMap.get(sessionId)
+      const named = !!source?.displayName?.trim() || !isGeneratedSessionName(sessionId)
+      const displayName = named ? t('sessionList.forkName', { name: sessionDisplayTitle(source, sessionId) }) : undefined
       const response = await fetch(url, {
         method: 'POST',
         headers: {

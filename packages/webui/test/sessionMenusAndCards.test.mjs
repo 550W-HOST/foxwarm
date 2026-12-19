@@ -20,6 +20,13 @@ test('an unnamed Session with a generated ID reads as New session; meaningful ID
   assert.equal(isGeneratedSessionName('main'), false)
   assert.equal(isGeneratedSessionName('payment-child'), false)
   assert.equal(isGeneratedSessionName('1219_bc4vi_fork'), false)
+  // MMdd is a real date: a year or an impossible day is a chosen name.
+  assert.equal(isGeneratedSessionName('2026_plan'), false)
+  assert.equal(isGeneratedSessionName('0230_abcde'), false)
+  assert.equal(isGeneratedSessionName('1300_abcde'), false)
+  assert.equal(isGeneratedSessionName('0229_abcde'), true)
+  assert.equal(isGeneratedSessionName('1219_bc4vi9'), false)
+  assert.equal(isGeneratedSessionName('1219_BC4VI'), false)
   assert.equal(sessionDisplayTitle({ id: '1219_bc4vi' }), 'New session')
   assert.equal(sessionDisplayTitle({ id: '1219_bc4vi', displayName: '  ' }), 'New session')
   assert.equal(sessionDisplayTitle({ id: '1219_bc4vi', displayName: 'Weekly report' }), 'Weekly report')

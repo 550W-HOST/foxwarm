@@ -62,6 +62,7 @@ import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
 import { sessionDisplayTitle } from './sessionTitle'
+import { setAppHash } from './appNavigation'
 
 // A section link selects the existing detached tab, or switches the center in place.
 type RouteState = { view: 'tab'; tabId: string | null; section?: ManagementSection }
@@ -284,7 +285,7 @@ function readHashRoute(): RouteState {
 
 function setTabHash(tabId?: string | null) {
   if (!tabId) {
-    window.location.hash = ''
+    setAppHash('')
     return
   }
   const hash = `#${TAB_HASH_PREFIX}${encodeURIComponent(tabId)}`
@@ -293,7 +294,7 @@ function setTabHash(tabId?: string | null) {
   if (window.location.hash && getHashState().tabId === tabId) {
     window.history.replaceState(window.history.state, '', hash)
   } else {
-    window.location.hash = hash
+    setAppHash(hash)
   }
 }
 
@@ -639,7 +640,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   useEffect(() => {
     if (setupOobe && route.tabId !== MANAGEMENT_TAB_ID) {
       setRoute({ view: 'tab', tabId: MANAGEMENT_TAB_ID })
-      window.location.hash = SETUP_HASH
+      setAppHash(SETUP_HASH)
     }
   }, [setupOobe, route.tabId])
 
@@ -720,7 +721,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       }
       if (isOobe && route.tabId !== MANAGEMENT_TAB_ID) {
         setRoute({ view: 'tab', tabId: MANAGEMENT_TAB_ID })
-        window.location.hash = SETUP_HASH
+        setAppHash(SETUP_HASH)
       }
     } catch (error) {
       console.error('Failed to fetch setup status:', error)
@@ -1739,7 +1740,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }
 
   const handleBackToList = () => {
-    window.location.hash = ''
+    setAppHash('')
     setShowSessionList(true)
     setRoute(getHashState())
   }
@@ -1843,7 +1844,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onOpenSession={openChatTab}
           sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
           onToggleSessionPanel={isMobile ? undefined : toggleSessionPanel}
-          resolveSessionName={id => sessions.find(session => session.id === id || session.aliases?.includes(id))?.displayName}
+          resolveSessionName={id => { const parent = sessions.find(session => session.id === id || session.aliases?.includes(id)); return parent ? sessionDisplayTitle(parent) : undefined }}
           nodeLaunch={{
             resolveNode: id => nodeTargets.find(node => node.id === id) ?? missingNodeTarget(id, !nodeTargetsLoaded),
             onRefresh: () => { void refreshNodeDirectory() },

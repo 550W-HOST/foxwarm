@@ -190,6 +190,17 @@ try {
   assert.equal(await page.evaluate(selector => [...document.querySelectorAll(selector)].find(item => item.textContent.includes('Any naming preference?')).querySelector('[data-question-context]'), CARD), null)
   await page.waitForSelector('[data-question-dock]')
   assert.equal(await page.$('[data-question-dock] [data-question-context]'), null)
+  // Skipped while its card is in view, a plain-text question (no options) keeps its question
+  // and the skip's note.
+  const plain = (await fixture.api('GET', route + '/questions')).body.questions.find(item => item.questions[0].question === 'Any naming preference?' && item.status === 'open')
+  assert(plain, 'the plain question is open')
+  assert((await fixture.api('POST', route + '/questions/' + plain.id + '/answer', { skip: true, note: 'Decide later' })).status < 300)
+  const skippedPlain = await until(() => page.evaluate(selector => {
+    const element = document.querySelector(selector)
+    return element?.getAttribute('data-question-status') === 'skipped' && element.textContent
+  }, `${CARD}[data-ask-user-card="${plain.id}"]`), 'skipped plain card')
+  assert(skippedPlain.includes('Any naming preference?'), 'the skipped card keeps its question')
+  assert(skippedPlain.includes('Decide later'), 'the skipped card keeps its note')
 
   // Expanded resolved cards show every option as the form did, read-only, with exactly the
   // chosen ones marked: an answered single- and multi-select question, then a skipped one.

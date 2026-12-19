@@ -16,6 +16,7 @@ import { agentDisplayNames, type AgentSummary } from '../agentCreation'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
 import { formatRelativeTime } from '../i18n/format'
 import { t } from '../i18n'
+import { sessionDisplayTitle } from '../sessionTitle'
 import { useI18n } from '../i18n/react'
 import {
   formatReference, parseSearchReference, readRecentSearches, readSessionsById, recordRecentSearch, searchErrorMessage, searchMessages,
@@ -50,7 +51,7 @@ function mergeMessages(previous: SearchResult['messages'], incoming: SearchResul
   return direction === 'earlier' ? [...unique, ...previous] : [...previous, ...unique]
 }
 
-const sessionName = (session: Session) => session.displayName?.trim() || session.id
+const sessionName = (session: Session) => sessionDisplayTitle(session)
 
 function Section({ id, label, aside, children }: { id: string; label: string; aside?: ReactNode; children: ReactNode }) {
   return <section data-search-section={id} className="space-y-2">
@@ -446,7 +447,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium text-fw-text-strong"><Marked text={sessionName(session)} query={marked} /></span>
         <span className="block truncate text-xs text-fw-text-muted">
-          {[...(agentLabelFor(agent) === sessionName(session) ? [] : [agentLabelFor(agent)]), ...(session.displayName?.trim() && !mobileHome ? [session.id] : []), formatRelativeTime(session.lastMessageTime), ...(session.archived ? [t('globalSearch.archived')] : [])].join(' · ')}
+          {[...(agentLabelFor(agent) === sessionName(session) ? [] : [agentLabelFor(agent)]), ...(sessionName(session) !== session.id && !mobileHome ? [session.id] : []), formatRelativeTime(session.lastMessageTime), ...(session.archived ? [t('globalSearch.archived')] : [])].join(' · ')}
         </span>
       </span>
       {isSessionRuntimeActive(session) && <LoaderCircle className="mt-1 h-3.5 w-3.5 shrink-0 animate-spin text-fw-special" aria-hidden="true" />}
@@ -522,7 +523,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
         className="flex w-full min-w-0 flex-col gap-1 border-b border-fw-border px-1 py-3 text-left">
         <span className="flex w-full min-w-0 items-baseline gap-2">
           {hit.kind === 'block' && <Layers className="h-3.5 w-3.5 shrink-0 self-center text-fw-text-muted" aria-hidden="true" />}
-          <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-fw-text-strong">{hit.displayName?.trim() || hit.sessionId}</span>
+          <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-fw-text-strong">{sessionDisplayTitle({ id: hit.sessionId, displayName: hit.displayName })}</span>
           {hit.anchorTime && <span className="shrink-0 text-xs text-fw-text-muted">{formatRelativeTime(hit.anchorTime)}</span>}
         </span>
         <span className="line-clamp-2 break-words text-sm text-fw-text">

@@ -59,6 +59,8 @@ interface ContextMenuProps {
 const MENU_ITEM_SELECTOR = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)'
 
 const VIEWPORT_PADDING = MENU_VIEWPORT_GUTTER
+// A menu taller than the viewport (a phone held sideways) scrolls inside it.
+const MENU_MAX_HEIGHT = `calc(100dvh - ${2 * VIEWPORT_PADDING}px)`
 
 /** Popup surface shared by context menus, the Select list and the Nodes menu: the theme's radius, fill and floating shadow. */
 export const MENU_SURFACE_CLASS = 'rounded-fw-md border border-fw-border bg-fw-surface-raised shadow-fw-float'
@@ -196,6 +198,8 @@ export default function ContextMenu({
       : event.key === 'ArrowDown' ? (index + 1) % items.length
       : (index <= 0 ? items.length - 1 : index - 1)
     items[next].focus({ preventScroll: true })
+    // A menu taller than the viewport scrolls; keep the focused item in view.
+    items[next].scrollIntoView({ block: 'nearest' })
   }
 
   useLayoutEffect(() => {
@@ -372,8 +376,8 @@ export default function ContextMenu({
     <>
       <div
         ref={menuRef}
-        className={`fixed z-[80] min-w-[220px] overflow-hidden py-1 ${MENU_SURFACE_CLASS}`}
-        style={position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: 0, top: 0, visibility: 'hidden' }}
+        className={`fixed z-[80] min-w-[220px] overflow-y-auto overscroll-contain py-1 ${MENU_SURFACE_CLASS}`}
+        style={{ maxHeight: MENU_MAX_HEIGHT, ...(position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: 0, top: 0, visibility: 'hidden' }) }}
         role="menu"
         onKeyDown={handleMenuKeyDown}
       >
@@ -386,8 +390,8 @@ export default function ContextMenu({
           <div
             ref={submenuRef}
             data-context-menu-submenu-panel={activeSubmenuEntry.key}
-            className={`fixed z-[85] min-w-[200px] overflow-hidden py-1 ${MENU_SURFACE_CLASS}`}
-            style={submenuPosition ? { left: `${submenuPosition.left}px`, top: `${submenuPosition.top}px` } : { left: 0, top: 0, visibility: 'hidden' }}
+            className={`fixed z-[85] min-w-[200px] overflow-y-auto overscroll-contain py-1 ${MENU_SURFACE_CLASS}`}
+            style={{ maxHeight: MENU_MAX_HEIGHT, ...(submenuPosition ? { left: `${submenuPosition.left}px`, top: `${submenuPosition.top}px` } : { left: 0, top: 0, visibility: 'hidden' }) }}
             role="menu"
             aria-label={typeof activeSubmenuEntry.label === 'string' ? activeSubmenuEntry.label : undefined}
             onKeyDown={(event) => {

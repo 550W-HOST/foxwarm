@@ -86,7 +86,8 @@ try {
     const seen = await shown(page, COLOUR)
     return seen.dock?.expanded && seen.dock.form && seen.card?.status === 'open' && seen.card.text.includes('Waiting for your answer') && seen
   }, 'live waiting dock', 15_000).catch(async error => { console.error(JSON.stringify(await shown(page, COLOUR))); throw error })
-  assert.match(waiting.dock.text, /Waiting for your answer/)
+  // The card and the runtime line say the turn waits; the dock doesn't repeat it.
+  assert.doesNotMatch(waiting.dock.text, /Waiting for your answer/)
   assert.doesNotMatch(waiting.dock.text, /keeps working/)
 
   // A message from another Session resumes the Session without answering the question: the wait

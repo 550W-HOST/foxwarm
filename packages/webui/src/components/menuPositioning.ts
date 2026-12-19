@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { listenForUserNavigation } from '../appNavigation'
 
 /** A retained surface can leave the document while its overlays still portal to the body. */
 export const OverlayOwnerVisible = createContext(true)
@@ -154,6 +155,8 @@ export function listenForFocusIntoFrame(onDismiss: () => void): () => void {
  * the menu's own trigger, is left to its owner. A surface that doesn't depend on
  * the viewport's size, such as a full-screen sheet, keeps open on resize
  * (`resize: false`), which phones fire when the on-screen keyboard appears.
+ * The user's history navigation (Back, Forward, a typed hash) closes the menu; the app's own
+ * hash changes, such as activating the tab whose menu opens, don't.
  */
 export function useMenuDismissal({
   open,
@@ -193,9 +196,12 @@ export function useMenuDismissal({
     document.addEventListener('touchstart', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown)
     if (resize) window.addEventListener('resize', dismiss)
+    // Back, Forward or a typed hash shows another page; the menu belonged to the old one.
+    const stopNavigation = listenForUserNavigation(dismiss)
     const stopFrameFocus = listenForFocusIntoFrame(dismiss)
     return () => {
       stopFrameFocus()
+      stopNavigation()
       document.removeEventListener('mousedown', handlePointerDown, true)
       document.removeEventListener('touchstart', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown)

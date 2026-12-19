@@ -149,9 +149,10 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
           className={`absolute ${menuAlignClass} ${menuSide === 'top' ? 'bottom-full mb-2 overflow-y-auto' : 'top-full mt-2'} z-50 w-72 rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-surface dark:text-fw-text-strong`}
           style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
         >
-          <div className="border-b border-fw-border p-2 dark:border-fw-border">
-            <button type="button" data-open-appearance="" aria-current={setupActive ? 'page' : undefined} className={`${menuButtonClass} text-sm`} onClick={() => { setOpen(false); onOpenSetup() }}>
-              <span className="inline-flex items-center gap-2"><Palette className="h-4 w-4" aria-hidden="true" />{t('sidebar.settings.appearance')}</span>
+          {/* Same inset, icon and text size as the Application rows below, so all rows line up. */}
+          <div className="border-b border-fw-border px-4 py-2 dark:border-fw-border">
+            <button type="button" data-open-appearance="" aria-current={setupActive ? 'page' : undefined} className={menuButtonClass} onClick={() => { setOpen(false); onOpenSetup() }}>
+              <span className="inline-flex items-center gap-2"><Palette className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.appearance')}</span>
             </button>
           </div>
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">

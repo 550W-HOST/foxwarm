@@ -5,6 +5,7 @@ import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContext
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import BottomSheet from './BottomSheet'
+import { listenForUserNavigation } from '../appNavigation'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
@@ -96,11 +97,15 @@ export default function SessionUiSettingsMenu({
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
     }
+    const close = () => setOpen(false)
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleEscape)
-    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
+    // Back, Forward or a typed hash shows another page.
+    const stopNavigation = listenForUserNavigation(close)
+    const stopFrameFocus = listenForFocusIntoFrame(close)
     return () => {
       stopFrameFocus()
+      stopNavigation()
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleEscape)
     }
