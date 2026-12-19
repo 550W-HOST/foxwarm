@@ -2944,6 +2944,10 @@ html .foxwarm-composer-attachment-chip[data-composer-attachment-ref] > button { 
   .foxwarm-touch-target-28 { --foxwarm-touch-reach: 8px; }
   .foxwarm-touch-target-32 { --foxwarm-touch-reach: 6px; }
   .foxwarm-touch-target-40 { --foxwarm-touch-reach: 2px; }
+  /* A text link between other controls (Add a note between the answer field and the form's
+     buttons) can't borrow taps from around it without reaching them, so it takes its 44px in
+     the layout instead. */
+  .foxwarm-touch-link { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 [data-mobile-chat-ui] > [data-chat-connection-status] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
