@@ -5,7 +5,6 @@ export default {
   'questions.outcome.skipped': 'Skipped',
   'questions.outcome.closed': 'Closed',
   'questions.waitingForAnswer': 'Waiting for your answer',
-  'questions.waiting': 'Waiting',
   'questions.loadFailed': 'Questions could not be loaded ({status})',
   'questions.sendFailedStatus': 'The answer could not be sent ({status})',
   'questions.sendFailed': 'The answer could not be sent.',

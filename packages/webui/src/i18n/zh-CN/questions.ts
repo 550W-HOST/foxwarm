@@ -7,7 +7,6 @@ const zh: Translation<typeof en> = {
   'questions.outcome.skipped': '已跳过',
   'questions.outcome.closed': '已关闭',
   'questions.waitingForAnswer': '等待你的回答',
-  'questions.waiting': '等待中',
   'questions.loadFailed': '无法加载问题（{status}）',
   'questions.sendFailedStatus': '无法发送回答（{status}）',
   'questions.sendFailed': '无法发送回答。',
