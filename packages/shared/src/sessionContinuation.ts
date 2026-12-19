@@ -205,6 +205,34 @@ function isTerminalToolCompletion(messages: readonly ContinuationMessage[], mess
     && responsesById.get(call.id!)?.response?.canceled !== true);
 }
 
+const SESSION_OPENING_MARKER = /^<foxwarm-system kind="session-boundary"[^>]*\bevent="(?:new-child|history-inherited|user-child-created)"[^>]*\/>$/;
+
+function systemOnlyUserText(message: ContinuationMessage): string[] | null {
+  if (message.role !== 'user' || message.parts.length === 0) return null;
+  const texts: string[] = [];
+  for (const part of message.parts) {
+    if (Object.keys(part).length !== 1 || typeof part.system !== 'string') return null;
+    texts.push(part.system.trim());
+  }
+  return texts;
+}
+
+/**
+ * Whether the history ends with a new Session's opening rows and nothing after them: the
+ * session-boundary marker a child or fork starts with, followed only by the plain system note
+ * explaining its origin. A Session the user just created or forked has no input waiting yet.
+ */
+function endsWithSessionOpening(messages: readonly ContinuationMessage[], lastIndex: number): boolean {
+  for (let index = lastIndex; index >= 0; index -= 1) {
+    const texts = systemOnlyUserText(messages[index]);
+    if (!texts) return false;
+    if (texts.length === 1 && SESSION_OPENING_MARKER.test(texts[0])) return true;
+    // Input, events and other wrapped rows are work for the model; only plain notes may follow the marker.
+    if (texts.some(text => text.startsWith('<foxwarm-'))) return false;
+  }
+  return false;
+}
+
 /**
  * Derives whether committed history ends inside an unfinished turn. Runtime
  * idle/waiting/active admission is intentionally checked by the caller.
@@ -216,7 +244,7 @@ export function isSessionTurnIncomplete(messages: readonly ContinuationMessage[]
 
   const lastMessage = messages[lastIndex];
   if (isLlmRetryNotice(lastMessage)) return true;
-  if (lastMessage.role === 'user') return true;
+  if (lastMessage.role === 'user') return !endsWithSessionOpening(messages, lastIndex);
 
   if (lastMessage.role === 'model') {
     const hasOrdinaryText = lastMessage.parts.some(part => typeof part.text === 'string' && part.text.trim().length > 0);

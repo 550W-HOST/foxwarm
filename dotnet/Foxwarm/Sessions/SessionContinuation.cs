@@ -252,6 +252,50 @@ public static class SessionContinuation
             );
     }
 
+    private static readonly Regex SessionOpeningMarker = new(
+        "^<foxwarm-system kind=\"session-boundary\"[^>]*\\bevent=\"(?:new-child|history-inherited|user-child-created)\"[^>]*\\/>$",
+        RegexOptions.ECMAScript
+    );
+
+    private static string[]? SystemOnlyUserText(JsonElement message)
+    {
+        if (Text(Property(message, "role")) != "user")
+            return null;
+        var parts = Property(message, "parts");
+        if (parts.ValueKind != JsonValueKind.Array || parts.GetArrayLength() == 0)
+            return null;
+        var texts = new List<string>();
+        foreach (var part in parts.EnumerateArray())
+        {
+            if (
+                part.ValueKind != JsonValueKind.Object
+                || part.EnumerateObject().Count() != 1
+                || Text(Property(part, "system")) is not string system
+            )
+                return null;
+            texts.Add(system.Trim());
+        }
+        return texts.ToArray();
+    }
+
+    // Whether the history ends with a new Session's opening rows and nothing after them: the
+    // session-boundary marker a child or fork starts with, followed only by the plain system note
+    // explaining its origin. A Session the user just created or forked has no input waiting yet.
+    private static bool EndsWithSessionOpening(IReadOnlyList<HistoryMessage> messages, int last)
+    {
+        for (var index = last; index >= 0; index--)
+        {
+            if (SystemOnlyUserText(messages[index].Data) is not { } texts)
+                return false;
+            if (texts.Length == 1 && SessionOpeningMarker.IsMatch(texts[0]))
+                return true;
+            // Input, events and other wrapped rows are work for the model; only plain notes may follow the marker.
+            if (texts.Any(text => text.StartsWith("<foxwarm-", StringComparison.Ordinal)))
+                return false;
+        }
+        return false;
+    }
+
     public static bool IsIncomplete(IReadOnlyList<JsonObject> messages) =>
         IsIncomplete(SessionHistory.FromJson(messages));
 
@@ -267,7 +311,7 @@ public static class SessionContinuation
             return true;
         var role = Text(Property(message, "role"));
         if (role == "user")
-            return true;
+            return !EndsWithSessionOpening(messages, index);
         if (role == "tool")
             return !TerminalTools(messages, index);
         if (role != "model")
