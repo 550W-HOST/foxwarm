@@ -35,6 +35,7 @@ internal static class UserCommands
         {
             Row(
                 "/help",
+                "help",
                 "Show commands, a noun's commands or one command's arguments.",
                 "/help [noun] [verb]",
                 false,
@@ -43,12 +44,15 @@ internal static class UserCommands
                         .Select(noun =>
                             Literal(
                                 noun.Name,
+                                NounKey(noun),
                                 CtlRegistry.NounSummary(noun, Ingress),
                                 null,
                                 Array(
                                     CtlRegistry
                                         .ForNoun(noun.Name, Ingress)
-                                        .Select(command => Literal(command.Verb, command.Summary, null, null))
+                                        .Select(command =>
+                                            Literal(command.Verb, CommandKey(command), command.Summary, null, null)
+                                        )
                                 )
                             )
                         )
@@ -61,6 +65,7 @@ internal static class UserCommands
             rows.Add(
                 Row(
                     "/" + shortcut.Name,
+                    CommandKey(command),
                     command.Summary,
                     CtlHelp.Synopsis(command, compact: false, Ingress),
                     command.UserSession == "required",
@@ -72,6 +77,7 @@ internal static class UserCommands
             rows.Add(
                 Row(
                     "/" + noun.Name,
+                    NounKey(noun),
                     CtlRegistry.NounSummary(noun, Ingress),
                     null,
                     false,
@@ -81,6 +87,7 @@ internal static class UserCommands
                             .Select(command =>
                                 Literal(
                                     command.Verb,
+                                    CommandKey(command),
                                     command.Summary,
                                     CtlHelp.Synopsis(command, compact: false, Ingress),
                                     Tree(command)
@@ -109,8 +116,18 @@ internal static class UserCommands
 
     private static JsonArray Array(IEnumerable<JsonObject> items) => new([.. items.Select(item => (JsonNode)item)]);
 
+    // Each description carries a stable key, so the WebUI can show its own translation of the
+    // user copy (packages/webui/src/i18n/zh-CN/commands.json) and the English text otherwise.
+    private static string NounKey(CtlNoun noun) => "noun:" + noun.Name;
+
+    private static string CommandKey(CtlCommand command) => "command:" + command.Path;
+
+    private static string ParameterKey(CtlCommand command, CtlParameter parameter) =>
+        "param:" + command.Path + ":" + parameter.Name;
+
     private static JsonObject Row(
         string name,
+        string key,
         string description,
         string? usage,
         bool requiresSession,
@@ -119,6 +136,7 @@ internal static class UserCommands
         new()
         {
             ["name"] = name,
+            ["copyKey"] = key,
             ["description"] = description,
             ["usage"] = usage,
             ["requiresSession"] = requiresSession,
@@ -126,11 +144,20 @@ internal static class UserCommands
             ["autocomplete"] = new JsonObject { ["children"] = children },
         };
 
-    private static JsonObject Literal(string value, string? description, string? usage, JsonArray? children)
+    private static JsonObject Literal(
+        string value,
+        string key,
+        string? description,
+        string? usage,
+        JsonArray? children
+    )
     {
         var node = new JsonObject { ["value"] = value, ["kind"] = "literal" };
         if (description is not null)
+        {
+            node["copyKey"] = key;
             node["description"] = description;
+        }
         if (usage is not null)
             node["usage"] = usage;
         if (children is { Count: > 0 })
@@ -138,7 +165,7 @@ internal static class UserCommands
         return node;
     }
 
-    private static JsonObject Placeholder(CtlParameter parameter, JsonArray? children)
+    private static JsonObject Placeholder(CtlCommand command, CtlParameter parameter, JsonArray? children)
     {
         var term = parameter.UsageTerm;
         var node = new JsonObject
@@ -147,7 +174,10 @@ internal static class UserCommands
             ["kind"] = "placeholder",
         };
         if (parameter.Help is not null)
+        {
+            node["copyKey"] = ParameterKey(command, parameter);
             node["description"] = parameter.Help;
+        }
         if (children is { Count: > 0 })
             node["children"] = children;
         return node;
@@ -164,9 +194,10 @@ internal static class UserCommands
                 .Select(parameter =>
                     Literal(
                         "--" + parameter.FlagName,
+                        ParameterKey(command, parameter),
                         parameter.Help,
                         null,
-                        parameter.IsBoolean ? null : Array(Values(parameter, null))
+                        parameter.IsBoolean ? null : Array(Values(command, parameter, null))
                     )
                 );
         JsonArray At(int index) =>
@@ -174,15 +205,25 @@ internal static class UserCommands
                 ? Array(Options())
                 : Array(
                     Options()
-                        .Concat(Values(words[index], words[index].Rest ? null : At(index + 1)))
+                        .Concat(Values(command, words[index], words[index].Rest ? null : At(index + 1)))
                 );
         return At(0);
     }
 
-    private static IEnumerable<JsonObject> Values(CtlParameter parameter, JsonArray? children) =>
+    private static IEnumerable<JsonObject> Values(
+        CtlCommand command,
+        CtlParameter parameter,
+        JsonArray? children
+    ) =>
         parameter.Values is { Count: > 0 } values && parameter.Type == "enum"
             ? values.Select(value =>
-                Literal(value, parameter.Help, null, (JsonArray?)children?.DeepClone())
+                Literal(
+                    value,
+                    ParameterKey(command, parameter),
+                    parameter.Help,
+                    null,
+                    (JsonArray?)children?.DeepClone()
+                )
             )
-            : [Placeholder(parameter, children)];
+            : [Placeholder(command, parameter, children)];
 }

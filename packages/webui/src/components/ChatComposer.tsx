@@ -50,6 +50,7 @@ import {
 } from '../composerDraft'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { useI18n } from '../i18n/react'
+import { loadCommandCopy, localizeCommands, type CommandCopy } from '../i18n/commandCopy'
 import { t } from '../i18n/core'
 
 export type ModelOption = {
@@ -859,7 +860,18 @@ const ChatComposer = memo(function ChatComposer({
   const [transcribingAudio, setTranscribingAudio] = useState(false)
   const [recordingLocked, setRecordingLocked] = useState(false)
   const [transcribeError, setTranscribeError] = useState<string | null>(null)
-  const [availableCommands, setAvailableCommands] = useState<SlashCommandOption[]>([])
+  const [serverCommands, setAvailableCommands] = useState<SlashCommandOption[]>([])
+  const { locale } = useI18n()
+  const [commandCopy, setCommandCopy] = useState<{ locale: string, copy: CommandCopy } | null>(null)
+  useEffect(() => {
+    let current = true
+    void loadCommandCopy(locale)?.then(copy => { if (current) setCommandCopy({ locale, copy }) })
+    return () => { current = false }
+  }, [locale])
+  const availableCommands = useMemo(
+    () => localizeCommands(serverCommands, commandCopy?.locale === locale ? commandCopy.copy : null),
+    [serverCommands, commandCopy, locale],
+  )
   const [commandsLoading, setCommandsLoading] = useState(false)
   const [commandsError, setCommandsError] = useState<string | null>(null)
   const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(0)

@@ -131,9 +131,9 @@ internal sealed partial class CodeWorkbench
         var version = WebUtility.HtmlEncode(ProductVersion.Value);
         return $$"""
                 <p>{{Localized(
-                "This Foxwarm installation does not currently include the optional browser workbench assets."
+                "This Foxwarm server doesn't have the Code component yet."
                     + (SourceCheckout ? " Choose one preparation method, then reload this page." : ""),
-                "这个 Foxwarm 安装目前没有包含可选的浏览器工作台资源。"
+                "这个 Foxwarm 还没有安装 Code 组件。"
                     + (SourceCheckout ? "选择一种准备方式，完成后重新加载此页面。" : "")
             )}}</p>
                 <section class="option">

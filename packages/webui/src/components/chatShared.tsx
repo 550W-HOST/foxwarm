@@ -45,6 +45,8 @@ export {
 
 export interface SlashCommandOption {
   name: string
+  // Identifies the description for translations (i18n/commandCopy.ts).
+  copyKey?: string
   description: string
   usage?: string | null
   requiresSession?: boolean
@@ -55,6 +57,7 @@ export interface SlashCommandOption {
 export interface SlashCommandAutocompleteNode {
   value: string
   kind?: 'literal' | 'placeholder'
+  copyKey?: string
   description?: string
   usage?: string | null
   insertValue?: string

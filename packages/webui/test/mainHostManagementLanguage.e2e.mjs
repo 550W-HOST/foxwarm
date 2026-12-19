@@ -1,6 +1,7 @@
 // Management pages, workbench surfaces and first run in English and Chinese, on a desktop and a
 // phone viewport. Expected text comes from the catalogs; server-produced text stays as received.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { catalog } from './i18nCatalog.mjs'
 import { createHostFixture } from './mainHostFixture.mjs'
@@ -167,6 +168,51 @@ test('terminal, Code placeholder, empty workbench, theme preview and New session
         const heading = await page.$eval('h1', node => node.innerText.trim())
         assert.equal(heading, locale === 'zh-CN' ? 'Code 未安装' : 'Code is not installed')
         await capture('J14', 'code-missing', 'Code is not installed')
+      }
+    }
+  } catch (error) {
+    await host.retainDiagnostics()
+    throw error
+  } finally {
+    await host.cleanup()
+  }
+})
+
+test('slash command descriptions follow the chosen language', async () => {
+  const host = await createHostFixture('slash-language')
+  try {
+    await host.start()
+    await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
+    await host.api('POST', '/api/webui/settings', { mode: 'full' })
+    const commands = JSON.parse(await readFile(new URL('../src/i18n/zh-CN/commands.json', import.meta.url), 'utf8'))
+    const page = await host.openApp()
+    page.setDefaultTimeout(20_000)
+    const root = '[data-chat-session-id="main"]'
+    for (const locale of ['en', 'zh-CN']) {
+      const pick = entry => locale === 'zh-CN' ? entry.zh : entry.en
+      for (const [device, viewport] of Object.entries(viewports)) {
+        await page.setViewport(viewport)
+        await page.evaluate(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+        await page.goto(host.origin + '/', { waitUntil: 'domcontentloaded' })
+        await waitForWebUiReady(page)
+        await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
+        await page.waitForSelector(`${root} [contenteditable="true"]`)
+        await page.click(`${root} [contenteditable="true"]`)
+        // The draft of the previous pass is restored with the page.
+        const clear = async () => { await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace') }
+        await clear()
+        // A noun's verbs, then one verb's parameters: command summaries and parameter help.
+        await page.keyboard.type('/session st')
+        const overlay = `${root} [data-slash-command-overlay]`
+        const expected = pick(commands.commands['session status'].summary)
+        await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, overlay, expected)
+        await shot(page, { journey: 'J04', step: 'slash-commands', caption: 'Slash command menu', name: `slash-${locale}-${device}` })
+        await page.keyboard.type('atus ')
+        await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, overlay, pick(commands.commands['session status'].params.sessionId))
+        await clear()
+        await page.keyboard.type('/')
+        await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, overlay, pick(commands.help))
+        await page.keyboard.press('Escape')
       }
     }
   } catch (error) {
