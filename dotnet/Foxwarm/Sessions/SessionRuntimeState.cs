@@ -306,6 +306,42 @@ internal sealed partial class SessionOwner
         return true;
     }
 
+    // A call nested in the foreground ToolScript waits for an approval: the script's own call,
+    // still the turn's running tool, names the pending approval, so the turn reads as waiting on
+    // a decision rather than running. Nothing is marked once the script has left the foreground
+    // (detached) or while another approval already marks it. Returns the marker to clear.
+    internal JsonObject? MarkScriptApproval(string scriptCallId, string approvalId)
+    {
+        JsonObject? marker = null;
+        lock (runtimeGate)
+            if (
+                foregroundRuntime?["tool"] is JsonObject tool
+                && SessionWait.Text(tool["id"]) == scriptCallId
+                && tool["approval"] is null
+            )
+                tool["approval"] = marker = new JsonObject
+                {
+                    ["id"] = approvalId,
+                    ["status"] = "pending",
+                };
+        if (marker is not null)
+            PublishStateChanged();
+        return marker;
+    }
+
+    internal void ClearScriptApproval(JsonObject marker)
+    {
+        var cleared = false;
+        lock (runtimeGate)
+            if (
+                foregroundRuntime?["tool"] is JsonObject tool
+                && ReferenceEquals(tool["approval"], marker)
+            )
+                cleared = tool.Remove("approval");
+        if (cleared)
+            PublishStateChanged();
+    }
+
     internal void SetModelRetry(Foxwarm.Models.ModelRetryEvent value)
     {
         lock (runtimeGate)

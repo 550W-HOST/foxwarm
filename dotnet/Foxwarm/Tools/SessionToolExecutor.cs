@@ -301,12 +301,16 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         object? lease = null;
+        JsonObject? scriptMarker = null;
         if (!Programmatic && !unattended)
         {
             var details = ToolRuntime(pending.Resolved);
             details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending" };
             lease = hosted.BeginTool(details, callActivity: false);
         }
+        // A nested call of the turn's foreground script: the script's call names the approval.
+        else if (!unattended && scriptScope.Value?.RootCallId is { } scriptCallId)
+            scriptMarker = hosted.MarkScriptApproval(scriptCallId, pending.Id);
         var started = ToolApprovalWaitMeter.Start();
         try
         {
@@ -317,6 +321,8 @@ internal sealed partial class SessionToolExecutor(
             ToolApprovalWaitMeter.Stop(started);
             if (lease is not null)
                 hosted.EndTool(lease, settlingBatch: InTurnBatch);
+            if (scriptMarker is not null)
+                hosted.ClearScriptApproval(scriptMarker);
         }
     }
 
