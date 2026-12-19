@@ -50,7 +50,8 @@ export async function chooseManagementSection(page, section) {
         const centers = [...document.querySelectorAll(root)].filter(element => element.getClientRects().length)
         const center = centers.find(element => element.getAttribute('data-management-center') === 'phone') ?? centers[0]
         if (!center) return 'waiting'
-        if ([...document.querySelectorAll(`[data-management-section-content="${section}"]`)].some(visible)) return 'done'
+        // A detached section may already be visible in another pane. Choose it here to focus it.
+        if ([...center.querySelectorAll(`[data-management-section-content="${section}"]`)].some(visible)) return 'done'
         if ([...center.querySelectorAll(`[data-management-nav="${section}"]`)].some(visible)) return 'nav'
         if (center.getAttribute('data-management-center') === 'phone')
           return visible(center.querySelector('.mobile-management-section .mobile-header-circle')) ? 'back' : 'waiting'
