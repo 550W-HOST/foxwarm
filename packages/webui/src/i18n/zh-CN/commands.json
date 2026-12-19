@@ -6,7 +6,7 @@
   "nouns": {
     "session": {
       "en": "Show, list, create and manage Sessions and this conversation's Session.",
-      "zh": "查看、列出、创建和管理会话，以及本对话的会话。"
+      "zh": "查看、列出、创建和管理会话，包括当前会话。"
     },
     "history": {
       "en": "Search archived conversations.",
@@ -30,11 +30,11 @@
     },
     "timer": {
       "en": "Schedule, list, pause and delete timers for this conversation's Session.",
-      "zh": "为本对话的会话安排、列出、暂停和删除定时器。"
+      "zh": "为当前会话安排、列出、暂停和删除定时器。"
     },
     "exec": {
       "en": "List and stop this Session's background commands.",
-      "zh": "列出并停止本会话的后台命令。"
+      "zh": "列出并停止当前会话的后台命令。"
     },
     "proposals": {
       "en": "Review, accept and reject proposed memory and skill changes.",
@@ -253,13 +253,13 @@
     "exec list": {
       "summary": {
         "en": "List this Session's commands still running in the background.",
-        "zh": "列出本会话仍在后台运行的命令。"
+        "zh": "列出当前会话仍在后台运行的命令。"
       }
     },
     "exec stop": {
       "summary": {
         "en": "Stop a background command of this Session.",
-        "zh": "停止本会话的一个后台命令。"
+        "zh": "停止当前会话的一个后台命令。"
       },
       "params": {
         "execId": {
@@ -284,7 +284,7 @@
         },
         "agentName": {
           "en": "Search only this Agent; defaults to the Agent of this conversation's Session.",
-          "zh": "只搜索这个 Agent；默认为本对话的会话所属的 Agent。"
+          "zh": "只搜索这个 Agent；默认为当前会话所属的 Agent。"
         },
         "limit": {
           "en": "Maximum matches. Defaults to 5.",
@@ -391,7 +391,7 @@
     "node select": {
       "summary": {
         "en": "Select the Node of this conversation's Session.",
-        "zh": "选择本对话的会话所用的节点。"
+        "zh": "选择当前会话所用的节点。"
       },
       "params": {
         "nodeId": {
@@ -444,7 +444,7 @@
       "params": {
         "agentName": {
           "en": "Agent whose family to read. Defaults to the Agent of this conversation's Session, or main.",
-          "zh": "要读取其家族的 Agent。默认为本对话的会话所属的 Agent，否则为 main。"
+          "zh": "要读取其家族的 Agent。默认为当前会话所属的 Agent，否则为 main。"
         }
       }
     },
@@ -456,7 +456,7 @@
       "params": {
         "agentName": {
           "en": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main.",
-          "zh": "使用哪个 Agent 的提案。默认为本对话的会话所属的 Agent，否则为 main。"
+          "zh": "使用哪个 Agent 的提案。默认为当前会话所属的 Agent，否则为 main。"
         },
         "status": {
           "en": "Proposals with this status. Defaults to open.",
@@ -488,7 +488,7 @@
       "params": {
         "agentName": {
           "en": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main.",
-          "zh": "使用哪个 Agent 的提案。默认为本对话的会话所属的 Agent，否则为 main。"
+          "zh": "使用哪个 Agent 的提案。默认为当前会话所属的 Agent，否则为 main。"
         },
         "review": {
           "en": "Allow /review and /proposals facts for the Agent.",
@@ -520,7 +520,7 @@
       "params": {
         "sessionId": {
           "en": "Session to archive. Defaults to this conversation's Session.",
-          "zh": "要归档的会话。默认为本对话的会话。"
+          "zh": "要归档的会话。默认为当前会话。"
         }
       }
     },
@@ -544,11 +544,11 @@
       "params": {
         "model": {
           "en": "Model key, or a unique part of it, for future child Sessions; default follows this conversation's Session model again.",
-          "zh": "以后子会话使用的模型 key，或其中能唯一匹配的一部分；default 表示重新跟随本对话的会话所用的模型。"
+          "zh": "以后子会话使用的模型 key，或其中能唯一匹配的一部分；default 表示重新跟随当前会话所用的模型。"
         },
         "sessionId": {
           "en": "Session whose defaults to inspect or change. Defaults to this conversation's Session.",
-          "zh": "要查看或修改其默认值的会话。默认为本对话的会话。"
+          "zh": "要查看或修改其默认值的会话。默认为当前会话。"
         },
         "effort": {
           "en": "Effort setting; use default or unset to clear the override.",
@@ -563,7 +563,7 @@
     "session clear": {
       "summary": {
         "en": "Clear the active history of this conversation's Session.",
-        "zh": "清空本对话的会话的活动历史。"
+        "zh": "清空当前会话的活动历史。"
       }
     },
     "session clear-parent": {
@@ -574,7 +574,7 @@
       "params": {
         "sessionId": {
           "en": "Session to change. Defaults to this conversation's Session.",
-          "zh": "要修改的会话。默认为本对话的会话。"
+          "zh": "要修改的会话。默认为当前会话。"
         }
       }
     },
@@ -587,7 +587,7 @@
     "session compact": {
       "summary": {
         "en": "Compact the history of this conversation's Session, or shorten its old tool results.",
-        "zh": "压缩本对话的会话的历史，或缩短其中较早的工具结果。"
+        "zh": "压缩当前会话的历史，或缩短其中较早的工具结果。"
       },
       "params": {
         "keepPercent": {
@@ -608,7 +608,7 @@
       "params": {
         "sessionId": {
           "en": "Session to inspect or change. Defaults to this conversation's Session.",
-          "zh": "要查看或修改的会话。默认为本对话的会话。"
+          "zh": "要查看或修改的会话。默认为当前会话。"
         },
         "value": {
           "en": "Token threshold such as 120000 or 120k, or clear to inherit the default. Omit to show the current setting.",
@@ -695,12 +695,12 @@
     "session fork": {
       "summary": {
         "en": "Fork this conversation's Session, optionally sending the fork a first message.",
-        "zh": "分叉本对话的会话，可选地给分叉发送第一条消息。"
+        "zh": "分叉当前会话，可选地给分叉发送第一条消息。"
       },
       "params": {
         "suffix": {
           "en": "Name of the fork, appended to this conversation's Session ID. Defaults to fork, numbered if taken.",
-          "zh": "分叉的名称，接在本对话的会话 ID 后面。默认为 fork，已被占用时自动编号。"
+          "zh": "分叉的名称，接在当前会话 ID 后面。默认为 fork，已被占用时自动编号。"
         },
         "message": {
           "en": "First message for the fork: the rest of the text, with quotes kept.",
@@ -715,7 +715,7 @@
     "session index": {
       "summary": {
         "en": "Index the archive of this conversation's Session for semantic search now.",
-        "zh": "立即为本对话的会话的归档建立语义搜索索引。"
+        "zh": "立即为当前会话的归档建立语义搜索索引。"
       }
     },
     "session list": {
@@ -738,7 +738,7 @@
         },
         "scope": {
           "en": "all (default), or current-agent for the Agents of this conversation's Session.",
-          "zh": "all（默认），或 current-agent，只列出本对话的会话所属的 Agent。"
+          "zh": "all（默认），或 current-agent，只列出当前会话所属的 Agent。"
         }
       }
     },
@@ -761,7 +761,7 @@
     "session model": {
       "summary": {
         "en": "Show or switch the model and effort of this conversation's Session.",
-        "zh": "查看或切换本对话的会话所用的模型和推理强度。"
+        "zh": "查看或切换当前会话所用的模型和推理强度。"
       },
       "params": {
         "model": {
@@ -782,7 +782,7 @@
       "params": {
         "sessionId": {
           "en": "Session to move. Defaults to this conversation's Session.",
-          "zh": "要移动的会话。默认为本对话的会话。"
+          "zh": "要移动的会话。默认为当前会话。"
         },
         "newSessionId": {
           "en": "New Session name without an Agent prefix or /. Required unless --create-agent is set, when it defaults to main.",
@@ -820,7 +820,7 @@
       "params": {
         "sessionId": {
           "en": "Session to refresh. Defaults to this conversation's Session.",
-          "zh": "要刷新的会话。默认为本对话的会话。"
+          "zh": "要刷新的会话。默认为当前会话。"
         }
       }
     },
@@ -836,14 +836,14 @@
         },
         "sessionId": {
           "en": "Session to rename. Defaults to this conversation's Session.",
-          "zh": "要重命名的会话。默认为本对话的会话。"
+          "zh": "要重命名的会话。默认为当前会话。"
         }
       }
     },
     "session review": {
       "summary": {
         "en": "Review this Session's recent work for lasting memory and skill lessons.",
-        "zh": "复盘本会话最近的工作，提炼值得长期保留的记忆和技能经验。"
+        "zh": "复盘当前会话最近的工作，提炼值得长期保留的记忆和技能经验。"
       },
       "params": {
         "range": {
@@ -852,7 +852,7 @@
         },
         "sessionId": {
           "en": "Session to review. Defaults to this conversation's Session.",
-          "zh": "要复盘的会话。默认为本对话的会话。"
+          "zh": "要复盘的会话。默认为当前会话。"
         }
       }
     },
@@ -868,7 +868,7 @@
         },
         "sessionId": {
           "en": "Session to change. Defaults to this conversation's Session.",
-          "zh": "要修改的会话。默认为本对话的会话。"
+          "zh": "要修改的会话。默认为当前会话。"
         }
       }
     },
@@ -880,19 +880,19 @@
       "params": {
         "sessionId": {
           "en": "Session to inspect. Defaults to this conversation's Session.",
-          "zh": "要查看的会话。默认为本对话的会话。"
+          "zh": "要查看的会话。默认为当前会话。"
         }
       }
     },
     "session stop": {
       "summary": {
         "en": "Stop the current run of this conversation's Session, or cancel its compaction.",
-        "zh": "停止本对话的会话当前的运行，或取消它的压缩。"
+        "zh": "停止当前会话正在进行的运行，或取消它的压缩。"
       },
       "params": {
         "sessionId": {
           "en": "Session to stop. Defaults to this conversation's Session.",
-          "zh": "要停止的会话。默认为本对话的会话。"
+          "zh": "要停止的会话。默认为当前会话。"
         },
         "compaction": {
           "en": "Cancel active or pending compaction instead of stopping the run.",
@@ -912,7 +912,7 @@
       "params": {
         "sessionId": {
           "en": "Session to unarchive. Defaults to this conversation's Session.",
-          "zh": "要取消归档的会话。默认为本对话的会话。"
+          "zh": "要取消归档的会话。默认为当前会话。"
         }
       }
     },
@@ -936,7 +936,7 @@
       "params": {
         "agentName": {
           "en": "Agent whose skills to list. Defaults to the Agent of this conversation's Session, or main.",
-          "zh": "要列出其技能的 Agent。默认为本对话的会话所属的 Agent，否则为 main。"
+          "zh": "要列出其技能的 Agent。默认为当前会话所属的 Agent，否则为 main。"
         }
       }
     },
@@ -952,14 +952,14 @@
         },
         "agentName": {
           "en": "Agent whose skills to use. Defaults to the Agent of this conversation's Session, or main.",
-          "zh": "使用哪个 Agent 的技能。默认为本对话的会话所属的 Agent，否则为 main。"
+          "zh": "使用哪个 Agent 的技能。默认为当前会话所属的 Agent，否则为 main。"
         }
       }
     },
     "timer create": {
       "summary": {
         "en": "Schedule a message for this conversation's Session.",
-        "zh": "为本对话的会话安排一条定时消息。"
+        "zh": "为当前会话安排一条定时消息。"
       },
       "params": {
         "at": {
@@ -988,7 +988,7 @@
         },
         "agentName": {
           "en": "Agent for new Sessions. Defaults to the Agent of this conversation's Session; applies with --new-session.",
-          "zh": "新建会话所属的 Agent。默认为本对话的会话所属的 Agent；与 --new-session 一起使用。"
+          "zh": "新建会话所属的 Agent。默认为当前会话所属的 Agent；与 --new-session 一起使用。"
         }
       }
     },
@@ -1004,7 +1004,7 @@
         },
         "sessionId": {
           "en": "Owner Session ID. Defaults to this conversation's Session.",
-          "zh": "所属会话的 ID。默认为本对话的会话。"
+          "zh": "所属会话的 ID。默认为当前会话。"
         }
       }
     },
@@ -1016,7 +1016,7 @@
       "params": {
         "sessionId": {
           "en": "Owner Session ID. Defaults to this conversation's Session.",
-          "zh": "所属会话的 ID。默认为本对话的会话。"
+          "zh": "所属会话的 ID。默认为当前会话。"
         }
       }
     },
@@ -1032,7 +1032,7 @@
         },
         "sessionId": {
           "en": "Owner Session ID. Defaults to this conversation's Session.",
-          "zh": "所属会话的 ID。默认为本对话的会话。"
+          "zh": "所属会话的 ID。默认为当前会话。"
         }
       }
     },
@@ -1048,7 +1048,7 @@
         },
         "sessionId": {
           "en": "Owner Session ID. Defaults to this conversation's Session.",
-          "zh": "所属会话的 ID。默认为本对话的会话。"
+          "zh": "所属会话的 ID。默认为当前会话。"
         }
       }
     }
