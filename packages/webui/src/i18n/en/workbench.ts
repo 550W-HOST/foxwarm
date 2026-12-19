@@ -103,4 +103,9 @@ export default {
   'workbench.dismissNotice': 'Dismiss',
   'workbench.code.noResponse': 'Code did not respond to the open request.',
   'workbench.code.openFailed': 'Code open request failed.',
+  // Alerts: the reason follows on its own paragraph.
+  'workbench.code.couldNotOpen': 'Could not open Code.',
+  'workbench.code.couldNotAddFolder': 'Could not add the folder to Code.',
+  'workbench.code.couldNotOpenFile': 'Could not open the file in Code.',
+  'workbench.createSessionFailed': 'Could not create the session: {reason}',
 } as const

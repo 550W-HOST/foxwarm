@@ -583,7 +583,7 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
     await until(() => page.$eval('[data-provider-test="custom"]', (b) => !b.disabled), 'Test enabled')
     await page.click('[data-provider-test="custom"]')
     const notListed = await page.waitForSelector('[data-provider-not-listed="custom"]')
-    assert.equal(await notListed.evaluate((n) => n.textContent), setup.text('setup.models.notListedDetail', { count: 1, listed: listed.length, models: 'gpt-6-luna-typo' }))
+    assert.equal(await notListed.evaluate((n) => n.textContent), setup.text('setup.models.notListedDetail', { count: 1, listed: setup.text('setup.models.modelsCount', { count: listed.length }), models: 'gpt-6-luna-typo' }))
 
     // The result follows the provider's current models: removing the typo clears the warning.
     await page.click(`[data-model-row="custom/gpt-6-luna-typo"] button[aria-label="${setup.text('setup.models.removeModel')}"]`)

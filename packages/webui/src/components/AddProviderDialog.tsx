@@ -388,7 +388,7 @@ export default function AddProviderDialog({
       })
       const data = await res.json().catch(() => ({}))
       if (gen !== listGenRef.current || controller.signal.aborted) return
-      if (!res.ok) throw new Error(data.error || `Failed to list models (${res.status})`)
+      if (!res.ok) throw new Error(data.error || t('setup.error.listModels', { status: res.status }))
       const models: ListedProviderModel[] = Array.isArray(data.models) ? data.models : []
       setListedModels(models)
       // Typed IDs read when the response arrives: the user may add one while the listing runs.

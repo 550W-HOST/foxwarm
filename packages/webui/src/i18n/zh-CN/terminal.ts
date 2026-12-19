@@ -17,6 +17,8 @@ const zh: Translation<typeof en> = {
   'terminal.error.create': '无法创建终端',
   'terminal.error.stream': '终端数据流出错',
   'terminal.error.connection': '与终端的连接断开了',
+  'terminal.error.tooMuchInput': '连接期间输入的内容过多，已丢弃。终端就绪后请重新输入。',
+  'terminal.error.kill': '无法终止终端（{status}）',
 
   'terminal.keyboard.show': '显示网页键盘',
   'terminal.keyboard.specialKeys': '终端特殊按键',

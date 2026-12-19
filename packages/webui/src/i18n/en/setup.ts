@@ -49,9 +49,10 @@ export default {
   'setup.models.statusNotChecked': 'Not checked',
   'setup.models.statusError': 'Error',
   'setup.models.statusNotListed': 'Models not listed',
+  // {listed} is setup.models.modelsCount for the service's list; {count} counts the missing IDs.
   'setup.models.notListedDetail': {
-    one: 'Connected, but the service’s list of {listed} models doesn’t include {models}. Check the model ID; chats with it may be refused.',
-    other: 'Connected, but the service’s list of {listed} models doesn’t include {models}. Check the model IDs; chats with them may be refused.',
+    one: 'Connected, but the service’s list of {listed} doesn’t include {models}. Check the model ID; chats with it may be refused.',
+    other: 'Connected, but the service’s list of {listed} doesn’t include {models}. Check the model IDs; chats with them may be refused.',
   },
   'setup.models.noKey': 'No key',
   'setup.models.secretKey': 'Secret {name}',
@@ -295,4 +296,11 @@ export default {
   'setup.secret.locked': 'The secret store is locked.',
   'setup.secret.saveFailed': 'Failed to save secret ({status}).',
   'setup.secret.noFreeName': 'Could not find a free secret name.',
+  // Fallbacks when the server gives no reason.
+  'setup.error.loadStatus': 'Failed to load setup status ({status})',
+  'setup.error.preview': 'Preview failed ({status})',
+  'setup.error.saveModels': 'Failed to save models ({status})',
+  'setup.error.saveConfig': 'Failed to save config ({status})',
+  'setup.error.connection': 'Connection failed ({status})',
+  'setup.error.listModels': 'Failed to list models ({status})',
 } as const

@@ -259,7 +259,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
     let disposed = false
     let exited = false
     const input = attachTerminalInput(term, () => parsingBacklogRef.current, () => {
-      setError('Too much input while connecting. Retype it when the terminal is ready.')
+      setError(t('terminal.error.tooMuchInput'))
     })
 
     const reportError = (message: string) => {

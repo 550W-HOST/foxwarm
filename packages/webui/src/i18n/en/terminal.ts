@@ -15,6 +15,8 @@ export default {
   'terminal.error.create': 'Failed to create terminal',
   'terminal.error.stream': 'Terminal stream error',
   'terminal.error.connection': 'Lost the connection to the terminal',
+  'terminal.error.tooMuchInput': 'Too much input while connecting. Retype it when the terminal is ready.',
+  'terminal.error.kill': 'Failed to kill terminal ({status})',
 
   'terminal.keyboard.show': 'Show Web keyboard',
   'terminal.keyboard.specialKeys': 'Terminal special keys',

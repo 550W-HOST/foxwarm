@@ -104,6 +104,10 @@ const zh: Translation<typeof en> = {
   'workbench.dismissNotice': '关闭',
   'workbench.code.noResponse': 'Code 没有响应打开请求。',
   'workbench.code.openFailed': 'Code 无法打开。',
+  'workbench.code.couldNotOpen': '无法打开 Code。',
+  'workbench.code.couldNotAddFolder': '无法把文件夹添加到 Code。',
+  'workbench.code.couldNotOpenFile': '无法在 Code 中打开文件。',
+  'workbench.createSessionFailed': '无法创建会话：{reason}',
 }
 
 export default zh

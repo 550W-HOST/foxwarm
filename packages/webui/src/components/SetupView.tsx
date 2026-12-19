@@ -338,7 +338,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         fetch(`${API_BASE_PATH}/setup/models/services`).catch(() => null),
       ])
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to load setup status (${res.status})`)
+      if (!res.ok) throw new Error(data.error || t('setup.error.loadStatus', { status: res.status }))
       if (loadGeneration !== loadGenerationRef.current) return
       onAvailability?.(managementAvailability(data))
       if (servicesRes && servicesRes.ok) {
@@ -423,7 +423,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         const data = await res.json().catch(() => ({}))
         if (gen !== effectiveGenerationRef.current) return
         if (!res.ok) {
-          setEffectiveError(typeof data.error === 'string' ? data.error : `Preview failed (${res.status})`)
+          setEffectiveError(typeof data.error === 'string' ? data.error : t('setup.error.preview', { status: res.status }))
         } else {
           setEffectiveState({ yaml: submittedYaml, data: data as EffectivePreview })
           setEffectiveError(null)
@@ -461,7 +461,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml, locale: navigator.language }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to save models (${res.status})`)
+      if (!res.ok) throw new Error(data.error || t('setup.error.saveModels', { status: res.status }))
       refreshModelOptions()
       onModelsSaved?.(extraReceipt?.secretFallbackNotice ? { ...data, secretFallbackNotice: extraReceipt.secretFallbackNotice } : data)
       if (saveGeneration !== modelsSaveGenerationRef.current) return
@@ -507,7 +507,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to save config (${res.status})`)
+      if (!res.ok) throw new Error(data.error || t('setup.error.saveConfig', { status: res.status }))
       if (saveGeneration !== configSaveGenerationRef.current) return
       const submissionIsCurrent = configRevisionRef.current === submittedRevision && configYamlRef.current === submittedYaml
       if (submissionIsCurrent) {

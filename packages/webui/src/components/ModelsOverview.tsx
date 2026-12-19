@@ -178,7 +178,7 @@ export default function ModelsOverview({
       .map((leaf) => leaf.upstreamModelId || leaf.modelId))]
       .filter((id) => !listed.has(id))
     return missing.length > 0
-      ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: result.ids.length, models: missing.join(', ') }) }
+      ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: t('setup.models.modelsCount', { count: result.ids.length }), models: missing.join(', ') }) }
       : { kind: 'ok', detail: t('setup.models.add.connectedListed', { count: result.ids.length }) }
   }
 
@@ -212,7 +212,7 @@ export default function ModelsOverview({
           body: JSON.stringify(body),
         })
         const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || `Connection failed (${res.status})`)
+        if (!res.ok) throw new Error(data.error || t('setup.error.connection', { status: res.status }))
         const listed: unknown[] = Array.isArray(data.models) ? data.models : []
         const ids = listed
           .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))
@@ -243,7 +243,7 @@ export default function ModelsOverview({
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok || data.success === false) {
-          throw new Error(data.error || `Connection failed (${res.status})`)
+          throw new Error(data.error || t('setup.error.connection', { status: res.status }))
         }
         settle({ kind: 'tested' })
       }

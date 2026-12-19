@@ -400,7 +400,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const codeFrames = useCodeFrames(request => {
     void requestEmbeddedCode(request, request).catch(error => {
       if (error instanceof Error && error.name === 'AbortError') return
-      window.alert(`Could not open Code.\n\n${error instanceof Error ? error.message : String(error)}`)
+      window.alert(`${t('workbench.code.couldNotOpen')}\n\n${error instanceof Error ? error.message : String(error)}`)
     })
   })
   const [codePath, setCodePath] = useState(loadStoredCodePath)
@@ -1002,7 +1002,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
     void requestEmbeddedCode(target, { kind: 'addFolder', ...target }).catch((error) => {
       if (error instanceof Error && error.name === 'AbortError') return
-      window.alert(`Could not add the folder to Code.\n\n${error instanceof Error ? error.message : String(error)}`)
+      window.alert(`${t('workbench.code.couldNotAddFolder')}\n\n${error instanceof Error ? error.message : String(error)}`)
     })
   }
 
@@ -1017,7 +1017,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
     void requestEmbeddedCode(target, openFile).catch((error) => {
       if (error instanceof Error && error.name === 'AbortError') return
-      window.alert(`Could not open the file in Code.\n\n${error instanceof Error ? error.message : String(error)}`)
+      window.alert(`${t('workbench.code.couldNotOpenFile')}\n\n${error instanceof Error ? error.message : String(error)}`)
     })
   }
 
@@ -1708,7 +1708,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const handleQuickCreateSession = () => {
     void handleCreateSession('main').catch((error) => {
       console.error('Failed to create session:', error)
-      window.alert(`Failed to create session: ${error instanceof Error ? error.message : String(error)}`)
+      window.alert(t('workbench.createSessionFailed', { reason: error instanceof Error ? error.message : String(error) }))
     })
   }
 
@@ -1818,7 +1818,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           canonicalSessionId={sessionRecord?.id || tab.sessionId}
           sessionDisplayName={sessionRecord?.displayName}
           onBack={onBack}
-          onNewSession={async () => { try { await handleCreateSession(sessionRecord?.agent || 'main') } catch (error) { window.alert(`Failed to create session: ${error instanceof Error ? error.message : String(error)}`) } }}
+          onNewSession={async () => { try { await handleCreateSession(sessionRecord?.agent || 'main') } catch (error) { window.alert(t('workbench.createSessionFailed', { reason: error instanceof Error ? error.message : String(error) })) } }}
           onOpenTerminal={isMobile && nodeTargets.some(node => node.id === sessionTargetNode(sessionRecord?.currentNode) && getNodeTargetAvailability(node, 'vscode-pty').available) ? () => openTerminalTab({ nodeId: sessionTargetNode(sessionRecord?.currentNode) ?? undefined, path: sessionRecord?.cwd || '/', sourcePaneId }) : undefined}
           onOpenCode={masterOffered || sessionRecord?.currentNode && sessionRecord.currentNode !== 'master' ? () => openCode(resolveSessionCodeTarget(sessionRecord?.currentNode, sessionRecord?.cwd)) : undefined}
           onOpenCodeFile={(filePath, lines, target) => {

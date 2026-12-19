@@ -46,7 +46,7 @@ const setup: Translation<typeof en> = {
   'setup.models.statusNotChecked': '未检查',
   'setup.models.statusError': '连接失败',
   'setup.models.statusNotListed': '有模型未列出',
-  'setup.models.notListedDetail': '已连接，但服务列出的 {listed} 个模型中没有 {models}。请检查模型 ID，否则聊天时可能被拒绝。',
+  'setup.models.notListedDetail': '已连接，但服务列出的 {listed}中没有 {models}。请检查模型 ID，否则聊天时可能被拒绝。',
   'setup.models.noKey': '无需 API 密钥',
   'setup.models.secretKey': '密钥 {name}',
   'setup.models.placeholderKey': '占位密钥',
@@ -279,6 +279,12 @@ const setup: Translation<typeof en> = {
   'setup.secret.locked': '密钥存储已锁定。',
   'setup.secret.saveFailed': '无法保存密钥（{status}）。',
   'setup.secret.noFreeName': '找不到可用的密钥名称。',
+  'setup.error.loadStatus': '无法加载设置状态（{status}）',
+  'setup.error.preview': '无法预览（{status}）',
+  'setup.error.saveModels': '无法保存模型（{status}）',
+  'setup.error.saveConfig': '无法保存配置（{status}）',
+  'setup.error.connection': '连接失败（{status}）',
+  'setup.error.listModels': '无法获取模型列表（{status}）',
 }
 
 export default setup
