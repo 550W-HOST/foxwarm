@@ -52,6 +52,8 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 
 [2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.
 
+[2026-12-19, user decision] A model-conditioned block in the bundled template addresses Claude models (`model-id="*claude*"`): it asks them to batch independent tool calls in one response, because each extra response is a separate request that re-reads the whole context. The block serves fewer request steps and the same fixed-prefix rules as other template text.
+
 ### When do changed instructions reach the model?
 
 **Derived adoption policy; directly selected to preserve [stable prompt prefixes](../threads/conditional-memory-snapshots.md#d-memory-request-prefix-stability).** Editing a source must not force every Session to rebuild. Explicit refresh and meaningful lifecycle/model changes adopt instructions through the existing owner; the adopted inactivity cutoff and refresh scopes specify the policy, while refresh helpers implement it.

@@ -153,3 +153,9 @@ foxwarm/               ← Foxwarm program root
 - Reuse existing classes, functions, representations and APIs when they preserve correctness. Before consolidating or removing code, keep the behavior its callers rely on.
 - Write readable code. Fewer lines, short names, dense one-liners and code-golfed expressions are not simplicity. Avoid unnecessary branches, helpers, indirection and abstraction, and leave no unused helpers or state.
 </foxwarm-if>
+
+<foxwarm-if model-id="*claude*">
+--- BATCHING TOOL CALLS ---
+- Every response is a separate model request that re-reads the whole context, so extra responses cost time and money. Put every tool call that doesn't depend on another call's result into the same response: the files you already know you need, independent searches, builds or checks, and messages to different Sessions.
+- Before reading, decide what the next decision needs and fetch all of it in one response, instead of reading one file, thinking, then reading the next. Make a call in a later response only when its arguments depend on an earlier result.
+</foxwarm-if>
