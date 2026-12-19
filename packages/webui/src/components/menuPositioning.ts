@@ -94,17 +94,19 @@ export function placeAnchoredMenuVertically({
   gap?: number
   gutter?: number
 }): VerticalMenuPlacement {
-  const below = viewportHeight - gutter - (anchorBottom + gap)
-  const above = anchorTop - gap - gutter
-  if (prefer === 'above' && menuHeight <= above) return { top: anchorTop - gap - menuHeight, side: 'above' }
-  if (menuHeight <= below) return { top: anchorBottom + gap, side: 'below' }
-  if (menuHeight <= above) return { top: anchorTop - gap - menuHeight, side: 'above' }
+  // Scrolling or rows loading above a trigger can move it beyond the viewport.
+  const belowTop = Math.max(gutter, anchorBottom + gap)
+  const aboveBottom = Math.min(viewportHeight - gutter, anchorTop - gap)
+  const below = viewportHeight - gutter - belowTop
+  const above = aboveBottom - gutter
+  if (menuHeight <= above && (prefer === 'above' || menuHeight > below)) return { top: aboveBottom - menuHeight, side: 'above' }
+  if (menuHeight <= below) return { top: belowTop, side: 'below' }
   if (shrinkToFit) {
     return below >= above
-      ? { top: anchorBottom + gap, side: 'below', maxHeight: Math.max(0, below) }
+      ? { top: belowTop, side: 'below', maxHeight: Math.max(0, below) }
       : { top: gutter, side: 'above', maxHeight: Math.max(0, above) }
   }
-  const top = Math.min(Math.max(gutter, anchorBottom + gap), Math.max(gutter, viewportHeight - menuHeight - gutter))
+  const top = Math.min(belowTop, Math.max(gutter, viewportHeight - menuHeight - gutter))
   return { top, side: 'below' }
 }
 

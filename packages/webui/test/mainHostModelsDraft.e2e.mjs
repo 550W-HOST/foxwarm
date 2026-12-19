@@ -92,9 +92,12 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     page.setDefaultTimeout(9000)
     await page.setViewport({ width: 1440, height: 850 })
     // File mode has no catalog; the page sees one as a hosted tenant would.
+    const preview = Promise.withResolvers()
     await page.setRequestInterception(true)
     page.on('request', request => {
-      if (new URL(request.url()).pathname.endsWith('/api/platform-usage')) {
+      if (request.url().endsWith('/api/setup/models/effective')) {
+        void preview.promise.then(() => request.continue())
+      } else if (new URL(request.url()).pathname.endsWith('/api/platform-usage')) {
         void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
           budgetUsd: 20, spentUsd: 1.5, periodStart: '2026-12-07T04:00:00Z', periodEnd: '2026-12-14T04:00:00Z',
           models: [{ key: 'cloud/gpt-6-luna', label: 'gpt-6-luna', contextLimit: 272000, defaultContextLimit: 272000, maxContextLimit: 272000, pricing: { cached: 0.01, input: 0.1, output: 0.5 } }],
@@ -118,7 +121,15 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     assert.equal(await page.$(bar), null)
 
     await click('[data-models-source="own"]')
+    // A late preview populates the table above the trigger and rebuilds the same choices.
+    // The open list must keep its scroll position and remain clickable in the viewport.
+    await click('[data-overview-default-model]')
+    const list = await visible('[data-select-list]')
+    const bottom = await list.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop })
+    assert.ok(bottom > 0)
+    preview.resolve()
     await visible('[data-provider-add-models="local"]:enabled')
+    assert.equal(await list.evaluate(node => node.scrollTop), bottom)
     assert.equal(await page.$('[data-platform-models]'), null)
     await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
     await visible(dirty)

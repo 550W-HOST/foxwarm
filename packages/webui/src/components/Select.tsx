@@ -280,8 +280,9 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   }, [open, anchor])
 
   // Keep the active option visible: centered when the list opens, at the top when a search
-  // changes the matches, nearest edge afterwards, also when new options move it. Following the
-  // trigger doesn't scroll the list back to the active option.
+  // changes the matches, nearest edge when the highlight changes or moves. Rebuilding the
+  // same options (e.g. a model preview arriving) must not undo a user's scroll.
+  const highlightedValue = shown[active]?.value
   const placed = asSheet || placement !== null
   useLayoutEffect(() => {
     const list = listRef.current
@@ -301,7 +302,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     }
     if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop
     else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight
-  }, [active, activeValue, open, placed, query, shown])
+  }, [active, highlightedValue, open, placed, query])
 
   // The anchored search field takes focus once the panel is visible.
   useLayoutEffect(() => {
