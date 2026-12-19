@@ -2648,6 +2648,13 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+/* A field can already be inside the scrollport but behind the sticky save bar. Inset
+   the scrollport itself so nearest-edge scrolling and keyboard focus reveal it. */
+[data-system-split="agents"] [data-system-pane-scroll="detail"],
+[data-system-scroll]:has([data-system-split="agents"][data-system-split-layout="detail"]) {
+  scroll-padding-bottom: calc(var(--agent-settings-bar-height) + var(--mobile-management-bottom, 0px) + 0.5rem);
+}
+
 /* Keep the section picker inside a split pane, including short horizontal splits. */
 [data-management-center] { container: management / size; }
 [data-management-switcher-menu] { max-width: calc(100cqw - 112px); max-height: min(640px, calc(100cqh - 52px)); }
@@ -2992,9 +2999,15 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 @media (forced-colors: active) { .mobile-top-fade::before, .mobile-top-fade::after { display: none; } .mobile-page-header { background: Canvas; } .mobile-header-circle { border: 1px solid ButtonText; background: ButtonFace; } }
 
 .mobile-history-page > [data-history-search-view], .mobile-management-section :is([data-system-scroll], [data-setup-section]) { padding-top: calc(var(--mobile-page-header-height, 64px) + 8px); }
-.mobile-management-section :is([data-system-scroll], [data-setup-section]) { padding-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 24px); }
+.mobile-management-section :is([data-system-scroll], [data-setup-section]) {
+  --mobile-management-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 24px);
+  padding-bottom: var(--mobile-management-bottom);
+}
 .mobile-management-section :is([data-tasks-view], [data-proposals-view], [data-logs-view]) { padding-top: var(--mobile-page-header-height, 64px); }
-.mobile-primary-panel .mobile-management-section :is([data-system-scroll], [data-setup-section], [data-logs-text]) { padding-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 100px); }
+.mobile-primary-panel .mobile-management-section :is([data-system-scroll], [data-setup-section], [data-logs-text]) {
+  --mobile-management-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 100px);
+  padding-bottom: var(--mobile-management-bottom);
+}
 .mobile-history-page form { border: 0; background: transparent; padding: 0; }
 .mobile-header-circle[data-filtered]::after { content: ""; width: 5px; height: 5px; position: absolute; top: 6px; right: 6px; border-radius: 50%; background: var(--foxwarm-color-accent); }
 

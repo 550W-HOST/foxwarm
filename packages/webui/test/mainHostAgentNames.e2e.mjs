@@ -153,8 +153,16 @@ test('System › Agents edits the display name and description and the Sidebar f
   await fill('[data-agent-description]', '运行评测并比较模型。')
   await page.waitForSelector('[data-agent-settings-bar] [data-save-bar-save]:not([disabled])')
   await shoot('system-agents-editor.png', '[data-architecture-agent-inspector-id="evals"]')
-  // The inspector scrolls under the status bar; activate the button itself rather than a point.
-  await page.$eval('[data-agent-settings-bar] [data-save-bar-save]', button => button.click())
+  // Bringing a field into view must leave it above the sticky bar, including when dirty.
+  for (const selector of ['[data-agent-default-node]', '[data-agent-default-cwd]']) {
+    const visible = await page.$eval(selector, field => {
+      field.scrollIntoView({ block: 'nearest' })
+      const bar = document.querySelector('[data-agent-settings-bar]')
+      return field.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top
+    })
+    assert.ok(visible, `${selector} is above the save bar`)
+  }
+  await page.click('[data-agent-settings-bar] [data-save-bar-save]')
   // The inspector shows the name once the PUT and the following registry reload are done.
   await page.waitForFunction(() => document.querySelector('[data-agent-inspector-name]')?.textContent.trim() === '评测运行')
   const saved = await agent('evals')

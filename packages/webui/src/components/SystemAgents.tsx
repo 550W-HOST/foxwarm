@@ -1,6 +1,6 @@
 // System › Agents: the Agents as a creator tree, and an inspector with the Agent's Sessions,
 // prompt layers, skills, rule layers and settings.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Bot, ChevronRight, ExternalLink, Lock, Plus, Snowflake, Trash2 } from 'lucide-react'
 import { useUnfreezeAgent } from '../agentTransfers'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, agentSettingsDirty, agentSettingsDraft, type AgentSettingsDraft } from './AgentSettingsFields'
@@ -191,6 +191,21 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [confirm, setConfirm] = useState('')
   useEffect(() => { setDraft(agentSettingsDraft(agent)); setError(''); setDeleteOpen(false); setConfirm('') }, [agent.id, agent.displayName, agent.description, agent.inherit, agent.defaultNode, agent.defaultCwd])
+  const barRef = useRef<HTMLDivElement>(null)
+  // The sticky bar can wrap as the pane narrows or a save reports an error. Let focus and
+  // scrollIntoView reveal the whole field in both the split pane and the phone scroller.
+  useLayoutEffect(() => {
+    const bar = barRef.current!
+    const section = bar.closest<HTMLElement>('[data-system-section]')!
+    const measure = () => section.style.setProperty('--agent-settings-bar-height', `${bar.offsetHeight}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => {
+      observer.disconnect()
+      section.style.removeProperty('--agent-settings-bar-height')
+    }
+  }, [])
   const dirty = agentSettingsDirty(draft, agent)
   const run = async (action: () => Promise<void>) => { setSaving(true); setError(''); try { await action() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setSaving(false) } }
   const closeDelete = () => { setDeleteOpen(false); setConfirm('') }
@@ -198,7 +213,7 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
     <div data-agent-settings={agent.id}>
       <AgentSettingsFields value={draft} onChange={setDraft} agentId={agent.id} agents={agents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={saving}
         inheritanceChain={<div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-fw-text-muted">{agent.inheritanceChain.map((item, index) => <span key={item} className="inline-flex items-center gap-1"><span className={`rounded px-1.5 py-0.5 ${item === agent.id ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'bg-fw-neutral-surface dark:bg-fw-surface-raised'}`}>{item}</span>{index < agent.inheritanceChain.length - 1 ? <ChevronRight className="h-3 w-3" /> : null}</span>)}</div>} />
-      <div data-agent-settings-bar className="sticky bottom-0 z-10 mt-4">
+      <div ref={barRef} data-agent-settings-bar className="sticky bottom-0 z-10 mt-4">
         <SaveBar dirty={dirty} saving={saving} surface="surface" saveLabel={t('systemAgents.settings.save')}
           onCancel={() => { setDraft(agentSettingsDraft(agent)); setError('') }}
           onSave={() => { void run(() => onSave(agent.id, agentSettingsChanges(draft))) }}
