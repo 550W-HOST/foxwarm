@@ -100,9 +100,9 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     await page.waitForFunction(() => document.querySelectorAll('[data-session-list-scroll-container] [data-session-id^="lead-old-"]').length === 11)
     assert.deepEqual(await branchRows(page, 'lead'), ['lead-active-b', 'lead-active-a', ...Array.from({ length: 11 }, (_, index) => 'lead-old-' + String(24 - index).padStart(2, '0'))])
 
-    // The display menu offers Time and Flat only.
+    // The display menu offers Time and Flat only (each label above its one-line detail).
     await page.click('[data-session-list-display-options]')
-    const views = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.textContent.trim()))
+    const views = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.querySelector('[data-context-menu-label]').textContent.trim()))
     assert.deepEqual(views.filter(label => ['Default', 'Time', 'Flat'].includes(label)), ['Time', 'Flat'])
     await page.keyboard.press('Escape')
 

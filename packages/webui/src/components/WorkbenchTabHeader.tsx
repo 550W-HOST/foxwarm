@@ -55,7 +55,7 @@ function TabDragHandle({ header, children, className }: { header: WorkbenchTabHe
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: header.tab.id,
     disabled: !header.dragEnabled,
-    data: { type: 'tab', paneId: header.paneId },
+    data: { type: 'tab', paneId: header.paneId, label: header.tab.title },
   })
   return (
     <button

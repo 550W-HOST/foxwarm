@@ -146,7 +146,7 @@ export default function SessionList({
     <div data-mobile-session-home
       className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell fixed inset-x-0 flex flex-col bg-fw-canvas">
       <section id="mobile-panel-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" className="min-h-0 flex-1 flex-col" style={{display: primaryTab === 'sessions' ? 'flex' : 'none'}}>
-      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end"
+      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end" title={t('sidebar.mobile.tools')}
         onClose={() => { setMoreAnchor(null); if (moreRef.current?.isConnected) moreRef.current.focus() }} />
 
       {menuFailure && <div role="alert" data-mobile-tools-failure className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">

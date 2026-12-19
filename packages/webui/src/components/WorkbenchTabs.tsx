@@ -320,6 +320,7 @@ function SortableTab({
     data: {
       type: 'tab',
       paneId,
+      label: tab.title,
     },
   })
 

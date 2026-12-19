@@ -7,6 +7,7 @@ import type { BoundedListLoadState } from '../boundedSessionList'
 import { getSessionRuntimeStateName, isSessionRuntimeActive, getSessionRuntimeSummary } from '../sessionRuntimeState'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { sessionDisplayTitle } from '../sessionTitle'
 
 interface CollapsedSidebarProps {
   sessions: Session[]
@@ -34,7 +35,7 @@ interface CollapsedSidebarProps {
 }
 
 function getSessionInitial(session: Session): string {
-  const title = session.displayName || session.id
+  const title = sessionDisplayTitle(session)
   const trimmed = title.trim()
   if (!trimmed) return '•'
   const firstCodePoint = Array.from(trimmed)[0]
@@ -124,8 +125,8 @@ export default function CollapsedSidebar({
                 key={session.id}
                 type="button"
                 onClick={() => onSelectSession(session.id)}
-                title={`${session.displayName || session.id}${outcome}${isUnread ? ` — ${t('sessionRow.unread')}` : ''}`}
-                aria-label={`${session.displayName || session.id}${outcome}${isUnread ? `, ${t('sessionRow.unread')}` : ''}`}
+                title={`${sessionDisplayTitle(session)}${outcome}${isUnread ? ` — ${t('sessionRow.unread')}` : ''}`}
+                aria-label={`${sessionDisplayTitle(session)}${outcome}${isUnread ? `, ${t('sessionRow.unread')}` : ''}`}
                 className={`collapsed-session-tile relative flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold transition shrink-0 ${
                   isActive
                     ? 'bg-fw-accent-surface text-fw-accent ring-1 ring-fw-focus-ring dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent dark:ring-fw-focus-ring'

@@ -283,7 +283,6 @@ html.dark {
 
 @container foxwarm-chat (min-width: 640px) {
   .foxwarm-chat-sm-label { display: inline; }
-  .foxwarm-chat-code-button { padding-inline: 0.75rem; }
 }
 @container foxwarm-chat (min-width: 768px) {
   .foxwarm-chat-md-label { display: inline; }
@@ -1631,14 +1630,21 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-composer-send-button:n
   background: color-mix(in srgb, var(--foxwarm-color-accent) 84%, white) !important;
 }
 
-.foxwarm-context-menu-split-row:hover,
-.foxwarm-context-menu-split-row:focus-within {
-  background-color: var(--foxwarm-color-hover);
+/* Small text buttons that act on a request (answer, skip, approve) get a full touch target on touch screens. */
+@media (pointer: coarse) {
+  .foxwarm-touch-target { min-height: 44px; min-width: 44px; }
 }
 
-.foxwarm-context-menu-split-row-danger:hover,
-.foxwarm-context-menu-split-row-danger:focus-within {
-  background-color: var(--foxwarm-color-danger-surface);
+/* The phone layout's menu sheet (ContextMenu): it rises from the bottom edge above the home indicator. */
+.foxwarm-menu-sheet {
+  padding-bottom: var(--foxwarm-safe-area-bottom, 0px);
+  animation: foxwarm-menu-sheet-in 160ms ease-out;
+}
+.foxwarm-menu-sheet-backdrop { animation: foxwarm-menu-sheet-fade 160ms ease-out; }
+@keyframes foxwarm-menu-sheet-in { from { transform: translateY(24px); opacity: 0.6; } }
+@keyframes foxwarm-menu-sheet-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .foxwarm-menu-sheet, .foxwarm-menu-sheet-backdrop { animation: none; }
 }
 
 html[data-foxwarm-component-treatment="console"] .foxwarm-markdown {
@@ -2328,11 +2334,34 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 @media (prefers-reduced-motion: reduce) {
   .runtime-busy-spinner { animation: none; }
 }
-/* Row menus open by right-click or keyboard on fine pointers; touch devices and the mobile list keep the button. */
-@media not all and (pointer: coarse) {
-  .session-menu-trigger { display: none; }
-  [data-session-list-mobile] .session-menu-trigger { display: inline-flex; }
+/* With a mouse the row's ⋯ covers the row's end, over its trailing indicators, while the row is
+ * hovered, focused, current or its menu is open; the row's own fill (inherited, also on hover)
+ * fades in under it. Touch devices and the mobile list keep the ⋮ button in the row. */
+.session-menu-trigger-overlay {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  z-index: 20;
+  transform: translateY(-50%);
+  visibility: hidden;
+  background-color: inherit;
 }
+.session-menu-trigger-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0 100% 0 auto;
+  width: 12px;
+  background: inherit;
+  -webkit-mask-image: linear-gradient(to right, transparent, black);
+  mask-image: linear-gradient(to right, transparent, black);
+  pointer-events: none;
+}
+.session-row:not(.session-row-compact) > .session-menu-trigger-overlay { top: 4px; transform: none; }
+.session-row:is(:hover, :focus-within, [data-session-current], [data-session-menu-target]) > .session-menu-trigger-overlay { visibility: visible; }
+/* The current row keeps its ⋯ in the flow, so its own indicators stay visible beside it. */
+.session-row[data-session-current] > .session-menu-trigger-overlay { position: relative; top: auto; right: auto; transform: none; margin-right: 4px; align-self: center; }
+.session-row:not(.session-row-compact)[data-session-current] > .session-menu-trigger-overlay { align-self: flex-start; margin-top: 4px; }
+.session-row[data-session-current] > .session-menu-trigger-overlay::before { display: none; }
 /* Coarse pointers: a 32px hit area centred on the Detailed children chevron, without changing
  * layout. The overlay keeps its static position at the chevron (vertically centred by the control's
  * flex alignment, offset by the chevron's half-width), and the row is its containing block, so the

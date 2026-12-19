@@ -4,6 +4,7 @@ import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
+import BottomSheet from './BottomSheet'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
@@ -88,8 +89,9 @@ export default function SessionUiSettingsMenu({
 
   useEffect(() => {
     if (!open) return
+    // The phone sheet is portaled out of the root and closes from its own backdrop.
     const handlePointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+      if (!rootRef.current?.contains(event.target as Node) && !menuRef.current?.contains(event.target as Node)) setOpen(false)
     }
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
@@ -105,7 +107,7 @@ export default function SessionUiSettingsMenu({
   }, [open])
 
   useLayoutEffect(() => {
-    if (!open) {
+    if (!open || mobile) {
       setMenuOffset(0)
       setMenuPositioned(false)
       return
@@ -145,7 +147,7 @@ export default function SessionUiSettingsMenu({
     }
     watchGeometry()
     return () => window.cancelAnimationFrame(animationFrame)
-  }, [open])
+  }, [open, mobile])
 
   const toggle = (enabled: boolean) => (
     <span className={`ml-3 inline-flex h-4 w-7 items-center rounded-full transition ${enabled ? 'bg-fw-accent' : 'bg-fw-border-strong dark:bg-fw-text'}`}>
@@ -159,25 +161,9 @@ export default function SessionUiSettingsMenu({
     </button>
   )
 
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen(current => !current)}
-        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
-        title={t('sessionMenu.title')}
-        aria-label={t('sessionMenu.open')}
-        aria-expanded={open}
-      >
-        {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
-      </button>
-      {open && (
-        <div
-          ref={menuRef}
-          data-session-ui-settings-menu
-          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem))] w-72 overflow-y-auto rounded-lg border border-fw-border bg-fw-surface text-fw-text-strong shadow-lg dark:border-fw-border dark:bg-fw-surface dark:text-fw-text-strong"
-          style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
-        >
+  // One panel body for both placements: a popover under the button, a bottom sheet on a phone.
+  const body = (
+    <>
           {mobile && <div className="border-b border-fw-border p-2">
             {[
               {key: 'find', label: t('chat.header.find'), icon: Search, action: onFind},
@@ -192,7 +178,8 @@ export default function SessionUiSettingsMenu({
               {onToggleSessionPanel && <button type="button" role="switch" aria-checked={sessionPanelOpen} data-session-menu-panel onClick={() => { setOpen(false); onToggleSessionPanel() }} className={toggleRowClass}>
                 <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{workbenchShortcutLabel('toggle-session-panel')}</span></span>{toggle(sessionPanelOpen)}
               </button>}
-              <fieldset className="pb-2">
+              {/* The desktop header has its own view switch; the phone header has no room for it. */}
+              {mobile && <fieldset className="pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>
                 <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.timelineView')}>
                   {(['detailed', 'grouped', 'conversation'] as const).map(mode => (
@@ -203,7 +190,7 @@ export default function SessionUiSettingsMenu({
                     </button>
                   ))}
                 </div>
-              </fieldset>
+              </fieldset>}
               {/* Detailed and Grouped only: Conversation headers keep their own purpose line. */}
               {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.toolTitles')}</legend>
@@ -301,8 +288,36 @@ export default function SessionUiSettingsMenu({
               </button>}
             </div>
           </details>
+    </>
+  )
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen(current => !current)}
+        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
+        title={t('sessionMenu.title')}
+        aria-label={t('sessionMenu.open')}
+        aria-expanded={open}
+      >
+        {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
+      </button>
+      {open && (mobile ? (
+        <BottomSheet panelRef={menuRef} onClose={() => setOpen(false)} data-session-ui-settings-menu="" aria-label={t('sessionMenu.title')}>
+          {body}
+        </BottomSheet>
+      ) : (
+        <div
+          ref={menuRef}
+          data-session-ui-settings-menu
+          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem))] w-72 overflow-y-auto rounded-fw-md border border-fw-border bg-fw-surface-raised text-fw-text-strong shadow-fw-float"
+          style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
+        >
+          {body}
         </div>
-      )}
+      ))}
     </div>
   )
 }
+

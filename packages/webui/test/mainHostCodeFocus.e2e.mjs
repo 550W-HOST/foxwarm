@@ -50,7 +50,13 @@ try {
   page.on('dialog', dialog => { console.error(JSON.stringify({ dialog: dialog.type(), message: dialog.message().slice(0, 200) })); void dialog.accept().catch(() => {}) })
   await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
-  await page.waitForSelector('.foxwarm-chat-code-button')
+  // Code opens from the Node chip's menu in the Chat header.
+  const openCode = async () => {
+    await page.click('[data-session-header-node]')
+    await page.waitForSelector('[data-context-menu-key="code"]:not(:disabled)')
+    await page.click('[data-context-menu-key="code"]')
+  }
+  await page.waitForSelector('[data-session-header-node]')
 
   const chatTab = id => `[data-tab-id="chat:${id}"]`
   const codeTab = '[data-tab-id="vscode-web:master"]'
@@ -66,7 +72,7 @@ try {
   }
 
   // A workbench that starts visible takes focus, as before.
-  await page.click('.foxwarm-chat-code-button')
+  await openCode()
   await until(activeInCode, 'focus in the visible Code workbench', 60000)
   // Reloading while the workbench is still starting can stall the navigation.
   await workbenchSettled()

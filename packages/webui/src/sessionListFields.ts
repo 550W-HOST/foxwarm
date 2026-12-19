@@ -31,12 +31,13 @@ export type SessionListDetailedOption = (typeof SESSION_LIST_DETAILED_OPTIONS)[n
 
 export type SessionListDetailedFields = Record<SessionListDetailedOption, boolean>
 
+// Detailed rows start with the state, the model and the children; Node, cost and the rest are opt-in.
 export const DEFAULT_SESSION_LIST_DETAILED_FIELDS: Readonly<SessionListDetailedFields> = {
   status: true,
   model: true,
-  node: true,
+  node: false,
   cwd: false,
-  cost: true,
+  cost: false,
   runningExecs: false,
   children: true,
   sessionId: false,

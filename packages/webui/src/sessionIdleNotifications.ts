@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from './i18n'
 import { getSessionRuntimeStateName, isSessionRuntimeActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
+import { sessionDisplayTitle } from './sessionTitle'
 import { readSessionIdleUnread, SESSION_IDLE_SESSION_DELETED_EVENT, SESSION_IDLE_UNREAD_EVENT, SESSION_IDLE_UNREAD_STORAGE_KEY, shouldMarkSessionIdleUnread, updateStoredSessionIdleUnread, type SessionIdleUnread } from './sessionIdleAttention'
 
 export type SessionIdleNotificationMode = 'once' | 'always'
@@ -126,7 +127,7 @@ export function showSessionIdleNotification(session: SessionIdleNotificationSess
 
   try {
     return new Notification(getSessionRuntimeStateName(session) === 'llm-failed' ? t('notifications.browser.failed') : t('notifications.browser.idle'), {
-      body: session.displayName || session.id,
+      body: sessionDisplayTitle(session),
     })
   } catch {
     return null
@@ -136,7 +137,7 @@ export function showSessionIdleNotification(session: SessionIdleNotificationSess
 export function showSessionQuestionNotification(session: SessionIdleNotificationSession): SessionIdleNotificationHandle | null {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return null
   try {
-    return new Notification((session.questions?.approvals ?? 0) > 0 ? t('notifications.browser.approval') : t('notifications.browser.question'), { body: session.displayName || session.id })
+    return new Notification((session.questions?.approvals ?? 0) > 0 ? t('notifications.browser.approval') : t('notifications.browser.question'), { body: sessionDisplayTitle(session) })
   } catch {
     return null
   }

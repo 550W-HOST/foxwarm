@@ -20,7 +20,6 @@ import {
 } from '../sessionQuestions'
 import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
-import { questionContentSummary } from '../questionContent'
 import QuestionContent from './QuestionContent'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
@@ -126,23 +125,23 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
             className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
         </label>
       ) : (
-        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
+        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="foxwarm-touch-target mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
       )}
       {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {step > 0 && (
-          <button type="button" disabled={pending} onClick={() => setStep(value => value - 1)} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
+          <button type="button" disabled={pending} onClick={() => setStep(value => value - 1)} className="foxwarm-touch-target inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
             <ChevronLeft size={14} aria-hidden="true" />{t('questions.back')}
           </button>
         )}
-        <button type="button" disabled={pending} onClick={() => void send(buildQuestionSkipBody(note))} className="rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
+        <button type="button" disabled={pending} onClick={() => void send(buildQuestionSkipBody(note))} className="foxwarm-touch-target rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
         <span className="flex-1" />
         {last ? (
-          <button type="button" disabled={pending || !canSubmit} onClick={submit} title={shortcut} aria-keyshortcuts={ariaShortcut} className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="button" disabled={pending || !canSubmit} onClick={submit} title={shortcut} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
             {pending ? t('approvals.sending') : t('questions.submit')}
           </button>
         ) : (
-          <button type="button" disabled={pending} onClick={advance} title={shortcut} aria-keyshortcuts={ariaShortcut} className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
+          <button type="button" disabled={pending} onClick={advance} title={shortcut} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
         )}
       </div>
     </div>
@@ -260,44 +259,45 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
   )
 }
 
-/** Collapsed outcome of a resolved question set. */
+/**
+ * A resolved question set: each question with its answer, the question muted above the answer.
+ * The options as the form showed them, with the chosen ones marked, are one click away; a skipped
+ * set shows its questions and options there, none marked. A closed one shows its note.
+ */
 export function QuestionOutcome({ record }: { record: QuestionRecord }) {
   const { t } = useI18n()
-  const [expanded, setExpanded] = useState(false)
-  const summary = record.status === 'answered'
-    ? record.questions.length === 1 ? questionContentSummary(describeQuestionAnswer(record, 0), record.answer?.viaMessage) : t('questions.answeredCount', { count: record.questions.length })
-    : record.status === 'closed' ? questionContentSummary(record.closeNote || '') : ''
+  const [options, setOptions] = useState(false)
+  const answered = record.status === 'answered'
+  const skipped = record.status === 'skipped'
+  const hasOptions = (skipped || answered && !record.answer?.viaMessage) && record.questions.some(question => question.options?.length)
   return (
-    <div className="min-w-0">
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex w-full min-w-0 items-center gap-1.5 text-left text-sm">
-        <span className={`shrink-0 font-medium ${record.status === 'answered' ? 'text-fw-text-strong' : 'text-fw-text-muted'}`}>{questionOutcomeLabel(record)}</span>
-        {summary && <span className="min-w-0 truncate text-fw-text-muted">· {summary}</span>}
-        <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${expanded ? 'rotate-180' : ''}`} />
-      </button>
-      {expanded && (
-        <dl className="mt-2 flex flex-col gap-3 text-sm">
+    <div className="min-w-0 text-sm">
+      {(answered || skipped && options) && (
+        <dl data-question-outcome="" className="flex flex-col gap-2.5">
           {record.questions.map((question, index) => {
-            // The options read as they did in the answer form, with what was chosen marked; a
-            // free-text, Other, secret or by-message answer follows in its own box.
-            const entry = record.status === 'answered' && !record.answer?.viaMessage ? record.answer?.answers?.[index] : undefined
-            const options = !!question.options?.length
-            const text = record.status !== 'answered' ? ''
-              : record.answer?.viaMessage || entry?.secret || !options ? describeQuestionAnswer(record, index) || t('questions.noAnswer')
-                : entry?.text || (entry?.selected?.length ? '' : t('questions.noAnswer'))
+            const entry = !record.answer?.viaMessage ? record.answer?.answers?.[index] : undefined
+            const answer = describeQuestionAnswer(record, index)
             return (
               <div key={index} className="min-w-0">
-                <dt className="mb-2 font-medium text-fw-text-strong"><QuestionContent text={question.question} /></dt>
-                <QuestionOptionRows question={question} selected={entry?.selected || []} compact />
-                {text && <dd className="mt-2 min-w-0">
-                  {options && entry?.text && <div className="mb-1 text-xs text-fw-text-muted">{t('questions.other')}</div>}
-                  <div className="rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={text} viaMessage={record.answer?.viaMessage} /></div>
-                </dd>}
+                <dt className="text-fw-small text-fw-text-muted"><QuestionContent text={question.question} /></dt>
+                <dd className="mt-0.5 min-w-0 font-medium text-fw-text-strong">
+                  {options && question.options?.length ? <>
+                    <div className="mt-1 font-normal"><QuestionOptionRows question={question} selected={entry?.selected || []} compact /></div>
+                    {entry?.text && <div className="mt-1"><QuestionContent text={entry.text} /></div>}
+                    {answered && !entry?.selected?.length && !entry?.text && <div className="mt-1 font-normal text-fw-text-muted">{t('questions.noAnswer')}</div>}
+                  </> : <QuestionContent text={answer || t('questions.noAnswer')} viaMessage={record.answer?.viaMessage} />}
+                </dd>
               </div>
             )
           })}
-          {record.answer?.note && <div className="text-fw-text-muted"><span className="text-xs">{t('questions.note')}</span><QuestionContent text={record.answer.note} /></div>}
-          {record.status === 'closed' && record.closeNote && <div className="text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
+          {record.answer?.note && <div className="text-fw-text-muted"><span className="text-fw-small">{t('questions.note')}</span><QuestionContent text={record.answer.note} /></div>}
         </dl>
+      )}
+      {record.status === 'closed' && record.closeNote && <div className="text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
+      {hasOptions && (
+        <button type="button" aria-expanded={options} onClick={event => { event.stopPropagation(); setOptions(value => !value) }} className="mt-2 text-fw-small text-fw-text-muted hover:text-fw-text hover:underline">
+          {options ? t('questions.hideOptions') : t('questions.showOptions')}
+        </button>
       )}
     </div>
   )
@@ -412,6 +412,25 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
   const waiting = !!record && questions?.waitingIds.has(record.id)
   const tone = !record || record.status !== 'open' ? 'resolved' : waiting ? 'waiting' : 'open'
   const answerable = tone !== 'resolved' && !questions?.readOnly
+  // While it can be answered below, the card is one line: the dock above the composer holds the
+  // questions and the form. The ask's context stays here, in the flow of the timeline.
+  if (answerable && record && questions && !error) {
+    return (
+      <div data-ask-user-card={record.id} data-question-status="open" data-question-compact="" className={`${cardClass(tone)} cursor-pointer !py-2`}
+        onClick={event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) }}>
+        <QuestionContextView text={context} />
+        <div className="flex min-w-0 items-center gap-1.5 text-sm">
+          <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : 'text-fw-accent'}`} />
+          <span className={`shrink-0 font-medium ${tone === 'waiting' ? 'text-fw-warning' : 'text-fw-text-strong'}`}>{tone === 'waiting' ? t('questions.card.waiting') : t('questions.card.open', { count: record.questions.length })}</span>
+          <span aria-hidden="true" className="shrink-0 text-fw-text-muted">·</span>
+          <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)} className="min-w-0 truncate text-left text-fw-text hover:underline">{t('questions.answerBelow')}</button>
+          {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
+        </div>
+        {/* The questions themselves are in the form below; a screen reader still hears what is asked here. */}
+        <span className="sr-only">{record.questions.map(question => question.question).join(' ')}</span>
+      </div>
+    )
+  }
   return (
     <div data-ask-user-card={record?.id || call.id} data-question-status={record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${answerable ? 'cursor-pointer' : ''}`}
       onClick={answerable && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
@@ -420,7 +439,8 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
         <span className="min-w-0 truncate">{t('questions.forYou', { count: asked.length })}</span>
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
-        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' ? 'ml-auto' : ''}`}>{headerEnd}</span>}
+        {tone === 'resolved' && record && <span data-question-outcome-label="" className={`ml-auto shrink-0 ${record.status === 'answered' ? 'text-fw-text' : ''}`}>{questionOutcomeLabel(record)}</span>}
+        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' && !record ? 'ml-auto' : ''}`}>{headerEnd}</span>}
       </header>
       <QuestionContextView text={context} />
       {error ? (
@@ -638,15 +658,16 @@ export function QuestionAnswerBubble({ answer }: { answer: QuestionAnswerMeta })
   const texts = answer.questions?.length ? answer.questions : questions?.byId.get(answer.questionId || '')?.questions.map(item => item.question) || []
   const skipped = answer.status === 'skipped'
   return (
-    <div data-question-answer-bubble={skipped ? 'skipped' : 'answered'} className="flex min-w-0 flex-col gap-1.5 text-sm">
+    <div data-question-answer-bubble={skipped ? 'skipped' : 'answered'} className="flex min-w-0 flex-col gap-2 text-sm">
       {skipped && <div className="font-medium">{t('questions.skipped', { count: texts.length })}</div>}
       {texts.map((question, index) => {
         const entry = answer.answers?.[index]
         const value = entry?.secret ? storedSecretLabel(entry.secret) : [...(entry?.selected || []), ...(entry?.text ? [entry.text] : [])].join('; ')
+        // The question is a small label; the answer reads as the message. Pairs are divided by a hairline.
         return (
-          <div key={index} className="min-w-0">
-            <div className="text-xs opacity-75"><QuestionContent text={question} userBubble /></div>
-            {!skipped && <QuestionContent text={value || t('questions.noAnswer')} userBubble />}
+          <div key={index} className={`min-w-0 ${index > 0 ? 'border-t border-fw-user-text/20 pt-2' : ''}`}>
+            <div className="text-fw-small opacity-70"><QuestionContent text={question} userBubble /></div>
+            {!skipped && <div className="font-medium"><QuestionContent text={value || t('questions.noAnswer')} userBubble /></div>}
           </div>
         )
       })}

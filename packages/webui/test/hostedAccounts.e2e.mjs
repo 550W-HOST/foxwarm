@@ -241,6 +241,7 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     assert.equal(await spaceZone(), 'Asia/Shanghai')
     await page.emulateTimezone('America/New_York')
     await page.click('[data-global-ui-settings-split] button')
+    await page.click('[data-open-appearance]')
     await chooseManagementSection(page, 'appearance')
     const zone = '#webui-time-zone'
     await page.waitForSelector(zone, { visible: true })

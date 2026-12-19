@@ -7,7 +7,7 @@ import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Hist
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { SquarePen, ChevronDown, ChevronUp, Code2, MessageSquareText, Search, SquareTerminal, X } from 'lucide-react'
+import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, Search, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer from './ChatComposer'
 import type { ModelOption } from './ChatComposer'
@@ -22,6 +22,7 @@ import { useConversationTurns } from '../useConversationTurns'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
 import ContentHeader from './ContentHeader'
+import TimelineViewSwitch from './TimelineViewSwitch'
 import RunningCommands from './RunningCommands'
 import { QueuedMessageActionsContext, type QueuedMessageAction } from './MessageDeliveryNote'
 import ProcessingStatus, { canContinueSession, QueuedMessageStatus } from './ProcessingStatus'
@@ -38,6 +39,7 @@ import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
 import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
 import { useI18n } from '../i18n/react'
+import { sessionDisplayTitle } from '../sessionTitle'
 import { usePlainPresentation } from '../plainPresentation'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
@@ -2193,7 +2195,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
       {workbench && <ContentHeader
         icon={<MessageSquareText className="h-5 w-5" />}
-        title={sessionDisplayName || sessionRecord?.displayName || sessionId}
+        title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
         compact={mobileUi}
         subtitle={webUiIdentityMode || mobileUi ? null : (
           <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={nodeLaunch} />
@@ -2243,16 +2245,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             {!mobileUi && <button type="button" onClick={() => activateSearch()} aria-label={t('chat.header.find')} title={t('chat.header.find')} className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2 py-2 text-sm text-fw-text hover:bg-fw-hover dark:border-fw-border-strong dark:text-fw-text-strong dark:hover:bg-fw-hover">
               <Search className="h-4 w-4" /><span className="foxwarm-chat-sm-label">{t('chat.header.findShort')}</span>
             </button>}
-            {!mobileUi && onOpenCode && (
-              <button
-                onClick={onOpenCode}
-                className="foxwarm-chat-code-button inline-flex items-center gap-1 rounded-lg border border-fw-border px-2 py-2 text-sm text-fw-text hover:bg-fw-hover dark:border-fw-border-strong dark:text-fw-text-strong dark:hover:bg-fw-hover"
-                title="Code"
-              >
-                <Code2 className="h-4 w-4" />
-                <span className="foxwarm-chat-sm-label">Code</span>
-              </button>
-            )}
+            {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view. */}
+            {!mobileUi && <TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} />}
             {!mobileUi && onOpenTerminal && (
               <button
                 onClick={onOpenTerminal}
@@ -2459,11 +2453,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           </div>
         </div>
         <div className="foxwarm-display-effect-overlay" aria-hidden="true" />
+        {/* Neutral floating buttons: they sit over messages and cards, so they don't compete with them. */}
         {showScrollTopButton && (
           <button
             onClick={scrollToTop}
             data-chat-scroll-button="top"
-            className="absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-fw-accent text-fw-accent-text shadow-lg transition-all hover:bg-fw-accent dark:bg-fw-accent dark:hover:bg-fw-accent"
+            className="absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-fw-border bg-fw-surface-raised text-fw-text shadow-fw-float transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong"
             aria-label={t('chat.scrollTop')}
             style={mobileUi ? {top: 'calc(var(--chat-mobile-header-height, 60px) + 1rem)'} : undefined}
           >
@@ -2477,7 +2472,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           <button
             onClick={handleBottomNavigation}
             data-chat-scroll-button="bottom"
-            className="absolute bottom-4 right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-fw-accent text-fw-accent-text shadow-lg transition-all hover:bg-fw-accent dark:bg-fw-accent dark:hover:bg-fw-accent"
+            className="absolute bottom-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-fw-border bg-fw-surface-raised text-fw-text shadow-fw-float transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong"
             style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 1rem)' }}
             aria-label={t('chat.scrollBottom')}
           >

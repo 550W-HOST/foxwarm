@@ -203,7 +203,7 @@ test('the desktop Sidebar and collapsed rail: loading, real empty, failed first 
 async function chooseDisplay(page, label) {
   await page.click(`[data-session-list-display-options]`)
   await page.waitForSelector('[role="menuitemradio"]')
-  await page.evaluate(label => [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent.trim() === label).click(), label)
+  await page.evaluate(label => [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.querySelector('[data-context-menu-label]').textContent.trim() === label).click(), label)
 }
 const noRows = page => page.$$eval(ROWS, rows => rows.length).then(count => assert.equal(count, 0))
 

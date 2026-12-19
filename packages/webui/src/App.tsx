@@ -61,6 +61,7 @@ import { useDragAccessibility } from './components/dragAccessibility'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
+import { sessionDisplayTitle } from './sessionTitle'
 
 // A section link selects the existing detached tab, or switches the center in place.
 type RouteState = { view: 'tab'; tabId: string | null; section?: ManagementSection }
@@ -482,7 +483,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     setFocusModelsRequest((current) => (current === handled ? 0 : current))
   }, [])
 
-  const sessionTitle = (sessionId: string) => sessions.find((session) => session.id === sessionId || session.aliases?.includes(sessionId))?.displayName || sessionId
+  const sessionTitle = (sessionId: string) => sessionDisplayTitle(sessions.find((session) => session.id === sessionId || session.aliases?.includes(sessionId)) ?? { id: sessionId })
 
   // The focused Chat, else the last Chat visited while a tab still shows it: once its last tab
   // closes, the sidebar and the Session panel stop pointing at it.
@@ -2445,7 +2446,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           </div>
           {sessionPanelShown && sessionPanelSessionId && (
             <SessionPanelFrame row={sessionPanelRow} width={sessionPanel.width} onWidthChange={width => updateSessionPanel({ width })} onClose={() => updateSessionPanel({ open: false })}>
-              <SessionPanel key={sessionPanelSessionId} sessionId={sessionPanelSessionId} title={currentContextSessionRecord?.displayName || sessionPanelSessionId}
+              <SessionPanel key={sessionPanelSessionId} sessionId={sessionPanelSessionId} title={sessionDisplayTitle(currentContextSessionRecord ?? { id: sessionPanelSessionId })}
                 currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
                 sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
                 onOpenCodeFile={(_filePath, lines, target) => {

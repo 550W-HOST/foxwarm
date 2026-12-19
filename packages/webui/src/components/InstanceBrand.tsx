@@ -71,7 +71,8 @@ export default function InstanceBrand({ branding, hosted = hasHostChannel() }: {
       ? <span className="foxwarm-sidebar-brand-icon shrink-0" aria-hidden="true">{icon}</span>
       : <FoxwarmMark className="foxwarm-sidebar-brand-mark h-6 w-6 shrink-0" />}
     {/* Under the macOS lights only the default wordmark gives way to the menu bar's app name. */}
-    <span className="foxwarm-sidebar-wordmark truncate" data-brand-default={name ? undefined : ''}>{name || 'Foxwarm'}</span>
+    {/* A long instance name truncates; its tooltip keeps it readable (the Desktop button has its own). */}
+    <span className="foxwarm-sidebar-wordmark truncate" data-brand-default={name ? undefined : ''} title={hosted ? undefined : name || 'Foxwarm'}>{name || 'Foxwarm'}</span>
   </>
   return (
     <h1 ref={headingRef} className="flex min-w-0 items-center gap-2 text-xl font-bold text-fw-text-strong" data-instance-brand="">

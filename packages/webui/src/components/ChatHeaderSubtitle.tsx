@@ -39,6 +39,7 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
   const [menu, setMenu] = useState<{ anchor: HTMLElement; keyboard: boolean } | null>(null)
   const menuAnchor = menu?.anchor ?? null
   const nodeButtonRef = useRef<HTMLButtonElement>(null)
+  const launchedRef = useRef(false)
   const directory = typeof cwd === 'string' && cwd.trim() ? cwd : null
   const node = nodeId ? normalizeNodeId(nodeId) : null
   const target = node && nodeLaunch ? (nodeLaunch.resolveNode(node) ?? missingNodeTarget(node)) : null
@@ -55,7 +56,12 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
         label: nodeLaunchTitle(target, action, path),
         icon: action === 'code' ? <Code2 className="h-4 w-4" /> : <SquareTerminal className="h-4 w-4" />,
         disabled: !available,
-        onSelect: () => action === 'code' ? nodeLaunch.onOpenCode(target.id, path) : nodeLaunch.onOpenTerminal(target.id, path),
+        onSelect: () => {
+          // The opened Code or terminal takes focus; closing the menu must not pull it back.
+          launchedRef.current = true
+          if (action === 'code') nodeLaunch.onOpenCode(target.id, path)
+          else nodeLaunch.onOpenTerminal(target.id, path)
+        },
       }
     }
     menuEntries.push(launch('code'), launch('terminal'))
@@ -136,7 +142,12 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
         focusOnOpen={menu?.keyboard}
         trigger={menuAnchor}
         entries={menuEntries}
-        onClose={() => { setMenu(null); if (nodeButtonRef.current?.isConnected) nodeButtonRef.current.focus({ preventScroll: true }) }}
+        onClose={() => {
+          setMenu(null)
+          const launched = launchedRef.current
+          launchedRef.current = false
+          if (!launched && nodeButtonRef.current?.isConnected) nodeButtonRef.current.focus({ preventScroll: true })
+        }}
       />}
     </span>
   )

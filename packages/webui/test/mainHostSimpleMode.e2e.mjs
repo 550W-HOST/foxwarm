@@ -167,7 +167,7 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     await page.click('[data-simple-account-card]')
     await page.waitForSelector('[data-simple-menu]')
     await page.click('[data-simple-menu-full]')
-    await page.waitForFunction(() => !document.querySelector('[data-simple-app]') && document.querySelector('button[aria-label="Open UI settings"]') && document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main', { timeout: 15_000 })
+    await page.waitForFunction(() => !document.querySelector('[data-simple-app]') && document.querySelector('button[aria-label="Open settings"]') && document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main', { timeout: 15_000 })
       .catch(async error => { console.error(await page.evaluate(() => ({ hash: location.hash, simple: !!document.querySelector('[data-simple-app]'), roots: [...document.querySelectorAll('.foxwarm-chat-root')].map(root => root.dataset.chatSessionId), text: document.body.innerText.slice(0, 600) }))); throw error })
     assert.equal((await settingsFile(fixture)).mode, 'full')
     await openUiSettings(page)
@@ -181,7 +181,7 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
       await page.waitForSelector('[data-global-ui-settings-split]')
       await openUiSettings(page)
     }
-    // Full → simple from the UI settings menu.
+    // Full → simple from the settings menu.
     await page.click('[data-switch-simple-mode]')
     await page.waitForSelector('[data-simple-app]', { timeout: 15_000 })
     assert.equal((await settingsFile(fixture)).mode, 'simple')

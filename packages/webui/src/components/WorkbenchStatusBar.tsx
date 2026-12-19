@@ -14,6 +14,7 @@ import { getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionWaitRea
 import { listenForFocusIntoFrame } from './menuPositioning'
 import WaitReasonText from './WaitReasonText'
 import { useI18n } from '../i18n/react'
+import { sessionDisplayTitle } from '../sessionTitle'
 
 export const TASK_COUNTS_EVENT = 'foxwarm-task-counts'
 type TaskCounts = { open: number; active: number }
@@ -185,7 +186,11 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     if (open === 'terminal' && !terminalNotice) setOpen(null)
   }, [open, terminalNotice])
 
-  const waiting = sessions.filter(session => getSessionRuntimeStateName(session) === 'waiting')
+  // Waiting on someone: a wait, or a tool call held for an approval decision. The held call keeps
+  // its turn busy, so those Sessions move from Running to Waiting here, like an open question.
+  const awaitingApproval = sessions.filter(session => session.runtimeState?.state === 'running-tool' && session.runtimeState.tool?.approval?.status === 'pending')
+  const waiting = [...sessions.filter(session => getSessionRuntimeStateName(session) === 'waiting'), ...awaitingApproval]
+  const runningShown = Math.max(0, running - awaitingApproval.length)
   const onlineNodes = nodes.filter(node => node.online === true).length
   const label = open === 'terminal' ? t('workbench.status.terminalPanel') : open === 'total-usage' ? t('workbench.status.totalUsage') : open === 'session-usage' ? t('workbench.status.sessionUsage') : open === 'waiting' ? t('workbench.status.waitingSessions') : open === 'tasks' ? t('workbench.status.tasks') : t('workbench.status.nodes')
   const openSection = (section: StatusSection, element: HTMLButtonElement) => {
@@ -206,8 +211,8 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         {onToggleTerminal && terminalNotice && <button {...itemProps('terminal', t('workbench.status.toggleTerminal'))} data-status-terminal-panel
           onClick={event => { const opening = open !== 'terminal'; openSection('terminal', event.currentTarget); if (opening) onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
         {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" title={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
-        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: running })} aria-label={t('workbench.status.runningOverview', { count: running })}
-          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{running}</span></button>
+        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: runningShown })} aria-label={t('workbench.status.runningOverview', { count: runningShown })}
+          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{runningShown}</span></button>
         <button {...itemProps('waiting', t('workbench.status.waitingTitle', { count: waiting.length }))}><Clock3 aria-hidden="true" /><span>{t('workbench.status.waiting')}</span><span>{waiting.length}</span></button>
         {tasks && <button {...itemProps('tasks', t('workbench.status.tasksTitle', { active: tasks.active, open: tasks.open }))}><ClipboardList aria-hidden="true" /><span>{t('workbench.status.tasks')}</span><span data-status-task-counts>{t('workbench.status.taskCounts', { active: tasks.active, open: tasks.open })}</span></button>}
       </div>
@@ -234,7 +239,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         </div> : null}
       </>}
       {open === 'session-usage' && <>
-        <div className="mb-3 truncate text-xs text-fw-text-muted" title={currentSessionId}>{currentSession?.displayName || currentSessionId}</div>
+        <div className="mb-3 truncate text-xs text-fw-text-muted" title={currentSessionId}>{sessionDisplayTitle(currentSession ?? { id: currentSessionId ?? '' })}</div>
         <TokenUsageDetails usage={currentSession?.tokenUsage} detailed />
       </>}
       {open === 'terminal' && <p data-status-terminal-no-node className="py-1 text-fw-text-muted">{terminalNotice}</p>}
@@ -243,9 +248,9 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         <div className="foxwarm-status-popup-section">{waiting.slice(0, 4).map(session => {
           // A wait's stated reason replaces the state name; the wait summary leads its tooltip.
           const reason = getSessionWaitReason(session)
-          return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{session.displayName || session.id}</span>{reason
+          return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{sessionDisplayTitle(session)}</span>{reason
             ? <span className="flex min-w-0 max-w-[60%] text-[11px] text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
-            : <span className="shrink-0 text-[11px] text-fw-text-muted">{t(STATE_NAMES[getSessionRuntimeStateName(session)])}</span>}</div>
+            : <span className="min-w-0 truncate text-[11px] text-fw-text-muted">{awaitingApproval.includes(session) ? getSessionRuntimeSummary(session) : t(STATE_NAMES[getSessionRuntimeStateName(session)])}</span>}</div>
         })}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
       </>}
       {open === 'tasks' && <>
