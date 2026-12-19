@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import YAML from 'yaml'
 import { API_BASE_PATH } from '../config'
+import { useI18n } from '../i18n/react'
 import { TOOL_AUTHORIZATION_YAML_MODEL_URI } from '../yamlDocumentUris'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import SetupLoadState from './SetupLoadState'
@@ -50,6 +51,7 @@ function looksScriptedYaml(text: string): boolean {
 // editor. Every save carries the revision the text was loaded from; the server refuses it when the
 // active policy changed meanwhile, and the panel then offers to reload.
 export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolAuthorizationPanelProps) {
+  const { t } = useI18n()
   const [policy, setPolicy] = useState<PolicyState | null>(null)
   const [text, setText] = useState('')
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -101,7 +103,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
     try {
       const response = await fetch(`${API_BASE_PATH}/setup/authorization`)
       const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(data.error || `Failed to load the policy (${response.status})`)
+      if (!response.ok) throw new Error(data.error || t('toolAuthorization.error.load', { status: response.status }))
       // A save in flight publishes the revision it installs; a refresh doesn't race it.
       if (generation !== loadGenerationRef.current || savingRef.current) return
       const next: PolicyState = {
@@ -144,7 +146,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
       const data = await response.json().catch(() => ({}))
       if (generation !== previewGenerationRef.current) return
       if (!response.ok) {
-        setPreview({ draft: submitted !== loadedTextRef.current, rules: [], defaultAction: 'allow', error: data.error || "Couldn't preview the rules." })
+        setPreview({ draft: submitted !== loadedTextRef.current, rules: [], defaultAction: 'allow', error: data.error || t('toolAuthorization.error.preview') })
       } else {
         setPreview({
           draft: submitted !== loadedTextRef.current,
@@ -180,10 +182,10 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
       const data = await response.json().catch(() => ({}))
       if (generation !== saveGenerationRef.current) return
       if (response.status === 409) {
-        setSaveResult({ kind: 'error', conflict: true, message: 'This policy changed after you opened it. Reload to get the current version; your edits will be discarded.' })
+        setSaveResult({ kind: 'error', conflict: true, message: t('toolAuthorization.conflict') })
         return
       }
-      if (!response.ok) throw new Error(data.error || `Failed to save the policy (${response.status})`)
+      if (!response.ok) throw new Error(data.error || t('toolAuthorization.error.save', { status: response.status }))
       baseRevisionRef.current = String(data.revision ?? '')
       loadedTextRef.current = submitted
       const warnings = warningsOf(data.warnings)
@@ -195,7 +197,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
       if (editRevisionRef.current === submittedEdit && textRef.current === submitted) {
         setSaveResult({
           kind: 'success',
-          message: warnings.length > 0 ? `Policy saved. ${warnings.join(' ')}` : 'Policy saved. It applies from the next tool call.',
+          message: warnings.length > 0 ? t('toolAuthorization.savedWithWarnings', { warnings: warnings.join(' ') }) : t('toolAuthorization.saved'),
         })
       }
     } catch (error) {
@@ -222,21 +224,20 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
   const isError = saveResult?.kind === 'error'
   const showPreviewPanel = preview !== null
   const previewBadge = preview?.error
-    ? pill('Invalid', 'danger')
+    ? pill(t('toolAuthorization.invalidBadge'), 'danger')
     : preview?.rules.length
-      ? pill(`${preview.rules.length} rule${preview.rules.length === 1 ? '' : 's'}`, 'neutral')
-      : pill('No rules', 'muted')
+      ? pill(t('toolAuthorization.ruleCount', { count: preview.rules.length }), 'neutral')
+      : pill(t('toolAuthorization.noRules'), 'muted')
 
   return (
     <div className="foxwarm-setup-editor-section">
       <div className="shrink-0">
-        <h2 className="text-base font-semibold text-fw-text-strong">Tool authorization</h2>
-        <p className="mt-1 text-sm text-fw-text">Rules that decide which tools Agents and connected clients can use.</p>
+        <p className="text-sm text-fw-text">{t('toolAuthorization.description')}</p>
         {policy && !policy.exists && (
-          <p data-authorization-absent className="mt-2 text-sm text-fw-text-muted">No policy yet. Agents can use every tool their own rules allow; connected clients can’t use any.</p>
+          <p data-authorization-absent className="mt-2 text-sm text-fw-text-muted">{t('toolAuthorization.absent')}</p>
         )}
         {policy?.error && (
-          <p role="alert" data-authorization-invalid className="mt-2 text-sm text-fw-danger">The saved policy is invalid, so Agents can’t respond and no tool can run until it’s fixed: {policy.error}</p>
+          <p role="alert" data-authorization-invalid className="mt-2 text-sm text-fw-danger">{t('toolAuthorization.invalid', { error: policy.error })}</p>
         )}
         {policy && loadError && <p role="alert" className="mt-2 text-sm text-fw-danger">{loadError}</p>}
       </div>
@@ -244,13 +245,13 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
       {/* Nothing editable until the policy has loaded once: an empty editor would read as "no policy". */}
       {!policy ? <div className="mt-4 flex flex-1 flex-col"><SetupLoadState error={loadError} onRetry={() => void load(false)} /></div> : <>
       <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
-        <SimpleCodeEditor value={text} onChange={updateText} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel="Tool authorization YAML editor" />
+        <SimpleCodeEditor value={text} onChange={updateText} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel={t('toolAuthorization.editor')} />
       </div>
       <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
-        <button disabled={saving || !policy} onClick={() => void save()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{saving ? 'Saving…' : 'Save policy'}</button>
+        <button disabled={saving || !policy} onClick={() => void save()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{saving ? t('toolAuthorization.saving') : t('toolAuthorization.save')}</button>
         {hasScript && (
           <button type="button" data-authorization-preview disabled={previewing || !policy} onClick={() => void runPreview()} className="rounded-lg border border-fw-border px-3 py-2 text-sm font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-60">
-            {previewing ? 'Previewing…' : 'Preview rules'}
+            {previewing ? t('toolAuthorization.previewing') : t('toolAuthorization.preview')}
           </button>
         )}
         {saveResult && (
@@ -264,7 +265,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
           </div>
         )}
         {saveResult?.conflict && (
-          <button type="button" data-authorization-reload onClick={() => void load(true)} className="rounded-lg border border-fw-border px-3 py-1.5 text-sm font-medium text-fw-text hover:bg-fw-hover">Reload policy</button>
+          <button type="button" data-authorization-reload onClick={() => void load(true)} className="rounded-lg border border-fw-border px-3 py-1.5 text-sm font-medium text-fw-text hover:bg-fw-hover">{t('toolAuthorization.reload')}</button>
         )}
       </div>
 
@@ -272,9 +273,9 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
         <div className="mt-4 shrink-0 rounded-lg border border-fw-border bg-fw-surface-sunken/60 px-3 py-2" data-authorization-expanded-preview>
           <button type="button" onClick={() => setPreviewOpen((open) => !open)} aria-expanded={previewOpen} className="flex w-full items-center gap-1.5 text-left text-xs font-medium text-fw-text-strong">
             {previewOpen ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" />}
-            <span>Expanded rules</span>
+            <span>{t('toolAuthorization.expanded')}</span>
             {previewBadge}
-            {preview.draft ? pill('Draft', 'neutral') : null}
+            {preview.draft ? pill(t('toolAuthorization.draft'), 'neutral') : null}
           </button>
           {previewOpen && (
             <div className="mt-2 max-h-64 overflow-y-auto">
@@ -282,8 +283,8 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
                 <div role="alert" className="rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{preview.error}</div>
               ) : (
                 <>
-                  <RuleList rules={preview.rules} emptyText="No rules generated." />
-                  {preview.defaultAction !== 'allow' ? <div className="mt-1.5 text-xs text-fw-text-muted">Calls that match no rule: {preview.defaultAction}</div> : null}
+                  <RuleList rules={preview.rules} emptyText={t('toolAuthorization.noRulesGenerated')} />
+                  {preview.defaultAction !== 'allow' ? <div className="mt-1.5 text-xs text-fw-text-muted">{t('toolAuthorization.defaultAction', { action: preview.defaultAction })}</div> : null}
                 </>
               )}
             </div>

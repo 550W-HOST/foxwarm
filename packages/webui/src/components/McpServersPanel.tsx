@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
-import { formatRelativeTime } from '../i18n'
+import { formatDateTime, formatRelativeTime, t, type PlainMessageKey } from '../i18n'
+import { useI18n } from '../i18n/react'
 import ContextMenu from './ContextMenu'
 import Select from './Select'
 
@@ -46,12 +47,10 @@ class RequestError extends Error {
   constructor(message: string, readonly conflict: boolean) { super(message) }
 }
 
-const STALE_MESSAGE = 'This server changed after you opened it. Reload to get the current version; your edits will be discarded.'
-
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(`${API_BASE_PATH}${path}`, init)
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new RequestError(response.status === 409 ? STALE_MESSAGE : data.error || `Request failed (${response.status})`, response.status === 409)
+  if (!response.ok) throw new RequestError(response.status === 409 ? t('mcp.error.stale') : data.error || t('mcp.error.request', { status: response.status }), response.status === 409)
   return data
 }
 
@@ -62,15 +61,17 @@ const isStdio = (transport: string) => transport === 'stdio'
 const enabledOf = (server: ServerView) => server.enable !== false
 const messageOf = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback
 
-const transportLabels: Record<string, string> = { auto: 'HTTP (auto-detect)', 'streamable-http': 'Streamable HTTP', sse: 'SSE', stdio: 'Local command (stdio)' }
-const transportOptions = Object.entries(transportLabels).map(([value, label]) => ({ value, label }))
+const transportLabels: Record<string, PlainMessageKey> = { auto: 'mcp.transport.auto', 'streamable-http': 'mcp.transport.streamableHttp', sse: 'mcp.transport.sse', stdio: 'mcp.transport.stdio' }
+const transportLabel = (transport: string) => transport in transportLabels ? t(transportLabels[transport]) : transport
+const transportOptions = () => Object.keys(transportLabels).map(value => ({ value, label: transportLabel(value) }))
+// Secret reference syntax, shown as written in every language.
+const SECRET_SYNTAX = '${secret:NAME}'
 
 // Width comes from the caller, so a sized field never carries a conflicting `w-full`.
 const fieldClass = 'rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-70'
 const inputClass = `w-full ${fieldClass}`
 const labelClass = 'block text-sm font-medium text-fw-text-strong'
 const hintClass = 'mt-1 text-xs text-fw-text-muted'
-const headingClass = 'text-base font-semibold text-fw-text-strong'
 const listClass = 'mt-4 overflow-hidden rounded-lg border border-fw-border bg-fw-surface'
 const rowClass = 'flex flex-wrap items-start gap-x-4 gap-y-3 border-t border-fw-border px-4 py-3 first:border-t-0'
 const nameClass = 'break-all font-mono text-sm font-medium text-fw-text-strong'
@@ -138,46 +139,55 @@ function viewWithEnabled(server: ServerView, enable: boolean): Record<string, un
 
 // The time is relative, like the Sessions list; the absolute time is the tooltip.
 function statusText(entry: ServerEntry, checking: boolean): { text: string; tone: 'muted' | 'success' | 'danger'; title?: string } {
-  if (!enabledOf(entry.server)) return { text: 'Disabled', tone: 'muted' }
-  if (checking) return { text: 'Checking…', tone: 'muted' }
+  if (!enabledOf(entry.server)) return { text: t('mcp.status.disabled'), tone: 'muted' }
+  if (checking) return { text: t('mcp.status.checking'), tone: 'muted' }
   const observed = entry.observed
-  if (!observed) return { text: 'Not checked yet', tone: 'muted' }
-  const at = formatRelativeTime(observed.at)
-  const title = new Date(observed.at).toLocaleString()
-  if (observed.ok) {
-    const tools = observed.toolCount === 1 ? '1 tool' : `${observed.toolCount ?? 0} tools`
-    return { text: `Connected · ${tools} · ${at}`, tone: 'success', title }
-  }
-  return { text: `Connection failed · ${at} · ${observed.error ?? 'Unknown error'}`, tone: 'danger', title }
+  if (!observed) return { text: t('mcp.status.unknown'), tone: 'muted' }
+  const time = formatRelativeTime(observed.at)
+  const title = formatDateTime(observed.at)
+  if (observed.ok) return { text: t('mcp.status.connected', { count: observed.toolCount ?? 0, time }), tone: 'success', title }
+  // The reason is the server's own text.
+  return { text: t('mcp.status.failed', { time, error: observed.error ?? t('common.unknownError') }), tone: 'danger', title }
 }
 
-const oauthLabels: Record<string, string> = {
-  authorized: 'Signed in',
-  authorizing: 'Sign-in in progress',
-  'not-authorized': 'Sign-in needed',
-  'needs-authorization': 'Sign-in needed',
-  expired: 'Sign-in expired',
+const oauthLabels: Record<string, PlainMessageKey> = {
+  authorized: 'mcp.oauth.authorized',
+  authorizing: 'mcp.oauth.authorizing',
+  'not-authorized': 'mcp.oauth.needed',
+  'needs-authorization': 'mcp.oauth.needed',
+  expired: 'mcp.oauth.expired',
+}
+
+function oauthText(oauth: OAuthStatus): string {
+  const state = oauth.state in oauthLabels ? t(oauthLabels[oauth.state]) : oauth.state
+  return oauth.error ? t('mcp.oauth.withError', { state, error: oauth.error }) : state
 }
 
 function ValueInput({ value, onChange, label, placeholder, secretList }: { value: Value; onChange: (next: Value) => void; label: string; placeholder?: string; secretList: boolean }) {
   if (isHidden(value)) {
     return <div className="flex min-w-0 flex-1 items-center gap-2" data-mcp-hidden-value>
-      <span className="min-w-0 flex-1 truncate rounded-lg border border-dashed border-fw-border px-3 py-2 text-sm text-fw-text-muted">Saved value hidden</span>
-      <button type="button" className={formSecondaryButtonClass} aria-label={`Replace ${label}`} onClick={() => onChange('')}>Replace</button>
+      <span className="min-w-0 flex-1 truncate rounded-lg border border-dashed border-fw-border px-3 py-2 text-sm text-fw-text-muted">{t('mcp.form.hiddenValue')}</span>
+      <button type="button" className={formSecondaryButtonClass} aria-label={t('mcp.form.replaceLabel', { label })} onClick={() => onChange('')}>{t('mcp.form.replace')}</button>
     </div>
   }
   return <input className={`${fieldClass} min-w-0 flex-1`} value={value} onChange={event => onChange(event.target.value)} aria-label={label} placeholder={placeholder} list={secretList ? SECRET_LIST_ID : undefined} autoComplete="off" spellCheck={false} />
 }
 
-function PairsEditor({ pairs, onChange, label, keyPlaceholder }: { pairs: Pair[]; onChange: (next: Pair[]) => void; label: string; keyPlaceholder: string }) {
+const pairLabels = {
+  variable: { name: 'mcp.form.variableName', value: 'mcp.form.variableValue', remove: 'mcp.form.removeVariable', add: 'mcp.form.addVariable' },
+  header: { name: 'mcp.form.headerName', value: 'mcp.form.headerValue', remove: 'mcp.form.removeHeader', add: 'mcp.form.addHeader' },
+} as const
+
+function PairsEditor({ pairs, onChange, kind, keyPlaceholder }: { pairs: Pair[]; onChange: (next: Pair[]) => void; kind: keyof typeof pairLabels; keyPlaceholder: string }) {
+  const labels = pairLabels[kind]
   const update = (index: number, next: Partial<Pair>) => onChange(pairs.map((pair, position) => position === index ? { ...pair, ...next } : pair))
   return <div className="mt-1 flex flex-col gap-2">
     {pairs.map((pair, index) => <div key={index} className="flex flex-wrap items-center gap-2">
-      <input className={`${fieldClass} w-40 flex-none font-mono`} value={pair.key} onChange={event => update(index, { key: event.target.value })} aria-label={`${label} name ${index + 1}`} placeholder={keyPlaceholder} autoComplete="off" spellCheck={false} />
-      <ValueInput value={pair.value} onChange={value => update(index, { value })} label={`${label} value ${index + 1}`} placeholder="Value or ${secret:NAME}" secretList />
-      <button type="button" className={formSecondaryButtonClass} aria-label={`Remove ${label.toLowerCase()} ${index + 1}`} onClick={() => onChange(pairs.filter((_, position) => position !== index))}>Remove</button>
+      <input className={`${fieldClass} w-40 flex-none font-mono`} value={pair.key} onChange={event => update(index, { key: event.target.value })} aria-label={t(labels.name, { index: index + 1 })} placeholder={keyPlaceholder} autoComplete="off" spellCheck={false} />
+      <ValueInput value={pair.value} onChange={value => update(index, { value })} label={t(labels.value, { index: index + 1 })} placeholder={t('mcp.form.valuePlaceholder', { syntax: SECRET_SYNTAX })} secretList />
+      <button type="button" className={formSecondaryButtonClass} aria-label={t(labels.remove, { index: index + 1 })} onClick={() => onChange(pairs.filter((_, position) => position !== index))}>{t('mcp.form.remove')}</button>
     </div>)}
-    <div><button type="button" className={secondaryButtonClass} onClick={() => onChange([...pairs, { key: '', value: '' }])}>Add {label.toLowerCase()}</button></div>
+    <div><button type="button" className={secondaryButtonClass} onClick={() => onChange([...pairs, { key: '', value: '' }])}>{t(labels.add)}</button></div>
   </div>
 }
 
@@ -189,6 +199,7 @@ function ServerForm({ initial, revision, existing, onSaved, onCancel, onReload }
   onCancel: () => void
   onReload: () => Promise<void>
 }) {
+  const { t, rich } = useI18n()
   const [form, setForm] = useState(initial)
   // The revision the edit started from; a later Setup Refresh doesn't move it.
   const [baseRevision] = useState(revision)
@@ -202,75 +213,75 @@ function ServerForm({ initial, revision, existing, onSaved, onCancel, onReload }
       await request(serverPath(form.name.trim()), json('PUT', { server: serverOf(form), revision: baseRevision }))
       await onSaved(form.name.trim(), form.enable)
     } catch (cause) {
-      setError(cause instanceof RequestError ? cause : new RequestError(messageOf(cause, 'The server could not be saved.'), false))
+      setError(cause instanceof RequestError ? cause : new RequestError(messageOf(cause, t('mcp.error.save')), false))
     } finally { setBusy(false) }
   }
   const stdio = isStdio(form.transport)
   return <form data-mcp-form className="flex basis-full flex-col gap-4 rounded-lg border border-fw-border bg-fw-canvas p-4" onSubmit={event => { event.preventDefault(); void save() }}>
     <div className="grid gap-4 sm:grid-cols-2">
-      <label className={labelClass}>Name
+      <label className={labelClass}>{t('mcp.form.name')}
         <input className={`${inputClass} mt-1 font-mono`} data-mcp-field="name" value={form.name} onChange={event => set('name', event.target.value)} disabled={existing} required autoComplete="off" spellCheck={false} />
       </label>
-      <label className={labelClass}>Transport
-        <Select data-mcp-field="transport" className={`${inputClass} mt-1`} value={form.transport} onChange={value => set('transport', value)} options={transportOptions} />
+      <label className={labelClass}>{t('mcp.form.transport')}
+        <Select data-mcp-field="transport" className={`${inputClass} mt-1`} value={form.transport} onChange={value => set('transport', value)} options={transportOptions()} />
       </label>
     </div>
     {stdio ? <>
-      <label className={labelClass}>Command
+      <label className={labelClass}>{t('mcp.form.command')}
         <input className={`${inputClass} mt-1 font-mono`} data-mcp-field="command" value={form.command} onChange={event => set('command', event.target.value)} autoComplete="off" spellCheck={false} />
       </label>
       <div>
-        <span className={labelClass}>Arguments</span>
+        <span className={labelClass}>{t('mcp.form.arguments')}</span>
         <div className="mt-1 flex flex-col gap-2">
           {form.args.map((arg, index) => <div key={index} className="flex flex-wrap items-center gap-2">
-            <ValueInput value={arg} onChange={value => set('args', form.args.map((item, position) => position === index ? value : item))} label={`Argument ${index + 1}`} secretList />
-            <button type="button" className={formSecondaryButtonClass} aria-label={`Remove argument ${index + 1}`} onClick={() => set('args', form.args.filter((_, position) => position !== index))}>Remove</button>
+            <ValueInput value={arg} onChange={value => set('args', form.args.map((item, position) => position === index ? value : item))} label={t('mcp.form.argument', { index: index + 1 })} secretList />
+            <button type="button" className={formSecondaryButtonClass} aria-label={t('mcp.form.removeArgument', { index: index + 1 })} onClick={() => set('args', form.args.filter((_, position) => position !== index))}>{t('mcp.form.remove')}</button>
           </div>)}
-          <div><button type="button" className={secondaryButtonClass} onClick={() => set('args', [...form.args, ''])}>Add argument</button></div>
+          <div><button type="button" className={secondaryButtonClass} onClick={() => set('args', [...form.args, ''])}>{t('mcp.form.addArgument')}</button></div>
         </div>
       </div>
-      <label className={labelClass}>Working directory
+      <label className={labelClass}>{t('mcp.form.workingDirectory')}
         <input className={`${inputClass} mt-1 font-mono`} data-mcp-field="cwd" value={form.cwd} onChange={event => set('cwd', event.target.value)} autoComplete="off" spellCheck={false} />
       </label>
       <div>
-        <span className={labelClass}>Environment variables</span>
-        <PairsEditor pairs={form.env} onChange={env => set('env', env)} label="Variable" keyPlaceholder="NAME" />
+        <span className={labelClass}>{t('mcp.form.environment')}</span>
+        <PairsEditor pairs={form.env} onChange={env => set('env', env)} kind="variable" keyPlaceholder="NAME" />
       </div>
     </> : <>
       <div>
-        <span className={labelClass}>URL</span>
-        <div className="mt-1 flex"><ValueInput value={form.url} onChange={value => set('url', value)} label="URL" placeholder="https://example.com/mcp" secretList={false} /></div>
+        <span className={labelClass}>{t('mcp.form.url')}</span>
+        <div className="mt-1 flex"><ValueInput value={form.url} onChange={value => set('url', value)} label={t('mcp.form.url')} placeholder="https://example.com/mcp" secretList={false} /></div>
       </div>
       <div>
-        <span className={labelClass}>Bearer token</span>
-        <div className="mt-1 flex"><ValueInput value={form.token} onChange={value => set('token', value)} label="Bearer token" placeholder="${secret:NAME}" secretList /></div>
-        <p className={hintClass}>Sent as the Authorization header unless a header below sets one.</p>
+        <span className={labelClass}>{t('mcp.form.token')}</span>
+        <div className="mt-1 flex"><ValueInput value={form.token} onChange={value => set('token', value)} label={t('mcp.form.token')} placeholder={SECRET_SYNTAX} secretList /></div>
+        <p className={hintClass}>{t('mcp.form.tokenHint')}</p>
       </div>
       <div>
-        <span className={labelClass}>Headers</span>
-        <PairsEditor pairs={form.headers} onChange={headers => set('headers', headers)} label="Header" keyPlaceholder="Header-Name" />
+        <span className={labelClass}>{t('mcp.form.headers')}</span>
+        <PairsEditor pairs={form.headers} onChange={headers => set('headers', headers)} kind="header" keyPlaceholder="Header-Name" />
       </div>
     </>}
-    <p className={hintClass}>To use a saved secret, enter <code className="font-mono">{'${secret:NAME}'}</code>. Saved secrets are suggested as you type.</p>
+    <p className={hintClass}>{rich('mcp.form.secretHint', { syntax: <code className="font-mono">{SECRET_SYNTAX}</code> })}</p>
     <div className="grid gap-4 sm:grid-cols-2">
-      <label className={labelClass}>Protocol version
-        <input className={`${inputClass} mt-1`} data-mcp-field="protocolVersion" value={form.protocolVersion} onChange={event => set('protocolVersion', event.target.value)} placeholder="SDK default" />
+      <label className={labelClass}>{t('mcp.form.protocolVersion')}
+        <input className={`${inputClass} mt-1`} data-mcp-field="protocolVersion" value={form.protocolVersion} onChange={event => set('protocolVersion', event.target.value)} placeholder={t('mcp.form.protocolDefault')} />
       </label>
-      <label className={labelClass}>Tool call timeout (seconds)
+      <label className={labelClass}>{t('mcp.form.timeout')}
         <input className={`${inputClass} mt-1`} type="number" data-mcp-field="timeoutSeconds" min={1} max={3600} value={form.timeoutSeconds} onChange={event => set('timeoutSeconds', event.target.value)} placeholder="60" />
       </label>
       <label className="flex items-center gap-2 self-end pb-2 text-sm font-medium text-fw-text-strong">
         <input type="checkbox" checked={form.enable} onChange={event => set('enable', event.target.checked)} />
-        Enabled
+        {t('mcp.form.enabled')}
       </label>
     </div>
     {error && <div role="alert" data-mcp-form-error className={alertClass}>
       <p className="break-words">{error.message}</p>
-      {error.conflict && <button type="button" data-mcp-reload className={`${secondaryButtonClass} mt-2`} onClick={() => void onReload()}>Reload server</button>}
+      {error.conflict && <button type="button" data-mcp-reload className={`${secondaryButtonClass} mt-2`} onClick={() => void onReload()}>{t('mcp.reload')}</button>}
     </div>}
     <div className="flex flex-wrap gap-2">
-      <button type="submit" className={primaryButtonClass} disabled={busy || !form.name.trim()}>{busy ? 'Saving…' : 'Save server'}</button>
-      <button type="button" className={formSecondaryButtonClass} disabled={busy} onClick={onCancel}>Cancel</button>
+      <button type="submit" className={primaryButtonClass} disabled={busy || !form.name.trim()}>{busy ? t('mcp.form.saving') : t('mcp.form.save')}</button>
+      <button type="button" className={formSecondaryButtonClass} disabled={busy} onClick={onCancel}>{t('common.cancel')}</button>
     </div>
   </form>
 }
@@ -279,6 +290,7 @@ function ServerForm({ initial, revision, existing, onSaved, onCancel, onReload }
 // was made from; a refusal offers to reload. Connection status is the last observed outcome,
 // from Sessions or an explicit check; opening the panel never connects.
 export default function McpServersPanel({ refreshRequest = 0, onFailures }: { refreshRequest?: number; onFailures?: (count: number) => void }) {
+  const { t, rich } = useI18n()
   const [data, setData] = useState<Payload | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   // `null` closed, '' a new server, otherwise the server being edited.
@@ -303,7 +315,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
       if (mounted.current) { setData(next); setLoadError(null) }
       return next
     } catch (cause) {
-      if (mounted.current) setLoadError(messageOf(cause, 'MCP servers could not be loaded.'))
+      if (mounted.current) setLoadError(messageOf(cause, t('mcp.error.load')))
       return null
     }
   }, [])
@@ -331,7 +343,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
       setData(current => current && { ...current, servers: current.servers.map(entry => entry.name === name ? { ...entry, observed: result.observed } : entry) })
       setRowError(name, null)
     } catch (cause) {
-      if (mounted.current) setRowError(name, cause instanceof RequestError ? cause : new RequestError(messageOf(cause, 'The server could not be checked.'), false))
+      if (mounted.current) setRowError(name, cause instanceof RequestError ? cause : new RequestError(messageOf(cause, t('mcp.error.check')), false))
     } finally {
       if (mounted.current) setChecking(current => { const next = new Set(current); next.delete(name); return next })
     }
@@ -349,7 +361,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
       await refresh()
       return true
     } catch (cause) {
-      setRowError(entry.name, cause instanceof RequestError ? cause : new RequestError(messageOf(cause, 'The server could not be updated.'), false))
+      setRowError(entry.name, cause instanceof RequestError ? cause : new RequestError(messageOf(cause, t('mcp.error.update')), false))
       return false
     } finally { setBusyRow(null) }
   }
@@ -377,7 +389,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
       else window.location.assign(result.authorizationUrl)
     } catch (cause) {
       popup?.close()
-      setRowError(entry.name, new RequestError(messageOf(cause, 'Sign-in could not start.'), false))
+      setRowError(entry.name, new RequestError(messageOf(cause, t('mcp.error.signIn')), false))
     }
   }
 
@@ -411,28 +423,25 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
   const editedEntry = editing ? servers.find(entry => entry.name === editing) : undefined
   return <div className="flex flex-col gap-4" data-setup-mcp>
     <ContextMenu open={!!menuEntry} anchor={rowMenu?.trigger ?? null} preferredPlacement="bottom-end" onClose={closeRowMenu} entries={menuEntry ? [
-      { key: 'toggle', label: enabledOf(menuEntry.server) ? 'Disable' : 'Enable', onSelect: () => void toggle(menuEntry) },
-      { key: 'delete', label: 'Delete', danger: true, onSelect: () => setConfirming(menuEntry.name) },
+      { key: 'toggle', label: enabledOf(menuEntry.server) ? t('mcp.disable') : t('mcp.enable'), onSelect: () => void toggle(menuEntry) },
+      { key: 'delete', label: t('mcp.delete'), danger: true, onSelect: () => setConfirming(menuEntry.name) },
     ] : []} />
     <datalist id={SECRET_LIST_ID}>
       {(data?.secrets ?? []).map(name => <option key={name} value={`\${secret:${name}}`} />)}
     </datalist>
-    <section aria-label="MCP servers">
+    <section aria-label={t('mcp.sectionLabel')}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-64">
-          <h2 className={headingClass}>MCP servers</h2>
-          <p className="mt-1 text-sm text-fw-text">External MCP servers whose tools Agents can use. Changes apply right away.</p>
-        </div>
+        <p className="min-w-0 flex-1 basis-64 text-sm text-fw-text">{t('mcp.description')}</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" data-mcp-check-all className={secondaryButtonClass} disabled={!servers.some(entry => enabledOf(entry.server))} onClick={checkAll}>Check all</button>
-          <button type="button" data-mcp-add className={secondaryButtonClass} disabled={editing === ''} onClick={() => openForm('')}>Add server</button>
+          <button type="button" data-mcp-check-all className={secondaryButtonClass} disabled={!servers.some(entry => enabledOf(entry.server))} onClick={checkAll}>{t('mcp.checkAll')}</button>
+          <button type="button" data-mcp-add className={secondaryButtonClass} disabled={editing === ''} onClick={() => openForm('')}>{t('mcp.add')}</button>
         </div>
       </div>
       {loadError && <p role="alert" className={`${alertClass} mt-4`}>{loadError}</p>}
       {editing === '' && <div className="mt-4">
         <ServerForm key={formKey} initial={emptyForm()} revision="absent" existing={false} onSaved={saved} onCancel={() => setEditing(null)} onReload={async () => { await refresh(); setEditing(null) }} />
       </div>}
-      {data && servers.length === 0 && editing !== '' && <p className="mt-4 text-sm text-fw-text-muted" data-mcp-empty>No MCP servers yet.</p>}
+      {data && servers.length === 0 && editing !== '' && <p className="mt-4 text-sm text-fw-text-muted" data-mcp-empty>{t('mcp.empty')}</p>}
       {servers.length > 0 && <ul className={listClass}>
         {servers.map(entry => {
           const status = statusText(entry, checking.has(entry.name))
@@ -440,23 +449,23 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
           const target = isStdio(entry.server.transport ?? 'auto') ? entry.server.command : isHidden(entry.server.url) ? null : entry.server.url
           const rowError = rowErrors[entry.name]
           const busy = busyRow === entry.name
-          return <li key={entry.name} className={rowClass} data-mcp-server={entry.name} aria-label={`MCP server ${entry.name}`}>
+          return <li key={entry.name} className={rowClass} data-mcp-server={entry.name} aria-label={t('mcp.rowLabel', { name: entry.name })}>
             <div className="min-w-0 flex-1 basis-64">
               <div className={nameClass}>{entry.name}</div>
-              <p className={metaClass}>{transportLabels[entry.server.transport ?? 'auto'] ?? entry.server.transport}{target ? ` · ${target}` : ''}</p>
+              <p className={metaClass}>{transportLabel(entry.server.transport ?? 'auto')}{target ? ` · ${target}` : ''}</p>
               <p title={status.title} data-mcp-status={!enabled ? 'disabled' : checking.has(entry.name) ? 'checking' : !entry.observed ? 'unknown' : entry.observed.ok ? 'connected' : 'failing'} className={`mt-1 break-words text-xs ${status.tone === 'success' ? 'text-fw-success' : status.tone === 'danger' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{status.text}</p>
-              {entry.oauth && <p className={metaClass} data-mcp-oauth={entry.oauth.state}>{oauthLabels[entry.oauth.state] ?? entry.oauth.state}{entry.oauth.error ? `: ${entry.oauth.error}` : ''}</p>}
+              {entry.oauth && <p className={metaClass} data-mcp-oauth={entry.oauth.state}>{oauthText(entry.oauth)}</p>}
             </div>
             {editing !== entry.name && confirming === entry.name && <div data-mcp-confirm-delete className="flex basis-full flex-wrap items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2">
-              <p className="min-w-0 flex-1 basis-64 break-words text-sm text-fw-text-strong">Delete <code className="font-mono font-semibold">{entry.name}</code>? Agents lose its tools, and its sign-in is removed.</p>
-              <button type="button" data-mcp-action="confirm-delete" className={dangerButtonClass} disabled={busy} onClick={() => void remove(entry)}>Delete</button>
-              <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => setConfirming(null)} autoFocus>Cancel</button>
+              <p className="min-w-0 flex-1 basis-64 break-words text-sm text-fw-text-strong">{rich('mcp.deleteConfirm', { name: <code className="font-mono font-semibold">{entry.name}</code> })}</p>
+              <button type="button" data-mcp-action="confirm-delete" className={dangerButtonClass} disabled={busy} onClick={() => void remove(entry)}>{t('mcp.delete')}</button>
+              <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => setConfirming(null)} autoFocus>{t('common.cancel')}</button>
             </div>}
             {editing !== entry.name && confirming !== entry.name && <div className="flex flex-wrap gap-2">
-              {entry.oauth && entry.oauth.state !== 'authorized' && entry.oauth.state !== 'authorizing' && enabled && <button type="button" data-mcp-action="sign-in" className={secondaryButtonClass} disabled={busy} onClick={() => void signIn(entry)}>Sign in</button>}
-              {enabled && <button type="button" data-mcp-action="check" className={secondaryButtonClass} disabled={busy || checking.has(entry.name)} onClick={() => void check(entry.name)}>Check</button>}
-              <button type="button" data-mcp-action="edit" className={secondaryButtonClass} disabled={busy} onClick={() => openForm(entry.name)}>Edit</button>
-              <button type="button" data-mcp-action="more" aria-label={`More actions for ${entry.name}`} aria-haspopup="menu" aria-expanded={rowMenu?.name === entry.name} className={`${secondaryButtonClass} px-2`} disabled={busy}
+              {entry.oauth && entry.oauth.state !== 'authorized' && entry.oauth.state !== 'authorizing' && enabled && <button type="button" data-mcp-action="sign-in" className={secondaryButtonClass} disabled={busy} onClick={() => void signIn(entry)}>{t('mcp.signIn')}</button>}
+              {enabled && <button type="button" data-mcp-action="check" className={secondaryButtonClass} disabled={busy || checking.has(entry.name)} onClick={() => void check(entry.name)}>{t('mcp.check')}</button>}
+              <button type="button" data-mcp-action="edit" className={secondaryButtonClass} disabled={busy} onClick={() => openForm(entry.name)}>{t('mcp.edit')}</button>
+              <button type="button" data-mcp-action="more" aria-label={t('mcp.moreActions', { name: entry.name })} aria-haspopup="menu" aria-expanded={rowMenu?.name === entry.name} className={`${secondaryButtonClass} px-2`} disabled={busy}
                 onClick={event => setRowMenu({ name: entry.name, trigger: event.currentTarget })}>
                 <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -464,7 +473,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures }: { re
             {editing === entry.name && editedEntry && <ServerForm key={formKey} initial={formOf(editedEntry)} revision={editedEntry.revision} existing onSaved={saved} onCancel={() => setEditing(null)} onReload={() => reloadForm(entry.name)} />}
             {rowError && <div role="alert" data-mcp-row-error className={`${alertClass} basis-full`}>
               <p className="break-words">{rowError.message}</p>
-              {rowError.conflict && <button type="button" data-mcp-reload className={`${secondaryButtonClass} mt-2`} onClick={() => { setRowError(entry.name, null); void refresh() }}>Reload server</button>}
+              {rowError.conflict && <button type="button" data-mcp-reload className={`${secondaryButtonClass} mt-2`} onClick={() => { setRowError(entry.name, null); void refresh() }}>{t('mcp.reload')}</button>}
             </div>}
           </li>
         })}

@@ -92,6 +92,10 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
 | `simple` | [Simple mode](./webui-simple-mode.md): the first-run mode choice, the header, sidebar and account menu, background work and reminders, progress cards, the background-work view, Settings, the mode switch in the UI settings menu. Copy for non-technical users without Session, Agent, Node or Task wording |
 | `setup` | [Management › Models](./webui-setup-view.md): Overview, redundant-setting cleanup review, model override sheet, provider settings dialog, add-provider flow and first-run connect screen |
+| `mcp` | Management › MCP: the server list, connection and sign-in status lines (each one sentence around the server's own reason), the row menu and delete confirmation, the server form |
+| `toolAuthorization` | Management › Tool authorization: the policy editor, absent and invalid states, save feedback and the expanded-rules preview |
+| `secrets` | Management › Secrets: saved and missing secrets, their usage lines and row actions, Add secret, Detected values and the key-file note |
+| `logs` | Management › [Logs](./webui-logs.md): the toolbar, line count, located time and empty states |
 
 In extracted areas these stay as they are in every language: content from the model, tools, Sessions and the backend (messages, tool names, arguments and results, error text received from the server, Session and model names); protocol names shown as tags (system message kinds such as `event` or `wait-timeout`); compact unit-letter durations in standalone timing badges (tool cards, usage badges, the sequence view: `5m3s`, `450ms`), while a duration inside a translated phrase uses the localized `formatPhraseDuration` (`Elapsed 7m 3s`); key names in shortcuts (`Ctrl+Enter`); LaTeX and Mermaid source labels; `ctl` command syntax; and the debug snapshot's JSON.
 
@@ -104,4 +108,4 @@ In extracted areas these stay as they are in every language: content from the mo
 
 ## Open Questions
 
-- Backend error text, the remaining Setup tabs (Appearance, Config, Authorization, MCP, Secrets, Notifications), Logs, the workbench tab titles and the remaining dialogs are English until their batches. Within the extracted areas, the Session inspector's raw runtime state and phase, rule action values (`allow`, `deny`, `ask`) and redaction detector labels stay as stored.
+- Backend error text, the workbench tab titles and the remaining dialogs are English until their batches. Within the extracted areas, the Session inspector's raw runtime state and phase, rule action values (`allow`, `deny`, `ask`) and redaction detector labels stay as stored.

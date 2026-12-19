@@ -149,6 +149,11 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Import as (the imported Agent's name) | 导入为 | Proposed |
 | Paused / Resume (Simple mode conversations during a transfer) | 已暂停 / 恢复 | Proposed |
 | Continue with GitHub (provider sign-in) | 使用 GitHub 登录 | Proposed |
+| Transport (an MCP server's) | 传输方式 | Proposed |
+| Header (HTTP request) / Bearer token | 请求头 / Bearer 令牌 | Proposed |
+| Policy (tool authorization) / expanded rules | 策略 / 展开后的规则 | Proposed |
+| Detected values / Dismiss (a detection) | 检测到的值 / 忽略 | Proposed |
+| Older / Newer / Latest · Live (Logs) | 较早 / 较新 / 最新 · 实时 | Proposed |
 
 ## Style
 
