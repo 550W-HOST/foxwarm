@@ -1,5 +1,6 @@
-// The shared Management page patterns on real sections: a header primary action, the in-app
-// confirmation for deletes, empty states, the bottom-right Cancel / Save bar and narrow model cards.
+// The shared Management page patterns on real sections: header primary actions, the add and
+// delete dialogs, empty states, the bottom-right Cancel / Save bar, narrow model cards and the
+// phone details Back.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -34,6 +35,7 @@ test('Management patterns: Timers empty state and delete confirmation, Nodes hea
     await chooseManagementSection(page, 'timers')
     await visible('[data-empty-state="section"] [data-system-timers-create]')
     assert.equal(await page.$('[data-system-split-detail]'), null)
+    assert.equal(await page.$('[data-system-summary="timers"]'), null, 'no filters for an empty list')
     await shot('timers-empty')
     await page.click('[data-system-timers-create]')
     await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')]
@@ -69,8 +71,10 @@ test('Management patterns: Timers empty state and delete confirmation, Nodes hea
     await visible(`${bar} [data-save-bar-save]:disabled`)
     assert.ok(await page.$(`${bar} [data-save-bar-cancel]:disabled`))
     assert.equal(await page.$eval('[data-management-actions] [data-models-view="overview"]', button => button.getAttribute('aria-pressed')), 'true')
+    await visible('[data-model-row="local/model-b"]')
     await page.click('[data-add-alias-btn]')
     await page.type('[data-new-alias-name]', 'quick')
+    await page.waitForFunction(() => document.querySelector('[data-new-alias-name]')?.value === 'quick')
     await page.click('[data-save-alias-btn]')
     await visible('[data-alias-row="quick"]')
     await visible(`${bar} [data-models-unsaved]`)
@@ -89,6 +93,83 @@ test('Management patterns: Timers empty state and delete confirmation, Nodes hea
     const remove = await page.$eval('[data-model-row="local/model-b"] button[aria-label]', button => button.getBoundingClientRect().right)
     assert.ok(remove <= 390, 'Remove is on screen')
     await shot('models-phone')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('Management patterns: add and delete dialogs, the authorization template and phone details Back', { timeout: 150_000 }, async () => {
+  const fixture = await createHostFixture('management-patterns-dialogs')
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const added = await fixture.api('PUT', '/api/setup/mcp/docs-search', { server: { transport: 'streamable-http', url: 'http://127.0.0.1:9/mcp', enable: false }, revision: 'absent' })
+    assert.equal(added.status, 200, JSON.stringify(added.body))
+    const page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    await page.setViewport({ width: 1440, height: 900 })
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const hidden = selector => page.waitForSelector(selector, { hidden: true })
+    const shot = async name => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`), captureBeyondViewport: false }) }
+    await page.click('[data-sidebar-nav="management"]')
+
+    // Secrets: Add secret is the header's action and opens a dialog; the new row's Delete confirms.
+    await chooseManagementSection(page, 'secrets')
+    await page.click('[data-management-actions] [data-secret-add]')
+    await visible('dialog[data-secret-add-dialog][open]')
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'setup-secret-name')
+    assert.ok(await page.$('[data-secret-add-dialog] [data-form-dialog-submit]:disabled'), 'nothing to save yet')
+    await page.type('#setup-secret-name', 'ci-token')
+    await page.type('#setup-secret-value', 'synthetic-ci-token-0123456789')
+    await shot('secrets-add')
+    await page.click('[data-secret-add-dialog] [data-form-dialog-submit]')
+    await hidden('dialog[data-secret-add-dialog]')
+    await visible('[data-secret="ci-token"]')
+    await page.click('[data-secret="ci-token"] [data-secret-action="delete"]')
+    await visible('[data-confirm-dialog]')
+    assert.match(await page.$eval('[data-confirm-dialog]', dialog => dialog.textContent), /ci-token/)
+    await page.click('[data-confirm-dialog-confirm]')
+    await hidden('[data-confirm-dialog]')
+    // The row stays while its retired value is kept, without a value to delete.
+    await hidden('[data-secret="ci-token"] [data-secret-action="delete"]')
+
+    // MCP: Add server sits in the header; Delete… from the row menu confirms in the dialog.
+    await chooseManagementSection(page, 'mcp')
+    await visible('[data-management-actions] [data-mcp-add]')
+    assert.equal(await page.$('[data-mcp-check-all]'), null, 'nothing enabled to check')
+    await page.click('[data-mcp-server="docs-search"] [data-mcp-action="more"]')
+    await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent?.startsWith('Delete'))?.click())
+    await visible('[data-confirm-dialog]')
+    assert.match(await page.$eval('[data-confirm-dialog]', dialog => dialog.textContent), /docs-search/)
+    await page.click('[data-confirm-dialog-confirm]')
+    await visible('[data-mcp-empty]')
+    assert.equal((await fixture.api('GET', '/api/setup/mcp')).body.servers.length, 0)
+
+    // Without a policy file the editor starts from the written-out default; Save waits for an edit.
+    await chooseManagementSection(page, 'authorization')
+    await visible('[data-authorization-absent]')
+    await page.waitForFunction(() => document.querySelector('[aria-label="Tool authorization YAML editor"]')?.textContent?.includes('defaultAction: allow'))
+    assert.ok(await page.$('[data-management-section-content="authorization"] [data-save-bar-save]:disabled'))
+    await page.focus('[aria-label="Tool authorization YAML editor"] [role="textbox"]')
+    await page.keyboard.type('# draft\n')
+    await visible('[data-management-section-content="authorization"] [data-save-bar-save]:not(:disabled)')
+    await page.click('[data-management-section-content="authorization"] [data-save-bar-cancel]')
+    await visible('[data-management-section-content="authorization"] [data-save-bar-save]:disabled')
+    assert.equal((await fixture.api('GET', '/api/setup/authorization')).body.exists, false)
+
+    // Phone: a Session's details return to the list through the page header's Back alone.
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await chooseManagementSection(page, 'sessions')
+    await page.click('[data-architecture-session-id="main"]')
+    await visible('[data-system-split-layout="detail"]')
+    assert.equal(await page.$('[data-system-split-back]'), null, 'no second Back in the content')
+    const back = '.mobile-management-section .mobile-header-circle'
+    assert.equal(await page.$eval(back, button => button.getAttribute('aria-label')), 'Back')
+    await shot('sessions-phone-detail')
+    await page.click(back)
+    await visible('[data-system-split-layout="list"]')
+    assert.equal(await page.$eval(back, button => button.getAttribute('aria-label')), 'Back to Management')
   } finally {
     await fixture.cleanup()
   }

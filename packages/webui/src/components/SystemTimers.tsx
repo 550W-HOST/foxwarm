@@ -348,7 +348,8 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
   return (
     <div className={split.narrow ? '' : 'h-full'} data-system-timers>
       <SystemSplit split={split} name="timers" backLabel={t('system.section.timers')} detailWidth="minmax(340px,400px)"
-        toolbar={<div className="space-y-3">
+        // Search and filters only help once there is something to filter.
+        toolbar={empty ? undefined : <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
           <label className="relative w-full sm:w-64 sm:shrink-0">
@@ -368,8 +369,7 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
           ) : null}
         </div>
         <div className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="timers">
-          {zone && <TimeZoneLabel zone={zone} />}{zone && !empty ? ' · ' : null}
-          {empty ? null : summary}
+          {zone && <TimeZoneLabel zone={zone} />}{zone ? ' · ' : null}{summary}
         </div>
       </div>
       {error ? <div role="alert" className="flex items-center justify-between gap-3 rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-control text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}

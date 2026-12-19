@@ -88,7 +88,8 @@ export async function checkHostedAgentSkills(page, api) {
   }
   await create('[data-skill-group="shared"] [data-skill-group-new]', 'team-handbook', '/@skills/team-handbook/SKILL.md')
   await showSkills()
-  await create('[data-skill-group="own"] [data-skill-group-new]', 'checklist', '/main/skills/checklist/SKILL.md')
+  // An empty own group has no second New skill; the one above the groups creates in it.
+  await create('[data-skill-new]', 'checklist', '/main/skills/checklist/SKILL.md')
 
   const after = (await api('GET', '/api/agents/main/skills')).body
   assert.deepEqual([after.local.exists, after.shared.exists], [true, true])

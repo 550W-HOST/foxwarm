@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { requestSessionIdleNotificationPermission, useQuestionNotificationMode, type QuestionNotificationMode } from '../sessionIdleNotifications'
 import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n'
+import { SavedStatus, useSavedStatus } from './SaveBar'
 
 type PermissionState = NotificationPermission | 'unsupported'
 
@@ -26,6 +27,7 @@ export default function NotificationSettings() {
   const [permission, setPermission] = useState<PermissionState>(readPermission)
   const [requesting, setRequesting] = useState(false)
   const [questionMode, setQuestionMode] = useQuestionNotificationMode()
+  const questionStatus = useSavedStatus()
 
   useEffect(() => {
     // The user can change the permission in browser settings while the page stays open.
@@ -44,12 +46,12 @@ export default function NotificationSettings() {
   return (
     <div className="flex flex-col gap-6">
       <section data-notification-permission={permission}>
-        <h2 className="text-base font-semibold text-fw-text-strong">{t('notifications.permission.title')}</h2>
+        <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('notifications.permission.title')}</h2>
         <p className="mt-1 text-sm text-fw-text">{t('notifications.permission.lead')}</p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <span className="text-sm text-fw-text">{rich('notifications.permission.status', { state: <span key="state" className={`font-medium ${permission === 'granted' ? 'text-fw-success' : permission === 'denied' ? 'text-fw-danger' : 'text-fw-text-strong'}`}>{t(PERMISSION_LABEL[permission])}</span> })}</span>
           {permission === 'default' && (
-            <button type="button" disabled={requesting} onClick={() => void requestPermission()} className="rounded-lg bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">
+            <button type="button" disabled={requesting} onClick={() => void requestPermission()} className="fw-button fw-button-primary">
               {t('notifications.permission.allow')}
             </button>
           )}
@@ -59,12 +61,15 @@ export default function NotificationSettings() {
       </section>
 
       <section className="border-t border-fw-border pt-5 dark:border-fw-border-muted">
-        <h2 id="question-notifications-heading" className="text-base font-semibold text-fw-text-strong">{t('notifications.questions.title')}</h2>
+        <div className="flex flex-wrap items-center gap-x-3">
+          <h2 id="question-notifications-heading" className="text-fw-ui font-semibold text-fw-text-strong">{t('notifications.questions.title')}</h2>
+          <SavedStatus show={questionStatus.saved} />
+        </div>
         <p className="mt-1 text-sm text-fw-text">{t('notifications.questions.lead')}</p>
         <div role="radiogroup" aria-labelledby="question-notifications-heading" className="mt-3 flex flex-col gap-2">
           {QUESTION_CHOICES.map(choice => (
             <label key={choice.value} data-question-notification-choice={choice.value} className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 ${questionMode === choice.value ? 'border-fw-accent-border bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : 'border-fw-border hover:bg-fw-hover'}`}>
-              <input type="radio" name="question-notifications" value={choice.value} checked={questionMode === choice.value} onChange={() => setQuestionMode(choice.value)} className="mt-0.5" />
+              <input type="radio" name="question-notifications" value={choice.value} checked={questionMode === choice.value} onChange={() => { setQuestionMode(choice.value); questionStatus.markSaved() }} className="mt-0.5" />
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-fw-text-strong">{t(choice.label)}</span>
                 <span className="block text-xs text-fw-text-muted">{t(choice.description)}</span>
@@ -75,7 +80,7 @@ export default function NotificationSettings() {
       </section>
 
       <section className="border-t border-fw-border pt-5 dark:border-fw-border-muted">
-        <h2 className="text-base font-semibold text-fw-text-strong">{t('notifications.idle.title')}</h2>
+        <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('notifications.idle.title')}</h2>
         <p className="mt-1 text-sm text-fw-text">{t('notifications.idle.lead')}</p>
       </section>
     </div>

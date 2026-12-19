@@ -5,6 +5,9 @@ import { THEME_FILE_SUFFIX, themeVariantCssVariables, type ThemeVariant } from '
 import { useTheme } from '../theme/useTheme'
 import ThemeWorkbenchPreview from './ThemeWorkbenchPreview'
 import { useI18n } from '../i18n/react'
+import { useConfirm } from './ConfirmDialog'
+import { SavedStatus, useSavedStatus } from './SaveBar'
+import SegmentedControl from './SegmentedControl'
 
 function downloadTheme(serialized: string, name: string) {
   const safeName = name.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'foxwarm-theme'
@@ -109,9 +112,11 @@ export default function ThemeManager() {
     downloadTheme(serialized, previewTheme.name)
   }
 
-  const deleteTheme = () => {
+  const { confirm, dialog: confirmDialog } = useConfirm()
+  const status = useSavedStatus()
+  const deleteTheme = async () => {
     if (!previewTheme || previewTheme.id.startsWith('foxwarm.')) return
-    if (!window.confirm(t('appearance.confirmDelete', { name: previewTheme.name }))) return
+    if (!await confirm({ title: t('appearance.confirmDelete', { name: previewTheme.name }), confirmLabel: t('appearance.delete') })) return
     if (theme.removeTheme(previewTheme.id)) { closePreview(); setMessage({ kind: 'success', text: t('appearance.deleted') }) }
     else setMessage({ kind: 'error', text: t('appearance.deleteFailed') })
   }
@@ -129,14 +134,16 @@ export default function ThemeManager() {
 
   return (
     <div data-theme-manager className="theme-manager">
+      {confirmDialog}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-sm font-medium text-fw-text-strong">{t('appearance.theme')}</h3>
+        <div className="flex items-center gap-x-3">
+          <h3 className="text-fw-control font-semibold text-fw-text-strong">{t('appearance.theme')}</h3>
+          <SavedStatus show={status.saved} />
+        </div>
         <div className="flex flex-wrap gap-2">
-          <div className="appearance-control flex gap-1 rounded-lg border border-fw-border bg-fw-surface p-1" aria-label={t('sidebar.settings.colorMode')}>
-            {(['auto', 'light', 'dark'] as const).map(mode => <button key={mode} type="button" data-theme-control data-theme-color-mode={mode} aria-pressed={theme.selection.colorMode === mode}
-              onClick={() => { theme.setColorMode(mode); setMessage(null) }}
-              className={`rounded-md px-3 py-1.5 text-xs capitalize ${theme.selection.colorMode === mode ? 'bg-fw-selected text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>{modeText(mode)}</button>)}
-          </div>
+          <SegmentedControl label={t('sidebar.settings.colorMode')} attribute="data-theme-color-mode" value={theme.selection.colorMode}
+            options={(['auto', 'light', 'dark'] as const).map(mode => { const text = modeText(mode); return { value: mode, label: text.charAt(0).toLocaleUpperCase() + text.slice(1) } })}
+            onChange={mode => { if (mode !== theme.selection.colorMode) { theme.setColorMode(mode); status.markSaved() } setMessage(null) }} />
           <button type="button" data-theme-control onClick={event => { openerRef.current = event.currentTarget; fileInputRef.current?.click() }} className={`appearance-control ${actionClass}`}><Upload className="h-3.5 w-3.5" />{t('appearance.import')}</button>
         </div>
       </div>
@@ -153,7 +160,7 @@ export default function ThemeManager() {
                 const selected = option.id === choiceId
                 return <div key={option.id} className={`theme-option-card relative ${selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border bg-fw-surface hover:bg-fw-hover'}`}>
                   <button type="button" data-theme-option={option.id} data-theme-option-mode={mode} data-theme-surface="medium" aria-pressed={selected} aria-label={t('appearance.applyTheme', { name: option.name, mode: modeText(mode) })}
-                    onClick={() => { theme.setThemeForMode(mode, option.id); setMessage(null) }} className="theme-option-select w-full text-left">
+                    onClick={() => { if (!selected) status.markSaved(); theme.setThemeForMode(mode, option.id); setMessage(null) }} className="theme-option-select w-full text-left">
                     <ThemePreview variant={option.variants[mode]} />
                     <span className="theme-option-caption flex min-w-0 items-center gap-1 pl-1 pr-8"><span title={option.name} className="min-w-0 flex-1 truncate text-[13px] font-medium text-fw-text-strong">{option.name}</span>{selected && <Check className="h-3 w-3 shrink-0 text-fw-accent" aria-hidden="true" />}</span>
                   </button>

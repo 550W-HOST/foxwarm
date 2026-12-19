@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
+import { useConfirm } from './ConfirmDialog'
 import { formatDateTime } from '../i18n/format'
 import type { PlainMessageKey } from '../i18n/core'
 import { accountLoginId } from '../accountLogin'
@@ -31,7 +32,7 @@ const ERRORS: Record<string, PlainMessageKey> = {
 // Control styles follow the other Setup panels.
 const inputClass = 'w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-70'
 const labelClass = 'block text-sm font-medium text-fw-text-strong'
-const headingClass = 'text-base font-semibold text-fw-text-strong'
+const headingClass = 'text-fw-ui font-semibold text-fw-text-strong'
 const listClass = 'mt-4 overflow-hidden rounded-lg border border-fw-border bg-fw-surface'
 const rowClass = 'flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-fw-border px-4 py-3 first:border-t-0'
 const buttonBase = 'inline-flex shrink-0 items-center justify-center rounded-lg text-sm font-medium disabled:cursor-not-allowed'
@@ -115,10 +116,13 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
     }
   }
 
-  const remove = (member: Member) => {
+  const { confirm, dialog } = useConfirm()
+  const remove = async (member: Member) => {
     const name = memberName(member.account)
     const yourself = member.account.id === self
-    if (!window.confirm(yourself ? t('members.removeSelfConfirm') : t('members.removeConfirm', { name }))) return
+    if (!await confirm(yourself
+      ? { title: t('members.removeSelfTitle'), body: t('members.removeSelfConfirm'), confirmLabel: t('members.remove') }
+      : { title: t('members.removeTitle'), body: <><p className="font-medium text-fw-text-strong">{name}</p><p className="mt-1 text-fw-text-muted">{t('members.removeConfirm')}</p></>, confirmLabel: t('members.remove') })) return
     void change(async () => {
       await request(`/${encodeURIComponent(member.account.id)}`, { method: 'DELETE' })
       if (yourself) {
@@ -129,9 +133,9 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
     }, { kind: 'removed', name })
   }
 
-  const cancel = (invite: Invite) => {
+  const cancel = async (invite: Invite) => {
     const name = identityText(invite)
-    if (!window.confirm(t('members.invites.cancelConfirm', { name }))) return
+    if (!await confirm({ title: t('members.invites.cancelConfirm', { name }), confirmLabel: t('members.invites.cancelInvitation'), cancelLabel: t('members.invites.keep') })) return
     void change(() => request(`/invites/${encodeURIComponent(invite.id)}`, { method: 'DELETE' }), { kind: 'cancelled', name })
   }
 
@@ -161,6 +165,7 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
   const fieldLabel = t(provider === 'github' ? 'members.invite.github' : 'members.invite.google')
 
   return <div className="flex flex-col gap-6" data-setup-members>
+    {dialog}
     <section>
       <p className="text-sm text-fw-text">{t('members.subtitle')}</p>
       {error && <p role="alert" className={alertClass}>{t(error)}</p>}

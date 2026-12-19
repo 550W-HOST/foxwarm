@@ -18,6 +18,7 @@ import { catalog } from './i18nCatalog.mjs'
 import { createTransferBackend } from './agentTransferFixture.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -251,9 +252,9 @@ test('Migrate export: credentials warning first, progress, a ready file download
     assert.equal(await page.$('[data-transfer-frozen-agent="research"]'), null)
 
     // Discard asks first; the file stops being offered.
-    const discard = confirmNext(page, true)
+    const discard = answerConfirm(page, true)
     await page.click('[data-transfer-discard]')
-    assert.equal(await discard, en.text('agentTransfers.job.discardConfirm'))
+    assert.equal(await discard, en.text('agentTransfers.job.discardTitle'))
     await page.waitForFunction(() => !document.querySelector('[data-transfer-download]'))
     assert.ok(backend.state.requests.some(request => request.method === 'DELETE' && request.path === `/api/agent-transfers/${job.id}`))
     // The discarded transfer no longer occupies the slot.

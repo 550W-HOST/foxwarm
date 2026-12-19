@@ -18,7 +18,7 @@ import { nodeLaunchDefaultPath, type NodeLaunchContext } from '../nodeLaunch'
 import { nodeAppPlatform } from '../nodeAppPairing'
 import { getArchitectureSessionNodeId } from '../architectureOperations'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
-import { formatDateTime, formatRelativeTime } from '../i18n'
+import { formatEventTime, formatRelativeTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
 
@@ -140,7 +140,7 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
     <div className="flex flex-wrap items-center gap-1.5 py-1" data-node-details={node.id}>
       {node.id !== node.displayName ? <span className="font-mono text-[11px] text-fw-text-muted">{node.id}</span> : null}
       {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded bg-fw-surface-sunken px-2 py-0.5 font-mono text-[11px] text-fw-text-muted">{name} v{version}</span>)}
-      {node.lastSeenAt ? <span className="text-xs text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatDateTime(node.lastSeenAt) })}</span> : null}
+      {node.lastSeenAt ? <span className="text-xs text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatEventTime(node.lastSeenAt) })}</span> : null}
       {node.unavailable ? <span className="text-xs text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
     </div>
   ) : null

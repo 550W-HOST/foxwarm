@@ -17,7 +17,7 @@ import type { UsagePeriod } from '../usageOverview'
 import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type AgentTab } from './SystemAgents'
 import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
-import { renderMetaBadge } from './SystemShared'
+import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
 import SegmentedControl from './SegmentedControl'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
@@ -536,7 +536,7 @@ export default function SystemView({
     extra={inspectedSession ? <>
       <SessionTimersSection key={inspectedSession.id} sessionId={inspectedSession.id} onShowTimers={showSessionTimers} />
       <section className="mt-4 flex items-center justify-between gap-2 border-t border-fw-border-muted pt-4" data-session-activity={inspectedSession.id}>
-        <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.activity')}</h3>
+        <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.activity')}</h3>
         <button type="button" onClick={() => showActivity({ sessionId: inspectedSession.id, tree: true })} className="text-xs font-medium text-fw-accent hover:underline" data-session-activity-open>{t('system.sessions.viewActivity')}</button>
       </section>
     </> : null}
@@ -550,7 +550,7 @@ export default function SystemView({
       {sessionsSummary.map(item => (
         <button key={item.id} type="button" aria-pressed={sessionsView === 'list' && statusFilter === item.id}
           onClick={() => { setSessionsView('list'); setStatusFilter(statusFilter === item.id ? 'all' : item.id) }}
-          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-section text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
+          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
           {rich(item.label, { value: <strong className="font-semibold tabular-nums text-fw-text-strong">{item.value}</strong> })}
         </button>
       ))}
@@ -579,17 +579,22 @@ export default function SystemView({
   // The list holds a bounded window: say how much of it is shown and how much exists.
   const sessionLoadMore = (
     <>
-      <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-xs text-fw-text-muted" data-system-session-count>
+      {/* Only worth a line when the list doesn't show every Session. */}
+      {visibleSessions.length < summary.sessionCount ? <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-fw-small tabular-nums text-fw-text-muted" data-system-session-count>
         <span>{t('system.sessions.loadedCount', { count: sessions.length, visible: visibleSessions.length, total: summary.sessionCount })}</span>
-      </div>
-      {rootCursor ? <button type="button" onClick={() => { void replayArchitecture(rootTargetRef.current + 50, new Map(branchTargetsRef.current)) }} className="w-full border-t border-fw-border-muted px-3 py-2.5 text-sm font-medium text-fw-accent hover:bg-fw-section">{t('system.sessions.loadMoreRoots', { count: 50 })}</button> : null}
+      </div> : null}
+      {rootCursor ? <button type="button" onClick={() => { void replayArchitecture(rootTargetRef.current + 50, new Map(branchTargetsRef.current)) }} className="w-full border-t border-fw-border-muted px-3 py-2.5 text-sm font-medium text-fw-accent hover:bg-fw-hover">{t('system.sessions.loadMoreRoots', { count: 50 })}</button> : null}
     </>
   )
+  // New agent is the section's primary action; a new Session starts from an Agent's details.
   const agentToolbar = (
-    <div className="flex items-center gap-2">
-      <span className="text-xs text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
-      <AgentCreationMenu agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} compact onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
-    </div>
+    <>
+      <ManagementSectionActions>
+        <AgentCreationMenu kind="agent" agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} triggerLabel={t('agentCreation.title.agent')}
+          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
+      </ManagementSectionActions>
+      <span className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
+    </>
   )
   const inspectSessionFromSection = (sessionId: string) => sessionMap.has(sessionId) ? showSession(sessionId) : onSelectSession(sessionId)
   const renderSection = (section: SystemSection, phone: boolean) => (

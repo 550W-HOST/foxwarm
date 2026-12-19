@@ -7,7 +7,6 @@ export default {
   'toolAuthorization.invalid': 'The saved policy is invalid, so Agents can’t respond and no tool can run until it’s fixed: {error}',
   'toolAuthorization.editor': 'Tool authorization YAML editor',
   'toolAuthorization.save': 'Save policy',
-  'toolAuthorization.saving': 'Saving…',
   'toolAuthorization.saved': 'Policy saved. It applies from the next tool call.',
   'toolAuthorization.savedWithWarnings': 'Policy saved. {warnings}',
   'toolAuthorization.conflict': 'This policy changed after you opened it. Reload to get the current version; your edits will be discarded.',

@@ -129,7 +129,6 @@ export default {
   'management.config.description': 'Manage Foxwarm and channel settings in YAML.',
   'management.config.editor': 'Application config YAML editor',
   'management.config.save': 'Save config',
-  'management.config.saving': 'Saving…',
   'management.config.saved': 'Config saved.',
   'management.config.partial': 'Saved. Some changes could not be applied.',
   'management.config.restart': 'Saved. Restart to apply the remaining changes.',

@@ -8,6 +8,7 @@ import {
 } from '../activity'
 import { openSessionAtSeq } from '../chatViewportState'
 import Select from './Select'
+import SegmentedControl from './SegmentedControl'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 
@@ -58,7 +59,7 @@ function OutcomeBadge({ item }: { item: ActivityItem }) {
   return (
     <span className={`inline-flex flex-wrap items-center gap-1 ${tone}`} data-activity-outcome={item.outcome}>
       {activityOutcomeLabel(item.outcome)}
-      {approval ? <span className="rounded bg-fw-section px-1 text-[10px] text-fw-text-muted" title={approver ? t('systemActivity.approvedBy', { approval, approver }) : undefined}>{approval}</span> : null}
+      {approval ? <span className="rounded bg-fw-surface-sunken px-1 text-[10px] text-fw-text-muted" title={approver ? t('systemActivity.approvedBy', { approval, approver }) : undefined}>{approval}</span> : null}
     </span>
   )
 }
@@ -243,18 +244,14 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
   const items = list?.items ?? []
   const narrow = (patch: Scope) => setScope(value => ({ ...value, ...patch }))
   const chips = SCOPE_LABELS.filter(entry => typeof scope[entry.key] === 'string' && scope[entry.key])
-  const segment = (active: boolean) => `rounded-md px-3 py-1 text-xs font-medium ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
   const cellLink = 'min-w-0 truncate text-left hover:text-fw-accent hover:underline'
 
   return (
     <div ref={container} className="min-w-0 space-y-4" data-system-activity data-activity-kind={kind} data-activity-layout={stacked ? 'stacked' : 'table'}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="inline-flex h-9 items-stretch rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label={t('systemActivity.periodLabel')}>
-            {PERIODS.map(item => (
-              <button key={item.id} type="button" aria-pressed={period === item.id} data-activity-period={item.id} onClick={() => setPeriod(item.id)} className={segment(period === item.id)}>{t(item.label)}</button>
-            ))}
-          </div>
+          <SegmentedControl label={t('systemActivity.periodLabel')} size="toolbar" attribute="data-activity-period" value={period} onChange={setPeriod}
+            options={PERIODS.map(item => ({ value: item.id, label: t(item.label) }))} />
           <Select variant="toolbar" aria-label={t('systemActivity.kindLabel')} value={kind} onChange={value => setKind(value as typeof kind)} options={ACTIVITY_KINDS.map(item => ({ value: item.id, label: t(item.label) }))} />
           <Select variant="toolbar" aria-label={t('systemActivity.column.result')} value={outcome} onChange={setOutcome} options={ACTIVITY_OUTCOMES.map(item => ({ value: item.id, label: t(item.label) }))} />
           <Select variant="toolbar" aria-label={t('systemActivity.sourceLabel')} value={origin} onChange={setOrigin} options={ACTIVITY_ORIGINS.map(item => ({ value: item.id, label: t(item.label) }))} />
@@ -275,7 +272,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
           ))}
         </div>
       ) : null}
-      {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
+      {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
 
       <section className={`overflow-hidden rounded-xl border border-fw-border bg-fw-surface transition-opacity ${loading && !list ? 'opacity-60' : ''}`} data-activity-list>
         {stacked ? (
@@ -310,7 +307,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
                       </div>
                     </div>
                   </div>
-                  {open ? <div className="bg-fw-section/40 pt-1"><Detail item={item} stacked /></div> : null}
+                  {open ? <div className="bg-fw-surface-sunken/40 pt-1"><Detail item={item} stacked /></div> : null}
                 </li>
               )
             })}
@@ -365,7 +362,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
                   <td className="px-2 py-2"><OutcomeBadge item={item} /></td>
                   <td className="truncate px-4 py-2 text-fw-text-muted" title={activityInitiatorLabel(item)}>{activityInitiatorLabel(item)}</td>
                 </tr>,
-                open ? <tr key={`${item.key}:detail`} className="bg-fw-section/40"><td colSpan={6}><Detail item={item} stacked={false} /></td></tr> : null,
+                open ? <tr key={`${item.key}:detail`} className="bg-fw-surface-sunken/40"><td colSpan={6}><Detail item={item} stacked={false} /></td></tr> : null,
               ]
             })}
             {list && !items.length ? <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-fw-text-muted">{kind === 'changes' ? t('systemActivity.noChanges') : t('systemActivity.noActivity')}</td></tr> : null}

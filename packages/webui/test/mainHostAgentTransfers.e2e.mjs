@@ -22,6 +22,7 @@ import { catalog } from './i18nCatalog.mjs'
 import { responsesHistory } from './ctlModelCalls.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { screenshotDir } from './screenshots.mjs'
+import { answerConfirm, answerConfirmIfAsked } from './confirmDialogDriver.mjs'
 
 const host = await createHostFixture('agent-transfers', { env: {} })
 const screenshots = screenshotDir(import.meta.url)
@@ -96,10 +97,9 @@ async function startExport(agent, mode) {
 }
 /** Discards the shown transfer, which frees the single transfer slot. */
 async function discard() {
-  const question = confirmNext(true)
   await page.click('[data-transfer-discard]')
   // Ready files ask first; a failed or expired export is discarded at once.
-  await Promise.race([question, sleep(1000)])
+  await answerConfirmIfAsked(page, true)
   await until(async () => (await host.api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'transfer slot freed')
   // The page offers Export again (the form may have been reset by a visit elsewhere).
   await chooseSelectOption(page, '#agent-transfer-export-agent', 'evals')
@@ -503,19 +503,15 @@ test('an old Cancel confirmation over a job retried meanwhile cancels nothing an
   const watch = request => { if (request.method() === 'DELETE') deletes.push(request.url()) }
   page.on('request', watch)
   try {
-    const answered = new Promise((resolve, reject) => page.once('dialog', async dialog => {
-      try {
-        // While the question is open, attempt 1 finishes and expires, and another client retries it.
-        releaseHold()
-        await until(async () => (await jobState(job.id)).state === 'ready', 'attempt 1 ready')
-        await expire(job)
-        await until(async () => (await jobState(job.id)).state === 'expired', 'attempt 1 expired')
-        assert.equal((await host.api('POST', `/api/agent-transfers/${job.id}/retry`, { attempt: 1 })).status, 202)
-        await until(async () => { const current = await jobState(job.id); return current.attempt === 2 && current.state === 'ready' }, 'attempt 2 ready')
-        resolve(dialog.message())
-        await dialog.accept()
-      } catch (error) { reject(error); await dialog.dismiss() }
-    }))
+    const answered = answerConfirm(page, true, async () => {
+      // While the question is open, attempt 1 finishes and expires, and another client retries it.
+      releaseHold()
+      await until(async () => (await jobState(job.id)).state === 'ready', 'attempt 1 ready')
+      await expire(job)
+      await until(async () => (await jobState(job.id)).state === 'expired', 'attempt 1 expired')
+      assert.equal((await host.api('POST', `/api/agent-transfers/${job.id}/retry`, { attempt: 1 })).status, 202)
+      await until(async () => { const current = await jobState(job.id); return current.attempt === 2 && current.state === 'ready' }, 'attempt 2 ready')
+    })
     await page.click('[data-transfer-cancel]')
     assert.equal(await answered, en.text('agentTransfers.job.cancelExportConfirm'))
     // The card shows the job as it is now instead of cancelling it.

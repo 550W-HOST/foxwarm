@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { MANAGEMENT_DETAIL_EVENT } from '../management/sectionActions'
 import { ArrowLeft } from 'lucide-react'
 
 /** Pane width from which a System section shows its list and details side by side. */
@@ -40,7 +41,19 @@ export function useSystemSplit(phone: boolean) {
     setDetailOpen(false)
     requestAnimationFrame(() => scroller()?.scrollTo({ top: listScroll.current }))
   }
-  return { ref, narrow, detailOpen: narrow && detailOpen, open, close }
+  // On a phone the page header's Back returns from the details; it takes over when the
+  // Management page acknowledges the event.
+  const [headerBack, setHeaderBack] = useState(false)
+  const shown = narrow && detailOpen
+  useLayoutEffect(() => {
+    const host = element.current
+    if (!phone || !host) return
+    const announce = (value: (() => void) | null) => !host.dispatchEvent(new CustomEvent(MANAGEMENT_DETAIL_EVENT, { bubbles: true, cancelable: true, detail: value }))
+    setHeaderBack(shown && announce(close))
+    return () => { if (shown) announce(null) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone, shown])
+  return { ref, narrow, detailOpen: shown, open, close, headerBack: shown && headerBack }
 }
 
 export type SystemSplitState = ReturnType<typeof useSystemSplit>
@@ -65,7 +78,7 @@ export function SystemSplit({ split, name, toolbar, list, detail, backLabel, det
   const columns = hasDetail ? `minmax(0,1fr) ${detailWidth}` : 'minmax(0,1fr)'
   return (
     <div ref={split.ref} className={narrow ? 'pb-4' : 'flex h-full min-h-0 flex-col'} data-system-split={name} data-system-split-layout={narrow ? detailOpen ? 'detail' : 'list' : 'split'}>
-      {detailOpen && <button type="button" onClick={split.close} data-system-split-back className="mb-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-fw-accent hover:bg-fw-accent-surface">
+      {detailOpen && !split.headerBack && <button type="button" onClick={split.close} data-system-split-back className="mb-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-fw-accent hover:bg-fw-accent-surface">
         <ArrowLeft className="h-4 w-4" />{backLabel}
       </button>}
       {!detailOpen && toolbar && <div className="mb-3 shrink-0">{toolbar}</div>}

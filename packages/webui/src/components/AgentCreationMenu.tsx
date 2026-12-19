@@ -35,6 +35,8 @@ interface AgentCreationMenuProps {
    */
   directCreate?: boolean
   optionsTriggerClassName?: string
+  /** `agent`: the trigger opens New agent on its own, and closing it doesn't fall back to New session. */
+  kind?: 'session' | 'agent'
 }
 
 export default function AgentCreationMenu({
@@ -49,10 +51,13 @@ export default function AgentCreationMenu({
   onCreationRequestHandled,
   directCreate = false,
   optionsTriggerClassName,
+  kind = 'session',
 }: AgentCreationMenuProps) {
   const { t, rich } = useI18n()
   const visible = useContext(OverlayOwnerVisible)
   const [mode, setMode] = useState<CreationMode | null>(null)
+  // New agent opened from the New session dialog goes back to it; opened directly, it just closes.
+  const [agentOnly, setAgentOnly] = useState(false)
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
@@ -97,7 +102,7 @@ export default function AgentCreationMenu({
     if (!mode || !visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loading) return
-      if (mode === 'agent') {
+      if (mode === 'agent' && !agentOnly) {
         setMode('session')
         setError('')
       } else {
@@ -107,7 +112,7 @@ export default function AgentCreationMenu({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [mode, loading, visible])
+  }, [mode, loading, visible, agentOnly])
 
   // Node names for the start location and the agent settings; read once per opening.
   const open = mode !== null
@@ -193,7 +198,8 @@ export default function AgentCreationMenu({
     onCreationRequestHandled?.()
   }, [creationRequest])
 
-  const openAgentModal = () => {
+  const openAgentModal = (standalone = false) => {
+    setAgentOnly(standalone)
     setMode('agent')
     setExternalChoices(runtimeChoices(null))
     setAgentId('')
@@ -204,7 +210,7 @@ export default function AgentCreationMenu({
   const closeDialog = () => {
     if (loading) return
     setError('')
-    if (mode === 'agent') {
+    if (mode === 'agent' && !agentOnly) {
       setMode('session')
       return
     }
@@ -259,18 +265,18 @@ export default function AgentCreationMenu({
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => { if (direct) void createDirectly(); else openSessionModal() }}
+        onClick={() => { if (kind === 'agent') openAgentModal(true); else if (direct) void createDirectly(); else openSessionModal() }}
         disabled={creatingDirectly || directFrozen}
         className={`${triggerClassName ?? (compact
           ? 'inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
           : 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition')}${direct ? ' rounded-r-none' : ''}`}
-        title={directFrozen ? t('agentCreation.frozen') : t('sidebar.newSession')}
-        aria-label={t('sidebar.newSession')}
+        title={kind === 'agent' ? t('agentCreation.title.agent') : directFrozen ? t('agentCreation.frozen') : t('sidebar.newSession')}
+        aria-label={kind === 'agent' ? t('agentCreation.title.agent') : t('sidebar.newSession')}
         aria-haspopup={direct ? undefined : 'dialog'}
         data-new-session-direct={direct || undefined}
       >
         <Plus className="h-4 w-4" />
-        {triggerLabel && <span>{triggerLabel}</span>}
+        {triggerLabel && <span className="management-action-label">{triggerLabel}</span>}
       </button>
       {direct && (
         <button
@@ -293,7 +299,7 @@ export default function AgentCreationMenu({
           <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-5 shadow-xl dark:border-fw-border dark:bg-fw-surface">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 id="creation-dialog-title" className="text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
-              <button type="button" onClick={closeDialog} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' ? t('agentCreation.backToSession') : t('agentCreation.close')}>
+              <button type="button" onClick={closeDialog} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly ? t('agentCreation.backToSession') : t('agentCreation.close')}>
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -342,7 +348,7 @@ export default function AgentCreationMenu({
                     <button
                       ref={newAgentButtonRef}
                       type="button"
-                      onClick={openAgentModal}
+                      onClick={() => openAgentModal()}
                       aria-label={t('agentCreation.title.agent')}
                       title={t('agentCreation.title.agent')}
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-fw-border-strong bg-fw-surface-sunken text-fw-text-muted transition-colors hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-accent"

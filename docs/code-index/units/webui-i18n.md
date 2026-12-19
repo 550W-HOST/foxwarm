@@ -21,7 +21,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `useDragAccessibility()` | components/dragAccessibility.ts | dnd-kit's screen reader instructions and drag announcements from the catalog, for the workbench `DndContext`s. |
 | `LOCALE_NAMES` | core.ts | Each language named in its own language. |
 | `useI18n()` / `useLocalePreference()` | react.ts | Subscribe a component to language changes; return `t`, `rich` (placeholders filled with elements) and the locale, or the stored choice and its setter. |
-| `formatRelativeTime` / `formatAge` / `formatDuration` / `formatPhraseDuration` / `formatDetailedPhraseDuration` / `formatDateTime` / `formatCount` / `formattingLocale` | format.ts | Relative time (`Now`, `5m ago`, then the date), compact age, running duration, a duration inside a phrase (with exact milliseconds for timing tooltips), dates and times, counts. |
+| `formatRelativeTime` / `formatAge` / `formatDuration` / `formatPhraseDuration` / `formatDetailedPhraseDuration` / `formatDateTime` / `formatEventTime` / `formatCount` / `formattingLocale` | format.ts | Relative time (`Now`, `5m ago`, then the date), compact age, running duration, a duration inside a phrase (with exact milliseconds for timing tooltips), dates and times, counts. |
 | `Message` / `Translation<Source>` / `MessageArgs<M>` | types.ts | Catalog value types; the parameters of `t` derive from the English template. |
 | `PlainMessageKey` | core.ts | Keys whose message takes no parameters, for label tables indexed at runtime (`Record<string, PlainMessageKey>`). |
 | `LanguageSettings` | LanguageSettings.tsx | The Language control in Management › Appearance. |

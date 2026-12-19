@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Download } from 'lucide-react'
 import { contentUrl, describeError, describeFailure, formatBytes, isWorking, transfersApi, type TransferCapability, type TransferJob, type TransferState, type useUnfreezeAgent } from '../agentTransfers'
 import { useI18n } from '../i18n/react'
-import { formatDateTime } from '../i18n/format'
+import { useConfirm } from './ConfirmDialog'
+import { formatEventTime } from '../i18n/format'
 import type { PlainMessageKey } from '../i18n/core'
 import AgentTransferReport from './AgentTransferReport'
 
@@ -124,8 +125,9 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     setError(null)
     try { await action() } catch (failure) { setError(describeError(failure)) } finally { setBusy(false) }
   }
-  const cancel = () => {
-    if (!window.confirm(t('agentTransfers.job.cancelExportConfirm'))) return
+  const { confirm, dialog } = useConfirm()
+  const cancel = async () => {
+    if (!await confirm({ title: t('agentTransfers.job.cancelExportConfirm'), confirmLabel: t('agentTransfers.job.cancelExport'), cancelLabel: t('agentTransfers.job.keepExporting') })) return
     void act(async () => {
       // Cancel only the attempt this card shows, if it still can be: while the question was open,
       // it may have finished, or failed and been retried into a new file.
@@ -137,8 +139,8 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
   // A failed or expired card only leaves this page: a retry elsewhere may have made a new file
   // under the same job, which DELETE would remove.
   const dismiss = () => onDiscarded()
-  const discard = () => {
-    if (!window.confirm(t('agentTransfers.job.discardConfirm'))) return
+  const discard = async () => {
+    if (!await confirm({ title: t('agentTransfers.job.discardTitle'), body: t('agentTransfers.job.discardConfirm'), confirmLabel: t('agentTransfers.job.discard') })) return
     void act(async () => {
       // Discard only the file this card shows.
       const current = await transfersApi.get(job.id)
@@ -177,7 +179,7 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
         <h3 className="break-words text-sm font-semibold text-fw-text-strong" data-transfer-job-title>{t('agentTransfers.job.export', { agent: name })}</h3>
         <p className="mt-0.5 text-xs text-fw-text-muted">
           {[job.mode ? t(job.mode === 'backup' ? 'agentTransfers.export.backup' : 'agentTransfers.export.migrate') : '',
-            t('agentTransfers.job.started', { time: formatDateTime(job.createdAt) }),
+            t('agentTransfers.job.started', { time: formatEventTime(job.createdAt) }),
             job.attempt > 1 ? t('agentTransfers.job.attempt', { attempt: job.attempt }) : ''].filter(Boolean).join(' · ')}
         </p>
       </div>
@@ -190,7 +192,7 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     </>}
     {reconnecting && isWorking(job) && <p role="status" data-transfer-reconnecting className="text-xs text-fw-text-muted">{t('agentTransfers.job.reconnecting')}</p>}
 
-    {job.state === 'ready' && <p className="text-sm text-fw-text" data-transfer-ready>{t('agentTransfers.job.ready', { size: formatBytes(job.bytes || 0), time: job.expiresAt ? formatDateTime(job.expiresAt) : '—' })}</p>}
+    {job.state === 'ready' && <p className="text-sm text-fw-text" data-transfer-ready>{t('agentTransfers.job.ready', { size: formatBytes(job.bytes || 0), time: job.expiresAt ? formatEventTime(job.expiresAt) : '—' })}</p>}
     {frozen && !isWorking(job) && job.mode !== 'backup' && <p className="text-sm text-fw-text" data-transfer-still-frozen>{t('agentTransfers.job.stillFrozen', { agent: name })}</p>}
     {failure && <div role="alert" data-transfer-failure={job.error?.code} className="text-sm text-fw-danger">
       <p>{failure.message}</p>
@@ -205,5 +207,6 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
     {error && <div role="alert" className="text-sm text-fw-danger"><p>{error.message}</p>{error.detail && <p className="mt-0.5 text-xs">{error.detail}</p>}</div>}
     {unfreeze.error?.agent === agent && <p role="alert" className="text-sm text-fw-danger">{unfreeze.error.message}</p>}
     {job.report && job.state === 'ready' && <AgentTransferReport job={job} />}
+    {dialog}
   </article>
 }

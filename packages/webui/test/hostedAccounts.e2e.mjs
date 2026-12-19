@@ -27,6 +27,7 @@ import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
@@ -301,9 +302,10 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await page.click('[data-setup-members] form button[type=submit]')
     await page.waitForSelector('[data-invite]')
     assert.match(await page.$eval('[data-invite]', element => element.textContent), /GitHub · dev/)
+    const removeSelf = answerConfirm(page, true)
     await page.click(`[data-member="${session.accountId}"] button`)
+    assert.equal(await removeSelf, members.text('members.removeSelfTitle'))
     await page.waitForFunction(text => document.querySelector('[data-setup-members] > section > [role=alert]')?.textContent === text, { timeout: 30000 }, members.text('members.error.lastMember'))
-    assert.equal(dialogs.at(-1), members.text('members.removeSelfConfirm'))
     await shot(page, 'real-setup-members')
 
     // Sign-out is offered in the mobile tools menu as well (shown here in Chinese).

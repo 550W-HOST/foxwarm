@@ -236,7 +236,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   }
   const refreshAction = (section: SetupSectionId) => (
     <button type="button" data-setup-refresh disabled={section === 'models' && savingModels} onClick={() => refreshSection(section)} title={t('management.refresh')} aria-label={t('management.refresh')}
-      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
+      className="fw-button fw-button-compact fw-button-icon">
       <RefreshCw className="h-4 w-4" />
     </button>
   )
@@ -1000,10 +1000,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
       <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
     </div>
-    <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
-      <button disabled={savingConfig} onClick={() => void saveConfig()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{savingConfig ? t('management.config.saving') : t('management.config.save')}</button>
-      <SaveFeedback section="config" result={configSaveResult} />
-    </div>
+    <SaveBar className="mt-4 shrink-0" dirty={configDirty} saving={savingConfig} saveLabel={t('management.config.save')} onSave={() => void saveConfig()}
+      onCancel={() => updateConfigYaml(configEditorText(status.config))}
+      status={configSaveResult ? <SaveFeedback section="config" result={configSaveResult} /> : undefined} />
   </div>
 
   const modelsReady = !!status && (platform !== undefined || !!platformFailed)
@@ -1036,36 +1035,34 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         </section>
       case 'mcp':
         return <section id="setup-panel-mcp" data-setup-section="mcp" className={sectionClass}>
-          <ManagementSectionActions>{refreshAction('mcp')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl"><McpServersPanel refreshRequest={panelRefresh.mcp} onFailures={onMcpFailures} /></div>
+          <div className="w-full max-w-5xl"><McpServersPanel refreshRequest={panelRefresh.mcp} onFailures={onMcpFailures} headerActions={refreshAction('mcp')} /></div>
         </section>
       case 'secrets':
         return <section id="setup-panel-secrets" data-setup-section="secrets" className={sectionClass}>
-          <ManagementSectionActions>{refreshAction('secrets')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl"><SecretsPanel refreshRequest={panelRefresh.secrets} /></div>
+          <div className="w-full max-w-5xl"><SecretsPanel refreshRequest={panelRefresh.secrets} headerActions={refreshAction('secrets')} /></div>
         </section>
       case 'members':
         if (members === undefined) return <SetupLoadState error={null} onRetry={() => {}} />
         if (!members) return <p className="p-5 text-sm text-fw-text-muted">{t('management.members.unavailable')}</p>
         return <section id="setup-panel-members" data-setup-section="members" className={sectionClass}>
           <ManagementSectionActions>{refreshAction('members')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl"><MembersPanel refreshRequest={panelRefresh.members || 0} /></div>
+          <div className="w-full max-w-5xl"><MembersPanel refreshRequest={panelRefresh.members || 0} /></div>
         </section>
       case 'transfers':
         return <section id="setup-panel-transfers" data-setup-section="transfers" className={sectionClass}>
           <ManagementSectionActions>{transferCapability && refreshAction('transfers')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl">{transferCapability ? <AgentTransfersPanel active={isActive('transfers')} capability={transferCapability} refreshRequest={panelRefresh.transfers || 0} /> : status ? <p className="text-sm text-fw-text-muted">{t('management.transfers.unavailable')}</p> : loadState}</div>
+          <div className="w-full max-w-5xl">{transferCapability ? <AgentTransfersPanel active={isActive('transfers')} capability={transferCapability} refreshRequest={panelRefresh.transfers || 0} /> : status ? <p className="text-sm text-fw-text-muted">{t('management.transfers.unavailable')}</p> : loadState}</div>
         </section>
       case 'notifications':
-        return <section id="setup-panel-notifications" data-setup-section="notifications" className={sectionClass}><div className="mx-auto w-full max-w-5xl"><NotificationSettings /></div></section>
+        return <section id="setup-panel-notifications" data-setup-section="notifications" className={sectionClass}><div className="w-full max-w-[760px]"><NotificationSettings /></div></section>
       case 'appearance':
         return <section id="setup-panel-appearance" data-setup-section="appearance" className={sectionClass}>
-          <div className="mx-auto w-full max-w-3xl space-y-7">
+          <div className="w-full max-w-[760px] space-y-7">
             {!simple && webUiSettings && onBrandingSaved && <WebUiBrandingSettings value={webUiSettings} onSaved={onBrandingSaved} />}
             <InterfaceModeSettings />
             <SpaceTimeZoneSettings />
             {appearanceActive && <section>
-              <h2 className="mb-3 text-base font-semibold text-fw-text-strong">{t('appearance.thisDevice')}</h2>
+              <h2 className="mb-3 text-fw-ui font-semibold text-fw-text-strong">{t('appearance.thisDevice')}</h2>
               <LanguageSettings />
               <ThemeManager />
               <FoxLoaderPreview />

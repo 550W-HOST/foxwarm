@@ -19,15 +19,19 @@ export interface ConfirmOptions {
    * dialog and keeps it open; success closes it.
    */
   onConfirm?: () => Promise<void> | void
+  /** Replaces "Cancel" where the verb itself is Cancel: "Keep exporting" beside "Cancel export". */
+  cancelLabel?: string
+  /** Keeps the confirming button off, for example until the object's name is typed in `body`. */
+  confirmDisabled?: boolean
 }
 
 /**
  * The in-app confirmation for irreversible actions, replacing `window.confirm`. A native modal
- * `<dialog>` keeps focus inside and makes the page inert; Cancel has the initial focus, Escape and
+ * `<dialog>` keeps focus inside and makes the page inert; Cancel (or a `data-autofocus` field) has the initial focus, Escape and
  * the backdrop cancel, and focus returns to the opener on close. Inside a retained Management
  * section it hides with the section and returns with it.
  */
-export function ConfirmDialog({ title, body, confirmLabel, tone = 'danger', onConfirm, onClose }: ConfirmOptions & { onClose: (confirmed: boolean) => void }) {
+export function ConfirmDialog({ title, body, confirmLabel, tone = 'danger', onConfirm, confirmDisabled = false, cancelLabel, onClose }: ConfirmOptions & { onClose: (confirmed: boolean) => void }) {
   const { t } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
@@ -44,7 +48,9 @@ export function ConfirmDialog({ title, body, confirmLabel, tone = 'danger', onCo
     if (!visible) return
     opener.current ??= document.activeElement
     element.showModal()
-    cancel.current?.focus()
+    // A field the confirmation needs (`data-autofocus` in the body) takes the focus; otherwise Cancel.
+    const field = element.querySelector<HTMLElement>('[data-autofocus]')
+    ;(field ?? cancel.current)?.focus()
     return () => element.close()
   }, [visible])
   // Return focus to the opener when the dialog goes away.
@@ -69,12 +75,12 @@ export function ConfirmDialog({ title, body, confirmLabel, tone = 'danger', onCo
       className="m-auto w-[min(440px,calc(100vw-32px))] max-h-[90dvh] overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface-raised p-0 text-fw-text shadow-fw-float backdrop:bg-fw-overlay/70">
       <div className="px-5 pb-4 pt-5">
         <h2 id={titleId} className="text-fw-title font-semibold text-fw-text-strong">{title}</h2>
-        {body ? <div id={bodyId} className="mt-2 break-words text-fw-ui text-fw-text">{body}</div> : null}
+        {body ? <div id={bodyId} data-confirm-dialog-body className="mt-2 break-words text-fw-ui text-fw-text">{body}</div> : null}
         {error ? <p role="alert" className="mt-3 break-words text-fw-control text-fw-danger">{error}</p> : null}
       </div>
       <div className="flex flex-wrap justify-end gap-2 px-5 pb-5">
-        <button ref={cancel} type="button" className="fw-button" disabled={busy} onClick={dismiss}>{t('common.cancel')}</button>
-        <button type="button" data-confirm-dialog-confirm aria-busy={busy || undefined} disabled={busy} onClick={() => { void confirm() }}
+        <button ref={cancel} type="button" data-confirm-dialog-cancel className="fw-button" disabled={busy} onClick={dismiss}>{cancelLabel ?? t('common.cancel')}</button>
+        <button type="button" data-confirm-dialog-confirm aria-busy={busy || undefined} disabled={busy || confirmDisabled} onClick={() => { void confirm() }}
           className={`fw-button ${tone === 'danger' ? 'fw-button-danger' : 'fw-button-primary'}`}>
           {busy ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : null}{confirmLabel}
         </button>

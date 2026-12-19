@@ -7,7 +7,6 @@ const zh: Translation<typeof en> = {
   'toolAuthorization.invalid': '已保存的策略无效。修好之前，Agent 无法回复，所有工具都不能运行：{error}',
   'toolAuthorization.editor': '工具授权 YAML 编辑器',
   'toolAuthorization.save': '保存策略',
-  'toolAuthorization.saving': '正在保存…',
   'toolAuthorization.saved': '策略已保存，从下一次工具调用起生效。',
   'toolAuthorization.savedWithWarnings': '策略已保存。{warnings}',
   'toolAuthorization.conflict': '打开后这个策略已被修改。重新加载以获取当前版本，你的编辑将被丢弃。',
