@@ -238,7 +238,9 @@ test('typing goes on during a slow send, and a send that arrived anyway leaves t
     behavior = 'lost-response'
     await type(page, 'arrived anyway')
     await send(page)
-    // The notice may already be gone when the message shows up quickly; either way the draft clears.
+    // While the POST is pending, the optimistic row and the already empty draft would pass
+    // both checks. Losing the response can remove that row before the real message arrives.
+    await until(async () => !(await sendState(page)).sending, 'the send with the lost response settled')
     await until(async () => (await timelineText(page)).includes('arrived anyway'), 'the message that arrived')
     await until(async () => await composerText(page) === '' && !await page.$(`${CHAT} [data-composer-send-failure]`), 'the draft without the delivered message')
     assert.equal((await timelineText(page)).split('arrived anyway').length - 1, 1)
