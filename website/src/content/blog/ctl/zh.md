@@ -90,7 +90,7 @@ ctl memory edit notes.md --old-text @old --new-text @new
 一种做法是把这些猜法都收下，加别名、接受缩写。我们没有这么做：每条命令只有一种写法，规则和文档才清楚；接受缩写的话，以后加一个新选项，可能会悄悄改变一条旧命令的含义。所以我们改的是报错，目标是让模型**重试一次就能成功**：
 
 - 复数名词直接提示对应的命令：`sessions list` → `session list`；
-- 不认识的选项，提示以它开头或拼写接近的选项：`--old` → `--old-text`；
+- 不认识的选项，提示以它开头或拼写接近的选项：`--session` → `--session-id`；
 - 多出来的位置参数，说明这条命令有哪些位置参数、每个被填成了什么。
 
 另外，被调用最多、又常常要先查 `--help` 的几条命令（`node copy`、`node select`、`history recall`、`skill load`、`session view`、`tool search`），我们把用法直接写进了 `ctl` 的描述里。描述每次请求都要带，所以只放这几条。
