@@ -3,7 +3,9 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'systemWebhooks.intro': '每个 Webhook 都是管理 › 配置文件中的一个访问身份。',
-  'systemWebhooks.summary': '{webhooks} 个 Webhook · {attention} 个需要处理',
+  'systemWebhooks.summary': '{webhooks} · {attention}',
+  'systemWebhooks.summary.webhooks': '{value} 个 Webhook',
+  'systemWebhooks.summary.attention': '{value} 个需要处理',
   'systemWebhooks.empty': '还没有 Webhook。在管理 › 配置文件中添加一个带 {surface} 入口的身份，即可接收来自 GitHub、Cloudflare 或你自己的工具的事件。',
   'systemWebhooks.noDeliveries': '尚未收到投递',
   'systemWebhooks.sessionUnavailable': '会话不可用',

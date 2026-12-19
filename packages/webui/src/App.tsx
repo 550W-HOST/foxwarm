@@ -175,10 +175,11 @@ const snapCenterToPointer: Modifier = ({ activatorEvent, draggingNodeRect, trans
   }
 }
 
-function LazyViewFallback({ label = 'Loading…' }: { label?: string }) {
+function LazyViewFallback({ label }: { label?: string }) {
+  useI18n()
   return (
     <div className="flex h-full min-h-0 items-center justify-center bg-fw-surface-sunken px-6 text-center text-sm text-fw-text-muted dark:bg-fw-canvas-edge dark:text-fw-text-muted">
-      <FoxPaneLoader label={label} />
+      <FoxPaneLoader label={label ?? t('common.loading')} />
     </div>
   )
 }
@@ -1685,8 +1686,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       body: JSON.stringify(buildAgentCreationBody(agentId, settings)),
     })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(data.error || 'Failed to create agent')
-    if (!data.sessionId) throw new Error('Missing sessionId in create response')
+    if (!res.ok || !data.sessionId) throw new Error(data.error || t('agentCreation.error.createAgent'))
     await Promise.all([fetchSessions(), fetchAgents()])
     openChatTab(data.sessionId)
   }
@@ -1700,8 +1700,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     const data = await res.json().catch(() => ({}))
     // The Agent was frozen for a transfer after this page read it: New session then shows the freeze.
     if (res.status === 409 && data.code === 'agent_frozen') { notifyAgentsChanged(); throw new Error(t('agentCreation.frozen')) }
-    if (!res.ok) throw new Error(data.error || 'Failed to create session')
-    if (!data.sessionId) throw new Error('Missing sessionId in create response')
+    if (!res.ok || !data.sessionId) throw new Error(data.error || t('agentCreation.error.createSession'))
     await fetchSessions()
     openChatTab(data.sessionId)
   }
@@ -1898,10 +1897,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
 
     // A restored tab for master connects only once master is known to be offered; otherwise it is closed.
-    if (!nodeTargetAllowed(normalizeNodeId(tab.nodeId), masterState)) return <LazyViewFallback label="Loading terminal…" />
+    if (!nodeTargetAllowed(normalizeNodeId(tab.nodeId), masterState)) return <LazyViewFallback label={t('terminal.loading')} />
 
     return (
-      <Suspense fallback={<LazyViewFallback label="Loading terminal…" />}>
+      <Suspense fallback={<LazyViewFallback label={t('terminal.loading')} />}>
         <TerminalView
           key={tab.id}
           initialCwd={tab.cwd}
@@ -2004,11 +2003,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         : (
           <div className="flex h-full items-center justify-center bg-fw-surface-sunken text-center text-sm text-fw-text-muted dark:bg-fw-canvas-edge">
             <div className="max-w-sm space-y-3 px-6">
-              <div className="text-base font-medium text-fw-text-strong">Start a conversation</div>
-              <div>Pick a Session from the list, or start a new one here.</div>
+              <div className="text-base font-medium text-fw-text-strong">{t('workbench.empty.title')}</div>
+              <div>{t('workbench.empty.body')}</div>
               <button type="button" data-empty-pane-new-session onClick={handleQuickCreateSession}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:bg-fw-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring">
-                <Plus className="h-4 w-4" aria-hidden="true" /> New session
+                <Plus className="h-4 w-4" aria-hidden="true" /> {t('workbench.empty.newSession')}
               </button>
             </div>
           </div>
@@ -2275,7 +2274,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             <button
               type="button"
               onClick={() => setFirstRunSecretNotice(null)}
-              aria-label="Dismiss"
+              aria-label={t('workbench.dismissNotice')}
               className="rounded px-1.5 py-0.5 font-medium hover:bg-fw-hover"
             >
               ×
@@ -2306,7 +2305,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // so nothing can be started before the first save creates the welcome Session.
   if (setupOobe) {
     const firstRun = (
-      <Suspense fallback={<LazyViewFallback label="Loading setup…" />}>
+      <Suspense fallback={<LazyViewFallback label={t('workbench.loadingManagement')} />}>
         <SetupView
           forced
           showBrand={!windowFramed}

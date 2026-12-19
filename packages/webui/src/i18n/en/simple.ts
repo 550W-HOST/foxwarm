@@ -87,7 +87,7 @@ export default {
   'simple.reminders.repeat.weekly': '{day}, {time}',
   'simple.reminders.repeat.monthly': 'Monthly, day {day}, {time}',
   'simple.reminders.repeat.hourly': 'Every hour',
-  'simple.reminders.repeat.minutes': 'Every {count} minutes',
+  'simple.reminders.repeat.minutes': { one: 'Every minute', other: 'Every {count} minutes' },
   'simple.reminders.repeat.custom': 'Repeats',
   'simple.reminders.day.0': 'Sundays',
   'simple.reminders.day.1': 'Mondays',

@@ -160,7 +160,9 @@ export default {
   'systemOverview.counter.toolCalls': 'tool calls',
   'systemOverview.counter.providerErrors': 'provider errors',
   'systemOverview.counter.denied': 'denied',
-  'systemOverview.counter.secondary': '{asked} asked · {inputs} inputs · {messages} messages',
+  'systemOverview.counter.secondary': '{asked} asked · {inputs} · {messages}',
+  'systemOverview.counter.inputs': { one: '{value} input', other: '{value} inputs' },
+  'systemOverview.counter.messages': { one: '{value} message', other: '{value} messages' },
   'systemOverview.counter.openUsage': 'Show Usage',
   'systemOverview.counter.openActivity': 'Show Activity',
 } as const

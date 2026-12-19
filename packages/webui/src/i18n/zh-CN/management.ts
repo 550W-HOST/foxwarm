@@ -3,6 +3,7 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'management.title': '管理中心',
+  'management.columnTitle': '管理中心',
   'management.navigation': '管理中心分区',
   'management.search': '搜索设置和页面',
   'management.search.clear': '清除搜索',

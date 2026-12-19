@@ -359,7 +359,7 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
         </div>
         <div className="text-xs text-fw-text-muted" data-system-summary="timers">
           {zone && <TimeZoneLabel zone={zone} className="mr-3 inline-block" />}
-          {rich('systemTimers.summary', { timers: <strong className="font-semibold tabular-nums text-fw-text-strong">{timers.length}</strong>, paused: <strong className="font-semibold tabular-nums text-fw-text-strong">{pausedCount}</strong>, failing: <strong className="font-semibold tabular-nums text-fw-text-strong">{failingCount}</strong> })}
+          {rich('systemTimers.summary', { count: timers.length, timers: <strong className="font-semibold tabular-nums text-fw-text-strong">{timers.length}</strong>, paused: <strong className="font-semibold tabular-nums text-fw-text-strong">{pausedCount}</strong>, failing: <strong className="font-semibold tabular-nums text-fw-text-strong">{failingCount}</strong> })}
         </div>
       </div>
       {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}

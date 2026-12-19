@@ -77,7 +77,7 @@ const zh: Translation<typeof en> = {
   'tasks.create.close': '关闭',
   'tasks.create.closeLabel': '关闭新建任务',
   'tasks.create.title': '标题',
-  'tasks.create.owner': '负责的会话',
+  'tasks.create.owner': '负责人',
   'tasks.create.notify': '通知负责人',
   'tasks.create.submit': '创建任务',
   'tasks.create.creating': '正在创建…',

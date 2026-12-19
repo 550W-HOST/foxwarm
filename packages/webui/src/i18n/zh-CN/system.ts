@@ -99,7 +99,7 @@ const zh: Translation<typeof en> = {
   'system.usagePie.globalTitle': '现有会话的对话轮次共 {tokens} token',
   'system.usagePie.loadedTitle': '已加载 {tokens} token',
   'system.usagePie.unavailable': 'Token 用量不可用',
-  'system.usagePie.turns': '对话轮次',
+  'system.usagePie.conversationTokens': '对话 token',
   'system.usagePie.scope': '现有会话的对话轮次。管理 › 用量统计所有模型请求。',
 }
 

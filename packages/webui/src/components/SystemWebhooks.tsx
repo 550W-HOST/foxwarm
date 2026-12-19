@@ -196,7 +196,10 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
           <div className="flex flex-wrap items-center justify-between gap-3 px-1">
             <p className="text-xs text-fw-text-muted">{t('systemWebhooks.intro')}</p>
             <div className="text-xs text-fw-text-muted" data-system-summary="webhooks">
-              {rich('systemWebhooks.summary', { webhooks: <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong>, attention: <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> })}
+              {rich('systemWebhooks.summary', {
+                webhooks: rich('systemWebhooks.summary.webhooks', { count: webhooks.length, value: <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong> }),
+                attention: rich('systemWebhooks.summary.attention', { count: attention, value: <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> }),
+              })}
             </div>
           </div>
           {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}

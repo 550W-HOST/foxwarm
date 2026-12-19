@@ -29,6 +29,8 @@ export default {
   'agentCreation.error.agentIdRequired': 'Agent ID is required.',
   'agentCreation.error.agentIdCharacters': 'Use only letters, numbers, hyphens, and underscores.',
   'agentCreation.error.sessionIdSlash': 'Session ID cannot contain “/”.',
+  'agentCreation.error.createAgent': 'Failed to create agent',
+  'agentCreation.error.createSession': 'Failed to create session',
 
   'agentCreation.settings.identity': 'Name and description',
   'agentCreation.settings.displayName': 'Display name',

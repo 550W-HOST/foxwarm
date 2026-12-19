@@ -466,7 +466,11 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
           <button type="button" data-alert={(counters.providerErrors || 0) > 0} onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.providerErrors || 0)}</b><span>{t('systemOverview.counter.providerErrors')}</span></button>
           <button type="button" data-alert={(counters.denied || 0) > 0} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' })} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.denied || 0)}</b><span>{t('systemOverview.counter.denied')}</span></button>
         </div>
-        <div className="ov-secondary">{t('systemOverview.counter.secondary', { asked: formatCount(counters.asked || 0), inputs: formatCount(counters.inputs || 0), messages: formatCount(counters.messages || 0) })}</div>
+        <div className="ov-secondary">{t('systemOverview.counter.secondary', {
+          asked: formatCount(counters.asked || 0),
+          inputs: t('systemOverview.counter.inputs', { count: counters.inputs || 0, value: formatCount(counters.inputs || 0) }),
+          messages: t('systemOverview.counter.messages', { count: counters.messages || 0, value: formatCount(counters.messages || 0) }),
+        })}</div>
       </div>
     </div>
   </div>

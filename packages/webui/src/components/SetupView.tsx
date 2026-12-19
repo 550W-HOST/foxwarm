@@ -826,7 +826,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           height="100%"
           modelUri={platform ? HOSTED_MODELS_YAML_MODEL_URI : MODELS_YAML_MODEL_URI}
           focusRequest={modelsEditorFocusRequest}
-          ariaLabel="Models YAML editor"
+          ariaLabel={t('setup.models.yamlEditor')}
         />
       </div>
 

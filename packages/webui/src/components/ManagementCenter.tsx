@@ -388,7 +388,8 @@ export default function ManagementCenter({
       <WorkbenchHeaderDragArea className="flex h-12 shrink-0 items-center gap-1.5 px-2.5">
         {workbench && tabClose}
         {tabIcon(<LayoutDashboard className="h-4 w-4" />)}
-        <span data-workbench-pane-drag-blank className="min-w-0 flex-1 text-[13px] font-semibold leading-4 text-fw-text-strong">{title}</span>
+        {/* The 212px column fits one line; English uses a shorter name than the tab title. */}
+        <span data-workbench-pane-drag-blank data-management-column-title className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-4 text-fw-text-strong" title={title}>{simple ? title : t('management.columnTitle')}</span>
         <button type="button" title={t('management.collapseNavigation')} aria-label={t('management.collapseNavigation')} onClick={() => { setNavHidden(true); writeStored(NAV_HIDDEN_KEY, '1') }}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><PanelLeftClose className="h-4 w-4" /></button>
       </WorkbenchHeaderDragArea>

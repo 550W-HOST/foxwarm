@@ -1,5 +1,5 @@
-// Management › MCP, Tool authorization, Secrets and Logs in English and Chinese, on a desktop and
-// a phone viewport. Expected text comes from the catalogs; server-produced text stays as received.
+// Management pages, workbench surfaces and first run in English and Chinese, on a desktop and a
+// phone viewport. Expected text comes from the catalogs; server-produced text stays as received.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { catalog } from './i18nCatalog.mjs'
@@ -73,6 +73,125 @@ test('MCP, Tool authorization, Secrets and Logs follow the chosen language', asy
         const toolbar = await page.$$eval('[data-logs-toolbar] button', nodes => nodes.map(node => node.textContent.trim()))
         assert.deepEqual(toolbar, ['logs.older', 'logs.newer', 'logs.latest', 'logs.jump'].map(key => logs.text(key)))
         await capture('logs', 'Logs toolbar')
+      }
+    }
+  } catch (error) {
+    await host.retainDiagnostics()
+    throw error
+  } finally {
+    await host.cleanup()
+  }
+})
+
+const WORKBENCH_STATE = 'foxwarm_workbench_state_v4'
+const layoutWith = tabsById => {
+  const root = { id: 'pane-language', kind: 'pane', tabIds: Object.keys(tabsById), activeTabId: Object.keys(tabsById)[0] ?? null, collapsed: false }
+  return JSON.stringify({ state: { version: 4, tabsById, root, focusedPaneId: root.id, recentPaneIds: [root.id] }, version: 1 })
+}
+
+test('terminal, Code placeholder, empty workbench, theme preview and New session follow the chosen language', async () => {
+  const host = await createHostFixture('workbench-language')
+  try {
+    await host.start()
+    await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
+    await host.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await host.openApp()
+    page.setDefaultTimeout(20_000)
+    const textOf = selector => page.$eval(selector, node => node.textContent.trim())
+    const restart = async (locale, layout, hash = '') => {
+      // Leave the app first: an open WebUI saves its own layout as it unloads.
+      await page.goto(host.origin + '/vscode-web/', { waitUntil: 'domcontentloaded' })
+      await page.evaluate((value, key, state) => {
+        localStorage.setItem('foxwarm_locale_v1', value)
+        if (state) localStorage.setItem(key, state)
+      }, locale, WORKBENCH_STATE, layout ?? null)
+      await page.goto(host.origin + '/' + hash, { waitUntil: 'domcontentloaded' })
+      await waitForWebUiReady(page)
+      await page.waitForFunction(value => document.documentElement.lang === value, {}, locale)
+    }
+
+    for (const locale of ['en', 'zh-CN']) {
+      const terminal = await catalog('terminal', locale)
+      const nodes = await catalog('nodes', locale)
+      const workbench = await catalog('workbench', locale)
+      const appearance = await catalog('appearance', locale)
+      const management = await catalog('management', locale)
+      const sidebar = await catalog('sidebar', locale)
+      const agentCreation = await catalog('agentCreation', locale)
+      for (const [device, viewport] of Object.entries(viewports)) {
+        await page.setViewport(viewport)
+        const capture = (journey, step, caption) => shot(page, { journey, step, caption, name: `${step}-${locale}-${device}` })
+
+        // The terminal header: a status word, the Node and the process, localized controls.
+        await restart(locale, layoutWith({ 'terminal:language': { id: 'terminal:language', type: 'terminal', nodeId: 'master', cwd: '/', title: '/' } }), '#tab/terminal:language')
+        await page.waitForSelector('[data-terminal-status="ready"]')
+        assert.equal(await textOf('[data-terminal-status]'), terminal.text('terminal.status.ready'))
+        assert.equal(await textOf('[data-terminal-node="master"]'), terminal.text('terminal.node', { node: 'master' }))
+        assert.equal(await page.$eval('[data-terminal-kill]', node => node.getAttribute('aria-label')), nodes.text('nodes.terminals.kill'))
+        await capture('J14', 'terminal', 'Terminal header')
+
+        if (device === 'desktop') {
+          // A pane without tabs.
+          await restart(locale, layoutWith({}))
+          await page.waitForSelector('[data-empty-pane-new-session]')
+          assert.equal(await textOf('[data-empty-pane-new-session]'), workbench.text('workbench.empty.newSession'))
+          await capture('J16', 'empty-workbench', 'A pane without tabs')
+
+          await page.click(`button[aria-haspopup="dialog"]:is([aria-label="${sidebar.text('sidebar.newSession')}"], [aria-label="${sidebar.text('sidebar.newSessionOptions')}"])`)
+          await page.waitForSelector('#creation-dialog-title')
+          assert.equal(await textOf('#creation-dialog-title'), agentCreation.text('agentCreation.title.session'))
+          await capture('J03', 'new-session', 'New session dialog')
+          await page.keyboard.press('Escape')
+
+          await page.evaluate(() => { location.hash = 'tab/manage:appearance' })
+          await page.waitForSelector('[data-management-column-title]')
+          assert.equal(await textOf('[data-management-column-title]'), management.text('management.columnTitle'))
+          const titleLines = await page.$eval('[data-management-column-title]', node => Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight)))
+          assert.equal(titleLines, 1, 'the column title fits one line')
+        } else {
+          await page.evaluate(() => { location.hash = 'tab/manage:appearance' })
+        }
+
+        // The theme preview's sample workbench and its parallel footer actions.
+        await page.waitForSelector('[data-theme-preview]')
+        await page.click('[data-theme-preview]')
+        await page.waitForSelector('[data-theme-preview-dialog] [data-theme-workbench-preview]')
+        assert.equal(await page.$eval('[data-theme-workbench-preview]', node => node.getAttribute('aria-label')), appearance.text('appearance.sample.label'))
+        assert.match(await page.$eval('[data-theme-workbench-preview]', node => node.textContent), new RegExp(appearance.text('appearance.sample.composer')))
+        await capture('J10', 'theme-preview', 'Theme preview')
+        await page.keyboard.press('Escape')
+
+        // The Code placeholder is served by Main outside the bundle and picks the language itself.
+        await page.goto(host.origin + '/vscode-web/', { waitUntil: 'domcontentloaded' })
+        await page.waitForFunction(value => document.documentElement.lang === value, {}, locale)
+        const heading = await page.$eval('h1', node => node.innerText.trim())
+        assert.equal(heading, locale === 'zh-CN' ? 'Code 未安装' : 'Code is not installed')
+        await capture('J14', 'code-missing', 'Code is not installed')
+      }
+    }
+  } catch (error) {
+    await host.retainDiagnostics()
+    throw error
+  } finally {
+    await host.cleanup()
+  }
+})
+
+test('first run follows the chosen language', async () => {
+  const host = await createHostFixture('first-run-language')
+  try {
+    await host.start()
+    const page = await host.openApp()
+    for (const locale of ['en', 'zh-CN']) {
+      const setup = await catalog('setup', locale)
+      await page.evaluate(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+      for (const [device, viewport] of Object.entries(viewports)) {
+        await page.setViewport(viewport)
+        await page.goto(host.origin + '/', { waitUntil: 'domcontentloaded' })
+        await waitForWebUiReady(page)
+        await page.waitForSelector('#setup-first-run-title')
+        assert.equal(await page.$eval('#setup-first-run-title', node => node.textContent.trim()), setup.text('setup.firstRun.title'))
+        await shot(page, { journey: 'J01', step: 'first-run', caption: 'First run', name: `first-run-${locale}-${device}` })
       }
     }
   } catch (error) {

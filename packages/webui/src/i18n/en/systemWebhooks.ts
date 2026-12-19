@@ -1,7 +1,9 @@
 // System › Webhooks (SystemWebhooks, systemWebhooks.ts). Shared field labels come from `systemTimers`.
 export default {
   'systemWebhooks.intro': 'Each webhook is an access identity in Management › Config file.',
-  'systemWebhooks.summary': '{webhooks} webhooks · {attention} need attention',
+  'systemWebhooks.summary': '{webhooks} · {attention}',
+  'systemWebhooks.summary.webhooks': { one: '{value} webhook', other: '{value} webhooks' },
+  'systemWebhooks.summary.attention': { one: '{value} needs attention', other: '{value} need attention' },
   'systemWebhooks.empty': 'No webhooks yet. Add an identity with a {surface} surface in Management › Config file to receive events from GitHub, Cloudflare or your own tools.',
   'systemWebhooks.noDeliveries': 'No deliveries yet',
   'systemWebhooks.sessionUnavailable': 'Session unavailable',

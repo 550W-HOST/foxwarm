@@ -162,7 +162,9 @@ const zh: Translation<typeof en> = {
   'systemOverview.counter.toolCalls': '工具调用',
   'systemOverview.counter.providerErrors': 'Provider 错误',
   'systemOverview.counter.denied': '已拒绝',
-  'systemOverview.counter.secondary': '审批 {asked} · 输入 {inputs} · 消息 {messages}',
+  'systemOverview.counter.secondary': '审批 {asked} · {inputs} · {messages}',
+  'systemOverview.counter.inputs': '输入 {value}',
+  'systemOverview.counter.messages': '消息 {value}',
   'systemOverview.counter.openUsage': '显示用量',
   'systemOverview.counter.openActivity': '显示活动',
 }

@@ -154,6 +154,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Policy (tool authorization) / expanded rules | 策略 / 展开后的规则 | Proposed |
 | Detected values / Dismiss (a detection) | 检测到的值 / 忽略 | Proposed |
 | Older / Newer / Latest · Live (Logs) | 较早 / 较新 / 最新 · 实时 | Proposed |
+| Ready / Exited (a terminal) | 就绪 / 已退出 | Proposed |
+| Web keyboard / Native keyboard (terminal) | 网页键盘 / 系统键盘 | Proposed |
+| Conversation tokens (the usage pie's total) | 对话 token | Proposed |
 
 ## Style
 

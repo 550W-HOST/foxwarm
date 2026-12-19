@@ -51,6 +51,7 @@ import systemTimers from './systemTimers'
 import systemUsage from './systemUsage'
 import systemWebhooks from './systemWebhooks'
 import tasks from './tasks'
+import terminal from './terminal'
 import toolAuthorization from './toolAuthorization'
 import timeline from './timeline'
 import tools from './tools'
@@ -59,6 +60,6 @@ import workbench from './workbench'
 import type { EnglishCatalog } from '../en'
 import type { Translation } from '../types'
 
-const zhCN: Translation<EnglishCatalog> = { ...accounts, ...agentCreation, ...agentTransfers, ...agentTransferImport, ...appearance, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...login, ...logs, ...mcp, ...management, ...members, ...previews, ...nodeSetup, ...nodes, ...notifications, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...secrets, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...toolAuthorization, ...timeline, ...tools, ...turnRail, ...workbench }
+const zhCN: Translation<EnglishCatalog> = { ...accounts, ...agentCreation, ...agentTransfers, ...agentTransferImport, ...appearance, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...login, ...logs, ...mcp, ...management, ...members, ...previews, ...nodeSetup, ...nodes, ...notifications, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...secrets, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...terminal, ...toolAuthorization, ...timeline, ...tools, ...turnRail, ...workbench }
 
 export default zhCN

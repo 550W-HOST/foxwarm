@@ -328,6 +328,12 @@ test('Chinese sign-in follows the browser-local choice through the hosted token 
     await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
     await page.goto(`${origin}/nested/login.html`)
     assert.equal(await page.title(), '登录 · Foxwarm')
+    // An empty submit shows the page's own message, not the browser's validation bubble.
+    await page.click('#submit')
+    const zh = await catalog('login', 'zh-CN')
+    await page.waitForFunction(text => document.getElementById('error')?.textContent === text, {}, zh.text('login.enterToken'))
+    assert.equal(await page.$eval('#loginForm', form => form.noValidate), true)
+    assert.equal(await page.$eval('#token', input => input.getAttribute('aria-invalid')), 'true')
     assert.equal(await page.$eval('#tokenHint code', el => el.textContent), 'foxwarmctl link')
     await page.click('#reveal')
     assert.equal(await page.$eval('#reveal', button => button.getAttribute('aria-label')), '隐藏令牌')

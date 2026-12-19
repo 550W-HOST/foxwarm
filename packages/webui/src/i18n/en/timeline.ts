@@ -54,7 +54,7 @@ export default {
   'timeline.activity.childSessions': { one: '{count} child session', other: '{count} child sessions' },
   'timeline.activity.sent': '{count} sent',
   'timeline.activity.received': '{count} received',
-  'timeline.activity.worked': 'Worked {duration}',
+  'timeline.activity.worked': 'Worked for {duration}',
   'timeline.activity.waited': 'Waited {duration}',
   'timeline.activity.elapsed': 'Elapsed {duration}',
   'timeline.activity.steps': { one: '{count} step', other: '{count} steps' },

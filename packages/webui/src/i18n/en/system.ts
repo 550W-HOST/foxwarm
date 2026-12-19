@@ -98,6 +98,7 @@ export default {
   'system.usagePie.globalTitle': '{tokens} tokens in conversation turns of existing sessions',
   'system.usagePie.loadedTitle': '{tokens} loaded tokens',
   'system.usagePie.unavailable': 'Token usage unavailable',
-  'system.usagePie.turns': 'Conversation turns',
+  // Above the token total, so it names the unit.
+  'system.usagePie.conversationTokens': 'Conversation tokens',
   'system.usagePie.scope': 'Conversation turns of existing sessions. Management › Usage counts every model request.',
 } as const

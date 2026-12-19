@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import {
   Alias,
   Document,
@@ -460,13 +461,13 @@ export async function createUniqueSecret(
         return {
           ok: false,
           locked: true,
-          error: typeof data?.error === 'string' ? data.error : 'The secret store is locked.',
+          error: typeof data?.error === 'string' ? data.error : t('setup.secret.locked'),
         }
       }
       return {
         ok: false,
         locked: false,
-        error: typeof data?.error === 'string' ? data.error : `Failed to save secret (${res.status}).`,
+        error: typeof data?.error === 'string' ? data.error : t('setup.secret.saveFailed', { status: res.status }),
       }
     } catch (err) {
       return {
@@ -476,7 +477,7 @@ export async function createUniqueSecret(
       }
     }
   }
-  return { ok: false, locked: false, error: 'Could not find a free secret name.' }
+  return { ok: false, locked: false, error: t('setup.secret.noFreeName') }
 }
 
 export function maskApiKey(value: string | undefined | null): { kind: 'secret' | 'key' | 'placeholder' | 'none'; text: string } {

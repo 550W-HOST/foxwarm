@@ -130,8 +130,8 @@ export default {
   // Also in this file
   'setup.models.alsoTitle': 'Also in this file',
   'setup.models.alsoSub': 'Edit these in YAML.',
-  'setup.models.alsoFailover': 'Failover route {name} ({count} targets)',
-  'setup.models.alsoSessionHash': 'Session-hash route {name} ({count} targets)',
+  'setup.models.alsoFailover': { one: 'Failover route {name} ({count} target)', other: 'Failover route {name} ({count} targets)' },
+  'setup.models.alsoSessionHash': { one: 'Session-hash route {name} ({count} target)', other: 'Session-hash route {name} ({count} targets)' },
   'setup.models.alsoExtraFields': 'Custom provider fields ({providers})',
   'setup.models.alsoDefaults': 'Global defaults ({fields})',
   'setup.models.alsoOther': '{key}',
@@ -178,7 +178,7 @@ export default {
   'setup.models.sheet.emptyRetry': 'Retry',
   'setup.models.sheet.idleCompact': 'Idle compaction',
   'setup.models.sheet.idleOff': 'Off',
-  'setup.models.sheet.idleAfter': 'After {minutes} minutes',
+  'setup.models.sheet.idleAfter': { one: 'After {count} minute', other: 'After {count} minutes' },
   'setup.models.sheet.historyReasoningField': 'History reasoning field',
   'setup.models.sheet.ctxBuiltinHint': 'Built-in: {value}.',
   'setup.models.sheet.ctxLongHint': 'Built-in: {value}. Requests above it are billed at the long-context price.',
@@ -290,4 +290,9 @@ export default {
   'setup.firstRun.pastePlaceholder': 'Paste an API key, URL or curl command',
   'setup.firstRun.editYamlInstead': 'Edit YAML instead',
   'setup.firstRun.backToServices': 'Back to services',
+  'setup.models.yamlEditor': 'Models YAML editor',
+  // Saving a pasted API key as a secret while adding a provider.
+  'setup.secret.locked': 'The secret store is locked.',
+  'setup.secret.saveFailed': 'Failed to save secret ({status}).',
+  'setup.secret.noFreeName': 'Could not find a free secret name.',
 } as const

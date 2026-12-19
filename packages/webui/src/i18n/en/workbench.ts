@@ -94,4 +94,13 @@ export default {
   'workbench.drag.droppedOver': 'Draggable item {item} was dropped over droppable area {target}',
   'workbench.drag.dropped': 'Draggable item {item} was dropped.',
   'workbench.drag.cancelled': 'Dragging was cancelled. Draggable item {item} was dropped.',
+
+  // A pane without tabs.
+  'workbench.empty.title': 'Start a conversation',
+  'workbench.empty.body': 'Pick a session from the list, or start a new one here.',
+  'workbench.empty.newSession': 'New session',
+  'workbench.loadingManagement': 'Loading Management Center…',
+  'workbench.dismissNotice': 'Dismiss',
+  'workbench.code.noResponse': 'Code did not respond to the open request.',
+  'workbench.code.openFailed': 'Code open request failed.',
 } as const

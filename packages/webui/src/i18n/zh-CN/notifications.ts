@@ -22,6 +22,10 @@ const zh: Translation<typeof en> = {
   'notifications.questions.offHint': '提问仍会显示在会话列表和对话里。',
   'notifications.idle.title': '会话空闲时',
   'notifications.idle.lead': '想在会话完成工作时收到通知，请在该会话的菜单里开启「空闲时通知」。',
+  'notifications.browser.idle': '会话已空闲',
+  'notifications.browser.failed': '请求失败',
+  'notifications.browser.approval': '需要审批',
+  'notifications.browser.question': '有问题等你回答',
 }
 
 export default zh
