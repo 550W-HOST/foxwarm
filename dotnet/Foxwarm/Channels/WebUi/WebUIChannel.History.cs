@@ -32,17 +32,28 @@ internal sealed partial class WebUIChannel
                     );
                 }
                 if (
-                    body.Any(pair => pair.Key != "suffix")
+                    body.Any(pair => pair.Key is not ("suffix" or "displayName"))
                     || body.ContainsKey("suffix") && body["suffix"] is not JsonValue
                 )
                     return Results.BadRequest(new JsonObject { ["error"] = "Invalid fork suffix" });
+                // The WebUI names the fork after its source in the user's language; a fork's
+                // inherited first input never receives an automatic title.
+                if (body.ContainsKey("displayName") && body["displayName"] is not JsonValue)
+                    return Results.BadRequest(new JsonObject { ["error"] = "Invalid fork name" });
+                var displayName = SessionWait.Text(body["displayName"])?.Trim() is { Length: > 0 } named
+                    ? named
+                    : null;
                 try
                 {
                     using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
                     if (use is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                     parent = use.Owner;
-                    var child = await sessions.ForkAsync(parent, SessionWait.Text(body["suffix"]));
+                    var child = await sessions.ForkAsync(
+                        parent,
+                        SessionWait.Text(body["suffix"]),
+                        displayName: displayName
+                    );
                     return Forked(child.Id);
                 }
                 catch (CommittedSessionCreationException error) when (error.SessionId is { } childId

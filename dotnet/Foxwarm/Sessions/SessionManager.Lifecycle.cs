@@ -49,7 +49,8 @@ internal sealed partial class SessionManager
     public async Task<SessionOwner> ForkAsync(
         SessionOwner parent,
         string? suffix = null,
-        bool childMode = false
+        bool childMode = false,
+        string? displayName = null
     )
     {
         ExternalRuntimeState.RequireFoxwarm(parent, "Fork");
@@ -66,7 +67,14 @@ internal sealed partial class SessionManager
         try
         {
             return (
-                await ForkLockedAsync(parent, suffix, childMode, null, null, userInitiated: true)
+                await ForkLockedAsync(
+                    parent,
+                    suffix,
+                    childMode,
+                    displayName,
+                    null,
+                    userInitiated: true
+                )
             ).Owner;
         }
         finally
