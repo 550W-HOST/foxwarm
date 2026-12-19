@@ -1530,7 +1530,9 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       showCommentary={showCommentary}
       activityDetails={overrideView !== undefined}
       searchTarget={nestedSearchTarget}
-      showUsageBadge={overrideView ? false : nextNestedDepth > 0 ? false : showUsageBadge}
+      // Expanded CTX-BLOCK archive messages follow the same usage-badge preference and rules as
+      // active history. Activity detail transcripts stay badge-free.
+      showUsageBadge={overrideView ? false : showUsageBadge}
       showTimeDividers={false}
       showUserMessageMetadata={showUserMessageMetadata}
       onOpenCodeFile={onOpenCodeFile}

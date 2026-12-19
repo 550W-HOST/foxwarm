@@ -159,7 +159,7 @@ Only controls use the pointer: the badge or total that toggles the panel and the
 
 - Optional `renderMessageFooter` receives the side of the final rendered message, after grouping/activity projection, and renders immediately below it. Direct-user bubbles use the right side; activity, tool/model/system and empty timelines use the left. The queue-footer placement contract is owned by [Chat bottom status](./webui-chat.md#d-chat-bottom-status-layout).
 - Consumed by a parent chat view that passes the `messages` array and display preferences (`isMobile`, `timelineView`, `showUsageBadge`, `showUserMessageMetadata`).
-- Also reused by Chat for render-only queued preview messages below runtime status; queued previews explicitly disable time dividers and never enter committed history. Nested CTX previews also have no time dividers, while the top-level committed timeline derives them independently of tool-group expansion.
+- Also reused by Chat for render-only queued preview messages below runtime status; queued previews explicitly disable time dividers and never enter committed history. Nested CTX previews inherit the parent's usage-badge preference (unless they are Activity detail transcripts) and have no time dividers, while the top-level committed timeline derives them independently of tool-group expansion.
 - Requires the current `sessionId` prop for CTX-BLOCK expansion fetches: `GET /api/sessions/:sessionId/context-blocks/:blockId/expand`.
 - Delegates tool rendering to `ToolTimelineItems` components which handle individual tool call/response display.
 - Relies on `chatShared` for markdown rendering, link handling, and message classification utilities shared across the chat UI.

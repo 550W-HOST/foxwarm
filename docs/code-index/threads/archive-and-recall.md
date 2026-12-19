@@ -41,7 +41,7 @@ Owns durable raw-message and block archives, lineage, the optional Vector derive
 
 ## WebUI expansion
 
-The WebUI block endpoint expands exactly one layer into structured timeline messages. A block backed by lower-level blocks returns child CTX-BLOCK messages; a message-backed/L1 block returns raw archive messages. Parent and immediate source records are loaded once and shared by structured output plus the compatible text formatter. Expansion is local read-only UI state and never changes history, queue, or broadcasts.
+The WebUI block endpoint expands exactly one layer into structured timeline messages. A block backed by lower-level blocks returns child CTX-BLOCK messages; a message-backed/L1 block returns raw archive messages. Expanded messages keep their `__meta` model, usage and timing attribution, so the nested timeline shows the same request usage badge as active history. Parent and immediate source records are loaded once and shared by structured output plus the compatible text formatter. Expansion is local read-only UI state and never changes history, queue, or broadcasts.
 
 ## Modules and units
 
