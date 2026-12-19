@@ -29,6 +29,14 @@ const foxwarmColors = Object.fromEntries([
   'terminal-foreground', 'terminal-cursor', 'terminal-selection',
 ].map(name => [name, foxwarmColor(name)]))
 
+// Token utilities: `<utility>-fw-<role>` reads the active theme's value. The variables come from
+// the theme runtime (`themeVariantCssVariables`) or are derived from them in `index.css` `:root`.
+const foxwarmHeights = {
+  'fw-control': 'var(--foxwarm-control-height-px)',
+  'fw-control-compact': 'var(--foxwarm-control-compact-height)',
+  'fw-menu-item': 'var(--foxwarm-menu-item-height)',
+}
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -43,6 +51,29 @@ export default {
         'fw-ui': ['var(--foxwarm-ui-font-family)'],
         'fw-message': ['var(--foxwarm-message-font-family)'],
         'fw-code': ['var(--foxwarm-code-font-family)'],
+      },
+      // Size keys don't collide with `fw` color names, so `text-fw-small` and `text-fw-text-muted` coexist.
+      fontSize: {
+        'fw-title': ['var(--foxwarm-title-font-size)', { lineHeight: '1.35' }],
+        'fw-ui': ['var(--foxwarm-ui-font-size-px)', { lineHeight: 'var(--foxwarm-ui-line-height)' }],
+        'fw-control': ['var(--foxwarm-control-font-size-px)', { lineHeight: '1.4' }],
+        'fw-small': ['var(--foxwarm-small-font-size-px)', { lineHeight: '1.35' }],
+        'fw-caption': ['var(--foxwarm-caption-font-size)', { lineHeight: '1.3' }],
+      },
+      borderRadius: {
+        'fw-sm': 'var(--foxwarm-radius-small-px)',
+        'fw-md': 'var(--foxwarm-radius-medium-px)',
+        'fw-lg': 'var(--foxwarm-radius-large-px)',
+        'fw-control': 'var(--foxwarm-control-radius-px)',
+        'fw-tag': 'var(--foxwarm-tag-radius-px)',
+      },
+      height: foxwarmHeights,
+      minHeight: foxwarmHeights,
+      boxShadow: {
+        'fw-float': 'var(--foxwarm-panel-shadow)',
+      },
+      transitionDuration: {
+        fw: 'var(--foxwarm-transition-ms)',
       },
       // Typography marks inline code with literal backticks by default. Markdown surfaces style
       // inline code themselves (index.css), so the generated quote characters are dropped everywhere.

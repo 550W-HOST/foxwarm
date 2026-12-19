@@ -46,6 +46,26 @@
   --foxwarm-safe-area-left: 0px;
 }
 
+/*
+ * Values the token utilities (tailwind.config.js) derive from the active theme's variables:
+ * `text-fw-title`, `text-fw-caption`, `h-fw-control-compact` and `min-h-fw-menu-item`.
+ * They resolve against the document theme. A coarse primary pointer gets touch-sized rows and
+ * no compact controls.
+ */
+:root {
+  --foxwarm-title-font-size: calc(var(--foxwarm-ui-font-size-px) + 1px);
+  --foxwarm-caption-font-size: max(10px, calc(var(--foxwarm-small-font-size-px) - 1px));
+  --foxwarm-control-compact-height: calc(var(--foxwarm-control-height-px) - 4px);
+  --foxwarm-menu-item-height: 32px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --foxwarm-control-compact-height: var(--foxwarm-control-height-px);
+    --foxwarm-menu-item-height: 44px;
+  }
+}
+
 @supports (padding: env(safe-area-inset-top, 0px)) {
   :root {
     /* Replace safe-area defaults with the actual device insets when supported. */
