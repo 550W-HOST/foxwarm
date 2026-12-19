@@ -311,6 +311,9 @@ public sealed partial class NodeAppControllerTests
         await using var app = new NodeAppController(Options(paths, log));
         await app.Start();
         await Pair(app, first, "one", "synthetic-one");
+        // The first registration saves the login-start default on the connection's own
+        // thread; wait for that write before replacing the settings file.
+        await Until(() => Settings(paths)["loginStartDefaulted"]?.GetValue<bool>() == true);
         // The settings can't be replaced any more.
         File.Delete(paths.Settings);
         Directory.CreateDirectory(paths.Settings);
