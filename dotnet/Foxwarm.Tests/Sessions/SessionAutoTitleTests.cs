@@ -125,19 +125,19 @@ public sealed class SessionAutoTitleTests
         await using var peer = Peer(_ => "Long travel guide");
         await using var f = await FixtureAsync(peer.BaseUri);
         var owner = await f.Manager.CreateNamedAsync("main", "stopped", null, null);
-        // A busy-turn slot that never frees: the message waits in the queue until Stop.
+        // Stop must reach a processor waiting for a slot. The queue is visible before it starts.
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        owner.Registry.TurnAdmissionWaiting = () => waiting.TrySetResult();
         owner.Registry.TurnAdmission = async token =>
         {
-            await Task.Delay(Timeout.Infinite, token);
-            throw new InvalidOperationException("unreachable");
+            await Task.Delay(TimeSpan.FromSeconds(10), token);
+            throw new TimeoutException("Stop did not cancel turn admission.");
         };
         var runtime = new SessionRuntime(f.Manager);
         await runtime.SubmitAndRunAsync(owner.Id, UserMessage("Write a 2000-word travel guide"));
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (owner.Entry.Snapshot().Queue.Count == 0 && DateTime.UtcNow < deadline)
-            await Task.Delay(20);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Null(owner.AutoTitle.Pending);
-        await runtime.StopAsync(owner.Id);
+        Assert.True((await runtime.StopAsync(owner.Id)).AbortedInFlight);
         await PendingTitleAsync(owner);
         Assert.Equal("Long travel guide", Name(f, owner.Id));
         Assert.Contains(
