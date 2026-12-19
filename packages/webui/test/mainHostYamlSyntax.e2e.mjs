@@ -17,6 +17,13 @@ try {
   const page = await fixture.openApp()
   page.on('pageerror', error => errors.push(error.message))
   await page.setViewport({ width: 1440, height: 900 })
+  // A save can be held to type while it runs.
+  let hold = false, held = null
+  await page.setRequestInterception(true)
+  page.on('request', request => {
+    if (hold && request.method() === 'POST' && /\/api\/setup\/(config|models|authorization)$/.test(new URL(request.url()).pathname)) held = request
+    else void request.continue()
+  })
   await page.evaluate(() => { location.hash = 'setup' })
 
   const cases = [
@@ -42,6 +49,23 @@ try {
       return active?.textContent === expected && document.activeElement?.closest(`[aria-label="${label}"]`)
     }, { timeout: 5000 }, editor, yaml.split('\n')[line - 1])
     if (shots) await page.screenshot({ path: join(shots, `${section}-yaml-syntax.png`) })
+
+    // A save that fails after the text changed shows nothing and leaves the cursor where typing is.
+    hold = true; held = null
+    await page.evaluate(label => [...document.querySelectorAll('button')].find(button => button.textContent === label)?.click(), save)
+    const deadline = Date.now() + 5000
+    while (!held && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+    assert.ok(held, `the ${section} save was held`)
+    hold = false
+    await page.focus(textbox)
+    await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
+    await page.keyboard.press('Enter'); await page.keyboard.type('# more edits')
+    const finished = page.waitForResponse(response => response.request() === held)
+    await held.continue()
+    await finished
+    await new Promise(resolve => setTimeout(resolve, 400))
+    assert.equal(await page.$eval(`[aria-label="${editor}"] .cm-activeLine`, line => line.textContent), '# more edits', `${section}: the cursor stays on the new text`)
+    assert.equal(await page.evaluate(text => document.body.innerText.includes(text), message), false, `${section}: no message for text that changed`)
   }
   assert.deepEqual(errors, [])
   console.log('main host YAML syntax e2e passed')

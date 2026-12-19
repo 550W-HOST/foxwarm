@@ -4,7 +4,7 @@ import YAML from 'yaml'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import { TOOL_AUTHORIZATION_YAML_MODEL_URI } from '../yamlDocumentUris'
-import { yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
+import { yamlErrorPosition, yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import SetupLoadState from './SetupLoadState'
 import { RuleList, pill } from './SystemAgentLayers'
@@ -188,11 +188,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
         setSaveResult({ kind: 'error', conflict: true, message: t('toolAuthorization.conflict') })
         return
       }
-      if (!response.ok) {
-        const failure = yamlSaveError(data, t('toolAuthorization.error.save', { status: response.status }))
-        if (failure.position) setErrorAt(failure.position)
-        throw new Error(failure.message)
-      }
+      if (!response.ok) throw yamlSaveError(data, t('toolAuthorization.error.save', { status: response.status }))
       baseRevisionRef.current = String(data.revision ?? '')
       loadedTextRef.current = submitted
       const warnings = warningsOf(data.warnings)
@@ -208,8 +204,11 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
         })
       }
     } catch (error) {
-      if (generation === saveGenerationRef.current && editRevisionRef.current === submittedEdit) {
+      if (generation === saveGenerationRef.current && editRevisionRef.current === submittedEdit && textRef.current === submitted) {
         setSaveResult({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
+        // Only while the editor still holds the text that failed: its position means nothing in other text.
+        const position = yamlErrorPosition(error)
+        if (position) setErrorAt(position)
       }
     } finally {
       savingRef.current = false

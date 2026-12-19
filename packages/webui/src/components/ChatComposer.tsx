@@ -1338,32 +1338,9 @@ const ChatComposer = memo(function ChatComposer({
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(true)
-  }, [])
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(false)
-  }, [])
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(false)
-
-    if (recordingLockRef.current) return
-
-    const files = Array.from(e.dataTransfer.files)
-    if (files.length > 0) {
-      editorRef.current?.insertAttachments(files, { x: e.clientX, y: e.clientY })
-    }
-  }, [])
-
-  // Files dropped anywhere on this Chat attach to its draft, not only on the composer itself.
+  // Files dropped anywhere on this Chat attach to its draft: on the composer at the drop point,
+  // elsewhere at the caret. This one listener handles every drop on the Chat, so a drop adds
+  // each file once.
   useEffect(() => {
     const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
     if (!chat || unavailable) return
@@ -1384,7 +1361,9 @@ const ChatComposer = memo(function ChatComposer({
       window.clearTimeout(timer)
       setIsDragging(false)
       const dropped = Array.from(event.dataTransfer?.files || [])
-      if (!recordingLockRef.current && dropped.length > 0) editorRef.current?.insertAttachments(dropped)
+      if (recordingLockRef.current || dropped.length === 0) return
+      const onComposer = event.target instanceof Node && !!rootRef.current?.querySelector('.foxwarm-chat-composer-inner')?.contains(event.target)
+      editorRef.current?.insertAttachments(dropped, onComposer ? { x: event.clientX, y: event.clientY } : undefined)
     }
     chat.addEventListener('dragover', over)
     chat.addEventListener('drop', drop)
@@ -1679,9 +1658,6 @@ const ChatComposer = memo(function ChatComposer({
 
       <div
         className="foxwarm-chat-composer-inner foxwarm-chat-column pointer-events-auto"
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
       >
         {transcribeError && (
           <div role="alert" className="mb-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning dark:border-fw-warning-border/80 dark:bg-fw-warning-surface-strong/20 dark:text-fw-warning">
@@ -1781,6 +1757,7 @@ const ChatComposer = memo(function ChatComposer({
           >
         <input
           ref={fileInputRef}
+          data-composer-file-input
           type="file"
           tabIndex={-1}
           aria-hidden="true"
@@ -1840,7 +1817,7 @@ const ChatComposer = memo(function ChatComposer({
                 type="button"
                 onClick={() => { if (!recordingLockRef.current) fileInputRef.current?.click() }}
                 disabled={recordingLocked}
-                className="foxwarm-touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
+                className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
                 title={t('composer.attachFiles')}
                 aria-label={t('composer.attachFiles')}
               >
@@ -1851,7 +1828,7 @@ const ChatComposer = memo(function ChatComposer({
                   type="button"
                   onClick={() => void handleRecordToggle()}
                   disabled={transcribingAudio}
-                  className={`foxwarm-touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
+                  className={`foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
                   title={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                   aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                 >
@@ -1907,7 +1884,7 @@ const ChatComposer = memo(function ChatComposer({
             type="button"
             disabled={unavailable || recordingLocked || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
-            className="foxwarm-composer-send-options foxwarm-touch-target -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="foxwarm-composer-send-options foxwarm-touch-target foxwarm-touch-target-28 -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
             aria-expanded={!!sendMenuAnchor}
             aria-label={t('composer.delivery.options')}
@@ -1931,7 +1908,7 @@ const ChatComposer = memo(function ChatComposer({
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
             disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
-            className="foxwarm-composer-send-button foxwarm-touch-target inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
+            className="foxwarm-composer-send-button foxwarm-touch-target foxwarm-touch-target-40 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()
               setSendMenuAnchor(event.currentTarget)

@@ -8,7 +8,7 @@
 // routes have backend tests). Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHostFixture } from './mainHostFixture.mjs'
+import { createHostFixture, until } from './mainHostFixture.mjs'
 import { INPUT, chatOpen, closed, delay, openPalette, revealed, seedSessions, shot as capture, standIn, typeQuery, zhDark } from './globalSearchHelpers.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
@@ -413,6 +413,40 @@ test('Simple mode finds topics by name and searches the conversations of every t
     // The conversation stays at its latest messages.
     await page.waitForFunction(() => !document.querySelector('[data-simple-app] [data-chat-scroll-button="bottom"]'), { timeout: 5000 })
     await shot(page, 'simple-mode-message-gone-light-en')
+    assert.deepEqual(errors, [])
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('with message search down a submit sends nothing; once it is back the same tab searches', async () => {
+  const fixture = await createHostFixture('search-recovers', { onPage: page => page.evaluateOnNewDocument(standIn) })
+  const errors = []
+  try {
+    await seedSessions(fixture)
+    const page = await fixture.openApp()
+    page.on('pageerror', error => errors.push(error.message))
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.waitForSelector('[data-global-search-field]')
+    await page.evaluate(() => { window.__searchState = 'unavailable'; window.__fullResults = [] })
+
+    // Alt+Enter submits in the new tab while search is down: no request, a localized line.
+    await openPalette(page)
+    await typeQuery(page, 'invoice')
+    await page.keyboard.down('Alt'); await page.keyboard.press('Enter'); await page.keyboard.up('Alt')
+    await closed(page)
+    await page.waitForFunction(view => [...document.querySelectorAll(view)].some(element => element.textContent.includes('Message search is unavailable right now. Try again later.')), { timeout: 10_000 }, VIEW)
+    assert.deepEqual(await page.evaluate(() => window.__historySearches), [])
+
+    // Search is back: Enter in the same tab searches.
+    await page.evaluate(() => { window.__searchState = 'ready' })
+    await typeInSearch(page, 'invoice rounding')
+    await page.keyboard.press('Enter')
+    await until(async () => (await page.evaluate(() => window.__historySearches.length)) === 1, 'the search after search came back', 10_000)
+    assert.match(await lastUrl(page, '__historySearches'), /query=invoice(\+|%20)rounding/)
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()

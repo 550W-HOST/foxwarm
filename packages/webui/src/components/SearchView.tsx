@@ -153,21 +153,33 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     return () => controller.abort()
   }, [sessionId])
 
+  // Message search as last read: ready, starting, switched off on this server, or down for now;
+  // null until read, or when the status couldn't be read.
+  const messageState = useRef<'ready' | 'starting' | 'disabled' | 'unavailable' | null>(null)
+  const readMessageSearch = async (signal: AbortSignal) => {
+    const status = await readHistory('/setup/status', signal)
+    const capability = status?.capabilities?.historySearch
+    if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
+    if (signal.aborted) return null
+    const state = capability.available ? 'ready'
+      : capability.state === 'starting' ? 'starting'
+      : capability.state === 'off' && !capability.platformProvided ? 'disabled' : 'unavailable'
+    messageState.current = state
+    setMessagesUnavailable(state === 'disabled' || state === 'unavailable' ? state : null)
+    setSearchHint(state === 'ready' ? null
+      : state === 'disabled' ? () => () => t('historySearch.hint.unavailable')
+      : () => () => t('historySearch.hint.temporarilyUnavailable'))
+    return state
+  }
+
   useEffect(() => {
     if (!visible) return
     const controller = new AbortController()
     setSearchHint(() => () => t('historySearch.hint.checking'))
-    void readHistory('/setup/status', controller.signal).then(status => {
-      const capability = status?.capabilities?.historySearch
-      if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
+    void readMessageSearch(controller.signal).catch(() => {
       if (controller.signal.aborted) return
-      setMessagesUnavailable(capability.available || capability.state === 'starting' ? null
-        : capability.state === 'off' && !capability.platformProvided ? 'disabled' : 'unavailable')
-      setSearchHint(capability.available ? null
-        : capability.state === 'off' && !capability.platformProvided ? () => () => t('historySearch.hint.unavailable')
-        : () => () => t('historySearch.hint.temporarilyUnavailable'))
-    }).catch(() => {
-      if (!controller.signal.aborted) setSearchHint(() => () => t('historySearch.hint.unknown'))
+      messageState.current = null
+      setSearchHint(() => () => t('historySearch.hint.unknown'))
     })
     return () => controller.abort()
   }, [visible])
@@ -297,11 +309,17 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       else if (!reference || reference.status === 'checking') pendingOpen.current = value
       return
     }
-    // Message search is unavailable: the mobile hint under the box already says so; the tab says
-    // it where results go instead of sending a request that can only fail.
-    if (messagesUnavailable && !target) {
-      if (!mobileHome) { invalidate(); setError(t(messagesUnavailable === 'disabled' ? 'historySearch.error.disabled' : 'historySearch.error.unavailable')) }
-      return
+    // Unless message search was ready, read its state again first: it may have come back. If it
+    // is off or down, the mobile hint under the box already says so; the tab says it where results
+    // go, instead of sending a request that can only fail. An unreadable state lets the server answer.
+    if (!target && messageState.current !== 'ready') {
+      const turn = generation.current
+      const state = await readMessageSearch(new AbortController().signal).catch(() => null)
+      if (turn !== generation.current) return
+      if (state === 'disabled' || state === 'unavailable') {
+        if (!mobileHome) { invalidate(); setError(t(state === 'disabled' ? 'historySearch.error.disabled' : 'historySearch.error.unavailable')) }
+        return
+      }
     }
     onSearchStarted?.(submittedDraft)
     const titleSession = target?.sessionId || submittedDraft.sessionId.trim()

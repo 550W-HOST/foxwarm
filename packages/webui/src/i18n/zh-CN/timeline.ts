@@ -5,7 +5,7 @@ const zh: Translation<typeof en> = {
   'timeline.delivery.sentToModel': '已发送给模型',
   'timeline.delivery.queuedWhenIdle': '空闲时发送',
   'timeline.delivery.queuedNoWake': '不唤醒',
-  'timeline.delivery.sentWhenIdle': '空闲时发送',
+  'timeline.delivery.sentWhenIdle': '已在空闲时发送',
   'timeline.delivery.sentNoWake': '发送时未唤醒',
   'timeline.delivery.manage': '排队消息选项',
   'timeline.delivery.sendNow': '立即发送',

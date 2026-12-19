@@ -2888,11 +2888,15 @@ html .foxwarm-composer-attachment-chip[data-composer-attachment-ref] { display: 
 html .foxwarm-composer-attachment-chip[data-composer-attachment-ref] > button { display: inline-flex; width: 100%; height: 100%; align-items: center; justify-content: center; border: 0; border-radius: 50%; padding: 0; font-size: max(11px, 0.75em) !important; line-height: 1; color: inherit !important; background: transparent; }
 .foxwarm-composer-attachment-chip > button:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: 2px; }
 @media (pointer: coarse) { .composer-attachment-remove { width: 32px; height: 32px; } }
-/* On touch screens a small control takes taps from at least 44×44px around its center, at its
-   drawn size. A later neighbor's area wins where two overlap. */
+/* On touch screens a small control takes taps from at least 44px around its center, at its drawn
+   size: at least 44px tall, and as wide as its reach on each side (a size class below). The same
+   margin keeps the neighbors that far away, so no tap area covers another control. */
 @media (pointer: coarse) {
-  .foxwarm-touch-target { position: relative; }
-  .foxwarm-touch-target::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+  .foxwarm-touch-target { position: relative; margin-inline: var(--foxwarm-touch-reach, 0px); }
+  .foxwarm-touch-target::after { content: ''; position: absolute; left: 50%; top: 50%; width: calc(100% + 2 * var(--foxwarm-touch-reach, 0px)); height: max(100%, 44px); transform: translate(-50%, -50%); }
+  .foxwarm-touch-target-28 { --foxwarm-touch-reach: 8px; }
+  .foxwarm-touch-target-32 { --foxwarm-touch-reach: 6px; }
+  .foxwarm-touch-target-40 { --foxwarm-touch-reach: 2px; }
 }
 
 [data-mobile-chat-ui] > [data-chat-connection-status] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }

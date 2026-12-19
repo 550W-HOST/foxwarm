@@ -61,7 +61,7 @@ import MembersPanel from './MembersPanel'
 import AgentTransfersPanel from './AgentTransfersPanel'
 import { parseTransferCapability } from '../agentTransfers'
 import { preloadYamlEditor } from '../codeEditor/loader'
-import { yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
+import { yamlErrorPosition, yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
 
 type SetupStatus = {
   oobe: boolean
@@ -465,11 +465,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml, locale: navigator.language }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        const failure = yamlSaveError(data, `Failed to save models (${res.status})`)
-        if (failure.position) setModelsErrorAt(failure.position)
-        throw new Error(failure.message)
-      }
+      if (!res.ok) throw yamlSaveError(data, `Failed to save models (${res.status})`)
       refreshModelOptions()
       onModelsSaved?.(extraReceipt?.secretFallbackNotice ? { ...data, secretFallbackNotice: extraReceipt.secretFallbackNotice } : data)
       if (saveGeneration !== modelsSaveGenerationRef.current) return
@@ -492,6 +488,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         && modelsRevisionRef.current === submittedRevision
         && rawModelsYamlRef.current === submittedYaml) {
         setModelsSaveResult({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+        // Only while the editor still holds the text that failed: its position means nothing in other text.
+        const position = yamlErrorPosition(err)
+        if (position) setModelsErrorAt(position)
       }
     } finally {
       savingModelsRef.current = false
@@ -515,11 +514,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        const failure = yamlSaveError(data, `Failed to save config (${res.status})`)
-        if (failure.position) setConfigErrorAt(failure.position)
-        throw new Error(failure.message)
-      }
+      if (!res.ok) throw yamlSaveError(data, `Failed to save config (${res.status})`)
       if (saveGeneration !== configSaveGenerationRef.current) return
       const submissionIsCurrent = configRevisionRef.current === submittedRevision && configYamlRef.current === submittedYaml
       if (submissionIsCurrent) {
@@ -539,6 +534,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         && configRevisionRef.current === submittedRevision
         && configYamlRef.current === submittedYaml) {
         setConfigSaveResult({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+        const position = yamlErrorPosition(err)
+        if (position) setConfigErrorAt(position)
       }
     } finally {
       savingConfigRef.current = false

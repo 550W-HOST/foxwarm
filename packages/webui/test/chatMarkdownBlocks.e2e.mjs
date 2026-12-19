@@ -185,14 +185,22 @@ test('on a phone the composer controls take taps from 44px around them', async (
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.goto(`${fixtureUrl}/?lang=en&empty`, { waitUntil: 'load' })
   await page.waitForSelector('[aria-label="Attach files"]')
+  // Some text, so Send and its options are enabled as when sending.
+  await page.click('.foxwarm-chat-composer .cm-content')
+  await page.keyboard.type('Pack an umbrella')
   const hits = await page.evaluate(() => [...document.querySelectorAll('.foxwarm-chat-composer .foxwarm-touch-target')].map(control => {
     const box = control.getBoundingClientRect()
     const x = box.left + box.width / 2, y = box.top + box.height / 2
-    const at = (dx, dy) => document.elementFromPoint(x + dx, y + dy)?.closest('.foxwarm-touch-target') === control
-    return [control.getAttribute('aria-label') || control.className.split(' ')[0], Math.round(box.height), at(0, -21) && at(0, 21)]
+    const owner = (px, py) => document.elementFromPoint(px, py)?.closest('.foxwarm-touch-target')
+    const name = element => element ? element.getAttribute('aria-label') || element.className.split(' ')[0] : 'nothing'
+    // 21px out on every side of the center, and every corner of the control itself.
+    const points = [[x - 21, y], [x + 21, y], [x, y - 21], [x, y + 21],
+      [box.left + 1, box.top + 1], [box.right - 1, box.top + 1], [box.left + 1, box.bottom - 1], [box.right - 1, box.bottom - 1]]
+    return { name: name(control), misses: points.filter(([px, py]) => owner(px, py) !== control).map(([px, py]) => `${Math.round(px - x)},${Math.round(py - y)} → ${name(owner(px, py))}`) }
   }))
-  assert.ok(hits.length >= 3, JSON.stringify(hits))
-  for (const [name, height, reached] of hits) assert.ok(reached, `${name} (${height}px) doesn't take taps 21px above and below its center`)
+  await shot('composer-phone')
+  for (const control of ['Attach files', 'Send options', 'Send message']) assert.ok(hits.some(hit => hit.name === control), `${control} is tested: ${JSON.stringify(hits)}`)
+  for (const { name, misses } of hits) assert.deepEqual(misses, [], `${name} doesn't own its whole tap area`)
 })
 
 test('a file dropped on the conversation attaches to the draft', async () => {

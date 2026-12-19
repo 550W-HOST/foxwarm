@@ -154,11 +154,11 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   ]
 
   return (
-    <div className={`foxwarm-node-picker-root flex ${named ? 'min-w-10 max-w-[10rem] shrink' : 'w-8 shrink-0'}`}>
+    <div className={`foxwarm-node-picker-root flex ${named ? 'min-w-10 max-w-[10rem] shrink' : 'shrink-0'}`}>
       <button
         ref={buttonRef}
         type="button"
-        className={`foxwarm-node-picker-trigger foxwarm-touch-target inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring disabled:opacity-50 dark:hover:bg-fw-hover ${named ? 'gap-1.5 px-2.5' : 'w-8 justify-center'}`}
+        className={`foxwarm-node-picker-trigger foxwarm-touch-target inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring disabled:opacity-50 dark:hover:bg-fw-hover ${named ? 'gap-1.5 px-2.5' : 'foxwarm-touch-target-32 w-8 justify-center'}`}
         disabled={disabled || saving}
         aria-label={triggerLabel}
         title={triggerLabel}

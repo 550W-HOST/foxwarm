@@ -69,6 +69,30 @@ try {
   assert.equal(await page.$eval(chat(right), root => root.textContent.includes('must be reattached or removed before sending')), false)
   await until(async () => (await fixture.api('GET', `/api/sessions/${encodeURIComponent(right)}/history`)).body.messages?.some(row => JSON.stringify(row).includes('Checklist attached')), 'sent message')
 
+  // A file dropped on the left Chat, on the editor, on the composer's edge or on the messages,
+  // adds exactly one attachment to the left draft and none to the right one.
+  const attachments = id => page.$$eval(`${chat(id)} [data-composer-attachment-ref]`, chips => chips.length)
+  const rightBefore = await attachments(right)
+  for (const [index, place] of ['editor', 'edge', 'messages'].entries()) {
+    await page.evaluate((root, place, name) => {
+      const scope = document.querySelector(root)
+      const box = (place === 'editor' ? scope.querySelector('.cm-content')
+        : place === 'edge' ? scope.querySelector('.foxwarm-chat-composer-inner')
+        : scope.querySelector('.foxwarm-chat-message-region')).getBoundingClientRect()
+      const [x, y] = place === 'edge' ? [box.left + 2, box.top + 2] : [box.left + box.width / 2, box.top + box.height / 2]
+      const target = document.elementFromPoint(x, y)
+      const files = new DataTransfer()
+      files.items.add(new File([place], `${name}.txt`, { type: 'text/plain' }))
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: files }))
+      }
+    }, chat(left), place, `dropped-${place}`)
+    await until(async () => await attachments(left) === index + 1, `one attachment from a drop on the ${place}`, 5000)
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.equal(await attachments(left), index + 1, `a drop on the ${place} added one attachment`)
+    assert.equal(await attachments(right), rightBefore, `a drop on the left ${place} left the right draft alone`)
+  }
+
   // The model popup is as tall as its short list, names the effort slider, and the child column
   // keeps the name of the button that opened it.
   await page.click(`${chat(left)} .foxwarm-model-selector-trigger`)
