@@ -57,12 +57,6 @@ internal sealed partial class WebUIChannel
                                     ["available"] =
                                         sessions.Vector.Configuration.Enabled
                                         && sessions.Vector.Ready,
-                                    ["reason"] =
-                                        !sessions.Vector.Configuration.Enabled
-                                            ? "Conversation search is not enabled on this server."
-                                        : !sessions.Vector.Ready
-                                            ? "Conversation search is temporarily unavailable."
-                                        : null,
                                     // `starting` still searches one Session (bounded Archive
                                     // fallback); `unavailable` is a stopped or restarting owner.
                                     ["state"] =
@@ -169,7 +163,7 @@ internal sealed partial class WebUIChannel
                     )
                 {
                     return Results.BadRequest(
-                        new JsonObject { ["error"] = configuration.SafeAppError(error) }
+                        YamlSyntaxError.ErrorBody(configuration.SafeAppError(error), error)
                     );
                 }
             }
@@ -221,7 +215,7 @@ internal sealed partial class WebUIChannel
                     )
                 {
                     return Results.BadRequest(
-                        new JsonObject { ["error"] = configuration.SafeError(error, input) }
+                        YamlSyntaxError.ErrorBody(configuration.SafeError(error, input), error)
                     );
                 }
             }
@@ -272,7 +266,7 @@ internal sealed partial class WebUIChannel
                     )
                 {
                     return Results.BadRequest(
-                        new JsonObject { ["error"] = configuration.SafeError(error, input) }
+                        YamlSyntaxError.ErrorBody(configuration.SafeError(error, input), error)
                     );
                 }
             }

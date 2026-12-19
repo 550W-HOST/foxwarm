@@ -3,9 +3,9 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'timeline.delivery.sentToModel': '已发送给模型',
-  'timeline.delivery.queuedWhenIdle': '空闲时送达',
+  'timeline.delivery.queuedWhenIdle': '空闲时发送',
   'timeline.delivery.queuedNoWake': '不唤醒',
-  'timeline.delivery.sentWhenIdle': '已在空闲时送达',
+  'timeline.delivery.sentWhenIdle': '已在空闲时发送',
   'timeline.delivery.sentNoWake': '发送时未唤醒',
   'timeline.delivery.manage': '排队消息选项',
   'timeline.delivery.sendNow': '立即发送',
@@ -237,6 +237,11 @@ const zh: Translation<typeof en> = {
   'timeline.ctxBlock.loadingMessages': '正在加载原始消息…',
   'timeline.ctxBlock.noBlocks': '此块没有子块。',
   'timeline.ctxBlock.noMessages': '此块没有原始消息。',
+  'timeline.codeBlock.copy': '复制代码',
+  'timeline.toolTag.failed': '{label}，失败',
+  'timeline.markdown.image': '图片：{alt}',
+  'timeline.markdown.taskDone': '已完成',
+  'timeline.markdown.taskOpen': '未完成',
 }
 
 export default zh

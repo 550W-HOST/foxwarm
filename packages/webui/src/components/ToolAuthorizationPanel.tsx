@@ -4,6 +4,7 @@ import YAML from 'yaml'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import { TOOL_AUTHORIZATION_YAML_MODEL_URI } from '../yamlDocumentUris'
+import { yamlErrorPosition, yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import SetupLoadState from './SetupLoadState'
 import { RuleList, pill } from './SystemAgentLayers'
@@ -57,6 +58,8 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveResult, setSaveResult] = useState<SaveResult | null>(null)
+  // A save that failed on YAML syntax moves the editor's cursor to the error.
+  const [errorAt, setErrorAt] = useState<YamlErrorPosition | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -185,7 +188,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
         setSaveResult({ kind: 'error', conflict: true, message: t('toolAuthorization.conflict') })
         return
       }
-      if (!response.ok) throw new Error(data.error || t('toolAuthorization.error.save', { status: response.status }))
+      if (!response.ok) throw yamlSaveError(data, t('toolAuthorization.error.save', { status: response.status }))
       baseRevisionRef.current = String(data.revision ?? '')
       loadedTextRef.current = submitted
       const warnings = warningsOf(data.warnings)
@@ -201,8 +204,11 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
         })
       }
     } catch (error) {
-      if (generation === saveGenerationRef.current && editRevisionRef.current === submittedEdit) {
+      if (generation === saveGenerationRef.current && editRevisionRef.current === submittedEdit && textRef.current === submitted) {
         setSaveResult({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
+        // Only while the editor still holds the text that failed: its position means nothing in other text.
+        const position = yamlErrorPosition(error)
+        if (position) setErrorAt(position)
       }
     } finally {
       savingRef.current = false
@@ -245,7 +251,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
       {/* Nothing editable until the policy has loaded once: an empty editor would read as "no policy". */}
       {!policy ? <div className="mt-4 flex flex-1 flex-col"><SetupLoadState error={loadError} onRetry={() => void load(false)} /></div> : <>
       <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
-        <SimpleCodeEditor value={text} onChange={updateText} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel={t('toolAuthorization.editor')} />
+        <SimpleCodeEditor value={text} onChange={updateText} revealRequest={errorAt} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel={t('toolAuthorization.editor')} />
       </div>
       <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
         <button disabled={saving || !policy} onClick={() => void save()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{saving ? t('toolAuthorization.saving') : t('toolAuthorization.save')}</button>

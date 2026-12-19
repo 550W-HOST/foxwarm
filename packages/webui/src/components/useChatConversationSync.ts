@@ -38,7 +38,7 @@ import {
   reconcileHistoryMessage,
 } from '../chatHistoryState'
 import { t } from '../i18n/core'
-import { forgetSessionSends, newClientMessageId } from '../composerSubmissions'
+import { forgetSessionSends, newClientMessageId, noteConnectionRestored } from '../composerSubmissions'
 
 const HISTORY_BOOTSTRAP_TAIL_LENGTH = CHAT_BOOTSTRAP_TAIL_LENGTH
 // 'around' replaces the loaded pages with two pages surrounding a chosen seq (a turn jump).
@@ -955,6 +955,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         setStateUnavailableReason(null)
         if (historyBootstrapStartedRef.current) {
           reconnectAwaitingStateRef.current = true
+          noteConnectionRestored(sessionId)
           return
         }
         historyBootstrapStartedRef.current = true

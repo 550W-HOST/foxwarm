@@ -306,6 +306,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   activeBlockIdRef.current = activeBlockId
   const pendingRemovalsRef = useRef<Array<{ edit: DraftEdit; done: (draft: ComposerDraft | null | 'detached') => void }>>([])
   const [activeAttachmentRef, setActiveAttachmentRef] = useState<string | null>(null)
+  const reattachInputRef = useRef<HTMLInputElement>(null)
 
   const setCompositionPresence = useCallback((present: boolean) => {
     if (compositionPresenceRef.current === present) return
@@ -785,9 +786,11 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
             {!activeAttachmentFile && <div className="mt-2 text-sm text-fw-warning">{t('composer.attachment.mustReattach')}</div>}
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               {!activeAttachmentFile && (
-                <label className="cursor-pointer rounded border border-fw-border px-3 py-1.5 text-sm text-fw-text">
-                  {t('composer.attachment.reattach')}
-                  <input type="file" className="hidden" onChange={(event) => {
+                <>
+                  <button type="button" data-composer-reattach className="rounded border border-fw-border px-3 py-1.5 text-sm text-fw-text hover:bg-fw-hover" onClick={() => reattachInputRef.current?.click()}>
+                    {t('composer.attachment.reattach')}
+                  </button>
+                  <input ref={reattachInputRef} type="file" className="hidden" tabIndex={-1} aria-hidden="true" onChange={(event) => {
                     const file = event.currentTarget.files?.[0]
                     const view = viewRef.current
                     if (!file || !view || disabledRef.current) return
@@ -799,7 +802,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
                     })
                     setActiveAttachmentRef(null)
                   }} />
-                </label>
+                </>
               )}
               <button type="button" className="rounded border border-fw-border px-3 py-1.5 text-sm text-fw-danger" onClick={() => {
                 const view = viewRef.current

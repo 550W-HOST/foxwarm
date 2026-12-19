@@ -2290,7 +2290,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         )}
       />}
 
-      {!webUiIdentityMode && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} />}
+      {!webUiIdentityMode && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} agent={ownerAgent} />}
 
       {connectionState !== 'connected' && (
         <div data-chat-connection-status className={`sticky top-0 z-20 px-4 py-2 text-sm ${
@@ -2314,6 +2314,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       )}
 
       <div className="foxwarm-chat-message-region relative min-h-0 flex-1">
+        {/* A new Session's starting hint, a little above the middle of the space over the composer. */}
+        {workbench && !noControls && historyLoaded && !sessionMissing && !sessionBusy && !pendingSend && activeMessages.length === 0 && messages.length === 0 && queuedMessages.length === 0 && (
+          <div data-chat-empty className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center px-6 pb-[10%] text-center text-fw-ui text-fw-text-muted" style={{ bottom: 'var(--chat-composer-offset, 224px)' }}>
+            {isMobile ? t('chat.empty.mobile') : t('chat.empty.desktop')}
+          </div>
+        )}
         <div
           id={chatMessageContainerId}
           ref={messagesContainerRef}

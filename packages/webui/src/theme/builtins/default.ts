@@ -32,7 +32,7 @@ const defaultDark = variant({
     surfaceSunken: '#111827', input: '#111827', overlay: '#000000b3', hover: '#374151',
     selected: '#1e3a8a', borderMuted: '#1f2937', border: '#374151', borderStrong: '#4b5563',
     text: '#d1d5db', textMuted: '#9ca3af', textSubtle: '#6b7280', textStrong: '#f3f4f6',
-    textInverse: '#ffffff', accent: '#60a5fa', accentMuted: '#3b82f6', accentSurface: '#172554',
+    textInverse: '#ffffff', accent: '#60a5fa', accentMuted: '#3b82f6', accentText: '#111827', accentSurface: '#172554',
     accentSurfaceStrong: '#1e3a8a', accentBorder: '#2563eb', focusRing: '#60a5fa', neutral: '#9ca3af',
     neutralSurface: '#374151', neutralBorder: '#4b5563', info: '#93c5fd', infoSurface: '#172554',
     infoSurfaceStrong: '#1e3a8a', infoBorder: '#1d4ed8', success: '#4ade80', successSurface: '#052e16',

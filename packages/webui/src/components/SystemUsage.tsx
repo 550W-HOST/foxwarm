@@ -55,7 +55,9 @@ function UsageChart({ report, unit, metric }: { report: UsageReport; unit: 'hour
       </div>
       <div className="mt-1 flex gap-px overflow-hidden text-[10px] text-fw-text-muted">
         {report.buckets.map((_, index) => (
-          <span key={index} className="min-w-0 flex-1 whitespace-nowrap">{index % labelEvery === 0 ? usageBucketLabel(report.boundaries[index], unit) : ''}</span>
+          // A label runs on over the buckets after it, so one with fewer than a label's share of
+          // buckets left would be cut off at the chart's edge.
+          <span key={index} className="min-w-0 flex-1 whitespace-nowrap" data-usage-axis-label={index % labelEvery === 0 && report.buckets.length - index >= labelEvery ? '' : undefined}>{index % labelEvery === 0 && report.buckets.length - index >= labelEvery ? usageBucketLabel(report.boundaries[index], unit) : ''}</span>
         ))}
       </div>
       {series[0]?.id !== 'total' ? (
@@ -129,7 +131,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
   const priced = shown?.report.total.cost !== undefined
   const metric: UsageMetric = priced ? metricChoice : 'tokens'
   const shares = shown?.report.groups?.map(group => usageMetricValue(group.usage, metric)) || []
-  const shareMax = Math.max(0, ...shares)
+  const shareTotal = shown ? usageMetricValue(shown.report.total, metric) : 0
   const groupingEntry = USAGE_GROUPINGS.find(item => item.id === (shown?.report.groupBy || grouping))!
   const groupingLabel = t(groupingEntry.label)
 
@@ -240,9 +242,12 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                     <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text">{formatCount(group.usage.requests)}</td>
                     <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={t('systemUsage.tokensValue', { tokens: formatCount(usageTokens(group.usage)) })}>{formatUsageNumber(usageTokens(group.usage))}</td>
                     <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text-strong"><CostValue usage={group.usage} /></td>
-                    <td className="hidden px-4 py-2 md:table-cell">
-                      <div className="h-1.5 overflow-hidden rounded-full bg-fw-border-muted">
-                        <div className="h-full rounded-full" style={{ width: `${shareMax > 0 ? shares[index] / shareMax * 100 : 0}%`, background: group.buckets ? seriesColor('', index) : OTHER_COLOR }} />
+                    <td className="hidden px-4 py-2 md:table-cell" data-usage-share>
+                      <div className="flex items-center gap-2">
+                        <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-fw-border-muted">
+                          <div className="h-full rounded-full" style={{ width: `${shareTotal > 0 ? Math.min(1, shares[index] / shareTotal) * 100 : 0}%`, background: group.buckets ? seriesColor('', index) : OTHER_COLOR }} />
+                        </div>
+                        <span className="w-9 shrink-0 text-right tabular-nums text-fw-text-muted">{formatCount(shareTotal > 0 ? shares[index] / shareTotal : 0, { style: 'percent', maximumFractionDigits: 0 })}</span>
                       </div>
                     </td>
                   </tr>

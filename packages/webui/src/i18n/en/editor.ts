@@ -1,6 +1,7 @@
 // The shared code editor (SimpleCodeEditor.tsx).
 export default {
   'editor.label': 'Code editor',
+  'editor.yamlSyntax': 'YAML syntax error at line {line}, column {column}.',
   'editor.fallbackReadOnly': 'Advanced editor features are unavailable.',
   'editor.fallback': 'Advanced editor features are unavailable. You can still edit and save this YAML.',
   // CodeMirror's own interface phrases, keyed by its English text in codeEditor/phrases.ts.

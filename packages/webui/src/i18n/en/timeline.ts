@@ -3,7 +3,7 @@ export default {
   'timeline.delivery.sentToModel': 'Sent to the model',
   'timeline.delivery.queuedWhenIdle': 'When idle',
   'timeline.delivery.queuedNoWake': "Won't wake",
-  'timeline.delivery.sentWhenIdle': 'Held until idle',
+  'timeline.delivery.sentWhenIdle': 'Sent when idle',
   'timeline.delivery.sentNoWake': 'Sent without waking',
   'timeline.delivery.manage': 'Queued message options',
   'timeline.delivery.sendNow': 'Send now',
@@ -235,4 +235,9 @@ export default {
   'timeline.ctxBlock.loadingMessages': 'Loading raw messages…',
   'timeline.ctxBlock.noBlocks': 'No child blocks found for this block.',
   'timeline.ctxBlock.noMessages': 'No raw messages found for this block.',
+  'timeline.codeBlock.copy': 'Copy code',
+  'timeline.toolTag.failed': '{label}, failed',
+  'timeline.markdown.image': 'Image: {alt}',
+  'timeline.markdown.taskDone': 'Done',
+  'timeline.markdown.taskOpen': 'Not done',
 } as const

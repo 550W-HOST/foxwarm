@@ -484,9 +484,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const sessionTitle = (sessionId: string) => sessions.find((session) => session.id === sessionId || session.aliases?.includes(sessionId))?.displayName || sessionId
 
+  // The focused Chat, else the last Chat visited while a tab still shows it: once its last tab
+  // closes, the sidebar and the Session panel stop pointing at it.
+  const lastVisitedSessionId = loadStoredLastVisitedSession()
   const currentContextSessionId = focusedActiveTab?.type === 'chat'
     ? focusedActiveTab.sessionId
-    : loadStoredLastVisitedSession()
+    : allTabs.some(tab => tab.type === 'chat' && tab.sessionId === lastVisitedSessionId) ? lastVisitedSessionId : ''
   const visibleSessionIds = useMemo(() => {
     const visiblePanes = isMobile ? (focusedPane ? [focusedPane] : paneNodes.slice(0, 1)) : paneNodes
     const activeSessionIds = visiblePanes.map(pane => {

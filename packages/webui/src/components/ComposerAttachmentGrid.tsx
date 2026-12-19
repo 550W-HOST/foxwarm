@@ -34,6 +34,7 @@ function AttachmentTile({ attachment, file, number, disabled, onOpen, onRemove }
     <button type="button" disabled={disabled} onClick={onOpen}
       aria-label={file ? t('composer.attachment.preview', { number, name: attachment.name }) : t('composer.attachment.previewReattach', { number, name: attachment.name })}
       title={`${attachment.name} · ${attachment.mimeType} · ${formatCount(attachment.size)} B`}
+      data-missing={file ? undefined : 'true'}
       className="composer-attachment-preview">
       {src && !failed ? <img src={src} alt="" onError={() => setFailed(true)} />
         : audio ? <span className="composer-attachment-audio"><Icon size={22} aria-hidden="true" /><span className="composer-attachment-kind">{t('composer.attachment.audio')}</span></span>

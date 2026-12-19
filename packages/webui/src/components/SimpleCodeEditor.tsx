@@ -14,6 +14,8 @@ interface SimpleCodeEditorProps {
   /** The document's identity: its own editor state and undo history; a YAML file name selects its schema. */
   modelUri?: string
   focusRequest?: number
+  /** Moves the cursor to this one-based position each time a new request object arrives. */
+  revealRequest?: { line: number; column: number } | null
   ariaLabel?: string
   initialFoldLevel?: number
   /** Picks the language from this file name when `language` is not given. */
@@ -32,6 +34,7 @@ export default function SimpleCodeEditor({
   readOnly = false,
   modelUri,
   focusRequest = 0,
+  revealRequest = null,
   ariaLabel,
   initialFoldLevel,
 }: SimpleCodeEditorProps) {
@@ -142,6 +145,19 @@ export default function SimpleCodeEditor({
       else fallbackRef.current?.focus()
     }
   }, [focusRequest, loadError])
+
+  useEffect(() => {
+    if (!revealRequest) return
+    const { line, column } = revealRequest
+    if (editorRef.current) { editorRef.current.revealPosition(line, column); return }
+    const fallback = fallbackRef.current
+    if (!fallback) return
+    const lines = fallback.value.split('\n')
+    const row = Math.min(Math.max(1, line), lines.length)
+    const at = lines.slice(0, row - 1).reduce((sum, text) => sum + text.length + 1, 0) + Math.min(Math.max(0, column - 1), lines[row - 1].length)
+    fallback.focus()
+    fallback.setSelectionRange(at, at)
+  }, [revealRequest, ready, loadError])
 
   if (loadError) {
     return (

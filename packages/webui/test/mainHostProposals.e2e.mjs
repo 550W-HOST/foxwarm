@@ -263,6 +263,27 @@ try {
   await click(`${detail} [data-proposal-accept]`)
   await notice(shared.id)
   assert.equal(await readFile(join(fixture.data, 'agents', '@skills', 'preview', 'SKILL.md'), 'utf8'), shared.content)
+
+  // A main Agent Session's ID has no Agent prefix: the review bar names the Session's Agent, and
+  // "Enable and review" turns review on for that Agent and starts the review.
+  const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'notes' })
+  assert.equal(created.status, 200)
+  const notes = created.body.sessionId
+  assert(!notes.includes('/'), notes)
+  assert.equal((await fixture.api('POST', route(notes) + '/message', { text: 'Summarize the install page.' })).status, 202)
+  await until(async () => !(await fixture.api('GET', route(notes) + '/history')).body.session.busy, 'main Session turn')
+  await page.evaluate(value => window.foxwarmTest.switchToSession(value), notes)
+  await page.waitForSelector(`[data-session-id="${notes}"]`, { visible: true })
+  await page.click(`[data-session-id="${notes}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForSelector('[data-session-review="warning"] [data-session-review-enable]', { visible: true })
+  assert.equal(await textIn('[data-session-review="warning"] span'), 'Review is off for main.')
+  await shot('09-main-review-off')
+  await click('[data-session-review-enable]')
+  await page.waitForSelector('[data-session-review="running"]', { visible: true, timeout: 30000 })
+  assert.equal((await fixture.api('GET', '/api/proposals/agents/main')).body.review, true)
+  await click('[data-session-review-cancel]')
+  await page.waitForSelector('[data-session-review-result="cancelled"]', { visible: true, timeout: 30000 })
   assert.deepEqual(failures, [])
   console.log('proposals e2e passed' + (shots ? ' (screenshots: ' + suffix + ')' : ''))
 } catch (error) {

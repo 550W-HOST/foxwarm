@@ -11,6 +11,7 @@ import BuildUpdateNotice from './components/BuildUpdateNotice'
 import { isStandaloneWebUi } from './updateReload'
 import { initializeWindowFrame } from './windowFrame'
 import { installWindowShortcuts } from './workbenchShortcuts'
+import { installModalFocusTrap } from './modalFocus'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
@@ -34,6 +35,17 @@ syncViewportHeight()
 initializeThemeRuntime()
 initializeWindowFrame()
 installWindowShortcuts()
+installModalFocusTrap()
+
+// A file dropped where nothing takes it would replace the WebUI with that file.
+const unhandledFileDrag = (event: DragEvent) => !event.defaultPrevented && !!event.dataTransfer?.types.includes('Files')
+  && !(event.target instanceof HTMLInputElement && event.target.type === 'file')
+window.addEventListener('dragover', event => {
+  if (!unhandledFileDrag(event)) return
+  event.preventDefault()
+  event.dataTransfer!.dropEffect = 'none'
+})
+window.addEventListener('drop', event => { if (unhandledFileDrag(event)) event.preventDefault() })
 
 window.visualViewport?.addEventListener('resize', syncViewportHeight)
 window.visualViewport?.addEventListener('scroll', syncViewportHeight)

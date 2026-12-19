@@ -104,9 +104,7 @@ internal static class ToolAuthorizationYaml
         }
         catch (YamlException error)
         {
-            throw new InvalidDataException(
-                $"Invalid tool policy YAML at line {error.Start.Line + 1}, column {error.Start.Column + 1}."
-            );
+            throw YamlSyntaxError.Create("tool policy", error.Start);
         }
     }
 

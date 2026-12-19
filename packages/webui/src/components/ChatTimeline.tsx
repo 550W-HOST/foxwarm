@@ -1141,7 +1141,7 @@ const MessageRow = memo(function MessageRow({
           {userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 max-w-full [overflow-wrap:anywhere] text-right text-[11px] leading-4 text-fw-text-subtle">{userSource.text}</div>}
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
+          {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
             {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">
               {userReference && <MessageReferenceButton reference={userReference} />}
               {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
@@ -1393,7 +1393,7 @@ const TimelineTimeSeparator = memo(function TimelineTimeSeparator({ marker }: { 
   useI18n()
   const { text, title } = formatTimelineTimeMarker(marker)
   return (
-    <div data-timeline-time-separator className="my-3 w-full text-center text-[11px] text-fw-text-subtle">
+    <div data-timeline-time-separator className="my-3 w-full text-center text-[11px] text-fw-text-muted">
       <time dateTime={new Date(marker.timestamp).toISOString()} title={title} className="tabular-nums">{text}</time>
     </div>
   )

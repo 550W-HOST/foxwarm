@@ -119,13 +119,12 @@ internal sealed partial class WebUIChannel
                     )
                 {
                     return Results.BadRequest(
-                        new JsonObject
-                        {
-                            ["error"] =
-                                error is JsonException
-                                    ? "Policy input must be JSON."
-                                    : configuration.SafeAppError(error),
-                        }
+                        YamlSyntaxError.ErrorBody(
+                            error is JsonException
+                                ? "Policy input must be JSON."
+                                : configuration.SafeAppError(error),
+                            error
+                        )
                     );
                 }
             }

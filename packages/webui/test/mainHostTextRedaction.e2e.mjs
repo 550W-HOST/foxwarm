@@ -152,6 +152,13 @@ try {
   assert.deepEqual(marks, [[PERSON, 'literal', 'person · known value'], [EMAIL, 'detected', 'email · detected']])
   assert.match(await page.$eval('[data-sent-version-summary]', item => item.textContent), /2 ranges were replaced before sending/)
   await shot(await page.$('[data-sent-version-dialog]'), 'sent-version.png')
+  // Tab and Shift+Tab stay inside the dialog.
+  for (const shift of [true, false, false, true, true]) {
+    if (shift) await page.keyboard.down('Shift')
+    await page.keyboard.press('Tab')
+    if (shift) await page.keyboard.up('Shift')
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('[data-sent-version-dialog]')), 'focus left the Sent version dialog')
+  }
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[data-sent-version-dialog]'))
   // The reply was sent back unchanged in the next request.

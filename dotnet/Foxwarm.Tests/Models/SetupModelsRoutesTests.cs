@@ -491,4 +491,34 @@ public sealed class SetupModelsRoutesTests
         })).EnsureSuccessStatusCode();
         Assert.Null(changedPeerAuth[1]);
     }
+    [Fact]
+    public async Task Saves_report_a_yaml_syntax_error_with_its_position()
+    {
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(temp, configYaml: "vector: false\n");
+        await using var _host = host;
+        using var _client = client;
+        var policy = await client.GetFromJsonAsync<JsonObject>("/api/setup/authorization");
+        var saves = new (string Path, object Body, string Error)[]
+        {
+            ("/api/setup/config", new { yaml = "bot:\n  name: First\nx: ]\n" }, "Invalid app config YAML at line 3, column 4."),
+            ("/api/setup/models", new { yaml = "default: a/b\nproviders: ]\n" }, "Invalid models config YAML at line 2, column 12."),
+            (
+                "/api/setup/authorization",
+                new { yaml = "version: 1\nx: ]\n", revision = policy!["revision"]!.GetValue<string>() },
+                "Invalid tool policy YAML at line 2, column 4."
+            ),
+        };
+        foreach (var (path, body, error) in saves)
+        {
+            var response = await client.PostAsJsonAsync(path, body);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var payload = await response.Content.ReadFromJsonAsync<JsonObject>();
+            Assert.Equal(error, payload!["error"]!.GetValue<string>());
+            Assert.Equal("YAML_SYNTAX", payload["code"]!.GetValue<string>());
+            var line = int.Parse(error.Split("line ")[1].Split(',')[0]);
+            var column = int.Parse(error.Split("column ")[1].TrimEnd('.'));
+            Assert.Equal((line, column), (payload["line"]!.GetValue<int>(), payload["column"]!.GetValue<int>()));
+        }
+    }
 }

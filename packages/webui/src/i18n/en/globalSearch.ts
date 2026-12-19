@@ -45,6 +45,7 @@ export default {
   'globalSearch.referenceNeedsSession': 'Open a session first, or paste the reference with its session, such as {example}.',
 
   'globalSearch.emptyHint': 'Type to find a session, press {keys} to search messages, or paste a reference such as {example}.',
+  'globalSearch.emptyHintNoMessages': 'Type to find a session, or paste a reference such as {example}.',
 
   'globalSearch.footer.move': 'Move',
   'globalSearch.footer.open': 'Open',
