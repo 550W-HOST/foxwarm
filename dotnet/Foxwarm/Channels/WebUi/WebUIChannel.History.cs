@@ -38,7 +38,9 @@ internal sealed partial class WebUIChannel
                     return Results.BadRequest(new JsonObject { ["error"] = "Invalid fork suffix" });
                 // The WebUI names the fork after its source in the user's language; a fork's
                 // inherited first input never receives an automatic title.
-                if (body.ContainsKey("displayName") && body["displayName"] is not JsonValue)
+                // Any name that isn't a string (number, boolean, null, object) is refused before
+                // anything is created.
+                if (body.ContainsKey("displayName") && SessionWait.Text(body["displayName"]) is null)
                     return Results.BadRequest(new JsonObject { ["error"] = "Invalid fork name" });
                 var displayName = SessionWait.Text(body["displayName"])?.Trim() is { Length: > 0 } named
                     ? named

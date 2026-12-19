@@ -91,10 +91,24 @@ public sealed class WebUiForkRouteTests
                 string.IsNullOrEmpty((string?)manager.Catalog.Get("report_plain")?["displayName"])
             );
 
-            var invalid = await Fork(new { suffix = "bad", displayName = new { text = "x" } });
-            Assert.Equal(HttpStatusCode.BadRequest, invalid.Status);
-            Assert.Equal("Invalid fork name", (string?)invalid.Body!["error"]);
-            Assert.Null(manager.Catalog.Get("report_bad"));
+            // Every non-string name is refused, and nothing is created.
+            foreach (
+                var (suffix, name) in new (string, JsonNode?)[]
+                {
+                    ("object", new JsonObject { ["text"] = "x" }),
+                    ("number", JsonValue.Create(42)),
+                    ("bool", JsonValue.Create(false)),
+                    ("null", null),
+                }
+            )
+            {
+                var invalid = await Fork(
+                    new JsonObject { ["suffix"] = suffix, ["displayName"] = name }
+                );
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.Status);
+                Assert.Equal("Invalid fork name", (string?)invalid.Body!["error"]);
+                Assert.Null(manager.Catalog.Get("report_" + suffix));
+            }
         }
         finally
         {
