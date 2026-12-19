@@ -386,7 +386,7 @@ test('browser attachment upload and long pasted text reach the provider, persist
   const attachmentSession = await createSession('core-attachment')
   await openSession(attachmentSession)
   await page.type('[role="textbox"][aria-label="Message"]', 'APP_E2E_ATTACHMENT ')
-  await page.$eval('#file-upload', (input, encodedPng) => {
+  await page.$eval('[data-composer-file-input]', (input, encodedPng) => {
     const transfer = new DataTransfer()
     transfer.items.add(new File(['synthetic attachment body'], 'fixture-note.txt', { type: 'text/plain' }))
     const png = Uint8Array.from(atob(encodedPng), character => character.charCodeAt(0))
