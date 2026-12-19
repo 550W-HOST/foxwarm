@@ -267,7 +267,9 @@ internal sealed class TransferReport(Action<PortableNotice>? observe = null)
 
     private const int PreviewLimit = 100;
     private readonly List<PortableNotice> preview = [];
-    private readonly HashSet<string> nodes = new(StringComparer.Ordinal);
+    // A dependency is listed once however many Sessions name it.
+    private static readonly HashSet<string> DependencyKinds = new(StringComparer.Ordinal) { "node", "model", "modelFallback", "channel" };
+    private readonly HashSet<(string Kind, string Name)> dependencies = [];
     private readonly Dictionary<string, int> totals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> dropped = new(StringComparer.Ordinal);
 
@@ -294,7 +296,7 @@ internal sealed class TransferReport(Action<PortableNotice>? observe = null)
 
     internal void Add(string kind, string name)
     {
-        if (kind == "node" && !nodes.Add(name))
+        if (DependencyKinds.Contains(kind) && !dependencies.Add((kind, name)))
             return;
         totals[kind] = totals.GetValueOrDefault(kind) + 1;
         observe?.Invoke(new(kind, name));

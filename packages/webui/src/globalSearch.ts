@@ -5,6 +5,7 @@
 // `requestMessageReveal`, also when the Chat mounts after the request.
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
+import { t } from './i18n/core'
 import type { Session } from './components/SessionListCore'
 
 /**
@@ -162,13 +163,18 @@ export interface SearchScope {
 
 export type MessageSearchState = 'ready' | 'starting' | 'unavailable' | 'off' | 'unknown'
 
+/** A failed search response's message: message search being off or down reads as such, not as the server's text. */
+export function searchErrorMessage(payload: unknown, status: number): string {
+  const body = payload && typeof payload === 'object' ? payload as { code?: unknown; error?: unknown } : {}
+  if (body.code === 'VECTOR_DISABLED') return t('historySearch.error.disabled')
+  if (body.code === 'VECTOR_UNAVAILABLE') return t('historySearch.error.unavailable')
+  return typeof body.error === 'string' ? body.error : `HTTP ${status}`
+}
+
 async function readJson<T>(path: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_PATH}${path}`, { ...init, signal })
   const payload = await response.json().catch(() => null)
-  if (!response.ok) {
-    const message = payload && typeof payload.error === 'string' ? payload.error : `HTTP ${response.status}`
-    throw new Error(message)
-  }
+  if (!response.ok) throw new Error(searchErrorMessage(payload, response.status))
   return payload as T
 }
 

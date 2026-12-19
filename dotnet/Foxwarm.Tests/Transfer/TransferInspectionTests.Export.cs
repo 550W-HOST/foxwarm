@@ -124,6 +124,22 @@ public sealed partial class TransferInspectionTests
     }
 
     [Fact]
+    public void Dependencies_are_listed_once_however_many_Sessions_name_them()
+    {
+        var report = new TransferReport();
+        foreach (var kind in new[] { "model", "model", "node", "node", "channel", "channel" })
+            report.Add(kind, kind == "model" ? "custom/luna" : kind == "node" ? "master" : "webui");
+        report.Add("model", "custom/sol");
+        Assert.Equal(2, report.Totals["model"]);
+        Assert.Equal(1, report.Totals["node"]);
+        Assert.Equal(1, report.Totals["channel"]);
+        Assert.Equal(
+            ["custom/luna", "custom/sol"],
+            report.Preview.Where(notice => notice.Kind == "model").Select(notice => notice.Name)
+        );
+    }
+
+    [Fact]
     public void Omit_cross_agent_work_without_changing_attribution()
     {
         var report = new TransferReport();

@@ -13,7 +13,7 @@ const result = await build({
   bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
 })
 const {
-  beginSubmission, finishSubmission, noteDraftChange, confirmDelivered, forgetSessionSends, getSessionSendState, recoverPendingSend,
+  beginSubmission, finishSubmission, noteDraftChange, noteConnectionRestored, confirmDelivered, forgetSessionSends, getSessionSendState, recoverPendingSend,
   makePlainComposerDraft, makeComposerDraft, loadComposerDraft, persistComposerDraft, serializeComposerDraft,
   createMessageAttachmentDrafts, getMessageAttachmentFile, removeMessageAttachmentDraft, noteMessageAttachmentRefs,
   BEFORE_UPDATE_RELOAD,
@@ -73,6 +73,22 @@ test('an arrived send leaves the draft only while the draft starts with exactly 
   persistComposerDraft('s-arrive', makePlainComposerDraft('lovely'))
   confirmDelivered('s-arrive', 'id-love')
   assert.equal(saved('s-arrive'), 'lovely', 'a word that starts the same is not the sent text')
+})
+
+test('a restored connection drops the connection-lost notice but still confirms a late arrival', () => {
+  const submission = beginSubmission('s-online', text('ship it'))
+  finishSubmission('s-online', submission, network('id-online'))
+  assert.equal(getSessionSendState('s-online').failure.kind, 'network')
+  noteConnectionRestored('s-online')
+  assert.equal(getSessionSendState('s-online').failure, null)
+  assert.equal(getSessionSendState('s-online').unconfirmedId, 'id-online')
+  confirmDelivered('s-online', 'id-online')
+  assert.equal(saved('s-online'), '')
+  // Other failures keep their notice.
+  const refused = beginSubmission('s-refused', text('no'))
+  finishSubmission('s-refused', refused, { accepted: false, failure: { kind: 'rejected', status: 500 } })
+  noteConnectionRestored('s-refused')
+  assert.equal(getSessionSendState('s-refused').failure.kind, 'rejected')
 })
 
 test('emptying the draft or deleting the Session ends the record', () => {

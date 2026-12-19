@@ -271,6 +271,13 @@ export function createCodeEditor(options: CodeEditorOptions) {
     focus() {
       view.focus()
     },
+    /** Puts the cursor at a one-based line and column, scrolled into view, and focuses the editor. */
+    revealPosition(lineNumber: number, column: number) {
+      const line = view.state.doc.line(Math.min(Math.max(1, lineNumber), view.state.doc.lines))
+      const at = Math.min(line.from + Math.max(0, column - 1), line.to)
+      view.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, { y: 'center' }) })
+      view.focus()
+    },
     destroy() {
       window.removeEventListener(THEME_CHANGED_EVENT, syncTheme)
       unsubscribeLocale()

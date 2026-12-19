@@ -46,6 +46,7 @@ const zh: Translation<typeof en> = {
   'globalSearch.referenceNeedsSession': '请先打开一个会话，或粘贴带会话的引用，例如 {example}。',
 
   'globalSearch.emptyHint': '输入名称查找会话，按 {keys} 搜索消息，或粘贴 {example} 这样的引用。',
+  'globalSearch.emptyHintNoMessages': '输入名称查找会话，或粘贴 {example} 这样的引用。',
 
   'globalSearch.footer.move': '选择',
   'globalSearch.footer.open': '打开',

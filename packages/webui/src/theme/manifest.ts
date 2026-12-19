@@ -406,6 +406,8 @@ export function validateThemeManifest(value: unknown): ThemeValidationResult {
       [colors.textStrong, colors.canvas, 'strong text on canvas', 4.5],
       [colors.surface, colors.textStrong, 'surface text on strong fill', 4.5],
       [colors.accentText, colors.accent, 'accent text on accent', 3],
+      [colors.accent, colors.surface, 'accent on surface', 3],
+      [colors.textMuted, colors.surface, 'muted text on surface', 4],
       [colors.tool, colors.toolSurface, 'tool text on tool surface', 3],
     ] as const) {
       const ratio = colorContrastRatio(foreground, background)

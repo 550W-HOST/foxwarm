@@ -4,7 +4,8 @@ import { t } from './i18n/core'
 /**
  * Why a message the composer submitted was not accepted. The composer keeps the draft and shows
  * this until a later send is accepted, the draft is emptied, or the message turns out to have
- * arrived after all (`clientMessageId` reappears in history).
+ * arrived after all (`clientMessageId` reappears in history). A lost connection's notice also
+ * goes when the Session's connection comes back.
  */
 export type SendFailure =
   | { kind: 'network'; detail?: string; clientMessageId?: string }

@@ -61,6 +61,7 @@ import MembersPanel from './MembersPanel'
 import AgentTransfersPanel from './AgentTransfersPanel'
 import { parseTransferCapability } from '../agentTransfers'
 import { preloadYamlEditor } from '../codeEditor/loader'
+import { yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
 
 type SetupStatus = {
   oobe: boolean
@@ -247,6 +248,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [savingConfig, setSavingConfig] = useState(false)
   const [modelsSaveResult, setModelsSaveResult] = useState<SaveResult | null>(null)
   const [configSaveResult, setConfigSaveResult] = useState<SaveResult | null>(null)
+  // A save that failed on YAML syntax moves that editor's cursor to the error.
+  const [modelsErrorAt, setModelsErrorAt] = useState<YamlErrorPosition | null>(null)
+  const [configErrorAt, setConfigErrorAt] = useState<YamlErrorPosition | null>(null)
   const modelsSectionRef = useRef<HTMLElement | null>(null)
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
   const rawModelsYamlRef = useRef(rawModelsYaml)
@@ -461,7 +465,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml, locale: navigator.language }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to save models (${res.status})`)
+      if (!res.ok) {
+        const failure = yamlSaveError(data, `Failed to save models (${res.status})`)
+        if (failure.position) setModelsErrorAt(failure.position)
+        throw new Error(failure.message)
+      }
       refreshModelOptions()
       onModelsSaved?.(extraReceipt?.secretFallbackNotice ? { ...data, secretFallbackNotice: extraReceipt.secretFallbackNotice } : data)
       if (saveGeneration !== modelsSaveGenerationRef.current) return
@@ -507,7 +515,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to save config (${res.status})`)
+      if (!res.ok) {
+        const failure = yamlSaveError(data, `Failed to save config (${res.status})`)
+        if (failure.position) setConfigErrorAt(failure.position)
+        throw new Error(failure.message)
+      }
       if (saveGeneration !== configSaveGenerationRef.current) return
       const submissionIsCurrent = configRevisionRef.current === submittedRevision && configYamlRef.current === submittedYaml
       if (submissionIsCurrent) {
@@ -826,6 +838,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           height="100%"
           modelUri={platform ? HOSTED_MODELS_YAML_MODEL_URI : MODELS_YAML_MODEL_URI}
           focusRequest={modelsEditorFocusRequest}
+          revealRequest={modelsErrorAt}
           ariaLabel={t('setup.models.yamlEditor')}
         />
       </div>
@@ -985,7 +998,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     {statusError}
     <p className="shrink-0 text-sm text-fw-text">{t('management.config.description')}</p>
     <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
-      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
+      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
     </div>
     <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
       <button disabled={savingConfig} onClick={() => void saveConfig()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{savingConfig ? t('management.config.saving') : t('management.config.save')}</button>

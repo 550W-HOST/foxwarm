@@ -34,6 +34,8 @@ const zh: Translation<typeof en> = {
   'chat.history.showingLatest': '显示最近 {visible} 条消息。向上滚动可加载更早的 {count} 条消息。',
   'chat.history.earlierFailed': '无法加载更早的消息。',
   'chat.history.loading': '正在加载消息…',
+  'chat.empty.desktop': '说说要做什么。也可以把文件拖到这里，或直接粘贴图片。',
+  'chat.empty.mobile': '说说要做什么。',
   'chat.history.failed': '无法加载消息。',
   'chat.history.scrollUp': '向上滚动查看更早的消息。',
   'chat.history.loadEarlier': '加载更早的消息',

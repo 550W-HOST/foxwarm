@@ -1,13 +1,18 @@
-import { memo, useCallback, useMemo } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import ArtifactView from '../artifacts/ArtifactView'
 import type { CodeLinkBase } from '../codeFileLinks'
 import { handleMarkdownLinkClick } from './chatShared'
 import { codeFileLinkRenderer, handleRenderedCodeLinkClick, type CodeLinkActivate } from './CodeFileLink'
 import MarkdownHtmlSegment from './MarkdownHtmlSegment'
-import { renderCachedAssistantMarkdownSegments } from './markdownRenderer'
+import { configureMarkdownImages, renderCachedAssistantMarkdownSegments } from './markdownRenderer'
+import { makeApiUrl } from '../config'
+import { decorateCodeBlocks, handleCodeCopyClick } from './markdownCodeBlocks'
 import SpecialBlock, { MermaidDiagram } from './SpecialBlock'
 import type { CitationRenderOptions } from './webSearchCitations'
 import { useMasterNodeOffered } from '../masterNode'
+
+// Markdown images load from this server's blobs only, under the WebUI's base path.
+configureMarkdownImages({ origin: window.location.origin, blobBase: makeApiUrl('/blobs/').toString() })
 
 /** The surface that gives assistant-written Markdown its message typography. */
 export function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElement>) {
@@ -26,10 +31,14 @@ export const MarkdownContent = memo(function MarkdownContent({ text, artifactSes
   const segments = useMemo(() => renderCachedAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations,
     fileLinks ? { key: JSON.stringify([linkBase ?? null, masterOffered]), render: codeFileLinkRenderer(linkBase, masterOffered) } : undefined), [text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered])
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (handleCodeCopyClick(event)) return
     if (!handleRenderedCodeLinkClick(event, onCodeLink)) handleMarkdownLinkClick(event)
   }, [onCodeLink])
+  // Code blocks get their bar each time their HTML is set; a streaming reply isn't highlighted yet.
+  const rootRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => rootRef.current ? decorateCodeBlocks(rootRef.current, !streaming) : undefined, [segments, streaming])
   return (
-    <div className="min-w-0 max-w-full foxwarm-markdown prose prose-sm dark:prose-invert max-w-none prose-pre:bg-fw-assistant-code-surface prose-pre:text-fw-assistant-code-text prose-p:my-2 prose-headings:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0" onClick={handleClick}>
+    <div ref={rootRef} className="min-w-0 max-w-full foxwarm-markdown prose prose-sm dark:prose-invert max-w-none prose-pre:bg-fw-assistant-code-surface prose-pre:text-fw-assistant-code-text prose-p:my-2 prose-headings:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0" onClick={handleClick}>
       {segments.map((segment) => {
         if (segment.kind === 'artifact') return artifactSessionId ? <div key={`markdown-token-${segment.tokenIndex}-${segment.reference.artifactId}-${segment.reference.revision}`} data-search-exclude className="not-prose"><ArtifactView reference={segment.reference} sessionId={artifactSessionId} /></div> : null
         if (segment.kind === 'html') {

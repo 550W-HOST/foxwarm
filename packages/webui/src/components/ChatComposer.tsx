@@ -360,6 +360,9 @@ function ModelSelector({
   const [filterQuery, setFilterQuery] = useState('')
   const [childFilterQuery, setChildFilterQuery] = useState('')
   const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({ position: 'fixed', visibility: 'hidden' })
+  // The popup is as tall as its lists need, up to the room it has. It's measured unfiltered, so
+  // typing in a filter doesn't move the popup under the pointer.
+  const [fitHeight, setFitHeight] = useState<number | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const popupRef = useRef<HTMLDivElement | null>(null)
@@ -488,6 +491,23 @@ function ModelSelector({
     }
   })
 
+  useLayoutEffect(() => {
+    if (!open) { if (fitHeight !== null) setFitHeight(null); return }
+    if (filterQuery || childFilterQuery) return
+    const popup = popupRef.current
+    const lists = popup ? [...popup.querySelectorAll<HTMLElement>('[data-model-selector-scroll]')] : []
+    if (!popup || !lists.length) return
+    // The column with the least spare room decides; a list that overflows asks for all the room.
+    // A list stretches to its column, so its content ends where its last row does.
+    const spare = Math.min(...lists.map(list => {
+      if (list.scrollHeight > list.clientHeight) return list.clientHeight - list.scrollHeight
+      const last = list.lastElementChild?.getBoundingClientRect().bottom ?? list.getBoundingClientRect().top
+      return Math.floor(list.getBoundingClientRect().bottom - last)
+    }))
+    if (spare > 0) setFitHeight(popup.offsetHeight - spare)
+    else if (spare < 0 && fitHeight !== null) setFitHeight(null)
+  })
+
   useEffect(() => {
     if (!open) return
 
@@ -605,7 +625,7 @@ function ModelSelector({
       return (
         <div key={group.provider || '__unscoped__'} data-model-option-group={group.provider || ''}>
           {group.provider && (
-            <div className="flex items-center gap-2 px-3 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">
+            <div className="mt-1 flex items-center gap-2 border-t border-fw-border-muted px-3 pb-0.5 pt-2 text-fw-caption font-medium text-fw-text-muted" data-model-group-heading>
               <ServiceMark size="inline" serviceId={group.options.every(option => option.service === service) ? service : null} />
               <span className="truncate" title={group.provider}>{group.provider}</span>
             </div>
@@ -657,7 +677,7 @@ function ModelSelector({
         ref={buttonRef}
         type="button"
         onClick={toggleOpen}
-        className="foxwarm-model-selector-trigger inline-flex h-8 min-w-0 max-w-full shrink items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring dark:hover:bg-fw-hover"
+        className="foxwarm-model-selector-trigger foxwarm-touch-target inline-flex h-8 min-w-0 max-w-full shrink items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring dark:hover:bg-fw-hover"
         aria-haspopup="dialog"
         aria-expanded={open}
       >
@@ -680,7 +700,7 @@ function ModelSelector({
         <div
           ref={popupRef}
           className="foxwarm-model-selector-popup z-[1000] flex flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:border-fw-border dark:bg-fw-canvas"
-          style={{ ...popupStyle, height: popupStyle.maxHeight }}
+          style={{ ...popupStyle, height: fitHeight !== null && typeof popupStyle.maxHeight === 'number' ? Math.min(fitHeight, popupStyle.maxHeight) : popupStyle.maxHeight }}
           role="dialog"
           aria-modal="false"
           aria-label={t('composer.model.selection')}
@@ -693,9 +713,9 @@ function ModelSelector({
               const isCurrent = scope === 'current'
               const staleLabel = isCurrent ? currentStaleFullLabel : childStaleFullLabel
               return (
-                <section key={scope} className="foxwarm-model-column flex min-h-0 min-w-0 flex-col" data-model-column={scope} aria-label={isCurrent ? t('composer.model.currentSession') : t('composer.model.children')}>
+                <section key={scope} className="foxwarm-model-column flex min-h-0 min-w-0 flex-col" data-model-column={scope} aria-label={isCurrent ? t('composer.model.currentSession') : t('composer.model.childDefaults')}>
                   <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-fw-border bg-fw-surface-sunken px-3">
-                    <span className="text-xs font-semibold text-fw-text-strong">{isCurrent ? t('composer.model.currentSession') : t('composer.model.children')}</span>
+                    <span className="text-xs font-semibold text-fw-text-strong">{isCurrent ? t('composer.model.currentSession') : t('composer.model.childDefaults')}</span>
                     {isCurrent && !childColumnVisible && (
                       <button type="button" data-model-child-mode="specific" onClick={() => {
                         setActiveScope('child')
@@ -741,7 +761,9 @@ function ModelSelector({
                     })}
                     {renderModelGroups(isCurrent ? (sessionModel || null) : (childModelDefault || null), isCurrent ? applyCurrentModel : applyChildModel, isCurrent ? filteredOptions : childFilteredOptions)}
                   </div>
-                  <div className="shrink-0 border-t border-fw-border px-3 py-2" data-model-effort-footer="true">
+                  <div className="shrink-0 border-t border-fw-border px-3 pb-2 pt-1.5" data-model-effort-footer="true">
+                    {/* The slider names itself to assistive technology; this names it on screen. */}
+                    <div className="pb-0.5 text-fw-caption text-fw-text-muted" aria-hidden="true" data-model-effort-title>{t('composer.effort.title')}</div>
                     {renderEffortControl(scope)}
                     {staleLabel && <span className="sr-only">{staleLabel}</span>}
                   </div>
@@ -866,6 +888,7 @@ const ChatComposer = memo(function ChatComposer({
   const [dismissedSlashQuery, setDismissedSlashQuery] = useState<string | null>(null)
 
   const editorRef = useRef<InlineComposerEditorHandle>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const commandKeyDownRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -1143,10 +1166,17 @@ const ChatComposer = memo(function ChatComposer({
   const [pendingCompositionText, setPendingCompositionText] = useState(false)
   const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0
 
+  // Reattaching the same name, type and size leaves the draft unchanged, so the file store's
+  // own change count keeps availability current.
+  const [attachmentFileRevision, setAttachmentFileRevision] = useState(0)
+  const reattachFile = useCallback((ref: string, file: File) => {
+    setMessageAttachmentFile(sessionId, ref, file)
+    setAttachmentFileRevision(revision => revision + 1)
+  }, [sessionId])
   const availableAttachments = useMemo(() => attachmentSegments.flatMap(segment => {
     const file = getMessageAttachmentFile(sessionId, segment.ref)
     return file ? [{ ref: segment.ref, file }] : []
-  }), [attachmentSegments, sessionId])
+  }), [attachmentSegments, sessionId, attachmentFileRevision])
   const hasMissingAttachments = availableAttachments.length !== attachmentSegments.length
   const showImageInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
@@ -1332,6 +1362,38 @@ const ChatComposer = memo(function ChatComposer({
       editorRef.current?.insertAttachments(files, { x: e.clientX, y: e.clientY })
     }
   }, [])
+
+  // Files dropped anywhere on this Chat attach to its draft, not only on the composer itself.
+  useEffect(() => {
+    const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
+    if (!chat || unavailable) return
+    let timer = 0
+    const files = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
+    const over = (event: DragEvent) => {
+      if (!files(event) || recordingLockRef.current) return
+      event.preventDefault()
+      event.dataTransfer!.dropEffect = 'copy'
+      setIsDragging(true)
+      // Dragover repeats while the pointer stays over the Chat; its end clears the hint.
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setIsDragging(false), 200)
+    }
+    const drop = (event: DragEvent) => {
+      if (!files(event)) return
+      event.preventDefault()
+      window.clearTimeout(timer)
+      setIsDragging(false)
+      const dropped = Array.from(event.dataTransfer?.files || [])
+      if (!recordingLockRef.current && dropped.length > 0) editorRef.current?.insertAttachments(dropped)
+    }
+    chat.addEventListener('dragover', over)
+    chat.addEventListener('drop', drop)
+    return () => {
+      window.clearTimeout(timer)
+      chat.removeEventListener('dragover', over)
+      chat.removeEventListener('drop', drop)
+    }
+  }, [unavailable])
 
   const pushAsrDebug = useCallback((message: string) => {
     const timestamp = new Date().toLocaleTimeString([], { hour12: false })
@@ -1718,8 +1780,10 @@ const ChatComposer = memo(function ChatComposer({
             }`}
           >
         <input
+          ref={fileInputRef}
           type="file"
-          id="file-upload"
+          tabIndex={-1}
+          aria-hidden="true"
           multiple
           onChange={(e) => {
             if (!recordingLockRef.current && e.target.files) {
@@ -1762,7 +1826,7 @@ const ChatComposer = memo(function ChatComposer({
             size: file.size,
           }))}
           resolveAttachmentFile={(ref) => getMessageAttachmentFile(sessionId, ref)}
-          onReattachFile={(ref, file) => setMessageAttachmentFile(sessionId, ref, file)}
+          onReattachFile={reattachFile}
           onCompositionPresenceChange={setPendingCompositionText}
           onCommandKeyDown={handleCommandKeyDownBridge}
         />
@@ -1771,22 +1835,23 @@ const ChatComposer = memo(function ChatComposer({
         {showAudioInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-audio-input-hint="true">{t('composer.audioUnsupported')}</div>}
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
-            <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto pb-0.5">
-              <label
-                htmlFor="file-upload"
-                onClick={(event) => { if (recordingLockRef.current) event.preventDefault() }}
-                className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse ${recordingLocked ? 'pointer-events-none opacity-50' : ''}`}
+            <div className="flex min-w-0 shrink-0 items-center gap-1 pb-0.5">
+              <button
+                type="button"
+                onClick={() => { if (!recordingLockRef.current) fileInputRef.current?.click() }}
+                disabled={recordingLocked}
+                className="foxwarm-touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
                 title={t('composer.attachFiles')}
                 aria-label={t('composer.attachFiles')}
               >
-                <Plus size={18} />
-              </label>
+                <Plus size={18} aria-hidden="true" />
+              </button>
               {asrAvailable && (
                 <button
                   type="button"
                   onClick={() => void handleRecordToggle()}
                   disabled={transcribingAudio}
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
+                  className={`foxwarm-touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
                   title={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                   aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                 >
@@ -1842,7 +1907,7 @@ const ChatComposer = memo(function ChatComposer({
             type="button"
             disabled={unavailable || recordingLocked || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
-            className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="foxwarm-composer-send-options foxwarm-touch-target -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
             aria-expanded={!!sendMenuAnchor}
             aria-label={t('composer.delivery.options')}
@@ -1866,7 +1931,7 @@ const ChatComposer = memo(function ChatComposer({
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
             disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
-            className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
+            className="foxwarm-composer-send-button foxwarm-touch-target inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()
               setSendMenuAnchor(event.currentTarget)

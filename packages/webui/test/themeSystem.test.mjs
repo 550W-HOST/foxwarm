@@ -81,3 +81,11 @@ test('V2 preferences seed both V3 choices without migrating or erasing V2 custom
   storage.setItem('foxwarm_theme_selection_v2', JSON.stringify({ version: 2, themeId: 'foxwarm.default', colorMode: 'light' }))
   assert.equal(theme.readThemeSelection(storage).darkThemeId, 'foxwarm.vector')
 })
+
+test('built-in themes meet the manifest contrast checks', () => {
+  for (const builtin of theme.BUILTIN_THEMES) {
+    const result = theme.validateThemeManifest(builtin)
+    assert.equal(result.ok, true, builtin.id)
+    assert.deepEqual(result.warnings, [], builtin.id)
+  }
+})

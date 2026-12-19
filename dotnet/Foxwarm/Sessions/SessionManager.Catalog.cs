@@ -570,6 +570,9 @@ internal sealed partial class SessionManager
             .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
         var rows = await Catalog.QueryAsync(() => Catalog.List()).ConfigureAwait(false);
         var catalog = await models.CaptureAsync().ConfigureAwait(false);
+        var agentNames = new Dictionary<string, string?>(StringComparer.Ordinal);
+        string? AgentName(string agent) =>
+            agentNames.TryGetValue(agent, out var name) ? name : agentNames[agent] = agents.DisplayName(agent);
         return rows
             .Select(main =>
             {
@@ -581,10 +584,11 @@ internal sealed partial class SessionManager
                 }
                 var meta = Metadata(row);
                 var external = ExternalRuntimeState.IsExternalKind(meta.Runtime);
+                var agent = SessionCatalog.Text(main["agent"]) ?? meta.Agent;
                 return new SessionSearchRow(
                     meta.Id,
                     meta.DisplayName,
-                    SessionCatalog.Text(main["agent"]) ?? meta.Agent,
+                    agent,
                     (row["aliases"] as JsonArray ?? [])
                         .Select(SessionCatalog.Text)
                         .OfType<string>()
@@ -598,7 +602,8 @@ internal sealed partial class SessionManager
                     external ? null : catalog.Canonical(meta.ChildModel),
                     meta.ParentSessionId,
                     meta.Archived,
-                    meta.LastMessageTime
+                    meta.LastMessageTime,
+                    AgentName(agent)
                 );
             })
             .ToArray();

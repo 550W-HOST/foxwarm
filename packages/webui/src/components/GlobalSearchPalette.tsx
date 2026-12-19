@@ -353,16 +353,20 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
         const match = page?.matches[session.id]
         const parentName = session.parentSessionId ? page?.parentNames[session.parentSessionId] : null
         const agent = session.agent || 'main'
+        const name = sessionName(session)
+        const agentLabel = agentNames.get(agent) || agent
+        // An unnamed Session shows its ID as its name: neither the Agent nor a matched field repeats it.
+        const matchValue = match && match.field !== 'name' && match.field !== 'agent' && match.value && match.value !== name ? match.value : null
         const note = session.id === currentSession?.id ? t('globalSearch.currentSession')
-          : match && match.field !== 'name' && match.field !== 'agent' ? null
+          : matchValue ? null
           : parentName ? t('globalSearch.inParent', { parent: parentName }) : null
         return <div key={row.key} {...common} data-session-id={session.id}>
           <MessageSquareText className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
           <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="min-w-0 truncate font-medium"><Marked text={sessionName(session)} query={row.recent ? '' : trimmed} /></span>
-            <span className="shrink-0 rounded bg-fw-surface-sunken px-1.5 text-xs text-fw-text-muted"><Marked text={agentNames.get(agent) || agent} query={match?.field === 'agent' ? trimmed : ''} /></span>
-            {match && match.field !== 'name' && match.field !== 'agent' && match.value && (
-              <span className="min-w-0 truncate font-mono text-xs text-fw-text-muted" data-global-search-match-field={match.field}><Marked text={match.value} query={trimmed} /></span>
+            <span className="min-w-0 truncate font-medium"><Marked text={name} query={row.recent ? '' : trimmed} /></span>
+            {agentLabel !== name && <span className="shrink-0 rounded bg-fw-surface-sunken px-1.5 text-xs text-fw-text-muted" data-global-search-agent={agent}><Marked text={agentLabel} query={match?.field === 'agent' ? trimmed : ''} /></span>}
+            {matchValue && match && (
+              <span className="min-w-0 truncate font-mono text-xs text-fw-text-muted" data-global-search-match-field={match.field}><Marked text={matchValue} query={trimmed} /></span>
             )}
             {note && <span className="min-w-0 shrink truncate text-xs text-fw-text-muted">{note}</span>}
             {session.archived && <span className="shrink-0 rounded border border-fw-border px-1 text-[11px] text-fw-text-muted">{t('globalSearch.archived')}</span>}
@@ -458,6 +462,8 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
 
   let index = 0
   const emptyBox = !trimmed && !groups.some(group => group.rows.length)
+  // With message search off or down, nothing offers the Messages shortcut.
+  const messagesOff = searchState === 'off' || searchState === 'unavailable'
   const activeRow = rows[active]
   const enterLabel = !simple && (activeRow?.kind === 'message' || activeRow?.kind === 'reference' && activeRow.target.kind !== 'task') ? t('globalSearch.footer.goToMessage') : t('globalSearch.footer.open')
   const placeholder = simple ? t('globalSearch.simple.placeholder') : t('globalSearch.placeholder')
@@ -477,7 +483,7 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
           <button type="button" onClick={onClose} aria-label={t('globalSearch.close')} title={t('globalSearch.close')} className="shrink-0 rounded"><Kbd>Esc</Kbd></button>
         </div>
         <div ref={listRef} id={listId} role="listbox" aria-label={t('globalSearch.field')} className="min-h-0 flex-1 overflow-y-auto p-1.5" data-global-search-list>
-          {emptyBox && <p className="px-3 py-3 text-sm text-fw-text-muted" data-global-search-empty-hint>{simple ? t('globalSearch.simple.emptyHint') : t('globalSearch.emptyHint', { keys: `${modKey} ↵`, example: REFERENCE_EXAMPLE })}</p>}
+          {emptyBox && <p className="px-3 py-3 text-sm text-fw-text-muted" data-global-search-empty-hint>{simple ? t('globalSearch.simple.emptyHint') : messagesOff ? t('globalSearch.emptyHintNoMessages', { example: REFERENCE_EXAMPLE }) : t('globalSearch.emptyHint', { keys: `${modKey} ↵`, example: REFERENCE_EXAMPLE })}</p>}
           {groups.map(group => {
             const notice = group.id === 'messages' ? messageNotice() : group.id === 'goto' ? referenceNotice() : null
             // A reference typed into the box isn't looking for a Session: no "No matching sessions" then.
@@ -502,7 +508,7 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-fw-border px-4 py-2 text-xs text-fw-text-muted" aria-hidden="true">
           <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd>{t('globalSearch.footer.move')}</span>
           <span className="flex items-center gap-1"><Kbd>↵</Kbd>{enterLabel}</span>
-          {!simple && <span className="flex items-center gap-1"><Kbd>{modKey}</Kbd><Kbd>↵</Kbd>{t('globalSearch.footer.searchMessages')}</span>}
+          {!simple && !messagesOff && <span className="flex items-center gap-1" data-global-search-footer-messages><Kbd>{modKey}</Kbd><Kbd>↵</Kbd>{t('globalSearch.footer.searchMessages')}</span>}
           <span className="ml-auto flex items-center gap-1"><Kbd>Esc</Kbd>{t('globalSearch.footer.close')}</span>
         </div>
       </div>

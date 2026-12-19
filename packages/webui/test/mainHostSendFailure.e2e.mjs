@@ -1,7 +1,7 @@
 // Errors and offline sending on a real Main with a scripted Responses provider:
 // - a failed model request reads as one card, explained in the interface language, with its
 //   next steps (model settings, Retry) and the provider's original text under Details;
-// - a send that gets no response keeps the draft and says so beside it, also after reconnecting;
+// - a send that gets no response keeps the draft and says so beside it until the connection is back;
 //   a resend clears the notice, and a send that arrived after all leaves the draft once its
 //   message shows up;
 // - typing continues while a send is in flight, and only the sent content leaves the draft.
@@ -172,7 +172,7 @@ test('a failed model request is one card with next steps in the interface langua
   })
 })
 
-test('a send without a response keeps the draft and says so, also after reconnecting', async () => {
+test('a send without a response keeps the draft and says so until the connection is back', async () => {
   await withHost('send-failed', 'wire', async ({ fixture, page }) => {
     const alert = `${CHAT} [data-composer-send-failure]`
     const shots = [['en', PHONE, 'simple'], ['zh-CN', PHONE, 'simple'], ['en', DESKTOP, 'full'], ['zh-CN', DESKTOP, 'full']]
@@ -190,11 +190,10 @@ test('a send without a response keeps the draft and says so, also after reconnec
       assert.equal(await page.$(`${CHAT} [data-system-event]`), null, 'no timeline notice repeats it')
       await shot(page, { journey: 'J03', step: 'send-failed', caption: 'A message that could not be sent stays in the box', name: `send-failed-${locale === 'en' ? 'en' : 'zh'}-${viewport === PHONE ? 'phone' : 'desktop'}` })
 
-      // Reconnecting reloads the history; the notice and the draft stay.
+      // Reconnecting reloads the history: the connection notice goes, the draft stays.
       await goOnline(page)
-      await sleep(500)
+      await until(async () => !(await page.$(alert)), 'the connection notice goes once the connection is back')
       assert.equal(await composerText(page), text)
-      assert.ok(await page.$(alert), 'the notice outlives the reconnect')
       assert.ok(!(await timelineText(page)).includes(text))
 
       // A reload restores the unsent text from the saved draft (the notice was page state).

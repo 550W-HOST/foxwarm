@@ -36,6 +36,8 @@ export default {
   },
   'chat.history.earlierFailed': 'Earlier messages could not be loaded.',
   'chat.history.loading': 'Loading messages…',
+  'chat.empty.desktop': 'Describe a task to get started. You can also drop files or paste images here.',
+  'chat.empty.mobile': 'Describe a task to get started.',
   'chat.history.failed': 'Messages could not be loaded.',
   'chat.history.scrollUp': 'Scroll up for earlier messages.',
   'chat.history.loadEarlier': 'Load earlier messages',

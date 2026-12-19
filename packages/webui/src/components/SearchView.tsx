@@ -18,7 +18,7 @@ import { formatRelativeTime } from '../i18n/format'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import {
-  formatReference, parseSearchReference, readRecentSearches, readSessionsById, recordRecentSearch, searchMessages,
+  formatReference, parseSearchReference, readRecentSearches, readSessionsById, recordRecentSearch, searchErrorMessage, searchMessages,
   useRecentSessions, useReferenceCheck, useSessionSearch, type MessageHit, type ReferenceState, type ReferenceTarget, type SearchReference,
 } from '../globalSearch'
 
@@ -40,7 +40,7 @@ function errorText(error: unknown): string {
 async function readHistory(path: string, signal: AbortSignal): Promise<any> {
   const response = await fetch(`${API_BASE_PATH}${path}`, { signal })
   const body = await response.json()
-  if (!response.ok) throw new Error(body.error || t('historySearch.error.load'))
+  if (!response.ok) throw new Error(body.code || body.error ? searchErrorMessage(body, response.status) : t('historySearch.error.load'))
   return body
 }
 
@@ -99,6 +99,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const agentChipRef = useRef<HTMLButtonElement>(null)
   const sessionPickerRef = useRef<HTMLDivElement>(null)
   const [searchHint, setSearchHint] = useState<(() => string) | null>(null)
+  // Message search off or down: the mobile page offers no message search, only references.
+  // Why message search can't run now: switched off on this server, or down for the moment.
+  const [messagesUnavailable, setMessagesUnavailable] = useState<'disabled' | 'unavailable' | null>(null)
   const [query, setQuery] = useState(initialDraft?.query || '')
   const [agentName, setAgentName] = useState(initialDraft?.agentName || '')
   const [sessionId, setSessionId] = useState(initialDraft?.sessionId || '')
@@ -157,9 +160,12 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     void readHistory('/setup/status', controller.signal).then(status => {
       const capability = status?.capabilities?.historySearch
       if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
-      if (!controller.signal.aborted) setSearchHint(capability.available ? null
-        : capability.platformProvided ? () => () => t('historySearch.hint.temporarilyUnavailable')
-        : capability.reason ? () => () => t('historySearch.hint.unavailableReason', { reason: capability.reason }) : () => () => t('historySearch.hint.unavailable'))
+      if (controller.signal.aborted) return
+      setMessagesUnavailable(capability.available || capability.state === 'starting' ? null
+        : capability.state === 'off' && !capability.platformProvided ? 'disabled' : 'unavailable')
+      setSearchHint(capability.available ? null
+        : capability.state === 'off' && !capability.platformProvided ? () => () => t('historySearch.hint.unavailable')
+        : () => () => t('historySearch.hint.temporarilyUnavailable'))
     }).catch(() => {
       if (!controller.signal.aborted) setSearchHint(() => () => t('historySearch.hint.unknown'))
     })
@@ -291,6 +297,12 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       else if (!reference || reference.status === 'checking') pendingOpen.current = value
       return
     }
+    // Message search is unavailable: the mobile hint under the box already says so; the tab says
+    // it where results go instead of sending a request that can only fail.
+    if (messagesUnavailable && !target) {
+      if (!mobileHome) { invalidate(); setError(t(messagesUnavailable === 'disabled' ? 'historySearch.error.disabled' : 'historySearch.error.unavailable')) }
+      return
+    }
     onSearchStarted?.(submittedDraft)
     const titleSession = target?.sessionId || submittedDraft.sessionId.trim()
     const knownName = reference?.status === 'found' && reference.target.kind !== 'task' && reference.target.session.id === titleSession
@@ -400,6 +412,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   }
 
   const rowClass = 'flex w-full min-w-0 items-start gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-fw-text hover:bg-fw-hover'
+  const agentLabelFor = (agent: string) => agentNames.get(agent) || agent
   const sessionRow = (session: Session, marked: string) => {
     const agent = session.agent || 'main'
     // A link, so a popped-out Search tab (no workbench to switch) opens the Session in a window.
@@ -415,7 +428,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium text-fw-text-strong"><Marked text={sessionName(session)} query={marked} /></span>
         <span className="block truncate text-xs text-fw-text-muted">
-          {[agentNames.get(agent) || agent, ...(session.displayName?.trim() && !mobileHome ? [session.id] : []), formatRelativeTime(session.lastMessageTime), ...(session.archived ? [t('globalSearch.archived')] : [])].join(' · ')}
+          {[...(agentLabelFor(agent) === sessionName(session) ? [] : [agentLabelFor(agent)]), ...(session.displayName?.trim() && !mobileHome ? [session.id] : []), formatRelativeTime(session.lastMessageTime), ...(session.archived ? [t('globalSearch.archived')] : [])].join(' · ')}
         </span>
       </span>
       {isSessionRuntimeActive(session) && <LoaderCircle className="mt-1 h-3.5 w-3.5 shrink-0 animate-spin text-fw-special" aria-hidden="true" />}
@@ -475,6 +488,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     </>
     if (parsed) return null
     const hits = compact.status !== 'idle' && compact.query === trimmed ? compact : null
+    if (!hits && messagesUnavailable) return null
     return <Section id="messages" label={t('globalSearch.group.messages')} aside={hits?.status === 'done' && hits.hits.length ? t('historySearch.resultCount', { count: hits.hits.length }) : undefined}>
       {!hits && <>
         <button type="submit" form={`search-form-${instanceId}`} data-search-row="search-messages" className="flex w-full items-center gap-3 rounded-xl border border-fw-border bg-fw-surface px-4 py-3 text-left text-sm text-fw-text-strong">

@@ -33,6 +33,14 @@ public sealed class ConfigurationExpansionTests
     }
 
     [Fact]
+    public void SyntaxErrorsReportTheParsersOneBasedPosition()
+    {
+        var error = Assert.Throws<InvalidDataException>(() => ConfigurationYaml.Parse("bot:\n  name: First\nx: ]\n", "app config"));
+        Assert.Equal("Invalid app config YAML at line 3, column 4.", error.Message);
+        Assert.Equal((3, 4), YamlSyntaxError.Position(error));
+    }
+
+    [Fact]
     public async Task SaveKeepsPreviousDocumentWhenDepthIsExceeded()
     {
         using var temp = new TempDirectory();

@@ -174,6 +174,17 @@ export function noteDraftChange(sessionId: string, draft: ComposerDraft) {
   changed(sessionId)
 }
 
+/**
+ * The Session's connection came back: a "connection lost" notice no longer describes anything.
+ * The record stays, so a send that arrived after all still leaves the draft when history shows it.
+ */
+export function noteConnectionRestored(sessionId: string) {
+  const value = sessions.get(sessionId)
+  if (value?.failed?.failure?.kind !== 'network') return
+  value.failed = { ...value.failed, failure: null }
+  changed(sessionId)
+}
+
 /** The send without a response turned up in the history: it arrived after all. */
 export function confirmDelivered(sessionId: string, clientMessageId: string) {
   const value = sessions.get(sessionId)
