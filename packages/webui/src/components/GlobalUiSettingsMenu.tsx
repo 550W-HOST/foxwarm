@@ -8,6 +8,7 @@ import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
 import { canSignOut, signOutAccount } from '../accountLogin'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
+import SegmentedControl from './SegmentedControl'
 
 const COLOR_MODE_KEYS = {
   auto: 'sidebar.settings.colorMode.auto',
@@ -157,21 +158,18 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
           </div>
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sidebar.settings.colorMode')}</div>
-            <div className="flex gap-1">
-              {(['auto', 'light', 'dark'] as const).map(mode => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => {
-                    theme.setColorMode(mode)
-                    setOpen(false)
-                  }}
-                  className={`flex-1 rounded px-2 py-1 text-xs capitalize ${theme.selection.colorMode === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}
-                >
-                  {t(COLOR_MODE_KEYS[mode])}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              label={t('sidebar.settings.colorMode')}
+              value={theme.selection.colorMode}
+              // The mode names are lowercase for use inside sentences; as labels they start capitalized, as in Appearance.
+              options={(['auto', 'light', 'dark'] as const).map(mode => { const text = t(COLOR_MODE_KEYS[mode]); return { value: mode, label: text.charAt(0).toLocaleUpperCase() + text.slice(1) } })}
+              onChange={mode => {
+                theme.setColorMode(mode)
+                setOpen(false)
+              }}
+              attribute="data-color-mode"
+              size="compact"
+            />
           </div>
 
           <div className="px-4 py-3">
