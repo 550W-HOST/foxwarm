@@ -90,7 +90,7 @@ The failed calls are worth studying, because they show what a model naturally gu
 One option would be to accept all of these, with aliases and abbreviations. We didn't. With one spelling per command, the rules and the documentation stay clear, whereas accepting abbreviations means an option added later could silently change what an existing command means. So we changed the error messages instead, with one goal: **the model's first retry should succeed.**
 
 - A plural noun gets the matching command: `sessions list` → `session list`.
-- An unknown option gets the options it begins or nearly spells: `--old` → `--old-text`.
+- An unknown option gets the options it begins or nearly spells: `--session` → `--session-id`.
 - An extra positional argument gets a list of the positional arguments the command takes, and what each was filled with.
 
 In addition, for the few commands that are called most and often needed a `--help` lookup first (`node copy`, `node select`, `history recall`, `skill load`, `session view` and `tool search`), we put the usage straight into the `ctl` description. The description travels with every request, so only these few are there.
