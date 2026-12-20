@@ -225,6 +225,8 @@ internal sealed partial class SessionCatalog
         };
         if (meta.Count > 0)
             result["meta"] = meta;
+        if (AcpBinding.Read(raw) is { } binding)
+            result["acpBinding"] = binding.ToJson();
         if (ExternalRuntimeState.IsExternalKind(Text(raw["runtime"])))
         {
             result["runtime"] = Text(raw["runtime"]);

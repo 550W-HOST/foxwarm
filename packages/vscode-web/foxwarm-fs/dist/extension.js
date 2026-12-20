@@ -1598,7 +1598,7 @@ var APP_CONFIG_SCHEMA = {
                 type: "object",
                 additionalProperties: false,
                 minProperties: 1,
-                if: { required: ["webhook"] },
+                if: { anyOf: [{ required: ["webhook"] }, { required: ["acp"] }] },
                 then: { maxProperties: 1 },
                 properties: {
                   webui: {
@@ -1610,6 +1610,17 @@ var APP_CONFIG_SCHEMA = {
                     }
                   },
                   mcp: { type: "object", additionalProperties: false, maxProperties: 0 },
+                  acp: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["grantId", "agents"],
+                    properties: {
+                      grantId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" },
+                      agents: { type: "array", minItems: 1, maxItems: 256, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" } },
+                      modelSelection: { const: false },
+                      usage: { const: false }
+                    }
+                  },
                   webhook: {
                     type: "object",
                     additionalProperties: false,
@@ -1658,7 +1669,7 @@ var APP_CONFIG_SCHEMA = {
           }
         }
       },
-      description: "Shared WebUI, inbound MCP and webhook identities. Declare each surface explicitly; a webhook identity declares only the webhook surface. Saved identities apply while the HTTP server is running."
+      description: "Declare each access surface explicitly. ACP and webhook identities each require a dedicated token and cannot be combined with other surfaces. Saved identities apply while the HTTP server is running."
     },
     agentTree: {
       type: "object",

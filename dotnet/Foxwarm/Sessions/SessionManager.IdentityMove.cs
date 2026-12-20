@@ -442,6 +442,7 @@ internal sealed partial class SessionManager
         await Vector.WaitForInitializationAsync();
         var owner = operation.Owner;
         var record = operation.Record;
+        var binding = owner.Entry.WithState(state => AcpBinding.Read(state.AuthorityEnvelope));
         var aliases = record
             .OldAliases.Concat([record.OldId, input])
             .Where(id => id != record.NewId)
@@ -509,6 +510,8 @@ internal sealed partial class SessionManager
                 RebindIdentityOwner(owner, record.NewId, record.TargetAgent);
                 owner.Entry.WithState(state =>
                 {
+                    if (record.OldAgent != record.TargetAgent)
+                        state.AuthorityEnvelope.Remove("acpBinding");
                     state.AuthorityEnvelope["aliases"] = new JsonArray(
                         aliases.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
                     );
@@ -628,12 +631,15 @@ internal sealed partial class SessionManager
                     {
                         RebindIdentityOwner(owner, record.OldId, record.OldAgent);
                         owner.Entry.WithState(state =>
+                        {
+                            if (binding is not null)
+                                state.AuthorityEnvelope["acpBinding"] = binding.ToJson();
                             state.AuthorityEnvelope["aliases"] = new JsonArray(
                                 record
                                     .OldAliases.Select(id => (JsonNode?)JsonValue.Create(id))
                                     .ToArray()
-                            )
-                        );
+                            );
+                        });
                         return Task.CompletedTask;
                     });
                     await Attempt(() =>

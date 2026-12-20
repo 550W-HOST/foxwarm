@@ -11,8 +11,11 @@ internal sealed record AccessIdentity(
     ImmutableArray<string> Sessions,
     bool WebUi,
     bool Mcp,
-    WebhookSurface? Webhook = null
+    WebhookSurface? Webhook = null,
+    AcpSurface? Acp = null
 );
+
+internal sealed record AcpSurface(string GrantId, ImmutableHashSet<string> Agents);
 
 internal enum WebhookVerification
 {
@@ -65,6 +68,7 @@ internal sealed class AccessConfiguration
     internal event Func<AccessChange, Task>? Changed;
     internal bool McpRuntimeAvailable { get; set; }
     internal bool WebhookRuntimeAvailable { get; set; }
+    internal bool AcpRuntimeAvailable { get; set; }
     internal string ReservedInstanceToken => Volatile.Read(ref reservedToken);
 
     internal AccessConfiguration(JsonObject app) =>
@@ -90,6 +94,7 @@ internal sealed class AccessConfiguration
         if (identities.Count > 64)
             throw new InvalidDataException("access.identities exceeds 64 entries.");
         var tokens = new HashSet<string>(StringComparer.Ordinal);
+        var grants = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (id, raw) in identities)
         {
             if (!Regex.IsMatch(id, "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"))
@@ -112,10 +117,31 @@ internal sealed class AccessConfiguration
                 throw new InvalidDataException("access identities must use distinct tokens.");
             if (identity["surfaces"] is not JsonObject surfaces)
                 throw new InvalidDataException("access identity surfaces must be a YAML object.");
-            Keys(surfaces, "access identity surfaces", "webui", "mcp", "webhook");
+            Keys(surfaces, "access identity surfaces", "webui", "mcp", "webhook", "acp");
             if (surfaces.Count == 0)
                 throw new InvalidDataException("access identity must enable at least one surface.");
             WebhookSurface? webhook = null;
+            AcpSurface? acp = null;
+            if (surfaces.ContainsKey("acp"))
+            {
+                if (surfaces.Count != 1 || surfaces["acp"] is not JsonObject editor)
+                    throw new InvalidDataException("ACP requires its own access identity.");
+                Keys(editor, "access identity surfaces.acp", "grantId", "agents", "modelSelection", "usage");
+                static bool Valid(string? name) =>
+                    name is not null && Regex.IsMatch(name, @"^[A-Za-z0-9_-]{1,128}\z");
+                if (Text(editor["grantId"]) is not { } grant || !Valid(grant) || !grants.Add(grant))
+                    throw new InvalidDataException("ACP requires a distinct grantId.");
+                if (editor["agents"] is not JsonArray allowed || allowed.Count is < 1 or > 256)
+                    throw new InvalidDataException("ACP requires an explicit list of Agents.");
+                var agents = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+                foreach (var item in allowed)
+                    if (Text(item) is not { } name || !Valid(name) || !agents.Add(name))
+                        throw new InvalidDataException("ACP requires distinct, exact Agent IDs.");
+                foreach (var field in new[] { "modelSelection", "usage" })
+                    if (editor.ContainsKey(field) && editor[field]?.GetValueKind() != System.Text.Json.JsonValueKind.False)
+                        throw new InvalidDataException("ACP model selection and usage are unavailable.");
+                acp = new(grant, agents.ToImmutable());
+            }
             if (surfaces.ContainsKey("webhook"))
             {
                 // The secret is shared with a third party, so it must not also open WebUI or MCP.
@@ -169,7 +195,8 @@ internal sealed class AccessConfiguration
                 sessions,
                 surfaces.ContainsKey("webui"),
                 surfaces.ContainsKey("mcp"),
-                webhook
+                webhook,
+                acp
             );
         }
         return result.ToImmutable();
@@ -389,6 +416,11 @@ internal sealed class AccessConfiguration
 
     internal bool Current(string id, AccessIdentity original) =>
         Snapshot.TryGetValue(id, out var next) && SameWebUi(original, next);
+
+    internal static bool SameAcp(AccessIdentity? old, AccessIdentity? next) =>
+        old?.Acp is { } before && next?.Acp is { } after
+        && Equal(old.Token, next.Token) && before.GrantId == after.GrantId
+        && before.Agents.SetEquals(after.Agents);
 
     private static bool SameWebUi(AccessIdentity old, AccessIdentity next) =>
         next.WebUi && old.Token == next.Token && old.Sessions.SequenceEqual(next.Sessions);

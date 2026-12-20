@@ -47,6 +47,7 @@ internal sealed partial class SessionManager
                 "archived",
                 "pinned",
                 "currentNode",
+                "acpBinding",
                 "cwd",
                 "runtime",
                 "externalRuntime",

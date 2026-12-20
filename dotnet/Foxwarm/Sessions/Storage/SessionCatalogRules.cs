@@ -380,6 +380,8 @@ internal static class SessionCatalogRules
             throw new InvalidDataException("Identity move lacks its exact Main lifetime.");
         var row = source ?? existing!;
         row["id"] = to;
+        if (Text(row["agent"]) != agent)
+            row.Remove("acpBinding");
         row["agent"] = agent;
         row["aliases"] = new JsonArray(
             aliases.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()

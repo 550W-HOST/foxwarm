@@ -123,6 +123,12 @@ internal sealed partial class ModelConfiguration
             restart.Add("access.surfaces.mcp");
         }
         var webhooks = access.Values.Any(identity => identity.Webhook is not null);
+        var acp = access.Values.Any(identity => identity.Acp is not null);
+        if (acp && !Access.AcpRuntimeAvailable)
+        {
+            notApplied.Add("access.surfaces.acp");
+            restart.Add("access.surfaces.acp");
+        }
         if (webhooks && !Access.WebhookRuntimeAvailable)
         {
             notApplied.Add("access.surfaces.webhook");
@@ -148,6 +154,8 @@ internal sealed partial class ModelConfiguration
             : new List<string> { "access.identities" };
         if (webhooks && Access.WebhookRuntimeAvailable)
             applied.Add("access.surfaces.webhook");
+        if (acp && Access.AcpRuntimeAvailable)
+            applied.Add("access.surfaces.acp");
         var autoTitle = AppConfigurationRules.SessionAutoTitle(config);
         if (autoTitle != sessionAutoTitle)
             applied.Add("sessionAutoTitle");
@@ -238,7 +246,7 @@ internal sealed partial class ModelConfiguration
             ConfigurationCounts? saved = Limits is null ? null : await SavedConfigurationCountsAsync(token);
             var validated = await ValidateAppCandidateAsync(raw, saved);
             if (webhooksLocked)
-                RequireUnchangedWebhooks(validated.Access);
+                RequireProtectedIdentities(validated.Access);
             await ReplaceRawAsync(ConfigDocumentName.Config, bytes, token);
             Secrets.Invalidate();
             return validated;
@@ -253,12 +261,15 @@ internal sealed partial class ModelConfiguration
     internal const string WebhooksLockedError =
         "set_config cannot add or change webhook identities. Ask the user to configure webhooks in Management Center › Config file.";
 
+    internal const string AcpLockedError =
+        "set_config cannot add, remove or change ACP identities. Ask the user to configure ACP access in Management Center › Config file.";
+
     /// <summary>
     /// Model-reachable saves may keep or remove webhook identities but not add or change one:
     /// a webhook is a public endpoint that can run unattended code, so only the user's Setup
     /// save or a direct file edit creates it. Compared with the saved file, not the live snapshot.
     /// </summary>
-    private void RequireUnchangedWebhooks(
+    private void RequireProtectedIdentities(
         System.Collections.Immutable.ImmutableDictionary<string, AccessIdentity> candidate
     )
     {
@@ -275,6 +286,14 @@ internal sealed partial class ModelConfiguration
                 .Immutable
                 .ImmutableDictionary<string, AccessIdentity>
                 .Empty;
+        }
+        foreach (var id in candidate.Keys.Union(current.Keys))
+        {
+            var before = current.GetValueOrDefault(id);
+            var after = candidate.GetValueOrDefault(id);
+            if ((before?.Acp is not null || after?.Acp is not null)
+                && !AccessConfiguration.SameAcp(before, after))
+                throw new InvalidOperationException(AcpLockedError);
         }
         foreach (var (id, identity) in candidate)
         {
