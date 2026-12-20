@@ -104,6 +104,25 @@ for (const period of ['today', 'week', 'month']) {
   })
 }
 
+test('a narrow period switch truncates each label inside its own option', async () => {
+  // A side-by-side pane leaves the period switch about 200px: labels shrink with their options.
+  const page = await open('en', 800, 900, 'week')
+  await page.$eval('[data-usage-period-option]', button => { button.closest('[role=group]').style.width = '198px' })
+  const boxes = await page.$$eval('[data-usage-period-option]', buttons => buttons.map(button => {
+    const own = button.getBoundingClientRect()
+    const label = button.querySelector('[data-label]').getBoundingClientRect()
+    return { value: button.dataset.usagePeriodOption, left: label.left, right: label.right, inside: label.left >= own.left - 0.5 && label.right <= own.right + 0.5 }
+  }))
+  assert.deepEqual(boxes.filter(box => !box.inside).map(box => box.value), [])
+  for (let index = 1; index < boxes.length; index++) assert.ok(boxes[index].left >= boxes[index - 1].right, `${boxes[index - 1].value} and ${boxes[index].value} labels overlap`)
+  // A press at the end of This week's label stays on This week.
+  const week = boxes.find(box => box.value === 'week')
+  const y = await page.$eval('[data-usage-period-option="week"]', button => { const box = button.getBoundingClientRect(); return box.top + box.height / 2 })
+  await page.mouse.click(week.right - 3, y)
+  assert.equal(await page.$eval('[data-system-usage]', view => view.dataset.usagePeriod), 'week')
+  await page.close()
+})
+
 test('the share column gives each row’s part of the total', async () => {
   const page = await open('en', 1100, 900)
   await page.waitForSelector('[data-usage-share]')

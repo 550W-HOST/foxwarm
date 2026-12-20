@@ -45,7 +45,7 @@ export default function SegmentedControl<T extends string>({ label, value, optio
             {icons && Icon
               ? <Icon className="h-4 w-4" aria-hidden="true" />
               // The hidden medium-weight copy keeps the width when the pressed label turns medium.
-              : <span data-label={option.label} className="flex max-w-[14rem] flex-col after:invisible after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-label)]"><span className="truncate">{option.label}</span></span>}
+              : <span data-label={option.label} className="flex min-w-0 max-w-[14rem] flex-col after:invisible after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-label)]"><span className="truncate">{option.label}</span></span>}
           </button>
         )
       })}
