@@ -380,11 +380,12 @@ html[data-foxwarm-display-effect="crt"] .foxwarm-display-effect-overlay::after {
   background-size: var(--foxwarm-background-size);
 }
 
-/* Icon-only segmented options are touch-sized under a coarse pointer, and so is a segmented row of
- * its own (`fill`, in a menu or sheet). Inline text groups keep the height of the toolbar or header
- * controls beside them. */
+/* Under a coarse pointer an icon row in a menu panel (the settings menu's color mode, the Session
+ * options panel's timeline view) is touch-sized, and so is a segmented row of its own (`fill`).
+ * Groups beside other controls, such as the Chat header's view switch or a toolbar filter, keep
+ * the height of the controls next to them. */
 @media (pointer: coarse) {
-  [data-segmented-display="icon"] {
+  :is([data-global-ui-settings-menu], [data-session-ui-settings-menu]) [data-segmented-display="icon"] {
     height: 48px !important;
   }
   [data-segmented-fill] {

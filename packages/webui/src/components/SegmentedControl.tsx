@@ -10,6 +10,8 @@ import type { LucideIcon } from 'lucide-react'
  * `display="icon"` shows each option's icon, with its label as the accessible name and tooltip
  * (the label over its `description` when there is one). `fill` spreads equal options across the
  * container, for a row of its own in a menu or sheet; such a row is 44px tall under a coarse pointer.
+ * An icon group in the settings or Session options panel is 48px tall there; elsewhere, as in the
+ * Chat header or a toolbar, a group keeps the height of the controls beside it (`index.css`).
  */
 export default function SegmentedControl<T extends string>({ label, value, options, onChange, attribute, size = 'default', display = 'text', fill = false, className = '' }: {
   label: string
