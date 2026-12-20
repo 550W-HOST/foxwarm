@@ -58,6 +58,9 @@ public sealed class PlatformModelTests
         Assert.False((bool)config.Diagnostics()["oobe"]!);
         var candidate = """
             default: mixed
+            defaultEffort: low
+            defaultChildModel: shortcut
+            defaultChildEffort: none
             defaults: {contextLimit: 1234, maxOutput: 123, maxRequestImages: 2}
             providers:
               mine: {providerType: openai-responses, baseUrl: 'https://mine.example', model: own}
@@ -80,6 +83,11 @@ public sealed class PlatformModelTests
         Assert.Equal(35, leaf.MaxRequestImages);
         Assert.Equal(2, catalog.Resolve("mine/own").MaxRequestImages);
         var options = WebUiContract.Models(catalog)["models"]!.AsArray();
+        Assert.True(JsonNode.DeepEquals(options, preview["options"]));
+        Assert.Equal("shortcut", catalog.DefaultChildModel);
+        Assert.Equal("none", catalog.DefaultChildEffort);
+        Assert.Equal("low", catalog.Select(new JsonObject()).RequestedEffort);
+        Assert.Null(deployment.Platform!.Catalog.DefaultEffort);
         Assert.DoesNotContain("operator-private-id", options.ToJsonString());
         Assert.DoesNotContain("deployment-test-token", options.ToJsonString());
         foreach (var name in new[] { "shared/chat", "shortcut", "mixed" })

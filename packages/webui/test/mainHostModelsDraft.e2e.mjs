@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import test from 'node:test'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
-import { chooseSelectOption } from './selectDriver.mjs'
+import { chooseModelOption } from './selectDriver.mjs'
 
 const models = `default: local/model-1
 providers:
@@ -40,6 +40,61 @@ async function checkScroll(page) {
   })
   assert.deepEqual(state, { startVisible: true, endVisible: true, lastReachable: true, moved: false, long: true })
 }
+
+test('Model defaults edit the draft, use allowed effort levels and apply to an unpinned session', async () => {
+  const fixture = await createHostFixture('session-model-defaults')
+  try {
+    await writeFile(fixture.modelPath, `default: local/alpha # preserve
+providers:
+  local:
+    models:
+      - alpha
+      - { id: beta, effort: { allowed: [none, low], default: low } }
+  worker: local/beta
+`)
+    await fixture.start()
+    const id = (await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'unpinned' })).body.sessionId
+    const page = await fixture.openApp()
+    await page.click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    const popup = '[data-model-selector-popup]'
+    const slider = `${popup} input[type="range"]:enabled`
+    const effort = async (trigger, key, max) => {
+      await page.click(trigger)
+      await page.waitForSelector(slider)
+      assert.equal(await page.$eval(slider, el => el.max), max)
+      await page.focus(slider)
+      await page.keyboard.press(key)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(popup, { hidden: true })
+      await page.waitForSelector('[data-provider-add-models="local"]:enabled', { visible: true })
+    }
+    await page.waitForSelector('[data-provider-add-models="local"]:enabled', { visible: true })
+    await page.waitForSelector('[data-overview-default-model]', { visible: true })
+    await effort('[data-overview-default-model]', 'End', '5')
+    await page.click('[data-overview-child-model]')
+    const filter = `${popup} input[type="search"]`
+    await page.waitForSelector(filter, { visible: true })
+    await page.type(filter, 'worker')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${popup}`, { hidden: true })
+    await effort('[data-overview-child-model]', 'Home', '1')
+    assert.doesNotMatch(await readFile(fixture.modelPath, 'utf8'), /defaultEffort/)
+    await page.click(save)
+    await page.waitForSelector(`${bar} [role="status"]`)
+    const saved = await readFile(fixture.modelPath, 'utf8')
+    for (const line of ['default: local/alpha # preserve', 'defaultEffort: max', 'defaultChildModel: worker', 'defaultChildEffort: none']) assert.ok(saved.includes(line), saved)
+    const state = (await fixture.api('GET', `/api/sessions/${encodeURIComponent(id)}/state`)).body.session
+    assert.equal(state.effectiveEffort, 'max')
+    assert.equal(state.effectiveChildModelKey, 'worker')
+    assert.equal(state.effectiveChildEffort, 'none')
+    await page.waitForSelector('[data-provider-add-models="local"]:enabled')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/beta')
+    await page.click(save)
+    await page.waitForSelector(`${bar} [role="status"]`)
+    assert.doesNotMatch(await readFile(fixture.modelPath, 'utf8'), /defaultEffort/)
+  } finally { await fixture.cleanup() }
+})
 
 test('An empty installed file has a baseline, and a completed save advances it even if typing continued', async () => {
   const fixture = await createHostFixture('models-empty-file')
@@ -124,14 +179,14 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     // A late preview populates the table above the trigger and rebuilds the same choices.
     // The open list must keep its scroll position and remain clickable in the viewport.
     await click('[data-overview-default-model]')
-    const list = await visible('[data-select-list]')
+    const list = await visible('[data-model-selector-scroll]')
     const bottom = await list.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop })
     assert.ok(bottom > 0)
     preview.resolve()
     await visible('[data-provider-add-models="local"]:enabled')
     assert.equal(await list.evaluate(node => node.scrollTop), bottom)
     assert.equal(await page.$('[data-platform-models]'), null)
-    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/model-2')
     await visible(dirty)
     await click('[data-models-view="yaml"]')
     await visible(yaml)
@@ -144,7 +199,7 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     assert.equal(await page.$('[data-models-view]'), null)
     assert.equal(await page.$eval('[data-overview-default-model]', node => node.value), 'local/model-2')
     // The default model is reachable here too, including platform models.
-    await chooseSelectOption(page, '[data-overview-default-model]', 'cloud/gpt-6-luna')
+    await chooseModelOption(page, '[data-overview-default-model]', 'cloud/gpt-6-luna')
     const contextField = '[data-platform-model="cloud/gpt-6-luna"] input'
     await page.type(contextField, '160000')
     await click('[data-models-source="own"]')
@@ -157,7 +212,7 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
 
     // Save from the platform view writes the tenant file.
     await click('[data-models-source="platform"]')
-    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-3')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/model-3')
     await click(save); await visible(`${bar} [role="status"]`); await hidden(dirty)
     assert.match(await readFile(fixture.modelPath, 'utf8'), /^default: local\/model-3$/m)
 
@@ -214,7 +269,7 @@ test('Models keeps its footer and draft across navigation, confirms destructive 
     await choose('models')
     await visible('[data-provider-add-models="local"]:enabled')
     await checkScroll(page)
-    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/model-2')
     await visible(dirty)
     await choose('appearance')
     await page.evaluate(() => window.foxwarmTest.switchToSession('main'))

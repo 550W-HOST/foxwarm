@@ -256,9 +256,13 @@ export type PricingNote = {
   note: string
 }
 
+export type SessionDefaultField = 'default' | 'defaultChildModel' | 'defaultEffort' | 'defaultChildEffort'
+
 export type EffectivePreview = {
+  options: import('./components/ModelPicker').ModelOption[]
   asOf: string
   defaultKey: string | null
+  platformDefaultKey?: string
   ignoredPlatformContextLimits?: string[]
   providers: Record<string, EffectiveProvider>
   models: EffectiveModelLeaf[]
@@ -333,8 +337,7 @@ export type ModelsYamlOutline =
   | {
       ok: true
       rootKey: 'providers' | 'models'
-      defaultModel: string
-      defaultEditability: EditabilityInfo
+      sessionDefaults: Record<SessionDefaultField, { value: string | null; editable: boolean }>
       /** Null when the platform mapping cannot be edited safely in the form. */
       platformContextLimits: Map<string, number> | null
       providersEditability: EditabilityInfo
@@ -1099,14 +1102,10 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
   const root = isMap(doc.contents) ? doc.contents : new YAMLMap()
   const rootEditability = isMap(doc.contents) ? nodeEditability(doc.contents, aliasCounts) : { editable: true }
   const key = rootSectionKey(root)
-  const rawDefaultNode = root.get('default', true)
-  const resolvedDefaultNode = resolveYamlAlias(doc, rawDefaultNode)
-  const defaultModel = scalarString(resolvedDefaultNode)?.trim() ?? ''
-  const defaultEditability: EditabilityInfo = !rootEditability.editable
-    ? rootEditability
-    : rawDefaultNode !== undefined && rawDefaultNode !== null
-      ? nodeEditability(rawDefaultNode, aliasCounts, true)
-      : { editable: true }
+  const preference = (field: SessionDefaultField) => ({
+    value: scalarString(resolveYamlAlias(doc, root.get(field, true)))?.trim() || null,
+    editable: rootEditability.editable && isMapFieldEditable(root, field, aliasCounts),
+  })
 
   const rawProvidersNode = root.get(key, true)
   const resolvedProvidersNode = resolveYamlAlias(doc, rawProvidersNode)
@@ -1142,7 +1141,7 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
   for (const item of root.items) {
     if (!isPair(item)) continue
     const k = scalarString(item.key)
-    if (!k || k === 'default' || k === 'providers' || k === 'models' || (hasPlatform && k === 'platformContextLimits')) continue
+    if (!k || ['default', 'defaultEffort', 'defaultChildModel', 'defaultChildEffort'].includes(k) || k === 'providers' || k === 'models' || (hasPlatform && k === 'platformContextLimits')) continue
     if (k === 'defaults') {
       const defMap = resolveYamlAlias(doc, item.value)
       const subKeys = isMap(defMap)
@@ -1335,8 +1334,12 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
   return {
     ok: true,
     rootKey: key,
-    defaultModel,
-    defaultEditability,
+    sessionDefaults: {
+      default: preference('default'),
+      defaultEffort: preference('defaultEffort'),
+      defaultChildModel: preference('defaultChildModel'),
+      defaultChildEffort: preference('defaultChildEffort'),
+    },
     platformContextLimits: hasPlatform && rawProvidersNode ? platformLimits(root, aliasCounts)?.values ?? null : null,
     providersEditability,
     advisorTarget,
@@ -1740,7 +1743,7 @@ export function addProviderToYaml(raw: string, input: AddProviderInput): string 
     if (next !== null) {
       const currentDefault = scalarString(resolveYamlAlias(doc, root.get('default', true)))?.trim() ?? ''
       if (input.defaultModelId && (input.setAsDefault || !currentDefault)) {
-        next = setDefaultModelInYaml(next, `${input.providerKey}/${input.defaultModelId}`)
+        next = setSessionDefaultInYaml(next, 'default', `${input.providerKey}/${input.defaultModelId}`)
       }
       return next
     }
@@ -1775,7 +1778,7 @@ export function removeProviderFromYaml(raw: string, providerKey: string): string
     const outline = inspectModelsYaml(next)
     if (!outline.ok) return raw
     const first = outline.providerOrder.find((k) => outline.providers[k].modelIds.length > 0)
-    return setDefaultModelInYaml(next, first ? `${first}/${outline.providers[first].modelIds[0]}` : '')
+    return setSessionDefaultInYaml(next, 'default', first ? `${first}/${outline.providers[first].modelIds[0]}` : '')
   }
   return next
 }
@@ -2310,34 +2313,34 @@ export function effectiveValuesIdentical(before: EffectivePreview, after: Effect
   return true
 }
 
-export function setDefaultModelInYaml(raw: string, modelKey: string): string {
+export function setSessionDefaultInYaml(raw: string, field: SessionDefaultField, value: string | null): string {
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
   const aliasCounts = collectAliasCounts(doc)
   if (doc.contents !== null && doc.contents !== undefined) {
     if (!isMap(doc.contents) || !nodeEditability(doc.contents, aliasCounts).editable) return raw
-    if (!isMapFieldEditable(doc.contents, 'default', aliasCounts)) return raw
+    if (!isMapFieldEditable(doc.contents, field, aliasCounts)) return raw
   }
-  const trimmed = modelKey.trim()
+  const trimmed = value?.trim() || ''
   if (isMap(doc.contents)) {
     if (!trimmed) {
-      if (!doc.contents.has('default')) return raw
-      const spliced = trySpliceDeleteMapField(raw, doc.contents, 'default')
+      if (!doc.contents.has(field)) return raw
+      const spliced = trySpliceDeleteMapField(raw, doc.contents, field)
       if (spliced !== null) return spliced
-    } else if (doc.contents.has('default')) {
-      const spliced = trySpliceUpdateMapField(raw, doc.contents, 'default', trimmed)
+    } else if (doc.contents.has(field)) {
+      const spliced = trySpliceUpdateMapField(raw, doc.contents, field, trimmed)
       if (spliced !== null) return spliced
     } else {
       const eol = detectEol(raw)
-      const line = `default: ${formatYamlScalar(trimmed)}${eol}`
+      const line = `${field}: ${formatYamlScalar(trimmed)}${eol}`
       const spliced = verifySplicedYaml(line + raw)
       if (spliced !== null) return spliced
     }
   }
   const root = ensureRootMap(doc)
-  if (trimmed) setScalarOrNodeInMap(doc, root, 'default', trimmed)
-  else root.delete('default')
+  if (trimmed) setScalarOrNodeInMap(doc, root, field, trimmed)
+  else root.delete(field)
   return finalizeDoc(doc)
 }
 

@@ -17,7 +17,7 @@ export function loadPageOnce<T>(key: string, request: () => Promise<T>): Promise
 }
 
 export type ModelOptionsLoadState<T> = {
-  options?: T[]
+  catalog?: T | null
   error?: string | null
   loading?: boolean
 }
@@ -40,19 +40,19 @@ export function createLatestRequestGate() {
 
 export async function runLatestModelOptionsRequest<T>(
   gate: LatestRequestGate,
-  request: () => Promise<T[]>,
+  request: () => Promise<T>,
   update: (state: ModelOptionsLoadState<T>) => void,
 ): Promise<void> {
   const requestSequence = gate.begin()
   update({ loading: true })
   try {
-    const options = await request()
+    const catalog = await request()
     if (!gate.isCurrent(requestSequence)) return
-    update({ options, error: null })
+    update({ catalog, error: null })
   } catch (error) {
     if (!gate.isCurrent(requestSequence)) return
     update({
-      options: [],
+      catalog: null,
       error: error instanceof Error ? error.message : 'Failed to load models',
     })
   } finally {

@@ -2,6 +2,17 @@
 // trigger, then click an option in its list. Fixtures run with a fine or absent pointer,
 // so the trigger is the combobox button rather than the phone's native select.
 
+/** The model picker stays open for effort edits until dismissed. */
+export async function chooseModelOption(page, selector, value) {
+  const trigger = await page.waitForSelector(selector, { visible: true })
+  if (await trigger.evaluate(el => el.getAttribute('aria-expanded') !== 'true')) await trigger.click()
+  const popup = '[data-model-selector-popup]'
+  const row = await page.waitForSelector(`${popup} [data-model-option-key=${JSON.stringify(value)}]`, { visible: true })
+  await row.click()
+  await page.keyboard.press('Escape')
+  await page.waitForSelector(popup, { hidden: true })
+}
+
 const listSelector = listId => `[id=${JSON.stringify(listId)}]`
 
 const expandedList = (page, trigger, timeout) => page.waitForFunction(element => element.getAttribute('aria-expanded') === 'true' && element.getAttribute('aria-controls'), { timeout }, trigger).then(handle => handle.jsonValue())

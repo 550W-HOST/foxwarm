@@ -175,6 +175,16 @@ internal sealed partial class HostModels
 
     public string DefaultKey => owner is null ? defaultKey : Capture().DefaultKey;
 
+    // Session preferences belong to a captured catalog, never to a provider or route.
+    internal string? DefaultEffort { get; private init; }
+    internal string? DefaultChildModel { get; private init; }
+    internal string? DefaultChildEffort { get; private init; }
+
+    internal string? EffectiveEffort(ConcreteHostModel model, string? raw) =>
+        (raw ?? DefaultEffort) is { } requested && model.AllowedEfforts.Contains(requested)
+            ? requested
+            : model.DefaultEffort;
+
     public ConcreteHostModel Resolve(string? rawKey)
     {
         if (owner is not null)
@@ -243,14 +253,14 @@ internal sealed partial class HostModels
     public (
         ConcreteHostModel Model,
         string? RawModel,
-        string? RawEffort,
+        string? RequestedEffort,
         string? EffectiveEffort
     ) Select(SessionSnapshot snapshot) => Select(snapshot.AuthorityEnvelope);
 
     public (
         ConcreteHostModel Model,
         string? RawModel,
-        string? RawEffort,
+        string? RequestedEffort,
         string? EffectiveEffort
     ) Select(JsonObject envelope)
     {
@@ -259,11 +269,7 @@ internal sealed partial class HostModels
         var rawModel = SessionWait.Text(envelope["model"]);
         var rawEffort = SessionWait.Text(envelope["effort"]);
         var model = Resolve(rawModel);
-        var effective =
-            rawEffort is not null && model.AllowedEfforts.Contains(rawEffort)
-                ? rawEffort
-                : model.DefaultEffort;
-        return (model, rawModel, rawEffort, effective);
+        return (model, rawModel, rawEffort ?? DefaultEffort, EffectiveEffort(model, rawEffort));
     }
 
     // Explicit dependency injection for low-level host tests, not a runtime file format.
@@ -691,8 +697,27 @@ internal sealed partial class HostModels
             requested is not null && aliasKeys.Contains(requested) ? requested
             : requested is not null && models.TryGetValue(requested, out var named) ? named.Key
             : ordered.FirstOrDefault() ?? requested ?? "";
+        string? EffortPreference(string field)
+        {
+            if (!root.ContainsKey(field))
+                return null;
+            if (Text(root, field) is { } value && Efforts.Contains(value))
+                return value;
+            throw new InvalidDataException(field + " must be a canonical effort string.");
+        }
+        var child = Text(root, "defaultChildModel")?.Trim();
+        if (root.ContainsKey("defaultChildModel"))
+        {
+            if (child is null || !models.TryGetValue(child, out var entry))
+                throw new InvalidDataException("defaultChildModel must name a configured model.");
+            if (!aliasKeys.Contains(child))
+                child = entry.Key;
+        }
         return new HostModels(selected, models, ordered, aliasKeys)
         {
+            DefaultEffort = EffortPreference("defaultEffort"),
+            DefaultChildModel = child,
+            DefaultChildEffort = EffortPreference("defaultChildEffort"),
             ProviderConnections = connections,
             KnownLabels = TextRedactionKnownLabels.FromDefaults(defaults),
             defaultRetryIntervals = ReadRetryIntervals(defaults),

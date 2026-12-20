@@ -50,6 +50,66 @@ internal sealed record ModelResolutionInfo(
     IReadOnlyList<string> IgnoredPricingFields
 );
 
+// Both the live chooser and unsaved Setup drafts expose the same connection-safe options.
+internal static class ModelOptions
+{
+    internal static JsonArray Present(HostModels config) =>
+        new JsonArray(
+            config
+                .Options.Select(model =>
+                {
+                    var option =
+                        new JsonObject
+                        {
+                            ["key"] = model.Key,
+                            ["label"] = model.Key,
+                            ["displayName"] = model.DisplayName,
+                            ["isDefault"] = model.Key == config.DefaultKey,
+                            ["contextLimit"] = model.ContextLimit,
+                            ["imageInput"] = model.ImageInput,
+                            ["audioInput"] = model.AudioInput,
+                            ["providerKey"] = model.ProviderKey,
+                            ["modelId"] = model.ModelId,
+                            ["providerType"] = model.ProviderType,
+                            ["isVirtual"] = model.IsVirtual,
+                            ["targets"] = new JsonArray(
+                                model
+                                    .Targets.Select(value => (JsonNode?)JsonValue.Create(value))
+                                    .ToArray()
+                            ),
+                            ["allowedEfforts"] = new JsonArray(
+                                model
+                                    .AllowedEfforts.Select(v => (JsonNode?)JsonValue.Create(v))
+                                    .ToArray()
+                            ),
+                            ["defaultEffort"] = model.DefaultEffort,
+                            ["asyncCompact"] = !ModelRoutingFingerprint.False(
+                                model.Configuration["asyncCompact"]
+                            ),
+                            ["failureThreshold"] =
+                                model.IsVirtual && model.ProviderType == "failover"
+                                    ? model.Configuration["failureThreshold"]?.DeepClone()
+                                    : null,
+                            ["cooldownMs"] =
+                                model.IsVirtual && model.ProviderType == "failover"
+                                    ? model.Configuration["cooldownMs"]?.DeepClone()
+                                    : null,
+                        };
+                    // Platform connections belong to the operator. Aliases inherit their
+                    // target's resolution but are not connections of their own.
+                    if (!model.IsPlatform && !model.IsVirtual && model.ProviderType != "alias")
+                    {
+                        if (model.Resolution?.EndpointService is { } service)
+                            option["service"] = service.Id;
+                        if (model.UpstreamModelId != model.ModelId)
+                            option["upstreamModelId"] = model.UpstreamModelId;
+                    }
+                    return (JsonNode?)option;
+                })
+                .ToArray()
+        );
+}
+
 internal static class ModelEffectivePreview
 {
     private static readonly string[] BuiltinFactFields =
@@ -202,6 +262,7 @@ internal static class ModelEffectivePreview
         {
             ["asOf"] = known.AsOf,
             ["defaultKey"] = catalog.DefaultKey,
+            ["options"] = ModelOptions.Present(catalog),
             ["providers"] = providersJson,
             ["models"] = modelsJson,
             ["redundant"] = redundant,

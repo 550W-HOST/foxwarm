@@ -21,7 +21,7 @@ import {
   removeProviderFieldInYaml,
   removeProviderFromYaml,
   setAliasInYaml,
-  setDefaultModelInYaml,
+  setSessionDefaultInYaml,
   setModelConnectionInYaml,
   setModelFieldInYaml,
   setPlatformContextLimitInYaml,
@@ -702,7 +702,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       platformKeys={platformKeys}
       preview={effectiveState}
       yaml={rawModelsYaml}
-      onChangeDefaultModel={(modelKey) => updateModelsYaml(setDefaultModelInYaml(rawModelsYamlRef.current, modelKey))}
+      onChangeDefaults={changes => {
+        let next = rawModelsYamlRef.current
+        for (const [field, value] of changes) next = setSessionDefaultInYaml(next, field, value)
+        updateModelsYaml(next)
+      }}
       onChangeAdvisorModel={(modelKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, 'advisor', modelKey))}
       onSetAlias={(aliasKey, targetKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, targetKey))}
       onRemoveAlias={(aliasKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, null))}

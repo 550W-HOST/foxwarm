@@ -76,11 +76,11 @@ internal sealed class SessionChatService(
             selected.RawModel is not null && catalog.Contains(selected.RawModel)
                 ? selected.RawModel
                 : catalog.DefaultKey;
-        var rawEffort = selected.RawEffort;
+        var requestedEffort = selected.RequestedEffort;
         var selectedRawModel = selected.RawModel;
         var selectionRecaptured = false;
         var turnId = hosted.LogicalTurnId;
-        var captured = requests.Capture(catalog, routeKey, rawEffort);
+        var captured = requests.Capture(catalog, routeKey, requestedEffort);
         var cacheKey = await hosted.Entry.SaveLane.EnsurePromptCacheKeyAsync();
         var notice = new ModelRetryNotice(hosted);
         var attempts = 0;
@@ -193,7 +193,7 @@ internal sealed class SessionChatService(
                     captured = requests.Capture(
                         nextCatalog,
                         next.RawModel ?? nextCatalog.DefaultKey,
-                        next.RawEffort
+                        next.RequestedEffort
                     );
                     return captured;
                 },
@@ -243,7 +243,7 @@ internal sealed class SessionChatService(
                         var now = catalog.Select(state.AuthorityEnvelope);
                         return state.HistoryVersion == historyVersion
                             && now.RawModel == selectedRawModel
-                            && now.RawEffort == rawEffort
+                            && now.RequestedEffort == requestedEffort
                             && !state.Queue.Any(item => item.Type == QueueItemType.CompactCommit)
                             && (
                                 SessionWait.Text(

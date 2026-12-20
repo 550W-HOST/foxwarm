@@ -163,7 +163,7 @@ internal sealed partial class SessionManager
                 request.Capture(
                     catalog,
                     selected.RawModel ?? catalog.DefaultKey,
-                    selected.RawEffort
+                    selected.RequestedEffort
                 ),
                 cacheKey,
                 turnId,

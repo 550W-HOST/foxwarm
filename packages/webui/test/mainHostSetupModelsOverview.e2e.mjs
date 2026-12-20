@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { chooseSelectOption, chooseModelOption } from './selectDriver.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import YAML from 'yaml'
 
@@ -295,11 +295,13 @@ models:
     await page.waitForSelector('[data-model-row="relay/added"]')
     await page.click('[data-model-row="relay/remove-me"] button[aria-label="Remove model"]')
     await page.waitForSelector('[data-model-row="relay/remove-me"]', { hidden: true })
-    const options = await readSelectOptions(page, '[data-overview-advisor-model]')
-    const matches = options.filter((o) => o.value.endsWith('/shared-id'))
-    assert.equal(matches.length, 2)
-    assert.notEqual(matches[0].label, matches[1].label)
-    await chooseSelectOption(page, '[data-overview-advisor-model]', 'relay/added')
+    await page.click('[data-overview-advisor-model]')
+    const popup = '[data-model-selector-popup]'
+    await page.waitForSelector(`${popup} [data-model-option-key="relay/added"]`)
+    assert.deepEqual(await page.$$eval(`${popup} [data-model-option-key$="/shared-id"]`, rows =>
+      rows.map(row => row.closest('[data-model-option-group]').dataset.modelOptionGroup)), ['relay', 'other'])
+    assert.equal(await page.$(`${popup} [data-model-option-key="primary"], ${popup} [data-model-effort-footer]`), null)
+    await chooseModelOption(page, '[data-overview-advisor-model]', 'relay/added')
     await page.click('[data-models-view="yaml"]')
     await page.waitForFunction(() => document.querySelector('[aria-label="Models YAML editor"]')?.textContent.includes('contextLimit: 350000'))
     await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save models').click())
@@ -561,7 +563,7 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
 
     // Add models lists the service but ticks nothing the user left out of the provider.
-    await until(() => page.$eval('[data-provider-add-models="custom"]', (b) => !b.disabled), 'Add models enabled')
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
     await page.click('[data-provider-add-models="custom"]')
     await page.waitForSelector('[data-add-model-row="gpt-6.2-sol"]')
     assert.deepEqual(await ticked(), [])
@@ -617,7 +619,7 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
     await page.evaluate(() => { location.hash = 'setup' })
     await chooseManagementSection(page, 'models')
     const ticked = () => page.$$eval('[data-add-provider-dialog] [data-add-model-row] input:checked:not(:disabled)', (inputs) => inputs.map((input) => input.closest('[data-add-model-row]').dataset.addModelRow).sort())
-    await until(() => page.$eval('[data-provider-add-models="custom"]', (b) => !b.disabled), 'Add models enabled')
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
     await page.click('[data-provider-add-models="custom"]')
     await page.waitForSelector('[data-add-provider-dialog] [data-add-model-filter]')
 

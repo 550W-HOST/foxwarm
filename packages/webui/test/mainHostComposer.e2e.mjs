@@ -15,7 +15,10 @@ const STATE_KEY = 'foxwarm_workbench_state_v4'
 const errors = []
 try {
   // Configured models keep the App out of first-run Setup; turns fail fast against a closed port.
-  await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'] } } }))
+  await writeFile(fixture.modelPath, JSON.stringify({
+    default: 'local/wire', defaultEffort: 'low', defaultChildModel: 'worker', defaultChildEffort: 'none',
+    providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'] }, worker: 'local/wire' },
+  }))
   await fixture.start()
   const session = async name => {
     const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: name })
@@ -104,6 +107,19 @@ try {
   await page.click(`${popup} [data-model-child-mode="specific"]`)
   await page.waitForSelector(`${popup} [data-model-column="child"]`)
   assert.equal(await page.$eval(`${popup} [data-model-column="child"]`, element => element.getAttribute('aria-label')), 'Child defaults')
+  const child = `${popup} [data-model-column="child"]`
+  const automatic = `${child} [data-model-option-key="__default__"]`
+  assert.equal(await page.$eval(automatic, el => el.textContent), 'Use global defaultworker')
+  assert.equal(await page.$eval(`${popup} [data-model-column="current"] input[type="range"]`, el => el.value), '1')
+  assert.equal(await page.$eval(`${child} input[type="range"]`, el => el.value), '0')
+  await page.click(`${child} [data-model-option-key="local/wire"]`)
+  await page.waitForSelector(`${child} [data-model-option-key="local/wire"][aria-pressed="true"]:enabled`)
+  await page.click(automatic)
+  await page.waitForSelector(`${automatic}[aria-pressed="true"]:enabled`)
+  const saved = (await fixture.api('GET', `/api/sessions/${encodeURIComponent(left)}/state`)).body.session
+  assert.equal(saved.childModelDefault, null)
+  assert.equal(saved.effectiveChildModelKey, 'worker')
+  assert.equal(saved.effectiveChildEffort, 'none')
   if (shots) await page.screenshot({ path: join(shots, 'model-popup-children.png') })
   await page.keyboard.press('Escape')
 

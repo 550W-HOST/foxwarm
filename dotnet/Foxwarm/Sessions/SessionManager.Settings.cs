@@ -152,7 +152,7 @@ internal sealed partial class SessionManager
         }
         if (patch.Count > 0)
             result["change"] = clear && !args.ContainsKey("effort") ? "cleared" : "updated";
-        // A null model follows the current model; a null effort is unset.
+        // Keep the raw overrides separate from global defaults.
         result["model"] = dto["childModelDefault"]?.DeepClone();
         result["effectiveModel"] = dto["effectiveChildModelKey"]?.DeepClone();
         result["policySource"] = dto["childModelPolicySource"]?.DeepClone();

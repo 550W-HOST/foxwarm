@@ -164,6 +164,7 @@ export function useMenuDismissal({
   open,
   menuRef,
   insideRefs = [],
+  returnFocusRef,
   onDismiss,
   escape = true,
   resize = true,
@@ -171,6 +172,7 @@ export function useMenuDismissal({
   open: boolean
   menuRef: RefObject<HTMLElement | null>
   insideRefs?: ReadonlyArray<RefObject<Element | null>>
+  returnFocusRef?: RefObject<HTMLElement | null>
   onDismiss: () => void
   escape?: boolean
   resize?: boolean
@@ -189,10 +191,19 @@ export function useMenuDismissal({
     const inside = (target: EventTarget | null) => target instanceof Node
       && [menuRef, ...insideRefs].some(ref => ref.current?.contains(target))
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
-      if (!inside(event.target)) dismiss()
+      if (inside(event.target)) return
+      // Let the pointer target take focus normally after the popup releases its filter.
+      // A history navigation must not focus the tab it just left.
+      if (menuRef.current?.contains(document.activeElement)) returnFocusRef?.current?.focus({ preventScroll: true })
+      dismiss()
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (escape && event.key === 'Escape') dismiss()
+      if (!escape || event.key !== 'Escape') return
+      if (returnFocusRef?.current) {
+        event.preventDefault()
+        returnFocusRef.current.focus({ preventScroll: true })
+      }
+      dismiss()
     }
     document.addEventListener('mousedown', handlePointerDown, true)
     document.addEventListener('touchstart', handlePointerDown, true)
@@ -210,7 +221,7 @@ export function useMenuDismissal({
       window.removeEventListener('resize', dismiss)
     }
     // insideRefs holds stable ref objects; a new array each render must not re-subscribe.
-  }, [open, escape, resize, menuRef])
+  }, [open, escape, resize, menuRef, returnFocusRef])
 }
 
 export type AnchorBox = {

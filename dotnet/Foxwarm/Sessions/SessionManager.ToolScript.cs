@@ -246,7 +246,7 @@ internal sealed partial class SessionManager
         if (!catalog.Contains(model))
             throw new InvalidDataException("Unknown model: " + model);
         var requests = ToolScriptModelRequests();
-        var effort = call.WebSearch ? null : catalog.Select(owner.Entry.Snapshot()).RawEffort;
+        var effort = call.WebSearch ? null : catalog.Select(owner.Entry.Snapshot()).RequestedEffort;
         var captured = requests.Capture(catalog, model, effort) with { RequireWebSearch = call.WebSearch };
         var cache = await owner.Entry.SaveLane.EnsurePromptCacheKeyAsync();
         var result = await requests.RequestAsync(

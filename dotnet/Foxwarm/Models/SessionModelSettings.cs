@@ -57,7 +57,7 @@ internal static class SessionModelSettings
             result[effortField] = effort;
         }
         Pair("model", "effort", null);
-        Pair("childModelDefault", "childEffortDefault", SessionWait.Text(result["model"]));
+        Pair("childModelDefault", "childEffortDefault", models.DefaultChildModel ?? SessionWait.Text(result["model"]));
         return result;
     }
 
@@ -84,22 +84,24 @@ internal static class SessionModelSettings
         models = models.Capture();
         var model = models.Canonical(SessionWait.Text(envelope["childModelDefault"]));
         var effort = SessionWait.Text(envelope["childEffortDefault"]);
-        var leaf =
-            models.All.Count == 0
-                ? null
-                : models.Resolve(model ?? SessionWait.Text(envelope["model"]));
+        var source = model is not null ? "explicit"
+            : models.DefaultChildModel is not null ? "global"
+            : "follow-parent";
+        var selected = model ?? models.DefaultChildModel ?? SessionWait.Text(envelope["model"]);
+        var leaf = models.All.Count == 0 ? null : models.Resolve(selected);
         var allowed = leaf?.AllowedEfforts ?? HostModels.Efforts;
         var defaultEffort = leaf is null ? "high" : leaf.DefaultEffort;
-        var inherited = effort ?? SessionWait.Text(envelope["effort"]);
-        var effective =
-            inherited is not null && allowed.Contains(inherited) ? inherited : defaultEffort;
+        var inherited = effort ?? models.DefaultChildEffort ?? SessionWait.Text(envelope["effort"]);
+        // Creation drops incompatible inherited effort, leaving the new Session unpinned.
+        var effective = leaf is null ? defaultEffort
+            : models.EffectiveEffort(leaf, inherited is not null && allowed.Contains(inherited) ? inherited : null);
         return new JsonObject
         {
             ["childModelDefault"] = model,
-            ["childModelPolicySource"] = model is null ? "follow-parent" : "explicit",
+            ["childModelPolicySource"] = source,
             ["effectiveChildModelKey"] =
                 leaf is not null
-                && (model ?? SessionWait.Text(envelope["model"])) is { } selected
+                && selected is not null
                 && models.Contains(selected)
                     ? models.Canonical(selected)
                     : models.DefaultKey,
@@ -120,8 +122,8 @@ internal static class SessionModelSettings
                     ["effort"] = envelope["effort"]?.DeepClone(),
                     ["childModelDefault"] = model,
                     ["childEffortDefault"] = effort,
-                    ["source"] = model is null ? "follow-parent" : "explicit",
-                    ["supplies"] = true,
+                    ["source"] = source,
+                    ["supplies"] = source != "global",
                 }
             ),
         };

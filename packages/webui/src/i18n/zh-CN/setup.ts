@@ -102,7 +102,10 @@ const setup: Translation<typeof en> = {
   // Default model & aliases
   'setup.models.keysTitle': '默认模型和别名',
   'setup.models.defaultModel': '默认模型',
-  'setup.models.defaultHint': '新会话使用这个模型。',
+  'setup.models.defaultHint': '会话未单独设置时使用。',
+  'setup.models.defaultChildModel': '默认子会话模型',
+  'setup.models.childHint': '创建子会话时使用。',
+  'setup.models.followParent': '跟随父会话',
   'setup.models.advisor': '顾问',
   'setup.models.advisorHint': 'advisor 技能使用这个模型。',
   'setup.models.advisorUnset': '未设置',
@@ -114,8 +117,6 @@ const setup: Translation<typeof en> = {
   'setup.models.aliasDuplicate': '这个名称已被其他 Provider 或别名占用。',
   'setup.models.aliasInvalid': '名称只能包含字母、数字、点、短横线或下划线。',
   'setup.models.removeAlias': '删除别名',
-  'setup.models.failoverRoute': '故障转移',
-  'setup.models.sessionHashRoute': '会话哈希路由',
 
   // Also in this file
   'setup.models.alsoTitle': '此文件中的其他内容',

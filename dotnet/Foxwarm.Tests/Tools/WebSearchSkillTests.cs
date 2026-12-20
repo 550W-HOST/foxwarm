@@ -51,7 +51,7 @@ public sealed class WebSearchSkillTests
             models: catalog
         );
         await fixture.Owner.UpdateModelAsync(new JsonObject { ["model"] = "search/session", ["effort"] = "high" });
-        Assert.Equal("high", catalog.Select(fixture.Owner.Entry.Snapshot()).RawEffort);
+        Assert.Equal("high", catalog.Select(fixture.Owner.Entry.Snapshot()).RequestedEffort);
         if (!alias)
         {
             // Only the resolved Session key can be authorized; the missing implicit alias cannot.

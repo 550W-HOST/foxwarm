@@ -173,7 +173,7 @@ providers:
   assert.match(edited, /\*shared/)
 
   // 2. Updating default keeps double quotes and inline comment in a 1-line diff.
-  const defEdited = mod.setDefaultModelInYaml(edited, 'other/shared-model')
+  const defEdited = mod.setSessionDefaultInYaml(edited, 'default', 'other/shared-model')
   assert.equal(diffLineCount(edited, defEdited), 1)
   assert.match(defEdited, /default: "other\/shared-model" # default comment/)
   assert.match(defEdited, /extraFlags: \[yes,no\]/)

@@ -118,14 +118,6 @@ internal sealed partial class MessageRouter
             : null;
         var effort = EffortValue(command.Text("effort"));
         var parentSettings = current?.Entry.Snapshot().AuthorityEnvelope;
-        var inheritedModel =
-            model
-            ?? SessionWait.Text(parentSettings?["childModelDefault"])
-            ?? SessionWait.Text(parentSettings?["model"]);
-        var inheritedEffort =
-            effort
-            ?? SessionWait.Text(parentSettings?["childEffortDefault"])
-            ?? SessionWait.Text(parentSettings?["effort"]);
         var force = new JsonObject();
         if (model is not null)
             force["modelId"] = model;
@@ -137,7 +129,9 @@ internal sealed partial class MessageRouter
             command.Text("sessionName")!,
             command.Text("displayName"),
             force,
-            inherited: (inheritedModel, inheritedEffort),
+            inherited: parentSettings is null
+                ? null
+                : manager.PlanCreationModel(parentSettings, force, null).Inherited,
             selectedFiles: files.Length == 0 ? null : files,
             parentSessionId: command.Text("parentSessionId"),
             initialNode: command.Text("node")
@@ -344,7 +338,7 @@ internal sealed partial class MessageRouter
             ? new List<string>
             {
                 "🧒 *Child model / effort defaults*",
-                $"- model override: {(SessionWait.Text(dto["childModelDefault"]) is { } model ? "`" + model + "`" : "follow current")}",
+                $"- model override: {(SessionWait.Text(dto["childModelDefault"]) is { } model ? "`" + model + "`" : "unset")}",
                 $"- policy source: {dto["childModelPolicySource"]}",
                 $"- effective model: `{dto["effectiveChildModelKey"]}`",
                 $"- effort override: {SessionWait.Text(dto["childEffortDefault"]) ?? "unset"}",

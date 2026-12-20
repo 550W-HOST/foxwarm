@@ -10,7 +10,7 @@ import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayo
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, Search, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer from './ChatComposer'
-import type { ModelOption } from './ChatComposer'
+import type { ModelDefaults, ModelOption } from './ModelPicker'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
 import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
@@ -305,7 +305,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [showScrollTopButton, setShowScrollTopButton] = useState(false)
   const [showDebugInfo, setShowDebugInfo] = useState(false)
   const [asrAvailable, setAsrAvailable] = useState(false)
-  const [modelOptions, setModelOptions] = useState<ModelOption[]>([])
+  const [modelCatalog, setModelCatalog] = useState<(ModelDefaults & { models: ModelOption[] }) | null>(null)
+  const modelOptions = modelCatalog?.models ?? []
   const [modelBusy, setModelBusy] = useState(false)
   const [modelsRefreshing, setModelsRefreshing] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
@@ -450,9 +451,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const res = await fetch(`${API_BASE_PATH}/models`)
       if (!res.ok) throw new Error(t('chat.error.loadModels', { status: res.status }))
       const data = await res.json()
-      return (Array.isArray(data.models) ? data.models : []) as ModelOption[]
+      return data as ModelDefaults & { models: ModelOption[] }
     }), (state) => {
-      if (state.options) setModelOptions(state.options)
+      if (state.catalog !== undefined) setModelCatalog(state.catalog)
       if (state.error !== undefined) {
         setModelError(state.error)
         if (state.error) console.error('Failed to fetch models:', state.error)
@@ -2503,6 +2504,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onStop={webUiIdentityMode ? undefined : handleStop}
         asrAvailable={asrAvailable}
         modelOptions={modelOptions}
+        modelDefaults={modelCatalog ?? undefined}
         currentModelKey={sessionRecord?.modelKey}
         sessionModel={sessionRecord?.model || null}
         defaultModelKey={sessionRecord?.defaultModelKey}

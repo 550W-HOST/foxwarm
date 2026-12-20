@@ -12,7 +12,7 @@ import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
-import { chooseSelectOption } from './selectDriver.mjs'
+import { chooseModelOption } from './selectDriver.mjs'
 import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
@@ -131,7 +131,11 @@ before(async () => {
     // route would raise a second, unrelated alert after the editor's debounce.
     if (path === '/api/setup/models/services') return json(response, 200, { services: [], models: [] })
     if (path === '/api/setup/models/effective') return json(response, 200, {
-      defaultKey: status().models.defaultModel, providers: {}, models: [], redundant: [], defaultsShadowing: [],
+      defaultKey: status().models.defaultModel ?? usage.models[0].key, providers: {}, models: [], redundant: [], defaultsShadowing: [],
+      options: scenario.platform ? usage.models.map(({ key }) => ({
+        key, label: key, providerKey: key.split('/')[0], modelId: key.split('/')[1],
+        allowedEfforts: ['none', 'low', 'medium', 'high'], defaultEffort: 'medium',
+      })) : [],
       ignoredPlatformContextLimits: scenario.ignoredLimits,
     })
     if (path === '/api/platform-usage') {
@@ -191,6 +195,34 @@ async function shoot(page, name) {
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
 }
 
+for (const locale of ['en', 'zh-CN']) test(`platform model picker and child effort on desktop and phone (${locale})`, async () => {
+  const page = await open({ platform: usage, ownModels: false, rawYaml: `default: openai/gpt-6.2-sol
+defaultEffort: high
+defaultChildModel: cloud/deepseek-v4.1-flash
+defaultChildEffort: low
+providers:
+  advisor: openai/gpt-6-luna
+` }, locale)
+  const trigger = '[data-overview-child-model]'
+  const popup = '[data-model-selector-popup]'
+  for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]]) {
+    await page.setViewport({ width, height, hasTouch: name === 'phone' })
+    await page.waitForSelector(trigger, { visible: true })
+    await page.$eval('[data-model-keys]', card => card.scrollIntoView({ block: 'end' }))
+    await page.click(trigger)
+    await page.waitForSelector(`${popup} input[type="range"]:enabled`)
+    assert.equal(await page.$eval(`${popup} [data-model-option-selected="true"]`, el => el.dataset.modelOptionKey), 'cloud/deepseek-v4.1-flash')
+    assert.equal(await page.$eval(`${popup} input[type="range"]`, el => el.value), '1')
+    assert.ok(await page.$eval(popup, el => {
+      const box = el.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+    }))
+    await shoot(page, `defaults-${name}-${locale}`)
+    await page.keyboard.press('Escape')
+  }
+  await page.close()
+})
+
 test('a tenant with only platform models starts on the platform view with this week’s budget and default context sizes', async () => {
   const page = await open({ platform: usage, ownModels: false })
   await page.waitForSelector('[data-platform-models]')
@@ -224,7 +256,7 @@ test('a tenant with only platform models starts on the platform view with this w
   // Own models, their Overview/YAML switch and Save belong to the other view.
   for (const selector of ['[data-models-view]', '[data-add-provider-btn]', '[data-models-save-bar]', '[data-provider-row]']) assert.equal(await page.$(selector), null, selector)
   // The default model is reachable here and can be left to the platform.
-  assert.equal(await page.$eval('[data-model-keys] [data-overview-default-model]', (select) => select.textContent), en.text('platformModels.defaultModel'))
+  assert.equal(await page.$eval('[data-model-keys] [data-overview-default-model] [data-model-trigger-name]', (select) => select.textContent), en.text('platformModels.defaultModel'))
   // No first-run pressure: the Models tab is complete and the own-models form is optional.
   assert.equal(await hasAttention(page), false)
   assert.equal(await page.$('[data-setup-first-run]'), null)
@@ -331,7 +363,7 @@ test('platform edits to the default model keep Save visible and carry over to th
   const page = await open({ platform: usage, ownModels: true })
   await page.waitForSelector('[data-platform-models]')
   assert.equal(await page.$('[data-models-save-bar]'), null)
-  await chooseSelectOption(page, '[data-model-keys] [data-overview-default-model]', 'openai/gpt-6-luna')
+  await chooseModelOption(page, '[data-model-keys] [data-overview-default-model]', 'openai/gpt-6-luna')
   await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]', { visible: true })
   await choose(page, 'own')
   assert.equal(await page.$eval('[data-overview-default-model]', (select) => select.value), 'openai/gpt-6-luna')

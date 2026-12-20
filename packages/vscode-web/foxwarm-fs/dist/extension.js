@@ -1402,6 +1402,9 @@ var MODELS_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     default: { type: "string", minLength: 1, description: "Default concrete or virtual model key." },
+    defaultEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for sessions without an override. Unsupported levels use the model default." },
+    defaultChildModel: { type: "string", minLength: 1, description: "Model key for new child sessions when the parent has no child model override." },
+    defaultChildEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for new child sessions when the parent has no child effort override." },
     defaults: {
       type: "object",
       additionalProperties: false,

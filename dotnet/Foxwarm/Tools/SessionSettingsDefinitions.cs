@@ -47,7 +47,7 @@ internal static class SessionSettingsDefinitions
   {
     "type": "function",
     "name": "set_session_child_model",
-    "description": "Inspect or change the default model and effort for future child or related new sessions. Unset settings follow the source session's normal model and effort defaults.",
+    "description": "Inspect or change the default model and effort for future child or related new sessions. Unset settings use the default child model and effort configured for all sessions when set, otherwise the source session's model and effort defaults.",
     "strict": false,
     "parameters": {
       "type": "object",

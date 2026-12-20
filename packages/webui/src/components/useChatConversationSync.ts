@@ -72,7 +72,7 @@ type ChatSessionRecord = {
   modelKey?: string
   defaultModelKey?: string
   childModelDefault?: string | null
-  childModelPolicySource?: 'explicit' | 'follow-parent'
+  childModelPolicySource?: 'explicit' | 'global' | 'follow-parent'
   childPolicyChain?: ChildPolicyChainEntry[]
   effectiveChildModelKey?: string
   effort?: string | null

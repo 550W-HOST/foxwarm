@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { modelKeyChoices, type EffectivePreview, type ModelsYamlOutline } from '../setupModels'
-import { modelFieldClass, modelInlineFieldClass } from './modelUiHelpers'
+import { modelKeyChoices, type EffectivePreview, type ModelsYamlOutline, type SessionDefaultField } from '../setupModels'
+import { modelInlineFieldClass } from './modelUiHelpers'
+import { allowedOr, formatEffortLabel, ModelPicker, type ModelOption } from './ModelPicker'
+import { resolveModelTriggerDisplayName } from './modelFilter'
 import Select, { type SelectOption } from './Select'
 
 // Bare one-model provider keys and values outside the current preview remain selectable.
@@ -19,7 +21,7 @@ export interface ModelKeysCardProps {
   preview: { yaml: string; data: EffectivePreview } | null
   /** The current models YAML, which `outline` describes. */
   yaml: string
-  onChangeDefaultModel: (modelKey: string) => void
+  onChangeDefaults: (changes: [SessionDefaultField, string | null][]) => void
   onChangeAdvisorModel: (modelKey: string | null) => void
   onSetAlias: (aliasKey: string, targetKey: string) => void
   onRemoveAlias: (aliasKey: string) => void
@@ -30,7 +32,7 @@ export interface ModelKeysCardProps {
  * own models file and can point at its own or at platform models, so both Models views show this
  * card. Hidden while there is no model to choose.
  */
-export default function ModelKeysCard({ outline, platformKeys, preview, yaml, onChangeDefaultModel, onChangeAdvisorModel, onSetAlias, onRemoveAlias }: ModelKeysCardProps) {
+export default function ModelKeysCard({ outline, platformKeys, preview, yaml, onChangeDefaults, onChangeAdvisorModel, onSetAlias, onRemoveAlias }: ModelKeysCardProps) {
   const { t } = useI18n()
   const [addingAlias, setAddingAlias] = useState(false)
   const [newAliasName, setNewAliasName] = useState('')
@@ -40,24 +42,79 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
   // Read-only platform models are valid destinations, never editable provider rows.
   const concreteOptions = useMemo(() => modelKeyChoices(outline, preview, yaml, platformKeys), [outline, preview, yaml, platformKeys])
 
-  // Only the default picker accepts aliases and virtual routes. With platform models, an unset
-  // default leaves the choice to the platform.
-  const defaultOptions = useMemo(() => {
-    const options = platformKeys.length > 0 ? [{ value: '', label: t('platformModels.defaultModel') }, ...concreteOptions] : [...concreteOptions]
-    if (outline.advisorTarget) options.push({ value: 'advisor', label: `advisor → ${outline.advisorTarget}` })
-    for (const alias of outline.aliases) {
-      options.push({ value: alias.key, label: `${alias.key} → ${alias.target}` })
+  const { sessionDefaults: defaults } = outline
+  const effective = preview?.yaml === yaml ? preview.data : null
+  // Even while a preview is pending or invalid, offer only keys from this draft and the platform.
+  const options = useMemo(() => {
+    const known = new Map(effective?.options?.map(option => [option.key, option]))
+    const choices: ModelOption[] = concreteOptions.map(({ value: key }) => known.get(key) ?? { key, label: key })
+    for (const alias of outline.aliases.concat(outline.advisorTarget ? [{ key: 'advisor', target: outline.advisorTarget }] : [])) {
+      choices.push(known.get(alias.key) ?? { key: alias.key, label: alias.key, providerType: 'alias', targets: [alias.target] })
     }
     for (const route of outline.otherEntries) {
-      if (route.kind !== 'virtual') continue
-      const kind = route.virtualType === 'session-hash' ? t('setup.models.sessionHashRoute') : t('setup.models.failoverRoute')
-      options.push({ value: route.key, label: `${route.key} (${kind})` })
+      if (route.kind === 'virtual') choices.push(known.get(route.key) ?? { key: route.key, label: route.key, providerType: route.virtualType, isVirtual: true })
     }
-    return withCurrent(options, outline.defaultModel)
-  }, [concreteOptions, outline, platformKeys.length, t])
-
-  if (concreteOptions.length === 0) return null
+    return choices
+  }, [effective, concreteOptions, outline])
+  if (!concreteOptions.length) return null
   const firstOptionValue = concreteOptions[0].value
+  const concrete = options.filter(option => !option.isVirtual && option.providerType !== 'alias')
+  const canonical = (key: string | null) => {
+    if (!key || options.some(option => option.key === key)) return key
+    const members = concrete.filter(option => option.providerKey === key)
+    return members.length === 1 ? members[0].key : key
+  }
+  const defaultKey = canonical(defaults.default.value) || effective?.defaultKey || null
+  const picker = (child: boolean) => {
+    const modelField = child ? 'defaultChildModel' : 'default'
+    const effortField = child ? 'defaultChildEffort' : 'defaultEffort'
+    const title = child ? t('setup.models.defaultChildModel') : t('setup.models.defaultModel')
+    const fallback = child ? t('setup.models.followParent') : platformKeys.length ? t('platformModels.defaultModel') : undefined
+    const selected = canonical(defaults[modelField].value)
+    const resolved = selected || defaultKey
+    const model = options.find(option => option.key === resolved)
+    const allowed = model?.allowedEfforts ?? []
+    const value = defaults[effortField].value
+    const automatic = child ? allowedOr(defaults.defaultEffort.value, allowed, model?.defaultEffort) : model?.defaultEffort
+    const active = allowedOr(value, allowed, automatic)
+    const name = resolveModelTriggerDisplayName(resolved, options)
+    const onSelect = (key: string | null) => {
+      const changes: [SessionDefaultField, string | null][] = [[modelField, key]]
+      const target = options.find(option => option.key === (key || (child ? defaultKey : effective?.platformDefaultKey)))
+      const clearUnsupported = (field: 'defaultChildEffort' | 'defaultEffort') => {
+        const preference = defaults[field]
+        if (preference.editable && preference.value && target?.allowedEfforts && !target.allowedEfforts.includes(preference.value)) {
+          changes.push([field, null])
+        }
+      }
+      clearUnsupported(effortField)
+      if (!child && !defaults.defaultChildModel.value) clearUnsupported('defaultChildEffort')
+      onChangeDefaults(changes)
+    }
+    return (
+      <div className="min-w-0 space-y-1">
+        <div className="text-fw-control font-medium text-fw-text-strong">{title}</div>
+        <ModelPicker
+          triggerAttributes={{ [child ? 'data-overview-child-model' : 'data-overview-default-model']: true, 'aria-label': title }}
+          triggerName={(!selected && fallback) || name || t('composer.model.fallback')}
+          triggerEffort={formatEffortLabel(active || value || 'default')}
+          disabled={!defaults[modelField].editable}
+          options={options}
+          current={{
+            title, selected, resolved, onSelect,
+            fallback: fallback ? { label: fallback, follow: child } : undefined,
+            effort: {
+              value, allowed, effective: active, automatic,
+              disabled: !defaults[effortField].editable || !model?.allowedEfforts,
+              policy: child ? 'parent' : 'model',
+              onCommit: next => onChangeDefaults([[effortField, next]]),
+            },
+          }}
+        />
+        <div className="text-fw-small text-fw-text-muted">{child ? t('setup.models.childHint') : t('setup.models.defaultHint')}</div>
+      </div>
+    )
+  }
 
   const handleAddAliasSubmit = () => {
     const name = newAliasName.trim()
@@ -79,42 +136,31 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
   }
 
   return (
-    <div data-model-keys className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">
+    <div data-model-keys className="overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface">
       <div className="border-b border-fw-border px-4 py-3">
-        <h3 className="text-sm font-semibold text-fw-text-strong">{t('setup.models.keysTitle')}</h3>
+        <h3 className="text-fw-ui font-semibold text-fw-text-strong">{t('setup.models.keysTitle')}</h3>
       </div>
       <div className="space-y-4 p-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <label className="block">
-            <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.defaultModel')}</span>
-            <Select
-              data-overview-default-model
-              disabled={!outline.defaultEditability.editable}
-              value={outline.defaultModel}
-              onChange={onChangeDefaultModel}
-              className={`${modelFieldClass} mt-1 w-full`}
-              options={defaultOptions}
-            />
-            <span className="mt-1 block text-xs text-fw-text-muted">{t('setup.models.defaultHint')}</span>
-          </label>
-
-          <label className="block">
-            <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.advisor')}</span>
-            <Select
-              data-overview-advisor-model
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4">
+          {picker(false)}
+          {picker(true)}
+          <div className="min-w-0 space-y-1">
+            <div className="text-fw-control font-medium text-fw-text-strong">{t('setup.models.advisor')}</div>
+            <ModelPicker
+              triggerAttributes={{ 'data-overview-advisor-model': true, 'aria-label': t('setup.models.advisor') }}
+              triggerName={resolveModelTriggerDisplayName(canonical(outline.advisorTarget), concrete) || t('setup.models.advisorUnset')}
               disabled={outline.advisorConflict || !outline.advisorEditability.editable}
-              value={outline.advisorTarget}
-              onChange={(value) => onChangeAdvisorModel(value || null)}
-              className={`${modelFieldClass} mt-1 w-full`}
-              options={[
-                { value: '', label: t('setup.models.advisorUnset') },
-                ...withCurrent(concreteOptions, outline.advisorTarget),
-              ]}
+              options={concrete}
+              current={{
+                title: t('setup.models.advisor'), selected: canonical(outline.advisorTarget) || null,
+                resolved: canonical(outline.advisorTarget) || null,
+                fallback: { label: t('setup.models.advisorUnset') }, onSelect: onChangeAdvisorModel,
+              }}
             />
-            <span className={`mt-1 block text-xs ${outline.advisorConflict ? 'text-fw-warning' : 'text-fw-text-muted'}`}>
+            <div className={`text-fw-small ${outline.advisorConflict ? 'text-fw-warning' : 'text-fw-text-muted'}`}>
               {outline.advisorConflict ? t('setup.models.advisorConflict') : t('setup.models.advisorHint')}
-            </span>
-          </label>
+            </div>
+          </div>
         </div>
 
         {/* Aliases */}
@@ -133,7 +179,7 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
                   setNewAliasTarget(firstOptionValue)
                   setAliasError(null)
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
+                className="fw-button fw-button-secondary fw-button-compact shrink-0 whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {t('setup.models.addAlias')}

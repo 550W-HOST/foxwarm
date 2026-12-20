@@ -47,7 +47,7 @@ const zh: Translation<typeof en> = {
   'composer.model.childDefaults': '子会话默认值',
   'composer.model.filter': '筛选模型',
   'composer.model.filterChild': '筛选子会话模型',
-  'composer.model.useGlobalDefault': '使用全局默认值',
+  'composer.model.useGlobalDefault': '使用全局默认',
   'composer.model.globalDefault': '全局默认值（{model}）',
   'composer.model.followSession': '跟随当前会话（{model}）',
   'composer.model.refresh': '刷新模型列表',

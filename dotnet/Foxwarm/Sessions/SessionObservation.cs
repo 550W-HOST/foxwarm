@@ -318,7 +318,7 @@ internal static class SessionStatus
                     ? $"- total estimated cost: {ModelUsageCost.FormatUsd(totalCost)}\n"
                     : ""
             )
-            + $"- child model: raw={SessionWait.Text(status["childModel"]) ?? "follow current"}, effective={Value("effectiveChildModel")}; child effort: raw={SessionWait.Text(status["childEffort"]) ?? "unset"}, effective={Value("effectiveChildEffort")}\n"
+            + $"- child model: raw={SessionWait.Text(status["childModel"]) ?? "unset"}, effective={Value("effectiveChildModel")}; child effort: raw={SessionWait.Text(status["childEffort"]) ?? "unset"}, effective={Value("effectiveChildEffort")}\n"
             + $"- runtime state: {RuntimeText(status["runtime"]!.AsObject())}\n"
             + (SessionCatalog.Flag(status["busy"]) ? "- busy: yes\n" : "")
             + (
@@ -620,7 +620,7 @@ internal sealed partial class SessionManager
         status["compactThresholdSource"] = summary.Threshold is > 0 ? "override" : "model-default";
         if (meta.Cost is double totalCost)
             status["totalCost"] = totalCost;
-        // A null child model follows the current model; a null child effort is unset.
+        // Raw overrides remain unset even when a global child preference applies.
         status["childModel"] = catalog.Canonical(meta.ChildModel);
         status["effectiveChildModel"] = dto["effectiveChildModelKey"]?.DeepClone();
         status["childEffort"] = meta.ChildEffort;

@@ -112,7 +112,10 @@ export default {
   // Default model & aliases
   'setup.models.keysTitle': 'Default model and aliases',
   'setup.models.defaultModel': 'Default model',
-  'setup.models.defaultHint': 'New conversations use this model.',
+  'setup.models.defaultHint': 'Used unless a session has its own settings.',
+  'setup.models.defaultChildModel': 'Default child model',
+  'setup.models.childHint': 'Used when creating child sessions.',
+  'setup.models.followParent': 'Follow parent session',
   'setup.models.advisor': 'Advisor',
   'setup.models.advisorHint': 'The advisor skill uses this model.',
   'setup.models.advisorUnset': 'Not set',
@@ -124,8 +127,6 @@ export default {
   'setup.models.aliasDuplicate': 'That name is already used by a provider or alias.',
   'setup.models.aliasInvalid': 'Enter a name using letters, numbers, dots, dashes or underscores.',
   'setup.models.removeAlias': 'Remove alias',
-  'setup.models.failoverRoute': 'Failover route',
-  'setup.models.sessionHashRoute': 'Session-hash route',
 
   // Also in this file
   'setup.models.alsoTitle': 'Also in this file',
