@@ -386,8 +386,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   }, [modelsActive, focusModelsRequest, onFocusModelsRequestHandled, status])
 
   // A search result's setting: once its section shows it, scroll it into view and focus it.
-  // Appearance waits for the settings it shows; Models gives up when the loaded view has no such
-  // field (the YAML view, a file it can't outline).
+  // Appearance waits for the settings it shows; Models leaves YAML for Overview when the file has
+  // one, else gives up (a file it can't outline).
   const [focusTarget, setFocusTarget] = useContext(ManagementFocus)
   const focusSection = !focusTarget ? null : focusTarget === 'defaultModel' || focusTarget === 'advisor' || focusTarget === 'aliases' ? 'models' : 'appearance'
   const focusSectionActive = focusSection === 'models' ? modelsActive : focusSection === 'appearance' && appearanceActive
@@ -401,13 +401,16 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }[focusTarget]
     const field = document.querySelector<HTMLElement>(`#setup-panel-${focusSection} ${selector}`)
     if (!field) {
-      if (focusSection === 'models' && modelsShown) setFocusTarget(null)
+      if (focusSection !== 'models' || !modelsShown) return
+      // The YAML view of a file Overview can show: show Overview (the same draft) and focus there.
+      if (modelsYamlShown && modelsOutline.ok) { setModelsView('overview'); return }
+      setFocusTarget(null)
       return
     }
     field.scrollIntoView({ block: 'center' })
     field.focus({ preventScroll: true })
     setFocusTarget(null)
-  }, [focusTarget, focusSection, focusSectionActive, setFocusTarget, webUiSettings, modelsShown, modelsOutline])
+  }, [focusTarget, focusSection, focusSectionActive, setFocusTarget, webUiSettings, modelsShown, modelsOutline, modelsYamlShown])
 
   // Debounced effective-value preview for Overview and the platform view's default model and
   // aliases, bound to the exact YAML text it was computed from.

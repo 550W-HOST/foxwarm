@@ -6,7 +6,7 @@ import { buildPageCatalog, type ManagementFocusTarget, type PageEntry } from '..
 import { useI18n } from '../i18n/react'
 import { useWebUiMode } from '../webUiMode'
 import { usePlatformUsageSnapshot, writeModelsSource } from '../platformUsage'
-import { ManagementOffers, useOfferedSections, type ManagementAvailability } from './offered'
+import { ManagementOffers, managementAvailability, useOfferedSections, type ManagementAvailability } from './offered'
 import { useManagementNavigationDemand, useManagementNavigator } from './ManagementRuntime'
 import { SIMPLE_SECTION_IDS, type ManagementSection } from './sections'
 
@@ -16,6 +16,8 @@ export interface PageCatalogValue {
   open: (page: PageEntry) => void
   /** A search place says while it lists pages, so the workbench reads the navigation's data meanwhile. */
   demand?: (id: string, active: boolean) => void
+  /** A `/setup/status` answer the search read anyway: which settings exist here (Simple mode). */
+  noteStatus?: (status: Parameters<typeof managementAvailability>[0]) => void
 }
 
 export const PageCatalog = createContext<PageCatalogValue | null>(null)
@@ -81,13 +83,15 @@ export function useSimplePageCatalog(openSettings: (section: ManagementSection, 
   const { locale } = useI18n()
   const { timeZone, switchable } = useWebUiMode()
   const platform = usePlatformUsageSnapshot()
-  const pages = useMemo(() => buildPageCatalog({ simple: true, sections: SIMPLE_SECTION_IDS, platform: !!platform, timeZone: !!timeZone, switchable }),
+  const [weixin, setWeixin] = useState<boolean>()
+  const noteStatus = useCallback((status: Parameters<typeof managementAvailability>[0]) => setWeixin(managementAvailability(status).weixin), [])
+  const pages = useMemo(() => buildPageCatalog({ simple: true, sections: SIMPLE_SECTION_IDS, platform: !!platform, timeZone: !!timeZone, switchable, weixin }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [platform, timeZone, switchable, locale])
+    [platform, timeZone, switchable, weixin, locale])
   const open = useCallback((page: PageEntry) => {
     if (page.kind !== 'section' && page.kind !== 'anchor') return
     if (page.kind === 'anchor' && page.models && platform !== null) writeModelsSource(page.models)
     openSettings(page.section, page.kind === 'anchor' ? page.focus : undefined)
   }, [openSettings, platform])
-  return useMemo(() => ({ pages, open }), [pages, open])
+  return useMemo(() => ({ pages, open, noteStatus }), [pages, open, noteStatus])
 }

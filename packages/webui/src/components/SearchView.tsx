@@ -139,7 +139,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const recent = useRecentSessions(undefined, RECENT_SHOWN, mobileHome && visible)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   // The mobile page also finds pages (the Management center's sections and settings), as the palette does.
-  const catalog = usePageCatalog(mobileHome && visible)
+  const catalog = usePageCatalog(mobileHome && visible && !!trimmed)
   const pageMatches = useMemo(() => mobileHome && catalog && !parsed ? matchPages(catalog.pages, trimmed).slice(0, PAGE_LIMIT) : [], [mobileHome, catalog, parsed, trimmed])
 
   useEffect(() => {

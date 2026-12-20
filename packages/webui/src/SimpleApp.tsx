@@ -9,6 +9,7 @@ import SimpleAccountCard from './components/SimpleAccountCard'
 import { PageCatalog, useSimplePageCatalog } from './management/pageSearch'
 import type { ManagementSection } from './management/sections'
 import type { ManagementFocusTarget } from './pageCatalog'
+import type { ManagementNavigationRequest } from './management/StandaloneManagement'
 import { useLiveSystemRows } from './components/SystemShared'
 import { loadReminders } from './simpleReminders'
 import { useBackgroundWork, WORK_CHANGED_EVENT } from './simpleBackground'
@@ -156,8 +157,16 @@ export default function SimpleApp() {
   const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
   const [setupNonce, setSetupNonce] = useState(0)
   const [setupSection, setSetupSection] = useState<{ section: ManagementSection; focus?: ManagementFocusTarget }>({ section: 'models' })
-  // Each call opens Settings afresh at the section, and at a setting there for a search result.
-  const openSettings = useCallback((section: ManagementSection, focus?: ManagementFocusTarget) => { setSetupSection({ section, focus }); setSetupNonce(value => value + 1) }, [])
+  const [setupRequest, setSetupRequest] = useState<ManagementNavigationRequest | null>(null)
+  const setupOpen = useRef(false)
+  setupOpen.current = setupNonce > 0
+  // Opens Settings at the section (and at a setting there for a search result). Open Settings
+  // switches section in place, as its navigation does, so a Models draft and its guard stay.
+  const openSettings = useCallback((section: ManagementSection, focus?: ManagementFocusTarget) => {
+    if (setupOpen.current) { setSetupRequest(current => ({ section, focus, nonce: (current?.nonce || 0) + 1 })); return }
+    setSetupSection({ section, focus })
+    setSetupNonce(value => value + 1)
+  }, [])
   const pageCatalog = useSimplePageCatalog(openSettings)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY); return stored === null ? window.innerWidth < 1024 : stored === 'true' } catch { return false }
@@ -468,7 +477,7 @@ export default function SimpleApp() {
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
-              <StandaloneManagement key={setupNonce} simple initialSection={setupSection.section} initialFocus={setupSection.focus} webUiSettings={brandingLoaded ? branding : undefined}
+              <StandaloneManagement key={setupNonce} simple initialSection={setupSection.section} initialFocus={setupSection.focus} navigationRequest={setupRequest} webUiSettings={brandingLoaded ? branding : undefined}
                 onBrandingSaved={setBranding} footer={<MoreSettings onOpen={openFullSettings} />} />
             </Suspense>
           </div>

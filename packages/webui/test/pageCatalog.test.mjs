@@ -46,6 +46,9 @@ test('Simple mode offers its Settings under its own names, without the instance 
     [['models', 'Model', 'Settings'], ['channels', 'Chat apps', 'Settings'], ['appearance', 'Appearance', 'Settings'], ['notifications', 'Notifications', 'Settings']])
   assert.equal(pages.some(page => page.key === 'anchor:management.anchor.instanceName' || page.key === 'anchor:management.anchor.agentRules'), false)
   assert.ok(pages.some(page => page.key === 'anchor:appearance.interfaceMode'))
+  assert.equal(pages.some(page => page.key === 'anchor:management.anchor.weixin'), false)
+  // Where the status says Weixin sign-in exists, Simple mode offers it too.
+  assert.ok(buildPageCatalog({ simple: true, sections: SIMPLE_SECTION_IDS, weixin: true }).some(page => page.key === 'anchor:management.anchor.weixin'))
   // The full mode's names find the same pages.
   assert.equal(top(pages, 'channels').entry.key, 'section:channels')
   assert.equal(top(pages, 'models').entry.key, 'section:models')
@@ -65,6 +68,8 @@ test('pages match by name, then by a word of the name, then by keywords', () => 
   assert.deepEqual(keys(pages, 'api key'), ['section:models'])
   assert.deepEqual(keys(pages, 'token'), ['section:usage', 'section:secrets'])
   assert.ok(keys(pages, 'provider').includes('section:models') && keys(pages, 'provider').includes('anchor:management.anchor.addProvider'))
+  // Distinctive words of the section descriptions find their sections.
+  for (const [query, key] of [['scripts', 'section:timers'], ['workspace', 'section:agents'], ['pairing', 'section:nodes'], ['chat', 'section:channels']]) assert.ok(keys(pages, query).includes(key), query)
   // The navigation's group names find their sections.
   assert.deepEqual(keys(pages, 'security'), ['section:authorization', 'section:secrets'])
   assert.equal(top(pages, 'search').entry.key, 'search')
@@ -105,6 +110,7 @@ test('Chinese names match, and English names find pages in the Chinese interface
     assert.equal(top(pages, '日志').entry.key, 'section:logs')
     assert.equal(top(pages, 'logs').entry.key, 'section:logs')
     assert.equal(top(pages, 'advisor').entry.key, 'anchor:management.anchor.advisor')
+    for (const [query, key] of [['脚本', 'section:timers'], ['工作区', 'section:agents'], ['配对', 'section:nodes'], ['聊天', 'section:channels']]) assert.ok(keys(pages, query).includes(key), query)
   } finally {
     await setLocalePreference('en')
   }

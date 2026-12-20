@@ -345,17 +345,28 @@ export function useReferenceCheck(reference: SearchReference | null, fallbackSes
   return state.key === key ? state.check : { status: 'checking' }
 }
 
-export async function readMessageSearchState(signal: AbortSignal): Promise<MessageSearchState> {
+type SetupStatusAnswer = { capabilities?: { historySearch?: { available?: boolean; state?: string }; managedChannels?: boolean } }
+
+function messageSearchState(status: SetupStatusAnswer): MessageSearchState {
+  const capability = status.capabilities?.historySearch
+  if (capability?.state === 'ready' || capability?.state === 'starting' || capability?.state === 'unavailable' || capability?.state === 'off') return capability.state
+  if (typeof capability?.available === 'boolean') return capability.available ? 'ready' : 'unavailable'
+  return 'unknown'
+}
+
+/** Message search's readiness, and the status answer it came from (null when unreadable). */
+export async function readSearchStatus(signal: AbortSignal): Promise<{ state: MessageSearchState; status: SetupStatusAnswer | null }> {
   try {
-    const status = await readJson<{ capabilities?: { historySearch?: { available?: boolean; state?: string } } }>('/setup/status', signal)
-    const capability = status.capabilities?.historySearch
-    if (capability?.state === 'ready' || capability?.state === 'starting' || capability?.state === 'unavailable' || capability?.state === 'off') return capability.state
-    if (typeof capability?.available === 'boolean') return capability.available ? 'ready' : 'unavailable'
-    return 'unknown'
+    const status = await readJson<SetupStatusAnswer>('/setup/status', signal)
+    return { state: messageSearchState(status), status }
   } catch (error) {
     if (signal.aborted) throw error
-    return 'unknown'
+    return { state: 'unknown', status: null }
   }
+}
+
+export async function readMessageSearchState(signal: AbortSignal): Promise<MessageSearchState> {
+  return (await readSearchStatus(signal)).state
 }
 
 // --- Open a Session at a message -------------------------------------------------------------

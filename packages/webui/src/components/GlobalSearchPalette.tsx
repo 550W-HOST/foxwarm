@@ -9,7 +9,7 @@ import { formatRelativeTime } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { shortcutPlatform, workbenchShortcut } from '../workbenchShortcuts'
 import {
-  formatReference, markTerms, parseSearchReference, readMessageSearchState,
+  formatReference, markTerms, parseSearchReference, readSearchStatus,
   readRecentSearches, recordRecentSearch, searchMessages, useRecentSessions, useReferenceCheck, useSessionSearch,
   type MessageHit, type MessageSearchState, type ReferenceTarget,
 } from '../globalSearch'
@@ -118,7 +118,9 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
   // message or block, or reads the Task.
   const referenceCurrent = useReferenceCheck(parsed, currentSession?.id)
   // Pages match as you type, on the client; a reference isn't a page name.
-  const catalog = usePageCatalog(true)
+  // Asks for the conditional pages' availability only once there is text to match.
+  const catalog = usePageCatalog(!!trimmed)
+  const noteStatus = catalog?.noteStatus
   const pageMatches = useMemo(() => catalog && !parsed ? matchPages(catalog.pages, trimmed).slice(0, PAGE_LIMIT) : [], [catalog, parsed, trimmed])
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -128,7 +130,8 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
     const length = inputRef.current?.value.length || 0
     inputRef.current?.setSelectionRange(length, length)
     const controller = new AbortController()
-    void readMessageSearchState(controller.signal).then(setSearchState, () => {})
+    // The same status answer tells Simple mode's catalog which settings exist here.
+    void readSearchStatus(controller.signal).then(({ state, status }) => { setSearchState(state); if (status) noteStatus?.(status) }, () => {})
     return () => { controller.abort(); messageRequest.current?.abort() }
   }, [])
 
@@ -312,7 +315,9 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
     if (event.repeat) return
     if (event.altKey) { pendingEnter.current = null; if (trimmed && onOpenSearchTab && !simple) onOpenSearchTab(trimmed, messagesCurrent ? messageScope : undefined); return }
     if (isMod(event, apple)) { pendingEnter.current = null; runMessageSearch(); return }
-    if (!firstGroupSettled()) { pendingEnter.current = trimmed; return }
+    // A row picked with the arrows (or the pointer) opens as it is; only the default first row
+    // waits for its group to settle.
+    if (selectedKey === null && !firstGroupSettled()) { pendingEnter.current = trimmed; return }
     activate(rows[active])
   }
 

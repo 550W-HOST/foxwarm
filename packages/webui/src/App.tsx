@@ -1232,12 +1232,18 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId, 'notification')
   // Global search's Code page: the focused Session's folder, as its Code action opens it, else
-  // the sidebar launcher's folder. Not on the phone.
+  // the sidebar launcher's folder; only a Node whose folders Code can open now, by the rule the
+  // launch buttons use. Not on the phone.
   const searchCodeTarget = (() => {
     if (isMobile) return null
+    const opens = (nodeId: string) => {
+      const node = nodeTargets.find(item => item.id === nodeId)
+      return !!node && nodeTargetAllowed(nodeId, masterState) && getNodeTargetAvailability(node, 'vscode-fs').available
+    }
     const record = focusedChatSessionId ? sessions.find(session => session.id === focusedChatSessionId) : undefined
-    if (record && (masterOffered || record.currentNode && record.currentNode !== 'master')) return resolveSessionCodeTarget(record.currentNode, record.cwd)
-    return nodeTargetAllowed(launcherCodeNodeId, masterState) ? { nodeId: launcherCodeNodeId, path: normalizeCodePath(codePath) || '/' } : null
+    const sessionTarget = record && (masterOffered || record.currentNode && record.currentNode !== 'master') ? resolveSessionCodeTarget(record.currentNode, record.cwd) : null
+    if (sessionTarget && opens(sessionTarget.nodeId)) return sessionTarget
+    return opens(launcherCodeNodeId) ? { nodeId: launcherCodeNodeId, path: normalizeCodePath(codePath) || '/' } : null
   })()
 
   const getPaneHeight = (paneId: string): number => {
