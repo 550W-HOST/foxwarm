@@ -11,7 +11,7 @@ import type { ModelsSource } from './platformUsage'
 /** A setting inside a section that navigation scrolls to and focuses once the section shows it. */
 export type ManagementFocusTarget =
   | 'instanceName' | 'tabIcon' | 'timeZone' | 'theme' | 'language' | 'interfaceMode'
-  | 'defaultModel' | 'advisor' | 'aliases'
+  | 'defaultModel' | 'childModel' | 'effort' | 'advisor' | 'aliases'
 
 export interface ManagementAnchor {
   label: PlainMessageKey
@@ -30,6 +30,9 @@ export interface ManagementAnchor {
 /** Settings inside sections that search also finds. */
 export const MANAGEMENT_ANCHORS: readonly ManagementAnchor[] = [
   { label: 'management.anchor.defaultModel', section: 'models', keywords: 'default', focus: 'defaultModel' },
+  { label: 'management.anchor.childModel', section: 'models', keywords: 'child children subagent delegated 子会话 委派', focus: 'childModel' },
+  // Effort is chosen in the default model's picker.
+  { label: 'management.anchor.effort', section: 'models', keywords: 'effort reasoning thinking 推理 思考 强度', focus: 'effort' },
   { label: 'management.anchor.aliases', section: 'models', keywords: 'alias', focus: 'aliases' },
   { label: 'management.anchor.advisor', section: 'models', keywords: 'advisor', focus: 'advisor' },
   { label: 'management.anchor.addProvider', section: 'models', keywords: 'provider endpoint', models: 'own' },

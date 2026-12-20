@@ -90,6 +90,8 @@ const zh: Translation<typeof en> = {
 
   'management.anchor.defaultModel': '默认模型',
   'management.anchor.aliases': '模型别名',
+  'management.anchor.childModel': '默认子会话模型',
+  'management.anchor.effort': '推理强度',
   'management.anchor.advisor': '顾问模型',
   'management.anchor.addProvider': '添加 Provider',
   'management.anchor.modelsYaml': 'models.yaml',

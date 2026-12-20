@@ -90,6 +90,8 @@ export default {
 
   'management.anchor.defaultModel': 'Default model',
   'management.anchor.aliases': 'Model aliases',
+  'management.anchor.childModel': 'Default child model',
+  'management.anchor.effort': 'Reasoning effort',
   'management.anchor.advisor': 'Advisor model',
   'management.anchor.addProvider': 'Add a provider',
   'management.anchor.modelsYaml': 'models.yaml',

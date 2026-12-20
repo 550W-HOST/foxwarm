@@ -74,6 +74,15 @@ test('the palette opens pages and settings, and keeps Enter on an exactly named 
     await page.keyboard.press('Enter')
     await closed(page)
     await focusedInView(page, '[data-overview-advisor-model]')
+    // The default child model, and effort (chosen in the default model's picker).
+    for (const [query, key, target] of [['default child model', 'childModel', '[data-overview-child-model]'], ['reasoning effort', 'effort', '[data-overview-default-model]']]) {
+      await openPalette(page)
+      await page.keyboard.type(query)
+      await page.waitForSelector(`[data-global-search-row="page"][aria-selected="true"][data-page-key="anchor:management.anchor.${key}"]`)
+      await page.keyboard.press('Enter')
+      await closed(page)
+      await focusedInView(page, target)
+    }
     // An Appearance setting too.
     await openPalette(page)
     await page.keyboard.type('language')

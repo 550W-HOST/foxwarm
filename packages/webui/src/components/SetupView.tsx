@@ -63,6 +63,7 @@ import AgentTransfersPanel from './AgentTransfersPanel'
 import { parseTransferCapability } from '../agentTransfers'
 import { preloadYamlEditor } from '../codeEditor/loader'
 import { yamlErrorPosition, yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
+import type { ManagementFocusTarget } from '../pageCatalog'
 
 type SetupStatus = {
   oobe: boolean
@@ -124,6 +125,8 @@ export interface SetupViewProps {
 }
 
 const DEFAULT_MODELS_YAML = defaultModelsYaml()
+/** Search results whose setting is in Models. */
+const MODELS_FOCUS_TARGETS: ReadonlySet<ManagementFocusTarget> = new Set(['defaultModel', 'childModel', 'effort', 'advisor', 'aliases'])
 
 const DEFAULT_CONFIG_YAML = `# Foxwarm settings.
 # bot:
@@ -389,7 +392,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   // Appearance waits for the settings it shows; Models leaves YAML for Overview when the file has
   // one, else gives up (a file it can't outline).
   const [focusTarget, setFocusTarget] = useContext(ManagementFocus)
-  const focusSection = !focusTarget ? null : focusTarget === 'defaultModel' || focusTarget === 'advisor' || focusTarget === 'aliases' ? 'models' : 'appearance'
+  const focusSection = !focusTarget ? null : MODELS_FOCUS_TARGETS.has(focusTarget) ? 'models' : 'appearance'
   const focusSectionActive = focusSection === 'models' ? modelsActive : focusSection === 'appearance' && appearanceActive
   const modelsShown = !!status && (platform !== undefined || !!platformFailed)
   useEffect(() => {
@@ -397,7 +400,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     const selector = {
       instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon', timeZone: '#webui-time-zone', interfaceMode: '[data-interface-mode][aria-pressed="true"]',
       theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
-      defaultModel: '[data-overview-default-model]', advisor: '[data-overview-advisor-model]', aliases: '[data-model-aliases]',
+      // Effort is set in the default model's picker.
+      defaultModel: '[data-overview-default-model]', effort: '[data-overview-default-model]', childModel: '[data-overview-child-model]',
+      advisor: '[data-overview-advisor-model]', aliases: '[data-model-aliases]',
     }[focusTarget]
     const field = document.querySelector<HTMLElement>(`#setup-panel-${focusSection} ${selector}`)
     if (!field) {

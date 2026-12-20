@@ -61,6 +61,10 @@ test('pages match by name, then by a word of the name, then by keywords', () => 
   assert.equal(top(pages, '  MODELS ').tier, 3)
   assert.equal(top(pages, 'advisor model').entry.key, 'anchor:management.anchor.advisor')
   assert.equal(top(pages, 'advisor model').tier, 3)
+  assert.deepEqual([top(pages, 'reasoning effort').entry.key, top(pages, 'reasoning effort').tier], ['anchor:management.anchor.effort', 3])
+  assert.equal(top(pages, 'default child model').entry.key, 'anchor:management.anchor.childModel')
+  assert.ok(keys(pages, 'subagent').includes('anchor:management.anchor.childModel'))
+  assert.ok(keys(pages, 'thinking').includes('anchor:management.anchor.effort'))
   // A word start ranks above keywords; sections come before the settings inside them.
   assert.deepEqual(keys(pages, 'model').slice(0, 2), ['section:models', 'anchor:management.anchor.defaultModel'])
   assert.equal(pageMatchTier(pages.find(page => page.key === 'section:models'), 'mod'), 2)
@@ -104,6 +108,9 @@ test('Chinese names match, and English names find pages in the Chinese interface
     assert.deepEqual(top(pages, '模型'), { entry: models, tier: 3 })
     assert.equal(top(pages, '顾问模型').entry.key, 'anchor:management.anchor.advisor')
     assert.equal(top(pages, '顾问').tier, 2)
+    assert.deepEqual([top(pages, '推理强度').entry.key, top(pages, '推理强度').tier], ['anchor:management.anchor.effort', 3])
+    assert.equal(top(pages, '默认子会话模型').entry.key, 'anchor:management.anchor.childModel')
+    assert.equal(top(pages, 'reasoning effort').entry.key, 'anchor:management.anchor.effort')
     assert.equal(pages.find(page => page.key === 'anchor:management.anchor.advisor').hint, '管理中心 › 模型')
     // Chinese text matches inside words; Chinese synonyms come from the catalog.
     assert.ok(keys(pages, '令牌').includes('section:secrets'))
