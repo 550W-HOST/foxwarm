@@ -1,6 +1,6 @@
 # Unit: webui-system-agents
 
-Files: packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemAgentLayers.tsx, packages/webui/src/components/SystemAgentSkills.tsx, packages/webui/src/agentSkills.ts, packages/webui/src/components/AgentSettingsFields.tsx, packages/shared/src/agentRulesSchema.ts, packages/webui/test/agentSkills.test.mjs, packages/webui/test/mainHostAgentSkills.e2e.mjs
+Files: packages/webui/src/components/AgentSharing.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemAgentLayers.tsx, packages/webui/src/components/SystemAgentSkills.tsx, packages/webui/src/agentSkills.ts, packages/webui/src/components/AgentSettingsFields.tsx, packages/shared/src/agentRulesSchema.ts, packages/webui/test/agentSkills.test.mjs, packages/webui/test/mainHostAgentSkills.e2e.mjs
 Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/yamlConfigSchemas.ts, packages/webui/src/yamlDocumentUris.ts, packages/webui/src/components/FileViewerDialog.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/App.tsx, packages/webui/test/configEditor.test.mjs
 
 ## Purpose
@@ -17,6 +17,8 @@ The Agents section of the [System page](./webui-system-view.md): which Agents ex
 - `AgentSettingsFields` — the settings form shared with New agent.
 
 ## Behavior
+
+Share lists work and chat access. With [hosted accounts](./hosted-accounts.md#members-in-management) it changes the same membership grants as Members. In file mode it lists configured identities and points to WebUI scopes in configuration. `SharingAgentsAsync` evaluates unrestricted `master` exec across effective rule layers for the administrator warning.
 
 - The Agents summary counts real workspace directories, including valid zero-session Agents that do not appear in Session-derived catalog summaries. Counts use singular and plural forms ("1 agent", "4 agents").
 - The list is the creator tree (`createdBy`): each Agent under the Agent that created it, `main` first among top-level Agents, then by ID; members of an unresolvable creator cycle are listed at the top level. A row shows an activity dot, the Agent's display name (else its ID; the tooltip names the ID and description), its rule state (Blocked when its creator chain can't be resolved or a fail-closed migration layer is unchanged, Allowlist when its own layer ends in an enabled selector-free deny, otherwise its rule count), where its memory comes from (`memory from <inherit>` or own memory), its default Node, the Session count (or active count) and last activity (`lastActivity`). Hovering offers a New session button. Order is independent of selection.

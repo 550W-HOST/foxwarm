@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
 import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
@@ -318,7 +319,7 @@ const ChatComposer = memo(function ChatComposer({
       }
     }
 
-    if (!webUiIdentityMode) void fetchCommands()
+    if (!webUiIdentityMode && !isMember()) void fetchCommands()
     else { setAvailableCommands([]); setCommandsLoading(false); setCommandsError(null) }
 
     return () => {
@@ -439,7 +440,7 @@ const ChatComposer = memo(function ChatComposer({
   }, [onHeightChange])
 
   const slashCompletion = useMemo(
-    () => webUiIdentityMode || plainInput === null ? null : getSlashCommandCompletion(plainInput, availableCommands),
+    () => webUiIdentityMode || isMember() || plainInput === null ? null : getSlashCommandCompletion(plainInput, availableCommands),
     [availableCommands, webUiIdentityMode, plainInput],
   )
   const slashCommandSuggestions = slashCompletion?.suggestions || []
@@ -997,7 +998,7 @@ const ChatComposer = memo(function ChatComposer({
           </div>
         )}
         {agentFrozen && !simple && (
-          <FrozenAgentLine data-composer-frozen agent={agent!} label={agent!} canUnfreeze={!webUiIdentityMode}
+          <FrozenAgentLine data-composer-frozen agent={agent!} label={agent!} canUnfreeze={!webUiIdentityMode && !isMember()}
             className="mb-3 rounded-lg border border-fw-info-border bg-fw-info-surface px-3 py-2" />
         )}
 
@@ -1116,7 +1117,7 @@ const ChatComposer = memo(function ChatComposer({
             // Simple mode's paused notice already says why, without naming Agents.
             : agentFrozen ? simple ? '' : t('composer.placeholder.frozen')
             : answersQuestion ? t('composer.placeholder.answer')
-            : mobileUi ? '' : t(webUiIdentityMode || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
+            : mobileUi ? '' : t(webUiIdentityMode || isMember() || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
             commitDraft(nextDraft)
             setDismissedSlashQuery(null)

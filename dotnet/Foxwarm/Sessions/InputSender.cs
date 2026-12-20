@@ -36,13 +36,13 @@ internal static class InputSender
     /// modified: event payloads and history nodes can be shared with other subscribers, so a
     /// payload that carries a sender is cloned first.
     /// </summary>
-    internal static T? Without<T>(T? payload)
+    internal static T? Without<T>(T? payload, Func<JsonObject, bool>? owns = null)
         where T : JsonNode
     {
         if (payload is null || !Contains(payload))
             return payload;
         var copy = (T)payload.DeepClone();
-        Remove(copy);
+        Remove(copy, owns);
         return copy;
     }
 
@@ -66,22 +66,26 @@ internal static class InputSender
             _ => false,
         };
 
-    private static void Remove(JsonNode node)
+    private static void Remove(JsonNode node, Func<JsonObject, bool>? owns = null)
     {
         switch (node)
         {
             case JsonObject value:
                 if (value["__meta"] is JsonObject meta)
+                {
+                    if (owns is not null && meta[Field] is JsonObject sender && meta["author"] is JsonObject author)
+                        author["mine"] = owns(sender);
                     foreach (var field in AuditFields)
                         meta.Remove(field);
+                }
                 foreach (var pair in value.ToArray())
                     if (pair.Value is not null)
-                        Remove(pair.Value);
+                        Remove(pair.Value, owns);
                 break;
             case JsonArray items:
                 foreach (var item in items)
                     if (item is not null)
-                        Remove(item);
+                        Remove(item, owns);
                 break;
         }
     }

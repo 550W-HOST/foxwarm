@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
 import { getLocale } from './i18n/core'
+import { isMember, personalKey } from './memberAccess'
 import { storeTopic } from './simpleTopic'
 
 /**
@@ -59,6 +60,12 @@ export function setSpaceTimeZone(timeZone: string) {
 
 /** Reads the settings once per page; a failed read keeps full mode. */
 export function loadWebUiMode(): Promise<void> {
+  if (isMember()) {
+    let mode: WebUiModeName = 'full'
+    try { if (localStorage.getItem(personalKey('mode')) === 'simple') mode = 'simple' } catch { /* session only */ }
+    publish({ loaded: true, mode })
+    return Promise.resolve()
+  }
   load ??= fetch(`${API_BASE_PATH}/webui/settings`)
     .then(response => response.ok ? response.json() : null)
     .then(data => publish({ loaded: true, ...parseWebUiModeSettings(data?.settings) }))
@@ -82,6 +89,11 @@ export function enableWebUiModeSwitch() {
  * first-run choice also creates the first topic, welcomed in the page's language.
  */
 export async function saveWebUiMode(mode: WebUiModeName): Promise<void> {
+  if (isMember()) {
+    try { localStorage.setItem(personalKey('mode'), mode) } catch { /* session only */ }
+    publish({ mode, loaded: true })
+    return
+  }
   const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

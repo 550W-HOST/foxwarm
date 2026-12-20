@@ -1,3 +1,4 @@
+import { isMember, canWork } from '../memberAccess'
 import { agentDisplayNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
@@ -1216,7 +1217,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
           const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
-          const label = agentGroup ? agentName(group.key) : group.label
+          const label = !agentGroup ? group.label : canWork(group.key) ? agentName(group.key) : `${agentName(group.key)} · ${t('members.chatOnly')}`
           return (
             <section key={group.key} aria-label={label} data-session-group={group.key} data-session-group-kind={view.grouping} className="mb-1">
               <SessionListSectionHeader
@@ -1229,7 +1230,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 count={group.count}
                 toggleAttributes={{ 'data-session-group-toggle': group.key }}
                 labelAttributes={{ 'data-session-group-label': '' }}
-                onContextMenu={agentGroup && (onOpenAgentSettings || onRequestSession) ? event => { event.preventDefault(); setGroupMenu({ agent: group.key, x: event.clientX, y: event.clientY }) } : undefined}
+                onContextMenu={agentGroup && canWork(group.key) && (onOpenAgentSettings || onRequestSession) ? event => { event.preventDefault(); setGroupMenu({ agent: group.key, x: event.clientX, y: event.clientY }) } : undefined}
                 status={!agentGroup ? (
                   <span
                     role="img"
@@ -1243,7 +1244,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     <title>{t('systemAgents.row.frozenForTransfer')}</title>
                   </Snowflake>
                 ) : undefined}
-                actions={agentGroup && onRequestSession ? (
+                actions={agentGroup && canWork(group.key) && onRequestSession ? (
                   <button
                     type="button"
                     onClick={() => onRequestSession({ agent: group.key })}
@@ -1540,7 +1541,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
     // Groups by purpose: the row itself, new work from it, notification, its place in the tree,
     // and its lifecycle with the destructive action last.
-    return [
+    const items: ContextMenuEntry[] = [
       {
         key: 'pin',
         icon: isPinned ? <PinOff size={14} /> : <Pin size={14} />,
@@ -1624,7 +1625,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         danger: true,
         onSelect: () => openDeleteDialog(contextMenu.sessionId),
       },
-    ] as ContextMenuEntry[]
+    ]
+    if (!isMember()) return items
+    return items.filter(item => item.key === 'copy-id' || item.key === 'idle-notification' ||
+      canWork(session?.agent) && ['rename', 'divider-work', 'fork', 'create-child', 'divider-notify'].includes(item.key))
   })() : []
 
   const deleteDescendantCount = deleteConfirm ? descendantSummaries.get(deleteConfirm)?.total || 0 : 0

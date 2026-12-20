@@ -65,6 +65,8 @@ A presentation mode for non-technical users: one conversation, with longer work 
 | `SessionCatalog.AgentRoots` / `SubtreeQuestionSessions` | SessionCatalog.Queries.cs | Unarchived roots of an Agent; subtree Sessions whose projection has open requests |
 | `TaskStore.SessionTasks` | TaskStore.cs | Each Session's attached Task, else its newest owned Task |
 
+[Members](../modules/webui.md#d-webui-identity-session-scope) choose the layout locally. Their topics are visible unarchived roots, with work controls only in work Agents. A new topic uses the first work Agent (the personal assistant when provisioned). Account-wide usage, reminders and installation setup stay off this surface.
+
 ## API
 
 On a pending hosted choice, `saveWebUiMode` silently sends the browser's IANA zone as `initialTimeZone`. [Hosted configuration](./hosted-config.md#d-hosted-time-zone) owns when the server accepts the hint.

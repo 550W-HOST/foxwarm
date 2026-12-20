@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { createPortal } from 'react-dom'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { OverlayOwnerVisible } from './menuPositioning'
@@ -117,7 +118,7 @@ export default function AgentCreationMenu({
   // Node names for the start location and the agent settings; read once per opening.
   const open = mode !== null
   useEffect(() => {
-    if (!open) return
+    if (!open || isMember()) return
     const controller = new AbortController()
     void fetch(makeApiUrl('/nodes'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
@@ -138,7 +139,7 @@ export default function AgentCreationMenu({
   }, [agents, defaultAgent, mode, sessionAgent])
 
   useEffect(() => {
-    if (mode !== 'session') return
+    if (mode !== 'session' || isMember()) return
     const controller = new AbortController()
     // External runtimes stay unavailable until this opening's check confirms them.
     setExternalChoices(runtimeChoices(null))
@@ -152,7 +153,7 @@ export default function AgentCreationMenu({
   }, [mode])
 
   useEffect(() => {
-    if (!directCreate) return
+    if (!directCreate || isMember()) return
     const controller = new AbortController()
     void fetch(makeApiUrl('/setup/status'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
@@ -260,6 +261,7 @@ export default function AgentCreationMenu({
   const selectedAgentFrozen = mode === 'session' && !!agents.find(agent => agent.id === sessionAgent)?.frozenForTransfer
   const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode, masterOffered) : null
 
+  if (isMember() && agents.length === 0) return null
   return (
     <div className="relative flex">
       <button
@@ -345,7 +347,7 @@ export default function AgentCreationMenu({
                         </button>
                       )
                     })}
-                    <button
+                    {!isMember() && <button
                       ref={newAgentButtonRef}
                       type="button"
                       onClick={() => openAgentModal()}
@@ -354,21 +356,21 @@ export default function AgentCreationMenu({
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-fw-border-strong bg-fw-surface-sunken text-fw-text-muted transition-colors hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-accent"
                     >
                       <Plus className="h-4 w-4" />
-                    </button>
+                    </button>}
                   </div>
                   {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
                   {selectedAgentFrozen && <FrozenAgentLine data-creation-agent-frozen-notice className="mt-2" agent={sessionAgent} label={agentDisplayName(sessionAgent, agents.find(agent => agent.id === sessionAgent))} />}
                   {selectedAgentDescription && (
                     <p data-creation-agent-description className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-5 text-fw-text">{selectedAgentDescription}</p>
                   )}
-                  {startLocation && (
+                  {!isMember() && startLocation && (
                     <p data-creation-start-location className="mt-2 min-w-0 truncate text-xs text-fw-text-muted" title={startLocation.cwd || undefined}>
                       {startLocation.node === null ? t('composer.node.none') : t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}
                       {startLocation.cwd && <> · <span className="font-mono">{startLocation.cwd}</span></>}
                     </p>
                   )}
                 </fieldset>
-                <details data-creation-more-options open={moreOptionsOpen} onToggle={event => setMoreOptionsOpen(event.currentTarget.open)}>
+                {!isMember() && <details data-creation-more-options open={moreOptionsOpen} onToggle={event => setMoreOptionsOpen(event.currentTarget.open)}>
                   <summary className="cursor-pointer select-none text-sm font-medium text-fw-text hover:text-fw-text-strong">{t('agentCreation.moreOptions')}</summary>
                   <div className="mt-3 space-y-4">
                 <label className="block text-sm font-medium text-fw-text-strong">
@@ -383,7 +385,7 @@ export default function AgentCreationMenu({
                   ]} />
                 </label>
                   </div>
-                </details>
+                </details>}
               </div>
             )}
 

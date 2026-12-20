@@ -1,3 +1,4 @@
+import { isMember, workAgents } from '../memberAccess'
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
 import { PanelLeftOpen, Plus, Search, LayoutDashboard, Server, Lightbulb, RotateCw } from 'lucide-react'
@@ -89,12 +90,12 @@ export default function CollapsedSidebar({
             <span className="relative inline-flex"><Lightbulb className="h-4 w-4" aria-hidden="true" />{openProposalCount > 0 && <span data-proposal-count-dot className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />}</span>
           </RailButton>}
           <RailButton label={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })} active={false} onClick={onOpenSearch} data-global-search-rail={true}><Search className="h-4 w-4" /></RailButton>
-          {nodesMenu && <NodesRailButton options={nodesMenu} />}
+          {!isMember() && nodesMenu && <NodesRailButton options={nodesMenu} />}
         </div>
 
         {/* Session rail */}
         <div className="foxwarm-sidebar-rail-list flex-1 flex flex-col items-center gap-1.5 py-2 overflow-y-auto w-full scrollbar-none">
-          <button
+          {(!isMember() || workAgents().length > 0) && <button
             type="button"
             onClick={onCreateSession}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition"
@@ -102,7 +103,7 @@ export default function CollapsedSidebar({
             aria-label={t('sidebar.newSession')}
           >
             <Plus className="h-4 w-4" />
-          </button>
+          </button>}
           {rootSessions.length === 0 && loadState.status === 'loading' && <SessionListLoading compact />}
           {rootSessions.length === 0 && loadState.status === 'error' && (
             <button type="button" onClick={onRetryLoad} data-session-list-retry title={t('sessionList.loadFailedRetry')} aria-label={t('sessionList.loadFailedRetry')}

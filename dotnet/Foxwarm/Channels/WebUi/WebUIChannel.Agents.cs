@@ -17,6 +17,19 @@ internal sealed partial class WebUIChannel
         request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody
         ?? (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0);
 
+    private Task<SessionOwner> CreateMemberSessionAsync(WebUiRequest member, string agent, string? parent)
+    {
+        void Check()
+        {
+            member.RequireAgent(agent);
+            if (parent is not null) member.RequireWork(parent);
+        }
+        Check();
+        return parent is null
+            ? sessions.CreateNamedAsync(agent, null, null, null, beforeCreation: Check)
+            : sessions.CreateUserChildAsync(agent, null, parent, beforeCreation: Check);
+    }
+
     private static async Task<JsonObject?> ReadOptionalObjectAsync(HttpRequest request, string invalid)
     {
         if (!MayHaveBody(request)) return null;
@@ -80,6 +93,22 @@ internal sealed partial class WebUIChannel
                 );
             }
         );
+        app.MapGet("/api/agents/{agentId}/sharing", async (string agentId) =>
+        {
+            var agent = (await sessions.SharingAgentsAsync()).OfType<JsonObject>().FirstOrDefault(item => SessionWait.Text(item["id"]) == agentId);
+            if (agent is null) return Results.NotFound();
+            var identities = new JsonArray();
+            foreach (var (id, identity) in sessions.Models.ConfigurationOwner?.Access.Snapshot ?? System.Collections.Immutable.ImmutableDictionary<string, AccessIdentity>.Empty)
+            {
+                if (!identity.WebUi) continue;
+                var work = identity.Agents?.Contains(agentId) == true;
+                var chat = identity.Sessions.Any(binding => AccessConfiguration.ScopeAgent(binding) is { } group
+                    ? group == agentId : SessionWait.Text(runtime.Catalog.Resolve(binding)["sessionId"]) is { } target
+                        && SessionWait.Text(runtime.Catalog.Get(target)?["agent"]) == agentId);
+                if (work || chat) identities.Add(new JsonObject { ["id"] = id, ["work"] = work });
+            }
+            return Results.Ok(new JsonObject { ["agent"] = agent.DeepClone(), ["identities"] = identities });
+        });
         app.MapGet(
             "/api/agents",
             () =>
@@ -607,7 +636,16 @@ internal sealed partial class WebUIChannel
                 {
                     var body = await ReadOptionalObjectAsync(request, "Session creation must be an object.");
                     SessionOwner hosted;
-                    if (body is null || body.Count == 0)
+                    if (WebUiAccess.Request(request) is { } member)
+                    {
+                        var agent = SessionWait.Text(body?["agentId"]) ?? "main";
+                        if (SessionWait.Text(body?["parentSessionId"]) is { } requestedParent)
+                            parentId = member.Bind(requestedParent);
+                        if (body?.Any(item => item.Key is not ("agentId" or "parentSessionId") || SessionWait.Text(item.Value) is null) == true)
+                            return Results.StatusCode(403);
+                        hosted = await CreateMemberSessionAsync(member, agent, parentId);
+                    }
+                    else if (body is null || body.Count == 0)
                         hosted = await sessions.CreateAsync();
                     else
                     {
@@ -684,6 +722,7 @@ internal sealed partial class WebUIChannel
                 {
                     return Created(id);
                 }
+                catch (WebUiAccessException) { throw; }
                 catch (CommittedSessionCreationException error)
                 {
                     return CommittedCreationConflict(error);
@@ -743,6 +782,13 @@ internal sealed partial class WebUIChannel
                     var body =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Child creation must be an object.");
+                    if (WebUiAccess.Request(request) is { } member)
+                    {
+                        if (body.Any(item => item.Key != "agentName" || SessionWait.Text(item.Value) is null))
+                            return Results.StatusCode(403);
+                        var created = await CreateMemberSessionAsync(member, SessionWait.Text(body["agentName"]) ?? parent.Agent, parent.Id);
+                        return Results.Ok(new { success = true, sessionId = created.Id, parentSessionId = parent.Id, delivered = false });
+                    }
                     if (
                         body.Any(item =>
                             item.Key
@@ -791,6 +837,7 @@ internal sealed partial class WebUIChannel
                         }
                     );
                 }
+                catch (WebUiAccessException) { throw; }
                 catch (CommittedSessionCreationException error)
                 {
                     return CommittedCreationConflict(error);

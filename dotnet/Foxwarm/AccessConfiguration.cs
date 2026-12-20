@@ -12,7 +12,9 @@ internal sealed record AccessIdentity(
     bool WebUi,
     bool Mcp,
     WebhookSurface? Webhook = null,
-    AcpSurface? Acp = null
+    AcpSurface? Acp = null,
+    string Role = "guest",
+    IReadOnlyList<string>? Agents = null
 );
 
 internal sealed record AcpSurface(string GrantId, ImmutableHashSet<string> Agents);
@@ -152,14 +154,28 @@ internal sealed class AccessConfiguration
                 webhook = Webhook(surfaces["webhook"]);
             }
             var sessions = ImmutableArray<string>.Empty;
+            var role = "guest";
+            ImmutableArray<string> work = [];
             if (surfaces.ContainsKey("webui"))
             {
                 if (surfaces["webui"] is not JsonObject webui)
                     throw new InvalidDataException(
-                        "access identity surfaces.webui must contain only sessions."
+                        "access identity surfaces.webui must be an object."
                     );
-                Keys(webui, "access identity surfaces.webui", "sessions");
-                sessions = SessionBindings(webui["sessions"]);
+                role = webui.ContainsKey("role") ? Text(webui["role"]) : "guest";
+                if (role == "member")
+                {
+                    Keys(webui, "access identity surfaces.webui", "role", "agents", "sessions");
+                    work = WorkAgents(webui["agents"]);
+                    if (work.Length == 0)
+                        throw new InvalidDataException("Member access requires at least one Agent.");
+                }
+                else if (role == "guest")
+                    Keys(webui, "access identity surfaces.webui", "role", "sessions");
+                else
+                    throw new InvalidDataException("Invalid WebUI role.");
+                if (role == "guest" || webui.ContainsKey("sessions") && webui["sessions"] is not JsonArray { Count: 0 })
+                    sessions = SessionBindings(webui["sessions"]);
             }
             if (
                 surfaces.ContainsKey("mcp")
@@ -174,10 +190,23 @@ internal sealed class AccessConfiguration
                 surfaces.ContainsKey("webui"),
                 surfaces.ContainsKey("mcp"),
                 webhook,
-                acp
+                acp,
+                role,
+                work
             );
         }
         return result.ToImmutable();
+    }
+
+    internal static ImmutableArray<string> WorkAgents(JsonNode? value)
+    {
+        if (value is not JsonArray { Count: <= 256 } list)
+            throw new InvalidDataException("WebUI work access requires a list of Agents.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in list)
+            if (Text(item) is not { } name || !Sessions.AgentCatalog.IsValidName(name) || !names.Add(name))
+                throw new InvalidDataException("WebUI work access requires distinct, exact Agent IDs.");
+        return [.. names];
     }
 
     private static readonly string[] ReservedWebhookHeaders =
@@ -425,7 +454,8 @@ internal sealed class AccessConfiguration
         && before.Agents.SetEquals(after.Agents);
 
     private static bool SameWebUi(AccessIdentity old, AccessIdentity next) =>
-        next.WebUi && old.Token == next.Token && old.Sessions.SequenceEqual(next.Sessions);
+        next.WebUi && old.Token == next.Token && old.Sessions.SequenceEqual(next.Sessions)
+        && old.Role == next.Role && (old.Agents ?? []).SequenceEqual(next.Agents ?? []);
 
     internal async Task ApplyAsync(ImmutableDictionary<string, AccessIdentity> next)
     {

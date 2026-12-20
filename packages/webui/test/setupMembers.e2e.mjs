@@ -86,7 +86,7 @@ before(async () => {
       if (request.method === 'GET') {
         if (api.failNextGet) { api.failNextGet = false; return json(response, 503, { error: 'unavailable' }) }
         // A held read answers later with the list as it was when it arrived.
-        const snapshot = { members: [...api.members], invites: [...api.invites] }
+        const snapshot = { members: [...api.members], invites: [...api.invites], availableAgents: [{ id: 'studio', displayName: 'Design Studio' }, { id: 'research', displayName: 'Research' }, { id: 'news', displayName: 'News desk' }] }
         if (api.holdNextGet) { const held = api.holdNextGet; api.holdNextGet = null; await held }
         return json(response, 200, snapshot)
       }

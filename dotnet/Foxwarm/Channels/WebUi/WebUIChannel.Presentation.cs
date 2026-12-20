@@ -156,6 +156,7 @@ internal sealed partial class WebUIChannel
                         && text.Trim().Length > 0
                             ? text.Trim()
                             : null;
+                    WebUiAccess.Request(request)?.RequireWork(canonical);
                     await runtime.UpdateDisplayNameAsync(canonical, name);
                     return Results.Ok(
                         new JsonObject

@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 // The Management center's sections: their groups, which component owns each, and how the
 // earlier System, Setup, Tasks, Proposals and Logs tabs and routes map onto them.
 import type { PlainMessageKey } from '../i18n/core'
@@ -99,6 +100,7 @@ export function detachedTabSection(tabId: string): ManagementSection | null {
 
 /** A new center must never share a section with an existing detached tab. */
 export function availableCenterSection(detached: ReadonlySet<ManagementSection>, preferred: ManagementSection = 'overview', moving?: ManagementSection) {
+  if (isMember()) return moving === 'tasks' || detached.has('tasks') ? undefined : 'tasks'
   return [preferred, ...MANAGEMENT_SECTIONS].find(id => id !== moving && !detached.has(id) && id !== 'members' && id !== 'transfers' && id !== 'webhooks')
 }
 

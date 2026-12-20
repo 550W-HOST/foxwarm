@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, GitBranch, Globe, Link2, RefreshCw, Settings, SlidersHorizontal } from 'lucide-react'
@@ -709,18 +710,20 @@ export function ModelSelector({
             >
               <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                close()
-                onOpenModelSettings()
-              }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-fw-control text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              aria-label={t('composer.model.configure')}
-              title={t('composer.model.configure')}
-            >
-              <Settings aria-hidden="true" className="h-3.5 w-3.5" />
-            </button>
+            {!isMember() && (
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  onOpenModelSettings()
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-fw-control text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
+                aria-label={t('composer.model.configure')}
+                title={t('composer.model.configure')}
+              >
+                <Settings aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
       )}
     />

@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { accountLoginId } from '../accountLogin'
 import { API_BASE_PATH } from '../config'
@@ -9,10 +10,11 @@ import { SessionScopes, type ScopeNames } from './MemberScopes'
 
 type Identity = { provider: string; value: string }
 type Account = { id: string; displayName?: string | null; avatarUrl?: string | null; identities?: Identity[] | null }
-type Access = { role: 'admin' | 'guest'; sessions: string[] }
+export type SharingAgent = { id: string; displayName?: string; inheritable: boolean; unrestrictedMasterExec: boolean }
+type Access = { role: 'admin' | 'member' | 'guest'; sessions: string[]; agents: string[]; chatAgents: string[]; personalAssistant: boolean; personalAgent?: string; provisionError?: string }
 export type Member = Access & { account: Account; addedAt: string }
 export type Invite = Access & Identity & { id: string; expiresAt: string }
-export type Members = { members: Member[]; invites: Invite[] }
+export type Members = { members: Member[]; invites: Invite[]; availableAgents: SharingAgent[]; personalAssistantTemplate?: string }
 export type SharedSession = { id: string; displayName?: string | null; agent?: string; aliases?: string[] }
 export type Notice = { kind: 'removed' | 'cancelled' | 'sent' | 'updated'; name: string }
 
@@ -49,7 +51,13 @@ const inputClass = 'mt-1 h-fw-control w-full rounded-fw-control border border-fw
 const labelClass = 'block text-fw-control font-medium text-fw-text-strong'
 const helpClass = 'mt-1 text-fw-small text-fw-text-muted'
 
+export function SharingWarning({ name }: { name: string }) {
+  const { t } = useI18n()
+  return <p data-sharing-warning className="rounded-fw-md bg-fw-warning-surface px-3 py-2 text-fw-small text-fw-warning">{t('members.masterWarning', { name })}</p>
+}
+
 type Props = {
+  data?: Members
   member?: Member
   names?: ScopeNames
   session?: SharedSession
@@ -59,15 +67,20 @@ type Props = {
 }
 
 /** Management edits the whole grant. Sharing from Chat fixes the role and Session. */
-export default function MemberAccessDialog({ member, names, session, onClose, onSaved, onMissing }: Props) {
+export default function MemberAccessDialog({ member, names, session, data, onClose, onSaved, onMissing }: Props) {
   const { t } = useI18n()
   const [role, setRole] = useState<Access['role']>(member?.role ?? 'guest')
   const [sessions, setSessions] = useState(member?.sessions ?? (session ? [session.id] : []))
+  const [agents, setAgents] = useState<string[]>(member?.agents || [])
+  const [assistant, setAssistant] = useState(member?.role === 'member' ? member.personalAssistant : !!data?.personalAssistantTemplate)
   const [provider, setProvider] = useState('github')
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<PlainMessageKey | null>(null)
-  const [members, setMembers] = useState<Member[]>()
+  const [loaded, setLoaded] = useState<Members>()
+  const directory = data ?? loaded
+  const members = directory?.members
+  const available = directory?.availableAgents ?? []
   const [recipient, setRecipient] = useState('')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -75,7 +88,7 @@ export default function MemberAccessDialog({ member, names, session, onClose, on
     const controller = new AbortController()
     setError(null)
     void membersRequest('', { signal: controller.signal }).then((data: Members) => {
-      if (!controller.signal.aborted) setMembers(data.members)
+      if (!controller.signal.aborted) setLoaded(data)
     }).catch(() => { if (!controller.signal.aborted) setError('members.loadFailed') })
     return () => controller.abort()
   }, [session?.id, retry])
@@ -89,7 +102,7 @@ export default function MemberAccessDialog({ member, names, session, onClose, on
     }
     setBusy(true)
     setError(null)
-    const access = { role, sessions: role === 'admin' ? [] : sessions }
+    const access = { role, sessions: role === 'admin' ? [] : sessions, ...(role === 'member' ? { agents, personalAssistant: assistant } : {}) }
     try {
       await membersRequest(target ? `/${encodeURIComponent(target.account.id)}` : '/invites', {
         method: target ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
@@ -105,13 +118,17 @@ export default function MemberAccessDialog({ member, names, session, onClose, on
       if (failure instanceof MembersError && failure.status === 404) onMissing?.()
     } finally { setBusy(false) }
   }
-  const unchanged = member && role === member.role && (role === 'admin' || sessions.join('\n') === member.sessions.join('\n'))
+  const unchanged = member && role === member.role && (role === 'admin' || sessions.join('\n') === member.sessions.join('\n') &&
+    (role !== 'member' || assistant === member.personalAssistant && agents.join('\n') === member.agents.join('\n')))
+  const unsafe = available.filter(agent => agent.unrestrictedMasterExec && role !== 'admin' && (
+    role === 'member' && (agents.includes(agent.id) || assistant && !member?.personalAgent && directory?.personalAssistantTemplate === agent.id)
+    || session?.agent === agent.id || sessions.some(id => id === `${agent.id}/*` || (names?.sessions.get(id)?.agent ?? id.split('/')[0]) === agent.id)))
   const loading = session && !members
   return <FormDialog data-member-dialog={session ? 'share' : member ? 'edit' : 'invite'}
     title={t(session ? 'members.share.title' : member ? 'members.edit.title' : 'members.invite.title')}
     description={session ? <span className="break-all">{session.displayName || session.id}</span> : member ? memberName(member.account) : undefined}
     submitLabel={t(member ? 'common.save' : target ? 'members.share.submit' : 'members.invite.submit')}
-    canSubmit={!loading && !unchanged && (!!target || !!value.trim()) && (role === 'admin' || sessions.length > 0)}
+    canSubmit={!loading && !unchanged && (!!target || !!value.trim()) && (role !== 'guest' || sessions.length > 0)}
     busy={busy} error={error && t(error)} onClose={onClose} onSubmit={() => void save()}>
     {loading ? error ? <button type="button" className="fw-button" onClick={() => setRetry(value => value + 1)}>{t('common.retry')}</button>
       : <p role="status">{t('members.loading')}</p> : <>
@@ -120,7 +137,7 @@ export default function MemberAccessDialog({ member, names, session, onClose, on
         <Select searchable id="member-recipient" className={inputClass} value={recipient} disabled={busy}
           onChange={id => { setRecipient(id); setError(null) }}
           options={[{ value: '', label: t('members.share.new') }, ...(members ?? []).map(row => {
-            const already = row.role === 'admin' || row.sessions.some(id => id === session.id || session.aliases?.includes(id) || id === `${session.agent}/*`)
+            const already = row.role === 'admin' || row.agents?.includes(session.agent || '') || row.sessions.some(id => id === session.id || session.aliases?.includes(id) || id === `${session.agent}/*`)
             return { value: row.account.id, label: memberName(row.account), detail: row.account.identities?.[0]?.value, disabled: already, tag: already ? t('members.share.hasAccess') : undefined }
           })]} />
       </div>}
@@ -143,10 +160,26 @@ export default function MemberAccessDialog({ member, names, session, onClose, on
       {!session && <div>
         <label htmlFor="member-role" className={labelClass}>{t('members.role')}</label>
         <Select id="member-role" className={inputClass} value={role} disabled={busy} onChange={value => { setRole(value as Access['role']); setError(null) }}
-          options={[{ value: 'guest', label: t('members.guest') }, { value: 'admin', label: t('members.admin') }]} />
+          options={[{ value: 'guest', label: t('members.guest') }, { value: 'member', label: t('members.member') }, { value: 'admin', label: t('members.admin') }]} />
         {role === 'admin' && <p className={helpClass}>{t('members.adminHint')}</p>}
       </div>}
-      {names && role === 'guest' && <SessionScopes names={names} sessions={sessions} change={next => { setSessions(next); setError(null) }} busy={busy} />}
+      {role === 'member' && <div>
+        <label className={labelClass} htmlFor="member-work">{t('members.work')}</label>
+        <p className={helpClass}>{t('members.workHint')}</p>
+        {agents.length > 0 && <ul className="my-2 flex flex-wrap gap-1.5">{agents.map(id => {
+          const name = names?.agents.get(id) || id
+          return <li key={id} className="flex min-w-0 items-center gap-1 rounded-fw-md bg-fw-neutral-surface pl-2 text-fw-control"><span className="truncate">{name}</span>
+            <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label={t('members.removeScope', { name })} disabled={busy} onClick={() => setAgents(agents.filter(agent => agent !== id))}><X size={15} /></button></li>
+        })}</ul>}
+        <Select id="member-work" className={inputClass} value="" searchable placeholder={t('members.addAgent')} disabled={busy}
+          options={available.filter(agent => !agents.includes(agent.id)).map(agent => ({ value: agent.id, label: agent.displayName || agent.id, keywords: agent.id }))}
+          onChange={id => setAgents([...agents, id])} />
+        {!member?.personalAgent && (directory?.personalAssistantTemplate || assistant) && <label className="mt-3 flex items-center gap-2 text-fw-control">
+          <input type="checkbox" data-create-assistant checked={assistant} disabled={busy} onChange={event => setAssistant(event.target.checked)} />{t('members.createAssistant')}
+        </label>}
+      </div>}
+      {names && role !== 'admin' && <SessionScopes optional={role === 'member'} names={names} sessions={sessions} change={next => { setSessions(next); setError(null) }} busy={busy} />}
+      {unsafe.length > 0 && <SharingWarning name={unsafe.map(agent => agent.displayName || agent.id).join(', ')} />}
       {session && <p className={helpClass}>{t('members.share.hint')}</p>}
     </>}
   </FormDialog>

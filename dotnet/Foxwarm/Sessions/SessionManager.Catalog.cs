@@ -604,7 +604,8 @@ internal sealed partial class SessionManager
                     meta.ParentSessionId,
                     meta.Archived,
                     meta.LastMessageTime,
-                    AgentName(agent)
+                    AgentName(agent), meta.Pinned, meta.Busy, meta.QueueLength > 0,
+                    (SessionCatalog.Number(meta.Questions?["open"]) ?? 0) > 0, meta.MessageCount == 0
                 );
             })
             .ToArray();

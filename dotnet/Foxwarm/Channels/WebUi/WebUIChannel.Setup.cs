@@ -30,6 +30,21 @@ internal sealed partial class WebUIChannel
             status["models"] = platform.PublicModels(catalog);
             return Results.Ok(status);
         });
+        JsonObject HistorySearch() => new()
+        {
+            ["platformProvided"] = sessions.Vector.Configuration.Source == "platform",
+            ["available"] =
+                sessions.Vector.Configuration.Enabled
+                && sessions.Vector.Ready,
+            // `starting` still searches one Session (bounded Archive
+            // fallback); `unavailable` is a stopped or restarting owner.
+            ["state"] =
+                !sessions.Vector.Configuration.Enabled ? "off"
+                : sessions.Vector.Ready ? "ready"
+                : sessions.Vector.Initializing ? "starting"
+                : "unavailable",
+        };
+        app.MapGet("/api/history/status", () => Results.Ok(new { capabilities = new { historySearch = HistorySearch() } }));
         app.MapGet(
             "/api/setup/status",
             async (CancellationToken token) =>
@@ -51,20 +66,7 @@ internal sealed partial class WebUIChannel
                             ["capabilities"] = new JsonObject
                             {
                                 ["agentTransfers"] = transfers?.Capabilities(),
-                                ["historySearch"] = new JsonObject
-                                {
-                                    ["platformProvided"] = sessions.Vector.Configuration.Source == "platform",
-                                    ["available"] =
-                                        sessions.Vector.Configuration.Enabled
-                                        && sessions.Vector.Ready,
-                                    // `starting` still searches one Session (bounded Archive
-                                    // fallback); `unavailable` is a stopped or restarting owner.
-                                    ["state"] =
-                                        !sessions.Vector.Configuration.Enabled ? "off"
-                                        : sessions.Vector.Ready ? "ready"
-                                        : sessions.Vector.Initializing ? "starting"
-                                        : "unavailable",
-                                },
+                                ["historySearch"] = HistorySearch(),
                                 ["claudeCode"] = !localRuntimes ? null : new JsonObject
                                 {
                                     ["available"] = claudeUnavailable is null,

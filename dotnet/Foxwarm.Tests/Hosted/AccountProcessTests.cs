@@ -239,14 +239,45 @@ public sealed class AccountProcessTests
         Assert.Equal(400, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["*"]}""")).Status);
         Assert.Equal(201, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["shared-chat"]}""")).Status);
         Assert.Equal(chat, (string?)(await Api(first, members)).Json["invites"]![0]!["sessions"]![0]);
-        Assert.Equal(201, (await Invite("google", "guest@EXAMPLE.test")).Status);
+        var template = await Api(first, "/agents", "POST", """
+            {"agentId":"assistant-base","rules":[{"id":"rest","action":"deny"}]}
+            """);
+        Assert.True(template.Status == 201, template.Text);
+        Assert.Equal(200, (await Api(first, "/agents/assistant-base", "PUT", """{"inheritable":true}""")).Status);
+        Assert.Equal(204, (await Api(first, members + "/template", "PUT", """{"template":"assistant-base"}""")).Status);
+        var invite = await Api(first, members + "/invites", "POST", """
+            {"provider":"google","value":"guest@EXAMPLE.test","role":"member","agents":["main"],"personalAssistant":true}
+            """);
+        Assert.True(invite.Status == 201, invite.Text);
         var (wrong, preauth) = await Start("google", "wrongnonce");
         Assert.Equal(502, (await Account(wrong, preauth)).Status);
         var refused = await SignIn("google", "unverified", target);
         Assert.Equal("/?error=not_a_member", refused.Location!.OriginalString);
         var visitor = await SignIn("google", "verified", target);
         var second = (string)(await Exchange(visitor.Grant)).Json["loginToken"]!;
-        var visitorId = (string)(await Api(second)).Json["accountId"]!;
+        var entries = await Task.WhenAll(Api(second), Api(second), Api(second));
+        var visitorId = (string)entries[0].Json["accountId"]!;
+        var assistant = (string)entries[0].Json["agents"]![0]!;
+        Assert.StartsWith("personal-", assistant);
+        foreach (var entry in entries)
+        {
+            Assert.Equal("member", (string?)entry.Json["role"]);
+            Assert.Equal(assistant, (string?)entry.Json["personalAgent"]);
+            Assert.Equal(new[] { assistant, "main" }, entry.Json["agents"]!.AsArray().Select(item => (string)item!));
+        }
+        Assert.Equal(403, (await Api(second, "/agents")).Status);
+        Assert.Equal(200, (await Api(second, "/sessions", "POST", new JsonObject { ["agentId"] = assistant }.ToJsonString())).Status);
+        Assert.Equal(200, (await Api(first, "/agents/assistant-base", "PUT", """{"rules":[]}""")).Status);
+        async Task<JsonObject> PersonalAgent() => Assert.Single((await Api(first, "/agents")).Json["agents"]!.AsArray()
+            .OfType<JsonObject>(), agent => ((string)agent["id"]!).StartsWith("personal-", StringComparison.Ordinal));
+        var personal = await PersonalAgent();
+        Assert.Equal(assistant, (string?)personal["id"]);
+        Assert.Null(personal["createdBy"]);
+        Assert.Equal("assistant-base", (string?)personal["inherit"]);
+        Assert.Equal("rest", (string?)personal["rules"]![0]!["id"]);
+        var assignment = await Api(second, "/tasks", "POST", $$"""{"title":"Plan","ownerSessionId":"{{chat}}","notifySession":false}""");
+        Assert.True(assignment.Status == 201, assignment.Text);
+        Assert.Equal(1, (int)(await Api(second, "/tasks")).Json["total"]!);
         var google = visitor.Cookie("__Host-foxwarm_account");
         var another = (string)(await Exchange((await Account("/api/spaces/alpha/enter", google)).Grant)).Json["loginToken"]!;
         Assert.Equal(204, (await Api(another, "/auth/signout", "POST")).Status);
@@ -335,6 +366,7 @@ public sealed class AccountProcessTests
         catch (WebSocketException) { }
         Assert.Equal(401, (await Api(second)).Status);
         Assert.Equal(401, (await Exchange(outstanding.Grant)).Status);
+        Assert.Equal(assistant, (string?)(await PersonalAgent())["id"]);
         Assert.Equal(200, (await Api(first)).Status);
     }
 }

@@ -16,7 +16,8 @@ internal sealed record SessionSearchRow(
     string? ParentSessionId,
     bool Archived,
     double Activity,
-    string? AgentDisplayName = null
+    string? AgentDisplayName = null,
+    bool Pinned = false, bool Busy = false, bool Queued = false, bool Waiting = false, bool Empty = false
 );
 
 /// <summary>A matching row, its score and the field that explains the match best.</summary>

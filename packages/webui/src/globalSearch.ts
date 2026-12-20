@@ -1,3 +1,4 @@
+import { isMember } from './memberAccess'
 // Global search (D-webui-global-search): the data side of the quick search palette. Session
 // search and message search are separate administrator routes, composed here; exact message
 // references are parsed in the browser. Recent Sessions and recent message searches are
@@ -357,7 +358,7 @@ function messageSearchState(status: SetupStatusAnswer): MessageSearchState {
 /** Message search's readiness, and the status answer it came from (null when unreadable). */
 export async function readSearchStatus(signal: AbortSignal): Promise<{ state: MessageSearchState; status: SetupStatusAnswer | null }> {
   try {
-    const status = await readJson<SetupStatusAnswer>('/setup/status', signal)
+    const status = await readJson<SetupStatusAnswer>(isMember() ? '/history/status' : '/setup/status', signal)
     return { state: messageSearchState(status), status }
   } catch (error) {
     if (signal.aborted) throw error

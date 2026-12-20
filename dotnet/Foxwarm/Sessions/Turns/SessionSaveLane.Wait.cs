@@ -477,7 +477,8 @@ public sealed partial class SessionSaveLane
     /// </summary>
     internal async Task<QueuedInputChange> ChangeQueuedInputAsync(
         string clientMessageId,
-        QueueDelivery? delivery
+        QueueDelivery? delivery,
+        Func<System.Text.Json.Nodes.JsonObject, bool>? owns = null
     )
     {
         using var admission = entry.AdmitMutation();
@@ -488,6 +489,7 @@ public sealed partial class SessionSaveLane
                 {
                     var index = queue.FindIndex(item =>
                         item.Type == QueueItemType.User && item.ClientMessageId == clientMessageId
+                        && (owns is null || item.OpenFields?[InputSender.Field] is JsonObject sender && owns(sender))
                     );
                     if (index < 0)
                         return nameof(QueuedInputChange.Missing);

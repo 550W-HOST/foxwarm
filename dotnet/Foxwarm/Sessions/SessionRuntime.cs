@@ -337,7 +337,8 @@ internal sealed class SessionRuntime(SessionManager manager)
     public async Task<QueuedInputChange> ChangeQueuedInputAsync(
         string id,
         string clientMessageId,
-        QueueDelivery? delivery
+        QueueDelivery? delivery,
+        Func<System.Text.Json.Nodes.JsonObject, bool>? owns = null
     )
     {
         using var use = await manager.UseRequiredAsync(id);
@@ -345,7 +346,8 @@ internal sealed class SessionRuntime(SessionManager manager)
         return await owner.Registry.Control.ChangeQueuedInputAsync(
             owner.Id,
             clientMessageId,
-            delivery
+            delivery,
+            owns
         );
     }
 }

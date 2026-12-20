@@ -625,6 +625,29 @@ internal sealed partial class SessionManager
             )
             .ToArray();
 
+    // A sharing warning, with the same unconditional master-exec test used for secret access.
+    internal async Task<JsonArray> SharingAgentsAsync()
+    {
+        var global = Capabilities.MasterNode ? await authorization.LoadAsync() : null;
+        var result = new JsonArray();
+        foreach (var agent in agents.List())
+        {
+            var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
+                agent, SessionIdentity.Build(agent, "main"), "master", toolWorkspace, agents.AuthorizationAgentRoot(agent),
+                agents.AuthorizationMemoryRoot(agent), CurrentNode: agents.EffectiveDefaultNode(agent) ?? "master");
+            var unrestricted = global is not null && EffectivePolicies(agent, global).All(policy =>
+                (policy.HasOperationRules
+                    ? OperationEvaluation.UnrestrictedMasterExec(policy, policy.Value["rules"]!.AsArray().OfType<JsonObject>().ToArray(), request)
+                    : ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(policy, request)).Effect == ToolAuthorizationEffect.Allow);
+            result.Add(new JsonObject
+            {
+                ["id"] = agent, ["displayName"] = agents.DisplayName(agent),
+                ["inheritable"] = agents.Inheritable(agent), ["unrestrictedMasterExec"] = unrestricted,
+            });
+        }
+        return result;
+    }
+
     private ToolAuthorizationPolicy[] EffectivePolicies(
         string agent,
         ToolAuthorizationPolicy global

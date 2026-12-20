@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Code2, Menu, MoreVertical, Search, Share2, SquareTerminal } from 'lucide-react'
@@ -195,7 +196,7 @@ export default function SessionUiSettingsMenu({
           {(mobile || (accounts && session)) && <div className="border-b border-fw-border p-2">
             {[
               {key: 'find', label: t('chat.header.find'), icon: Search, action: mobile ? onFind : undefined},
-              {key: 'share', label: t('members.share.action'), icon: Share2, action: accounts && session ? () => setSharing(true) : undefined},
+              {key: 'share', label: t('members.share.action'), icon: Share2, action: !isMember() && accounts && session ? () => setSharing(true) : undefined},
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}

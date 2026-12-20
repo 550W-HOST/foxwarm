@@ -8,6 +8,7 @@ import { clearBrowserAuth } from '../browserAuth'
 import { ManagementSectionActions } from '../management/sectionActions'
 import { useConfirm } from './ConfirmDialog'
 import ContextMenu from './ContextMenu'
+import Select from './Select'
 import EmptyState from './EmptyState'
 import { AccessSummary, useScopeNames } from './MemberScopes'
 import MemberAccessDialog, { errorKey, identityText, memberName, MembersError, membersRequest, type Invite, type Member, type Members, type Notice } from './MemberAccessDialog'
@@ -87,11 +88,22 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
     } finally { setBusy(false) }
   }
 
+  const configure = async (path: string, template?: string) => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await membersRequest(path, template === undefined ? { method: 'POST' } : {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ template: template || null }),
+      })
+      await load()
+    } catch (failure) { setError(errorKey(failure)) } finally { setBusy(false) }
+  }
   const invite = <button type="button" className="fw-button fw-button-primary fw-button-compact" data-invite-member disabled={!data || busy} onClick={() => setEditing('invite')}><UserPlus size={16} />{t('members.invite.title')}</button>
   return <div className="flex flex-col gap-6" data-setup-members>
     <ManagementSectionActions>{headerActions}{invite}</ManagementSectionActions>
     {dialog}
-    {editing && <MemberAccessDialog names={names} member={editing === 'invite' ? undefined : editing} onClose={() => setEditing(null)} onSaved={saved} onMissing={load} />}
+    {editing && <MemberAccessDialog data={data!} names={names} member={editing === 'invite' ? undefined : editing} onClose={() => setEditing(null)} onSaved={saved} onMissing={load} />}
     <ContextMenu open={!!menu} entries={menu ? [
       { key: 'edit', label: t('members.edit'), icon: <Pencil size={16} />, onSelect: () => setEditing(menu.member) },
       { key: 'remove', label: t('members.removeAction'), icon: <UserMinus size={16} />, danger: true, onSelect: () => void remove(menu.member) },
@@ -122,6 +134,7 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
                 </p>
               </div>
               <AccessSummary names={names} item={member} />
+              {member.provisionError && <p className="basis-full break-words text-fw-small text-fw-danger">{t('members.assistantFailure', { reason: member.provisionError === 'invalid_template' ? t('members.invalidTemplate') : member.provisionError })} <button type="button" disabled={busy} className="underline" onClick={() => void configure(`/${encodeURIComponent(member.account.id)}/assistant`)}>{t('common.retry')}</button></p>}
             </div>
             <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" disabled={busy} aria-label={actions} title={actions} aria-expanded={menu?.member === member}
               onClick={event => setMenu({ member, trigger: event.currentTarget })}><MoreHorizontal size={16} /></button>
@@ -129,6 +142,15 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
         })}
       </ul> : <EmptyState icon={<Users />} title={t('members.empty')} description={t('members.emptyHint')} action={invite} />)}
     </section>
+    {data?.availableAgents && <section className="flex flex-wrap items-center gap-3 border-t border-fw-border pt-4">
+      <div className="min-w-0 flex-1 basis-64">
+        <label htmlFor="member-template" className="text-fw-control font-semibold text-fw-text-strong">{t('members.template')}</label>
+        <p className="mt-1 text-fw-small text-fw-text-muted">{t('members.templateHint')}</p>
+      </div>
+      <Select id="member-template" searchable disabled={busy} value={data.personalAssistantTemplate || ''} className="h-fw-control w-full max-w-64 rounded-fw-control border border-fw-border-strong bg-fw-surface px-3 text-fw-control"
+        options={[{ value: '', label: t('members.noTemplate') }, ...data.availableAgents.filter(agent => agent.inheritable).map(agent => ({ value: agent.id, label: agent.displayName || agent.id, keywords: agent.id }))]}
+        onChange={template => void configure('/template', template)} />
+    </section>}
     {data && data.invites.length > 0 && <section>
       <h2 className="mb-2 text-fw-ui font-semibold text-fw-text-strong">{t('members.invites.title')}</h2>
       <ul className={listClass} aria-label={t('members.invites.title')}>

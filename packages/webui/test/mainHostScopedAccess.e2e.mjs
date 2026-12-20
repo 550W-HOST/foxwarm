@@ -174,6 +174,68 @@ try {
   assert((await bob('GET', '/api/sessions')).body.sessions.some(row => row.id === 'future'))
   assert((await alice('GET', '/api/sessions')).body.sessions.every(row => Object.keys(row).every(key => ['id', 'displayName', 'busy'].includes(key))))
 
+  // Member work follows the catalog owner, even for an old unprefixed alias. The extra
+  // Session is chat-only: excluded from work search (before counts) and task assignment.
+  const workerToken = 'synthetic-worker'
+  const worker = (method, path, body) => api(workerToken, method, path, body)
+  await install(config(aliceToken, { worker: { token: workerToken, surfaces: { webui: { role: 'member', agents: ['team'], sessions: ['chat', 'team/*'] } } } }))
+  const workerAuth = (await worker('GET', '/api/auth/session')).body
+  const sharing = (await admin('GET', '/api/agents/team/sharing')).body
+  assert.equal(sharing.agent.unrestrictedMasterExec, true)
+  assert.ok(sharing.identities.some(row => row.id === 'worker' && row.work))
+  assert.equal(workerAuth.role, 'member'); assert.deepEqual(workerAuth.agents, ['team'])
+  assert.equal((await worker('GET', route('continuous-alias') + '/history')).status, 200)
+  assert.equal((await worker('GET', route('chat') + '/history')).status, 200)
+  assert.equal((await worker('POST', route('chat') + '/message', { text: 'ScopeMarker chat' })).status, 202)
+  await complete('chat', 'SCOPED-REPLY')
+  const created = await worker('POST', '/api/sessions', { agentId: 'team' })
+  assert.equal(created.status, 200, JSON.stringify(created)); const work = created.body.sessionId
+  assert.ok(work.startsWith('team/'))
+  const child = await worker('POST', '/api/sessions', { agentId: 'team', parentSessionId: work })
+  assert.equal(child.status, 200, JSON.stringify(child)); assert.equal(child.body.parentSessionId, work)
+  assert.match(JSON.stringify((await worker('GET', route(child.body.sessionId) + '/history')).body), /user-child-created/)
+  for (const [id, name] of [[work, 'ScopeMarker work'], ['chat', 'ScopeMarker discussion'], ['future', 'ScopeMarker private']]) {
+    const renamed = await (id === work ? worker : admin)('POST', route(id) + '/name', { name })
+    assert.equal(renamed.status, 200, JSON.stringify(renamed))
+  }
+  assert.equal((await worker('POST', route(work) + '/message', { text: 'ScopeMarker work' })).status, 202)
+  await complete(work, 'SCOPED-REPLY')
+  const sidebar = await worker('GET', '/api/session-list/sidebar?mode=flat-time&limit=100')
+  assert.equal(sidebar.status, 200, JSON.stringify(sidebar)); assert.ok(sidebar.body.sessions.some(row => row.id === work))
+  assert.ok(sidebar.body.sessions.some(row => row.id === 'chat')); assert.ok(!JSON.stringify(sidebar).includes('ScopeMarker private'))
+  const search = await worker('GET', '/api/session-list/search?q=ScopeMarker&limit=1')
+  assert.equal(search.body.total, 1, JSON.stringify(search)); assert.equal(search.body.sessions[0].id, work); assert.equal(search.body.hasMore, false)
+  for (const [method, path, body] of [
+    ['GET', '/api/setup/status'], ['GET', '/api/agents'], ['GET', '/api/nodes'], ['GET', '/vscode-web'], ['GET', '/api/terminals'],
+    ['GET', route('future') + '/history'], ['GET', route('future') + '/stream'], ['GET', '/api/history/search?query=ScopeMarker&sessionId=chat'],
+    ['POST', '/api/sessions', { agentId: 'main' }], ['POST', '/api/sessions', { agentId: 'team', parentSessionId: 'chat' }],
+    ['POST', route('chat') + '/name', { name: 'denied' }], ['POST', route('chat') + '/stop'], ['POST', route('chat') + '/fork', {}],
+    ['POST', route('chat') + '/model', { model: 'local' }], ['POST', route(work) + '/move', {}], ['DELETE', route(work)],
+    ['POST', route(work) + '/node', { nodeId: 'master' }], ['POST', route(work) + '/message', { text: '/session clear' }],
+  ]) assert.equal((await worker(method, path, body)).status, 403, path)
+  assert.equal((await worker('POST', '/api/sessions', { agentId: 'team', sessionId: 'chosen' })).status, 403)
+  const fork = await worker('POST', route(work) + '/fork', { displayName: 'Copy' })
+  assert.equal(fork.status, 200, JSON.stringify(fork)); assert.ok(fork.body.newSessionId.startsWith('team/'))
+  assert.equal((await worker('POST', route(work) + '/stop')).status, 200)
+  assert.equal((await worker('POST', route(work) + '/model', { model: 'unlisted' })).status, 400)
+  const task = await worker('POST', '/api/tasks', { title: 'In scope', ownerSessionId: work })
+  assert.equal(task.status, 201, JSON.stringify(task))
+  const hidden = await admin('POST', '/api/tasks', { title: 'Out of scope', ownerSessionId: 'chat' })
+  assert.equal(hidden.status, 201)
+  const taskList = await worker('GET', '/api/tasks?limit=1')
+  assert.equal(taskList.body.total, 1, JSON.stringify(taskList)); assert.equal(taskList.body.tasks[0].id, task.body.task.id)
+  assert.equal((await worker('GET', `/api/tasks/${hidden.body.task.id}`)).status, 403)
+  for (const ownerSessionId of ['chat', 'future', null]) {
+    assert.equal((await worker('POST', '/api/tasks', { title: 'Refused', ownerSessionId })).status, 403)
+    assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/assign`, { ownerSessionId })).status, 403)
+  }
+  assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/assign`, { ownerSessionId: fork.body.newSessionId })).status, 200)
+  const memberWs = await ws(workerToken, 'future'); await until(() => memberWs.closed, 'private work refused')
+  const workWs = await ws(workerToken, work), workSse = await sse(workerToken, work)
+  await until(() => workWs.frames.some(frame => frame.type === 'subscriptions-applied'), 'work subscriptions')
+  await install(config())
+  await until(() => workWs.closed && workSse.closed, 'work revocation')
+
   // Actual committed effective Archive reference, active reference, unrelated blob, and independent grants.
   const moved = 'team/moved'
   assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.unreferenced.blobId + '?archiveSeq=150')).status, 403)

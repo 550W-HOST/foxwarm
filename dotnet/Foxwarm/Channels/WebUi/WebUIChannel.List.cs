@@ -5,6 +5,18 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
+    private async Task<SessionListQueries> ListViewAsync(HttpRequest request)
+    {
+        var view = new SessionListQueries(runtime);
+        if (WebUiAccess.Request(request) is not { } member) return view;
+        var chat = await runtime.Catalog.QueryAsync(() => member.Principal.Sessions
+            .Where(binding => AccessConfiguration.ScopeAgent(binding) is null)
+            .Select(binding => SessionCatalog.Text(runtime.Catalog.Resolve(binding)["sessionId"])).ToHashSet());
+        var groups = member.Principal.Sessions.Select(AccessConfiguration.ScopeAgent).OfType<string>().ToHashSet();
+        return await view.RestrictAsync(row => member.Principal.CanWorkIn(row.Agent) || groups.Contains(row.Agent) || chat.Contains(row.Id),
+            member.Principal.CanWorkIn, id => member.Require(id));
+    }
+
     private void RegisterListRoutes(WebApplication app)
     {
         app.MapGet(
@@ -37,7 +49,7 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_FOCUS_INVALID",
                             "focusSessionId accepts at most 8 bounded values."
                         );
-                    var view = new SessionListQueries(runtime);
+                    var view = await ListViewAsync(request);
                     // A grouped Sidebar pages the pinned section here and each group separately.
                     var result = await view.PageAsync(
                         mode,
@@ -104,7 +116,7 @@ internal sealed partial class WebUIChannel
                         result["questionSessions"] = await view.QuestionSessionsAsync(50);
                     if (grouping is not null)
                     {
-                        var nodes = GroupNodes();
+                        var nodes = WebUiAccess.Request(request) is null ? GroupNodes() : [];
                         result["groups"] = await view.GroupsAsync(grouping, mode, nodes);
                         // Tree paths are shown under their first row; Flat shows the focus row by itself.
                         result["presentationGroups"] = await view.PresentationGroupsAsync(
@@ -150,7 +162,7 @@ internal sealed partial class WebUIChannel
                             );
                         var grouping = SessionListQueries.Grouping(BodyText(body, "group"));
                         var mode = SessionListQueries.Mode(BodyText(body, "mode"));
-                        var view = new SessionListQueries(runtime);
+                        var view = await ListViewAsync(request);
                         var result = await view.ExactAsync(
                             SessionListQueries.Ids(body["ids"]),
                             body["includePaths"]?.GetValue<bool>() == true
@@ -253,7 +265,7 @@ internal sealed partial class WebUIChannel
                             )
                                 recent.Add(id);
                         }
-                        var view = new SessionListQueries(runtime);
+                        var view = await ListViewAsync(request);
                         var pages = await view.ChildPagesAsync(
                             requests.ToArray(),
                             mode,
@@ -347,7 +359,7 @@ internal sealed partial class WebUIChannel
                             )
                                 windowed.Add(key);
                         }
-                        var view = new SessionListQueries(runtime);
+                        var view = await ListViewAsync(request);
                         var result = await view.GroupPagesAsync(
                             requests.ToArray(),
                             grouping,
@@ -399,7 +411,7 @@ internal sealed partial class WebUIChannel
                     {
                         SessionListQueries.Keys(body.Select(pair => pair.Key), "ids");
                         var ids = SessionListQueries.Ids(body["ids"]);
-                        var view = new SessionListQueries(runtime);
+                        var view = await ListViewAsync(request);
                         var activity = await view.DescendantActivityAsync(ids);
                         return new JsonObject
                         {
@@ -452,7 +464,7 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_SEARCH_INVALID",
                             "scope must be topics."
                         );
-                    return await new SessionListQueries(runtime).SearchAsync(
+                    return await (await ListViewAsync(request)).SearchAsync(
                         query,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
                         SessionListQueries.Offset(Query(request.Query, "offset")),
@@ -473,7 +485,7 @@ internal sealed partial class WebUIChannel
                         "childLimit",
                         "cursor"
                     );
-                    var view = new SessionListQueries(runtime);
+                    var view = await ListViewAsync(request);
                     var agent = Query(request.Query, "agent");
                     var roots = await view.PageAsync(
                         "time",
@@ -525,7 +537,7 @@ internal sealed partial class WebUIChannel
                         .Split('/')
                         .Last();
                     var canonical = Uri.UnescapeDataString(raw ?? id);
-                    return await new SessionListQueries(runtime).DescendantsAsync(
+                    return await (await ListViewAsync(request)).DescendantsAsync(
                         canonical,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 20, 100)
                     );

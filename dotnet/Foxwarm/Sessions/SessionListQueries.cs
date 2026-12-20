@@ -107,12 +107,14 @@ internal sealed partial class SessionListQueries
 
     public JsonObject? Projection(string id) => runtime.Projection(id);
 
-    internal async Task<JsonArray> ProjectionRowsAsync(string[] ids) => Array(await runtime.ProjectionsAsync(ids));
+    internal async Task<JsonArray> ProjectionRowsAsync(string[] ids) => Array(await PresentAsync(ids));
 
     /// <summary>Sessions with open questions, most recent first, for the Sidebar.</summary>
     public async Task<JsonArray> QuestionSessionsAsync(int limit)
     {
-        var ids = await Catalog.QueryAsync(() => Catalog.QuestionRows(limit).Select(Id).ToArray());
+        var ids = visible is not null
+            ? visible.Values.Where(row => row.Waiting).OrderByDescending(row => row.Activity).Take(limit).Select(row => row.Id).ToArray()
+            : await Catalog.QueryAsync(() => Catalog.QuestionRows(limit).Select(Id).ToArray());
         return await ProjectionRowsAsync(ids);
     }
 
@@ -277,9 +279,15 @@ internal sealed partial class SessionListQueries
         var activity = mode != "flat-time" && agent is null;
         async Task<(CatalogPage Page, JsonObject[] Candidates)> ReadAsync(JsonArray? after)
         {
-            var page = await Catalog.QueryAsync(() => Catalog.Page(mode, limit, after, roots, agent, pinnedOnly));
-            var candidates = await runtime.ProjectionsAsync(page.Rows.Select(Id).ToArray(), true);
+            var page = visible is null
+                ? await Catalog.QueryAsync(() => Catalog.Page(mode, limit, after, roots, agent, pinnedOnly))
+                : ScopedPage(scopedKeys.Values.Where(row => pinnedOnly ? SessionCatalog.Flag(row["pinned"])
+                    : InScope(row, mode, roots, agent, null) && (agent is null || mode == "flat-time" || !roots
+                        || visible[Id(row)].ParentSessionId is not { } parent || visible[parent].Agent != agent)),
+                    limit, after, false, activity);
+            var candidates = await PresentAsync(page.Rows.Select(Id).ToArray(), true);
             var scopes = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+            if (visible is null)
             foreach (var chunk in candidates.Select(Id).Chunk(200))
             foreach (var pair in await Catalog.QueryAsync(() => Catalog.Scopes(chunk)))
                 scopes[pair.Key] = pair.Value;
@@ -348,7 +356,10 @@ internal sealed partial class SessionListQueries
                 : first.Where(recentWindow.Contains).ToArray(),
             Math.Min(limit, RecentChildWindowMax)
         ));
-        var baseRows = await Catalog.QueryAsync(() => Catalog.Children(
+        var baseRows = visible is not null
+            ? requests.Select((request, index) => ScopedChildren(request.Id, reset ? null : decoded[index]?["key"] as JsonArray,
+                activity, agent, limits.GetValueOrDefault(request.Id, limit))).ToArray()
+            : await Catalog.QueryAsync(() => Catalog.Children(
             requests
                 .Select(
                     (request, index) =>
@@ -360,7 +371,7 @@ internal sealed partial class SessionListQueries
             agent,
             limits
         ));
-        var candidates = await runtime.ProjectionsAsync(
+        var candidates = await PresentAsync(
             baseRows
                 .SelectMany(group => group.Rows.Select(Id))
                 .Distinct(StringComparer.Ordinal)
@@ -420,6 +431,8 @@ internal sealed partial class SessionListQueries
     {
         var result = new Dictionary<string, int>(StringComparer.Ordinal);
         var since = clock() - RecentChildWindowMilliseconds;
+        if (visible is not null)
+            return parents.ToDictionary(id => id, id => children[id].Where(row => !row.Pinned && !row.Archived && Time(row, true) >= since).Take(max).Count());
         foreach (var chunk in parents.Chunk(100))
         foreach (var pair in Catalog.RecentChildCounts(chunk, since, max))
             result[pair.Key] = Math.Min(pair.Value, max);
@@ -442,15 +455,18 @@ internal sealed partial class SessionListQueries
         var resolved = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var chunk in ids.Distinct(StringComparer.Ordinal).Chunk(200))
         foreach (var pair in await Catalog.QueryAsync(() => Catalog.ResolveMany(chunk)))
-            resolved[pair.Key] = pair.Value;
+            resolved[pair.Key] = visible is null || SessionCatalog.Text(pair.Value["sessionId"]) is { } id && visible.ContainsKey(id)
+                ? pair.Value : new JsonObject { ["kind"] = "missing" };
         var canonical = resolved
             .Values.Select(row => SessionCatalog.Text(row["sessionId"]))
             .OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var projected = (await runtime.ProjectionsAsync(canonical)).ToDictionary(Id, StringComparer.Ordinal);
+        var projected = (await PresentAsync(canonical)).ToDictionary(Id, StringComparer.Ordinal);
         var paths = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        if (includePaths)
+        if (includePaths && visible is not null)
+            paths = canonical.ToDictionary(id => id, VisiblePath);
+        else if (includePaths)
             foreach (var chunk in canonical.Chunk(100))
             foreach (var pair in await Catalog.QueryAsync(() => Catalog.Paths(chunk)))
                 paths[pair.Key] = pair.Value;

@@ -36,6 +36,8 @@ internal sealed partial class WebUIChannel
                     || body.ContainsKey("suffix") && body["suffix"] is not JsonValue
                 )
                     return Results.BadRequest(new JsonObject { ["error"] = "Invalid fork suffix" });
+                if (WebUiAccess.Request(request) is not null && body.ContainsKey("suffix"))
+                    throw new WebUiAccessException();
                 // The WebUI names the fork after its source in the user's language; a fork's
                 // inherited first input never receives an automatic title.
                 // Any name that isn't a string (number, boolean, null, object) is refused before
@@ -213,7 +215,7 @@ internal sealed partial class WebUIChannel
                     result.Remove("memorySize");
                     result["session"] = scoped.Session(result["session"]!.AsObject());
                     WebUiSessionImages.Project(result, hosted.Id, archive: false);
-                    result = InputSender.Without(result)!;
+                    result = scoped.ForViewer(result);
                 }
                 return Results.Ok(JsonData.WebNode(result));
             }
@@ -270,7 +272,7 @@ internal sealed partial class WebUIChannel
                 {
                     scoped.Require(canonicalId);
                     WebUiSessionImages.Project(page, canonicalId, archive: true);
-                    page = InputSender.Without(page)!;
+                    page = scoped.ForViewer(page);
                 }
                 return Results.Ok(JsonData.WebNode(page));
             }
@@ -537,8 +539,11 @@ internal sealed partial class WebUIChannel
                             ["code"] = "HISTORY_SEARCH_INVALID",
                         }
                     );
+                var member = WebUiAccess.Request(request);
+                if (agentName.Length > 0) member?.RequireAgent(agentName);
                 if (sessionId.Length > 0)
                 {
+                    member?.RequireWork(sessionId);
                     var archive = sessions.ArchiveReader(sessionId);
                     var session = runtime.Catalog.Get(sessionId);
                     if (session is null && !archive.HasReadOnlyIdentity())
@@ -582,14 +587,20 @@ internal sealed partial class WebUIChannel
                         sessionId,
                         view == "compact",
                         aborted,
-                        topics: scope == "topics"
+                        topics: scope == "topics",
+                        workAgent: member is null ? null : member.Principal.CanWorkIn
                     );
                     foreach (
                         var source in (result["results"] as JsonArray ?? []).OfType<JsonObject>()
                     )
+                    {
+                        member?.RequireWork(SessionWait.Text(source["sessionId"])!);
+                        if (SessionWait.Text(source["topicId"]) is { } topic) member?.RequireWork(topic);
                         WebUiMessageTransport.ProjectHistoryViewerMessages(source["messages"]);
-                    return Results.Ok(JsonData.WebNode(result));
+                    }
+                    return Results.Ok(JsonData.WebNode(member?.ForViewer(result) ?? result));
                 }
+                catch (WebUiAccessException) { throw; }
                 catch (OperationCanceledException) when (aborted.IsCancellationRequested)
                 {
                     return Results.Empty;
@@ -785,6 +796,8 @@ internal sealed partial class WebUIChannel
                             }
                         );
                 }
+                var member = WebUiAccess.Request(request);
+                member?.RequireWork(sessionId);
                 var archive = sessions.ArchiveReader(sessionId);
                 if (runtime.Catalog.Get(sessionId) is null && !archive.HasReadOnlyIdentity())
                     return Results.NotFound(
@@ -841,11 +854,12 @@ internal sealed partial class WebUIChannel
                     strict: false,
                     request.HttpContext.RequestAborted
                 );
+                member?.RequireWork(sessionId);
                 return Results.Ok(
                     new JsonObject
                     {
                         ["sessionId"] = sessionId,
-                        ["messages"] = JsonData.WebNode(messages),
+                        ["messages"] = JsonData.WebNode(member?.ForViewer(messages) ?? messages),
                         ["firstSeq"] = first,
                         ["lastSeq"] = last,
                         ["hasEarlier"] =
@@ -907,6 +921,8 @@ internal sealed partial class WebUIChannel
             strict: false,
             request.HttpContext.RequestAborted
         );
+        var member = WebUiAccess.Request(request);
+        member?.RequireWork(sessionId);
         return Results.Ok(
             new JsonObject
             {
@@ -919,7 +935,7 @@ internal sealed partial class WebUIChannel
                     ["rawStartSeq"] = block.RawStartSeq,
                     ["rawEndSeq"] = block.RawEndSeq,
                 },
-                ["messages"] = JsonData.WebNode(messages),
+                ["messages"] = JsonData.WebNode(member?.ForViewer(messages) ?? messages),
                 ["firstSeq"] = block.RawStartSeq,
                 ["lastSeq"] = block.RawEndSeq,
                 ["hasEarlier"] = all.First is long first && first < block.RawStartSeq,

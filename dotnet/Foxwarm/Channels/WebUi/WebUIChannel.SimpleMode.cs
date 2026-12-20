@@ -5,7 +5,7 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
-    // Administrator-only reads behind the simple-mode page (not in the scoped-identity allowlist).
+    // Topic and subtree views share the full Workbench catalog scope.
     private void RegisterSimpleModeRoutes(WebApplication app)
     {
         // One Session's subtree: descendants with their state and Task for progress cards, and the
@@ -17,11 +17,12 @@ internal sealed partial class WebUIChannel
                 try
                 {
                     SessionListQueries.Keys(request.Query.Keys, "limit", "offset");
-                    var view = await sessions.SubtreeViewAsync(
-                        RouteIdentity(request) ?? id,
-                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
-                        SessionListQueries.Offset(Query(request.Query, "offset"))
-                    );
+                    var requested = RouteIdentity(request) ?? id;
+                    var limit = SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100);
+                    var offset = SessionListQueries.Offset(Query(request.Query, "offset"));
+                    var view = WebUiAccess.Request(request) is null
+                        ? await sessions.SubtreeViewAsync(requested, limit, offset)
+                        : await (await ListViewAsync(request)).MemberSubtreeAsync(requested, limit, offset);
                     foreach (
                         var group in (view["requests"] as JsonArray ?? []).OfType<JsonObject>()
                     )
@@ -54,12 +55,15 @@ internal sealed partial class WebUIChannel
                         _ => throw new SessionListQueryException("SESSION_LIST_DTO_INVALID", "Request has an invalid shape."),
                     };
                     var current = empty == false ? Query(request.Query, "current") : null;
+                    var rows = WebUiAccess.Request(request) is null
+                        ? await sessions.TopicRowsAsync(limit, empty, current)
+                        : await (await ListViewAsync(request)).TopicsAsync(limit, empty, current);
                     return new JsonObject
                     {
                         ["version"] = 1,
                         ["agent"] = WebUiMode.DefaultAgent,
                         ["sessions"] = new JsonArray(
-                            (await sessions.TopicRowsAsync(limit, empty, current)).Select(row => (JsonNode?)row).ToArray()
+                            rows.Select(row => (JsonNode?)row).ToArray()
                         ),
                     };
                 })

@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { AlarmClock, LoaderCircle, PanelLeftClose, PanelLeftOpen, Search, SquarePen, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
@@ -138,9 +139,11 @@ export default function SimpleSidebar(props: SimpleSidebarProps) {
           <LoaderCircle className={`h-4 w-4 ${running ? 'text-fw-accent motion-safe:animate-spin' : ''}`} aria-hidden="true" />
           <span className={`absolute -right-0.5 -top-0.5 min-w-4 rounded-full px-1 text-[10px] font-semibold leading-4 text-fw-accent-text ${waiting ? 'bg-fw-warning' : 'bg-fw-accent'}`}>{background.length}</span>
         </button>}
-        <button type="button" data-simple-rail-reminders onClick={onToggle} className={rail} aria-label={t('simple.sidebar.remindersCount', { count: reminders.rows.length })} title={t('simple.sidebar.remindersCount', { count: reminders.rows.length })}>
-          <AlarmClock className="h-4 w-4" aria-hidden="true" />
-        </button>
+        {!isMember() && (
+          <button type="button" data-simple-rail-reminders onClick={onToggle} className={rail} aria-label={t('simple.sidebar.remindersCount', { count: reminders.rows.length })} title={t('simple.sidebar.remindersCount', { count: reminders.rows.length })}>
+            <AlarmClock className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
         <div className="flex-1" />
         {account}
       </nav>
@@ -173,7 +176,9 @@ export default function SimpleSidebar(props: SimpleSidebarProps) {
       </div>
       <div data-simple-sidebar-scroll className="min-h-0 flex-1 overflow-y-auto border-t border-fw-border pt-2">
         {background.length > 0 && <BackgroundWorkSection items={background} onOpen={onOpenBackground} touch={touch} now={now} />}
-        <RemindersSection rows={reminders.rows} loaded={reminders.loaded} error={reminders.error} touch={touch} topicIds={topicIds} onOpenTopic={onOpenTopic} now={now} />
+        {!isMember() && (
+          <RemindersSection rows={reminders.rows} loaded={reminders.loaded} error={reminders.error} touch={touch} topicIds={topicIds} onOpenTopic={onOpenTopic} now={now} />
+        )}
         <div data-simple-topics className="px-2 pb-3">
           <div className="px-2 py-1 text-xs font-medium text-fw-text-muted">{t('simple.menu.topics')}</div>
           {!topicsLoaded ? <p className="px-2 py-1 text-xs text-fw-text-muted">{t('common.loading')}</p>

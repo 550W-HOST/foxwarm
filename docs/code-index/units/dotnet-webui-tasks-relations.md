@@ -12,6 +12,8 @@ Relations delegate bounded parent/child/agent/tree queries to `SessionCatalog`/`
 
 ## Contract and side effects
 
+For [members](./dotnet-access-identities.md#browser-route-classification), `TaskWorkScope` checks the creator and current owner where present, and any assignment target. An unassigned Session-created Task relies on the creator. A user-created Task requires an owner, also on edits. SQLite and PostgreSQL apply this scope before counting and paging; details filter related Tasks.
+
 Task UI/API work is implemented with task-id child attachment, typed handoff receipts, owner-save legacy Goal migration, and request-local reminder/compaction consumers. Ordinary Session queue acceptance retains best-effort semantics. Relation mutations use Main identity/topology ownership and cannot bypass Session deletion/identity gates.
 
 ## WebUI settings (`state/webui.json`)

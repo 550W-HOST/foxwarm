@@ -12,6 +12,34 @@ internal sealed class TaskError(string code, string message, int statusCode = 40
     internal int StatusCode { get; } = statusCode;
 }
 
+internal sealed record TaskWorkScope(IReadOnlySet<string> Ids, Func<string, bool> Current)
+{
+    internal static TaskError Denied() => new("TASK_FORBIDDEN", "Task is outside your work scope.", 403);
+
+    internal void Require(string id)
+    {
+        if (!Ids.Contains(id) || !Current(id)) throw Denied();
+    }
+
+    internal bool Allows(JsonObject? row)
+    {
+        var creator = SessionWait.Text(row?["createdBySessionId"]);
+        var owner = SessionWait.Text(row?["ownerSessionId"]);
+        return (creator is not null || owner is not null)
+            && (creator is null || Ids.Contains(creator) && Current(creator))
+            && (owner is null || Ids.Contains(owner) && Current(owner));
+    }
+
+    internal void Project(ITaskRows db, JsonObject row)
+    {
+        if (!Allows(row)) throw Denied();
+        if (SessionWait.Text(row["parentTaskId"]) is { } parent && !Allows(db.Read(parent)))
+            row.Remove("parentTaskId");
+        foreach (var field in new[] { "attachedSessionId", "previousOwnerSessionId" })
+            if (SessionWait.Text(row[field]) is { } id && !Ids.Contains(id)) row.Remove(field);
+    }
+}
+
 internal sealed record TaskAssignmentPlan(
     long Revision,
     string? NewOwner,
@@ -78,10 +106,11 @@ internal sealed class TaskStore : IDisposable
         long? anchorSeq = null,
         string actorKind = "session",
         IReadOnlyList<string>? scopeSessionIds = null,
-        int httpOffset = 0
+        int httpOffset = 0,
+        TaskWorkScope? work = null
     )
     {
-        var (access, body) = Prepare(args, actor, httpLimit, anchorSeq, actorKind, scopeSessionIds, httpOffset);
+        var (access, body) = Prepare(args, actor, httpLimit, anchorSeq, actorKind, scopeSessionIds, httpOffset, work);
         return Gated(access == TaskRowAccess.Write, body);
     }
 
@@ -92,7 +121,8 @@ internal sealed class TaskStore : IDisposable
         long? anchorSeq,
         string actorKind,
         IReadOnlyList<string>? scopeSessionIds,
-        int httpOffset
+        int httpOffset,
+        TaskWorkScope? work = null
     )
     {
         if (actorKind == "user")
@@ -104,7 +134,7 @@ internal sealed class TaskStore : IDisposable
             throw new TaskError("TASK_INVALID_ARGS", "task requires a current Session.");
         return (
             action is "list" or "get" ? TaskRowAccess.Read : TaskRowAccess.Write,
-            db => ExecuteTransaction(db, args, actor, httpLimit ?? ListLimit, anchorSeq, actorKind, scopeSessionIds, httpOffset)
+            db => ExecuteTransaction(db, args, actor, httpLimit ?? ListLimit, anchorSeq, actorKind, scopeSessionIds, httpOffset, work)
         );
     }
 
@@ -376,10 +406,18 @@ internal sealed class TaskStore : IDisposable
         long? anchorSeq,
         string actorKind,
         IReadOnlyList<string>? scopeSessionIds,
-        int offset
+        int offset,
+        TaskWorkScope? work
     )
     {
         var action = Text(args["action"])!;
+        if (work is not null)
+        {
+            if (actor is not null) work.Require(actor);
+            if (Text(args["ownerSessionId"]) is { } target) work.Require(target);
+            if (action == "create" && actor is null && args["ownerSessionId"] is null) throw TaskWorkScope.Denied();
+            if (Text(args["parentTaskId"]) is { } parentId && !work.Allows(db.Read(parentId))) throw TaskWorkScope.Denied();
+        }
         if (action == "list")
         {
             var scoped =
@@ -399,10 +437,13 @@ internal sealed class TaskStore : IDisposable
             var filter = new TaskListFilter(
                 Text(args["status"]),
                 scoped,
-                Text(args["scope"]) == "owned"
+                Text(args["scope"]) == "owned",
+                work?.Ids
             );
             var rows = db.List(filter, Math.Min(ListLimit, Math.Max(1, limit)), offset);
             rows = rows.Select(CanonicalReferences).ToList();
+            if (work is not null)
+                foreach (var row in rows) work.Project(db, row);
             var total = db.Count(filter);
             return new(
                 new JsonObject
@@ -467,8 +508,11 @@ internal sealed class TaskStore : IDisposable
         var task =
             db.Read(taskId)
             ?? throw new TaskError("TASK_NOT_FOUND", $"Task {taskId} not found.", 404);
+        if (work is not null && (!work.Allows(task)
+            || action == "assign" && args["ownerSessionId"] is null && task["createdBySessionId"] is null))
+            throw TaskWorkScope.Denied();
         if (action == "get")
-            return new(Details(db, task["id"]!.GetValue<string>()));
+            return new(Details(db, task["id"]!.GetValue<string>(), work));
         if (action == "comment")
         {
             var note = Text(args["note"]);
@@ -682,10 +726,11 @@ internal sealed class TaskStore : IDisposable
             }
         }
         var payload = new JsonObject { ["task"] = Public(db, taskId) };
+        work?.Project(db, payload["task"]!.AsObject());
         return new(payload, plan, completed, commentOwner);
     }
 
-    private JsonObject Details(ITaskRows db, string id)
+    private JsonObject Details(ITaskRows db, string id, TaskWorkScope? work)
     {
         var task = Public(db, id);
         var children = db.Children(id, ChildLimit);
@@ -695,6 +740,14 @@ internal sealed class TaskStore : IDisposable
         notes = notes.Select(CanonicalNoteReferences).ToList();
         children = children.Select(CanonicalReferences).ToList();
         var noteCount = db.NoteCount(id);
+        if (work is not null)
+        {
+            work.Project(db, task);
+            children.RemoveAll(child => !work.Allows(db.Read(Text(child["id"])!)));
+            childCount = children.Count;
+            notes.RemoveAll(note => Text(note["sessionId"]) is { } author && !work.Ids.Contains(author));
+            noteCount = notes.Count;
+        }
         return new JsonObject
         {
             ["task"] = task,

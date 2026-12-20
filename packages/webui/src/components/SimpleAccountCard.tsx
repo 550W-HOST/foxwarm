@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronsUpDown, CircleHelp, Cpu, LayoutPanelLeft, LogOut, MessageCircle } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
@@ -96,13 +97,13 @@ export default function SimpleAccountCard({ variant = 'panel', instanceName, onO
   const [switchError, setSwitchError] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutFailed, setSignOutFailed] = useState(false)
-  const today = useTodaySpend(!usage)
-  const modelName = useDefaultModelName(open)
+  const today = useTodaySpend(!isMember() && !usage)
+  const modelName = useDefaultModelName(!isMember() && open)
   const menuId = useId()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
 
-  useEffect(() => { if (usage === undefined) void refreshPlatformUsage().catch(() => undefined) }, [usage])
+  useEffect(() => { if (!isMember() && usage === undefined) void refreshPlatformUsage().catch(() => undefined) }, [usage])
   // The allowance follows recorded usage.
   const allowance = !!usage
   useEffect(() => {
@@ -119,7 +120,7 @@ export default function SimpleAccountCard({ variant = 'panel', instanceName, onO
   useEffect(() => {
     if (!open) return
     setSwitchError(false)
-    if (usage !== null) void refreshPlatformUsage().catch(() => undefined)
+    if (!isMember() && usage !== null) void refreshPlatformUsage().catch(() => undefined)
     const away = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false) }
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); triggerRef.current?.focus() } }
     document.addEventListener('mousedown', away)
@@ -169,16 +170,18 @@ export default function SimpleAccountCard({ variant = 'panel', instanceName, onO
           </div>}
           {usage && <SimpleAllowance usage={usage} onOpen={() => openSection('models')} />}
           {!usage && today !== null && <div data-simple-menu-today className="border-b border-fw-border px-4 py-2.5 text-xs text-fw-text-muted">{t('simple.account.todayLong', { cost: formatUsdCost(today) })}</div>}
-          <div className="space-y-0.5 border-b border-fw-border px-3 py-2">
-            <button type="button" data-simple-menu-model className={item} onClick={() => openSection('models')}>
-              <Cpu className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
-              <span className="flex-1">{t('simple.menu.model')}</span>
-              {modelName && <span className="max-w-[45%] truncate text-xs text-fw-text-muted">{modelName}</span>}
-            </button>
-            <button type="button" data-simple-menu-channels className={item} onClick={() => openSection('channels')}>
-              <MessageCircle className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" /><span className="flex-1">{t('simple.menu.chatApps')}</span>
-            </button>
-          </div>
+          {!isMember() && (
+            <div className="space-y-0.5 border-b border-fw-border px-3 py-2">
+              <button type="button" data-simple-menu-model className={item} onClick={() => openSection('models')}>
+                <Cpu className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+                <span className="flex-1">{t('simple.menu.model')}</span>
+                {modelName && <span className="max-w-[45%] truncate text-xs text-fw-text-muted">{modelName}</span>}
+              </button>
+              <button type="button" data-simple-menu-channels className={item} onClick={() => openSection('channels')}>
+                <MessageCircle className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" /><span className="flex-1">{t('simple.menu.chatApps')}</span>
+              </button>
+            </div>
+          )}
           <div className="border-b border-fw-border px-4 py-3">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('simple.menu.appearance')}</div>
             <div className="flex gap-1">

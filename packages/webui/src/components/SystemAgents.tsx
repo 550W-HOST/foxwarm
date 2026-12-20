@@ -16,6 +16,7 @@ import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
 import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHeading, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionStateText, sessionShortName } from './SystemSessions'
 import { SkillLayers } from './SystemAgentSkills'
+import AgentSharing from './AgentSharing'
 import SaveBar from './SaveBar'
 import { ConfirmDialog } from './ConfirmDialog'
 
@@ -307,7 +308,10 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
               <span>{agent.startingNode === null ? t('composer.node.none') : rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.startingNode || agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
             </div>
           </div>
+          <div className="flex flex-wrap justify-end gap-2">
+          <AgentSharing id={agent.id} />
           <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} title={agent.frozenForTransfer ? t('agentCreation.frozen') : undefined} onClick={() => props.onCreateSession(agent.id)} className="fw-button fw-button-primary fw-button-compact shrink-0 whitespace-nowrap"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
+          </div>
         </div>
         {agent.frozenForTransfer ? <FrozenNotice agent={agent} /> : null}
         {agent.isolationMigration?.failClosed ? <p data-agent-migration-blocked className="mt-3 rounded-lg bg-fw-warning-surface px-3 py-2 text-xs leading-5 text-fw-warning dark:bg-fw-warning-surface-strong/40">{t('systemAgents.inspector.blocked', { reason: agent.isolationMigration.failClosed })}</p>

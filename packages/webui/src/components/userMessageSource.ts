@@ -71,7 +71,7 @@ export function hasMultipleAuthors(messages: readonly Message[]): boolean {
     let key: string
     if (sender?.accountId) key = `account:${sender.accountId}`
     else if (sender?.kind === 'identity') key = `identity:${sender.id}`
-    else if (author) key = `author:${author.displayName || author.fallback}`
+    else if (author) key = `author:${author.displayName || author.fallback}:${author.mine}`
     else {
       const envelope = structuredChannelEnvelope(message.parts)
       if (!envelope?.channelType) continue
@@ -84,7 +84,7 @@ export function hasMultipleAuthors(messages: readonly Message[]): boolean {
 }
 
 /** Use the public snapshot at admission, with the old administrator-only identity evidence for earlier rows. */
-export function getUserMessageSource(message: Message): UserMessageSource | null {
+export function getUserMessageSource(message: Message, shared = false): UserMessageSource | null {
   if (message.role !== 'user') return null
   const attrs = channelEnvelope(message)
   if (!attrs) return null
@@ -93,12 +93,13 @@ export function getUserMessageSource(message: Message): UserMessageSource | null
   if (channelType === 'webui') {
     const author = message.__meta?.author
     if (author) {
-      const name = author.displayName || t(author.fallback === 'guest' ? 'members.guest' : 'members.admin')
+      const name = author.displayName || t(author.fallback === 'guest' ? 'members.guest' : author.fallback === 'member' ? 'members.member' : 'members.admin')
       return { kind: 'webui', name, avatarUrl: author.avatarUrl }
     }
     const sender = message.__meta?.sender
     const id = sender && typeof sender === 'object' && sender.kind === 'identity' && typeof sender.id === 'string' ? sender.id.trim() : ''
-    return id ? { kind: 'webui', name: id } : null
+    if (id) return { kind: 'webui', name: id }
+    return shared ? { kind: 'webui', name: t('members.admin') } : null
   }
   return {
     kind: 'channel',

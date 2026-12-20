@@ -1,3 +1,4 @@
+import { isMember, workAgents } from '../memberAccess'
 import { CircleHelp, Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
 import { canSignOut, signOutAccount } from '../accountLogin'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
@@ -146,7 +147,7 @@ export default function SessionList({
     <div data-mobile-session-home
       className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell fixed inset-x-0 flex flex-col bg-fw-canvas">
       <section id="mobile-panel-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" className="min-h-0 flex-1 flex-col" style={{display: primaryTab === 'sessions' ? 'flex' : 'none'}}>
-      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end" title={t('sidebar.mobile.tools')}
+      <ContextMenu open={!!moreAnchor} entries={isMember() ? moreEntries.filter(item => item.key !== 'code' && item.key !== 'terminal') : moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end" title={t('sidebar.mobile.tools')}
         onClose={() => { setMoreAnchor(null); if (moreRef.current?.isConnected) moreRef.current.focus() }} />
 
       {menuFailure && <div role="alert" data-mobile-tools-failure className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">
@@ -157,7 +158,7 @@ export default function SessionList({
         <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest} onOpenSearch={() => onSelectTab('search')}
-          onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
+          onStartSession={isMember() && !agents.length ? undefined : () => { void onCreateSession(workAgents()[0] ?? 'main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
           onClick={() => setMoreAnchor(moreRef.current)}
           className="mobile-header-circle">

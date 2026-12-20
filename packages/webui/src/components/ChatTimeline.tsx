@@ -1,3 +1,4 @@
+import { accountLoginId } from '../accountLogin'
 import { getPartWebSearchAnnotations } from './webSearchCitations'
 import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
@@ -1085,9 +1086,12 @@ const MessageRow = memo(function MessageRow({
   })
   const userSource = useMemo(() => {
     if (msg.role !== 'user') return null
-    const source = getUserMessageSource(msg)
+    const source = getUserMessageSource(msg, showWebUiAuthor)
     return source && (source.kind === 'channel' || showWebUiAuthor) ? formatUserMessageSource(source) : null
   }, [msg, locale, showWebUiAuthor])
+  const sender = msg.__meta?.sender
+  const mine = msg.__meta?.author?.mine ?? (sender?.kind === 'administrator' && (sender.accountId ?? null) === accountLoginId())
+  const otherAuthor = !!userSource && showWebUiAuthor && !mine
   const hasUserAttachments = attachmentCorrelations.size > 0 || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
@@ -1123,7 +1127,7 @@ const MessageRow = memo(function MessageRow({
     <div
       data-search-row={messageKey}
       data-chat-history-start-key={nestedDepth === 0 ? getMessageViewportAnchorKey(msg) || undefined : undefined}
-      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
+      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
       data-chat-message-anchor-key={suppressAnchor ? undefined : anchorKey}
       data-context-scrollbar-anchor-key={suppressAnchor ? undefined : scrollbarAnchorKey}
       // Conversation shows this row's reasoning badge only while the Activity right before it is open (index.css).
@@ -1132,7 +1136,7 @@ const MessageRow = memo(function MessageRow({
       <div
         className={`min-w-0 ${surface !== 'all' ? 'w-full' : widthClass} ${
           !systemLikeMessage && msg.role === 'user'
-            ? 'flex flex-col items-end'
+            ? otherAuthor ? 'flex flex-col items-start' : 'flex flex-col items-end'
             : ''
         }`}
       >
@@ -1146,8 +1150,8 @@ const MessageRow = memo(function MessageRow({
           </div>}
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
-            {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">
+          {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
+            {userReference || userSentVersion ? <div data-search-exclude className={`foxwarm-user-action-buttons absolute bottom-0 ${otherAuthor ? 'left-full ml-1.5' : 'right-full mr-1.5'} flex gap-0.5 opacity-0 transition-opacity`}>
               {userReference && <MessageReferenceButton reference={userReference} />}
               {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
             </div> : null}

@@ -22,10 +22,8 @@ export function useScopeNames(data: Members | null) {
     const { signal } = controller
     const ids = new Set([...data.members, ...data.invites].flatMap(row => row.sessions).filter(id => !id.endsWith('/*')))
     const load = async () => {
-      const response = await fetch(`${API_BASE_PATH}/agents`, { signal })
-      if (!response.ok) throw new Error()
       const agents = new Map<string, string>()
-      for (const agent of (await response.json()).agents) agents.set(agent.id, agent.displayName || agent.id)
+      for (const agent of data.availableAgents) agents.set(agent.id, agent.displayName || agent.id)
       const sessions = new Map<string, SharedSession>()
       for (const batch of chunkBoundedIds([...ids], 100)) {
         const rows = await readSessionsById(batch, signal)
@@ -61,8 +59,12 @@ export function AccessSummary({ item, names }: { item: Member | Invite; names: S
   const all = item.sessions.filter(id => id.endsWith('/*'))
   const rows = exact.length > 2 ? [{ title: t('members.sessionCount', { count: exact.length }), agent: undefined }] : exact.map(id => label(id))
   rows.push(...all.map(id => label(id)))
+  if (item.role === 'member') {
+    rows.unshift(...item.agents.map(id => ({ title: names.agents.get(id) || id, agent: undefined })))
+    if (item.personalAssistant && !item.personalAgent && !item.provisionError) rows.push({ title: t('members.pendingAssistant') })
+  }
   return <div className="min-w-0 flex-1 basis-40">
-    <span className="text-fw-control text-fw-text">{t(item.role === 'admin' ? 'members.admin' : 'members.guest')}</span>
+    <span className="text-fw-control text-fw-text">{t(item.role === 'admin' ? 'members.admin' : item.role === 'member' ? 'members.member' : 'members.guest')}</span>
     <p className="break-words text-fw-small text-fw-text-muted [overflow-wrap:anywhere]">
       {item.role === 'admin' ? t('members.everything') : rows.map(({ title, agent }, index) => <span key={index}>
         {index > 0 && ' · '}{title}{agent && <span className="text-fw-text-subtle"> ({agent})</span>}
@@ -72,7 +74,8 @@ export function AccessSummary({ item, names }: { item: Member | Invite; names: S
 }
 
 /** The initial page includes children. Search adds matches beyond that page without mirroring the catalog. */
-export function SessionScopes({ sessions, names, change, busy }: {
+export function SessionScopes({ sessions, names, change, busy, optional }: {
+  optional?: boolean
   sessions: string[]; names: ScopeNames; change: (next: string[]) => void; busy: boolean
 }) {
   const { t } = useI18n()
@@ -118,7 +121,7 @@ export function SessionScopes({ sessions, names, change, busy }: {
     change([...sessions, id])
   }
   return <div data-member-scopes>
-    <label className="block text-fw-control font-medium text-fw-text-strong" htmlFor="member-scope">{t('members.scope')}</label>
+    <label className="block text-fw-control font-medium text-fw-text-strong" htmlFor="member-scope">{t(optional ? 'members.extra' : 'members.scope')}</label>
     {sessions.length > 0 && <ul className="my-2 max-h-40 overflow-y-auto rounded-fw-md border border-fw-border">
       {sessions.map(id => {
         const { title, agent } = label(id, added.get(id))
@@ -135,6 +138,6 @@ export function SessionScopes({ sessions, names, change, busy }: {
         searchable onSearchChange={setQuery} searchPlaceholder={t('sessionSelector.search')} placeholder={recent ? t('members.pickSession') : t('common.loading')}
         value="" options={options} disabled={busy || !recent} onChange={add} />}
     {search.error && <p role="alert" className="text-fw-small text-fw-danger">{t('sessionSelector.searchFailed')}</p>}
-    <p className="mt-1 text-fw-small text-fw-text-muted">{t(sessions.some(id => id.endsWith('/*')) ? 'members.agentHint' : 'members.guestHint')}</p>
+    <p className="mt-1 text-fw-small text-fw-text-muted">{t(optional ? 'members.extraHint' : sessions.some(id => id.endsWith('/*')) ? 'members.agentHint' : 'members.guestHint')}</p>
   </div>
 }

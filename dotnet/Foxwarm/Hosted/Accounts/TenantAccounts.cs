@@ -12,7 +12,7 @@ namespace Foxwarm.Hosted.Accounts;
 
 // One registry per owner generation. Only this owner can redeem, revoke and
 // admit requests for the tenant. No login verifier survives in a local cache.
-internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int publicPort)
+internal sealed partial class TenantAccounts(TenantDb db, Uri origin, string slug, int publicPort)
 {
     private const string LoginPrefix = "fwlogin_";
     private readonly HashSet<Login> active = [];
@@ -155,6 +155,7 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         {
             long started;
             lock (active) started = revision;
+            Guid? pending = null;
             var verified = await db.WriteAsync<(BrowserPrincipal Principal, TimeSpan Remaining)?>(async (tx, ct) =>
             {
                 BrowserPrincipal principal;
@@ -162,8 +163,8 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
                 TimeSpan remaining;
                 await using (var command = tx.Command($"""
                     SELECT digest,account_id,m.role,last_used_at<=now()-interval '1 hour',{Remaining},
-                           m.sessions,m.display_name,m.avatar_url
-                    FROM tenant_login_tokens CROSS JOIN LATERAL foxwarm_member_access(account_id) m
+                           m.sessions,m.display_name,m.avatar_url,m.agents,m.scope_id,m.pending,m.personal_agent
+                    FROM tenant_login_tokens CROSS JOIN LATERAL foxwarm_work_access(account_id) m
                     WHERE digest=$1 AND last_used_at>now()-interval '90 days'
                     """, digest))
                 await using (var row = await command.ExecuteReaderAsync(ct))
@@ -171,9 +172,12 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
                     if (!await row.ReadAsync(ct) || !CryptographicOperations.FixedTimeEquals(digest, row.GetFieldValue<byte[]>(0)))
                         return null;
                     var role = row.GetString(2);
-                    if (role != "admin" && (preview || role != "guest" || row.IsDBNull(5))) return null;
+                    if (role != "admin" && (preview || role is not ("guest" or "member") || row.IsDBNull(5))) return null;
+                    if (role == "member" && row.GetBoolean(10)) pending = row.GetGuid(9);
                     principal = new("account", row.GetGuid(1).ToString(), role,
-                        role == "admin" ? [] : row.GetFieldValue<string[]>(5), row.GetString(6), row.IsDBNull(7) ? null : row.GetString(7));
+                        role == "admin" ? [] : row.GetFieldValue<string[]>(5), row.GetString(6), row.IsDBNull(7) ? null : row.GetString(7),
+                        role == "member" ? row.GetFieldValue<string[]>(8) : [],
+                        row.IsDBNull(11) ? null : row.GetString(11));
                     touch = !preview && row.GetBoolean(3);
                     remaining = TimeSpan.FromSeconds(row.GetDouble(4));
                     if (remaining <= TimeSpan.Zero) return null;
@@ -182,6 +186,11 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
                 return (principal, remaining);
             }, token: context.RequestAborted);
             if (verified is not { } session) return null;
+            if (pending is { } scope)
+            {
+                await ProvisionAsync(Guid.Parse(session.Principal.Id!), scope);
+                continue;
+            }
             lock (active)
             {
                 // If a revocation crossed this lookup, the request must participate
@@ -219,6 +228,9 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
     internal void Register(WebApplication app, WebUiAccess access)
     {
         revokeUploads = access.RevokeAccountUploads;
+        manager = access.Manager;
+        app.MapPut("/api/setup/members/template", MembersAsync);
+        app.MapPost("/api/setup/members/{id}/assistant", MembersAsync);
         app.MapPost("/api/auth/signout", async (HttpContext context) =>
         {
             if (context.Features.Get<Login>() is { } login)
@@ -273,18 +285,30 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         return await command.ExecuteScalarAsync(ct);
     });
 
-    private static (string Role, string[] Sessions) Access(JsonObject body, bool invite)
+    private static (string Role, string[] Sessions, string[] Agents, bool Assistant) Access(JsonObject body, bool invite)
     {
-        if (body.Any(pair => pair.Key is not ("role" or "sessions") && !(invite && pair.Key is "provider" or "value")))
-            throw new AccountError(400, "invalid_request");
         var role = invite && !body.ContainsKey("role") ? "admin" : SessionWait.Text(body["role"]);
+        if (body.Any(pair => pair.Key is not ("role" or "sessions") && !(invite && pair.Key is "provider" or "value")
+            && !(role == "member" && pair.Key is "agents" or "personalAssistant")))
+            throw new AccountError(400, "invalid_request");
         if (role == "admin" && (!body.ContainsKey("sessions") || body["sessions"] is JsonArray { Count: 0 }))
-            return (role, []);
-        if (role == "guest")
+            return (role, [], [], false);
+        try
         {
-            try { return (role, AccessConfiguration.SessionBindings(body["sessions"]).ToArray()); }
-            catch (InvalidDataException) { throw new AccountError(400, "invalid_scope"); }
+            if (role == "guest") return (role, AccessConfiguration.SessionBindings(body["sessions"]).ToArray(), [], false);
+            if (role == "member")
+            {
+                if (body.ContainsKey("personalAssistant") && body["personalAssistant"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new AccountError(400, "invalid_request");
+                var agents = AccessConfiguration.WorkAgents(body["agents"]).ToArray();
+                var assistant = body["personalAssistant"]?.GetValue<bool>() == true;
+                string[] sessions = !body.ContainsKey("sessions") || body["sessions"] is JsonArray { Count: 0 } ? []
+                    : AccessConfiguration.SessionBindings(body["sessions"]).ToArray();
+                if (agents.Length == 256 && assistant) throw new AccountError(400, "invalid_scope");
+                return (role, sessions, agents, assistant);
+            }
         }
+        catch (InvalidDataException) { throw new AccountError(400, "invalid_scope"); }
         throw new AccountError(400, "invalid_request");
     }
 
@@ -295,7 +319,17 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         if (request.Method == "GET")
         {
             var value = (string)(await QueryAsync("SELECT foxwarm_members()::text"))!;
-            return Results.Content(value, "application/json");
+            var list = JsonNode.Parse(value)!.AsObject();
+            list["availableAgents"] = await manager.SharingAgentsAsync();
+            await AddAgentMembershipsAsync(list);
+            return AccountServer.Json(list);
+        }
+        if (request.Method == "PUT") return await SetTemplateAsync(context);
+        if (request.Method == "POST" && request.RouteValues["id"] is string target)
+        {
+            if (!Guid.TryParseExact(target, "D", out var account)) throw new AccountError(400, "invalid_id");
+            await ProvisionAsync(account, null);
+            return Results.NoContent();
         }
         if (request.Method == "POST")
         {
@@ -308,8 +342,17 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
             if (provider == "github" ? value.Length > 39 || !TenantSlugs.IsValid(value) || value.Contains("--", StringComparison.Ordinal)
                 : value.Length > 254 || !value.All(char.IsAscii) || !MailAddress.TryCreate(value, out var mail) || mail.Address != value)
                 throw new AccountError(400, "invalid_invite");
-            var (role, sessions) = Access(body, invite: true);
-            if (await QueryAsync("SELECT foxwarm_invite_with_access($1,$2,$3,$4,$5)", provider, value, login?.Account, role, sessions) is not Guid invite)
+            var (role, sessions, agents, assistant) = Access(body, invite: true);
+            var created = await db.WriteAsync(async (tx, ct) =>
+            {
+                await using var command = tx.Command("SELECT foxwarm_invite_with_access($1,$2,$3,$4,$5)", provider, value, login?.Account, role, sessions);
+                var result = await command.ExecuteScalarAsync(ct);
+                if (role == "member" && result is Guid scope)
+                    await tx.ExecuteAsync("INSERT INTO tenant_member_scopes(tenant_id,scope_id,sessions,agents,provision) VALUES ($1,$2,$3,$4,$5)",
+                        ct, db.TenantId, scope, sessions, agents, assistant);
+                return result;
+            });
+            if (created is not Guid invite)
                 throw new AccountError(403, "not_a_member");
             return AccountServer.Json(new JsonObject { ["id"] = invite }, 201);
         }
@@ -322,7 +365,9 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         {
             string? role = null;
             string[] sessions = [];
-            string? addSession = null;
+            string? addSession = null, addAgent = null, removeAgent = null;
+            string[] agents = [];
+            bool? assistant = null;
             if (request.Method == "PATCH")
             {
                 if (await JsonNode.ParseAsync(request.Body, cancellationToken: context.RequestAborted) is not JsonObject body)
@@ -333,11 +378,22 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
                     if (string.IsNullOrWhiteSpace(addSession) || addSession.Length > 512 || addSession.Contains('*'))
                         throw new AccountError(400, "invalid_scope");
                 }
+                else if (body.Count == 1 && body.First().Key is "addAgent" or "removeAgent")
+                {
+                    var agent = SessionWait.Text(body.First().Value);
+                    if (agent is null || !AgentCatalog.IsValidName(agent)) throw new AccountError(400, "invalid_scope");
+                    if (body.ContainsKey("addAgent")) addAgent = agent;
+                    else removeAgent = agent;
+                }
                 else
-                    (role, sessions) = Access(body, invite: false);
+                    (role, sessions, agents, assistant) = Access(body, invite: false);
             }
             object? outcome;
-            try { outcome = await QueryAsync("SELECT foxwarm_change_member($1,$2,$3,$4,$5)", id, role, sessions, login?.Account, addSession); }
+            try
+            {
+                outcome = await QueryAsync("SELECT foxwarm_edit_access($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                    id, role, sessions, login?.Account, addSession, agents, assistant, addAgent, removeAgent);
+            }
             catch (CommitOutcomeUnknownException) { Revoke(id, null, login); throw; }
             if (outcome is "denied") throw new AccountError(403, "not_a_member");
             if (outcome is "missing") throw new AccountError(404, "member_not_found");

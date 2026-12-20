@@ -1,3 +1,4 @@
+import { isMember, canWork, workAgents } from './memberAccess'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, LayoutPanelLeft, Menu, SquarePen, X } from 'lucide-react'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
@@ -47,6 +48,7 @@ const OVERLAY_STATE = 'simpleOverlay'
 function useTopicsPaused() {
   const [paused, setPaused] = useState(false)
   const load = useCallback(async () => {
+    if (isMember()) return
     try {
       const response = await fetch(`${API_BASE_PATH}/agents`, { cache: 'no-store' })
       if (!response.ok) return
@@ -188,7 +190,7 @@ export default function SimpleApp() {
     window.addEventListener(WORK_CHANGED_EVENT, changed)
     return () => window.removeEventListener(WORK_CHANGED_EVENT, changed)
   }, [reload, reloadTopics])
-  const reminders = useLiveSystemRows<TimerRow>(loadReminders, 'timers-changed')
+  const reminders = useLiveSystemRows<TimerRow>(loadReminders, 'timers-changed', !isMember())
   const paused = useTopicsPaused()
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
   useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
@@ -213,13 +215,15 @@ export default function SimpleApp() {
     storeTopic(sessionId)
   }, [])
 
+  const canCreate = !isMember() || workAgents().length > 0
   const newTopic = useCallback(async () => {
+    if (!canCreate) { setStartError(t('members.noSessions')); return }
     setCreating(true)
     setStartError(null)
     try {
       // A topic nobody has written in yet is reused, so the pen doesn't pile up empty "New
       // conversation" entries; the composer takes focus either way.
-      const empty = reusableTopic(await fetchTopics(20, undefined, { empty: 'only' }).catch(() => []))
+      const empty = reusableTopic((await fetchTopics(20, undefined, { empty: 'only' }).catch(() => [])).filter(row => !isMember() || row.agent === workAgents()[0]))
       openTopic(empty ?? await createTopic())
       setTopicName(null)
       window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
@@ -258,6 +262,7 @@ export default function SimpleApp() {
   }, [])
 
   useEffect(() => {
+    if (isMember()) return
     let active = true
     fetch(`${API_BASE_PATH}/webui/settings`).then(response => response.ok ? response.json() : null)
       .then(data => { if (active && data) { setBranding(normalizeWebUiBranding(data.settings)); setBrandingLoaded(true) } }).catch(() => {})
@@ -403,7 +408,7 @@ export default function SimpleApp() {
     instanceName: branding.instanceName,
     topics, topicsLoaded, currentTopicId: topicId, topicMarks, attention, background,
     reminders: { rows: reminders.rows, loaded: reminders.loaded, error: reminders.error },
-    newTopicDisabled: creating || paused,
+    newTopicDisabled: !canCreate || creating || paused,
     onNewTopic: fromDrawer(() => void newTopic()),
     onOpenSearch: fromDrawer(openSearch),
     onOpenTopic: (id: string) => { if (isMobile) closeDrawer(); if (id !== topicId) { openTopic(id); setTopicName(null) } },
@@ -429,7 +434,7 @@ export default function SimpleApp() {
           {attention > 0 && <span data-simple-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-canvas" />}
         </button>}
         <h1 data-simple-topic-title className={`min-w-0 flex-1 truncate py-1 text-[15px] font-semibold text-fw-text-strong ${isMobile ? '' : 'px-2'}`} title={title}>{title}</h1>
-        {isMobile && <button type="button" data-simple-new-topic disabled={creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
+        {isMobile && <button type="button" data-simple-new-topic disabled={!canCreate || creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
           <SquarePen className="h-4 w-4" aria-hidden="true" />
         </button>}
@@ -440,7 +445,7 @@ export default function SimpleApp() {
       <main className="min-h-0 flex-1">
         {topicId ? (
           <WebUiImageSessionContext.Provider value={topicId}>
-            <Chat key={topicId} sessionId={topicId} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
+            <Chat key={topicId} sessionId={topicId} webUiIdentityMode={!canWork(subtree?.root?.agent)} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
               showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={false}
               onOpenModelSettings={() => openSettings('models')} />

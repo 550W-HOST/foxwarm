@@ -13,7 +13,7 @@ const INVALID_LINK = 'previews.invalidLink'
 const replaceLocation = (url: string) => window.location.replace(url)
 
 export default function PreviewEnterApp({ role, navigate = replaceLocation }: {
-  role: 'admin' | 'webui' | 'guest'
+  role: 'admin' | 'webui' | 'guest' | 'member'
   /** Replaced by tests. */
   navigate?: (url: string) => void
 }) {

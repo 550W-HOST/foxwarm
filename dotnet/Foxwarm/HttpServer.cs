@@ -363,7 +363,12 @@ internal sealed class HttpServer
                     try
                     {
                         if (WebUIChannel.RouteIdentity(context.Request) is { } requested)
+                        {
                             scoped.Bind(requested);
+                            // The Simple-mode subtree is another catalog view: its root may be chat-only.
+                            if (WebUiAccess.WorkRoute(context) && (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText != "/api/sessions/{id}/subtree")
+                                scoped.RequireWork(requested);
+                        }
                         using var tracked = access.Track(context, scoped);
                         scoped.Require();
                         await next();

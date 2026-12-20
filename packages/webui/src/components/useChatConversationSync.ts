@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import type { AcpField, ExternalRuntime, SessionRuntimeKind } from '../agentCreation'
 import { isKnownCommand } from '../commandIngress'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
@@ -1258,6 +1259,17 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const sendSessionCommand = useCallback(async (command: string): Promise<boolean> => {
     if (sessionMissing) return false
     const action = getSessionControlAction(command)
+    if (isMember()) {
+      if (command !== '/stop' && command !== '/continue') return false
+      try {
+        const result = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}${command}`, { method: 'POST' })
+        if (result.ok) { setControlFeedback(null); return true }
+        throw new Error(t('chat.control.commandFailed', { status: result.status }))
+      } catch (error) {
+        if (action) setControlFeedback({ action, status: 'error', message: t('chat.control.notConfirmed'), details: String(error) })
+        return false
+      }
+    }
     if (pendingControlRef.current && action !== 'stop') return false
     const id = globalThis.crypto?.randomUUID?.() || `control-${Date.now()}-${Math.random().toString(36).slice(2)}`
     if (action) {
@@ -1293,7 +1305,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
   const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }): Promise<SendResult> => {
     if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return { accepted: false }
-    if (!webUiIdentityMode && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
+    if (!webUiIdentityMode && !isMember() && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
 
     setControlFeedback(null)
     setLoading(true)
@@ -1309,7 +1321,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     let requestText = userMessage
     let uploadedFiles
     try {
-      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, fetch, webUiIdentityMode ? sessionId : undefined)
+      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, fetch, webUiIdentityMode || isMember() ? sessionId : undefined)
     } catch (err) {
       console.error('File upload failed:', err)
       setLoading(false)

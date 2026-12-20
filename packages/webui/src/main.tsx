@@ -1,3 +1,4 @@
+import { enterMember, isMember, sameAccess, type MemberAccess } from './memberAccess'
 import { renewAuthenticatedBrowserCookie } from './browserAuth'
 import { accountLoginId, setAccountLogin } from './accountLogin'
 import { webUiRealtime } from './realtime'
@@ -71,7 +72,7 @@ const content = popupTarget
         ? <EmbeddedSetupApp target={embeddedTarget} />
     : <WebUiModeRoot />
 
-type AuthSession = { role: 'webui' | 'guest'; sessionIds: string[] } | { role: 'admin' }
+type AuthSession = MemberAccess | { role: 'webui' | 'guest'; sessionIds: string[] } | { role: 'admin' }
 
 function AuthenticatedWebUiRoot() {
   const { t } = useI18n()
@@ -92,6 +93,12 @@ function AuthenticatedWebUiRoot() {
           rememberCloudSpace(true)
         }
         setAuth({ role: data.role, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
+      } else if (data?.role === 'member' && Array.isArray(data.agents) && Array.isArray(data.sessions)) {
+        renewAuthenticatedBrowserCookie()
+        setAccountLogin(data.accountId ?? null, data.account)
+        if (data.accountId) rememberCloudSpace(true)
+        enterMember(data, data.accountId ?? data.identityId)
+        setAuth(data)
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
         setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null, data.account)
@@ -104,23 +111,27 @@ function AuthenticatedWebUiRoot() {
   }, [])
   const account = auth && accountLoginId()
   useEffect(() => {
-    if (!account || previewEnter) return
-    return webUiRealtime.watchAccountAccess((role, sessionIds) => {
+    if ((!account && !isMember() && auth?.role !== 'webui') || previewEnter) return
+    return webUiRealtime.watchAccountAccess((role, sessionIds, agents) => {
+      if (role === 'member' || isMember()) {
+        if (role !== 'member' || !sameAccess(agents, sessionIds)) location.reload()
+        return
+      }
       setAuth(previous => {
         if (role === 'admin') return previous?.role === role ? previous : { role }
         if (previous?.role === role && previous.sessionIds.join('\0') === sessionIds.join('\0')) return previous
         return { role, sessionIds }
       })
     })
-  }, [account])
+  }, [account, auth?.role])
   useEffect(() => {
-    if (auth?.role === 'admin') void learnHostedSpace(`${API_BASE_PATH}/auth/methods`)
+    if (auth?.role === 'admin' || auth?.role === 'member') void learnHostedSpace(`${API_BASE_PATH}/auth/methods`)
   }, [auth?.role])
   useEffect(() => { if (failed) markBootReady() }, [failed])
   // The preview entry page signs in at its own URL, which keeps the preview to continue to.
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>{t('login.again')}</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}{(previewEnter || auth.role !== 'admin' || !modeRoot) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}{(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

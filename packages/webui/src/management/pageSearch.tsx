@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 // Global search's pages (D-webui-global-search): the page catalog this place offers and how to
 // open an entry. The workbench builds it inside the Management runtime from the navigation's own
 // availability; Simple mode builds it from its Settings sections.
@@ -66,7 +67,7 @@ export function WorkbenchPageCatalog({ availability, search, code, navigate, onO
   const openSection = useManagementNavigator(navigate)
   const pages = useMemo(() => buildPageCatalog({
     sections, weixin: availability?.weixin, exportAgents: availability?.transfers?.export, importAgents: availability?.transfers?.import,
-    platform: !!platform, timeZone: !!timeZone, switchable, search, code,
+    platform: !!platform, timeZone: !!timeZone, switchable, search, code: isMember() ? null : code,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [sections, availability, platform, timeZone, switchable, search, code, locale])
   const open = useCallback((page: PageEntry) => {
@@ -85,7 +86,7 @@ export function useSimplePageCatalog(openSettings: (section: ManagementSection, 
   const platform = usePlatformUsageSnapshot()
   const [weixin, setWeixin] = useState<boolean>()
   const noteStatus = useCallback((status: Parameters<typeof managementAvailability>[0]) => setWeixin(managementAvailability(status).weixin), [])
-  const pages = useMemo(() => buildPageCatalog({ simple: true, sections: SIMPLE_SECTION_IDS, platform: !!platform, timeZone: !!timeZone, switchable, weixin }),
+  const pages = useMemo(() => buildPageCatalog({ simple: true, sections: isMember() ? [] : SIMPLE_SECTION_IDS, platform: !!platform, timeZone: !!timeZone, switchable, weixin }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [platform, timeZone, switchable, weixin, locale])
   const open = useCallback((page: PageEntry) => {

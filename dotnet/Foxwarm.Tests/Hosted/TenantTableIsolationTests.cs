@@ -16,6 +16,7 @@ public sealed class TenantTableIsolationTests
     private static readonly Row[] Rows =
     [
         new("tenant_member_scopes", "scope_id, sessions", "gen_random_uuid(), ARRAY['team/*']"),
+        new("tenant_member_settings", "template", "'assistant'"),
         new("tenant_login_tokens", "digest, account_id", "decode('01','hex'), gen_random_uuid()"),
         new("tenant_logs", "sequence, end_offset, recorded_ms, line", "1, 1, 0, decode('0a','hex')"),
         new("agent_transfer_jobs", "id,request_id,attempt,created_ms,occupied,destination,receipt", "gen_random_uuid(),gen_random_uuid(),1,0,false,'postgres','{}'"),

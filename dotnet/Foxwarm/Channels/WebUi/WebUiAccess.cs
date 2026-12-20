@@ -12,14 +12,20 @@ internal sealed record BrowserPrincipal(
     string Role,
     IReadOnlyList<string> Sessions,
     string? DisplayName = null,
-    string? AvatarUrl = null
+    string? AvatarUrl = null,
+    IReadOnlyList<string>? WorkAgents = null,
+    string? PersonalAgent = null
 )
 {
     internal static readonly BrowserPrincipal Instance = new("instance", null, "admin", []);
     internal bool Administrator => Role == "admin";
 
-    internal bool AllowsRoute(HttpContext context) =>
-        Administrator || Role == "guest" && WebUiAccess.BrowserRoute(context, Kind);
+    internal IReadOnlyList<string> Agents => WorkAgents ?? [];
+    internal bool CanWorkIn(string? agent) => Administrator || Role == "member" && agent is not null && Agents.Contains(agent);
+
+    internal bool AllowsRoute(HttpContext context) => Administrator
+        || Role is "guest" or "member" && WebUiAccess.BrowserRoute(context, Kind)
+        || Role == "member" && WebUiAccess.WorkRoute(context);
 }
 
 internal sealed class WebUiAccessException()
@@ -50,11 +56,19 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         var principal = context.Features.GetRequiredFeature<BrowserPrincipal>();
         var payload = new JsonObject
         {
-            ["role"] = principal.Kind == "identity" ? "webui" : principal.Role,
-            ["features"] = Features(principal.Administrator),
+            ["role"] = principal is { Kind: "identity", Role: "guest" } ? "webui" : principal.Role,
+            ["features"] = Features(principal.Administrator, principal.Role == "member"),
         };
-        if (!principal.Administrator)
+        if (principal.Role == "guest")
             payload["sessionIds"] = Request(context)!.SessionIds();
+        if (principal.Role == "member")
+        {
+            var catalog = Request(context)!.AgentCatalog;
+            payload["agents"] = JsonData.WebNode(principal.Agents);
+            payload["agentNames"] = JsonData.WebNode(principal.Agents.ToDictionary(id => id, catalog.DisplayName));
+            if (principal.CanWorkIn(principal.PersonalAgent)) payload["personalAgent"] = principal.PersonalAgent;
+            payload["sessions"] = JsonData.WebNode(principal.Sessions);
+        }
         if (principal.Kind == "identity") payload["identityId"] = principal.Id;
         if (principal.Kind == "account")
         {
@@ -89,6 +103,8 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         return author;
     }
 
+    internal SessionManager Manager => runtime.Manager;
+
     internal void Start()
     {
         configuration.Changed += Revoke;
@@ -104,7 +120,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
     internal string? Canonical(string id) =>
         SessionCatalog.Text(runtime.Catalog.Resolve(id)["sessionId"]);
 
-    internal bool Allows(IReadOnlyList<string> sessions, string requested)
+    internal bool Allows(IReadOnlyList<string> sessions, string requested, IReadOnlyList<string>? agents = null)
     {
         var id = Canonical(requested);
         if (id is null)
@@ -112,15 +128,18 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         var row = runtime.Catalog.Get(id);
         if (row is null)
             return false;
-        return sessions.Any(binding =>
+        return agents?.Contains(SessionCatalog.Text(row["agent"])!) == true || sessions.Any(binding =>
             AccessConfiguration.ScopeAgent(binding) is { } agent
                 ? SessionCatalog.Text(row["agent"]) == agent
                 : Canonical(binding) == id
         );
     }
 
+    internal bool Work(BrowserPrincipal principal, string requested) => Canonical(requested) is { } id
+        && principal.CanWorkIn(SessionCatalog.Text(runtime.Catalog.Get(id)?["agent"]));
+
     internal string[] Project(BrowserPrincipal principal) =>
-        principal.Sessions.SelectMany(binding =>
+        principal.Sessions.Concat(principal.Agents.Select(agent => agent + "/*")).SelectMany(binding =>
                 AccessConfiguration.ScopeAgent(binding) is { } agent
                     ? runtime
                         .Catalog.OffsetPage(int.MaxValue, 0, agent)
@@ -146,7 +165,8 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         token ??= context.Request.Cookies["foxwarm_token"];
         if (configuration.Authenticate(token) is not { } verified)
             return null;
-        var principal = new BrowserPrincipal("identity", verified.Id, "guest", verified.Identity.Sessions, verified.Id);
+        var principal = new BrowserPrincipal("identity", verified.Id, verified.Identity.Role, verified.Identity.Sessions,
+            verified.Id, WorkAgents: verified.Identity.Agents);
         return Scope(context, principal, verified.Identity.Token, fromCookie,
             () => configuration.Current(verified.Id, verified.Identity));
     }
@@ -202,6 +222,24 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
             _ => false,
         };
     }
+
+    internal static bool WorkRoute(HttpContext context) =>
+        (context.Request.Method, (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText) switch
+        {
+            ("GET", "/api/session-list/sidebar" or "/api/session-list/search" or "/api/session-list/architecture"
+                or "/api/session-list/topics" or "/api/session-list/descendants/{id}" or "/api/sessions/{id}/subtree"
+                or "/api/history/status" or "/api/history/search" or "/api/history/window" or "/api/tasks" or "/api/tasks/{id}" or "/api/models") => true,
+            ("POST", "/api/session-list/by-id" or "/api/session-list/children" or "/api/session-list/group-pages"
+                or "/api/session-list/descendant-activity" or "/api/sessions" or "/api/sessions/{id}/children"
+                or "/api/sessions/{id}/fork" or "/api/sessions/{id}/name" or "/api/sessions/{id}/stop"
+                or "/api/sessions/{id}/continue" or "/api/sessions/{id}/retry-now" or "/api/sessions/{id}/model"
+                or "/api/sessions/{id}/child-model" or "/api/sessions/{id}/acp-model"
+                or "/api/tasks" or "/api/tasks/{id}/claim" or "/api/tasks/{id}/assign" or "/api/tasks/{id}/complete"
+                or "/api/tasks/{id}/cancel" or "/api/tasks/{id}/comments") => true,
+            ("POST" or "DELETE", "/api/sessions/{id}/queue/{clientMessageId}") => true,
+            ("PATCH", "/api/tasks/{id}") => true,
+            _ => false,
+        };
 
     internal IDisposable Track(HttpContext context, WebUiRequest request)
     {
@@ -277,7 +315,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 change.Current.TryGetValue(owner.Id, out var current)
                 && current.Token == owner.Token
                 && current.WebUi
-                && Allows(current.Sessions, owner.SessionId)
+                && Allows(current.Sessions, owner.SessionId, current.Agents)
             )
                 continue;
             if (uploads.TryRemove(path, out _))
@@ -325,14 +363,14 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
             || owner.Kind != request.Principal.Kind || owner.Id != request.Principal.Id
             || owner.Token != request.Token
             || Canonical(owner.SessionId) != Canonical(session)
-            || !Allows(request.Principal.Sessions, owner.SessionId)
+            || !request.Allows(owner.SessionId)
         )
             throw new WebUiAccessException();
     }
 
     internal void ConsumeUpload(string path) => uploads.TryRemove(path, out _);
 
-    internal static JsonObject Features(bool admin) =>
+    internal static JsonObject Features(bool admin, bool member = false) =>
         new()
         {
             ["chat"] = true,
@@ -342,10 +380,10 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
             ["workspace"] = admin,
             ["setup"] = admin,
             ["settings"] = admin,
-            ["sessionManagement"] = admin,
+            ["sessionManagement"] = admin || member,
             ["debug"] = admin,
-            ["modelSelection"] = admin,
-            ["sidebar"] = admin,
+            ["modelSelection"] = admin || member,
+            ["sidebar"] = admin || member,
         };
 
     internal JsonObject SafeSession(JsonObject source)
@@ -413,10 +451,27 @@ internal sealed class WebUiRequest(
     private readonly ConcurrentDictionary<string, string> bindings = new(StringComparer.Ordinal);
     internal bool FromCookie => fromCookie;
     internal BrowserPrincipal Principal => principal;
+    internal AgentCatalog AgentCatalog => access.Manager.AgentCatalog;
     internal string Token => token;
     internal bool Current => current();
 
-    internal bool Allows(string id) => Current && access.Allows(principal.Sessions, id);
+    internal bool Allows(string id) => Current && access.Allows(principal.Sessions, id, principal.Agents);
+    internal bool CanWork(string id) => Current && access.Work(principal, id);
+    internal void RequireWork(string id)
+    {
+        if (!CanWork(id)) throw new WebUiAccessException();
+    }
+
+    internal void RequireAgent(string agent)
+    {
+        if (!Current || !principal.CanWorkIn(agent)) throw new WebUiAccessException();
+    }
+
+    internal bool Owns(JsonObject sender) => principal.Kind == "account"
+        ? SessionWait.Text(sender["accountId"]) == principal.Id
+        : SessionWait.Text(sender["kind"]) == "identity" && SessionWait.Text(sender["id"]) == principal.Id;
+
+    internal T ForViewer<T>(T data) where T : JsonNode => InputSender.Without(data, Owns)!;
 
     internal bool BindingsCurrent() =>
         bindings.All(pair => Allows(pair.Key) && access.Canonical(pair.Key) == pair.Value);
@@ -440,7 +495,12 @@ internal sealed class WebUiRequest(
     internal JsonArray SessionIds() =>
         new(access.Project(principal).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
 
-    internal JsonObject Session(JsonObject source) => access.SafeSession(source);
+    internal JsonObject Session(JsonObject source)
+    {
+        var result = access.SafeSession(source);
+        if (principal.Role == "member") result.Remove("childPolicyChain");
+        return result;
+    }
 
     internal void RegisterUpload(string session, string path) =>
         access.RegisterUpload(this, session, path);

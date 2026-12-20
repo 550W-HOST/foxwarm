@@ -10,10 +10,11 @@ import { useI18n } from '../i18n/react'
  * bottom right, Escape and the backdrop cancel unless a request is running, and focus returning to
  * the opener. The first `data-autofocus` field takes the focus.
  */
-export default function FormDialog({ title, description, submitLabel, busy = false, canSubmit = true, error, onSubmit, onClose, children, ...rest }: {
+export default function FormDialog({ title, description, submitLabel, hideCancel, busy = false, canSubmit = true, error, onSubmit, onClose, children, ...rest }: {
   title: string
   description?: ReactNode
   submitLabel: string
+  hideCancel?: boolean
   busy?: boolean
   canSubmit?: boolean
   error?: string | null
@@ -56,7 +57,7 @@ export default function FormDialog({ title, description, submitLabel, busy = fal
           {error ? <p role="alert" className="mt-3 break-words text-fw-control text-fw-danger">{error}</p> : null}
         </div>
         <div className="flex flex-wrap justify-end gap-2 px-5 pb-5">
-          <button type="button" className="fw-button" disabled={busy} onClick={dismiss}>{t('common.cancel')}</button>
+          {!hideCancel && <button type="button" className="fw-button" disabled={busy} onClick={dismiss}>{t('common.cancel')}</button>}
           <button type="submit" data-form-dialog-submit className="fw-button fw-button-primary" disabled={busy || !canSubmit}>{busy ? t('common.saving') : submitLabel}</button>
         </div>
       </form>

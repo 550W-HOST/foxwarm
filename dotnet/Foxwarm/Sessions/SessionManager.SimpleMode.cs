@@ -4,6 +4,46 @@ namespace Foxwarm.Sessions;
 
 internal sealed partial class SessionManager
 {
+    internal async Task<JsonArray> SubtreeRequestsAsync(IEnumerable<string> candidates, Func<string, Task<JsonObject?>> present)
+    {
+        var requests = new JsonArray();
+        foreach (var id in candidates)
+        {
+            using var use = await UseExistingAsync(id);
+            if (use is null)
+                continue;
+            var owner = use.Owner;
+            var view = QuestionsView(owner);
+            var open = (view["questions"] as JsonArray ?? [])
+                .OfType<JsonObject>()
+                .Where(record => SessionWait.Text(record["status"]) == "open")
+                .Select(record => (JsonNode?)record.DeepClone())
+                .ToArray();
+            var pending = (view["approvals"] as JsonArray ?? [])
+                .OfType<JsonObject>()
+                .Where(record => SessionApprovals.Status(record) == "pending")
+                .Select(record => (JsonNode?)record.DeepClone())
+                .ToArray();
+            if (open.Length + pending.Length == 0)
+                continue;
+            var presentation = await present(owner.Id);
+            if (presentation is null) continue;
+            requests.Add(
+                new JsonObject
+                {
+                    ["sessionId"] = owner.Id,
+                    ["displayName"] = presentation?["displayName"]?.DeepClone(),
+                    ["parentSessionId"] = presentation?["parentSessionId"]?.DeepClone(),
+                    ["revision"] = view["revision"]?.DeepClone(),
+                    ["waitingQuestionIds"] = view["waitingQuestionIds"]?.DeepClone(),
+                    ["questions"] = new JsonArray(open),
+                    ["approvals"] = new JsonArray(pending),
+                }
+            );
+        }
+        return requests;
+    }
+
     /// <summary>The most Sessions with open requests one subtree view reads.</summary>
     internal const int SubtreeRequestLimit = 32;
 
@@ -43,40 +83,8 @@ internal sealed partial class SessionManager
                     .Distinct(StringComparer.Ordinal)
                     .Take(SubtreeRequestLimit)
                     .ToArray();
-        var requests = new JsonArray();
-        foreach (var id in candidates)
-        {
-            using var use = await UseExistingAsync(id);
-            if (use is null)
-                continue;
-            var owner = use.Owner;
-            var view = QuestionsView(owner);
-            var open = (view["questions"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Where(record => SessionWait.Text(record["status"]) == "open")
-                .Select(record => (JsonNode?)record.DeepClone())
-                .ToArray();
-            var pending = (view["approvals"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Where(record => SessionApprovals.Status(record) == "pending")
-                .Select(record => (JsonNode?)record.DeepClone())
-                .ToArray();
-            if (open.Length + pending.Length == 0)
-                continue;
-            var presentation = owner.Id == root ? rootRow : (await runtime.ProjectionsAsync([owner.Id])).FirstOrDefault();
-            requests.Add(
-                new JsonObject
-                {
-                    ["sessionId"] = owner.Id,
-                    ["displayName"] = presentation?["displayName"]?.DeepClone(),
-                    ["parentSessionId"] = presentation?["parentSessionId"]?.DeepClone(),
-                    ["revision"] = view["revision"]?.DeepClone(),
-                    ["waitingQuestionIds"] = view["waitingQuestionIds"]?.DeepClone(),
-                    ["questions"] = new JsonArray(open),
-                    ["approvals"] = new JsonArray(pending),
-                }
-            );
-        }
+        var requests = await SubtreeRequestsAsync(candidates, async id =>
+            id == root ? rootRow : (await runtime.ProjectionsAsync([id])).FirstOrDefault());
         return new JsonObject
         {
             ["version"] = 1,

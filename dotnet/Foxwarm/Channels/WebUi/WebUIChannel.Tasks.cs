@@ -24,6 +24,24 @@ internal sealed partial class WebUIChannel
             statusCode: 500
         );
 
+    private async Task<TaskWorkScope?> TaskScopeAsync(HttpRequest request)
+    {
+        if (WebUiAccess.Request(request) is not { } member) return null;
+        var ids = await runtime.Catalog.QueryAsync(() =>
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var agent in member.Principal.Agents)
+            foreach (var row in runtime.Catalog.OffsetPage(int.MaxValue, 0, agent))
+            {
+                ids.Add(SessionCatalog.Text(row["id"])!);
+                foreach (var alias in (row["aliases"] as JsonArray ?? []).Select(SessionCatalog.Text).OfType<string>())
+                    if (member.CanWork(alias)) ids.Add(alias);
+            }
+            return ids;
+        });
+        return new TaskWorkScope(ids, member.CanWork);
+    }
+
     private void RegisterTaskRoutes(WebApplication app)
     {
         app.MapGet(
@@ -48,6 +66,7 @@ internal sealed partial class WebUIChannel
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                         // Through the catalog, so a Session nobody has opened since a restart
                         // resolves too.
+                        if (WebUiAccess.Request(request) is { } member && !member.CanWork(requested)) throw TaskWorkScope.Denied();
                         var resolution = await sessions.Catalog.QueryAsync(() => sessions.Catalog.Resolve(requested));
                         sessionId =
                             SessionCatalog.Text(resolution["kind"]) is "exact" or "alias"
@@ -82,7 +101,7 @@ internal sealed partial class WebUIChannel
                     }
                     return Results.Ok(
                         JsonData.WebNode(
-                            await sessions.Tasks.ExecuteForWebUiAsync(args, sessionId, limit, offset)
+                            await sessions.Tasks.ExecuteForWebUiAsync(args, sessionId, limit, offset, await TaskScopeAsync(request))
                         )
                     );
                 }
@@ -99,7 +118,7 @@ internal sealed partial class WebUIChannel
 
         app.MapGet(
             "/api/tasks/{id}",
-            (HttpRequest request, string id) =>
+            async (HttpRequest request, string id) =>
             {
                 try
                 {
@@ -108,13 +127,9 @@ internal sealed partial class WebUIChannel
                             "TASK_INVALID_ARGS",
                             "Task details do not accept query parameters."
                         );
-                    var result = sessions
-                        .Tasks.ExecuteForWebUiAsync(
-                            new JsonObject { ["action"] = "get", ["taskId"] = id },
-                            null
-                        )
-                        .GetAwaiter()
-                        .GetResult();
+                    var result = await sessions.Tasks.ExecuteForWebUiAsync(
+                        new JsonObject { ["action"] = "get", ["taskId"] = id }, null,
+                        work: await TaskScopeAsync(request));
                     return Results.Ok(JsonData.WebNode(result));
                 }
                 catch (TaskError error)
@@ -190,10 +205,13 @@ internal sealed partial class WebUIChannel
                 body["action"] = action;
                 if (hasId)
                     body["taskId"] = context.Request.RouteValues["id"]?.ToString();
+                var work = await TaskScopeAsync(context.Request);
+                if (target is not null) work?.Require(target);
+                if (SessionWait.Text(body["ownerSessionId"]) is { } owner) work?.Require(owner);
                 var result =
                     comment || (action is "create" or "assign" && target is null)
-                        ? await sessions.Tasks.ExecuteAsUserAsync(body)
-                        : await sessions.Tasks.ExecuteForWebUiAsync(body, target);
+                        ? await sessions.Tasks.ExecuteAsUserAsync(body, work)
+                        : await sessions.Tasks.ExecuteForWebUiAsync(body, target, work: work);
                 context.Response.StatusCode = success;
                 await Results.Json(JsonData.WebNode(result)).ExecuteAsync(context);
             }

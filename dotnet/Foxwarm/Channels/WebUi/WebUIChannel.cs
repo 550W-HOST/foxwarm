@@ -199,14 +199,7 @@ internal sealed partial class WebUIChannel(
                     if (use is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                     hosted = use.Owner;
-                    return Results.Ok(
-                        JsonData.WebNode(
-                            await runtime.UpdateSettingsAsync(
-                                hosted.Id,
-                                NormalizeHttpModelSettings(body, child: false)
-                            )
-                        )
-                    );
+                    return await ChangeModelAsync(request, hosted, body, child: false);
                 }
                 catch (Exception error)
                     when (error
@@ -237,7 +230,8 @@ internal sealed partial class WebUIChannel(
                         new JsonObject { ["acpSelection"] = body },
                         models
                     );
-                    return Results.Ok(new JsonObject { ["session"] = use.Owner.BuildDto() });
+                    var dto = use.Owner.BuildDto();
+                    return Results.Ok(new JsonObject { ["session"] = WebUiAccess.Request(request)?.Session(dto) ?? dto });
                 }
                 catch (Exception error)
                     when (error is JsonException or InvalidDataException or InvalidOperationException)
@@ -264,14 +258,7 @@ internal sealed partial class WebUIChannel(
                     if (use is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                     hosted = use.Owner;
-                    return Results.Ok(
-                        JsonData.WebNode(
-                            await hosted.UpdateSettingsAsync(
-                                NormalizeHttpModelSettings(body, child: true),
-                                child: true
-                            )
-                        )
-                    );
+                    return await ChangeModelAsync(request, hosted, body, child: true);
                 }
                 catch (Exception error)
                     when (error
@@ -426,7 +413,7 @@ internal sealed partial class WebUIChannel(
                         new JsonObject { ["error"] = "Invalid controlRequestId" }
                     );
                 var scoped = WebUiAccess.Request(request);
-                if (scoped is not null && delivery != QueueDelivery.Now)
+                if (scoped is not null && delivery != QueueDelivery.Now && !scoped.CanWork(canonical!))
                     return Results.Json(
                         new JsonObject
                         {
@@ -651,6 +638,16 @@ internal sealed partial class WebUIChannel(
                 }
             }
         );
+        app.MapPost(
+            "/api/sessions/{id}/continue",
+            async (string id, HttpRequest request) =>
+            {
+                using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                if (use is null) return Results.NotFound();
+                await runtime.ContinueAsync(use.Owner.Id);
+                return Results.NoContent();
+            }
+        );
         // Retry now ({waitId}): the exact owner ends the retry backoff its projection named.
         // A wait that already ended, or an unknown ID, is a no-op.
         app.MapPost(
@@ -709,7 +706,9 @@ internal sealed partial class WebUIChannel(
             var hosted = await FindRouteAsync(request, id);
             if (hosted is null)
                 return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
-            var result = await runtime.ChangeQueuedInputAsync(hosted.Id, clientMessageId, delivery);
+            var scoped = WebUiAccess.Request(request);
+            var result = await runtime.ChangeQueuedInputAsync(hosted.Id, clientMessageId, delivery,
+                scoped is null ? null : scoped.Owns);
             if (result == QueuedInputChange.Dispatched)
                 return Results.Json(
                     new JsonObject
@@ -828,7 +827,7 @@ internal sealed partial class WebUIChannel(
                                     payload["session"] = scoped.Session(session);
                                 await SendSse(
                                     context,
-                                    scoped is null ? payload : InputSender.Without(payload)!, lifetime.Token
+                                    scoped is null ? payload : scoped.ForViewer(payload), lifetime.Token
                                 );
                             }
                             if (item.Kind == SessionEventKind.Deleted)
@@ -900,6 +899,7 @@ internal sealed partial class WebUIChannel(
         var owner = await runtime.GetOwnerAsync(id, request.HttpContext.RequestAborted);
         if (scoped is not null)
             await runtime.Catalog.QueryAsync(() => { scoped.Require(id); return true; });
+        if (scoped is not null && WebUiAccess.WorkRoute(request.HttpContext)) scoped.RequireWork(id);
         if (scoped is not null && owner?.Id != canonical)
             throw new WebUiAccessException();
         return owner;
@@ -960,6 +960,22 @@ internal sealed partial class WebUIChannel(
             return false;
         value = parsed;
         return true;
+    }
+
+    private async Task<IResult> ChangeModelAsync(HttpRequest request, SessionOwner owner, JsonObject body, bool child)
+    {
+        var patch = NormalizeHttpModelSettings(body, child);
+        var scoped = WebUiAccess.Request(request);
+        if (scoped is not null && SessionWait.Text(patch["model"]) is { } key
+            && !sessions.Models.Options.Any(option => option.Key == key))
+            throw new InvalidDataException("Model is not offered.");
+        var dto = await owner.UpdateSettingsAsync(patch, child);
+        if (scoped is null) return Results.Ok(JsonData.WebNode(dto));
+        scoped.RequireWork(owner.Id);
+        var result = scoped.Session(dto);
+        result["success"] = true;
+        result["sessionId"] = owner.Id;
+        return Results.Ok(JsonData.WebNode(result));
     }
 
     private JsonObject NormalizeHttpModelSettings(JsonObject body, bool child)

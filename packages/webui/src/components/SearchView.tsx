@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import MobilePageHeader from './MobilePageHeader'
 import type { TimelineView } from '../chatPreferences'
 import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader, WorkbenchTabHeaderProvider, type WorkbenchTabHeaderValue } from './WorkbenchTabHeader'
@@ -165,7 +166,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   // null until read, or when the status couldn't be read.
   const messageState = useRef<'ready' | 'starting' | 'disabled' | 'unavailable' | null>(null)
   const readMessageSearch = async (signal: AbortSignal) => {
-    const status = await readHistory('/setup/status', signal)
+    const status = await readHistory(isMember() ? '/history/status' : '/setup/status', signal)
     const capability = status?.capabilities?.historySearch
     if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
     if (signal.aborted) return null

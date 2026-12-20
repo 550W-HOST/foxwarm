@@ -56,7 +56,7 @@ export class WebUiRealtimeTransport {
   private readonly clearTimer: (timer: unknown) => void
   private readonly random: () => number
   private readonly listSubscriptions = new Map<number, ListSubscription>()
-  private accountAccess?: (role: 'admin' | 'guest', sessionIds: string[]) => void
+  private accountAccess?: (role: 'admin' | 'guest' | 'webui' | 'member', sessionIds: string[], agents: string[]) => void
   private readonly sessionSubscriptions = new Map<number, SessionSubscription>()
   private readonly logsSubscriptions = new Map<number, LogsSubscription>()
   private logsId = ''
@@ -81,8 +81,8 @@ export class WebUiRealtimeTransport {
     this.random = options.random || Math.random
   }
 
-  /** Keep the account's one socket even when no shared Session currently resolves. */
-  watchAccountAccess(listener: (role: 'admin' | 'guest', sessionIds: string[]) => void): () => void {
+  /** Keep the principal's one socket even when no shared Session currently resolves. */
+  watchAccountAccess(listener: (role: 'admin' | 'guest' | 'webui' | 'member', sessionIds: string[], agents: string[]) => void): () => void {
     this.accountAccess = listener
     if (!this.subscriptionRevision) this.subscriptionRevision = 1
     this.ensureConnected()
@@ -263,8 +263,10 @@ export class WebUiRealtimeTransport {
       return
     }
     if (message.type === 'connected') {
-      if (message.role === 'admin' || (message.role === 'guest' && Array.isArray(message.sessionIds))) {
-        this.accountAccess?.(message.role, message.sessionIds || [])
+      if (message.role === 'admin' || ((message.role === 'guest' || message.role === 'webui') && Array.isArray(message.sessionIds))) {
+        this.accountAccess?.(message.role, message.sessionIds || [], [])
+      } else if (message.role === 'member' && Array.isArray(message.agents) && Array.isArray(message.sessions)) {
+        this.accountAccess?.('member', message.sessions, message.agents)
       }
       this.sendSubscriptions()
       return

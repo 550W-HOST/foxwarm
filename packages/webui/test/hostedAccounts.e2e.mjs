@@ -261,7 +261,102 @@ async function shareWithGuest(browser, front, admin, adminId) {
   await guest.waitForSelector('[data-webui-role] [data-chat-session-id="brief"]')
   assert.deepEqual((await current()).sessionIds, ['brief'])
   assert.equal(await guest.evaluate(() => window.streamClosed), true, 'the original page stayed signed in')
+  assert.equal(await guest.$$eval('[data-other-author]', rows => rows.length), 0)
+  await exerciseMembers(admin, guest, auth.accountId, context, variant)
   await context.close()
+}
+
+async function exerciseMembers(admin, guest, id, context, variant) {
+  const api = async (page, path, method = 'GET', body) => {
+    const reply = await page.evaluate(async (path, method, body) => {
+      const response = await fetch(`./api/${path}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      return { status: response.status, body: await response.json().catch(() => null) }
+    }, path, method, body)
+    assert.ok(reply.status < 300, `${path}: ${JSON.stringify(reply)}`)
+    return reply.body
+  }
+  const patch = change => api(admin, `setup/members/${id}`, 'PATCH', change)
+  const member = async () => (await api(admin, 'setup/members')).members.find(row => row.account.id === id)
+  await api(admin, 'agents', 'POST', { agentId: 'studio', displayName: 'Design Studio' })
+  await api(admin, 'agents', 'POST', { agentId: 'assistant-base' })
+  await api(admin, 'agents/assistant-base', 'PUT', { inheritable: true })
+  await api(admin, 'sessions', 'POST', { agentId: 'studio', sessionId: 'roadmap' })
+  await api(admin, 'sessions/studio%2Froadmap/name', 'POST', { name: 'Design roadmap' })
+  // A missing template is a recoverable failure, and shared work remains available.
+  await patch({ role: 'member', agents: ['studio'], sessions: ['review'], personalAssistant: true })
+  await guest.waitForFunction(() => !!window.foxwarmTest && !document.querySelector('[data-webui-role]'))
+  await waitForWebUiReady(guest)
+  assert.deepEqual((await api(guest, 'auth/session')).agents, ['studio'])
+  assert.equal((await member()).provisionError, 'invalid_template')
+  await api(admin, 'setup/members/template', 'PUT', { template: 'assistant-base' })
+  await Promise.all([1, 2].map(() => api(admin, `setup/members/${id}/assistant`, 'POST')))
+  const ready = await member()
+  assert.equal(ready.provisionError, null, JSON.stringify(ready))
+  assert.ok(ready.personalAgent)
+  assert.deepEqual(ready.agents, [ready.personalAgent, 'studio'])
+  const personal = (await api(admin, 'agents')).agents.filter(agent => agent.id.startsWith('personal-'))
+  assert.equal(personal.length, 1); assert.equal(personal[0].inherit, 'assistant-base')
+  const topic = await api(guest, 'sessions', 'POST', { agentId: ready.personalAgent })
+  await api(guest, `sessions/${encodeURIComponent(topic.sessionId)}/name`, 'POST', { name: 'Weekly plan' })
+  await api(admin, 'sessions/review/name', 'POST', { name: 'Launch notes' })
+  const reader = await variant(context, 'en', false)
+  const refused = []
+  reader.on('response', response => { if (response.status() === 403) refused.push(response.url()) })
+  await reader.evaluate(() => window.foxwarmTest.switchToSession('studio/roadmap'))
+  await reader.waitForSelector('[data-chat-session-id="studio/roadmap"] .foxwarm-model-selector-trigger', { visible: true })
+  await reader.evaluate(() => window.foxwarmTest.switchToSession('review'))
+  await reader.waitForSelector('[data-chat-session-id="review"] [data-other-author]', { visible: true })
+  assert.equal(await reader.$('[data-chat-session-id="review"] .foxwarm-model-selector-trigger'), null)
+  assert.deepEqual(await reader.$$eval('[data-other-author]', items => items.map(item => item.textContent.trim())), ['Could you review the launch notes?'])
+  await reader.close()
+  if (shots) {
+    for (const locale of ['en', 'zh-CN']) for (const mobile of [false, true]) {
+      const name = `${mobile ? 'mobile' : 'desktop'}-${locale}`
+      const worker = await variant(context, locale, mobile)
+      await worker.evaluate(() => window.foxwarmTest.switchToSession('review'))
+      await worker.waitForSelector('[data-chat-session-id="review"] [data-other-author]', { visible: true })
+      await shot(worker, `multi-author-${name}`)
+      await worker.evaluate(() => window.foxwarmTest.switchToSession('studio/roadmap'))
+      await worker.waitForSelector('[data-chat-session-id="studio/roadmap"] .foxwarm-model-selector-trigger', { visible: true })
+      const chat = await catalog('chat', locale)
+      await worker.waitForFunction(text => !document.body.innerText.includes(text), {}, chat.text('chat.history.loading'))
+      await shot(worker, `workbench-${name}`)
+      await worker.close()
+      const owner = await variant(admin.browserContext(), locale, mobile)
+      if (mobile) await (await owner.waitForSelector('#mobile-tab-manage')).click()
+      else await owner.evaluate(() => { location.hash = 'system' })
+      await chooseManagementSection(owner, 'members')
+      await (await owner.waitForSelector('[data-invite-member]:not([disabled])', { visible: true })).click()
+      await owner.type('#setup-member-value', 'Carol')
+      if (mobile) await owner.select('#member-role', 'member')
+      else await chooseSelectOption(owner, '#member-role', 'member')
+      await chooseSelectOption(owner, '#member-work', 'studio')
+      await owner.waitForSelector('[data-create-assistant]:checked')
+      await shot(owner, `personal-assistant-${name}`)
+      await owner.keyboard.press('Escape')
+      await chooseManagementSection(owner, 'agents')
+      await (await owner.waitForSelector('[data-architecture-agent-id="studio"]', { visible: true })).click()
+      await (await owner.waitForSelector('[data-architecture-agent-inspector-id="studio"] [data-agent-share]', { visible: true })).click()
+      await owner.waitForSelector('[data-agent-sharing] #agent-recipient')
+      await shot(owner, `agent-share-${name}`)
+      await owner.close()
+    }
+    await admin.evaluate(() => localStorage.removeItem('foxwarm_locale_v1'))
+  }
+  const live = await variant(context, 'en', false)
+  await live.evaluate(() => window.foxwarmTest.switchToSession('review'))
+  await live.waitForSelector('[data-chat-session-id="review"] [data-other-author]', { visible: true })
+  const changed = live.waitForNavigation()
+  await patch({ addAgent: 'main' })
+  await changed
+  await live.waitForSelector('[data-chat-session-id="review"] .foxwarm-model-selector-trigger', { visible: true })
+  const closed = live.waitForNavigation()
+  await patch({ removeAgent: 'main' })
+  await closed
+  await live.waitForSelector('[data-chat-session-id="review"] [data-other-author]', { visible: true })
+  assert.equal(await live.$('[data-chat-session-id="review"] .foxwarm-model-selector-trigger'), null)
+  await live.close()
+  assert.deepEqual(refused, [])
 }
 
 test('account origin, operator approval, grant sign-in and the WebUI with real processes', { skip: missing, timeout: 600_000 }, async () => {

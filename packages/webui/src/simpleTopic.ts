@@ -1,3 +1,4 @@
+import { workAgents, personalKey } from './memberAccess'
 import { API_BASE_PATH } from './config'
 import { getSessionRuntimeStateName, type SessionRuntimeState } from './sessionRuntimeState'
 import type { SessionQuestionsProjection, QuestionRecord } from './sessionQuestions'
@@ -13,6 +14,7 @@ export type ProgressState = 'running' | 'waiting' | 'done' | 'failed' | 'stopped
 export interface SubtreeTask { taskId: string; title: string; status: 'open' | 'active' | 'completed' | 'cancelled' | string }
 
 export interface SubtreeSession {
+  agent?: string
   id: string
   parentSessionId?: string | null
   displayName?: string | null
@@ -48,6 +50,7 @@ export interface TopicSubtree {
 }
 
 export interface TopicSummary {
+  agent?: string
   id: string
   displayName?: string | null
   lastMessageTime?: number
@@ -191,13 +194,13 @@ export async function fetchTopics(limit = 20, signal?: AbortSignal, filter?: Top
 
 /** A new topic: a new top-level Session of the default Agent. */
 export async function createTopic(): Promise<string> {
-  const response = await fetch(`${API_BASE_PATH}/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+  const response = await fetch(`${API_BASE_PATH}/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId: workAgents()[0] }) })
   const data = await response.json().catch(() => ({}))
   if (!response.ok || typeof data?.sessionId !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${response.status}`)
   return data.sessionId
 }
 
-export const SIMPLE_TOPIC_STORAGE_KEY = 'foxwarm_simple_topic_v1'
+export const SIMPLE_TOPIC_STORAGE_KEY = personalKey('foxwarm_simple_topic_v1')
 
 export function loadStoredTopic(): string | null {
   try { return localStorage.getItem(SIMPLE_TOPIC_STORAGE_KEY) } catch { return null }

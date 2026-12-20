@@ -43,6 +43,7 @@ const channelEnvelope = (attrs, body = 'hello') => ({
 test('administrator WebUI input hides its source line', () => {
   const message = { ...webuiEnvelope(), __meta: { sender: { kind: 'administrator' } } }
   assert.equal(getUserMessageSource(message), null)
+  assert.equal(getUserMessageSource(message, true).kind, 'webui')
   assert.equal(displayOf(message), null)
 })
 

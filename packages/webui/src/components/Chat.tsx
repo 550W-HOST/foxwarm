@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
@@ -246,7 +247,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const noControls = webUiIdentityMode || readOnly
   const plainPresentation = usePlainPresentation()
   // Administrator only: a compaction card's review action goes to this Session's review bar.
-  const reviewBlock = useMemo(() => webUiIdentityMode || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
+  const reviewBlock = useMemo(() => webUiIdentityMode || isMember() || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
   const shouldAutoScrollRef = useRef(true)
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
   const {
@@ -438,7 +439,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
     }
 
-    if (!webUiIdentityMode) void fetchAsrStatus()
+    if (!webUiIdentityMode && !isMember()) void fetchAsrStatus()
     else setAsrAvailable(false)
     return () => {
       cancelled = true
@@ -2123,7 +2124,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useEffect(() => {
     const previous = thresholdWindowRef.current
     thresholdWindowRef.current = { modelKey: sessionRecord?.modelKey, window: contextWindow }
-    if (webUiIdentityMode || !previous || previous.modelKey !== sessionRecord?.modelKey || previous.window === null || contextWindow === null || previous.window === contextWindow) return
+    if (webUiIdentityMode || isMember() || !previous || previous.modelKey !== sessionRecord?.modelKey || previous.window === null || contextWindow === null || previous.window === contextWindow) return
     const controller = new AbortController()
     fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/state`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
@@ -2185,7 +2186,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping}
     alignment={alignment}
     isMobile={isMobile}
-    onRunQueued={noControls ? undefined : handleRunQueued}
+    onRunQueued={noControls || isMember() ? undefined : handleRunQueued}
   />
 
   return (
@@ -2198,7 +2199,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         icon={<MessageSquareText className="h-5 w-5" />}
         title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
         compact={mobileUi}
-        subtitle={webUiIdentityMode || mobileUi ? null : (
+        subtitle={webUiIdentityMode || isMember() || mobileUi ? null : (
           <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={nodeLaunch} />
         )}
         onBack={isMobile ? onBack : undefined}
@@ -2279,7 +2280,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onFullWidthChange={onFullWidthChange}
               showUserMessageMetadata={showUserMessageMetadata}
               onShowUserMessageMetadataChange={onShowUserMessageMetadataChange}
-              onOpenDebugInfo={handleOpenDebugInfo}
+              onOpenDebugInfo={isMember() ? undefined : handleOpenDebugInfo}
               sessionPanelOpen={sessionPanelOpen}
               onToggleSessionPanel={onToggleSessionPanel}
             />
@@ -2287,7 +2288,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         )}
       />}
 
-      {!webUiIdentityMode && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} agent={ownerAgent} />}
+      {!webUiIdentityMode && !isMember() && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} agent={ownerAgent} />}
 
       {connectionState !== 'connected' && (
         <div data-chat-connection-status className={`sticky top-0 z-20 px-4 py-2 text-sm ${
@@ -2439,7 +2440,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               controlFeedback={controlFeedback}
               failure={lastFailure}
               failureShown={!!lastFailure && failureCardShown === lastFailure.noticeId}
-              onCancelCompaction={noControls ? undefined : handleCancelCompaction}
+              onCancelCompaction={noControls || isMember() ? undefined : handleCancelCompaction}
               isMobile={isMobile}
               onContinue={noControls ? undefined : handleContinue}
               onRetryNow={noControls ? undefined : handleRetryNow}
@@ -2498,7 +2499,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onChangeAcpSelection={changeAcpSelection}
         webUiIdentityMode={webUiIdentityMode}
         currentNode={sessionRecord?.currentNode}
-        onChangeNode={updateSessionNode}
+        onChangeNode={isMember() ? undefined : updateSessionNode}
         sessionMissing={sessionMissing}
         loading={loading}
         stopPending={pendingControl === 'stop' || !!sessionRecord?.runtimeState?.stopping}

@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CircleHelp, Contrast, FileText, LogOut, MessageCircle, Monitor, Moon, Palette, RefreshCw, Settings, Sun } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
@@ -159,9 +160,11 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
         >
           {/* Same inset, icon and text size as the Application rows below, so all rows line up. */}
           <div className="border-b border-fw-border px-4 py-2 dark:border-fw-border">
-            <button type="button" data-open-appearance="" aria-current={setupActive ? 'page' : undefined} className={menuButtonClass} onClick={() => { setOpen(false); onOpenSetup() }}>
-              <span className="inline-flex items-center gap-2"><Palette className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.appearance')}</span>
-            </button>
+            {!isMember() && (
+              <button type="button" data-open-appearance="" aria-current={setupActive ? 'page' : undefined} className={menuButtonClass} onClick={() => { setOpen(false); onOpenSetup() }}>
+                <span className="inline-flex items-center gap-2"><Palette className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.appearance')}</span>
+              </button>
+            )}
             {/* One row beside Appearance: the label, then the three modes as icons with their names as tooltips. */}
             <div data-color-mode-row className="mt-0.5 flex items-center justify-between gap-2 pl-2">
               <span className="inline-flex items-center gap-2 text-xs text-fw-text"><Contrast className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.colorMode')}</span>
@@ -176,7 +179,7 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
               <ReloadAppButton className={menuButtonClass}>
                 <span className="inline-flex items-center gap-2"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.reload')}</span>
               </ReloadAppButton>
-              {onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
+              {!isMember() && onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
               {modeSwitch && <button type="button" data-switch-simple-mode className={menuButtonClass} disabled={switching} onClick={async () => {
                 if (!confirmDiscardModels()) return
                 setSwitching(true)

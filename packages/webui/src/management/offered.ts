@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { refreshPlatformUsage, usePlatformUsageSnapshot } from '../platformUsage'
 import { parseTransferCapability } from '../agentTransfers'
@@ -33,7 +34,7 @@ export function useManagementOffers(enabled: boolean) {
   const [platformFailed, setPlatformFailed] = useState(false)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || isMember()) return
     const controller = new AbortController()
     // The answer also keeps the startup screen's Cloud-space marker current.
     void fetchSignInMethods(`${API_BASE_PATH}/auth/methods`, controller.signal).then(methods => {
@@ -42,7 +43,7 @@ export function useManagementOffers(enabled: boolean) {
     return () => controller.abort()
   }, [enabled])
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || isMember()) return
     let current = true
     void refreshPlatformUsage().then(() => {
       if (current) setPlatformFailed(false)
@@ -61,7 +62,7 @@ export async function webhookRequest<T>(path: string): Promise<T> {
 }
 
 const readWebhooks = () => webhookRequest<{ webhooks: WebhookRow[] }>('/webhooks').then(payload => payload.webhooks || [])
-export const useManagementWebhooks = (enabled: boolean) => useLiveSystemRows(readWebhooks, 'webhooks-changed', enabled)
+export const useManagementWebhooks = (enabled: boolean) => useLiveSystemRows(readWebhooks, 'webhooks-changed', enabled && !isMember())
 export const ManagementWebhooks = createContext<ReturnType<typeof useManagementWebhooks> | null>(null)
 
 /** The Webhook list itself also works via a direct link when the list is empty. Simple mode's Settings offer only their whitelist. */
@@ -69,7 +70,7 @@ export function useOfferedSections(current: ManagementSection | null, availabili
   const { rows } = useContext(ManagementWebhooks)!
   const { members } = useContext(ManagementOffers)
   const showWebhooks = rows.length > 0 || current === 'webhooks'
-  return useMemo<readonly ManagementSection[]>(() => simple ? SIMPLE_SECTION_IDS : (settingsOnly ? SETUP_SECTION_IDS : MANAGEMENT_SECTIONS).filter(section => {
+  return useMemo<readonly ManagementSection[]>(() => isMember() ? ['tasks'] : simple ? SIMPLE_SECTION_IDS : (settingsOnly ? SETUP_SECTION_IDS : MANAGEMENT_SECTIONS).filter(section => {
     if (section === 'members') return !!members
     if (section === 'transfers') return !!availability?.transfers
     if (section === 'webhooks') return showWebhooks

@@ -1,3 +1,4 @@
+import { isMember, personalKey } from '../memberAccess'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type { WorkbenchLayoutNode, WorkbenchPaneNode, WorkbenchPersistedState, WorkbenchTab } from './types'
@@ -42,7 +43,7 @@ function loadLegacyWorkbenchState(): WorkbenchPersistedState {
 }
 
 function getDefaultWorkbenchState(): WorkbenchPersistedState {
-  if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+  if (isMember() || typeof window === 'undefined' || typeof localStorage === 'undefined') {
     const root = createPaneNode()
     return {
       version: 4,
@@ -585,7 +586,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()(persist((set) => 
     }))
   },
 }), {
-  name: WORKBENCH_STATE_STORAGE_KEY,
+  name: personalKey(WORKBENCH_STATE_STORAGE_KEY),
   version: 1,
   storage: createJSONStorage(() => localStorage),
   partialize: (state) => ({
