@@ -22,7 +22,7 @@ Closing the main window keeps the process and Main alive; other instance windows
 
 The [shared Desktop permission policy](./desktop-windows.md#d-desktop-permissions) applies here. `BrowserUi.RequestMediaCapturePermission` grants only a microphone request whose top document, requesting frame and security origins match the window's selected instance. `NSMicrophoneUsageDescription` explains the system prompt for dictation. WebKit's public camera/microphone delegate does not handle display capture, so `DenyDisplayCapture` rejects `getDisplayMedia` at document start in every window and subframe.
 
-In framed windows `DesktopFrame` injects the page `Notification` adapter, including in the embedded WebUI in Code. Its separate [notification handler](./desktop-notifications.md#macos) checks the instance scope and uses `UNUserNotificationCenter` for authorization, presentation and actions.
+In framed windows `DesktopFrame` injects the page `Notification` adapter into every in-scope document and frame, including Code itself, its same-origin webviews and the embedded WebUI. Its separate [notification handler](./desktop-notifications.md#macos) checks the instance scope and uses `UNUserNotificationCenter` for authorization, presentation and actions.
 
 ## Menus and shortcuts
 

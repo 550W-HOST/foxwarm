@@ -11,7 +11,7 @@ internal sealed class DesktopNotifications : UNUserNotificationCenterDelegate
 {
     private const string Category = "FoxwarmSession";
     private readonly UNUserNotificationCenter center = UNUserNotificationCenter.Current;
-    private readonly Dictionary<string, (NSWindow Window, Action<string> Reply)> live = [];
+    private readonly Dictionary<string, (NSWindow Window, Action<string> Reply, Task Submitted)> live = [];
 
     internal DesktopNotifications()
     {
@@ -51,10 +51,27 @@ internal sealed class DesktopNotifications : UNUserNotificationCenterDelegate
             return;
         }
         var id = key.ToString();
-        if (action == "close" && request.Count == 2 && live.TryGetValue(id, out var item) && item.Window == window)
-            Finish(id);
+        if (request.Count == 2 && live.TryGetValue(id, out var item) && item.Window == window)
+        {
+            if (action == "close")
+                Finish(id);
+            else if (action == "submitted")
+            {
+                // The original show reply stays available for the eventual click or dismissal.
+                try
+                {
+                    await item.Submitted;
+                    reply("show");
+                }
+                catch (NSErrorException)
+                {
+                    reply("error");
+                }
+                return;
+            }
+        }
         if (action != "show" || request.Count != 4 || request["title"] is not NSString title
-            || request["body"] is not NSString body || !live.TryAdd(id, (window, reply)))
+            || request["body"] is not NSString body || live.ContainsKey(id))
         {
             reply("close");
             return;
@@ -68,14 +85,17 @@ internal sealed class DesktopNotifications : UNUserNotificationCenterDelegate
         };
         try
         {
-            await center.AddNotificationRequestAsync(UNNotificationRequest.FromIdentifier(id, content, null));
+            var submitted = center.AddNotificationRequestAsync(UNNotificationRequest.FromIdentifier(id, content, null));
+            live.Add(id, (window, reply, submitted));
+            await submitted;
             // The WebUI can acknowledge an already visible Session immediately after show.
             if (!live.ContainsKey(id))
                 Remove(id);
         }
         catch (NSErrorException)
         {
-            Finish(id);
+            if (live.Remove(id, out _))
+                reply("error");
         }
     }
 
@@ -137,21 +157,32 @@ internal sealed class DesktopNotifications : UNUserNotificationCenterDelegate
             }
             return permission;
           }
-          window.Notification = class Notification {
+          window.Notification = class Notification extends EventTarget {
             static get permission() { return permission; }
             static requestPermission() { return check('request'); }
             #id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
             #closed = false;
             constructor(title, options = {}) {
-              if (permission !== 'granted') throw new DOMException('Notifications disabled', 'NotAllowedError');
+              super();
               this.title = String(title);
               this.body = String(options.body ?? '');
+              for (const name of ['show', 'click', 'close', 'error']) {
+                this.addEventListener(name, event => this['on' + name]?.(event));
+              }
+              if (permission !== 'granted') {
+                this.#closed = true;
+                queueMicrotask(() => this.dispatchEvent(new Event('error')));
+                return;
+              }
               send({action: 'show', id: this.#id, title: this.title, body: this.body})
-                .catch(() => 'close').then(result => {
-                  if (result === 'click' && !this.#closed) this.onclick?.(new Event('click'));
+                .catch(() => 'error').then(result => {
+                  if (result === 'click' && !this.#closed) this.dispatchEvent(new Event('click'));
                   this.#closed = true;
-                  this.onclose?.(new Event('close'));
+                  this.dispatchEvent(new Event(result === 'error' ? 'error' : 'close'));
                 });
+              send({action: 'submitted', id: this.#id}).then(result => {
+                if (result === 'show' && !this.#closed) this.dispatchEvent(new Event('show'));
+              }).catch(() => {});
             }
             close() {
               if (this.#closed) return;
