@@ -128,6 +128,15 @@ export async function findMainPort() {
     return port
   }
 }
+// The managed assembly's runtime configuration with reflection-based JSON serialization off, as
+// in the NativeAOT publication, so code that needs it fails here as it would in a release.
+async function withoutJsonReflection(assembly, root) {
+  const source = JSON.parse(await readFile(assembly.replace(/\.dll$/, '.runtimeconfig.json'), 'utf8'))
+  source.runtimeOptions.configProperties = { ...source.runtimeOptions.configProperties, 'System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault': false }
+  const path = join(root, 'Foxwarm.no-json-reflection.runtimeconfig.json')
+  await writeFile(path, JSON.stringify(source))
+  return path
+}
 export async function createHostFixture(name, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'foxwarm-' + name + '-')), data = join(root, 'data'), work = join(data, 'agents', 'main')
   await mkdir(join(data, 'state'), { recursive: true }); await mkdir(work, { recursive: true })
@@ -146,7 +155,8 @@ export async function createHostFixture(name, options = {}) {
     ownedListener = false
     const native = options.coreExecutable || process.env.FOXWARM_TEST_MAIN_EXECUTABLE
     const command = native || join(process.env.DOTNET_ROOT, 'dotnet')
-    const arguments_ = native ? [] : [resolve(options.corePath || 'dotnet/Foxwarm/bin/Debug/net10.0/Foxwarm.dll')]
+    const assembly = resolve(options.corePath || 'dotnet/Foxwarm/bin/Debug/net10.0/Foxwarm.dll')
+    const arguments_ = native ? [] : options.jsonReflection === false ? ['exec', '--runtimeconfig', await withoutJsonReflection(assembly, root), assembly] : [assembly]
     const child = spawn(command, arguments_, {
       stdio: ['ignore', 'pipe', 'pipe'], ...(options.cwd ? { cwd: options.cwd } : {}), env: startup
     })
