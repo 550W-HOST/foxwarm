@@ -133,6 +133,7 @@ export default function SessionUiSettingsMenu({
     }
     let animationFrame = 0
     let lastGeometry = ''
+    let lastRoom = ''
     const updatePosition = () => {
       const anchor = rootRef.current
       const menu = menuRef.current
@@ -146,6 +147,14 @@ export default function SessionUiSettingsMenu({
       menu.style.maxWidth = `${Math.max(0, safeBounds.right - safeBounds.left - MENU_VIEWPORT_GUTTER * 2)}px`
       const anchorRect = anchor.getBoundingClientRect()
       const menuRect = menu.getBoundingClientRect()
+      // The Chat clips its contents, so with a terminal or another pane below it the panel must end
+      // above the Chat's bottom edge and scroll the rest instead of hiding it.
+      const room = chatRect ? `${Math.max(0, Math.floor(chatRect.bottom - menuRect.top - MENU_VIEWPORT_GUTTER))}px` : ''
+      if (room !== lastRoom) {
+        lastRoom = room
+        if (room) menu.style.setProperty('--foxwarm-session-menu-room', room)
+        else menu.style.removeProperty('--foxwarm-session-menu-room')
+      }
       const geometry = [anchorRect.left, anchorRect.right, menuRect.width, safeBounds.left, safeBounds.right].join(':')
       if (geometry !== lastGeometry) {
         lastGeometry = geometry
@@ -315,7 +324,7 @@ export default function SessionUiSettingsMenu({
         <div
           ref={menuRef}
           data-session-ui-settings-menu
-          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem))] w-72 overflow-y-auto rounded-fw-md border border-fw-border bg-fw-surface-raised text-fw-text-strong shadow-fw-float"
+          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem),var(--foxwarm-session-menu-room,100vh))] w-72 overflow-y-auto rounded-fw-md border border-fw-border bg-fw-surface-raised text-fw-text-strong shadow-fw-float"
           style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
         >
           {body}

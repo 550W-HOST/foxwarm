@@ -254,3 +254,42 @@ test('the header follows Node changes after load, works from the keyboard and in
     await fixture.cleanup()
   }
 })
+
+test('the Session options panel scrolls inside a Chat shortened by the terminal panel', async () => {
+  const fixture = await createHostFixture('chat-header-menu-room')
+  try {
+    await writeFile(fixture.modelPath, MODELS)
+    await fixture.start()
+    await createFamily(fixture)
+    const page = await fixture.openApp()
+    // A narrow Chat (the timeline view row is in the panel) above the terminal panel.
+    await page.setViewport({ width: 800, height: 600 })
+    await openSession(page, 'header-parent')
+    const chat = '.foxwarm-chat-root[data-chat-session-id="header-parent"]'
+    const chatBottom = () => page.$eval(chat, element => element.getBoundingClientRect().bottom)
+    const fullBottom = await chatBottom()
+    await page.click('[data-workbench-status-bar] [data-status-terminal-panel]')
+    await page.waitForFunction((selector, before) => document.querySelector(selector).getBoundingClientRect().bottom < before - 100, {}, chat, fullBottom)
+    await sleep(300)
+    await page.click(`${chat} button[aria-label="Open session options"]`)
+    const menu = '[data-session-ui-settings-menu]'
+    await page.waitForSelector(`${menu} [data-session-ui-timeline-view]`, { visible: true })
+    await page.waitForFunction(selector => getComputedStyle(document.querySelector(selector)).visibility === 'visible', {}, menu)
+    // The panel ends above the Chat's bottom edge and scrolls the rest.
+    const geometry = await page.$eval(menu, (element, selector) => ({ bottom: element.getBoundingClientRect().bottom, chatBottom: document.querySelector(selector).getBoundingClientRect().bottom, overflow: element.scrollHeight - element.clientHeight }), chat)
+    assert.ok(geometry.bottom <= geometry.chatBottom, JSON.stringify(geometry))
+    assert.ok(geometry.overflow > 0, JSON.stringify(geometry))
+    // Scrolled to the end, its last row is the element at its own center, and a press there reaches it.
+    await page.$eval(menu, element => { element.scrollTop = element.scrollHeight })
+    await sleep(100)
+    const point = await page.$eval(`${menu} [data-session-ui-advanced] summary`, element => { const rect = element.getBoundingClientRect(); return { x: rect.left + Math.min(40, rect.width / 2), y: rect.top + rect.height / 2 } })
+    assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-session-ui-advanced] summary'), point), true, JSON.stringify(point))
+    await page.mouse.click(point.x, point.y)
+    await page.waitForFunction(selector => document.querySelector(selector)?.open, {}, `${menu} [data-session-ui-advanced]`)
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
