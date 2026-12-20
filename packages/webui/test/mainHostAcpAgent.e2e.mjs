@@ -27,7 +27,7 @@ const model = createServer(async (req, res) => {
   const output = typeof step === 'function' ? step(body) : step
   if (output === null) return // cancelled by the editor
   res.writeHead(200, { 'content-type': 'text/event-stream' })
-  res.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: output ?? message('finished'), usage: { input_tokens: 30, output_tokens: 12 } } }) + '\n\n')
+  res.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: output ?? message('finished'), usage: { input_tokens: output?.usage ?? 30, output_tokens: 12 } } }) + '\n\n')
 })
 const config = { url: f.origin, bot: { httpHost: '127.0.0.1', httpPort: f.port }, vector: false, sessionAutoTitle: false }
 function grant(grantId) {
@@ -57,10 +57,10 @@ const rpc = (method, params = {}) => {
   send({ method, params, id })
   return take(frame => frame.id === id, method)
 }
-const init = async () => {
+const init = async (clientCapabilities = {}) => {
   bridge = cli()
   assert.equal((await rpc('initialize', { protocolVersion: 2 })).result.protocolVersion, 1)
-  const caps = (await rpc('initialize', { protocolVersion: 1, clientCapabilities: {} })).result.agentCapabilities
+  const caps = (await rpc('initialize', { protocolVersion: 1, clientCapabilities })).result.agentCapabilities
   assert.deepEqual(caps, { loadSession: true, sessionCapabilities: { list: {} } })
 }
 const args = (sessionId, text) => ({ sessionId, prompt: [{ type: 'text', text }] })
@@ -107,7 +107,7 @@ async function peer() {
 try {
   model.listen(0, '127.0.0.1'); await once(model, 'listening')
   await mkdir(cwd)
-  await writeFile(f.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'] } } }))
+  await writeFile(f.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'], contextLimit: 20000, asyncCompact: false } } }))
   await writeFile(join(f.data, 'state/config.yaml'), grant('first-device'))
   await writeFile(join(f.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-write\n    action: ask\n    match: {tool: {source: node, name: write}}\n    approval: {approvers: [editor]}\n')
   await writeFile(join(f.data, 'state/mcp.json'), JSON.stringify({ servers: {
@@ -225,6 +225,97 @@ try {
   await until(() => requests.length > n, 'active turn')
   send({ method: 'session/cancel', params: { sessionId } })
   assert.equal((await slow).result.stopReason, 'cancelled')
+  cards()
+  // Switching execution targets leaves the attached project's tools and stream available.
+  const workspace = 'acp-workspace/' + sessionId
+  const select = nodeId => f.api('POST', path + '/node', { nodeId })
+  assert.equal((await select('master')).status, 200)
+  assert((await f.api('GET', path + '/nodes')).body.nodes.some(n => n.id === workspace && n.selectable))
+  assert.equal((await select(workspace)).body.session.currentNode, workspace)
+  turns.push(call('away', 'ctl', { command: 'node select master' }), call('back', 'ctl', { command: 'node select ' + workspace }))
+  assert.equal((await prompt(sessionId, 'switch twice')).result.stopReason, 'end_turn')
+  assert.deepEqual(cards().filter(update => update.sessionUpdate === 'tool_call_update').map(update => update.status), ['completed', 'completed'])
+  assert.match(outputs(requests.at(-1)).at(-2), /master/)
+  assert(outputs(requests.at(-1)).at(-1).includes(workspace))
+  assert.equal((await history(path)).session.currentNode, workspace)
+  assert.equal((await select('master')).status, 200)
+  assert.deepEqual((await rpc('session/load', { ...setup, sessionId })).result, {})
+  assert.equal((await history(path)).session.currentNode, workspace)
+  assert.equal((await history(path)).session.cwd, cwd)
+  cards()
+
+  // A minimal client has no compaction cards, even after a real in-context rewrite.
+  const compact = (first, last) => call('compact', 'submit_compact_plan', { inContext: true, replaceAsBlocks: [
+    { level: 1, sourceKind: 'message', sourceStart: first, sourceEnd: last, summary: 'Internal context summary.' },
+  ] })
+  const minimal = (await rpc('session/new', { cwd })).result.sessionId
+  await prompt(minimal, 'minimal initial')
+  turns.push(compact(1, 2), message('after maintenance'))
+  assert.equal((await prompt(minimal, 'compact now')).result.stopReason, 'end_turn')
+  assert.match(JSON.stringify(requests.at(-1).input), /Internal context summary/)
+  assert(!cards().some(x => x.sessionUpdate === 'compaction_update'))
+  assert.equal((await prompt(minimal, 'still connected')).result.stopReason, 'end_turn')
+  cards()
+  // Reconnect with negotiated notices and compaction updates. The exact deleted
+  // sequence lies inside the next L1 span and remains in the immutable Archive.
+  const exited = once(bridge, 'exit')
+  bridge.stdin.end(); await exited
+  await until(async () => !(await f.api('GET', path + '/nodes')).body.nodes.some(n => n.id === workspace), 'workspace offline')
+  assert.equal((await select(workspace)).status, 400)
+  await init({ session: { compaction: {}, notices: {} } })
+  assert.deepEqual((await rpc('session/load', { ...setup, sessionId })).result, {})
+  const observed = (await rpc('session/new', { cwd })).result.sessionId
+  const observedRoute = await route(observed)
+  turns.push(message('deleted reply'))
+  await prompt(observed, 'retain me')
+  cards()
+  const command = async text => assert.equal((await f.api('POST', observedRoute + '/message', { text })).status, 200)
+  await command('/session delete-messages -1')
+  const reloadNotice = await take(frame => frame.params?.sessionId === observed && frame.params.update?.sessionUpdate === 'notice', 'reload notice')
+  assert.match(reloadNotice.params.update.title, /reload/i)
+  assert.match((await prompt(observed, 'must reload first')).error.message, /reload/i)
+  assert((await f.api('GET', observedRoute + '/nodes')).body.nodes.some(n => n.id === 'acp-workspace/' + observed))
+  assert.equal((await prompt(sessionId, 'other projection stays active')).result.stopReason, 'end_turn')
+  assert.deepEqual((await rpc('session/load', { cwd, sessionId: observed })).result, {})
+  turns.push(message('fresh replacement'))
+  await prompt(observed, 'replace it')
+  cards()
+  turns.push(compact(1, 4), message('still live'))
+  assert.equal((await prompt(observed, 'summarize')).result.stopReason, 'end_turn')
+  const timeline = cards(), compactions = updates => updates.filter(x => x.sessionUpdate === 'compaction_update')
+  const [event] = compactions(timeline)
+  assert.equal(compactions(timeline).length, 1)
+  assert.equal(event.status, 'completed')
+  assert(event.compactionId && !event.summary)
+  assert(timeline.indexOf(event) < timeline.findIndex(x => x.content?.text === 'still live'))
+  assert.equal((await prompt(observed, 'later turn')).result.stopReason, 'end_turn')
+  cards()
+  assert.deepEqual((await rpc('session/load', { cwd, sessionId: observed })).result, {})
+  const restored = cards()
+  assert.deepEqual(compactions(restored), [event])
+  assert.match(JSON.stringify(restored), /retain me.*fresh replacement.*still live.*later turn/)
+  assert.doesNotMatch(JSON.stringify(restored), /deleted reply|Internal context summary|must reload first/)
+  await command('/session clear')
+  await take(frame => frame.params?.sessionId === observed && frame.params.update?.sessionUpdate === 'notice', 'clear notice')
+  assert.match((await prompt(observed, 'requires new projection')).error.message, /reload/i)
+  assert.deepEqual((await rpc('session/load', { cwd, sessionId: observed })).result, {})
+  assert.deepEqual(cards(), [])
+
+  // A large old tool result is pruned automatically, with no new Archive marker.
+  await writeFile(join(cwd, 'large.txt'), 'a'.repeat(22000))
+  turns.push(call('large', 'read', { filePath: 'large.txt' }), message('large output seen'))
+  await prompt(observed, 'read the file')
+  await prompt(observed, 'keep recent history')
+  cards()
+  turns.push(Object.assign(message('threshold reached'), { usage: 19000 }))
+  assert.equal((await prompt(observed, 'exceed threshold')).result.stopReason, 'end_turn')
+  const prune = await take(frame => frame.params?.update?.sessionUpdate === 'compaction_update', 'automatic pruning')
+  assert.equal(prune.params.update.status, 'completed')
+  assert.notEqual(prune.params.update.compactionId, event.compactionId)
+  assert.equal((await prompt(observed, 'after pruning')).result.stopReason, 'end_turn')
+  assert.match(JSON.stringify(requests.at(-1).input), /historical tool response pruned/)
+  cards()
+
   turns.push(call('revoked', 'write', { filePath: 'revoked', content: 'must not exist' }))
   send({ method: 'session/prompt', id: ++next, params: args(sessionId, 'revoke while waiting') })
   await permit()
@@ -294,7 +385,7 @@ try {
     assert.match(JSON.stringify(events), finish === 'receipt' ? /finished on editor/ : /unknown/i)
     assert.doesNotMatch(JSON.stringify(events), /duplicate receipt/)
   }
-  console.log('ACP v1: minimal client, tools, reload, approvals, revocation, uncertain effects and restart passed')
+  console.log('ACP v1: minimal client, tools, reload, compaction, pruning, deletion, project selection, approvals, revocation, uncertain effects and restart passed')
 } catch (error) {
   console.error(f.output, messages.slice(-4), outputs(requests.at(-1) ?? { input: [] }).slice(-3))
   throw error
