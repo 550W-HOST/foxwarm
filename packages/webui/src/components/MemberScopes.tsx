@@ -60,8 +60,9 @@ export function AccessSummary({ item, names }: { item: Member | Invite; names: S
   const rows = exact.length > 2 ? [{ title: t('members.sessionCount', { count: exact.length }), agent: undefined }] : exact.map(id => label(id))
   rows.push(...all.map(id => label(id)))
   if (item.role === 'member') {
-    rows.unshift(...item.agents.map(id => ({ title: names.agents.get(id) || id, agent: undefined })))
-    if (item.personalAssistant && !item.personalAgent && !item.provisionError) rows.push({ title: t('members.pendingAssistant') })
+    rows.unshift(...item.agents.filter(id => id !== item.personalAgent).map(id => ({ title: names.agents.get(id) || id, agent: undefined })))
+    if (item.personalAgent && item.agents.includes(item.personalAgent)) rows.unshift({ title: t('members.personalAssistant') })
+    else if (item.personalAssistant && !item.personalAgent && !item.provisionError) rows.unshift({ title: t('members.pendingAssistant') })
   }
   return <div className="min-w-0 flex-1 basis-40">
     <span className="text-fw-control text-fw-text">{t(item.role === 'admin' ? 'members.admin' : item.role === 'member' ? 'members.member' : 'members.guest')}</span>

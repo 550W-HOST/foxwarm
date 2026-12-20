@@ -252,7 +252,8 @@ internal sealed partial class AgentCatalog
         Action<bool>? publication = null,
         bool unlimitedChildren = false,
         string? displayName = null,
-        string? description = null
+        string? description = null,
+        Guid? assistantScope = null
     )
     {
         ValidateName(name);
@@ -330,6 +331,7 @@ internal sealed partial class AgentCatalog
                     || defaultCwd is not null
                     || displayName is not null
                     || description is not null
+                    || assistantScope is not null
                 )
                     throw new InvalidDataException(
                         "Restoration does not accept metadata overrides."
@@ -374,6 +376,8 @@ internal sealed partial class AgentCatalog
                 initialMetadata["defaultCwd"] = defaultCwd;
             if (inherit is not null)
                 initialMetadata["inherit"] = inherit;
+            if (assistantScope is not null)
+                initialMetadata["assistantScope"] = assistantScope.Value.ToString();
             if (displayName is not null)
                 initialMetadata["displayName"] = displayName;
             if (description is not null)

@@ -45,7 +45,8 @@ internal sealed partial class SessionManager
         string? defaultCwd = null,
         string? guestTemplate = null,
         string? displayName = null,
-        string? description = null
+        string? description = null,
+        Guid? assistantScope = null
     )
     {
         await EnsureIdentityStartupAsync();
@@ -97,7 +98,8 @@ internal sealed partial class SessionManager
                     defaultCwd,
                     unlimitedChildren: guestTemplate is not null,
                     displayName: displayName,
-                    description: description
+                    description: description,
+                    assistantScope: assistantScope
                 );
             }
             catch (AuthorityCommittedException error)

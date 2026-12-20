@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import WebSocket from 'ws'
 import sharp from 'sharp'
-import { createHostFixture, requiredCompactOperations, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, requiredCompactOperations, until } from './mainHostFixture.mjs'
 import { restoreStateSnapshot, stateSnapshot } from './stateSeeds.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
@@ -352,6 +352,24 @@ try {
   await administrator.waitForFunction(() => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId?.startsWith('chat'))
   await administrator.waitForSelector('.foxwarm-model-selector-trigger')
   assert.equal(await administrator.$('[data-webui-role="webui"]'), null)
+  if (process.env.FOXWARM_SCREENSHOT_DIR) {
+    await install(config(aliceToken, { claire: { token: workerToken, surfaces: { webui: { role: 'member', agents: ['team'] } } } }))
+    const folder = join(process.env.FOXWARM_SCREENSHOT_DIR, 'mainHostScopedAccess.e2e')
+    await mkdir(folder, { recursive: true })
+    await administrator.setViewport({ width: 1440, height: 900 })
+    await administrator.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    for (const locale of ['en', 'zh-CN']) {
+      await administrator.evaluate(value => { localStorage.setItem('foxwarm_locale_v1', value); location.hash = 'system' }, locale)
+      await administrator.reload()
+      await waitForWebUiReady(administrator)
+      await chooseManagementSection(administrator, 'agents')
+      await (await administrator.waitForSelector('[data-architecture-agent-id="team"]', { visible: true })).click()
+      await (await administrator.waitForSelector('[data-architecture-agent-inspector-id="team"] [data-agent-share]', { visible: true })).click()
+      await administrator.waitForSelector('[data-agent-sharing] [data-sharing-warning]', { visible: true })
+      await administrator.waitForSelector('[data-session-list-loading]', { hidden: true })
+      await administrator.screenshot({ captureBeyondViewport: false, path: join(folder, `risk-desktop-${locale}.png`) })
+    }
+  }
   await host.stop()
   console.log(JSON.stringify({ normalHost: true, hostPids: host.hostPids, originalRestrictedApp: true, scopedNativeCookieLess: true, distinctIdentities: true, setupAndToolInstall: true, exactAndAgentMoves: true, activeAndCommittedArchiveImages: true, signedHeadAfterRotation: true, heldHttpWsSseUploadInput: true, admittedEffectsRetained: true, scopedRequests: scopedRequests.length, providerRequests: requests.length }))
 } finally {

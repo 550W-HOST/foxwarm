@@ -71,8 +71,12 @@ async function publicFront(root, routes) {
       oauth.tokens.push(form.get('code'))
       return json(response, { access_token: form.get('code') })
     }
-    if (host === 'api.github.com' && url.pathname === '/user') return json(response, request.headers.authorization?.endsWith(' david')
-      ? { login: 'David', id: 456, name: 'David Chen' } : { login: 'Alice', id: 123, name: 'Alice Example' })
+    if (host === 'api.github.com' && url.pathname === '/user') {
+      const token = request.headers.authorization
+      if (token?.endsWith(' david')) return json(response, { login: 'David', id: 456, name: 'David Chen' })
+      if (token?.endsWith(' robin')) return json(response, { login: 'Robin', id: 789, name: 'Robin Smith' })
+      return json(response, { login: 'Alice', id: 123, name: 'Alice Example' })
+    }
     const target = routes(host)
     if (!target) { response.writeHead(502); response.end(); return }
     const upstream = httpRequest({ ...target, method: request.method, path: request.url, headers: request.headers }, reply => {
@@ -262,11 +266,11 @@ async function shareWithGuest(browser, front, admin, adminId) {
   assert.deepEqual((await current()).sessionIds, ['brief'])
   assert.equal(await guest.evaluate(() => window.streamClosed), true, 'the original page stayed signed in')
   assert.equal(await guest.$$eval('[data-other-author]', rows => rows.length), 0)
-  await exerciseMembers(admin, guest, auth.accountId, context, variant)
+  await exerciseMembers(admin, guest, auth.accountId, context, variant, front)
   await context.close()
 }
 
-async function exerciseMembers(admin, guest, id, context, variant) {
+async function exerciseMembers(admin, guest, id, context, variant, front) {
   const api = async (page, path, method = 'GET', body) => {
     const reply = await page.evaluate(async (path, method, body) => {
       const response = await fetch(`./api/${path}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -289,13 +293,16 @@ async function exerciseMembers(admin, guest, id, context, variant) {
   assert.deepEqual((await api(guest, 'auth/session')).agents, ['studio'])
   assert.equal((await member()).provisionError, 'invalid_template')
   await api(admin, 'setup/members/template', 'PUT', { template: 'assistant-base' })
+  const refreshed = guest.waitForNavigation()
   await Promise.all([1, 2].map(() => api(admin, `setup/members/${id}/assistant`, 'POST')))
+  await refreshed
+  await waitForWebUiReady(guest)
   const ready = await member()
   assert.equal(ready.provisionError, null, JSON.stringify(ready))
-  assert.ok(ready.personalAgent)
+  assert.equal(ready.personalAgent, 'david-chen-assistant')
   assert.deepEqual(ready.agents, [ready.personalAgent, 'studio'])
-  const personal = (await api(admin, 'agents')).agents.filter(agent => agent.id.startsWith('personal-'))
-  assert.equal(personal.length, 1); assert.equal(personal[0].inherit, 'assistant-base')
+  const personal = (await api(admin, 'agents')).agents.filter(agent => agent.inherit === 'assistant-base')
+  assert.equal(personal.length, 1); assert.equal(personal[0].displayName, "David Chen's assistant")
   const topic = await api(guest, 'sessions', 'POST', { agentId: ready.personalAgent })
   await api(guest, `sessions/${encodeURIComponent(topic.sessionId)}/name`, 'POST', { name: 'Weekly plan' })
   await api(admin, 'sessions/review/name', 'POST', { name: 'Launch notes' })
@@ -310,22 +317,41 @@ async function exerciseMembers(admin, guest, id, context, variant) {
   assert.deepEqual(await reader.$$eval('[data-other-author]', items => items.map(item => item.textContent.trim())), ['Could you review the launch notes?'])
   await reader.close()
   if (shots) {
+    await api(admin, 'setup/members/invites', 'POST', { provider: 'github', value: 'Robin', role: 'guest', sessions: ['studio/roadmap'] })
+    front.oauth.user = 'robin'
+    const observer = await admin.browser().createBrowserContext()
+    const robin = await observer.newPage()
+    await robin.goto(`https://${TENANT}/`)
+    await (await robin.waitForSelector('#providerGithub', { visible: true })).click()
+    await robin.waitForSelector('[data-webui-role] [data-chat-session-id="studio/roadmap"]')
+    await observer.close()
+    front.oauth.user = 'alice'
     for (const locale of ['en', 'zh-CN']) for (const mobile of [false, true]) {
       const name = `${mobile ? 'mobile' : 'desktop'}-${locale}`
       const worker = await variant(context, locale, mobile)
       await worker.evaluate(() => window.foxwarmTest.switchToSession('review'))
       await worker.waitForSelector('[data-chat-session-id="review"] [data-other-author]', { visible: true })
+      const chat = await catalog('chat', locale)
+      const settled = async () => {
+        if (!mobile) await worker.waitForSelector('[data-session-group="studio"] [data-session-id="studio/roadmap"]', { visible: true })
+        await worker.waitForSelector('[data-session-list-loading]', { hidden: true })
+        await worker.waitForFunction(text => !document.body.innerText.includes(text), {}, chat.text('chat.history.loading'))
+      }
+      await settled()
       await shot(worker, `multi-author-${name}`)
       await worker.evaluate(() => window.foxwarmTest.switchToSession('studio/roadmap'))
       await worker.waitForSelector('[data-chat-session-id="studio/roadmap"] .foxwarm-model-selector-trigger', { visible: true })
-      const chat = await catalog('chat', locale)
-      await worker.waitForFunction(text => !document.body.innerText.includes(text), {}, chat.text('chat.history.loading'))
+      await settled()
       await shot(worker, `workbench-${name}`)
       await worker.close()
       const owner = await variant(admin.browserContext(), locale, mobile)
       if (mobile) await (await owner.waitForSelector('#mobile-tab-manage')).click()
       else await owner.evaluate(() => { location.hash = 'system' })
       await chooseManagementSection(owner, 'members')
+      const copy = await catalog('members', locale)
+      await owner.waitForFunction((id, label) => document.querySelector(`[data-member="${id}"]`)?.innerText.includes(`${label} · Design Studio · Launch notes`), {}, id, copy.text('members.personalAssistant'))
+      await owner.waitForSelector('[data-session-list-loading]', { hidden: true })
+      await shot(owner, `members-${name}`)
       await (await owner.waitForSelector('[data-invite-member]:not([disabled])', { visible: true })).click()
       await owner.type('#setup-member-value', 'Carol')
       if (mobile) await owner.select('#member-role', 'member')
@@ -336,8 +362,11 @@ async function exerciseMembers(admin, guest, id, context, variant) {
       await owner.keyboard.press('Escape')
       await chooseManagementSection(owner, 'agents')
       await (await owner.waitForSelector('[data-architecture-agent-id="studio"]', { visible: true })).click()
+      await owner.waitForSelector('[data-agent-session-id="studio/roadmap"]', { visible: true })
       await (await owner.waitForSelector('[data-architecture-agent-inspector-id="studio"] [data-agent-share]', { visible: true })).click()
-      await owner.waitForSelector('[data-agent-sharing] #agent-recipient')
+      await owner.waitForSelector('[data-agent-sharing] [data-chat-access] button', { visible: true })
+      assert.equal(await owner.$$eval('[data-work-access] button', buttons => buttons.length), 1)
+      assert.match(await owner.$eval('[data-chat-access]', el => el.innerText), /Robin Smith/)
       await shot(owner, `agent-share-${name}`)
       await owner.close()
     }

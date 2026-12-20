@@ -58,7 +58,8 @@ function SharingDialog({ id, close }: { id: string; close: () => void }) {
   }
   const agent = accounts ? data?.availableAgents.find(agent => agent.id === id) : file?.agent
   const members = data?.members.filter(row => row.role !== 'admin') ?? []
-  const rows = members.filter(row => row.agents.includes(id) || row.chatAgents.includes(id))
+  const work = members.filter(row => row.agents.includes(id))
+  const chat = members.filter(row => !row.agents.includes(id) && row.chatAgents.includes(id))
   if (edit && data) return <MemberAccessDialog member={edit} data={data} names={names} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); setRefresh(value => value + 1) }} />
   return <FormDialog title={t('members.shareAgent', { name: agent?.displayName || id })} data-agent-sharing={id} busy={busy}
     onClose={close} onSubmit={close} submitLabel={t('common.close')} error={error && t(error)} hideCancel>
@@ -71,18 +72,31 @@ function SharingDialog({ id, close }: { id: string; close: () => void }) {
         <Select id="agent-recipient" className="h-fw-control w-full rounded-fw-control border border-fw-border-strong bg-fw-surface px-3 text-fw-control" searchable value="" disabled={busy} placeholder={t('members.addPerson')}
           options={members.filter(row => !row.agents.includes(id)).map(row => ({ value: row.account.id, label: memberName(row.account), detail: row.account.identities?.[0]?.value }))}
           onChange={account => void grant(account, true)} />
-      </div> : <p className="text-fw-control">{t('members.fileHint')}</p>}
-      <ul className="divide-y divide-fw-border text-fw-control">
-        {rows.map(row => {
-          const work = row.agents.includes(id)
-          return <li className="flex items-center gap-2 py-2" key={row.account.id}>
-            <div className="min-w-0 flex-1"><div className="truncate font-medium">{memberName(row.account)}</div><div className="text-fw-small text-fw-text-muted">{t(work ? 'members.work' : 'members.chatOnly')}</div></div>
-            {work && <button type="button" className="fw-button fw-button-compact fw-button-ghost" disabled={busy} onClick={() => void grant(row.account.id, false)}>{t('members.removeWork')}</button>}
-            <button type="button" className="fw-button fw-button-compact" disabled={busy} onClick={() => setEdit(row)}>{t('members.edit')}</button>
-          </li>
+        {work.length > 0 && <ul data-work-access className="divide-y divide-fw-border text-fw-control">
+          {work.map(row => <li className="flex items-center gap-2 py-2" key={row.account.id}>
+            <span className="min-w-0 flex-1 truncate font-medium">{memberName(row.account)}</span>
+            <button type="button" className="fw-button fw-button-compact fw-button-ghost" disabled={busy} onClick={() => void grant(row.account.id, false)}>{t('members.removeWork')}</button>
+          </li>)}
+        </ul>}
+        {chat.length > 0 && <section data-chat-access className="border-t border-fw-border pt-3 text-fw-control">
+          <h3 className="font-medium">{t('members.chatOnly')}</h3>
+          <ul className="divide-y divide-fw-border">
+            {chat.map(row => <li className="flex items-center gap-2 py-2" key={row.account.id}>
+              <span className="min-w-0 flex-1 truncate">{memberName(row.account)}</span>
+              <button type="button" className="fw-button fw-button-compact" disabled={busy} onClick={() => setEdit(row)}>{t('members.edit.title')}</button>
+            </li>)}
+          </ul>
+        </section>}
+      </div> : <>
+        <p className="text-fw-control">{t('members.fileHint')}</p>
+        {[true, false].map(isWork => {
+          const identities = file?.identities.filter(row => row.work === isWork)
+          return identities?.length ? <section key={String(isWork)} className="text-fw-control">
+            <h3 className="font-medium">{t(isWork ? 'members.work' : 'members.chatOnly')}</h3>
+            <ul>{identities.map(row => <li className="truncate py-1" key={row.id}>{row.id}</li>)}</ul>
+          </section> : null
         })}
-        {file?.identities.map(row => <li key={row.id} className="flex justify-between gap-2 py-2"><span className="truncate font-medium">{row.id}</span><span className="text-fw-text-muted">{t(row.work ? 'members.work' : 'members.chatOnly')}</span></li>)}
-      </ul>
+      </>}
       <p className="text-fw-small text-fw-text-muted">{t('members.adminAccess')}</p>
     </>}
   </FormDialog>

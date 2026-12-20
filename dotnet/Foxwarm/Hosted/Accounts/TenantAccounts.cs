@@ -188,7 +188,7 @@ internal sealed partial class TenantAccounts(TenantDb db, Uri origin, string slu
             if (verified is not { } session) return null;
             if (pending is { } scope)
             {
-                await ProvisionAsync(Guid.Parse(session.Principal.Id!), scope);
+                await ProvisionAsync(Guid.Parse(session.Principal.Id!), scope, context.Request.Headers.AcceptLanguage.ToString());
                 continue;
             }
             lock (active)
@@ -328,7 +328,7 @@ internal sealed partial class TenantAccounts(TenantDb db, Uri origin, string slu
         if (request.Method == "POST" && request.RouteValues["id"] is string target)
         {
             if (!Guid.TryParseExact(target, "D", out var account)) throw new AccountError(400, "invalid_id");
-            await ProvisionAsync(account, null);
+            await ProvisionAsync(account, null, request.Headers.AcceptLanguage.ToString());
             return Results.NoContent();
         }
         if (request.Method == "POST")

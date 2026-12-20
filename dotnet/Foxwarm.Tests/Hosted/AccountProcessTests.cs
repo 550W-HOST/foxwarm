@@ -239,6 +239,7 @@ public sealed class AccountProcessTests
         Assert.Equal(400, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["*"]}""")).Status);
         Assert.Equal(201, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["shared-chat"]}""")).Status);
         Assert.Equal(chat, (string?)(await Api(first, members)).Json["invites"]![0]!["sessions"]![0]);
+        Assert.Equal(201, (await Api(first, "/agents", "POST", """{"agentId":"personal-assistant"}""")).Status);
         var template = await Api(first, "/agents", "POST", """
             {"agentId":"assistant-base","rules":[{"id":"rest","action":"deny"}]}
             """);
@@ -258,7 +259,7 @@ public sealed class AccountProcessTests
         var entries = await Task.WhenAll(Api(second), Api(second), Api(second));
         var visitorId = (string)entries[0].Json["accountId"]!;
         var assistant = (string)entries[0].Json["agents"]![0]!;
-        Assert.StartsWith("personal-", assistant);
+        Assert.Equal("personal-assistant-2", assistant);
         foreach (var entry in entries)
         {
             Assert.Equal("member", (string?)entry.Json["role"]);
@@ -269,9 +270,10 @@ public sealed class AccountProcessTests
         Assert.Equal(200, (await Api(second, "/sessions", "POST", new JsonObject { ["agentId"] = assistant }.ToJsonString())).Status);
         Assert.Equal(200, (await Api(first, "/agents/assistant-base", "PUT", """{"rules":[]}""")).Status);
         async Task<JsonObject> PersonalAgent() => Assert.Single((await Api(first, "/agents")).Json["agents"]!.AsArray()
-            .OfType<JsonObject>(), agent => ((string)agent["id"]!).StartsWith("personal-", StringComparison.Ordinal));
+            .OfType<JsonObject>(), agent => (string?)agent["inherit"] == "assistant-base");
         var personal = await PersonalAgent();
         Assert.Equal(assistant, (string?)personal["id"]);
+        Assert.Equal("Personal assistant", (string?)personal["displayName"]);
         Assert.Null(personal["createdBy"]);
         Assert.Equal("assistant-base", (string?)personal["inherit"]);
         Assert.Equal("rest", (string?)personal["rules"]![0]!["id"]);
