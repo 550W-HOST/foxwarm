@@ -6,7 +6,7 @@ import { useLiveSystemRows } from '../components/SystemShared'
 import type { WebhookRow } from '../systemWebhooks'
 import { t } from '../i18n'
 import { API_BASE_PATH } from '../config'
-import { fetchSignInMethods } from '../cloudSpace'
+import { fetchSignInMethods, offersAccounts } from '../cloudSpace'
 
 /** Only the flags needed by navigation survive outside the settings editor. */
 export function managementAvailability(status: {
@@ -37,7 +37,7 @@ export function useManagementOffers(enabled: boolean) {
     const controller = new AbortController()
     // The answer also keeps the startup screen's Cloud-space marker current.
     void fetchSignInMethods(`${API_BASE_PATH}/auth/methods`, controller.signal).then(methods => {
-      if (!controller.signal.aborted) setMembers(typeof methods?.accountsUrl === 'string' && Array.isArray(methods.providers) && methods.providers.length > 0)
+      if (!controller.signal.aborted) setMembers(offersAccounts(methods))
     })
     return () => controller.abort()
   }, [enabled])

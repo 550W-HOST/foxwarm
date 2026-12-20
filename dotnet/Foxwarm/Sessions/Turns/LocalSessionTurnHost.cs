@@ -836,6 +836,8 @@ public sealed partial class LocalSessionTurnHost
                 if (message["__meta"] is not JsonObject meta)
                     message["__meta"] = meta = new JsonObject();
                 meta["sender"] = sender.DeepClone();
+                if (item.OpenFields["author"] is JsonObject author)
+                    meta["author"] = author.DeepClone();
             }
             rawMessages.Add(DeferredQueueInput.Message(item, message, state.RequestToken));
             committedAnyInput = true;

@@ -6,12 +6,18 @@ import { API_BASE_PATH } from './config'
 import { useChatPreferences } from './chatPreferences'
 import { useTheme } from './theme/useTheme'
 
-type WebUiAuth = { role: 'webui'; identityId: string; sessionIds: string[] }
+import { signOutAccount } from './accountLogin'
+import { useI18n } from './i18n/react'
+
+type WebUiAuth = { role: 'webui' | 'guest'; sessionIds: string[] }
 type WebUiSession = { id: string; displayName?: string | null }
 
 /** A restricted WebUI identity mounts only its bound chat surface, never an administrator workbench leaf. */
 export default function WebUiIdentityApp({ auth }: { auth: WebUiAuth }) {
   useTheme()
+  const { t } = useI18n()
+  const [signingOut, setSigningOut] = useState(false)
+  const [failed, setFailed] = useState(false)
   const preferences = useChatPreferences()
   const [sessions, setSessions] = useState<WebUiSession[] | null>(null)
   const [selectedId, setSelectedId] = useState(() => auth.sessionIds[0] || '')
@@ -35,16 +41,21 @@ export default function WebUiIdentityApp({ auth }: { auth: WebUiAuth }) {
   const current = available.find(session => session.id === sessionId)
   return (
     <div data-webui-role="webui" className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col overflow-hidden bg-fw-canvas">
-      {available.length > 1 && (
-        <label className="flex shrink-0 items-center gap-3 border-b border-fw-border px-4 py-2 text-sm text-fw-text">
-          <span>Session</span>
-          <Select aria-label="Session" value={sessionId} onChange={setSelectedId} options={available.map(session => ({ value: session.id, label: session.displayName || session.id }))} className="flex-1 rounded border border-fw-border bg-fw-surface px-2 py-1 text-fw-text" />
-        </label>
-      )}
+      {(available.length > 1 || auth.role === 'guest') && <div className="flex shrink-0 items-center gap-3 border-b border-fw-border px-4 py-2 text-fw-control text-fw-text">
+        {available.length > 1 && <Select searchable aria-label={t('members.session')} value={sessionId} onChange={setSelectedId} options={available.map(session => ({ value: session.id, label: session.displayName || session.id }))} className="h-fw-control min-w-0 flex-1 rounded-fw-control border border-fw-border bg-fw-surface px-2 text-fw-text" />}
+        {auth.role === 'guest' && <>
+          {available.length <= 1 && <span>{t('members.guest')}</span>}
+          <button type="button" className="fw-button fw-button-ghost ml-auto" disabled={signingOut} onClick={async () => {
+            setSigningOut(true)
+            if (!await signOutAccount()) { setFailed(true); setSigningOut(false) }
+          }}>{t('sidebar.settings.signOut')}</button>
+        </>}
+      </div>}
+      {failed && <p role="alert" className="px-4 py-1 text-fw-control text-fw-danger">{t('sidebar.settings.signOutFailed')}</p>}
       <div className="min-h-0 flex-1 overflow-hidden">
         {sessionId
           ? <WebUiImageSessionContext.Provider value={sessionId}><Chat key={sessionId} sessionId={sessionId} canonicalSessionId={sessionId} sessionDisplayName={current?.displayName || undefined} webUiIdentityMode sendKeyMode={preferences.sendKeyMode} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} showInterAgentMessages={preferences.showInterAgentMessages} showCommentary={preferences.showCommentary} /></WebUiImageSessionContext.Provider>
-          : <div className="flex h-full items-center justify-center px-4 text-sm text-fw-text-muted">No sessions are available.</div>}
+          : <div className="flex h-full items-center justify-center px-4 text-fw-control text-fw-text-muted">{t('members.noSessions')}</div>}
       </div>
     </div>
   )

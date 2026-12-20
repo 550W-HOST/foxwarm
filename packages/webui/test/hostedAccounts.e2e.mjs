@@ -49,7 +49,7 @@ async function publicFront(root, routes) {
   execFileSync('openssl', ['req', '-config', join(root, 'front.cnf'), '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-keyout', join(root, 'front.key'), '-out', join(root, 'front.pem')], { stdio: 'ignore', env: { ...process.env, OPENSSL_CONF: join(root, 'front.cnf') } })
   const challenges = new Map()
-  const oauth = { tokens: [] }
+  const oauth = { tokens: [], user: 'alice' }
   const body = async request => { let text = ''; for await (const chunk of request) text += chunk; return text }
   const json = (response, value) => { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)) }
   const tls = createHttpsServer({ key: await readFile(join(root, 'front.key')), cert: await readFile(join(root, 'front.pem')) }, async (request, response) => {
@@ -57,9 +57,9 @@ async function publicFront(root, routes) {
     const url = new URL(request.url, `https://${host}`)
     if (host === 'github.com' && url.pathname === '/login/oauth/authorize') {
       assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
-      challenges.set('alice', url.searchParams.get('code_challenge'))
+      challenges.set(oauth.user, url.searchParams.get('code_challenge'))
       const callback = new URL(url.searchParams.get('redirect_uri'))
-      callback.searchParams.set('code', 'alice')
+      callback.searchParams.set('code', oauth.user)
       callback.searchParams.set('state', url.searchParams.get('state'))
       response.writeHead(302, { location: callback.href }); response.end(); return
     }
@@ -71,11 +71,13 @@ async function publicFront(root, routes) {
       oauth.tokens.push(form.get('code'))
       return json(response, { access_token: form.get('code') })
     }
-    if (host === 'api.github.com' && url.pathname === '/user') return json(response, { login: 'Alice', id: 123, name: 'Alice Example' })
+    if (host === 'api.github.com' && url.pathname === '/user') return json(response, request.headers.authorization?.endsWith(' david')
+      ? { login: 'David', id: 456, name: 'David Chen' } : { login: 'Alice', id: 123, name: 'Alice Example' })
     const target = routes(host)
     if (!target) { response.writeHead(502); response.end(); return }
     const upstream = httpRequest({ ...target, method: request.method, path: request.url, headers: request.headers }, reply => {
       response.writeHead(reply.statusCode, reply.rawHeaders)
+      reply.on('aborted', () => response.destroy()) // Propagate the owner's SSE revocation.
       reply.pipe(response)
     })
     upstream.on('error', () => { response.writeHead(502); response.end() })
@@ -112,7 +114,128 @@ async function publicFront(root, routes) {
 }
 
 async function shot(page, name) {
-  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) })
+  if (shots) await page.screenshot({ captureBeyondViewport: false, path: join(shots, `${name}.png`) })
+}
+
+async function shareWithGuest(browser, front, admin, adminId) {
+  const send = async (page, text) => {
+    assert.equal(await page.evaluate(async text => (await fetch('./api/sessions/review/message', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+    })).status, text), 202)
+  }
+  const openShare = async (page, id, locale) => {
+    const menu = await catalog('sessionMenu', locale)
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+    await (await page.waitForSelector(`[data-chat-session-id="${id}"] button[aria-label="${menu.text('sessionMenu.open')}"]`, { visible: true })).click()
+    await (await page.waitForSelector('[data-session-action="share"]', { visible: true })).click()
+    await page.waitForSelector('[data-member-dialog="share"] #member-recipient')
+  }
+  const saved = async page => {
+    await page.click('[data-form-dialog-submit]')
+    await page.waitForSelector('[data-member-dialog]', { hidden: true })
+  }
+  const history = page => page.evaluate(async () => (await (await fetch('./api/sessions/review/history')).json()).messages)
+  const variant = async (context, locale, mobile) => {
+    const page = await context.newPage()
+    await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1440, height: 900 })
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: mobile ? 'dark' : 'light' }])
+    await page.evaluateOnNewDocument(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+    await page.goto(`https://${TENANT}/`)
+    await waitForWebUiReady(page)
+    return page
+  }
+  for (const sessionId of ['review', 'brief']) {
+    assert.equal(await admin.evaluate(async sessionId => (await fetch('./api/sessions', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'main', sessionId }),
+    })).status, sessionId), 200)
+  }
+  await send(admin, 'Could you review the launch notes?')
+  await openShare(admin, 'review', 'en')
+  await admin.type('#setup-member-value', 'David')
+  await saved(admin)
+  front.oauth.user = 'david'
+  const context = await browser.createBrowserContext()
+  const guest = await context.newPage()
+  await guest.goto(`https://${TENANT}/`)
+  await (await guest.waitForSelector('#providerGithub', { visible: true })).click()
+  await guest.waitForSelector('[data-webui-role="webui"] [data-chat-session-id="review"]')
+  front.oauth.user = 'alice'
+  const auth = await guest.evaluate(async () => (await fetch('./api/auth/session')).json())
+  assert.equal(auth.role, 'guest')
+  assert.deepEqual(auth.sessionIds, ['review'])
+  const access = await guest.evaluate(async () => {
+    const upload = async id => {
+      const form = new FormData()
+      form.set('sessionId', id)
+      form.set('file', new Blob(['notes']), 'notes.txt')
+      return (await fetch(`./api/upload?sessionId=${id}`, { method: 'POST', body: form })).status
+    }
+    const refused = await new Promise((resolve, reject) => {
+      const socket = new WebSocket('./api/webui/stream')
+      socket.onopen = () => socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 1, sessionListActive: false, sessionListIds: [], sessionIds: ['brief'] }))
+      socket.onmessage = event => {
+        if (JSON.parse(event.data).type === 'subscriptions-applied') reject(new Error('Accepted an unshared session'))
+      }
+      socket.onclose = event => resolve(event.code)
+      socket.onerror = () => reject(new Error('WebSocket failed before the scope check'))
+    })
+    return [await upload('review'), await upload('brief'), refused]
+  })
+  assert.deepEqual(access, [200, 403, 1008])
+  await send(guest, 'I’ll check the release date and the screenshots.')
+  const names = () => [...document.querySelectorAll('[data-user-message-source]')].map(el => el.textContent)
+  await guest.waitForFunction(() => document.querySelectorAll('[data-user-message-source]').length === 2)
+  assert.deepEqual(await guest.evaluate(names), ['WebUI · Alice Example', 'WebUI · David Chen'])
+  const shared = (await history(guest)).filter(row => row.__meta?.author)
+  assert.equal(shared.length, 2)
+  assert.ok(shared.every(row => !row.__meta.sender))
+  assert.ok(!JSON.stringify(shared).includes(adminId))
+  assert.ok(shared[1].parts.some(part => part.system?.includes('sender="David Chen"')))
+  const audit = (await history(admin)).filter(row => row.__meta?.author)
+  assert.deepEqual(audit.map(row => row.__meta.sender.accountId), [adminId, auth.accountId])
+  if (shots) {
+    for (const locale of ['en', 'zh-CN']) for (const mobile of [false, true]) {
+      const name = `${mobile ? 'mobile' : 'desktop'}-${locale}`
+      const reader = await variant(context, locale, mobile)
+      await reader.waitForFunction(() => document.querySelectorAll('[data-user-message-source]').length === 2)
+      await shot(reader, `guest-${name}`)
+      await reader.close()
+      const owner = await variant(admin.browserContext(), locale, mobile)
+      await openShare(owner, 'brief', locale)
+      await owner.type('#setup-member-value', 'Carol')
+      if (!mobile) await owner.waitForSelector('[data-session-list-loading]', { hidden: true })
+      await shot(owner, `share-${name}`)
+      await owner.click('#member-recipient')
+      await (await owner.waitForSelector(`[data-select-option="${auth.accountId}"]`, { visible: true })).click()
+      await owner.waitForSelector('#setup-member-value', { hidden: true })
+      await shot(owner, `share-existing-${name}`)
+      await owner.close()
+    }
+    await admin.evaluate(() => localStorage.removeItem('foxwarm_locale_v1'))
+    await admin.reload()
+    await waitForWebUiReady(admin)
+  }
+  await openShare(admin, 'brief', 'en')
+  await chooseSelectOption(admin, '#member-recipient', auth.accountId)
+  await guest.evaluate(async () => {
+    const reader = (await fetch('./api/sessions/review/stream')).body.getReader()
+    let initial = ''
+    while (!initial.includes('session-state')) {
+      const { done, value } = await reader.read()
+      if (done) throw new Error('Missing initial SSE state')
+      initial += new TextDecoder().decode(value)
+    }
+    window.streamClosed = false
+    void (async () => {
+      try { while (!(await reader.read()).done) {} } catch {} finally { window.streamClosed = true }
+    })()
+  })
+  await saved(admin)
+  await guest.waitForFunction(() => window.streamClosed, { timeout: 10000 })
+  assert.equal(await guest.evaluate(async () => (await fetch('./api/auth/session')).status), 401)
+  const result = await admin.evaluate(async () => (await fetch('./api/setup/members')).json())
+  assert.deepEqual(result.members.find(row => row.account.id === auth.accountId).sessions, ['review', 'brief'])
+  await context.close()
 }
 
 test('account origin, operator approval, grant sign-in and the WebUI with real processes', { skip: missing, timeout: 600_000 }, async () => {
@@ -288,10 +411,9 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await page.keyboard.press('Escape')
     await page.waitForSelector('[data-channel-dialog]', { hidden: true })
 
-    // Management › Members: the signed-in account, an invitation, and the last member kept.
+    // Management › Members: the signed-in account, an invitation, and the last administrator kept.
     await chooseManagementSection(page, 'members')
     await page.waitForSelector(`[data-member="${session.accountId}"] [data-member-you]`, { timeout: 30000 })
-    await page.type('#setup-member-value', 'Dev')
     await page.click('[data-management-open-beside]')
     await page.waitForSelector('[data-management-center="detached"] [data-setup-members]')
     await page.evaluate(() => { location.hash = 'tab/manage:members' })
@@ -299,14 +421,18 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     assert.equal(await page.$$eval('[data-setup-members]', panels => panels.length), 1)
     await page.click('[data-management-move-back]')
     await page.waitForSelector('[data-management-center="center"] [data-setup-members]')
-    assert.equal(await page.$eval('#setup-member-value', input => input.value), 'Dev')
-    await page.click('[data-setup-members] form button[type=submit]')
+    await page.click('[data-invite-member]')
+    await page.waitForSelector('[data-member-dialog="invite"]')
+    await chooseSelectOption(page, '#member-role', 'admin')
+    await page.type('#setup-member-value', 'Dev')
+    await page.click('[data-form-dialog-submit]')
     await page.waitForSelector('[data-invite]')
     assert.match(await page.$eval('[data-invite]', element => element.textContent), /GitHub · dev/)
     const removeSelf = answerConfirm(page, true)
     await page.click(`[data-member="${session.accountId}"] button`)
+    await (await page.waitForSelector('[data-context-menu-key="remove"]')).click()
     assert.equal(await removeSelf, members.text('members.removeSelfTitle'))
-    await page.waitForFunction(text => document.querySelector('[data-setup-members] > section > [role=alert]')?.textContent === text, { timeout: 30000 }, members.text('members.error.lastMember'))
+    await page.waitForFunction(text => document.querySelector('[data-setup-members] > section > [role=alert]')?.textContent === text, { timeout: 30000 }, members.text('members.error.lastAdmin'))
     await shot(page, 'real-setup-members')
 
     // Sign-out is offered in the mobile tools menu as well (shown here in Chinese).
@@ -373,6 +499,12 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     assert.match(second.value, /^fwlogin_/)
     assert.notEqual(second.value, first.value)
     assert.deepEqual(front.oauth.tokens, ['alice'], 'one provider round trip')
+
+    await waitForWebUiReady(page)
+    await fetch(env.mockUrl + '/__drill/script', { method: 'POST', body: JSON.stringify({ key: 'unknown', rounds: [
+      { text: 'Yes. Which parts should we double-check?' }, { text: 'Thanks, David. I’ll check the links and headings.' },
+    ] }) })
+    await shareWithGuest(browser, front, page, session.accountId)
 
     // A space the account doesn't belong to.
     await page.goto(`https://${APEX}/signin?provider=github&tenant=nosuch`)

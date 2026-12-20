@@ -1064,8 +1064,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         if (members === undefined) return <SetupLoadState error={null} onRetry={() => {}} />
         if (!members) return <p className="p-5 text-sm text-fw-text-muted">{t('management.members.unavailable')}</p>
         return <section id="setup-panel-members" data-setup-section="members" className={sectionClass}>
-          <ManagementSectionActions>{refreshAction('members')}</ManagementSectionActions>
-          <div className="w-full max-w-5xl"><MembersPanel refreshRequest={panelRefresh.members || 0} /></div>
+          <div className="w-full max-w-5xl"><MembersPanel headerActions={refreshAction('members')} refreshRequest={panelRefresh.members || 0} /></div>
         </section>
       case 'transfers':
         return <section id="setup-panel-transfers" data-setup-section="transfers" className={sectionClass}>

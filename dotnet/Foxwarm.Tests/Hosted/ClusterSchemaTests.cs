@@ -265,6 +265,7 @@ public sealed class ClusterSchemaTests
         Assert.Equal(PostgresServer.AccountsRole, await RunAsync(service, "SELECT accounts_role FROM schema_info"));
         await RunAsync(service, "SELECT tenant_id,name,state FROM tenants");
         foreach (var sql in new[] { "SELECT settings FROM tenants", "SELECT * FROM operator_credentials", "SELECT * FROM tenant_login_tokens",
+            "SELECT * FROM tenant_member_scopes", "SELECT * FROM foxwarm_member_access(gen_random_uuid())",
             "SELECT * FROM tenant_auth", "SELECT * FROM config_documents", "UPDATE account_applications SET state='approved'",
             "INSERT INTO tenant_members DEFAULT VALUES", "SELECT foxwarm_members()" })
             Assert.Equal("42501", (await RefusedAsync(service, "SET foxwarm.tenant='1'; " + sql)).SqlState);

@@ -45,9 +45,12 @@ internal static class TurnInitiator
     internal static ToolEffectInitiator? FromInput(long seq, JsonObject message)
     {
         if (message["__meta"]?[InputSender.Field] is JsonObject sender)
-            return SessionWait.Text(sender["kind"]) == "identity"
-                ? new(seq, "identity", SessionWait.Text(sender["id"]))
-                : new(seq, "administrator", null);
+            return SessionWait.Text(sender["kind"]) switch
+            {
+                "identity" => new(seq, "identity", SessionWait.Text(sender["id"])),
+                "administrator" => new(seq, "administrator", null),
+                _ => new(seq, "user", "webui"),
+            };
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
         {
             var text = SessionWait.Text(part["system"]) ?? SessionWait.Text(part["text"]);

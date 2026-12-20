@@ -55,14 +55,14 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
                 await next();
         });
 
-    public void Register(WebApplication app)
+    public void Register(WebApplication app, WebUiAccess access)
     {
         if (signInMethods)
             app.MapGet(
                 "/api/auth/methods",
                 () => AccountServer.Json(accounts?.Methods() ?? new JsonObject { ["hosted"] = true })
             );
-        accounts?.Register(app);
+        accounts?.Register(app, access);
     }
 
     public bool IsPublicAuthRoute(HttpRequest request) =>
@@ -77,7 +77,7 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
     public async ValueTask<HttpLogin?> TryLoginAsync(HttpContext context)
     {
         if (accounts is not null && await accounts.AuthenticateAsync(context) is { } login)
-            return new(BrowserPrincipal.Account(login.Account), login.FromCookie, login);
+            return new(login.Principal, login.FromCookie, login, login.Digest, () => !login.Revoked);
         return null;
     }
 

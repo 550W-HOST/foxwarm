@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 
@@ -67,7 +67,12 @@ const shown = (page, question) => page.evaluate(question => {
 let failed = false
 try {
   // Commands need a decision; only the approval case runs one.
-  await writeFile(join(fixture.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-exec\n    action: ask\n    reason: Commands need a decision.\n    tool: {source: node, name: exec}\n')
+  await appendFile(join(fixture.data, 'state/config.yaml'), `access:
+  identities:
+    reviewer: {token: synthetic-reviewer, surfaces: {webui: {sessions: [question-approval]}}}
+    reader: {token: synthetic-reader, surfaces: {webui: {sessions: [question-approval]}}}
+`)
+  await writeFile(join(fixture.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-exec\n    action: ask\n    reason: Commands need a decision.\n    tool: {source: node, name: exec}\n    approval: {approvers: [reviewer]}\n')
   await fixture.start()
   const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'question-wait' })
   assert.equal(created.status, 200)
@@ -156,6 +161,19 @@ try {
     const seen = await shown(page, SHIP)
     return seen.card?.status === 'open' && !seen.card.text.includes('Waiting for your answer') && seen
   }, 'live wait end beside the approval', 15_000).catch(async error => { console.error(JSON.stringify(await shown(page, SHIP))); throw error })
+
+  // A named identity can decide; another participant can only answer the question.
+  const as = (id, path, body) => fetch(fixture.origin + approvalRoute + path, {
+    method: body ? 'POST' : 'GET', headers: { authorization: `Bearer synthetic-${id}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const decision = '/approvals/' + encodeURIComponent(stillPending.approvals.find(item => item.status === 'pending').id)
+  assert.equal((await as('reader', decision, { decision: 'reject' })).status, 403)
+  assert.equal((await as('reviewer', decision, { decision: 'reject' })).status, 202)
+  const answer = '/questions/' + stillPending.questions.find(item => item.status === 'open').id + '/answer'
+  assert.equal((await as('reader', answer, { answers: [{ text: 'Tomorrow.' }] })).status, 202)
+  assert.equal((await as('reviewer', answer, { answers: [{ text: 'Today.' }] })).status, 409)
+  await until(async () => (await (await as('reviewer', '/history')).json()).messages.some(row =>
+    row.__meta?.author?.displayName === 'reader' && !row.__meta.sender && row.parts.some(part => part.system?.includes('sender="reader"'))), 'attributed answer')
 
   // One batch: a waited ask and a command that needs a decision. While the command waits, the
   // Session is busy and the ask's wait is declared; rejecting the command fails the batch, which

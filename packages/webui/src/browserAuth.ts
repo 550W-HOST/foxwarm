@@ -52,7 +52,7 @@ export async function recoverBrowserCookie(signal: AbortSignal, canNavigate: () 
     const response = await fetch('./api/auth/session', { credentials: 'same-origin', cache: 'no-store', signal })
     if (!response.ok) return
     const payload = await response.json()
-    if (payload?.role !== 'admin' && payload?.role !== 'webui') return
+    if (payload?.role !== 'admin' && payload?.role !== 'webui' && payload?.role !== 'guest') return
     if (signal.aborted || !canNavigate()) return
     renewAuthenticatedBrowserCookie()
     sessionStorage.setItem(key, '1')

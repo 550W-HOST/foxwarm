@@ -51,6 +51,17 @@ test('WebUI identity input shows the identity after WebUI', () => {
   assert.deepEqual(displayOf(message), { text: 'WebUI · guest-1' })
 })
 
+test('account messages show the admission snapshot even without private sender evidence', () => {
+  const author = { displayName: 'Ada', avatarUrl: 'https://example.test/avatar.png' }
+  for (const sender of [undefined, { kind: 'administrator', accountId: 'private' }, { kind: 'account', accountId: 'private' }]) {
+    assert.deepEqual(displayOf({ ...webuiEnvelope(), __meta: { author, sender } }), { text: 'WebUI · Ada', avatarUrl: author.avatarUrl })
+  }
+  for (const fallback of ['member', 'guest']) {
+    const message = { ...webuiEnvelope(), __meta: { author: { fallback } } }
+    assert.deepEqual(displayOf(message), { text: fallback === 'guest' ? 'WebUI · Guest' : 'WebUI · Member' })
+  }
+})
+
 test('WebUI input without sender evidence shows nothing', () => {
   assert.equal(displayOf(webuiEnvelope()), null)
   const split = {

@@ -2260,6 +2260,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             )}
             <SessionUiSettingsMenu
               mobile={mobileUi}
+              session={sessionRecord ? { id: sessionRecord.id, agent: sessionRecord.agent, aliases: sessionRecord.aliases, displayName: sessionDisplayName || sessionRecord.displayName } : undefined}
               onFind={() => activateSearch()}
               onOpenCode={onOpenCode}
               onOpenTerminal={onOpenTerminal}

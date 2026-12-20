@@ -220,11 +220,19 @@ internal static class SessionBoundary
     internal static IReadOnlyList<JsonObject> ChannelInput(
         IReadOnlyList<JsonObject> parts,
         string platform,
-        TimeZoneInfo? zone = null
+        TimeZoneInfo? zone = null,
+        JsonObject? author = null
     )
     {
+        var sender = "";
+        if (author is not null)
+        {
+            var label = SessionWait.Text(author["displayName"])
+                ?? (SessionWait.Text(author["fallback"]) == "guest" ? "Guest" : "Member");
+            sender = $" sender=\"{Escape(label)}\"";
+        }
         var opening =
-            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\" time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"direct user message via channel\">";
+            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\"{sender} time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"direct user message via channel\">";
         if (parts.All(part => part.Count == 1 && SessionWait.Text(part["text"]) is not null))
             return
             [

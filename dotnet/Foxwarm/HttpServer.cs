@@ -313,7 +313,9 @@ internal sealed class HttpServer
                 using var lease = login?.Lease;
                 var principal = admin ? BrowserPrincipal.Instance : login?.Principal;
                 var scoped = principal is null && WebUiEnabled ? access.Authenticate(context) : null;
-                if (scoped is not null) principal = BrowserPrincipal.Identity(scoped.IdentityId);
+                if (scoped is not null) principal = scoped.Principal;
+                if (login is { Principal.Administrator: false } account)
+                    scoped = access.Scope(context, account.Principal, Convert.ToHexString(account.Digest), account.FromCookie, account.Current);
                 if (principal is not null) context.Features.Set(principal);
                 if ((adminCookie || login?.FromCookie == true || scoped?.FromCookie == true)
                     && (context.WebSockets.IsWebSocketRequest || context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE")
@@ -323,7 +325,6 @@ internal sealed class HttpServer
                     await context.Response.WriteAsync("Cross-origin request refused.");
                     return;
                 }
-                var valid = principal?.Role == "admin" || scoped is not null;
                 var staticEntry =
                     WebUiEnabled
                     && distRoot is not null
@@ -334,7 +335,7 @@ internal sealed class HttpServer
                         || context.Request.Path == "/login.html"
                         || context.Request.Path.StartsWithSegments("/assets")
                     );
-                if (staticEntry && (!valid || context.Request.Path == "/login.html"))
+                if (staticEntry && (principal is null || context.Request.Path == "/login.html"))
                 {
                     context.Response.ContentType = "text/html; charset=utf-8";
                     context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'self'";
@@ -343,7 +344,7 @@ internal sealed class HttpServer
                     return;
                 }
                 var resource = WebUiEnabled && Downloads.Authorizes(context);
-                if (!valid && !resource)
+                if (principal is null && !resource)
                 {
                     context.Response.StatusCode = 401;
                     await context.Response.WriteAsJsonAsync(
@@ -351,16 +352,14 @@ internal sealed class HttpServer
                     );
                     return;
                 }
+                if (!resource && !principal!.AllowsRoute(context))
+                {
+                    context.Response.StatusCode = 403;
+                    await context.Response.WriteAsJsonAsync(new JsonObject { ["error"] = "Forbidden" });
+                    return;
+                }
                 if (scoped is not null && !resource)
                 {
-                    if (!WebUiAccess.BrowserRoute(context))
-                    {
-                        context.Response.StatusCode = 403;
-                        await context.Response.WriteAsJsonAsync(
-                            new JsonObject { ["error"] = "Forbidden" }
-                        );
-                        return;
-                    }
                     try
                     {
                         if (WebUIChannel.RouteIdentity(context.Request) is { } requested)
@@ -438,7 +437,7 @@ internal sealed class HttpServer
                 await next();
             });
         }
-        authentication?.Register(app);
+        authentication?.Register(app, access);
         if (signInEnabled)
         {
             app.MapPost(

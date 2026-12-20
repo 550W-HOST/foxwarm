@@ -4,7 +4,7 @@ import { getConversationInputKind } from './conversationInput'
 
 /** Where one direct user message came from, read from its trusted channel envelope and sender meta. */
 export type UserMessageSource =
-  | { kind: 'webui'; identityId: string }
+  | { kind: 'webui'; name: string; avatarUrl?: string }
   | {
     kind: 'channel'
     channelType: string
@@ -16,6 +16,7 @@ export type UserMessageSource =
 
 export interface UserMessageSourceDisplay {
   text: string
+  avatarUrl?: string
   /** Channel conversation and target identifiers, shown on hover. */
   title?: string
 }
@@ -60,11 +61,7 @@ export function qqGroupContextText(parts: Message['parts'], text?: string): stri
   return items.join('\n')
 }
 
-/**
- * Reads only the outer channel envelope. WebUI input has a source only when administrator-only
- * `__meta.sender` names a scoped identity; administrator input, older input and scoped
- * projections (which strip the sender) have none.
- */
+/** Use the public snapshot at admission, with the old administrator-only identity evidence for earlier rows. */
 export function getUserMessageSource(message: Message): UserMessageSource | null {
   if (message.role !== 'user') return null
   const attrs = channelEnvelope(message)
@@ -72,9 +69,14 @@ export function getUserMessageSource(message: Message): UserMessageSource | null
   const channelType = attrs.channelType?.trim()
   if (!channelType) return null
   if (channelType === 'webui') {
+    const author = message.__meta?.author
+    if (author) {
+      const name = author.displayName || t(author.fallback === 'guest' ? 'members.guest' : 'members.member')
+      return { kind: 'webui', name, avatarUrl: author.avatarUrl }
+    }
     const sender = message.__meta?.sender
     const id = sender && typeof sender === 'object' && sender.kind === 'identity' && typeof sender.id === 'string' ? sender.id.trim() : ''
-    return id ? { kind: 'webui', identityId: id } : null
+    return id ? { kind: 'webui', name: id } : null
   }
   return {
     kind: 'channel',
@@ -100,7 +102,10 @@ const channelTypeLabel = (type: string): string => {
 
 /** The visible source line; null when the message has nothing worth showing. */
 export function formatUserMessageSource(source: UserMessageSource): UserMessageSourceDisplay | null {
-  if (source.kind === 'webui') return { text: `${t('timeline.source.webui')} · ${source.identityId}` }
+  if (source.kind === 'webui') return {
+    text: `${t('timeline.source.webui')} · ${source.name}`,
+    ...(source.avatarUrl?.startsWith('https://') ? { avatarUrl: source.avatarUrl } : {}),
+  }
   const typeLabel = channelTypeLabel(source.channelType)
   const parts = [typeLabel]
   const instance = source.channelInstanceId

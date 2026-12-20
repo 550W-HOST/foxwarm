@@ -70,7 +70,7 @@ const content = popupTarget
         ? <EmbeddedSetupApp target={embeddedTarget} />
     : <WebUiModeRoot />
 
-type AuthSession = { role: 'webui'; identityId: string; sessionIds: string[] } | { role: 'admin' }
+type AuthSession = { role: 'webui' | 'guest'; sessionIds: string[] } | { role: 'admin' }
 
 function AuthenticatedWebUiRoot() {
   const { t } = useI18n()
@@ -83,10 +83,14 @@ function AuthenticatedWebUiRoot() {
       return response.json()
     }).then(data => {
       if (!active) return
-      if (data?.role === 'webui' && Array.isArray(data.sessionIds) && typeof data.identityId === 'string') {
+      if (Array.isArray(data?.sessionIds) && (data.role === 'webui' && typeof data.identityId === 'string' || data.role === 'guest' && typeof data.accountId === 'string')) {
         renewAuthenticatedBrowserCookie()
         if (modeRoot) rememberBootRoot('identity')
-        setAuth({ role: 'webui', identityId: data.identityId, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
+        if (data.role === 'guest') {
+          setAccountLogin(data.accountId, data.account)
+          rememberCloudSpace(true)
+        }
+        setAuth({ role: data.role, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
         setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null, data.account)
@@ -103,7 +107,7 @@ function AuthenticatedWebUiRoot() {
   // The preview entry page signs in at its own URL, which keeps the preview to continue to.
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>{t('login.again')}</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}{(previewEnter || auth.role === 'webui' || !modeRoot) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}{(previewEnter || auth.role !== 'admin' || !modeRoot) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

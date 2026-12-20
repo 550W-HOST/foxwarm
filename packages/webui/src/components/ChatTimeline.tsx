@@ -1138,7 +1138,10 @@ const MessageRow = memo(function MessageRow({
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
-          {userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 max-w-full [overflow-wrap:anywhere] text-right text-[11px] leading-4 text-fw-text-subtle">{userSource.text}</div>}
+          {userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 flex max-w-full items-center justify-end gap-1.5 text-right text-fw-small leading-4 text-fw-text-muted">
+            {userSource.avatarUrl && <img src={userSource.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4 shrink-0 rounded-full object-cover" onError={event => { event.currentTarget.hidden = true }} />}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{userSource.text}</span>
+          </div>}
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
           {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>

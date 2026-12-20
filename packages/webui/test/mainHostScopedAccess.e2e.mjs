@@ -129,6 +129,10 @@ try {
   assert(!await exists(aUpload.body.path)); assert(await exists(bUpload.body.path))
   const history = await alice('GET', route('chat') + '/history'); assert.equal(history.body.persistentMemorySnapshot, null); assert(!JSON.stringify(history).includes('PRIVATE-PROMPT-SNAPSHOT')); assert(!('parentSessionId' in history.body.session)); assert(history.body.session.runtimeState)
   assert.equal((await admin('GET', route('chat') + '/history')).body.persistentMemorySnapshot.includes('PRIVATE-PROMPT-SNAPSHOT'), true)
+  const identityMessage = history.body.messages.find(row => row.__meta?.author?.displayName === 'alice')
+  assert.ok(identityMessage)
+  assert.equal(identityMessage.__meta.sender, undefined)
+  assert.ok(requests.some(request => request.input.some(row => row.content?.some?.(part => part.text?.includes('channelType="webui" sender="alice"')))))
 
   // A real held input body, held multipart upload, WS and SSE are all in flight at rotation.
   const aliceWs = await ws(aliceToken, 'chat'), bobWs = await ws('synthetic-bob', 'chat')
@@ -200,6 +204,12 @@ try {
   assert.equal((await admin('POST', '/api/sessions', { agentId: 'main', sessionId: 'installer' })).status, 200)
   assert.equal((await admin('POST', route('installer') + '/message', { text: 'INSTALL-ACCESS' })).status, 202)
   const installed = await complete('installer', 'INSTALL-DONE')
+  const instanceMessage = installed.messages.find(row => row.parts.some(part => part.system?.includes('INSTALL-ACCESS')))
+  assert.equal(instanceMessage.__meta.author, undefined)
+  const time = instanceMessage.parts.find(part => part.system?.includes('INSTALL-ACCESS')).system.match(/time="([^"]+)"/)[1]
+  const original = `<foxwarm-message type="channel" channelType="webui" time="${time}" hint="direct user message via channel" seq="1">\nINSTALL-ACCESS\n</foxwarm-message>`
+  const wire = requests.flatMap(request => request.input).flatMap(row => row.content ?? []).find(part => part.text?.includes('INSTALL-ACCESS')).text
+  assert.deepEqual(Buffer.from(wire), Buffer.from(original))
   const installation = installed.messages.flatMap(row => row.parts).find(part => part.functionResponse?.tool_use_id === 'install-access').functionResponse.response
   assert(JSON.stringify(installation).includes('access.identities')); assert(JSON.stringify(installation).includes('access.surfaces.mcp'))
   assert.equal((await api('synthetic-mcp-only', 'GET', '/api/auth/session')).status, 401)

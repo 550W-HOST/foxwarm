@@ -227,7 +227,18 @@ public sealed class AccountProcessTests
         var pendingInvite = (await Invite("github", "dev")).Json["id"];
         Assert.Equal(409, (await Invite("github", "DEV")).Status);
         Assert.Equal(204, (await Api(first, members + "/invites/" + pendingInvite, "DELETE")).Status);
-        Assert.Equal(201, (await Invite("github", "DEV")).Status);
+        const string chat = "shared-chat";
+        const string other = "other-chat";
+        foreach (var name in new[] { chat, other })
+        {
+            var created = await Api(first, "/sessions", "POST", new JsonObject { ["agentId"] = "main", ["sessionId"] = name }.ToJsonString());
+            Assert.True(created.Status is 200 or 201, created.Text);
+        }
+        const string guestScope = """{"role":"guest","sessions":["shared-chat"]}""";
+        Assert.Equal(409, (await Api(first, members + "/" + aliceId, "PATCH", guestScope)).Status);
+        Assert.Equal(400, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["*"]}""")).Status);
+        Assert.Equal(201, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["shared-chat"]}""")).Status);
+        Assert.Equal(chat, (string?)(await Api(first, members)).Json["invites"]![0]!["sessions"]![0]);
         Assert.Equal(201, (await Invite("google", "guest@EXAMPLE.test")).Status);
         var (wrong, preauth) = await Start("google", "wrongnonce");
         Assert.Equal(502, (await Account(wrong, preauth)).Status);
@@ -245,7 +256,57 @@ public sealed class AccountProcessTests
         Assert.Equal(204, (await Call(accountsPort, Apex, "POST", "/api/signout", google, origin: "https://" + Apex)).Status);
         Assert.Equal(401, (await Account("/api/me", google)).Status);
         var developer = await SignIn("github", "dev", target);
-        Assert.Equal(200, (await Exchange(developer.Grant)).Status);
+        var guest = (string)(await Exchange(developer.Grant)).Json["loginToken"]!;
+        var auth = (await Api(guest)).Json;
+        Assert.Equal("guest", (string?)auth["role"]);
+        Assert.False((bool)auth["features"]!["setup"]!);
+        Assert.Equal(chat, (string?)Assert.Single(auth["sessionIds"]!.AsArray()));
+        Assert.Equal(chat, (string?)Assert.Single(auth["sessions"]!.AsArray()));
+        var guestId = (string)auth["accountId"]!;
+        Assert.Equal(chat, (string?)Assert.Single((await Api(guest, "/sessions")).Json["sessions"]!.AsArray())!["id"]);
+        Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/history")).Status);
+        Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/questions")).Status);
+        foreach (var denied in new[] { members, "/setup/status", "/setup/secrets", "/setup/authorization", "/agents", "/agent-transfers",
+            "/models", "/commands", "/tasks", "/timers", "/webhooks", "/proposals", "/usage", "/platform-usage", "/nodes",
+            "/previews", "/vscode-web/fs/workspace-roots", "/vscode-web/fs/read-file", "/terminals", "/terminals/stream", "/asr/stream",
+            "/webui/logs", "/webui/settings", "/history/search", "/session-list/sidebar", $"/sessions/{other}/history",
+            $"/sessions/{other}/stream", $"/sessions/{chat}/state", $"/sessions/{chat}/approvals/example" })
+            Assert.True((await Api(guest, denied)).Status == 403, denied);
+        foreach (var denied in new[] { "/sessions", "/upload?sessionId=" + other, "/previews/grant", "/download/sign", members + "/invites",
+            $"/sessions/{chat}/model", $"/sessions/{chat}/stop", $"/sessions/{chat}/approvals/example", $"/sessions/{other}/message" })
+            Assert.True((await Api(guest, denied, "POST", "{}")).Status == 403, denied);
+        Assert.Equal(403, (await Api(guest, $"/sessions/{chat}/message", "POST", """{"text":"/stop"}""")).Status);
+        Assert.Equal(202, (await Api(guest, $"/sessions/{chat}/message", "POST", """{"text":"From Dev"}""")).Status);
+        using (var live = new ClientWebSocket())
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        {
+            live.Options.SetRequestHeader("Host", Tenant);
+            live.Options.SetRequestHeader("Cookie", "foxwarm_token=" + guest);
+            await live.ConnectAsync(new Uri($"ws://127.0.0.1:{replica.FrontPort}/base/api/webui/stream"), timeout.Token);
+            var subscribe = """{"type":"set-subscriptions","revision":1,"sessionListActive":false,"sessionListIds":[],"sessionIds":["shared-chat"]}""";
+            await live.SendAsync(Encoding.UTF8.GetBytes(subscribe), WebSocketMessageType.Text, true, timeout.Token);
+            var frames = new byte[32768];
+            var data = "";
+            while (!data.Contains("subscriptions-applied"))
+            {
+                var frame = await live.ReceiveAsync(new ArraySegment<byte>(frames), timeout.Token);
+                Assert.Equal(WebSocketMessageType.Text, frame.MessageType);
+                data += Encoding.UTF8.GetString(frames, 0, frame.Count);
+            }
+            Assert.DoesNotContain(other, data);
+            Assert.Equal(204, (await Api(first, members + "/" + guestId, "PATCH", """{"role":"guest","sessions":["main/*"]}""")).Status);
+            try
+            {
+                while ((await live.ReceiveAsync(new ArraySegment<byte>(frames), timeout.Token)).MessageType != WebSocketMessageType.Close) { }
+            }
+            catch (WebSocketException) { }
+        }
+        Assert.Equal(401, (await Api(guest)).Status);
+        var devCookie = developer.Cookie("__Host-foxwarm_account");
+        var renewed = (string)(await Exchange((await Account("/api/spaces/alpha/enter", devCookie)).Grant)).Json["loginToken"]!;
+        Assert.Equal(200, (await Api(renewed, $"/sessions/{other}/history")).Status);
+        Assert.Equal(204, (await Api(first, members + "/" + guestId, "PATCH", """{"role":"admin"}""")).Status);
+        Assert.Equal(401, (await Api(renewed)).Status);
         var listed = (await Api(first, members)).Json;
         Assert.Equal(3, listed["members"]!.AsArray().Count);
         Assert.Empty(listed["invites"]!.AsArray());

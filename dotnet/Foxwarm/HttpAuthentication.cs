@@ -15,7 +15,7 @@ internal interface IHttpAuthentication
     HttpPublicHost? PublicHost { get; }
 
     void UseReservedPaths(WebApplication app);
-    void Register(WebApplication app);
+    void Register(WebApplication app, WebUiAccess access);
     bool IsPublicAuthRoute(HttpRequest request);
     bool HasLoginCandidate(HttpRequest request);
     bool LooksLikeLoginToken(string candidate);
@@ -50,4 +50,6 @@ internal sealed record HttpPublicHost(
     string Identity
 );
 
-internal readonly record struct HttpLogin(BrowserPrincipal Principal, bool FromCookie, IDisposable Lease);
+internal readonly record struct HttpLogin(
+    BrowserPrincipal Principal, bool FromCookie, IDisposable Lease, byte[] Digest, Func<bool> Current
+);

@@ -37,6 +37,52 @@ public sealed class TenantAccountsTests
     }
 
     [Fact]
+    public async Task DemotionAndRemovalShareLastAdministratorProtectionEvenWithGuests()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var tenant = await db.TenantIdAsync();
+        var app = new TenantDb(db.OpenApp(), tenant, await db.TakeLeaseAsync(tenant));
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var guest = Guid.NewGuid();
+        await db.ExecuteOwnerAsync($"""
+            INSERT INTO accounts(account_id,display_name) VALUES ('{first}','first'),('{second}','second'),('{guest}','guest');
+            INSERT INTO tenant_members(tenant_id,account_id,role) VALUES ({tenant},'{first}','admin'),({tenant},'{second}','admin'),({tenant},'{guest}','guest')
+            """);
+        Task<string> Change(Guid id, string? role) => app.WriteAsync(async (tx, ct) =>
+        {
+            await using var command = tx.Command("SELECT foxwarm_change_member($1,$2,ARRAY['main/*'],NULL)", id, role);
+            return (string)(await command.ExecuteScalarAsync(ct))!;
+        });
+        var outcomes = await Task.WhenAll(Change(first, "guest"), Change(second, null));
+        Assert.Single(outcomes, outcome => outcome == "last");
+        var members = JsonNode.Parse(app.Write(tx => (string)tx.Scalar("SELECT foxwarm_members()::text")!))!["members"]!.AsArray();
+        var remaining = Assert.Single(members, item => (string?)item!["role"] == "admin");
+        Assert.Equal("last", await Change(Guid.Parse((string)remaining!["account"]!["id"]!), "guest"));
+    }
+
+    [Fact]
+    public async Task SharingAddsOnlyTheNewSessionToTheCurrentGrant()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var tenant = await db.TenantIdAsync();
+        var app = new TenantDb(db.OpenApp(), tenant, await db.TakeLeaseAsync(tenant));
+        var account = Guid.NewGuid();
+        var admin = Guid.NewGuid();
+        await db.ExecuteOwnerAsync($"""
+            INSERT INTO accounts(account_id,display_name) VALUES ('{account}','Guest'),('{admin}','Admin');
+            INSERT INTO tenant_members(tenant_id,account_id) VALUES ({tenant},'{account}'),({tenant},'{admin}')
+            """);
+        string Share(string id) => app.Write(tx => (string)tx.Scalar("SELECT foxwarm_change_member($1,NULL,NULL,NULL,$2)", account, id)!);
+        Assert.Equal("unchanged", Share("first"));
+        app.Write(tx => tx.Scalar("SELECT foxwarm_change_member($1,'guest',ARRAY['first','second'],NULL)", account));
+        app.Write(tx => tx.Scalar("SELECT foxwarm_change_member($1,'guest',ARRAY['second'],NULL)", account));
+        Assert.Equal("changed", Share("third"));
+        Assert.Equal("unchanged", Share("third"));
+        Assert.Equal(["second", "third"], app.Write(tx => (string[])tx.Scalar("SELECT sessions FROM foxwarm_member_access($1)", account)!));
+    }
+
+    [Fact]
     public async Task TokenActivityIsHourlyIdleExpiryIsAuthoritativeAndConcurrentRemovalsKeepOneAdmin()
     {
         await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
@@ -59,7 +105,7 @@ public sealed class TenantAccountsTests
         {
             Assert.Equal(first, live!.Account);
             Assert.Equal(creation, Activity());
-            context.Features.Set(BrowserPrincipal.Account(first));
+            context.Features.Set(live.Principal);
             var sender = WebUiAccess.Sender(context.Request);
             Assert.Equal("administrator", (string?)sender["kind"]);
             Assert.Equal(first.ToString(), (string?)sender["accountId"]);

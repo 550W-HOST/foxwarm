@@ -33,7 +33,7 @@ function freshApi(accounts = true) {
     requests: [],
     members: [
       { account: alice, role: 'admin', addedAt: '2026-12-10T08:00:00+00:00', addedBy: null },
-      { account: bob, role: 'admin', addedAt: '2026-12-12T08:00:00+00:00', addedBy: alice.id },
+      { account: bob, role: 'guest', sessions: ['studio/launch', 'research/*'], addedAt: '2026-12-12T08:00:00+00:00', addedBy: alice.id },
     ],
     invites: [{ id: '33333333-3333-4333-8333-333333333333', provider: 'github', value: 'carol', role: 'admin', createdAt: '2026-12-13T08:00:00+00:00', expiresAt: '2026-12-20T08:00:00+00:00', createdBy: alice.id }],
     refuse: null,
@@ -75,6 +75,8 @@ before(async () => {
     for await (const chunk of request) body += chunk
     if (path.startsWith('/api/setup/members') || path === '/api/auth/methods') api.requests.push({ method: request.method, path, body })
     if (path === '/api/auth/methods') return api.accounts ? json(response, 200, { accountsUrl: 'https://cloud.example.test', tenant: 'alpha', providers: ['github', 'google'] }) : json(response, 401, { error: 'Unauthorized' })
+    if (path === '/api/session-list/search') return json(response, 200, { sessions: [{ id: 'studio/brief', displayName: 'Design brief' }] })
+    if (path === '/api/agents') return json(response, 200, { agents: [{ id: 'news' }] })
     if (path.startsWith('/api/setup/members')) {
       if (!api.accounts) return json(response, 404, { error: 'Not found' })
       if (api.refuse) { const [status, code] = api.refuse; api.refuse = null; return json(response, status, { code, error: code }) }
@@ -87,11 +89,12 @@ before(async () => {
       }
       if (request.method === 'POST') {
         const invite = JSON.parse(body)
-        api.invites.push({ id: '44444444-4444-4444-8444-444444444444', provider: invite.provider, value: invite.value.toLowerCase(), role: 'admin', createdAt: '2026-12-13T09:00:00+00:00', expiresAt: '2026-12-20T09:00:00+00:00', createdBy: alice.id })
+        api.invites.push({ id: '44444444-4444-4444-8444-444444444444', provider: invite.provider, value: invite.value.toLowerCase(), role: invite.role, sessions: invite.sessions, createdAt: '2026-12-13T09:00:00+00:00', expiresAt: '2026-12-20T09:00:00+00:00', createdBy: alice.id })
         return json(response, 201, { id: '44444444-4444-4444-8444-444444444444' })
       }
       const id = path.split('/').pop()
-      if (path.includes('/invites/')) api.invites = api.invites.filter(item => item.id !== id)
+      if (request.method === 'PATCH') Object.assign(api.members.find(item => item.account.id === id), JSON.parse(body))
+      else if (path.includes('/invites/')) api.invites = api.invites.filter(item => item.id !== id)
       else api.members = api.members.filter(item => item.account.id !== id)
       response.writeHead(204); response.end(); return
     }
@@ -115,7 +118,8 @@ async function open({ locale, mobile = false, accounts = true } = {}) {
   api = freshApi(accounts)
   const page = await browser.newPage()
   await page.emulateTimezone('Asia/Shanghai')
-  await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1100, height: 900 })
+  await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1440, height: 900 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: mobile ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }])
   await page.evaluateOnNewDocument((value) => {
     if (value) localStorage.setItem('foxwarm_locale_v1', value)
     else localStorage.removeItem('foxwarm_locale_v1')
@@ -130,10 +134,20 @@ const waitText = (page, selector, value) => page.waitForFunction((s, v) => docum
 async function shot(page, name) {
   if (!screenshotDir) return
   await page.waitForFunction(() => [...document.images].every(image => image.complete))
-  await page.screenshot({ path: `${screenshotDir}/${name}.png` })
+  await page.screenshot({ captureBeyondViewport: false, path: `${screenshotDir}/${name}.png` })
 }
 /** Answers the next confirmation, returning its message. */
 const confirmNext = (page, accept) => answerConfirm(page, accept)
+
+async function memberAction(page, id, action) {
+  await page.click(`[data-member="${id}"] button`)
+  await (await page.waitForSelector(`[data-context-menu-key="${action}"]`, { visible: true })).click()
+}
+
+async function openInvite(page) {
+  await page.click('[data-invite-member]')
+  await page.waitForSelector('[data-member-dialog="invite"]', { visible: true })
+}
 
 test('members and invitations list with the signed-in account marked, in both languages', async () => {
   for (const [locale, messages] of [['en', en], ['zh-CN', zh]])
@@ -147,7 +161,30 @@ test('members and invitations list with the signed-in account marked, in both la
         assert.match(await text(page, `[data-member="${alice.id}"]`), /GitHub · alice/)
         assert.equal(await page.$eval('[data-invite] .break-all', element => element.textContent), 'GitHub · carol')
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
-        await shot(page, `setup-members-${mobile ? 'mobile' : 'desktop'}-${locale}`)
+        const variant = `${mobile ? 'mobile' : 'desktop'}-${locale}`
+        await shot(page, `setup-members-${variant}`)
+        await memberAction(page, bob.id, 'edit')
+        await page.waitForSelector('[data-member-dialog="edit"]', { visible: true })
+        await shot(page, `edit-${variant}`)
+        await page.click('[data-member-scopes] li button')
+        await page.click('[data-form-dialog-submit]')
+        await page.waitForSelector('[data-member-dialog]', { hidden: true })
+        assert.deepEqual(api.members[1].sessions, ['research/*'])
+        await openInvite(page)
+        await page.type('#setup-member-value', 'david')
+        await page.type('[data-session-selector-input]', 'brief')
+        await (await page.waitForSelector('[data-session-option="studio/brief"]')).click()
+        await page.waitForSelector('[data-member-scopes] li')
+        await shot(page, `invite-${variant}`)
+        if (!mobile) {
+          await chooseSelectOption(page, '#member-scope-kind', 'agent')
+          await page.waitForSelector('#member-scope-agent:not(:disabled)')
+          await chooseSelectOption(page, '#member-scope-agent', 'news/*')
+        }
+        await page.click('[data-form-dialog-submit]')
+        await page.waitForSelector('[data-member-dialog]', { hidden: true })
+        assert.deepEqual(api.invites.at(-1).sessions, mobile ? ['studio/brief'] : ['studio/brief', 'news/*'])
+        assert.equal(api.invites.at(-1).role, 'guest')
       } finally { await page.close() }
     }
 })
@@ -156,25 +193,27 @@ test('inviting validates the handle, sends the provider and value, and shows ref
   const page = await open()
   try {
     await page.waitForSelector('[data-invite]')
+    await openInvite(page)
+    await chooseSelectOption(page, '#member-role', 'admin')
     await page.type('#setup-member-value', '@dave')
-    await page.click('[data-setup-members] form button[type=submit]')
-    await waitText(page, '[data-setup-members] form [role=alert]', en.text('members.error.invalidGithub'))
+    await page.click('[data-form-dialog-submit]')
+    await waitText(page, '[data-member-dialog] [role=alert]', en.text('members.error.invalidGithub'))
     await page.$eval('#setup-member-value', input => { input.select() })
     await page.keyboard.press('Backspace')
     await chooseSelectOption(page, '#setup-member-provider', 'google')
     await page.type('#setup-member-value', 'Dave@Example.test')
     api.refuse = [409, 'already_invited']
-    await page.click('[data-setup-members] form button[type=submit]')
-    await waitText(page, '[data-setup-members] form [role=alert]', en.text('members.error.alreadyInvited'))
+    await page.click('[data-form-dialog-submit]')
+    await waitText(page, '[data-member-dialog] [role=alert]', en.text('members.error.alreadyInvited'))
     await shot(page, 'setup-members-invite-error-desktop-en')
-    await page.click('[data-setup-members] form button[type=submit]')
+    await page.click('[data-form-dialog-submit]')
     await waitText(page, '[data-setup-members] [role=status]', en.text('members.invite.sent', { name: 'Google · dave@example.test' }))
-    assert.deepEqual(JSON.parse(api.requests.filter(r => r.method === 'POST').at(-1).body), { provider: 'google', value: 'Dave@Example.test' })
+    assert.deepEqual(JSON.parse(api.requests.filter(r => r.method === 'POST').at(-1).body), { provider: 'google', value: 'Dave@Example.test', role: 'admin', sessions: [] })
     await page.waitForFunction(() => document.querySelectorAll('[data-invite]').length === 2)
   } finally { await page.close() }
 })
 
-test('cancelling and removing ask first; the last member is protected', async () => {
+test('cancelling and removing ask first; the last administrator is protected', async () => {
   const page = await open()
   try {
     await page.waitForSelector('[data-invite]')
@@ -190,16 +229,16 @@ test('cancelling and removing ask first; the last member is protected', async ()
     assert.ok(api.requests.some(r => r.method === 'DELETE' && r.path === `/api/setup/members/invites/${invite}`))
 
     question = confirmNext(page, true)
-    await page.click(`[data-member="${bob.id}"] button`)
+    await memberAction(page, bob.id, 'remove')
     assert.equal(await question, en.text('members.removeTitle'))
     await waitText(page, '[data-setup-members] [role=status]', en.text('members.removed', { name: 'bob@example.test' }))
     await page.waitForFunction(id => !document.querySelector(`[data-member="${id}"]`), {}, bob.id)
 
-    api.refuse = [409, 'last_member']
+    api.refuse = [409, 'last_admin']
     question = confirmNext(page, true)
-    await page.click(`[data-member="${alice.id}"] button`)
+    await memberAction(page, alice.id, 'remove')
     assert.equal(await question, en.text('members.removeSelfTitle'))
-    await waitText(page, '[data-setup-members] > section > [role=alert]', en.text('members.error.lastMember'))
+    await waitText(page, '[data-setup-members] > section > [role=alert]', en.text('members.error.lastAdmin'))
     await shot(page, 'setup-members-last-member-desktop-en')
   } finally { await page.close() }
 })
@@ -208,11 +247,11 @@ test('a Chinese refusal and the absence of Members without account sign-in', asy
   let page = await open({ locale: 'zh-CN' })
   try {
     await page.waitForSelector(`[data-member="${bob.id}"]`)
-    api.refuse = [409, 'last_member']
+    api.refuse = [409, 'last_admin']
     const question = confirmNext(page, true)
-    await page.click(`[data-member="${bob.id}"] button`)
+    await memberAction(page, bob.id, 'remove')
     await question
-    await waitText(page, '[data-setup-members] > section > [role=alert]', zh.text('members.error.lastMember'))
+    await waitText(page, '[data-setup-members] > section > [role=alert]', zh.text('members.error.lastAdmin'))
     await shot(page, 'setup-members-last-member-desktop-zh-CN')
   } finally { await page.close() }
   page = await open({ accounts: false })
@@ -247,8 +286,10 @@ test('only the latest read is shown, and a failed reread says so with the list s
 
     // An invitation that succeeds while the reread fails.
     api.failNextGet = true
+    await openInvite(page)
+    await chooseSelectOption(page, '#member-role', 'admin')
     await page.type('#setup-member-value', 'dave')
-    await page.click('[data-setup-members] form button[type=submit]')
+    await page.click('[data-form-dialog-submit]')
     await page.waitForSelector('[data-members-load-failed]')
     assert.equal(await page.$eval('[data-members-load-failed] span', element => element.textContent), en.text('members.loadFailed'))
     assert.ok(await page.$(`[data-member="${bob.id}"]`), 'the list stays')

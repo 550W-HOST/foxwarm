@@ -48,14 +48,22 @@ export async function fetchSignInMethods(url: string, signal: AbortSignal): Prom
 // The running app's answer from the server: whether this origin is a Cloud space. Unlike the
 // remembered hint above, which only styles first paints, it decides which menu entries show.
 let hostedSpace = false
+let accountSpace = false
+export const offersAccounts = (answer: SignInMethodsAnswer | null | undefined) =>
+  typeof answer?.accountsUrl === 'string' && Array.isArray(answer.providers) && answer.providers.length > 0
 const hostedListeners = new Set<() => void>()
 
 /** Asks `./api/auth/methods` once per app start; without an answer the Cloud entries stay hidden. */
 export async function learnHostedSpace(url: string): Promise<void> {
   const answer = await fetchSignInMethods(url, new AbortController().signal)
-  if (answer === undefined || (answer?.hosted === true) === hostedSpace) return
+  if (answer === undefined) return
   hostedSpace = answer?.hosted === true
+  accountSpace = offersAccounts(answer)
   for (const listener of hostedListeners) listener()
+}
+
+export function useAccountSpace(): boolean {
+  return useSyncExternalStore(listener => { hostedListeners.add(listener); return () => { hostedListeners.delete(listener) } }, () => accountSpace)
 }
 
 /** Whether the server said this is a Cloud space. */

@@ -541,7 +541,8 @@ internal sealed partial class WebUIChannel(
                             prepared.Parts,
                             controlId,
                             WebUiAccess.Sender(request),
-                            receivedAt
+                            receivedAt,
+                            WebUiAccess.Author(request)
                         ),
                         hasUploads || scoped is not null ? ingressOwner : null,
                         scoped is null ? null : () => scoped.Require(ingressOwner!.Id),

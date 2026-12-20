@@ -1,6 +1,8 @@
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
+import { Code2, Menu, MoreVertical, Search, Share2, SquareTerminal } from 'lucide-react'
+import { useAccountSpace } from '../cloudSpace'
+import MemberAccessDialog, { type Notice, type SharedSession } from './MemberAccessDialog'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
@@ -14,6 +16,7 @@ type SendKeyMode = 'modEnter' | 'enter'
 
 interface SessionUiSettingsMenuProps {
   mobile?: boolean
+  session?: SharedSession
   onFind?: () => void
   onOpenCode?: () => void
   onOpenTerminal?: () => void
@@ -42,6 +45,7 @@ const TIMELINE_VIEW_LABELS = {
 
 export default function SessionUiSettingsMenu({
   mobile = false,
+  session,
   onFind,
   onOpenCode,
   onOpenTerminal,
@@ -65,6 +69,14 @@ export default function SessionUiSettingsMenu({
 }: SessionUiSettingsMenuProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const accounts = useAccountSpace()
+  const [sharing, setSharing] = useState(false)
+  const [shared, setShared] = useState<Notice | null>(null)
+  useEffect(() => {
+    if (!shared) return
+    const timer = window.setTimeout(() => setShared(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [shared])
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
   const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
@@ -169,13 +181,14 @@ export default function SessionUiSettingsMenu({
   // One panel body for both placements: a popover under the button, a bottom sheet on a phone.
   const body = (
     <>
-          {mobile && <div className="border-b border-fw-border p-2">
+          {(mobile || (accounts && session)) && <div className="border-b border-fw-border p-2">
             {[
-              {key: 'find', label: t('chat.header.find'), icon: Search, action: onFind},
-              {key: 'code', label: 'Code', icon: Code2, action: onOpenCode},
-              {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: onOpenTerminal},
-            ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} type="button" onClick={() => {setOpen(false); action?.()}}
-              className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}</button>)}
+              {key: 'find', label: t('chat.header.find'), icon: Search, action: mobile ? onFind : undefined},
+              {key: 'share', label: t('members.share.action'), icon: Share2, action: accounts && session ? () => setSharing(true) : undefined},
+              {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
+              {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
+            ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
+              className="flex min-h-fw-menu-item w-full items-center gap-3 rounded-fw-control px-3 text-left text-fw-control text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}</button>)}
           </div>}
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
@@ -308,6 +321,10 @@ export default function SessionUiSettingsMenu({
       >
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
       </button>
+      {sharing && session && <MemberAccessDialog key={session.id} session={session} onClose={() => setSharing(false)} onSaved={done => { setSharing(false); setShared(done) }} />}
+      {shared && !open && <p role="status" className="absolute right-0 z-50 mt-2 w-64 break-words rounded-fw-md border border-fw-border bg-fw-surface-raised p-3 text-fw-control text-fw-text shadow-fw-float">
+        {shared.kind === 'sent' ? t('members.invite.sent', { name: shared.name }) : t('members.share.done', { name: shared.name })}
+      </p>}
       {open && (mobile ? (
         <BottomSheet panelRef={menuRef} onClose={() => setOpen(false)} data-session-ui-settings-menu="" aria-label={t('sessionMenu.title')}>
           {body}

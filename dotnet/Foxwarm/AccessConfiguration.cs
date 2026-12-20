@@ -159,29 +159,7 @@ internal sealed class AccessConfiguration
                         "access identity surfaces.webui must contain only sessions."
                     );
                 Keys(webui, "access identity surfaces.webui", "sessions");
-                if (webui["sessions"] is not JsonArray list || list.Count is < 1 or > 256)
-                    throw new InvalidDataException(
-                        "access identity webui.sessions must be a non-empty array of Session IDs."
-                    );
-                var bindings = new List<string>();
-                foreach (var item in list)
-                {
-                    var binding = Text(item);
-                    if (
-                        string.IsNullOrWhiteSpace(binding)
-                        || binding.Length > 512
-                        || binding.Contains('*') && ScopeAgent(binding) is null
-                    )
-                        throw new InvalidDataException(
-                            "access identity webui.sessions contains an invalid Session ID."
-                        );
-                    if (bindings.Contains(binding, StringComparer.Ordinal))
-                        throw new InvalidDataException(
-                            "access identity webui.sessions must contain distinct Session IDs."
-                        );
-                    bindings.Add(binding);
-                }
-                sessions = bindings.ToImmutableArray();
+                sessions = SessionBindings(webui["sessions"]);
             }
             if (
                 surfaces.ContainsKey("mcp")
@@ -364,6 +342,30 @@ internal sealed class AccessConfiguration
 
     private static string? Text(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    internal static ImmutableArray<string> SessionBindings(JsonNode? node)
+    {
+        if (node is not JsonArray list || list.Count is < 1 or > 256)
+            throw new InvalidDataException(
+                "access identity webui.sessions must be a non-empty array of Session IDs."
+            );
+        var bindings = new List<string>();
+        foreach (var item in list)
+        {
+            var binding = Text(item);
+            if (string.IsNullOrWhiteSpace(binding) || binding.Length > 512
+                || binding.Contains('*') && ScopeAgent(binding) is null)
+                throw new InvalidDataException(
+                    "access identity webui.sessions contains an invalid Session ID."
+                );
+            if (bindings.Contains(binding, StringComparer.Ordinal))
+                throw new InvalidDataException(
+                    "access identity webui.sessions must contain distinct Session IDs."
+                );
+            bindings.Add(binding);
+        }
+        return bindings.ToImmutableArray();
+    }
 
     internal static string? ScopeAgent(string binding) =>
         Regex.Match(binding, "^([A-Za-z0-9_-]+)/\\*$") is { Success: true } match
