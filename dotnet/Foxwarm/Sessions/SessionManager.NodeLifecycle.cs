@@ -79,17 +79,20 @@ internal sealed partial class SessionManager
             // Without a master Node, master (the unset default) is no Node.
             if (current == "master" && !Capabilities.MasterNode)
                 return new JsonObject { ["currentNode"] = null, ["connected"] = false };
+            var project = AcpProjects.GetValueOrDefault(current);
+            if (project?.Includes(owner) != true)
+                project = null;
             var status = new JsonObject
             {
                 ["currentNode"] = current,
-                ["connected"] = NodeProviders.Connected(current),
+                ["connected"] = project is not null || NodeProviders.Connected(current),
             };
             // An unset Session cwd means commands start in the Node's default directory.
             var cwd = owner.Entry.WithState(state => SessionWait.Text(state.AuthorityEnvelope["cwd"]));
             if (!string.IsNullOrWhiteSpace(cwd))
                 status["cwd"] = cwd;
             var defaultCwd =
-                current == "master" ? agents.AgentDirectory(owner.Agent) : NodeProviders.DefaultCwd(current);
+                current == "master" ? agents.AgentDirectory(owner.Agent) : project?.Binding.Cwd ?? NodeProviders.DefaultCwd(current);
             if (defaultCwd is not null)
                 status["defaultCwd"] = defaultCwd;
             return status;
@@ -223,7 +226,7 @@ internal sealed partial class SessionManager
         var full = false;
         var totalBytes = Encoding.UTF8.GetByteCount("{\"nodes\":[]}");
         var current = context.CurrentNode;
-        foreach (var summary in (await NodeSummariesAsync(token: token)).OfType<JsonObject>())
+        foreach (var summary in (await NodeSummariesAsync(token: token, session: context.Session)).OfType<JsonObject>())
         {
             var id = SessionWait.Text(summary["id"])!;
             var type = SessionWait.Text(summary["type"]);
@@ -234,7 +237,9 @@ internal sealed partial class SessionManager
             if (full && (!providerDestroy || visibleDestroy.Contains(id[..slash])))
                 continue;
             var tools =
-                id == "master" ? this.tools.NodeDefinitions(id) : NodeProviders.Definitions(id);
+                id == "master" ? this.tools.NodeDefinitions(id)
+                : NodeProviders.IsWorkspace(id) ? this.tools.ProjectDefinitions()
+                : NodeProviders.Definitions(id);
             var definitions = tools
                 .OfType<JsonObject>()
                 .Take(200)

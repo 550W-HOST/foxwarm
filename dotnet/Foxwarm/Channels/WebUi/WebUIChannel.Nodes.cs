@@ -25,7 +25,7 @@ internal sealed partial class WebUIChannel
                     : node => sessions.NodeUsable(visibility, node);
                 foreach (
                     var node in (
-                        await sessions.NodeSummariesAsync(token: request.HttpContext.RequestAborted)
+                        await sessions.NodeSummariesAsync(token: request.HttpContext.RequestAborted, session: canonical)
                     ).OfType<JsonObject>()
                 )
                 {

@@ -37,8 +37,14 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   const named = remote || (currentNode !== null && !compact)
   // Master is the Main server itself; only remote placements need live status.
   const directory = useNodeDirectory({ enabled: remote })
+  // A live editor workspace only appears in the Session's choices. Refresh it
+  // on the page directory's cadence without making it a global Node.
+  const scopedRefresh = directory.loaded && currentNode?.startsWith('acp-workspace/') && !directory.nodes.some(node => node.id === currentNode)
+    ? directory.nodes : null
+  const [workspace, setWorkspace] = useState<{ session: string; node: string; online: boolean } | null>(null)
+  const workspaceOffline = workspace?.session === sessionId && workspace.node === currentNode && !workspace.online
   const problem = remote && directory.loaded && !directory.error
-    ? describeExecutionNodeProblem(directory.nodes, currentNode)
+    ? scopedRefresh ? (workspaceOffline ? t('common.unavailable') : null) : describeExecutionNodeProblem(directory.nodes, currentNode)
     : null
   const triggerLabel = none ? t('composer.node.none') : problem ? t('composer.node.triggerProblem', { node: currentNode, problem }) : t('composer.node.trigger', { node: currentNode })
   const TriggerIcon = problem || none ? ServerOff : Server
@@ -81,7 +87,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   useEffect(() => () => pendingRef.current?.abort(), [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open && !scopedRefresh) return
     const controller = new AbortController()
     void (async () => {
       try {
@@ -89,15 +95,22 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
         const data = await response.json()
         if (!response.ok) throw new Error(data.error || t('composer.node.loadFailed'))
         if (controller.signal.aborted) return
-        setNodes(data.nodes)
+        if (scopedRefresh && currentNode) setWorkspace({
+          session: sessionId, node: currentNode,
+          online: data.nodes.some((node: NodeOption) => node.id === currentNode && node.selectable),
+        })
+        if (open) setNodes(data.nodes)
       } catch (error) {
-        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t('composer.node.loadFailed'))
+        if (!controller.signal.aborted) {
+          setWorkspace(null)
+          if (open) setError(error instanceof Error ? error.message : t('composer.node.loadFailed'))
+        }
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
     })()
     return () => controller.abort()
-  }, [open, sessionId])
+  }, [open, sessionId, currentNode, scopedRefresh])
 
   useEffect(() => {
     if (!open) return

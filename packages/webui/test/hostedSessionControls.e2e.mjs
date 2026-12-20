@@ -148,6 +148,29 @@ test('the picker waits for its first directory read before showing the remote No
   await page.waitForSelector(trigger + '[aria-label*="Offline"]')
 })
 
+test('the picker uses Session-scoped availability for editor workspaces outside the directory', async () => {
+  await page.goto(fixtureUrl + '/?picker')
+  await page.evaluate(() => {
+    window.connected = true
+    window.fetch = async url => {
+      const scoped = String(url).includes('/sessions/')
+      if (scoped) window.scopedReads = (window.scopedReads || 0) + 1
+      return Response.json({ masterNode: false, nodes: scoped && window.connected
+        ? [{ id: 'acp-workspace/example', label: 'project', selectable: true }] : [] })
+    }
+  })
+  const trigger = '.foxwarm-node-picker-trigger'
+  await page.click(trigger)
+  await page.waitForSelector('[data-node-option="acp-workspace/example"]')
+  await page.click('[data-node-option="acp-workspace/example"]')
+  await page.waitForFunction(() => window.scopedReads > 1)
+  assert.equal(await page.$eval(trigger, button => button.dataset.nodeStatus), undefined)
+  await page.evaluate(() => { window.connected = false; return window.refreshTargets() })
+  await page.waitForSelector(trigger + '[data-node-status="problem"]')
+  await page.evaluate(() => { window.connected = true; return window.refreshTargets() })
+  await page.waitForSelector(trigger + ':not([data-node-status])')
+})
+
 test('Management waits for its first read and keeps a failed refresh local', async () => {
   await page.goto(fixtureUrl + '/?picker')
   await page.evaluate(async () => {

@@ -504,21 +504,24 @@ internal sealed class ToolRegistry(
             )
             : Definitions(id);
 
+    internal JsonArray ProjectDefinitions()
+    {
+        var tools = new JsonArray(entries.Values.Where(entry => entry.Source == "node"
+            && AcpAttachment.Supports(SessionWait.Text(entry.Definition["name"])!))
+            .Select(entry => entry.Definition.DeepClone()).ToArray());
+        tools.Add((JsonNode)new JsonObject
+        {
+            ["name"] = "get_default_cwd",
+            ["description"] = "Get this Node's process working directory, used by exec when neither a command nor the session specifies one.",
+            ["parameters"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject(), ["required"] = new JsonArray() },
+        });
+        return tools;
+    }
+
     private JsonArray Definitions(string id)
     {
         if (providers?.IsWorkspace(id) == true)
-        {
-            var tools = new JsonArray(entries.Values.Where(entry => entry.Source == "node"
-                && AcpAttachment.Supports(SessionWait.Text(entry.Definition["name"])!))
-                .Select(entry => entry.Definition.DeepClone()).ToArray());
-            tools.Add((JsonNode)new JsonObject
-            {
-                ["name"] = "get_default_cwd",
-                ["description"] = "Get this Node's process working directory, used by exec when neither a command nor the session specifies one.",
-                ["parameters"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject(), ["required"] = new JsonArray() },
-            });
-            return tools;
-        }
+            return ProjectDefinitions();
         var definitions =
             providers?.Definitions(id)
             ?? (nodes ?? throw new InvalidDataException("Remote Nodes are unavailable.")).Definitions(id);

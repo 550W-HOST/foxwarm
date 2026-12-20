@@ -47,6 +47,26 @@ public sealed partial class AcpAgentTests
         var explicitNode = new JsonObject { ["toolId"] = $"node:{node}/read", ["args"] = read.DeepClone() };
         var mcp = new JsonObject { ["toolId"] = "mcp:editor-local/echo", ["args"] = new JsonObject() };
         using var first = Install("first");
+        await manager.SelectNodeAsync(owner, "master");
+        Assert.True(first.Current());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.SelectNodeAsync(f.Owner, node));
+        Assert.DoesNotContain((await manager.NodeSummariesAsync(session: f.Owner.Id)).OfType<JsonObject>(),
+            row => SessionWait.Text(row["id"]) == node);
+        var choices = await manager.ExecuteNodeToolAsync(owner, new() { ["action"] = "list" }, default);
+        var project = Assert.Single(choices["nodes"]!.AsArray().OfType<JsonObject>(), row => SessionWait.Text(row["id"]) == node);
+        Assert.True(project["select"]!.GetValue<bool>());
+        Assert.False(project["transfer"]!.GetValue<bool>());
+        Assert.Equal(5, project["tools"]!.AsArray().Count);
+        Assert.Empty(project["manage"]!.AsArray());
+        foreach (var caller in new[] { owner, child })
+        {
+            await manager.SelectNodeAsync(caller, "master");
+            await manager.ExecuteNodeToolAsync(caller, new() { ["action"] = "select", ["nodeId"] = node }, default);
+            var status = await manager.ExecuteNodeToolAsync(caller, new() { ["action"] = "status" }, default);
+            Assert.Equal(node, SessionWait.Text(status["currentNode"]));
+            Assert.Equal(binding.Cwd, SessionWait.Text(status["defaultCwd"]));
+            Assert.True(status["connected"]!.GetValue<bool>());
+        }
         foreach (var caller in new[] { owner, fork, child })
         {
             Assert.Same(first, (await Resolve(caller, "read", read)).Project);
@@ -76,6 +96,7 @@ public sealed partial class AcpAgentTests
         await Assert.ThrowsAsync<InvalidDataException>(() => Resolve(child, "exec", new() { ["secretEnv"] = new JsonObject() }));
         var old = await Resolve(child, "write", read);
         first.Dispose();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.SelectNodeAsync(child, node));
         await Assert.ThrowsAsync<InvalidDataException>(() => Resolve(child, "write", read));
         using var second = Install("second");
         Assert.Throws<InvalidDataException>(() => old.Project!.Require(child, old));
