@@ -63,20 +63,22 @@ internal sealed partial class CodeWorkbench
         })()
         """;
 
-    private string UnavailableHtml(HttpContext context)
+    internal string UnavailableHtml(HttpContext context, bool denied = false)
     {
+        var title = denied ? "Access expired" : "Code is not installed";
+        var titleZh = denied ? "访问已失效" : "Code 未安装";
         var (cookieColor, cookieDark) = InitialThemeFromCookie(context);
         var htmlAttrs = cookieColor is not null
             ? $" data-theme=\"{(cookieDark ? "dark" : "light")}\" style=\"--fw-bg:{cookieColor}\""
             : "";
-        htmlAttrs += " data-title-en=\"Code is not installed · Foxwarm\" data-title-zh=\"Code 未安装 · Foxwarm\"";
+        htmlAttrs += $" data-title-en=\"{title} · Foxwarm\" data-title-zh=\"{titleZh} · Foxwarm\"";
         return $$"""
             <!doctype html>
             <html lang="en"{{htmlAttrs}}>
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>Code is not installed · Foxwarm</title>
+              <title>{{title}} · Foxwarm</title>
               <script>{{LocaleScript}}</script>
               <style>
                 :root[data-locale="zh-CN"] [lang="en"], :root:not([data-locale="zh-CN"]) [lang="zh-CN"] { display: none; }
@@ -112,9 +114,9 @@ internal sealed partial class CodeWorkbench
             </head>
             <body>
               <main>
-                <p class="eyebrow">{{Localized("Optional component", "可选组件")}}</p>
-                <h1>{{Localized("Code is not installed", "Code 未安装")}}</h1>
-            {{(nodes.MasterNode && Channels.WebUi.MemberNodeAccess.For(context) is null ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
+                <p class="eyebrow">{{(denied ? "Code" : Localized("Optional component", "可选组件"))}}</p>
+                <h1>{{Localized(title, titleZh)}}</h1>
+            {{(denied ? "" : nodes.MasterNode && Channels.WebUi.MemberNodeAccess.For(context) is null ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
               </main>
             </body>
             </html>

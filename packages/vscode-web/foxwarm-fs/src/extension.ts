@@ -157,6 +157,10 @@ async function openFoxwarmFolder(): Promise<void> {
   if (!value) {
     return;
   }
+  if (isWorkSession()) {
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.parse(codeFileUri({ ...owner, path: value })), false);
+    return;
+  }
   await addFoxwarmFolder({ kind: 'addFolder', ...owner, path: value });
 }
 

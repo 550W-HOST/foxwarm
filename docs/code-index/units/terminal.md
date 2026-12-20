@@ -18,7 +18,7 @@ Callers: host `Program.cs`/`HttpServer`, `WebUIChannel.Terminal`, Code workbench
 
 [2026-12-21] Administrators, including the instance token, share the original pool. A member’s terminal is listed, looked up, attached or closed only by that verified principal (kind and stable ID), through a [currently authorized work Session](../threads/code-integration.md#d-member-node-access) on its Node. The Session authorizes a connection, not the process lifetime. Multiple users on the same Node can share an OS account, files and processes.
 
-`TerminalOwners` records member ownership at creation before publishing a list. The private `terminal-owners.json` state document retains remote ownership across Main restarts because resident Nodes keep detached PTYs. Local ownership ends with the local process. Legacy terminals without a member entry belong to the administrator pool. Ordinary detach and transport loss keep ownership; confirmed exit and close release it.
+`TerminalOwners` records member ownership when creation returns an ID. No list waits on a lock held across a local, remote or Provider create. The private `terminal-owners.json` state document retains remote ownership across Main restarts because resident Nodes keep detached PTYs. Local ownership ends with the local process. Legacy terminals without a member entry belong to the administrator pool. Ordinary detach and transport loss keep ownership; confirmed exit and close release it. A successful Node list also prunes missing IDs known on that Node before the list started, including PTYs that exited while Main was down. Offline Nodes and failed lists establish no absence.
 
 ## Remote router
 

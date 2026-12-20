@@ -15,43 +15,38 @@ internal sealed class TerminalOwners(IStateDocument document)
     private readonly Dictionary<string, TerminalOwner> members = document.ReadText() is { } text
         ? JsonSerializer.Deserialize(text, MainJsonContext.Text.DictionaryStringTerminalOwner)!
         : new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim publishing = new(1, 1);
 
-    internal async Task<JsonObject> CreateAsync(TerminalOwner? owner, Func<Task<JsonObject>> create, CancellationToken token)
+    internal void Record(string id, TerminalOwner? owner)
     {
-        if (owner is null)
-            return await create();
-        // A concurrent list can see the Node descriptor before create has returned its ID.
-        // Publish ownership before a list may classify that ID into the administrator pool.
-        await publishing.WaitAsync(token);
-        try
+        if (owner is null) return;
+        lock (members)
         {
-            var record = await create();
-            lock (members)
-            {
-                members[record["id"]!.GetValue<string>()] = owner;
-                if (owner.NodeId != "master") Save();
-            }
-            return record;
-        }
-        finally
-        {
-            publishing.Release();
+            members[id] = owner;
+            if (owner.NodeId != "master") Save();
         }
     }
 
-    internal async Task<JsonObject[]> FilterAsync(TerminalOwner? owner, IReadOnlyList<JsonObject> terminals, CancellationToken token)
+    internal JsonObject[] Filter(TerminalOwner? owner, IReadOnlyList<JsonObject> terminals)
     {
-        await publishing.WaitAsync(token);
-        try
+        lock (members)
+            return terminals.Where(row => (owner is null || owner.NodeId == row["nodeId"]!.GetValue<string>())
+                && members.GetValueOrDefault(row["id"]!.GetValue<string>()) == owner).ToArray();
+    }
+
+    // Only a successful list is authoritative, and only for IDs known before the call.
+    internal HashSet<string> KnownIds(string nodeId)
+    {
+        lock (members)
+            return members.Where(pair => pair.Value.NodeId == nodeId).Select(pair => pair.Key).ToHashSet();
+    }
+
+    internal void ForgetMissing(HashSet<string> missing)
+    {
+        if (missing.Count == 0) return;
+        lock (members)
         {
-            lock (members)
-                return terminals.Where(row => (owner is null || owner.NodeId == row["nodeId"]!.GetValue<string>())
-                    && members.GetValueOrDefault(row["id"]!.GetValue<string>()) == owner).ToArray();
-        }
-        finally
-        {
-            publishing.Release();
+            foreach (var id in missing) members.Remove(id);
+            Save();
         }
     }
 

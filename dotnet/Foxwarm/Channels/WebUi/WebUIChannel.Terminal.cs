@@ -10,19 +10,6 @@ internal sealed partial class WebUIChannel
 {
     private void RegisterTerminalRoutes(WebApplication app)
     {
-        app.MapGet("/api/sessions/{id}/node-access", async (HttpContext context) =>
-        {
-            if (WebUiAccess.Request(context) is not { } viewer || RouteIdentity(context.Request) is not { } session)
-                return Results.NotFound();
-            var access = await MemberNodeAccess.ResolveAsync(sessions, viewer, session, context.RequestAborted);
-            return Results.Ok(new JsonObject
-            {
-                ["nodeId"] = access?.NodeId,
-                ["cwd"] = access?.Cwd,
-                ["code"] = access?.Code == true,
-                ["terminal"] = access?.Terminal == true,
-            });
-        });
         var terminalRouter = this.terminalRouter;
         if (terminalRouter is null)
         {
@@ -50,7 +37,7 @@ internal sealed partial class WebUIChannel
                 var rows = await terminalRouter.ListAsync(context.RequestAborted, owner?.NodeId);
                 return Results.Ok(new JsonObject
                 {
-                    ["terminals"] = JsonData.WebNode(await terminalRouter.Owners.FilterAsync(owner, rows, context.RequestAborted)),
+                    ["terminals"] = JsonData.WebNode(terminalRouter.Owners.Filter(owner, rows)),
                     ["supported"] = terminalRouter.Supported,
                     ["owner"] = "master",
                 });
@@ -84,8 +71,8 @@ internal sealed partial class WebUIChannel
                     var cols = body["cols"]?.GetValue<int>() ?? 100;
                     var rows = body["rows"]?.GetValue<int>() ?? 30;
                     var token = request.HttpContext.RequestAborted;
-                    var record = await terminalRouter.Owners.CreateAsync(owner,
-                        () => terminalRouter.CreateAsync(nodeId, cwd, cols, rows, token), token);
+                    var record = await terminalRouter.CreateAsync(nodeId, cwd, cols, rows, token);
+                    terminalRouter.Owners.Record(record["id"]!.GetValue<string>(), owner);
                     var scope = access is null ? "" : $"&sessionId={Uri.EscapeDataString(access.SessionId)}&nodeId={Uri.EscapeDataString(access.NodeId)}";
                     return Results.Ok(
                         new JsonObject

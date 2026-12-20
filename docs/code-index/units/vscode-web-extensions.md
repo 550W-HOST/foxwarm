@@ -23,7 +23,7 @@ Cross-module contract: [Code integration](../threads/code-integration.md).
 
 ## Member workspaces
 
-`workSession.ts` reads the launching Session and Node through the workbench’s `foxwarm.workSession` command at activation. The file, terminal and SCM extensions attach them to service requests and terminal WebSocket URLs. An administrator workbench returns null. A [member workbench](../threads/code-integration.md#d-member-node-access) omits the nested WebUI extension, managed roots and configuration discovery. The server decides access on each request.
+`workSession.ts` reads the launching Session and Node through the workbench’s `foxwarm.workSession` command at activation. The file, terminal and SCM extensions attach them to service requests and terminal WebSocket URLs. An administrator workbench returns null. A [member workbench](../threads/code-integration.md#d-member-node-access) omits the nested WebUI extension, managed roots and configuration discovery. Its folder command opens a new single folder on that same Node, retaining the launching Session. The server decides access on each request.
 
 ## `foxwarm-fs`
 

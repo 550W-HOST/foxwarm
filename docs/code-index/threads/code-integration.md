@@ -18,7 +18,7 @@ Foxwarm hosts optional official Code for the Web assets in a separate workbench 
 
 Each service request repeats that decision. Scope and credential revocation use tracked browser requests; while a request or WS is open a one-second check also observes moves and policy reloads (including the policy loader’s ordinary refresh interval for direct edits). Failed checks terminate the connection. Commands already run and writes already performed stand. A PTY retains its [browser owner](../units/terminal.md#browser-ownership) independently of that check.
 
-Members get a single folder: Session cwd, then Node default (Agent directory on `master`), then the usual `/` launch fallback for a Node without a declared default. It is an initial location, not a file boundary. The per-Session frame loads the file extension and the offered Git and terminal extensions. Administrators keep the multi-root model and nested WebUI described below.
+Members start in a single folder: Session cwd, then Node default (Agent directory on `master`), then the usual `/` launch fallback for a Node without a declared default. They may open another folder on the same Node. The member launch probe offers Code only when the workbench assets are installed; PTY availability is independent. The per-Session frame loads the file extension and the offered Git and terminal extensions. Administrators keep the multi-root model and nested WebUI described below.
 
 ## Workbench and URI model
 

@@ -112,9 +112,14 @@ try {
   // The CLI Node keeps detached terminals across a Main restart. Rebuilding the
   // registry from its list must preserve ownership before any client reattaches.
   await host.stop()
+  const ownersFile = join(host.data, 'state/terminal-owners.json')
+  const owners = JSON.parse(await readFile(ownersFile, 'utf8'))
+  // A second descriptor was persisted but that shell exited while Main was offline.
+  await writeFile(ownersFile, JSON.stringify({ ...owners, ended: owners[terminal.id] }))
   await host.start()
   await connected()
   assert.deepEqual((await ok(host.api('GET', terminals))).terminals, [])
+  assert.deepEqual(JSON.parse(await readFile(ownersFile, 'utf8')), owners)
   await ok(request('pat', terminals + '/' + id + scope), 404)
   socket = await opened(streamPath)
   // Kestrel sends Continue when Code begins reading this authorized file body.
@@ -158,6 +163,9 @@ try {
 
 async function browserTest(id) {
   const page = await host.openApp('synthetic-sam'), failed = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/review/node-access')) failed.push(request.url())
+  })
   page.on('response', response => {
     if (/\/(?:vscode-web|terminals)\b/.test(new URL(response.url()).pathname)
       && ([401, 403].includes(response.status()) || response.status() >= 500)) failed.push(response.status() + ' ' + response.url())
@@ -196,6 +204,12 @@ async function browserTest(id) {
       await show(locale, false, allowed)
     }
   }
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.foxwarmTest.switchToSession('review'))
+  await page.waitForSelector('[data-chat-session-id="review"]', { visible: true })
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+  await (await page.waitForSelector(node + '[aria-haspopup]', { visible: true })).click()
+  await page.waitForSelector('[data-context-menu-key="terminal"]', { visible: true })
   const created = page.waitForResponse(res => res.request().method() === 'POST' && res.url().includes('/api/terminals?'))
   await page.click('[data-context-menu-key="terminal"]')
   const response = await created
@@ -210,5 +224,31 @@ async function browserTest(id) {
     await frame.waitForSelector('.monaco-workbench', { timeout: 30000 })
     await frame.waitForFunction(() => document.body.innerText.includes('notes.md'), { timeout: 40000 })
   } catch (error) { console.error(failed, await frame.evaluate(() => document.body.innerText.slice(0, 800))); throw error }
+  const other = join(host.root, 'second project')
+  await mkdir(other)
+  await writeFile(join(other, 'outline.md'), '# Outline\n')
+  await frame.click('.monaco-workbench')
+  await page.keyboard.press('F1')
+  const input = '.quick-input-widget input'
+  await frame.waitForSelector(input, { visible: true })
+  await frame.type(input, 'Foxwarm: Add Folder...')
+  await frame.waitForFunction(() => document.querySelector('.quick-input-list .monaco-list-row.focused')?.textContent.includes('Foxwarm: Add Folder...'))
+  await page.keyboard.press('Enter')
+  const report = async error => {
+    console.error(frame.url(), failed, await frame.evaluate(() => ({ text: document.body.innerText.slice(-1200), input: document.activeElement?.value })))
+    throw error
+  }
+  await frame.waitForFunction(() => document.activeElement?.value?.startsWith('/'), { timeout: 7000 }).catch(report)
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control')
+  await page.keyboard.type(other)
+  await page.keyboard.press('Enter')
+  await frame.waitForFunction(() => document.body.innerText.includes('outline.md'), { timeout: 20000 }).catch(report)
+  assert.equal(new URL(frame.url()).searchParams.get('sessionId'), id)
   assert.deepEqual(failed, [])
+  await setRules([conditional, ...worker])
+  const denied = await frame.goto(frame.url())
+  assert.equal(denied.status(), 403)
+  assert.match(denied.headers()['content-type'], /text\/html/)
+  assert.equal(await frame.$eval('h1', node => node.innerText), 'Access expired')
+  await setRules(worker)
 }

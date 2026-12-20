@@ -164,6 +164,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
             try
             {
                 var target = nodes.LiveServiceTarget(nodeId, "vscode-pty", 1);
+                var missing = Owners.KnownIds(nodeId);
                 var response = await nodes.RequestServiceAsync(target, "list", new(), token);
                 if (response["terminals"] is not JsonArray values)
                     throw new CodeServiceException(
@@ -174,8 +175,10 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
                 foreach (var value in values)
                 {
                     var record = Register(target, value);
+                    missing.Remove(record.Id);
                     result.Add(record.Describe());
                 }
+                Owners.ForgetMissing(missing);
             }
             catch (CodeServiceException) when (!token.IsCancellationRequested)
             {

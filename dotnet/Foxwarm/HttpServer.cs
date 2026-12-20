@@ -345,18 +345,29 @@ internal sealed class HttpServer
                     return;
                 }
                 var resource = WebUiEnabled && Downloads.Authorizes(context);
+                // A restored Code frame is a document navigation. Keep the API error
+                // contract for fetches, including file and terminal requests.
+                async Task DeniedAsync(int status, JsonObject error)
+                {
+                    context.Response.StatusCode = status;
+                    if (code is not null && context.Request.Headers.Accept.ToString().Contains("text/html")
+                        && (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText == Foxwarm.Code.CodeWorkbench.RoutePath)
+                    {
+                        context.Response.Headers.CacheControl = "no-store";
+                        context.Response.ContentType = "text/html; charset=utf-8";
+                        await context.Response.WriteAsync(code.UnavailableHtml(context, denied: true));
+                        return;
+                    }
+                    await context.Response.WriteAsJsonAsync(error);
+                }
                 if (principal is null && !resource)
                 {
-                    context.Response.StatusCode = 401;
-                    await context.Response.WriteAsJsonAsync(
-                        new JsonObject { ["error"] = "Unauthorized" }
-                    );
+                    await DeniedAsync(401, new JsonObject { ["error"] = "Unauthorized" });
                     return;
                 }
                 if (!resource && !principal!.AllowsRoute(context))
                 {
-                    context.Response.StatusCode = 403;
-                    await context.Response.WriteAsJsonAsync(new JsonObject { ["error"] = "Forbidden" });
+                    await DeniedAsync(403, new JsonObject { ["error"] = "Forbidden" });
                     return;
                 }
                 if (scoped is not null && !resource)
@@ -376,8 +387,7 @@ internal sealed class HttpServer
                     }
                     catch (WebUiAccessException) when (!context.Response.HasStarted)
                     {
-                        context.Response.StatusCode = 403;
-                        await context.Response.WriteAsJsonAsync(
+                        await DeniedAsync(403,
                             new JsonObject
                             {
                                 ["error"] = "Session access denied.",
@@ -497,6 +507,19 @@ internal sealed class HttpServer
                     return Results.Ok(JsonData.WebNode(payload));
                 }
             );
+            app.MapGet("/api/sessions/{id}/node-access", async (HttpContext context) =>
+            {
+                if (WebUiAccess.Request(context) is not { } viewer || WebUIChannel.RouteIdentity(context.Request) is not { } session)
+                    return Results.NotFound();
+                var access = await MemberNodeAccess.ResolveAsync(sessions, viewer, session, context.RequestAborted);
+                return Results.Ok(new JsonObject
+                {
+                    ["nodeId"] = access?.NodeId,
+                    ["cwd"] = access?.Cwd,
+                    ["code"] = access?.Code == true && code?.Prepared == true,
+                    ["terminal"] = access?.Terminal == true,
+                });
+            });
             code?.Register(app);
         }
         McpNodeFileDownload.Register(

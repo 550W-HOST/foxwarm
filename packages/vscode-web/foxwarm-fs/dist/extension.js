@@ -2069,6 +2069,10 @@ async function openFoxwarmFolder() {
   if (!value) {
     return;
   }
+  if (isWorkSession()) {
+    await vscode3.commands.executeCommand("vscode.openFolder", vscode3.Uri.parse(codeFileUri({ ...owner, path: value })), false);
+    return;
+  }
   await addFoxwarmFolder({ kind: "addFolder", ...owner, path: value });
 }
 async function addExplorerFolderToWorkspace(uri) {

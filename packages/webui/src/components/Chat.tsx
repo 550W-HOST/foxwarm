@@ -1,5 +1,5 @@
 import { useMemberNode } from '../useMemberNode'
-import { isMember } from '../memberAccess'
+import { canWork, isMember } from '../memberAccess'
 import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { sessionAgent } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
@@ -257,7 +257,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
   } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
-  const memberNode = useMemberNode(sessionId, isMember() && workbench && !noControls ? sessionRecord?.currentNode : null, sessionRecord?.cwd)
+  const memberNode = useMemberNode(sessionId, isMember() && workbench && !noControls && canWork(sessionRecord?.agent) ? sessionRecord?.currentNode : null, sessionRecord?.cwd)
   const headerLaunch = !isMember() ? nodeLaunch : nodeLaunch && memberNode ? {
     ...nodeLaunch, resolveNode: () => memberNode.target, onRefresh: memberNode.refresh,
   } : undefined

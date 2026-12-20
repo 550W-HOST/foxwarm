@@ -77,7 +77,7 @@ internal sealed partial class CodeWorkbench
     private const string AssetRoot = HttpAssets.CodePrefix + "/vscode-web";
     private const string YamlRoot = HttpAssets.CodePrefix + "/extensions/redhat.vscode-yaml";
 
-    private bool Prepared =>
+    internal bool Prepared =>
         new[]
         {
             "out/nls.messages.js",
