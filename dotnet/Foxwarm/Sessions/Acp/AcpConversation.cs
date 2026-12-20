@@ -8,37 +8,42 @@ internal static class AcpConversation
     internal static long Sequence(JsonObject row) => row["__meta"]?["seq"]?.GetValue<long>()
         ?? throw new InvalidDataException("Missing message sequence.");
 
-    // Active rows win at every seq. Only leaves under still-active blocks contribute raw
-    // messages; expanding a parent by its envelope would restore deleted gaps.
+    // A parent can skip whole blocks. Even the span of a surviving leaf can contain
+    // archived messages deleted before compacting. Active rows win at every seq.
     internal static IEnumerable<JsonObject> Effective(SessionSnapshot baseline, IArchiveSession archive)
     {
         var active = new SortedDictionary<long, JsonObject>();
+        var deleted = (baseline.AuthorityEnvelope["acpBinding"]?["deletedSeqs"] as JsonArray)?
+            .Select(value => value!.GetValue<long>()).ToHashSet();
         var spans = new List<(long Start, long End)>();
         var visited = new HashSet<long>();
         var reader = new ArchiveContextReader(archive);
-        void Add(ArchiveBlockRecord block)
-        {
-            if (!visited.Add(block.Id))
-                return;
-            if (block.SourceKind == "message")
-            {
-                spans.Add((block.SourceStart, block.SourceEnd));
-                return;
-            }
-            var children = reader.Children(block);
-            var count = block.SourceBlockIds is { Count: > 0 } ids ? ids.Count : block.SourceEnd - block.SourceStart + 1;
-            if (children.Count == 0 || children.Count != count || children.Any(child => child.Level >= block.Level))
-                throw new InvalidDataException("Incomplete context block.");
-            foreach (var child in children)
-                Add(child);
-        }
+        var pending = new Stack<ArchiveBlockRecord>();
         foreach (var message in baseline.History)
         {
             var row = message.ToJson();
             if (row["__meta"]?["contextBlock"]?["id"] is { } blockId)
-                Add(reader.Block(blockId.GetValue<long>()) ?? throw new InvalidDataException("Missing context block."));
+                pending.Push(reader.Block(blockId.GetValue<long>()) ?? throw new InvalidDataException("Missing context block."));
             else
                 active[Sequence(row)] = row;
+        }
+        while (pending.TryPop(out var block))
+        {
+            if (!visited.Add(block.Id))
+                continue;
+            if (block.SourceKind == "message")
+            {
+                spans.Add((block.SourceStart, block.SourceEnd));
+                continue;
+            }
+            var children = reader.Children(block);
+            var count = block.SourceBlockIds is { Count: > 0 } ids ? ids.Count : block.SourceEnd - block.SourceStart + 1;
+            // Single-block rewrites keep the level above L1. Follow older block
+            // identities instead of assuming every child decreases the level.
+            if (children.Count == 0 || children.Count != count || children.Any(child => child.Id >= block.Id))
+                throw new InvalidDataException("Incomplete context block.");
+            foreach (var child in children)
+                pending.Push(child);
         }
         using var current = active.GetEnumerator();
         var more = current.MoveNext();
@@ -64,7 +69,7 @@ internal static class AcpConversation
                         yield return current.Current.Value;
                         more = current.MoveNext();
                     }
-                    else
+                    else if (deleted?.Contains(first) != true)
                         yield return raw ?? throw new InvalidDataException("Missing original message.");
                     first++;
                 }

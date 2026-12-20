@@ -118,10 +118,12 @@ public sealed partial class AcpAgentTests
         var nested = new ArchiveBlockRecord(owner.Id, owner.Agent, 4, 2, "block", 1, 3, new JsonArray(1L, 3L),
             1, 245, null, null, "nested summary", null, 5000);
         var missing = Leaf(5, 249, 251);
-        archive.WriteBlocks([Leaf(1, 1, 110), Leaf(2, 111, 139), Leaf(3, 140, 245), nested, missing]);
+        var rewritten = new ArchiveBlockRecord(owner.Id, owner.Agent, 6, 2, "block", 4, 4, new JsonArray(4L),
+            1, 245, null, null, "shortened summary", null, 6000);
+        archive.WriteBlocks([Leaf(1, 1, 110), Leaf(2, 111, 139), Leaf(3, 140, 245), nested, missing, rewritten]);
         JsonObject[] Replay(params JsonObject[] history) => AcpConversation.Effective(
             owner.Entry.Snapshot() with { History = SessionHistory.FromJson(history) }, archive).ToArray();
-        var rows = Replay(nested.ToMessage(), Row(102, "active"), Row(125, "retained"), Row(250, "latest"));
+        var rows = Replay(rewritten.ToMessage(), Row(102, "active"), Row(125, "retained"), Row(250, "latest"));
         Assert.Equal(Enumerable.Range(1, 250).Where(i => i is <= 110 or 125 or >= 140 and <= 245 or 250).Select(i => (long)i),
             rows.Select(AcpConversation.Sequence));
         Assert.Equal("active", SessionWait.Text(rows[101]["parts"]?[0]?["text"]));

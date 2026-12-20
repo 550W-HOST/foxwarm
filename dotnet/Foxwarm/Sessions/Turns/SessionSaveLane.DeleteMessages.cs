@@ -34,6 +34,15 @@ public sealed partial class SessionSaveLane
                     return;
                 var envelope = (JsonObject)before.AuthorityEnvelope.DeepClone();
                 prefix.Write(envelope);
+                if (deleted > 0 && envelope["acpBinding"] is JsonObject binding)
+                {
+                    // Archive leaves describe spans. A later compact may bridge a gap
+                    // left by this deletion, even after the owner has restarted.
+                    var removed = (binding["deletedSeqs"] ??= new JsonArray()).AsArray();
+                    foreach (var row in count > 0 ? before.History.Take(deleted) : before.History.Skip(history.Count))
+                        if (row.Sequence is long seq)
+                            removed.Add(seq);
+                }
                 envelope.Remove("indexingState");
                 if (SessionWait.Number(envelope["vectorIndexPosition"]) is double position)
                     envelope["vectorIndexPosition"] =
@@ -59,6 +68,10 @@ public sealed partial class SessionSaveLane
                         before.NextMessageSeq
                     );
                     AcpHistory.Publish(envelope, state);
+                    if (result.Deleted > 0)
+                        state.ConversationVersion++;
+                    if (envelope["acpBinding"] is JsonObject updated)
+                        state.AuthorityEnvelope["acpBinding"] = updated.DeepClone();
                     state.AuthorityEnvelope.Remove("indexingState");
                     if (envelope["vectorIndexPosition"] is { } position)
                         state.AuthorityEnvelope["vectorIndexPosition"] = position.DeepClone();

@@ -120,12 +120,14 @@ public sealed partial class InContextCompactTests
 
         internal static async Task<Fixture> CreateAsync(
             int requests,
-            Func<Fixture, int, JsonObject, Task<JsonArray>> reply
+            Func<Fixture, int, JsonObject, Task<JsonArray>> reply,
+            AcpBinding? project = null
         )
         {
             var fixture = new Fixture(requests, reply);
             await fixture.Manager.LoadMainHostAsync();
-            fixture.Owner = await fixture.Manager.CreateNamedAsync("main", "inline", null, null);
+            fixture.Owner = await fixture.Manager.CreateNamedAsync("main", "inline", null, null,
+                initialNode: project?.NodeId, acpBinding: project);
             fixture.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
             await fixture.AppendAsync(Text("Keep the beginning."));
             await fixture.AppendAsync(Text("Completed middle detail."));
