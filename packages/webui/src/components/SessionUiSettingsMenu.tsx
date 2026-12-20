@@ -72,7 +72,7 @@ export default function SessionUiSettingsMenu({
 }: SessionUiSettingsMenuProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  const accounts = useAccountSpace()
+  const canShare = useAccountSpace() && !isMember() && !!session
   const [sharing, setSharing] = useState(false)
   const [shared, setShared] = useState<Notice | null>(null)
   useEffect(() => {
@@ -193,10 +193,10 @@ export default function SessionUiSettingsMenu({
   // One panel body for both placements: a popover under the button, a bottom sheet on a phone.
   const body = (
     <>
-          {(mobile || (accounts && session)) && <div className="border-b border-fw-border p-2">
+          {(mobile || canShare) && <div className="border-b border-fw-border p-2">
             {[
               {key: 'find', label: t('chat.header.find'), icon: Search, action: mobile ? onFind : undefined},
-              {key: 'share', label: t('members.share.action'), icon: Share2, action: !isMember() && accounts && session ? () => setSharing(true) : undefined},
+              {key: 'share', label: t('members.share.action'), icon: Share2, action: canShare ? () => setSharing(true) : undefined},
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}

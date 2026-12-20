@@ -127,11 +127,14 @@ async function shareWithGuest(browser, front, admin, adminId) {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
     })).status, text), 202)
   }
-  const openShare = async (page, id, locale) => {
+  const openOptions = async (page, id, locale) => {
     const menu = await catalog('sessionMenu', locale)
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
     await (await page.waitForSelector(`[data-chat-session-id="${id}"] button[aria-label="${menu.text('sessionMenu.open')}"]`, { visible: true })).click()
-    await (await page.waitForSelector('[data-session-action="share"]', { visible: true })).click()
+    await page.waitForSelector('[data-session-action="share"]', { visible: true })
+  }
+  const openShare = async page => {
+    await page.click('[data-session-action="share"]')
     await page.waitForSelector('[data-member-dialog="share"] #member-recipient')
   }
   const saved = async page => {
@@ -154,7 +157,15 @@ async function shareWithGuest(browser, front, admin, adminId) {
     })).status, sessionId), 200)
   }
   await send(admin, 'Could you review the launch notes?')
-  await openShare(admin, 'review', 'en')
+  await openOptions(admin, 'review', 'en')
+  // Share stays in the panel when the view switch moves there from the header.
+  const panelViews = '[data-session-ui-settings-menu] [data-session-ui-timeline-view]'
+  assert.equal(await admin.$eval(panelViews, el => el.checkVisibility()), false)
+  const wide = admin.viewport()
+  await admin.setViewport({ width: 800, height: wide.height })
+  await admin.waitForSelector(panelViews, { visible: true })
+  await openShare(admin)
+  await admin.setViewport(wide)
   await admin.type('#setup-member-value', 'David')
   await saved(admin)
   front.oauth.user = 'david'
@@ -208,9 +219,13 @@ async function shareWithGuest(browser, front, admin, adminId) {
       await shot(reader, `guest-${name}`)
       await reader.close()
       const owner = await variant(admin.browserContext(), locale, mobile)
-      await openShare(owner, 'brief', locale)
+      await openOptions(owner, 'brief', locale)
+      const chat = await catalog('chat', locale)
+      await owner.waitForSelector('[data-session-list-loading]', { hidden: true })
+      await owner.waitForFunction(text => !document.body.innerText.includes(text), {}, chat.text('chat.history.loading'))
+      await shot(owner, `share-entry-${name}`)
+      await openShare(owner)
       await owner.type('#setup-member-value', 'Carol')
-      if (!mobile) await owner.waitForSelector('[data-session-list-loading]', { hidden: true })
       await shot(owner, `share-${name}`)
       await owner.click('#member-recipient')
       await (await owner.waitForSelector(`[data-select-option="${auth.accountId}"]`, { visible: true })).click()
@@ -222,7 +237,8 @@ async function shareWithGuest(browser, front, admin, adminId) {
     await admin.reload()
     await waitForWebUiReady(admin)
   }
-  await openShare(admin, 'brief', 'en')
+  await openOptions(admin, 'brief', 'en')
+  await openShare(admin)
   await admin.type('#setup-member-value', 'DAVID')
   await admin.click('[data-form-dialog-submit]')
   await admin.waitForFunction(message => document.querySelector('[data-member-dialog] [role=alert]')?.textContent === message, {}, members.text('members.error.alreadyMember'))
