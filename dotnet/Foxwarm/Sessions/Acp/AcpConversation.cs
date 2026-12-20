@@ -86,11 +86,21 @@ internal static class AcpConversation
 
 internal sealed partial class AcpAttachment
 {
-    private ValueTask UpdateAsync(JsonObject update) => SendAsync(new JsonObject
+    private JsonObject Update(JsonObject update) => new()
     {
         ["jsonrpc"] = "2.0", ["method"] = "session/update",
         ["params"] = new JsonObject { ["sessionId"] = Binding.PublicId, ["update"] = update },
-    });
+    };
+
+    private ValueTask UpdateAsync(JsonObject update) => SendAsync(Update(update));
+
+    private ValueTask CompactedAsync(long? seq, long version) => compaction
+        ? UpdateAsync(new JsonObject
+        {
+            ["sessionUpdate"] = "compaction_update", ["status"] = "completed",
+            ["compactionId"] = seq is long marker ? $"compact-{marker}" : $"prune-{version}",
+        })
+        : ValueTask.CompletedTask;
 
     private static JsonObject Content(string text) => new() { ["type"] = "text", ["text"] = text };
 
@@ -131,6 +141,11 @@ internal sealed partial class AcpAttachment
     private async Task ProjectAsync(JsonObject row)
     {
         var seq = AcpConversation.Sequence(row);
+        if (row["compaction"] is JsonObject && CompactCandidateBuilder.Completion(row))
+        {
+            await CompactedAsync(seq, historyVersion);
+            return;
+        }
         if (row["parts"] is not JsonArray parts)
             return;
         var model = Text(row["role"]) == "model";

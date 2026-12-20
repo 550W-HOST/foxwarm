@@ -122,7 +122,7 @@ internal sealed partial class AcpAttachment
     {
         try
         {
-            if (!Current())
+            if (!ValidProjection())
                 return;
             var outcome = response["result"]?["outcome"];
             var selection = Text(outcome?["optionId"]);
@@ -132,7 +132,7 @@ internal sealed partial class AcpAttachment
                 return;
             }
             await Sessions.DecideToolApprovalAsync(Owner, approval, selection == "allow", null,
-                new JsonObject { ["kind"] = "identity", ["id"] = connection.Identity }, RequireCurrent);
+                new JsonObject { ["kind"] = "identity", ["id"] = connection.Identity }, RequireProjection);
         }
         catch (Exception)
         {

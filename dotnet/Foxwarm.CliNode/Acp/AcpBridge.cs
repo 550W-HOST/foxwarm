@@ -19,6 +19,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
     private bool initialized;
     private bool started;
     private bool notices;
+    private bool compaction;
     private ClientWebSocket? socket;
 
     internal static async Task<int> RunAsync(string[] args, CancellationToken token)
@@ -133,6 +134,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
                 throw new InvalidDataException();
             initialized = true;
             notices = args["clientCapabilities"]?["session"]?["notices"] is JsonObject;
+            compaction = args["clientCapabilities"]?["session"]?["compaction"] is JsonObject;
             await replies.Writer.WriteAsync(Reply(id, new JsonObject
             {
                 ["protocolVersion"] = 1,
@@ -184,6 +186,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
             };
             var key = Guid.NewGuid().ToString("N");
             frame["project"] = key;
+            frame["compaction"] = compaction;
             projects[key] = new Project(this, key, root, servers);
         }
         else if (method == "session/list" && Text(args["cwd"]) is { } cwd && !Path.IsPathFullyQualified(cwd))

@@ -434,6 +434,14 @@ public sealed partial class SessionSaveLane
                 StagedSnapshot = preparedGoal.Snapshot,
                 Publish = preparedGoal.Publish,
             };
+            void Publish()
+            {
+                entry.WithState(operation.Publish);
+                var committed = entry.Snapshot();
+                entry.Foreground.Compacted(committed.HistoryVersion,
+                    operation.ArchivedMessages.Count == 0 ? null : committed.NextMessageSeq - 1);
+                entry.InvokeCommitted(committed);
+            }
             try
             {
                 if (store is not ICompactionAuthorityStore compact)
@@ -449,12 +457,10 @@ public sealed partial class SessionSaveLane
             }
             catch (AuthorityCommittedException)
             {
-                entry.WithState(operation.Publish);
-                entry.InvokeCommitted(entry.Snapshot());
+                Publish();
                 throw;
             }
-            entry.WithState(operation.Publish);
-            entry.InvokeCommitted(entry.Snapshot());
+            Publish();
         });
 
     private Task EnqueueAsync(SaveKind kind, CancellationToken cancellationToken) =>

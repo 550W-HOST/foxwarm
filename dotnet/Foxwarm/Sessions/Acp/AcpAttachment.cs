@@ -14,6 +14,7 @@ internal sealed partial class AcpAttachment : IDisposable
     private readonly string exact;
     private readonly bool live;
     private readonly bool notices;
+    private readonly bool compaction;
     private readonly CancellationTokenSource revoked;
     private readonly Channel<ForegroundEvent> feed = Channel.CreateBounded<ForegroundEvent>(2048);
     private readonly object promptGate = new();
@@ -26,6 +27,7 @@ internal sealed partial class AcpAttachment : IDisposable
     private bool presenting;
     private int overflow;
     private long historyVersion;
+    private long conversationVersion;
     private long nextSeq;
     private int disposed;
     private SessionOwner Owner => lease.Owner;
@@ -36,12 +38,13 @@ internal sealed partial class AcpAttachment : IDisposable
     internal CancellationToken Token => revoked.Token;
 
     internal AcpAttachment(AcpEditorConnection connection, SessionManager.OwnerUse lease, AcpBinding binding,
-        string key, JsonObject capabilities, bool live, bool notices)
+        string key, JsonObject capabilities, bool live, bool notices, bool compaction = false)
     {
         this.connection = connection;
         this.lease = lease;
         this.live = live;
         this.notices = notices;
+        this.compaction = compaction;
         this.capabilities = capabilities;
         revoked = CancellationTokenSource.CreateLinkedTokenSource(connection.Token);
         exact = Owner.Id;
@@ -54,11 +57,12 @@ internal sealed partial class AcpAttachment : IDisposable
     internal bool Current() => !Token.IsCancellationRequested && connection.Allows(Agent)
         && Sessions.AcpProjects.GetValueOrDefault(Binding.NodeId) == this
         && Owner.Id == exact && Owner.Agent == Agent && ReferenceEquals(Sessions.Find(exact), Owner)
-        && AcpBinding.Read(Sessions.Catalog.Get(exact)) == Binding
-        && Sessions.CurrentNode(Owner) == Binding.NodeId;
+        && AcpBinding.Read(Sessions.Catalog.Get(exact)) == Binding;
 
-    internal bool Includes(SessionOwner caller) => Current() && ReferenceEquals(Sessions.Find(caller.Id), caller)
-        && (caller == Owner || Sessions.Catalog.PathIds(caller.Id).Contains(exact, StringComparer.Ordinal));
+    internal bool Includes(string session) => Current()
+        && (session == exact || Sessions.Catalog.PathIds(session).Contains(exact, StringComparer.Ordinal));
+
+    internal bool Includes(SessionOwner caller) => ReferenceEquals(Sessions.Find(caller.Id), caller) && Includes(caller.Id);
 
     private void RequireCurrent()
     {
@@ -66,15 +70,28 @@ internal sealed partial class AcpAttachment : IDisposable
             throw new InvalidDataException("Editor attachment expired.");
     }
 
-    private bool ValidProjection() => Current() && Owner.Entry.WithState(state => state.HistoryVersion == historyVersion);
+    private const string Reload = "Session history changed. Reload this Session to continue.";
 
-    private ValueTask SendAsync(JsonObject rpc) => connection.SendAsync(rpc, () =>
+    private bool ValidProjection() => Current() && Owner.Entry.WithState(state => state.ConversationVersion == conversationVersion);
+
+    private void RequireProjection()
     {
-        if (ValidProjection())
-            return true;
-        if (!Token.IsCancellationRequested)
-            connection.Stop();
-        return false;
+        if (!ValidProjection())
+            throw new InvalidDataException(Reload);
+    }
+
+    private ValueTask SendAsync(JsonObject rpc) => connection.SendAsync(rpc, ValidProjection);
+
+    // A queued reply, unlike an update, cannot simply be dropped when a deletion
+    // overtakes the writer. End this RPC without exposing a stale replay as complete.
+    private ValueTask RespondAsync(JsonObject rpc) => connection.SendAsync(rpc, () =>
+    {
+        if (!ValidProjection())
+        {
+            rpc.Remove("result");
+            rpc["error"] = new JsonObject { ["code"] = -32004, ["message"] = Reload };
+        }
+        return true;
     });
 
     private void Observe(ForegroundEvent value)
@@ -85,25 +102,36 @@ internal sealed partial class AcpAttachment : IDisposable
 
     internal async Task StartAsync(JsonNode id, bool load)
     {
-        Owner.Entry.Foreground.Changed += Observe;
         RequireCurrent();
-        var baseline = Owner.Entry.Snapshot();
+        if (load && Sessions.CurrentNode(Owner) != Binding.NodeId)
+        {
+            await Owner.Entry.SaveLane.CommitNodeAsync(Binding.NodeId, condition: Current, initialCwd: Binding.Cwd);
+            RequireCurrent();
+        }
+        Owner.Entry.Foreground.Changed += Observe;
+        var baseline = Owner.Entry.WithState(state =>
+        {
+            conversationVersion = state.ConversationVersion;
+            return state.Snapshot();
+        });
         historyVersion = baseline.HistoryVersion;
         nextSeq = baseline.NextMessageSeq;
         if (load)
             foreach (var message in AcpConversation.Effective(baseline, Owner.Archive))
             {
                 Token.ThrowIfCancellationRequested();
+                if (Owner.Entry.WithState(state => state.ConversationVersion != conversationVersion))
+                    break;
                 await ProjectAsync(message);
             }
-        if (Volatile.Read(ref overflow) != 0 || !ValidProjection())
+        if (Volatile.Read(ref overflow) != 0 || !Current())
             throw new InvalidDataException();
         var result = new JsonObject();
         if (!load)
             result["sessionId"] = Binding.PublicId;
         lock (promptGate)
             ready = true;
-        await SendAsync(Reply(id, result));
+        await RespondAsync(Reply(id, result));
         _ = Task.Run(ConsumeAsync);
     }
 
@@ -138,13 +166,17 @@ internal sealed partial class AcpAttachment : IDisposable
         }).ToArray();
         lock (promptGate)
         {
-            if (!ready || ticket is not null)
+            if (!ValidProjection())
             {
-                _ = SendAsync(Error(id, -32003, Busy));
+                _ = connection.SendAsync(Error(id, -32004, Reload));
                 return;
             }
-            RequireCurrent();
-            ticket = Owner.Registry.Ingress.SubmitForeground(exact, parts, RequireCurrent, Token);
+            if (!ready || ticket is not null)
+            {
+                _ = RespondAsync(Error(id, -32003, Busy));
+                return;
+            }
+            ticket = Owner.Registry.Ingress.SubmitForeground(exact, parts, RequireProjection, Token);
             request = id;
         }
     }
@@ -167,13 +199,25 @@ internal sealed partial class AcpAttachment : IDisposable
                 await EventAsync("Unavailable editor MCP servers: " + string.Join(", ", failures.Select(Text)));
                 failures = null;
             }
-            await InteractionsAsync();
+            if (ValidProjection())
+                await InteractionsAsync();
             long? sequence = null;
             await foreach (var item in feed.Reader.ReadAllAsync(Token))
             {
-                if (!ValidProjection() || sequence is { } previous && item.Sequence != previous + 1)
+                if (!ValidProjection())
+                {
+                    if (Current())
+                        await EndProjectionAsync();
+                    return;
+                }
+                if (sequence is { } previous && item.Sequence != previous + 1)
                     throw new InvalidDataException();
                 sequence = item.Sequence;
+                if (item.CompactVersion is long version && version > historyVersion)
+                {
+                    historyVersion = version;
+                    await CompactedAsync(item.CompletionSeq, version);
+                }
                 ForegroundTicket? active;
                 lock (promptGate)
                     active = ticket;
@@ -216,7 +260,7 @@ internal sealed partial class AcpAttachment : IDisposable
                         ticket = null;
                     }
                     presenting = false;
-                    await SendAsync(Complete(id, end));
+                    await RespondAsync(Complete(id, end));
                 }
             }
         }
@@ -225,7 +269,32 @@ internal sealed partial class AcpAttachment : IDisposable
             if (!Token.IsCancellationRequested)
                 connection.Stop();
         }
-        finally { connection.Detach(this); }
+    }
+
+    private async Task EndProjectionAsync()
+    {
+        // The project stays online: a clear or deletion does not revoke a workspace,
+        // interrupt a command, or close other Sessions carried by the same bridge.
+        Owner.Entry.Foreground.Changed -= Observe;
+        JsonNode? pending;
+        lock (promptGate)
+        {
+            pending = request;
+            request = null;
+            ticket = null;
+        }
+        foreach (var rpc in permissions.Values)
+            if (connection.Forget(rpc))
+                await connection.SendAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0", ["method"] = "$/cancel_request", ["params"] = new JsonObject { ["requestId"] = rpc },
+                });
+        if (pending is not null)
+            await connection.SendAsync(Error(pending, -32004, Reload));
+        if (notices || live)
+            await connection.SendAsync(Update(notices
+                ? new JsonObject { ["sessionUpdate"] = "notice", ["severity"] = "info", ["title"] = Reload }
+                : new JsonObject { ["sessionUpdate"] = "agent_message_chunk", ["content"] = Content(Reload) }), Current);
     }
 
     internal static JsonObject Complete(JsonNode id, ForegroundEnd end)

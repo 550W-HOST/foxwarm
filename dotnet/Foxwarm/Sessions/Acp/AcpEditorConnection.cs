@@ -286,11 +286,6 @@ internal sealed partial class AcpEditorConnection(
                 lease = await sessions.UseRequiredAsync(exact, token);
                 if (lease.Owner.Id != exact || lease.Owner.Agent != agent || AcpBinding.Read(lease.Owner.Entry.Snapshot().AuthorityEnvelope) != binding)
                     throw new KeyNotFoundException();
-                if (sessions.CurrentNode(lease.Owner) != binding.NodeId)
-                {
-                    error = Error(id, -32003, "The execution Node changed. Check the Session in WebUI.");
-                    return;
-                }
                 if (attached.TryGetValue(publicId, out var old))
                 {
                     if (!old.BeginReload())
@@ -316,7 +311,8 @@ internal sealed partial class AcpEditorConnection(
                     initialNode: binding.NodeId, acpBinding: binding, beforeCreation: Check);
                 lease = sessions.TryUseOwner(created) ?? throw new KeyNotFoundException();
             }
-            project = new(this, lease, binding, key, capabilities, frame["live"]?.GetValue<bool>() == true, frame["notices"]?.GetValue<bool>() == true);
+            project = new(this, lease, binding, key, capabilities, frame["live"]?.GetValue<bool>() == true,
+                frame["notices"]?.GetValue<bool>() == true, frame["compaction"]?.GetValue<bool>() == true);
             lease = null;
             if (!sessions.AcpProjects.TryAdd(binding.NodeId, project) || !attached.TryAdd(binding.PublicId, project))
             {

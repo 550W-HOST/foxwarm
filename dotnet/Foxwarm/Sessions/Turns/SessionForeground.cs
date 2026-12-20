@@ -34,6 +34,7 @@ internal enum ForegroundEventKind
     Selected,
     SentToModel,
     Committed,
+    Compacted,
     Update,
     Ended,
 }
@@ -46,7 +47,9 @@ internal sealed record ForegroundEvent(
     long? InputSeq = null,
     string? ClientMessageId = null,
     SessionRuntimeEvent? Update = null,
-    ForegroundEnd? End = null
+    ForegroundEnd? End = null,
+    long? CompactVersion = null,
+    long? CompletionSeq = null
 );
 
 // A clone of the queued item retains this identity. It is deliberately separate from an
@@ -330,6 +333,15 @@ internal sealed class SessionForeground(SessionEntry entry)
     {
         if (Changed is not null)
             Publish(ForegroundEventKind.Update, update: value);
+    }
+
+    internal void Compacted(long version, long? completionSeq)
+    {
+        if (Changed is null)
+            return;
+        lock (feed)
+            Notify(new(++sequence, turnId, ForegroundEventKind.Compacted,
+                CompactVersion: version, CompletionSeq: completionSeq));
     }
 
     private void Publish(
