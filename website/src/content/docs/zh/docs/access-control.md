@@ -156,3 +156,7 @@ Alex 用这个令牌登录后，只能看到这些会话的对话、历史和工
 ## Webhook
 
 GitHub、Cloudflare 和监控工具可以通过 Webhook 身份（`surfaces.webhook`）通知某一个会话。投递的内容只是给那个会话的数据，不会让发送方获得任何工具权限。见 [Webhook](/zh/docs/webhooks/)。
+
+## 编辑器
+
+Zed 通过编辑器身份（`surfaces.acp`）接入，可以在身份列出的 Agent 下创建会话。连接期间，编辑器所在的电脑是一个节点，只有这些会话及其下级会话能使用，并且照常受 Agent 工具规则的约束。见[在 Zed 中使用 Foxwarm](/zh/docs/zed/#权限)。

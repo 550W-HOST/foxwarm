@@ -75,6 +75,10 @@ Tools that use the Session's current Node will execute there. A tool with an exp
 
 When an agent starts a web server on a Node, you can open it in your browser through Foxwarm without exposing the Node. See [Node previews](/docs/node-previews/).
 
+## Work on an editor's project
+
+When you use Foxwarm from Zed, the computer running the editor becomes a temporary Node for that project's Session while the editor is connected. See [Use Foxwarm in Zed](/docs/zed/).
+
 ## Provider-created Nodes
 
 A Node provider is configured in `state/config.yaml` under `nodeProviders`. Restart Foxwarm after changing provider configuration.

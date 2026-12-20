@@ -156,3 +156,7 @@ Programs and other Foxwarm instances can call in through the inbound MCP endpoin
 ## Webhooks
 
 GitHub, Cloudflare and monitoring tools can notify one Session through a webhook identity (`surfaces.webhook`). A delivery is data for that Session and grants the sender no tools. See [Webhooks](/docs/webhooks/).
+
+## Editors
+
+Zed connects with an editor identity (`surfaces.acp`) that may start Sessions in the Agents it lists. While connected, the editor's computer is a Node that only those Sessions and their descendants can use, under the Agent's tool rules. See [Use Foxwarm in Zed](/docs/zed/#permissions).
