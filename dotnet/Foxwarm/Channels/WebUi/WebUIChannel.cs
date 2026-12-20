@@ -644,8 +644,20 @@ internal sealed partial class WebUIChannel(
             {
                 using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
                 if (use is null) return Results.NotFound();
-                await runtime.ContinueAsync(use.Owner.Id);
-                return Results.NoContent();
+                try
+                {
+                    return await MessageRouter.TryContinueAsync(use.Owner) is { } refusal
+                        ? Results.Conflict(new JsonObject { ["error"] = refusal.Message })
+                        : Results.NoContent();
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
+                }
+                catch (InvalidOperationException error)
+                {
+                    return Results.Conflict(new JsonObject { ["error"] = error.Message });
+                }
             }
         );
         // Retry now ({waitId}): the exact owner ends the retry backoff its projection named.

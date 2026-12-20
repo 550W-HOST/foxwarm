@@ -365,6 +365,7 @@ async function exerciseMembers(admin, guest, id, context, variant, front) {
       await owner.waitForSelector('[data-agent-session-id="studio/roadmap"]', { visible: true })
       await (await owner.waitForSelector('[data-architecture-agent-inspector-id="studio"] [data-agent-share]', { visible: true })).click()
       await owner.waitForSelector('[data-agent-sharing] [data-chat-access] button', { visible: true })
+      assert.equal(await owner.$eval('[data-agent-sharing] [data-sharing-warning]', el => el.innerText), copy.text('members.conversationsWarning', { name: 'Design Studio' }))
       assert.equal(await owner.$$eval('[data-work-access] button', buttons => buttons.length), 1)
       assert.match(await owner.$eval('[data-chat-access]', el => el.innerText), /Robin Smith/)
       await shot(owner, `agent-share-${name}`)

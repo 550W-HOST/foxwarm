@@ -63,7 +63,7 @@ function SharingDialog({ id, close }: { id: string; close: () => void }) {
   if (edit && data) return <MemberAccessDialog member={edit} data={data} names={names} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); setRefresh(value => value + 1) }} />
   return <FormDialog title={t('members.shareAgent', { name: agent?.displayName || id })} data-agent-sharing={id} busy={busy}
     onClose={close} onSubmit={close} submitLabel={t('common.close')} error={error && t(error)} hideCancel>
-    {agent?.unrestrictedMasterExec && <SharingWarning name={agent.displayName || id} />}
+    {agent && <SharingWarning agents={[agent]} />}
     {!agent && !error && <p role="status">{t('common.loading')}</p>}
     {agent && <>
       {accounts ? <div>
@@ -75,7 +75,8 @@ function SharingDialog({ id, close }: { id: string; close: () => void }) {
         {work.length > 0 && <ul data-work-access className="divide-y divide-fw-border text-fw-control">
           {work.map(row => <li className="flex items-center gap-2 py-2" key={row.account.id}>
             <span className="min-w-0 flex-1 truncate font-medium">{memberName(row.account)}</span>
-            <button type="button" className="fw-button fw-button-compact fw-button-ghost" disabled={busy} onClick={() => void grant(row.account.id, false)}>{t('members.removeWork')}</button>
+            {row.personalAgent === id ? <span className="text-fw-small text-fw-text-muted">{t('members.personalAssistant')}</span>
+              : <button type="button" className="fw-button fw-button-compact fw-button-ghost" disabled={busy} onClick={() => void grant(row.account.id, false)}>{t('members.removeWork')}</button>}
           </li>)}
         </ul>}
         {chat.length > 0 && <section data-chat-access className="border-t border-fw-border pt-3 text-fw-control">

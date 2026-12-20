@@ -277,6 +277,19 @@ public sealed class AccountProcessTests
         Assert.Null(personal["createdBy"]);
         Assert.Equal("assistant-base", (string?)personal["inherit"]);
         Assert.Equal("rest", (string?)personal["rules"]![0]!["id"]);
+        var visitorAccess = members + "/" + visitorId;
+        const string stale = """{"role":"member","agents":["main"],"sessions":[]}""";
+        foreach (var change in new[] { stale, guestScope, stale, """{"role":"admin"}""", stale })
+        {
+            Assert.Equal(204, (await Api(first, visitorAccess, "PATCH", change)).Status);
+            var view = (await Api(second)).Json;
+            if (change == stale)
+            {
+                Assert.Equal(assistant, (string?)view["personalAgent"]);
+                Assert.Equal(new[] { assistant, "main" }, view["agents"]!.AsArray().Select(item => (string)item!));
+            }
+            else Assert.Null(view["agents"]);
+        }
         var assignment = await Api(second, "/tasks", "POST", $$"""{"title":"Plan","ownerSessionId":"{{chat}}","notifySession":false}""");
         Assert.True(assignment.Status == 201, assignment.Text);
         Assert.Equal(1, (int)(await Api(second, "/tasks")).Json["total"]!);

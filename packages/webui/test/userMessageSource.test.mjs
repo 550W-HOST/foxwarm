@@ -75,6 +75,7 @@ test('the loaded history counts distinct authors, ignoring model rows and notice
 
 test('WebUI input without sender evidence shows nothing', () => {
   assert.equal(displayOf(webuiEnvelope()), null)
+  assert.deepEqual(getUserMessageSource(webuiEnvelope(), true), { kind: 'webui', name: 'WebUI user' })
   const split = {
     role: 'user',
     parts: [{ system: '<foxwarm-message type="channel" channelType="webui">' }, { text: 'hello' }, { system: '</foxwarm-message>' }],

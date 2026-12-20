@@ -628,6 +628,45 @@ internal static class ToolAuthorizationEvaluation
         return new(Outcome(), null, contributions);
     }
 
+    // Sharing is risky if even one of the builtins can reach arbitrary Sessions in every
+    // layer. Keep the target and arguments unknown: the first applicable conditional rule
+    // is not an unconditional grant. This is a warning only, never an authorization decision.
+    internal static bool UnrestrictedSessionAccess(
+        IReadOnlyList<ToolAuthorizationPolicy> policies,
+        ToolAuthorizationRequest caller
+    )
+    {
+        bool Granted(string tool, string op)
+        {
+            var request = caller with { Source = "builtin", Name = tool, TargetNode = null };
+            var operation = new AuthorizationOperation(op, new() { ["targetSession"] = null },
+                op == "history.read" ? new() { ["mode"] = null } : []);
+            return policies.All(policy =>
+            {
+                foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
+                {
+                    if (!rule["enabled"]!.GetValue<bool>()) continue;
+                    if (OperationRules.IsOperationRule(rule))
+                    {
+                        var match = OperationRules.Match(rule, operation, request, Restrictive(rule));
+                        if (match == OperationMatch.No) continue;
+                        if (match == OperationMatch.Unknown) return false;
+                    }
+                    else
+                    {
+                        var match = rule["match"]!.AsObject();
+                        if (!Ordinary(match) || !Identity(match, request, deny: Restrictive(rule))) continue;
+                        if (match["args"] is JsonObject { Count: > 0 } || match["path"] is not null) return false;
+                    }
+                    return RuleEffect(rule, request) == ToolAuthorizationEffect.Allow;
+                }
+                return Default(policy, request) == ToolAuthorizationEffect.Allow;
+            });
+        }
+        return Granted("view_session", "session.view") || Granted("recall", "history.read")
+            || Granted("send_to_session", "session.send");
+    }
+
     // Whether the caller may run any command in any directory on master. Rules that depend on
     // the command arguments or cwd neither grant nor remove that: a command or cwd restriction
     // leaves other commands available, and an argument-scoped allow is not unrestricted. The

@@ -15,6 +15,7 @@ export default {
   'members.noTemplate': 'No template',
   'members.templateHint': 'New assistants inherit memory and skills from this Agent and get a copy of its tool rules and default Node.',
   'members.masterWarning': 'Sharing {name} gives people administrator access because it can run any command on master. Restrict its tool rules first or share a different Agent.',
+  'members.conversationsWarning': 'Members can use {name} to access other conversations. Consider tightening the tool rules before sharing.',
   'members.shareAgent': 'Share {name}',
   'members.addPerson': 'Give someone work access…',
   'members.fileHint': 'To change access, edit the WebUI scopes in the identity configuration.',

@@ -17,6 +17,7 @@ const zh: Translation<typeof en> = {
   'members.noTemplate': '不使用模板',
   'members.templateHint': '新助手继承这个 Agent 的记忆和技能，创建时复制其工具规则和默认 Node。',
   'members.masterWarning': '{name} 可以在 master 上执行任意命令，共享它相当于授予管理员权限。建议先限制工具规则，或改用受限的 Agent。',
+  'members.conversationsWarning': '共享后，成员可以通过 {name} 访问其他对话。建议先限制它的工具规则。',
   'members.shareAgent': '共享 {name}',
   'members.addPerson': '授予工作权限…',
   'members.fileHint': '如需更改权限，请编辑身份配置中的 WebUI 范围。',

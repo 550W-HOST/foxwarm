@@ -99,7 +99,7 @@ export function getUserMessageSource(message: Message, shared = false): UserMess
     const sender = message.__meta?.sender
     const id = sender && typeof sender === 'object' && sender.kind === 'identity' && typeof sender.id === 'string' ? sender.id.trim() : ''
     if (id) return { kind: 'webui', name: id }
-    return shared ? { kind: 'webui', name: t('members.admin') } : null
+    return shared ? { kind: 'webui', name: t(sender?.kind === 'administrator' ? 'members.admin' : 'timeline.source.webui') } : null
   }
   return {
     kind: 'channel',

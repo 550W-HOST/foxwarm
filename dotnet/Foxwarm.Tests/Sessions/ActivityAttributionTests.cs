@@ -21,6 +21,19 @@ public sealed class ActivityAttributionTests
         return f;
     }
 
+    [Fact]
+    public void Old_identity_messages_use_the_public_name_and_viewer_alignment_without_changing_history()
+    {
+        var message = new JsonObject { ["__meta"] = new JsonObject { ["sender"] = InputSender.Identity("alice") } };
+        var own = InputSender.Without(message, sender => SessionWait.Text(sender["id"]) == "alice")!["__meta"]!;
+        Assert.Equal("alice", (string?)own["author"]!["displayName"]);
+        Assert.True((bool)own["author"]!["mine"]!);
+        Assert.Null(own["sender"]);
+        Assert.False((bool)InputSender.Without(message, _ => false)!["__meta"]!["author"]!["mine"]!);
+        Assert.Null(InputSender.Without(message)!["__meta"]!["author"]);
+        Assert.Null(message["__meta"]!["author"]);
+    }
+
     [Theory]
     [InlineData(true, "administrator")]
     [InlineData(false, "user")]

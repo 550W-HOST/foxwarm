@@ -5,7 +5,8 @@
 | Mechanism | What it grants | What it does not grant |
 | --- | --- | --- |
 | Instance token | Existing administrator WebUI/HTTP access | Authentication to inbound MCP |
-| Identity `surfaces.webui.sessions` | Chat, history, live events, and attachment uploads for selected Sessions | Management Center, Code, terminal, or Agent/tool authority |
+| Identity `surfaces.webui.sessions` | Chat, history, live events, and attachment uploads for selected Sessions | Work controls, Code, terminal, or Agent/tool authority |
+| Identity `surfaces.webui.role: member` with `agents` | Workbench and Session operations for selected Agents, plus optional chat access elsewhere | Agent administration, instance settings, or new tool authority |
 | Identity `surfaces.mcp: {}` | Bearer authentication to the inbound MCP endpoint | Any concrete tool until policy allows it |
 | Identity `surfaces.webhook` | Verified event deliveries from one external service to one fixed Session at `/webhooks/<id>` | Sign-in, MCP, tools, replies, or choosing another Session |
 | Tool authorization policy | Allow/deny decisions for concrete calls | Entry credentials, new Agents/Sessions, or OS/network isolation |
@@ -33,7 +34,7 @@ access:
         mcp: {}
 ```
 
-Replace the token privately and use an existing exact Session ID instead of `project/review`. Omit `webui` for an MCP-only identity, or omit `mcp` for a browser-only identity. An empty `webui.sessions` list is invalid; `mcp` must be an empty object, not a boolean or permission map.
+Replace the token privately and use an existing exact Session ID instead of `project/review`. Omit `webui` for an MCP-only identity, or omit `mcp` for a browser-only identity. Guests need a non-empty `webui.sessions` list; `mcp` must be an empty object, not a boolean or permission map.
 
 To include every current and future Session in one Agent, use an Agent scope instead:
 
@@ -45,12 +46,30 @@ webui:
 
 Only `<agent>/*` is a supported pattern; bare `*`, other glob patterns, and regular expressions are not supported. `main/*` selects Sessions belonging to the default `main` Agent even when their IDs have no Agent prefix. Exact IDs and Agent scopes can be combined in the same list. Refresh the page or Session list to see newly created or moved members; authorization checks current membership rather than a login-time snapshot.
 
+### Give a member work access
+
+Use exact Agent IDs for work access and optional Session bindings for chat elsewhere. For example, under the identity's `surfaces`:
+
+```yaml
+webui:
+  role: member
+  agents: [project, support]
+  sessions: [design/review]
+```
+
+This member can work in every current and future Session of `project` and `support`, and chat in `design/review`. If that Session moves to `project`, work access wins.
+<foxwarm-if master-node="true">
+To give someone a personal assistant, create the Agent first and include its ID in `agents`.
+</foxwarm-if>
+
+### Configuration limits
+
 The current access parser accepts only:
 
 - `access.identities`: a map with up to 64 identities.
 - Identity IDs: 1–128 characters, beginning with an ASCII letter/digit and otherwise using letters, digits, `.`, `_`, or `-`.
 - Each identity: `token` and `surfaces`, with at least one supported surface. Tokens must be distinct, non-empty bounded Bearer-token strings (up to 4,096 UTF-8 bytes).
-- `webui`: only `sessions`, a non-empty list of up to 256 distinct exact Session IDs or `<agent>/*` scopes. This is a limit on configured entries, not on the number of Sessions an Agent scope may select.
+- `webui`: omitted `role` or `role: guest` requires `sessions` and excludes `agents`. `role: member` requires `agents` (1–256 distinct exact Agent IDs, no patterns); `sessions` is optional. In either role `sessions` takes up to 256 distinct exact Session IDs or `<agent>/*` scopes. This limits configured entries, not the number of Sessions selected.
 - `mcp`: only `{}`.
 - `webhook`: the only surface of its identity, with `session` (one existing Session ID or alias, no pattern), `verify` (`github`, `bearer`, or `{header: <name>}`; `Authorization`, `Cookie`, `Host` and body-framing headers are reserved), and optional `events` (GitHub only, 1–64 distinct event names). `action` is `message` (default; optional `wake: false` saves deliveries without starting a turn) or `toolscript` with a required `script` (`code` or `filePath`, optional `node`, `args`, `timeoutSecs`; no `mode`; `args.webhook` is reserved for the delivery) that runs as an unattended ToolScript of the target Session instead of delivering a message.
 
@@ -75,11 +94,15 @@ For inbound endpoint/client configuration, follow the `mcp-management` skill and
 
 ## Restricted WebUI behavior
 
-The identity uses the normal WebUI login flow but receives a restricted chat root, not the administrator workbench. It can chat with selected existing Sessions and see their ordinary history and tool results. The Management Center, Code, terminal, debug, model controls, sidebar, popup/embedded management surfaces, and other unscoped routes remain administrator-only. Slash commands and mention-prefixed slash commands are rejected before command dispatch.
+Both roles use the normal WebUI login flow. Guests open a restricted chat view. Members use the Workbench with a scoped sidebar. For work Sessions they can search history, create Sessions, stop or continue a turn, rename, fork within the Agent, choose offered models and effort, and work with in-scope Tasks. Additional chat-only Sessions have guest controls. Neither role can administer Agents, move or delete Sessions, or change installation settings. Recognized slash commands and mention-prefixed commands are refused; use the available WebUI controls.
 
 Exact bindings resolve through committed old-to-current Session aliases. A completed move preserves exact-bound access through the old/new IDs when both resolve to the same live Session, including a move to another Agent. Agent scopes instead use the resolved Session's actual current Agent: a move out removes that scope's access, and an old ID prefix does not retain it. Missing or ambiguous references grant nothing. Binding one exact Session does not bind its siblings. Image access also requires a reference in the selected Session's committed history; arbitrary filesystem downloads are not granted.
 
-A WebUI binding is not a safe substitute for limiting the bound Agent's tool policy or environment. If a visitor should not see a secret, do not send it to that Session or let its tools return it. Creating a dedicated Agent/Session or restricting its rules and default Node is an `agent-management` skill workflow.
+Before sharing, check the Agent's effective tool rules and execution environment.
+<foxwarm-if master-node="true">
+Unrestricted commands on `master` give administrator-level access.
+</foxwarm-if>
+Unrestricted Session tools can read or send messages in other conversations. If a visitor should not see a secret, do not send it to that Session or let its tools return it. Creating a dedicated Agent/Session or restricting its rules and default Node is an `agent-management` skill workflow.
 
 ## Troubleshooting
 

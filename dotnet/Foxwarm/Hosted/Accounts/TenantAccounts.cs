@@ -304,7 +304,7 @@ internal sealed partial class TenantAccounts(TenantDb db, Uri origin, string slu
                 var assistant = body["personalAssistant"]?.GetValue<bool>() == true;
                 string[] sessions = !body.ContainsKey("sessions") || body["sessions"] is JsonArray { Count: 0 } ? []
                     : AccessConfiguration.SessionBindings(body["sessions"]).ToArray();
-                if (agents.Length == 256 && assistant) throw new AccountError(400, "invalid_scope");
+                if (invite && agents.Length == 256 && assistant) throw new AccountError(400, "invalid_scope");
                 return (role, sessions, agents, assistant);
             }
         }

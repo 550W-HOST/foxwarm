@@ -92,29 +92,9 @@ internal sealed partial class MessageRouter
                     await owner.Registry.Control.StopAsync(owner.Id);
                     return Reply("accepted", "Stop requested");
                 case "continue":
-                    if (owner.Metadata().Busy || owner.Processing)
-                        return Reply("noop", "Session is already running");
-                    if (owner.WaitSnapshot() is not null)
-                        return Reply(
-                            "noop",
-                            "Session is waiting",
-                            "Continue is available only for an interrupted turn."
-                        );
-                    var admitted = new TaskCompletionSource(
-                        TaskCreationOptions.RunContinuationsAsynchronously
-                    );
-                    var processing = owner.StartProcessing(
-                        retry: true,
-                        admitted: () => admitted.TrySetResult()
-                    );
-                    await Task.WhenAny(admitted.Task, processing);
-                    if (!admitted.Task.IsCompleted)
-                    {
-                        await processing;
-                        return Reply("noop", "Continue unavailable");
-                    }
-                    _ = ObserveControlSettlementAsync(processing);
-                    return Reply("accepted", "Continue requested");
+                    return await TryContinueAsync(owner) is { } refusal
+                        ? Reply("noop", refusal.Message, refusal.Details)
+                        : Reply("accepted", "Continue requested");
                 case "dequeue":
                     var dequeue = await owner.Registry.Control.DequeueAsync(owner.Id);
                     return dequeue.QueuedItems == 0
@@ -177,6 +157,25 @@ internal sealed partial class MessageRouter
                 throw;
             return result;
         }
+    }
+
+    // Both WebUI controls return at admission; the owner reports later turn failures.
+    internal static async Task<(string Message, string? Details)?> TryContinueAsync(SessionOwner owner)
+    {
+        if (owner.Metadata().Busy || owner.Processing)
+            return ("Session is already running", null);
+        if (owner.WaitSnapshot() is not null)
+            return ("Session is waiting", "Continue is available only for an interrupted turn.");
+        var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var processing = owner.StartProcessing(retry: true, admitted: () => admitted.TrySetResult());
+        await Task.WhenAny(admitted.Task, processing);
+        if (!admitted.Task.IsCompleted)
+        {
+            await processing;
+            return ("Continue unavailable", null);
+        }
+        _ = ObserveControlSettlementAsync(processing);
+        return null;
     }
 
     private static async Task ObserveControlSettlementAsync(Task task)

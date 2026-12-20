@@ -73,8 +73,15 @@ internal static class InputSender
             case JsonObject value:
                 if (value["__meta"] is JsonObject meta)
                 {
-                    if (owns is not null && meta[Field] is JsonObject sender && meta["author"] is JsonObject author)
-                        author["mine"] = owns(sender);
+                    if (owns is not null && meta[Field] is JsonObject sender)
+                    {
+                        // Earlier WebUI messages kept the configured identity name only in the audit field.
+                        if (meta["author"] is null && SessionWait.Text(sender["kind"]) == "identity"
+                            && SessionWait.Text(sender["id"]) is { } name)
+                            meta["author"] = new JsonObject { ["displayName"] = name };
+                        if (meta["author"] is JsonObject author)
+                            author["mine"] = owns(sender);
+                    }
                     foreach (var field in AuditFields)
                         meta.Remove(field);
                 }

@@ -44,7 +44,10 @@ internal sealed partial class WebUIChannel
                 : sessions.Vector.Initializing ? "starting"
                 : "unavailable",
         };
-        app.MapGet("/api/history/status", () => Results.Ok(new { capabilities = new { historySearch = HistorySearch() } }));
+        app.MapGet("/api/history/status", () => Results.Ok(new JsonObject
+        {
+            ["capabilities"] = new JsonObject { ["historySearch"] = HistorySearch() },
+        }));
         app.MapGet(
             "/api/setup/status",
             async (CancellationToken token) =>

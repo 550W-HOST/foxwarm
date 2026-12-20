@@ -86,7 +86,15 @@ BEGIN
         DELETE FROM tenant_members WHERE tenant_id=t AND account_id=target;
         DELETE FROM tenant_login_tokens WHERE tenant_id=t AND account_id=target;
     ELSE
-        assistant := requested='member' AND coalesce(assistant,old.provision,false);
+        -- The provisioned Agent follows the membership, including a stale editor opened
+        -- before first entry and a later promotion back from guest or administrator.
+        assistant := requested='member' AND (old.personal_agent IS NOT NULL OR coalesce(assistant,old.provision,false));
+        IF requested='member' AND old.personal_agent IS NOT NULL AND NOT old.personal_agent=ANY(work) THEN
+            work := array_prepend(old.personal_agent,work);
+        END IF;
+        IF cardinality(work)>256 OR (assistant AND old.personal_agent IS NULL AND cardinality(work)=256) THEN
+            RETURN 'full';
+        END IF;
         IF requested=previous.role AND (requested='admin' OR
             (old.sessions=bindings AND old.agents=work AND old.provision=assistant)) THEN RETURN 'unchanged'; END IF;
         IF requested<>'admin' OR old.personal_agent IS NOT NULL THEN

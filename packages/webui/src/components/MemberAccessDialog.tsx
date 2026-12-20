@@ -10,7 +10,7 @@ import { SessionScopes, type ScopeNames } from './MemberScopes'
 
 type Identity = { provider: string; value: string }
 type Account = { id: string; displayName?: string | null; avatarUrl?: string | null; identities?: Identity[] | null }
-export type SharingAgent = { id: string; displayName?: string; inheritable: boolean; unrestrictedMasterExec: boolean }
+export type SharingAgent = { id: string; displayName?: string; inheritable: boolean; unrestrictedMasterExec: boolean; unrestrictedSessionAccess: boolean }
 type Access = { role: 'admin' | 'member' | 'guest'; sessions: string[]; agents: string[]; chatAgents: string[]; personalAssistant: boolean; personalAgent?: string; provisionError?: string }
 export type Member = Access & { account: Account; addedAt: string }
 export type Invite = Access & Identity & { id: string; expiresAt: string }
@@ -51,9 +51,16 @@ const inputClass = 'mt-1 h-fw-control w-full rounded-fw-control border border-fw
 const labelClass = 'block text-fw-control font-medium text-fw-text-strong'
 const helpClass = 'mt-1 text-fw-small text-fw-text-muted'
 
-export function SharingWarning({ name }: { name: string }) {
+export function SharingWarning({ agents }: { agents: SharingAgent[] }) {
   const { t } = useI18n()
-  return <p data-sharing-warning className="rounded-fw-md bg-fw-warning-surface px-3 py-2 text-fw-small text-fw-warning">{t('members.masterWarning', { name })}</p>
+  const names = (rows: SharingAgent[]) => rows.map(agent => agent.displayName || agent.id).join(', ')
+  const master = names(agents.filter(agent => agent.unrestrictedMasterExec))
+  const conversations = names(agents.filter(agent => !agent.unrestrictedMasterExec && agent.unrestrictedSessionAccess))
+  if (!master && !conversations) return null
+  return <div data-sharing-warning className="space-y-1 rounded-fw-md bg-fw-warning-surface px-3 py-2 text-fw-small text-fw-warning">
+    {master && <p>{t('members.masterWarning', { name: master })}</p>}
+    {conversations && <p>{t('members.conversationsWarning', { name: conversations })}</p>}
+  </div>
 }
 
 type Props = {
@@ -71,7 +78,8 @@ export default function MemberAccessDialog({ member, names, session, data, onClo
   const { t } = useI18n()
   const [role, setRole] = useState<Access['role']>(member?.role ?? 'guest')
   const [sessions, setSessions] = useState(member?.sessions ?? (session ? [session.id] : []))
-  const [agents, setAgents] = useState<string[]>(member?.agents || [])
+  const [agents, setAgents] = useState<string[]>(() => member?.personalAgent && !member.agents.includes(member.personalAgent)
+    ? [member.personalAgent, ...member.agents] : member?.agents ?? [])
   const [assistant, setAssistant] = useState(member?.role === 'member' ? member.personalAssistant : !!data?.personalAssistantTemplate)
   const [provider, setProvider] = useState('github')
   const [value, setValue] = useState('')
@@ -120,9 +128,9 @@ export default function MemberAccessDialog({ member, names, session, data, onClo
   }
   const unchanged = member && role === member.role && (role === 'admin' || sessions.join('\n') === member.sessions.join('\n') &&
     (role !== 'member' || assistant === member.personalAssistant && agents.join('\n') === member.agents.join('\n')))
-  const unsafe = available.filter(agent => agent.unrestrictedMasterExec && role !== 'admin' && (
+  const shared = available.filter(agent => role !== 'admin' && (
     role === 'member' && (agents.includes(agent.id) || assistant && !member?.personalAgent && directory?.personalAssistantTemplate === agent.id)
-    || session?.agent === agent.id || sessions.some(id => id === `${agent.id}/*` || (names?.sessions.get(id)?.agent ?? id.split('/')[0]) === agent.id)))
+    || session?.agent === agent.id || sessions.some(id => id === `${agent.id}/*` || (names?.sessions.get(id)?.agent ?? (id.includes('/') ? id.split('/')[0] : 'main')) === agent.id)))
   const loading = session && !members
   return <FormDialog data-member-dialog={session ? 'share' : member ? 'edit' : 'invite'}
     title={t(session ? 'members.share.title' : member ? 'members.edit.title' : 'members.invite.title')}
@@ -169,7 +177,8 @@ export default function MemberAccessDialog({ member, names, session, data, onClo
         {agents.length > 0 && <ul className="my-2 flex flex-wrap gap-1.5">{agents.map(id => {
           const name = names?.agents.get(id) || id
           return <li key={id} className="flex min-w-0 items-center gap-1 rounded-fw-md bg-fw-neutral-surface pl-2 text-fw-control"><span className="truncate">{name}</span>
-            <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label={t('members.removeScope', { name })} disabled={busy} onClick={() => setAgents(agents.filter(agent => agent !== id))}><X size={15} /></button></li>
+            {member?.personalAgent === id ? <span className="px-2 py-1 text-fw-small text-fw-text-muted">{t('members.personalAssistant')}</span>
+              : <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label={t('members.removeScope', { name })} disabled={busy} onClick={() => setAgents(agents.filter(agent => agent !== id))}><X size={15} /></button>}</li>
         })}</ul>}
         <Select id="member-work" className={inputClass} value="" searchable placeholder={t('members.addAgent')} disabled={busy}
           options={available.filter(agent => !agents.includes(agent.id)).map(agent => ({ value: agent.id, label: agent.displayName || agent.id, keywords: agent.id }))}
@@ -179,7 +188,7 @@ export default function MemberAccessDialog({ member, names, session, data, onClo
         </label>}
       </div>}
       {names && role !== 'admin' && <SessionScopes optional={role === 'member'} names={names} sessions={sessions} change={next => { setSessions(next); setError(null) }} busy={busy} />}
-      {unsafe.length > 0 && <SharingWarning name={unsafe.map(agent => agent.displayName || agent.id).join(', ')} />}
+      <SharingWarning agents={shared} />
       {session && <p className={helpClass}>{t('members.share.hint')}</p>}
     </>}
   </FormDialog>

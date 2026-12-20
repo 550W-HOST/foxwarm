@@ -19,6 +19,7 @@ options.publicRoot = host.origin + '/nested/app/'
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 
 const requests = [], errors = [], sockets = [], streams = [], browserErrors = [], scopedRequests = []
+let heldTurns = 0
 let releaseAdmitted, enteredAdmitted, browser, aliceToken = 'synthetic-alice-1'
 let candidatePath = join(host.work, 'candidate.yaml')
 const admitted = new Promise(done => { enteredAdmitted = done })
@@ -30,6 +31,12 @@ const peer = createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk
     const body = JSON.parse(raw), text = JSON.stringify(body.input); requests.push(body)
     let output
+    if (text.includes('MEMBER-CONTINUE')) {
+      heldTurns++
+      // Neither attempt settles until its caller stops it. Continue must return before then.
+      await once(response, 'close')
+      return
+    }
     if (text.includes('COMPACTION STARTED:')) {
       const prompt = body.input.filter(row => row.role === 'user').flatMap(row => row.content || []).map(part => part.text || '').join('\n')
       const blocks = requiredCompactOperations(prompt, 'Original records remain in effective Archive.')
@@ -182,6 +189,11 @@ try {
   const workerAuth = (await worker('GET', '/api/auth/session')).body
   const sharing = (await admin('GET', '/api/agents/team/sharing')).body
   assert.equal(sharing.agent.unrestrictedMasterExec, true)
+  assert.equal(sharing.agent.unrestrictedSessionAccess, true)
+  const status = await worker('GET', '/api/history/status')
+  assert.equal(status.status, 200)
+  assert.deepEqual(Object.keys(status.body.capabilities), ['historySearch'])
+  assert.equal(typeof status.body.capabilities.historySearch.available, 'boolean')
   assert.ok(sharing.identities.some(row => row.id === 'worker' && row.work))
   assert.equal(workerAuth.role, 'member'); assert.deepEqual(workerAuth.agents, ['team'])
   assert.equal((await worker('GET', route('continuous-alias') + '/history')).status, 200)
@@ -217,6 +229,19 @@ try {
   const fork = await worker('POST', route(work) + '/fork', { displayName: 'Copy' })
   assert.equal(fork.status, 200, JSON.stringify(fork)); assert.ok(fork.body.newSessionId.startsWith('team/'))
   assert.equal((await worker('POST', route(work) + '/stop')).status, 200)
+  const resume = route(child.body.sessionId)
+  assert.equal((await worker('POST', resume + '/message', { text: 'MEMBER-CONTINUE' })).status, 202)
+  await until(() => heldTurns === 1, 'first attempt')
+  assert.equal((await worker('POST', resume + '/continue')).status, 409)
+  assert.equal((await worker('POST', resume + '/stop')).status, 200)
+  await until(async () => !(await worker('GET', resume + '/history')).body.session.busy, 'stopped turn')
+  const accepted = await fetch(host.origin + '/nested/app' + resume + '/continue', {
+    method: 'POST', signal: AbortSignal.timeout(5000), headers: { authorization: 'Bearer ' + workerToken },
+  })
+  assert.equal(accepted.status, 204)
+  await until(() => heldTurns === 2, 'admitted continuation')
+  assert.equal((await worker('POST', resume + '/stop')).status, 200)
+  await until(async () => !(await worker('GET', resume + '/history')).body.session.busy, 'stopped continuation')
   assert.equal((await worker('POST', route(work) + '/model', { model: 'unlisted' })).status, 400)
   const task = await worker('POST', '/api/tasks', { title: 'In scope', ownerSessionId: work })
   assert.equal(task.status, 201, JSON.stringify(task))
