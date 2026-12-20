@@ -375,6 +375,13 @@ html[data-foxwarm-display-effect="crt"] .foxwarm-display-effect-overlay::after {
   background-size: var(--foxwarm-background-size);
 }
 
+/* Icon-only segmented options are touch-sized under a coarse pointer. */
+@media (pointer: coarse) {
+  [data-segmented-display="icon"] {
+    height: 48px !important;
+  }
+}
+
 /* Size the whole control, including a segmented group's padding and border. */
 .appearance-control {
   min-height: var(--foxwarm-control-height-px);

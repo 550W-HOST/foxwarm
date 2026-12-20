@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleHelp, FileText, LogOut, MessageCircle, Palette, RefreshCw, Settings } from 'lucide-react'
+import { CircleHelp, Contrast, FileText, LogOut, MessageCircle, Monitor, Moon, Palette, RefreshCw, Settings, Sun } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
@@ -15,6 +15,7 @@ const COLOR_MODE_KEYS = {
   light: 'sidebar.settings.colorMode.light',
   dark: 'sidebar.settings.colorMode.dark',
 } as const
+const COLOR_MODE_ICONS = { auto: Monitor, light: Sun, dark: Moon } as const
 
 interface GlobalUiSettingsMenuProps {
   menuAlign?: 'start' | 'end'
@@ -41,6 +42,12 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
   const [signingOut, setSigningOut] = useState(false)
   const [signOutFailed, setSignOutFailed] = useState(false)
   const menuId = useId()
+  // The mode names are lowercase for use inside sentences; as labels they start capitalized, as in Appearance.
+  const colorModeOptions = (['auto', 'light', 'dark'] as const).map(mode => { const text = t(COLOR_MODE_KEYS[mode]); return { value: mode, label: text.charAt(0).toLocaleUpperCase() + text.slice(1), icon: COLOR_MODE_ICONS[mode] } })
+  const chooseColorMode = (mode: 'auto' | 'light' | 'dark') => {
+    theme.setColorMode(mode)
+    setOpen(false)
+  }
   const rail = variant === 'rail'
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [menuOffset, setMenuOffset] = useState(0)
@@ -155,21 +162,12 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
             <button type="button" data-open-appearance="" aria-current={setupActive ? 'page' : undefined} className={menuButtonClass} onClick={() => { setOpen(false); onOpenSetup() }}>
               <span className="inline-flex items-center gap-2"><Palette className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.appearance')}</span>
             </button>
-          </div>
-          <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
-            <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sidebar.settings.colorMode')}</div>
-            <SegmentedControl
-              label={t('sidebar.settings.colorMode')}
-              value={theme.selection.colorMode}
-              // The mode names are lowercase for use inside sentences; as labels they start capitalized, as in Appearance.
-              options={(['auto', 'light', 'dark'] as const).map(mode => { const text = t(COLOR_MODE_KEYS[mode]); return { value: mode, label: text.charAt(0).toLocaleUpperCase() + text.slice(1) } })}
-              onChange={mode => {
-                theme.setColorMode(mode)
-                setOpen(false)
-              }}
-              attribute="data-color-mode"
-              size="compact"
-            />
+            {/* One row beside Appearance: the label, then the three modes as icons with their names as tooltips. */}
+            <div data-color-mode-row className="mt-0.5 flex items-center justify-between gap-2 pl-2">
+              <span className="inline-flex items-center gap-2 text-xs text-fw-text"><Contrast className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.colorMode')}</span>
+              <SegmentedControl label={t('sidebar.settings.colorMode')} value={theme.selection.colorMode} options={colorModeOptions}
+                onChange={chooseColorMode} attribute="data-color-mode" size="compact" display="icon" />
+            </div>
           </div>
 
           <div className="px-4 py-3">
