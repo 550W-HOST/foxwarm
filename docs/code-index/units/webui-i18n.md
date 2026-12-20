@@ -90,6 +90,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `previews` | Management › Nodes › Ports, preview grants, and the preview-enter page |
 | `boot` | The startup and recovery screen and the reload confirmation |
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
+| `plan` | [Session plan](./session-plan.md): the step strip, the header status, the phone's step list and the step detail. Copy for non-technical users. |
 | `simple` | [Simple mode](./webui-simple-mode.md): the first-run mode choice, the header, sidebar and account menu, background work and reminders, progress cards, the background-work view, Settings, the mode switch in the UI settings menu. Copy for non-technical users without Session, Agent, Node or Task wording |
 | `setup` | [Management › Models](./webui-setup-view.md): Overview, redundant-setting cleanup review, model override sheet, provider settings dialog, add-provider flow and first-run connect screen |
 | `mcp` | Management › MCP: the server list, connection and sign-in status lines (each one sentence around the server's own reason), the row menu and delete confirmation, the server form |

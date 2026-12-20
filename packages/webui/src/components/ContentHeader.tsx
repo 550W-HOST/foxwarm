@@ -6,6 +6,8 @@ import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, Work
 interface ContentHeaderProps {
   icon: ReactNode
   title: ReactNode
+  /** Extra content beside the title, before the header's actions. */
+  titleExtra?: ReactNode
   subtitle?: ReactNode
   actions?: ReactNode
   onBack?: () => void
@@ -14,7 +16,7 @@ interface ContentHeaderProps {
   below?: ReactNode
 }
 
-export default function ContentHeader({ icon, title, subtitle, actions, onBack, sticky = false, compact = false, below }: ContentHeaderProps) {
+export default function ContentHeader({ icon, title, titleExtra, subtitle, actions, onBack, sticky = false, compact = false, below }: ContentHeaderProps) {
   const { t } = useI18n()
   const tabHeader = useWorkbenchTabHeader()
   if (compact) return (
@@ -22,7 +24,10 @@ export default function ContentHeader({ icon, title, subtitle, actions, onBack, 
       <div className="grid min-w-0 grid-cols-[84px_minmax(0,1fr)_84px] items-center gap-1 px-3 py-2">
         {onBack && <button type="button" onClick={onBack} title={t('chat.header.back')} aria-label={t('chat.header.backToSessions')} className="mobile-glass-surface mobile-header-back pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center text-fw-text-strong"><ArrowLeft size={20} /></button>}
         {!onBack && <span aria-hidden="true" />}
-        <h1 className="min-w-0 truncate text-center text-sm font-semibold text-fw-text-strong">{title}</h1>
+        <div className="flex min-w-0 items-center justify-center gap-1.5">
+          <h1 className="min-w-0 truncate text-center text-sm font-semibold text-fw-text-strong">{title}</h1>
+          {titleExtra}
+        </div>
         {actions ? <div className="mobile-glass-surface mobile-header-capsule pointer-events-auto justify-self-end flex h-11 shrink-0 items-center gap-0 px-0.5">
           {actions && <div className="mobile-header-actions flex shrink-0 items-center">{actions}</div>}
         </div> : <span aria-hidden="true" />}
@@ -56,6 +61,7 @@ export default function ContentHeader({ icon, title, subtitle, actions, onBack, 
               </div>
             )}
           </div>
+          {titleExtra && <div className="flex shrink-0 items-center">{titleExtra}</div>}
         </div>
 
         {(actions || tabHeader) && (

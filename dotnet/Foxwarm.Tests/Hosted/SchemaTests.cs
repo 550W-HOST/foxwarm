@@ -1,5 +1,6 @@
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Hosted.Schema;
+using Foxwarm.Sessions;
 using Xunit;
 
 namespace Foxwarm.Tests.Hosted;
@@ -129,6 +130,55 @@ public sealed class SchemaMigratorTests
         await Assert.ThrowsAsync<SchemaIncompatibleException>(() =>
             SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole)
         );
+    }
+
+    [Fact]
+    public async Task TaskPlanStepMigrationIsAdditiveAndOlderReadersStillRun()
+    {
+        var server = await PostgresServer.SharedAsync();
+        await using var database = await server.CreateDatabaseAsync(migrated: false);
+        var owner = database.OpenOwner();
+        var upTo1306 = SchemaMigrator.Embedded.Where(item => item.Version <= 1306).ToArray();
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, upTo1306);
+        await PostgresServer.ExecuteAsync(
+            database.SuperuserConnectionString,
+            """
+            INSERT INTO tenants(name) VALUES ('default');
+            INSERT INTO tenant_leases(tenant_id, owner_replica, epoch, state, acquired_at, expires_at)
+                SELECT tenant_id, 'test', 1, 'active', now(), now() + interval '1 hour' FROM tenants WHERE name='default';
+            SELECT set_config('foxwarm.tenant', (SELECT tenant_id::text FROM tenants WHERE name='default'), false);
+            SELECT set_config('foxwarm.epoch', '1', false);
+            INSERT INTO tasks (tenant_id, id, title, status, "createdBySessionId", "ownerSessionId", "createdAt", "updatedAt")
+                SELECT tenant_id, 'task_old', 'Existing', 'open', 'main/topic', 'main/topic', 10, 10 FROM tenants WHERE name='default';
+            """
+        );
+        var migration = Assert.Single(SchemaMigrator.Embedded, item => item.Version == 1307);
+        Assert.Equal(1, migration.ReaderFloor);
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole);
+        // A level-1306 binary still accepts the database after 1307.
+        Assert.Null((await SchemaMigrator.StatusAsync(database.OpenApp(), upTo1306)).Refusal());
+        await SchemaMigrator.RequireCompatibleAsync(database.OpenApp(), upTo1306);
+        Assert.Equal(
+            "Existing|open|<null>|10",
+            await database.ScalarAsync(
+                """
+                SELECT title||'|'||status||'|'||coalesce("planStep",'<null>')||'|'||"createdAt"
+                FROM tasks WHERE id='task_old'
+                """
+            )
+        );
+        var tenantId = (int)(await database.ScalarAsync("SELECT tenant_id FROM tenants WHERE name='default'"))!;
+        using var store = new TaskStore(new PgTaskRowStore(new TenantDb(database.OpenApp(), tenantId, 1)), id => id, _ => []);
+        var updated = store.Execute(
+            new System.Text.Json.Nodes.JsonObject { ["action"] = "update", ["taskId"] = "task_old", ["planStep"] = "draft" },
+            "main/topic"
+        );
+        Assert.Equal("draft", updated.Payload["task"]!["planStep"]!.GetValue<string>());
+        var created = store.Execute(
+            new System.Text.Json.Nodes.JsonObject { ["action"] = "create", ["title"] = "New", ["planStep"] = "draft" },
+            "main/topic"
+        );
+        Assert.Equal("draft", created.Payload["task"]!["planStep"]!.GetValue<string>());
     }
 
     [Fact]

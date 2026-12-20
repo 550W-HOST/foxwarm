@@ -7,7 +7,7 @@ import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../co
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
-import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, Search, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer from './ChatComposer'
@@ -44,6 +44,10 @@ import { sessionDisplayTitle } from '../sessionTitle'
 import { usePlainPresentation } from '../plainPresentation'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
+import PlanStrip, { type PlanActions } from './PlanStrip'
+import PlanHeaderStatus from './PlanHeaderStatus'
+import { useSessionPlan } from '../useSessionPlan'
+import { TaskLinkContext } from './SessionMessageCard'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
 import { SessionQuestionsContext, useSessionQuestions } from '../sessionQuestionsState'
@@ -208,6 +212,10 @@ interface ChatProps {
   onOpenModelSettings?: () => void
   /** Opens another Session as the Sidebar would; the header's parent link uses it. */
   onOpenSession?: (sessionId: string) => void
+  /** Opens the Session of a plan step; defaults to `onOpenSession` (simple mode opens its read-only view). */
+  onOpenPlanSession?: (sessionId: string) => void
+  /** Receives the plan status node for a header outside Chat (simple mode), or null. */
+  onPlanHeader?: (node: ReactNode | null) => void
   /** A known Session's display name, for the header's parent link. */
   resolveSessionName?: (sessionId: string) => string | null | undefined
   /** Code and terminal launch from the header's Node label. */
@@ -238,7 +246,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, onOpenPlanSession, onPlanHeader, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -2173,6 +2181,24 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions)
   // The Session panel's "Show" opens this Chat's dock on its first request.
   const requestDock = sessionQuestions.requestDock
+  const openTaskLink = useContext(TaskLinkContext)
+  const planActions = useMemo<PlanActions>(() => ({
+    onOpenSession: onOpenPlanSession ?? onOpenSession,
+    onOpenTask: openTaskLink ?? undefined,
+    onOpenQuestion: requestDock,
+  }), [onOpenPlanSession, onOpenSession, openTaskLink, requestDock])
+  // One plan reader per Chat; its status lives in the header, its steps in PlanStrip.
+  // The plan read is administrator-only, like the Session review and debug details.
+  const showPlan = !readOnly && !webUiIdentityMode && !isMember()
+  const plan = useSessionPlan(showPlan ? sessionId : null)
+  const [planExpanded, setPlanExpanded] = useState(true)
+  const togglePlanExpanded = useCallback(() => setPlanExpanded(value => !value), [])
+  useEffect(() => { setPlanExpanded(true) }, [sessionId])
+  const planHeader = useMemo(() => showPlan && plan && plan.nodes.length > 0
+    ? <PlanHeaderStatus sessionId={sessionId} plan={plan} expanded={planExpanded} onToggle={togglePlanExpanded} isMobile={isMobile} />
+    : null, [showPlan, plan, sessionId, planExpanded, togglePlanExpanded, isMobile])
+  useEffect(() => { onPlanHeader?.(planHeader) }, [onPlanHeader, planHeader])
+  useEffect(() => () => { onPlanHeader?.(null) }, [onPlanHeader])
   useEffect(() => readOnly ? undefined : listenSessionDockRequests([sessionId, viewportSessionId], requestDock), [readOnly, sessionId, viewportSessionId, requestDock])
   // A read-only view shows questions and approvals but answers them only from the topic's dock.
   const readOnlyQuestions = useMemo(() => readOnly && sessionQuestions ? { ...sessionQuestions, readOnly: true as const } : null, [readOnly, sessionQuestions])
@@ -2198,6 +2224,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       {workbench && <ContentHeader
         icon={<MessageSquareText className="h-5 w-5" />}
         title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
+        titleExtra={planHeader}
         compact={mobileUi}
         subtitle={webUiIdentityMode || isMember() || mobileUi ? null : (
           <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={nodeLaunch} />
@@ -2310,6 +2337,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           )}
         </div>
       )}
+
+      {showPlan && plan && plan.nodes.length > 0 && <PlanStrip key={sessionId} sessionId={sessionId} plan={plan} expanded={planExpanded} isMobile={isMobile} actions={planActions} />}
 
       <div className="foxwarm-chat-message-region relative min-h-0 flex-1">
         {/* A new Session's starting hint, a little above the middle of the space over the composer. */}
@@ -2589,6 +2618,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   && prev.webUiIdentityMode === next.webUiIdentityMode
   && prev.surface === next.surface
   && prev.aboveInput === next.aboveInput
+  && prev.onOpenPlanSession === next.onOpenPlanSession
+  && prev.onPlanHeader === next.onPlanHeader
   && prev.onLatestUserInput === next.onLatestUserInput
   && prev.showInterAgentMessages === next.showInterAgentMessages
   && prev.showCommentary === next.showCommentary

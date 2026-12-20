@@ -77,6 +77,8 @@ Migration 0403 adds [granted ToolScript runs](./hosted-tasks-and-toolscript.md#t
 
 Migration 0402 adds the [proposal, review and fact ledgers](./proposals.md#store) under the ordinary tenant-table contract without raising the binary reader floor.
 
+Migration 1307 adds the nullable [Task plan step](./hosted-tasks-and-toolscript.md#task-rows) column and its partial index, expand-only with reader floor 1.
+
 **Collation.** Every collatable column of every table uses `"C"`. Ordering and keyset paging then match the SQLite stores' byte order.
 
 `SchemaLintTests` checks all of these on the migrated schema, using the catalog queries in `SchemaLint`.

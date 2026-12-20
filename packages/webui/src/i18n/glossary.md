@@ -39,6 +39,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Session tasks (Management section) | 会话任务 | Tasks shared by sessions |
 | UI settings (the quick menu) | 界面设置 | Proposed |
 | Workspace | 工作区 | Proposed |
+| Plan / step (a Session's plan) | 计划 / 步骤 | Proposed (`plan`) |
+| Round (a task on a plan step) | 轮 | Proposed (`plan`) |
 | Instance | 实例 | Proposed |
 | Working directory | 工作目录 | Proposed |
 | Online / Offline | 在线 / 离线 | Proposed |

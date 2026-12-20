@@ -485,6 +485,8 @@ internal sealed class TaskStore : IDisposable
                 actorKind == "session" ? Canonical(actor!) : null,
                 "ownerSessionId",
                 requestedOwner,
+                "planStep",
+                args.ContainsKey("planStep") ? Text(args["planStep"])!.Trim() : null,
                 "createdAt",
                 now,
                 "updatedAt",
@@ -604,6 +606,16 @@ internal sealed class TaskStore : IDisposable
                     $"Session {actor} cannot {action} task {taskId} ({state}).",
                     403
                 );
+            if (
+                action == "update"
+                && args.ContainsKey("planStep")
+                && (actorKind != "session" || actor != creator)
+            )
+                throw new TaskError(
+                    "TASK_FORBIDDEN",
+                    $"Only the creating Session can change the plan step of task {taskId}.",
+                    403
+                );
             switch (action)
             {
                 case "assign":
@@ -671,6 +683,14 @@ internal sealed class TaskStore : IDisposable
                     );
                     break;
                 case "update":
+                    var currentPlanStep = Text(task["planStep"]);
+                    var nextPlanStep = currentPlanStep;
+                    var planStepChanged = false;
+                    if (args.ContainsKey("planStep"))
+                    {
+                        nextPlanStep = args["planStep"] is null ? null : Text(args["planStep"])!.Trim();
+                        planStepChanged = !string.Equals(currentPlanStep, nextPlanStep, StringComparison.Ordinal);
+                    }
                     db.Update(
                         taskId,
                         "title",
@@ -679,11 +699,21 @@ internal sealed class TaskStore : IDisposable
                         Text(args["description"]) ?? Text(task["description"]),
                         "status",
                         Text(args["status"]) ?? Text(task["status"]),
+                        "planStep",
+                        nextPlanStep,
                         "updatedAt",
                         now2
                     );
                     if (args["note"] is not null)
                         db.AddNote(taskId, actor!, actorKind, Text(args["note"])!, now2);
+                    if (planStepChanged)
+                        db.AddNote(
+                            taskId,
+                            actor!,
+                            actorKind,
+                            $"Plan step changed from {currentPlanStep ?? "none"} to {nextPlanStep ?? "none"}.",
+                            now2
+                        );
                     if (
                         args["note"] is not null
                         && args["notifySession"]?.GetValue<bool>() == true
@@ -847,6 +877,19 @@ internal sealed class TaskStore : IDisposable
     }
 
     /// <summary>
+    /// The Tasks a Session created that are attached to a plan step, ordered by creation time
+    /// and ID, with their Session references canonicalized.
+    /// </summary>
+    internal Task<List<JsonObject>> PlanStepTasksAsync(string creatorSessionId) => Gated(false, db =>
+    {
+        var references = References(creatorSessionId).Distinct(StringComparer.Ordinal).ToArray();
+        var result = db.PlanStepTasks(references);
+        foreach (var row in result)
+            CanonicalReferences(row);
+        return result;
+    });
+
+    /// <summary>
     /// The open or active Tasks a Session owns, under any of its identities, with their creator.
     /// </summary>
     internal Task<List<JsonObject>> OpenOwnedTasksAsync(string ownerSessionId) => Gated(false, db =>
@@ -1008,6 +1051,33 @@ internal sealed class TaskStore : IDisposable
             throw new TaskError("TASK_INVALID_ARGS", "parentTaskId must be non-empty.");
         if (args.ContainsKey("note") && string.IsNullOrWhiteSpace(Text(args["note"])))
             throw new TaskError("TASK_INVALID_ARGS", "note must be non-empty.");
+        if (args.ContainsKey("planStep"))
+        {
+            if (args["planStep"] is null)
+            {
+                if (action != "update")
+                    throw new TaskError("TASK_INVALID_ARGS", "planStep must be a non-empty string.");
+            }
+            else
+            {
+                var planStep = Text(args["planStep"]);
+                if (planStep is null)
+                    throw new TaskError("TASK_INVALID_ARGS", "planStep must be a string.");
+                if (planStep.Any(char.IsControl))
+                    throw new TaskError(
+                        "TASK_INVALID_ARGS",
+                        "planStep must not contain control characters."
+                    );
+                var trimmed = planStep.Trim();
+                if (trimmed.Length == 0)
+                    throw new TaskError("TASK_INVALID_ARGS", "planStep must be non-empty.");
+                if (trimmed.Length > 128)
+                    throw new TaskError(
+                        "TASK_INVALID_ARGS",
+                        "planStep must be a string of at most 128 characters."
+                    );
+            }
+        }
         if (
             (action == "create" || args.ContainsKey("title"))
             && string.IsNullOrWhiteSpace(Text(args["title"]))
@@ -1046,10 +1116,11 @@ internal sealed class TaskStore : IDisposable
             && !args.ContainsKey("description")
             && !args.ContainsKey("note")
             && !args.ContainsKey("status")
+            && !args.ContainsKey("planStep")
         )
             throw new TaskError(
                 "TASK_INVALID_ARGS",
-                "task update requires title, description, note, or status."
+                "task update requires title, description, note, status, or planStep."
             );
         if (httpLimit is not null && (httpLimit < 1 || httpLimit > 50))
             throw new TaskError("TASK_INVALID_ARGS", "limit must be an integer from 1 to 50.");
@@ -1063,6 +1134,7 @@ internal sealed class TaskStore : IDisposable
                     or "description"
                     or "parentTaskId"
                     or "ownerSessionId"
+                    or "planStep"
                     or "notifySession",
             "list" => key is "status" or "scope",
             "get" or "claim" => key is "taskId",
@@ -1073,6 +1145,7 @@ internal sealed class TaskStore : IDisposable
                     or "description"
                     or "note"
                     or "status"
+                    or "planStep"
                     or "notifySession",
             "complete" => key is "taskId" or "result",
             "cancel" => key is "taskId" or "reason",

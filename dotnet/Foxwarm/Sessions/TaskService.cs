@@ -116,6 +116,9 @@ internal sealed class TaskService : IDisposable
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids) =>
         store.Statuses(ids);
 
+    internal Task<List<JsonObject>> PlanStepTasksAsync(string sessionId) =>
+        store.PlanStepTasksAsync(sessionId);
+
     private static bool UsesAnchor(string? action) => action is "create" or "claim" or "assign" or "update";
 
     private async Task NormalizeOwnerAsync(JsonObject args)

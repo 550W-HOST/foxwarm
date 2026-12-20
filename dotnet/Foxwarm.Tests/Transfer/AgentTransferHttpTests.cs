@@ -221,6 +221,48 @@ public sealed class AgentTransferHttpTests
     }
 
     [Fact]
+    public async Task Portable_transfer_does_not_keep_the_plan_step()
+    {
+        using var temp = new TempDirectory();
+        var root = await Install(temp);
+        var package = Path.Combine(temp.Path, "received.fwagent");
+        await using (var host = await Boot(root))
+        {
+            var updated = await host.Sessions.Tasks.ExecuteAsync(
+                new JsonObject
+                {
+                    ["action"] = "update",
+                    ["taskId"] = "task_example",
+                    ["planStep"] = "build",
+                },
+                "previous/work"
+            );
+            Assert.Equal("build", (string?)updated.Payload["task"]!["planStep"]);
+            using var client = Client(host);
+            var job = await Finish(
+                client,
+                await Job(await client.PostAsJsonAsync(Endpoint, Request()))
+            );
+            File.WriteAllBytes(
+                package,
+                await client.GetByteArrayAsync(Endpoint + "/" + job["id"] + "/content")
+            );
+        }
+        var output = Path.Combine(temp.Path, "second");
+        await StandaloneTransfer.ConvertAsync(package, output, null);
+        await using var next = await Boot(output);
+        var restored = await next.Sessions.Tasks.ExecuteAsync(
+            new JsonObject { ["action"] = "get", ["taskId"] = "task_example" },
+            "previous/work"
+        );
+        var task = restored.Payload["task"]!;
+        Assert.Equal("Continue work", (string?)task["title"]);
+        Assert.Equal("active", (string?)task["status"]);
+        Assert.Equal("previous/work", (string?)task["ownerSessionId"]);
+        Assert.Null(task["planStep"]);
+    }
+
+    [Fact]
     public async Task Export_resolves_linked_parents_and_reports_links_inside_the_Agent()
     {
         if (OperatingSystem.IsWindows())

@@ -145,6 +145,16 @@ internal sealed class PgTaskRowStore(TenantDb database) : ITaskRowStore
         public List<JsonObject> OpenOwnedTasks(string[] references) => Query(
             """SELECT id,title,"createdByKind","createdBySessionId" FROM tasks WHERE status IN ('open','active') AND "ownerSessionId"=ANY($1) ORDER BY "createdAt",id""", [references]);
 
+        public List<JsonObject> PlanStepTasks(string[] references) => Query(
+            """
+            SELECT id,title,status,"planStep","createdByKind","createdBySessionId","ownerSessionId",result,"createdAt","updatedAt","completedAt","cancelledAt"
+            FROM tasks
+            WHERE "createdByKind" = 'session' AND "createdBySessionId" = ANY($1) AND "planStep" IS NOT NULL
+            ORDER BY "createdAt" ASC NULLS FIRST, id ASC NULLS FIRST
+            """,
+            [references]
+        );
+
         public List<JsonObject> ActiveTasks() => Query(
             """
             SELECT * FROM tasks WHERE status = 'active'
@@ -154,7 +164,7 @@ internal sealed class PgTaskRowStore(TenantDb database) : ITaskRowStore
 
         public List<JsonObject> List(TaskListFilter filter, int limit, int offset = 0) => Query(
             """
-            SELECT id, title, status, "parentTaskId", "createdByKind", "createdBySessionId", "ownerSessionId", "updatedAt"
+            SELECT id, title, status, "parentTaskId", "createdByKind", "createdBySessionId", "ownerSessionId", "planStep", "updatedAt"
             FROM tasks
             """
                 + " " + ListPredicate + " "

@@ -190,9 +190,22 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
             return Query($"SELECT id,title,createdByKind,createdBySessionId FROM tasks WHERE {Where(filter)} ORDER BY createdAt,id", null, null, filter);
         }
 
+        public List<JsonObject> PlanStepTasks(string[] references)
+        {
+            if (references.Length == 0)
+                return [];
+            var names = string.Join(',', references.Select((_, i) => "$scope" + i));
+            return Query(
+                $"SELECT id,title,status,planStep,createdByKind,createdBySessionId,ownerSessionId,result,createdAt,updatedAt,completedAt,cancelledAt FROM tasks WHERE createdByKind='session' AND createdBySessionId IN ({names}) AND planStep IS NOT NULL ORDER BY createdAt,id",
+                null,
+                null,
+                new TaskListFilter(null, references, false)
+            );
+        }
+
         public List<JsonObject> List(TaskListFilter filter, int limit, int offset = 0) =>
             Query(
-                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {Where(filter)} ORDER BY updatedAt DESC,id LIMIT $limit OFFSET $offset",
+                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,planStep,updatedAt FROM tasks WHERE {Where(filter)} ORDER BY updatedAt DESC,id LIMIT $limit OFFSET $offset",
                 limit,
                 null,
                 filter,
@@ -332,21 +345,23 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
         }
         MigrateActorColumns(db);
         // Added after the actor migration, which rebuilds the table from its older column set.
-        using (var info = db.CreateCommand())
+        foreach (var (name, type) in new[] { ("ownerAssignedAt", "INTEGER"), ("planStep", "TEXT") })
         {
+            using var info = db.CreateCommand();
             info.CommandText = "PRAGMA table_info(tasks)";
             var found = false;
             using (var reader = info.ExecuteReader())
                 while (reader.Read())
-                    if (reader.GetString(1) == "ownerAssignedAt")
+                    if (reader.GetString(1) == name)
                         found = true;
             if (!found)
-                db.ExecuteNonQuery("ALTER TABLE tasks ADD COLUMN ownerAssignedAt INTEGER");
+                db.ExecuteNonQuery($"ALTER TABLE tasks ADD COLUMN {name} {type}");
         }
         db.ExecuteNonQuery(
             "CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status,updatedAt); "
                 + "CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parentTaskId,createdAt); "
                 + "CREATE INDEX IF NOT EXISTS tasks_self_owned ON tasks(createdBySessionId,ownerSessionId,status,createdAt,id); "
+                + "CREATE INDEX IF NOT EXISTS tasks_plan_step ON tasks(createdBySessionId,planStep,createdAt,id) WHERE planStep IS NOT NULL; "
                 + "CREATE INDEX IF NOT EXISTS task_notes_task ON task_notes(taskId,id); "
                 + "CREATE UNIQUE INDEX IF NOT EXISTS tasks_legacy_goal ON tasks(legacyGoalSessionId);"
         );

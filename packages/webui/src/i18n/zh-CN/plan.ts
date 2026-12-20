@@ -1,0 +1,42 @@
+import type en from '../en/plan'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'plan.label': '计划',
+  'plan.untitled': '计划',
+  'plan.progress': '{done}/{total} 步',
+  'plan.collapse': '收起步骤',
+  'plan.expand': '展开步骤',
+  'plan.open': '查看计划',
+  'plan.round': '第 {round} 轮',
+  'plan.roundShort': '×{round}',
+  'plan.attached': '附属于{name}',
+  'plan.tasksActive': '{count} 个任务进行中',
+  'plan.fold.collapse': '收起',
+  'plan.fold.runDone': '{count} 步已完成',
+  'plan.fold.runPending': '后面 {count} 步',
+  'plan.planStatus.running': '进行中',
+  'plan.planStatus.waiting': '等你处理',
+  'plan.planStatus.done': '已完成',
+  'plan.planStatus.cancelled': '已取消',
+  'plan.planStatus.failed': '失败',
+  'plan.status.pending': '未开始',
+  'plan.status.running': '进行中',
+  'plan.status.waiting': '等你处理',
+  'plan.status.done': '已完成',
+  'plan.status.failed': '失败',
+  'plan.status.skipped': '已跳过',
+  'plan.detail.label': '步骤：{name}',
+  'plan.detail.loading': '正在加载步骤…',
+  'plan.detail.failed': '步骤加载失败。',
+  'plan.detail.answer': '去回答',
+  'plan.detail.back': '全部步骤',
+  'plan.tasks.title': '任务',
+  'plan.tasks.empty': '这一步还没有任务。',
+  'plan.tasks.session': '会话 {session}',
+  'plan.tasks.open': '打开任务',
+  'plan.tasks.showMore': '展开全部',
+  'plan.tasks.showLess': '收起',
+}
+
+export default zh

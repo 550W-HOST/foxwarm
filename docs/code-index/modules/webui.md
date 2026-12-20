@@ -21,6 +21,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-sidebar-navigation](../units/webui-sidebar-navigation.md) — the Sidebar navigation row, the Nodes menu and the rail entries.
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.
 - [webui-simple-mode](../units/webui-simple-mode.md) — one-conversation mode: mode setting and first-run choice, topics, progress cards, the topic's subtree dock and the behaviour prompt section.
+- [session-plan](../units/session-plan.md) — a Session's plan document as a step strip above its Chat in both modes, with step details.
 - [webui-simple-sidebar](../units/webui-simple-sidebar.md) — simple mode's frame: the sidebar (topics by day, background work with Stop, reminders, account card and menu), the background-work view, Settings and the phone drawer.
 - [webui-session-panel](../units/webui-session-panel.md) — the workbench's optional right panel for the context Session: its subtree's requests and child Sessions.
 - [webui-session-question-hint](../units/webui-session-question-hint.md) — floating hint that leads back to the scrolled-away `Needs your answer` section.

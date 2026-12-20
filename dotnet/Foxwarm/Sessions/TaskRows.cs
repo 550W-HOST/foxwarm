@@ -83,8 +83,15 @@ internal interface ITaskRows
     List<JsonObject> OpenOwnedTasks(string[] references);
 
     /// <summary>
+    /// Tasks created by any of these Session references that name a plan step, ordered by
+    /// creation time and ID, with id, title, status, planStep, createdByKind, createdBySessionId,
+    /// ownerSessionId, result, createdAt, updatedAt, completedAt and cancelledAt.
+    /// </summary>
+    List<JsonObject> PlanStepTasks(string[] references);
+
+    /// <summary>
     /// Matching Tasks with id, title, status, parentTaskId, createdByKind, createdBySessionId,
-    /// ownerSessionId and updatedAt, most recently updated first, then by ID.
+    /// ownerSessionId, planStep and updatedAt, most recently updated first, then by ID.
     /// </summary>
     List<JsonObject> List(TaskListFilter filter, int limit, int offset = 0);
     int Count(TaskListFilter filter);

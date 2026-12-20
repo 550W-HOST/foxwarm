@@ -1,5 +1,5 @@
 import { isMember, canWork, workAgents } from './memberAccess'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, LayoutPanelLeft, Menu, SquarePen, X } from 'lucide-react'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { requestMessageReveal, type MessageHit } from './globalSearch'
@@ -154,6 +154,7 @@ export default function SimpleApp() {
   const isMobile = useMobileChatViewport()
   const [topicId, setTopicId] = useState<string | null>(null)
   const [topicName, setTopicName] = useState<string | null>(null)
+  const [planHeader, setPlanHeader] = useState<ReactNode>(null)
   const [startError, setStartError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
@@ -212,6 +213,7 @@ export default function SimpleApp() {
   const openTopic = useCallback((sessionId: string) => {
     setTopicId(sessionId)
     setOpenChild(null)
+    setPlanHeader(null)
     storeTopic(sessionId)
   }, [])
 
@@ -348,6 +350,11 @@ export default function SimpleApp() {
     if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, () => setMessageGone(Date.now()))
   }, [closeSearch, openTopic, topicId])
 
+  // A plan step's work opens in the same read-only view as its progress card.
+  const openPlanSession = useCallback((sessionId: string) => {
+    openCard(subtree?.sessions.find(session => session.id === sessionId) ?? { id: sessionId, displayName: null })
+  }, [openCard, subtree])
+
   const aboveInput = useMemo(() => (
     <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
   ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
@@ -433,7 +440,9 @@ export default function SimpleApp() {
           <Menu className="h-5 w-5" aria-hidden="true" />
           {attention > 0 && <span data-simple-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-canvas" />}
         </button>}
-        <h1 data-simple-topic-title className={`min-w-0 flex-1 truncate py-1 text-[15px] font-semibold text-fw-text-strong ${isMobile ? '' : 'px-2'}`} title={title}>{title}</h1>
+        <h1 data-simple-topic-title className={`min-w-0 truncate py-1 text-[15px] font-semibold text-fw-text-strong ${isMobile ? '' : 'px-2'}`} title={title}>{title}</h1>
+        {planHeader}
+        <div aria-hidden="true" className="min-w-0 flex-1" />
         {isMobile && <button type="button" data-simple-new-topic disabled={!canCreate || creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
           <SquarePen className="h-4 w-4" aria-hidden="true" />
@@ -445,7 +454,7 @@ export default function SimpleApp() {
       <main className="min-h-0 flex-1">
         {topicId ? (
           <WebUiImageSessionContext.Provider value={topicId}>
-            <Chat key={topicId} sessionId={topicId} webUiIdentityMode={!canWork(subtree?.root?.agent)} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
+            <Chat key={topicId} sessionId={topicId} webUiIdentityMode={!canWork(subtree?.root?.agent)} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput} onOpenPlanSession={openPlanSession} onPlanHeader={setPlanHeader}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
               showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={false}
               onOpenModelSettings={() => openSettings('models')} />

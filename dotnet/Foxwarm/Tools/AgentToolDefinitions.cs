@@ -146,6 +146,12 @@ internal static class AgentToolDefinitions
                     ["parentTaskId"] = String(
                         "Existing parent Task ID for a simple child Task. Set only when creating."
                     ),
+                    ["planStep"] = new JsonObject
+                    {
+                        ["type"] = new JsonArray("string", "null"),
+                        ["description"] =
+                            "The step (node id in the creating Session's plan) this Task is attached to. On create, a non-empty string up to 128 characters; the step is not checked to exist. On update, only the creating Session can change it; pass null to detach.",
+                    },
                     ["taskId"] = String(
                         "Existing Task ID. Required for get, claim, update, complete, and cancel."
                     ),

@@ -60,6 +60,7 @@ public sealed class TaskRowStoreTests
                     ["action"] = "create",
                     ["title"] = "Parent",
                     ["description"] = "Root task",
+                    ["planStep"] = "draft",
                 }
             )
         );
@@ -72,9 +73,43 @@ public sealed class TaskRowStoreTests
                     ["title"] = "Child",
                     ["parentTaskId"] = parent,
                     ["ownerSessionId"] = "worker",
+                    ["planStep"] = "draft",
                     ["notifySession"] = true,
                 },
                 7
+            )
+        );
+        Record(
+            Act(
+                "creator",
+                new JsonObject
+                {
+                    ["action"] = "update",
+                    ["taskId"] = parent,
+                    ["planStep"] = "build",
+                }
+            )
+        );
+        Record(
+            Act(
+                "creator",
+                new JsonObject
+                {
+                    ["action"] = "update",
+                    ["taskId"] = parent,
+                    ["planStep"] = null,
+                }
+            )
+        );
+        Assert.Throws<TaskError>(() =>
+            Act(
+                "worker",
+                new JsonObject
+                {
+                    ["action"] = "update",
+                    ["taskId"] = child,
+                    ["planStep"] = "other",
+                }
             )
         );
         Record(
@@ -169,6 +204,17 @@ public sealed class TaskRowStoreTests
         results.Add(
             new JsonArray(
                 store
+                    .PlanStepTasksAsync("creator")
+                    .GetAwaiter()
+                    .GetResult()
+                    .OrderBy(row => row["title"]?.GetValue<string>(), StringComparer.Ordinal)
+                    .Select(row => (JsonNode)row.DeepClone())
+                    .ToArray()
+            )
+        );
+        results.Add(
+            new JsonArray(
+                store
                     .Statuses([parent, child])
                     // Task IDs are random; their aliases follow creation order.
                     .OrderBy(pair => ids[pair.Key], StringComparer.Ordinal)
@@ -198,6 +244,7 @@ public sealed class TaskRowStoreTests
             "assignmentNotificationStatus", "previousOwnerSessionId",
             "previousOwnerNotificationStatus", "assignmentRevision", "attachedSessionId",
             "legacyGoalSessionId", "reminderLastSeq", "reminderMessageCount", "ownerAssignedAt",
+            "planStep",
         ];
         private readonly List<JsonObject> tasks = [];
         private readonly List<JsonObject> notes = [];
@@ -294,6 +341,22 @@ public sealed class TaskRowStoreTests
             Ordered(Matching(new(null, references, true)))
                 .Select(row => Project(row, "id", "title", "createdByKind", "createdBySessionId")).ToList();
 
+        public List<JsonObject> PlanStepTasks(string[] references) =>
+            Ordered(tasks.Where(row =>
+                Text(row, "createdByKind") == "session"
+                && Text(row, "createdBySessionId") is { } created
+                && references.Contains(created)
+                && Text(row, "planStep") is not null
+            ))
+                .Select(row =>
+                    Project(
+                        row,
+                        "id", "title", "status", "planStep", "createdByKind", "createdBySessionId",
+                        "ownerSessionId", "result", "createdAt", "updatedAt", "completedAt", "cancelledAt"
+                    )
+                )
+                .ToList();
+
         public List<JsonObject> ActiveTasks() =>
             Ordered(tasks.Where(row => Text(row, "status") == "active"))
                 .Select(row => (JsonObject)row.DeepClone())
@@ -309,7 +372,7 @@ public sealed class TaskRowStoreTests
                     Project(
                         row,
                         "id", "title", "status", "parentTaskId", "createdByKind",
-                        "createdBySessionId", "ownerSessionId", "updatedAt"
+                        "createdBySessionId", "ownerSessionId", "planStep", "updatedAt"
                     )
                 )
                 .ToList();

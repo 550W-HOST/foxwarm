@@ -219,6 +219,40 @@ public sealed class PostgresTaskRowStoreTests
         }
     }
 
+    [Fact]
+    public async Task Plan_step_tasks_stay_within_their_tenant()
+    {
+        var server = await PostgresServer.SharedAsync();
+        await using var database = await server.CreateDatabaseAsync();
+        var firstId = await database.TenantIdAsync();
+        var secondId = (int)(await database.ScalarAsync("INSERT INTO tenants(name) VALUES ('other') RETURNING tenant_id"))!;
+        await database.ScalarAsync("INSERT INTO tenant_leases(tenant_id) VALUES ($1)", secondId);
+        var firstEpoch = await database.TakeLeaseAsync(firstId);
+        var secondEpoch = await database.TakeLeaseAsync(secondId);
+        using var first = new TaskStore(
+            new PgTaskRowStore(new TenantDb(database.OpenApp(), firstId, firstEpoch)),
+            id => id,
+            _ => []
+        );
+        using var second = new TaskStore(
+            new PgTaskRowStore(new TenantDb(database.OpenApp(), secondId, secondEpoch)),
+            id => id,
+            _ => []
+        );
+        first.Execute(
+            new JsonObject { ["action"] = "create", ["title"] = "First tenant", ["planStep"] = "draft" },
+            "main/topic"
+        );
+        second.Execute(
+            new JsonObject { ["action"] = "create", ["title"] = "Second tenant", ["planStep"] = "draft" },
+            "main/topic"
+        );
+        var firstTasks = await first.PlanStepTasksAsync("main/topic");
+        var secondTasks = await second.PlanStepTasksAsync("main/topic");
+        Assert.Equal("First tenant", Assert.Single(firstTasks)["title"]!.GetValue<string>());
+        Assert.Equal("Second tenant", Assert.Single(secondTasks)["title"]!.GetValue<string>());
+    }
+
     private static void Insert(ITaskRows rows, string id) =>
         rows.Insert("id", id, "title", id, "status", "open", "createdAt", 1L, "updatedAt", 1L);
 

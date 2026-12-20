@@ -53,7 +53,7 @@ File members that exist only for inspection, fixtures and test hooks (the SQLite
 
 ### Tasks
 
-`TaskStore` keeps every Task rule: validation, permissions, status and assignment transitions, notification and reminder state, and legacy goal migration. It reaches rows only through `ITaskRowStore` (`Sessions/TaskRows.cs`): `Exists` and `Run(TaskRowAccess, …)` give an `ITaskRows` for direct access or a read or write transaction, with row reads, inserts, field updates, notes, notification settlement, filtered lists and counts, children and the legacy-goal lookup. `SqliteTaskRowStore` holds the file-mode SQL, schema and migrations. `PgTaskRowStore` implements the same row contract in [hosted mode](./hosted-tasks-and-toolscript.md#task-rows). `TaskService` receives the row store from the context.
+`TaskStore` keeps every Task rule: validation, permissions, status and assignment transitions, notification and reminder state, and legacy goal migration. It reaches rows only through `ITaskRowStore` (`Sessions/TaskRows.cs`): `Exists` and `Run(TaskRowAccess, …)` give an `ITaskRows` for direct access or a read or write transaction, with row reads, inserts, field updates, notes, notification settlement, filtered lists and counts, children, plan-step Tasks by creator and the legacy-goal lookup. `SqliteTaskRowStore` holds the file-mode SQL, schema and migrations. `PgTaskRowStore` implements the same row contract in [hosted mode](./hosted-tasks-and-toolscript.md#task-rows). `TaskService` receives the row store from the context.
 
 ### Model request journal and text redaction
 

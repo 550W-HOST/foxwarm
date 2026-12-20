@@ -5,6 +5,8 @@ Secondary files: packages/webui/src/components/ProcessingStatus.tsx, packages/we
 
 ## Purpose
 
+On the `workbench` and `simple` surfaces Chat reads its Session's [plan](./session-plan.md#webui) once, puts its status in the header (`ContentHeader`'s `titleExtra`, or simple mode's page header through `onPlanHeader`) and its step strip between the header and the messages; `onOpenPlanSession` lets simple mode open a step's work in its read-only view.
+
 Viewport behavior and decisions are in [WebUI Chat Viewport](./webui-chat-viewport.md).
 
 External Continue follows the [runtime checkpoint capability](./session-claude-runtime.md). `changeAcpSelection` posts a single [ACP setting](./session-acp-runtime.md#model-and-usage-controls); an intervening live Session snapshot takes priority over the HTTP response. Both desktop overview modes use the runtime's reported context pair for external Sessions, independent of the native model catalog.
