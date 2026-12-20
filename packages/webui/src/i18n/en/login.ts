@@ -23,6 +23,7 @@ export default {
   'login.timedOut': 'Connection timed out. Try again.',
   'login.connectFailed': 'Couldn’t connect. Try again.',
   'login.invalidLink': 'Invalid sign-in link.',
+  'login.expired': 'Your access has expired. Sign in again.',
   'login.again': 'Sign in again',
   'login.continueGithub': 'Continue with GitHub',
   'login.continueGoogle': 'Continue with Google',

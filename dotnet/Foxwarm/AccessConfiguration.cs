@@ -89,7 +89,7 @@ internal sealed class AccessConfiguration
         if (value is not JsonObject access)
             throw new InvalidDataException("access must be a YAML object.");
         Keys(access, "access", "identities");
-        if (!access.ContainsKey("identities"))
+        if (access["identities"] is null)
             return result.ToImmutable();
         if (access["identities"] is not JsonObject identities)
             throw new InvalidDataException("access.identities must be a YAML object.");

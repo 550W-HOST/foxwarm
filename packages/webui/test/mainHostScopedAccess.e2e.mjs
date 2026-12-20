@@ -61,6 +61,7 @@ const config = (token = aliceToken, extra = {}) => ({
   url: host.origin + '/nested/app', bot: { httpPort: host.port }, llm: { maxOutput: 713, compactKeepPercent: 0.3 }, channels: { webui: {} },
   access: { identities: { alice: { token, surfaces: { webui: { sessions: ['continuous-alias', 'chat'] }, mcp: {} } }, bob: { token: 'synthetic-bob', surfaces: { webui: { sessions: ['main/*'] } } }, ...extra } },
 })
+await writeFile(join(host.data, 'state/webui.json'), JSON.stringify({ mode: 'full', sendKeyDefault: 'enter' }))
 let current = config()
 await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify(current))
 const exists = path => access(path).then(() => true, () => false)
@@ -115,7 +116,7 @@ try {
   assert.equal(adminCookie.headers.get('set-cookie'), null)
   const scopedCookie = await fetch(host.origin + '/nested/app/api/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: aliceToken }) })
   assert.equal(scopedCookie.headers.get('set-cookie'), null)
-  const introspection = await alice('GET', '/api/auth/session'); assert.equal(introspection.body.role, 'webui'); assert.deepEqual(new Set(introspection.body.sessionIds), new Set([seed.parent, 'chat'])); assert.equal(introspection.body.features.commands, false)
+  const introspection = await alice('GET', '/api/auth/session'); assert.equal(introspection.body.role, 'webui'); assert.equal(introspection.body.sendKeyDefault, 'enter'); assert.deepEqual(new Set(introspection.body.sessionIds), new Set([seed.parent, 'chat'])); assert.equal(introspection.body.features.commands, false)
   assert((await bob('GET', '/api/auth/session')).body.sessionIds.includes('chat'), 'Agent scope includes unprefixed main identity')
   for (const [method, path, body] of [['GET', '/api/setup/status'], ['GET', '/api/models'], ['GET', route('chat') + '/state'], ['GET', route('chat') + '/debug-file'], ['GET', '/api/nodes'], ['POST', '/api/download/sign', { path: join(host.work, 'reference.png') }], ['POST', '/api/sessions', { sessionId: 'forbidden' }], ['GET', route('chat') + '/nodes'], ['POST', route('chat') + '/node', { nodeId: 'master' }], ['GET', '/vscode-web'], ['GET', '/api/vscode-web/fs/workspace-roots'], ['GET', '/api/vscode-web/git/status'], ['GET', '/api/session-list/search?q=chat'], ['GET', '/api/history/search?query=chat&view=compact']]) {
     assert.equal((await alice(method, path, body)).status, 403, path)
@@ -195,6 +196,7 @@ try {
   assert.deepEqual(Object.keys(status.body.capabilities), ['historySearch'])
   assert.equal(typeof status.body.capabilities.historySearch.available, 'boolean')
   assert.ok(sharing.identities.some(row => row.id === 'worker' && row.work))
+  assert.equal(workerAuth.sendKeyDefault, 'enter')
   assert.equal(workerAuth.role, 'member'); assert.deepEqual(workerAuth.agents, ['team'])
   assert.equal((await worker('GET', route('continuous-alias') + '/history')).status, 200)
   assert.equal((await worker('GET', route('chat') + '/history')).status, 200)
@@ -248,6 +250,7 @@ try {
   const hidden = await admin('POST', '/api/tasks', { title: 'Out of scope', ownerSessionId: 'chat' })
   assert.equal(hidden.status, 201)
   const taskList = await worker('GET', '/api/tasks?limit=1')
+  assert.equal(taskList.status, 200, JSON.stringify(taskList))
   assert.equal(taskList.body.total, 1, JSON.stringify(taskList)); assert.equal(taskList.body.tasks[0].id, task.body.task.id)
   assert.equal((await worker('GET', `/api/tasks/${hidden.body.task.id}`)).status, 403)
   for (const ownerSessionId of ['chat', 'future', null]) {
@@ -394,6 +397,57 @@ try {
       await administrator.waitForSelector('[data-session-list-loading]', { hidden: true })
       await administrator.screenshot({ captureBeyondViewport: false, path: join(folder, `risk-desktop-${locale}.png`) })
     }
+  }
+  // An inaccessible URL must not keep the whole subscription union reconnecting or
+  // cause the sidebar to replay a branch it can never own. Keep a guest open too.
+  const root = host.origin + '/nested/app/'
+  const scope = agent => config(aliceToken, { worker: { token: workerToken, surfaces: { webui: { role: 'member', agents: [agent] } } } })
+  await install(scope('team'))
+  const openAs = async (token, sessionId) => {
+    const profile = await browser.createBrowserContext()
+    await profile.setCookie({ name: 'foxwarm_token', value: token, url: root, path: '/nested/app/' })
+    const tab = await profile.newPage()
+    await tab.goto(root + '#tab/' + encodeURIComponent('chat:' + sessionId))
+    return tab
+  }
+  const member = await openAs(workerToken, 'future')
+  const guest = await openAs(aliceToken, moved)
+  const composer = '.foxwarm-chat-root [contenteditable="true"]'
+  const waitForKey = (tab, mode) => tab.waitForFunction((selector, mode) => {
+    const el = document.querySelector(selector)
+    return (el?.dataset.placeholder || el?.ariaLabel || '').includes(`· ${mode} to send`)
+  }, {}, composer, mode)
+  const liveChat = async (agent) => {
+    await member.waitForFunction(agent => {
+      const id = document.querySelector('[data-chat-session-id]')?.dataset.chatSessionId
+      return id && (agent === 'team' ? id.startsWith('team/') : !id.includes('/')) && !document.body.innerText.includes('Reconnecting...')
+        && !document.body.innerText.includes('Loading messages…') && decodeURIComponent(location.hash).endsWith(':' + id)
+    }, { timeout: 10000 }, agent)
+    const requests = []
+    const count = request => { if (/session-list\/(group-pages|children|descendant-activity)/.test(request.url())) requests.push(request.url()) }
+    member.on('request', count)
+    await new Promise(resolve => setTimeout(resolve, 600))
+    member.off('request', count)
+    assert(requests.length < 9, `the sidebar kept replaying: ${requests.length} requests`)
+  }
+  await liveChat('team')
+  await waitForKey(member, 'Enter'); await waitForKey(guest, 'Enter')
+  await member.evaluate(() => localStorage.setItem('foxwarm_send_key_mode_v1', 'modEnter'))
+  await member.reload(); await waitForKey(member, 'Ctrl+Enter')
+  const changed = member.waitForNavigation()
+  await install(scope('main')); await changed
+  await liveChat('main'); await waitForKey(member, 'Ctrl+Enter')
+  const refused = await worker('GET', route(work) + '/history')
+  assert.equal(refused.status, 403); assert.equal(refused.body.code, 'WEBUI_SESSION_NOT_ALLOWED')
+  // One request-driven path and one idle page, which only has a WebSocket.
+  await member.setOfflineMode(true)
+  const cleared = await admin('POST', '/api/setup/config', { yaml: `url: ${host.origin}/nested/app\nbot:\n  httpPort: ${host.port}\nchannels:\n  webui: {}\naccess:\n  identities:\n` })
+  assert.equal(cleared.status, 200, JSON.stringify(cleared))
+  await member.setOfflineMode(false)
+  await member.evaluate(() => fetch('./api/tasks')).catch(() => {})
+  for (const tab of [guest, member]) {
+    await tab.waitForFunction(() => location.pathname.endsWith('/nested/app/login.html') && document.querySelector('#error')?.textContent.includes('expired'), { timeout: 10000 })
+    assert.equal((await tab.cookies()).some(item => item.name === 'foxwarm_token'), false)
   }
   await host.stop()
   console.log(JSON.stringify({ normalHost: true, hostPids: host.hostPids, originalRestrictedApp: true, scopedNativeCookieLess: true, distinctIdentities: true, setupAndToolInstall: true, exactAndAgentMoves: true, activeAndCommittedArchiveImages: true, signedHeadAfterRotation: true, heldHttpWsSseUploadInput: true, admittedEffectsRetained: true, scopedRequests: scopedRequests.length, providerRequests: requests.length }))

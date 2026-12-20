@@ -82,7 +82,7 @@ internal sealed partial class WebUIChannel(
                         .Json(
                             new JsonObject
                             {
-                                ["error"] = "WebUI identity session binding changed.",
+                                ["error"] = "Session access denied.",
                                 ["code"] = "WEBUI_SESSION_NOT_ALLOWED",
                             },
                             statusCode: 403
@@ -542,8 +542,9 @@ internal sealed partial class WebUIChannel(
                     return Results.Json(
                         new JsonObject
                         {
-                            ["error"] = "WebUI identity session binding changed.",
+                            ["error"] = "Session access denied.",
                             ["savedFiles"] = JsonData.WebNode(savedFiles),
+                            ["code"] = "WEBUI_SESSION_NOT_ALLOWED",
                         },
                         statusCode: 403
                     );

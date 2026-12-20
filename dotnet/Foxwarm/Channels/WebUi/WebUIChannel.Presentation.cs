@@ -234,7 +234,12 @@ internal sealed partial class WebUIChannel
             CancellationToken.None
         );
 
-    private JsonObject ReadSettings()
+    internal static string SendKeyDefault(SessionManager sessions) =>
+        SessionWait.Text(ReadSettings(sessions)["sendKeyDefault"]) ?? "modEnter";
+
+    private JsonObject ReadSettings() => ReadSettings(sessions);
+
+    private static JsonObject ReadSettings(SessionManager sessions)
     {
         try
         {

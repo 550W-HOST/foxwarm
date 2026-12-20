@@ -95,7 +95,6 @@ const zh: Translation<typeof en> = {
   'timeline.message.copyReference': '复制消息引用',
   'timeline.assistant.invalidCommit': '无效的 Foxwarm 提交标记',
   'timeline.answeredQuestion': '已回答问题',
-  'timeline.source.webui': 'WebUI 用户',
   'timeline.source.channel.telegram': 'Telegram',
   'timeline.source.channel.matrix': 'Matrix',
   'timeline.source.channel.weixin': '微信',

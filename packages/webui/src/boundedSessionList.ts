@@ -20,7 +20,7 @@ interface SidebarPayload { version: 1; sessions: Session[]; nextCursor: string |
   children?: Array<{ parentSessionId: string; sessions: Session[]; total: number }>
   focus?: Array<{ session: Session | null }>; pathContext?: Array<{ session: Session | null }>; forcedChildren?: Record<string, string[]>
   groups?: SessionListGroup[]; presentationGroups?: Record<string, string>; questionSessions?: Session[] }
-interface CacheState { rows: Map<string, Session>; rootIds: string[]; rootCursor: string | null; rootTarget: number
+interface CacheState { missingExactIds: string[]; rows: Map<string, Session>; rootIds: string[]; rootCursor: string | null; rootTarget: number
   childPages: Map<string, BoundedChildPage>; previewParents: Set<string>; ownedBranches: Map<string, number>
   forcedChildren: Record<string, string[]>; searchIds: string[] | null; descendantBusy: Map<string, number>; invalidationVersion: number
   groups: SessionListGroup[]; groupPages: Map<string, BoundedGroupPage>; rootGroups: Record<string, string>; exactGroups: Record<string, string>
@@ -30,7 +30,7 @@ interface CacheState { rows: Map<string, Session>; rootIds: string[]; rootCursor
   rootLoad: BoundedListLoadState
   /** The last settled search and its query; `searchIds` are that query's results once it is `ready`. */
   searchLoad: { query: string; state: BoundedListLoadState } | null }
-const emptyState = (rootTarget: number): CacheState => ({ rows: new Map(), rootIds: [], rootCursor: null, rootTarget,
+const emptyState = (rootTarget: number): CacheState => ({ missingExactIds: [], rows: new Map(), rootIds: [], rootCursor: null, rootTarget,
   childPages: new Map(), previewParents: new Set(), ownedBranches: new Map(), forcedChildren: {}, searchIds: null,
   descendantBusy: new Map(), invalidationVersion: 0, groups: [], groupPages: new Map(), rootGroups: {}, exactGroups: {}, questionIds: [], rootLoad: LIST_LOADING, searchLoad: null })
 /** Members a group's `Show N more` adds, as for a branch. */
@@ -79,7 +79,7 @@ export interface BoundedSessionGroupView { grouping: SessionListGrouping; groups
   /** Reopens a group the user collapsed, for the current Session's path; its window stays as it was. */
   revealGroup: (key: string) => void; loadMoreGroup: (key: string) => void }
 
-export interface BoundedSessionListController { sessions: Session[]; knownSessions: Session[]; mode: SessionListOrderMode; query: string; groupView: BoundedSessionGroupView
+export interface BoundedSessionListController { missingExactIds: string[]; sessions: Session[]; knownSessions: Session[]; mode: SessionListOrderMode; query: string; groupView: BoundedSessionGroupView
   hasMoreRoots: boolean; childPages: Map<string, BoundedChildPage>; branchLoadStates: Map<string, BoundedBranchLoadState>; descendantBusy: Map<string, number>; invalidationVersion: number
   setMode: (mode: SessionListOrderMode) => void; setQuery: (query: string) => void; loadMoreRoots: () => Promise<void>
   loadMoreChildren: (id: string) => Promise<void>; expandBranch: (id: string) => Promise<void>; expandBranches: (ids: string[]) => Promise<void>; retryBranch: (id: string) => Promise<void>; collapseBranch: (id: string) => void
@@ -237,7 +237,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     if (!isCurrentOwner(ownerEpoch) || generation !== exactGenerationRef.current) return false; mergeHttpRows(rowStoreRef.current, rows, startEpoch)
     for (const requested of missing) applyExactMissTombstone(rowStoreRef.current, requested, known.get(requested), startEpoch)
     dispatchSessionIdleDeleted(missing)
-    const next = { ...stateRef.current, rows: new Map(), exactGroups }; pruneEpochRows(rowStoreRef.current, ownedKeepIds(next, exactIds)); next.rows = new Map(rowStoreRef.current.rows); stateRef.current = next; setState(next); return true
+    const next = { ...stateRef.current, rows: new Map(), exactGroups, missingExactIds: missing }; pruneEpochRows(rowStoreRef.current, ownedKeepIds(next, exactIds)); next.rows = new Map(rowStoreRef.current.rows); stateRef.current = next; setState(next); return true
   }), [exactIds.join('\0'), grouping, mode, isCurrentOwner])
 
   const loadSearch = useCallback(async (value: string) => trackHttpRowsRequest(rowStoreRef.current, async startEpoch => { if (!mountedRef.current) return false; const ownerEpoch = ownerEpochRef.current; const generation = ++searchGenerationRef.current
@@ -391,7 +391,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const visibleIds = loadState.status !== 'ready' ? [] : dedupe([...(trimmedQuery ? state.searchIds || [] : structuralIds(state)), ...unreadIds])
   const groupView = useMemo<BoundedSessionGroupView>(() => ({ grouping, groups: state.groups, pages: state.groupPages, presentationGroups: { ...state.exactGroups, ...state.rootGroups }, disclosure: groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup }),
     [grouping, state.groups, state.groupPages, state.exactGroups, state.rootGroups, groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup])
-  return { sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions: [...state.rows.values()], mode, query, groupView,
+  return { missingExactIds: state.missingExactIds, sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions: [...state.rows.values()], mode, query, groupView,
     hasMoreRoots: !query.trim() && !!state.rootCursor, childPages: query.trim() ? new Map() : state.childPages, branchLoadStates: query.trim() ? new Map() : branchLoadStates, descendantBusy: state.descendantBusy,
     invalidationVersion: state.invalidationVersion, setMode, setQuery, loadMoreRoots, loadMoreChildren, expandBranch, expandBranches, retryBranch, collapseBranch, refresh, invalidate, globalSummary, loadState, retryLoad }
 }

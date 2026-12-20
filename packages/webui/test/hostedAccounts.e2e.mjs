@@ -401,8 +401,10 @@ async function exerciseMembers(admin, guest, id, context, variant, front) {
   await closed
   await live.waitForSelector('[data-chat-session-id="review"] [data-other-author]', { visible: true })
   assert.equal(await live.$('[data-chat-session-id="review"] .foxwarm-model-selector-trigger'), null)
-  await live.close()
   assert.deepEqual(refused, [])
+  await api(admin, `setup/members/${id}`, 'DELETE')
+  await live.waitForFunction(() => location.pathname.endsWith('/login.html') && document.querySelector('#grantError')?.textContent.includes('expired'), { timeout: 15000 })
+  await live.close()
 }
 
 test('account origin, operator approval, grant sign-in and the WebUI with real processes', { skip: missing, timeout: 600_000 }, async () => {

@@ -1,5 +1,6 @@
+import { setScopedChatDefault } from './chatPreferences'
 import { enterMember, isMember, sameAccess, ScopedWebUiContext, type MemberAccess } from './memberAccess'
-import { renewAuthenticatedBrowserCookie } from './browserAuth'
+import { renewAuthenticatedBrowserCookie, watchBrowserLogin } from './browserAuth'
 import { accountLoginId, setAccountLogin } from './accountLogin'
 import { webUiRealtime } from './realtime'
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
@@ -85,6 +86,7 @@ function AuthenticatedWebUiRoot() {
       return response.json()
     }).then(data => {
       if (!active) return
+      if (data?.role !== 'admin') setScopedChatDefault(data?.sendKeyDefault)
       if (Array.isArray(data?.sessionIds) && (data.role === 'webui' && typeof data.identityId === 'string' || data.role === 'guest' && typeof data.accountId === 'string')) {
         renewAuthenticatedBrowserCookie()
         if (modeRoot) rememberBootRoot('identity')
@@ -112,7 +114,8 @@ function AuthenticatedWebUiRoot() {
   const account = auth && accountLoginId()
   useEffect(() => {
     if ((!account && !isMember() && auth?.role !== 'webui') || previewEnter) return
-    return webUiRealtime.watchAccountAccess((role, sessionIds, agents) => {
+    const login = watchBrowserLogin(API_BASE_PATH)
+    const stop = webUiRealtime.watchAccountAccess((role, sessionIds, agents) => {
       if (role === 'member' || isMember()) {
         if (role !== 'member' || !sameAccess(agents, sessionIds)) location.reload()
         return
@@ -122,7 +125,8 @@ function AuthenticatedWebUiRoot() {
         if (previous?.role === role && previous.sessionIds.join('\0') === sessionIds.join('\0')) return previous
         return { role, sessionIds }
       })
-    })
+    }, login.check)
+    return () => { stop(); login.stop() }
   }, [account, auth?.role])
   useEffect(() => {
     if (auth?.role === 'admin' || auth?.role === 'member') void learnHostedSpace(`${API_BASE_PATH}/auth/methods`)

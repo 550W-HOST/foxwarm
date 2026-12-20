@@ -380,7 +380,7 @@ internal sealed class HttpServer
                         await context.Response.WriteAsJsonAsync(
                             new JsonObject
                             {
-                                ["error"] = "WebUI identity session binding changed.",
+                                ["error"] = "Session access denied.",
                                 ["code"] = "WEBUI_SESSION_NOT_ALLOWED",
                             }
                         );
@@ -479,6 +479,8 @@ internal sealed class HttpServer
                 async (HttpContext context) =>
                 {
                     var payload = WebUiAccess.AuthPayload(context);
+                    if (WebUiAccess.Request(context) is not null)
+                        payload["sendKeyDefault"] = WebUIChannel.SendKeyDefault(sessions);
                     if (payload["accountId"] is not null && authentication is not null)
                     {
                         // The profile only labels the menu; sign-in doesn't depend on it.

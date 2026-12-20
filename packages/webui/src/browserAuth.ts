@@ -39,6 +39,30 @@ export function renewAuthenticatedBrowserCookie() {
   try { sessionStorage.removeItem(recoveryKey + browserAuthPath()) } catch { /* Storage is optional. */ }
 }
 
+// A WebSocket close has no HTTP status. A service 401 can also refer to an
+// explicit credential. Confirm the page's own cookie before leaving the app.
+export function watchBrowserLogin(api: string) {
+  const original = window.fetch
+  const prefix = new URL(api + '/', location.origin).href
+  let active = true
+  let checking: Promise<void> | undefined
+  const check = () => {
+    checking ??= original.call(window, prefix + 'auth/session', { cache: 'no-store' }).then(response => {
+      if (active && response.status === 401) {
+        active = false
+        clearBrowserAuth()
+        location.replace('login.html#expired')
+      }
+    }).catch(() => { /* Keep the reconnect loop during outages. */ }).finally(() => { checking = undefined })
+  }
+  window.fetch = async (...args) => {
+    const response = await original.apply(window, args)
+    if (active && response.status === 401 && response.url.startsWith(prefix)) check()
+    return response
+  }
+  return { check, stop: () => { active = false; window.fetch = original } }
+}
+
 // Old Strict cookies can omit credentials on a cold external PWA navigation.
 // A same-origin check confirms the existing cookie before migrating and re-entering.
 // Explicit login pages and token links remain manual; failures never erase credentials.

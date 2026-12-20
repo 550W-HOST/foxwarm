@@ -1529,6 +1529,31 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
   }
 
+  // An exact miss covers both a direct URL and a saved tab after the scope changed.
+  // The sidebar window alone cannot tell us whether an off-screen Session is allowed.
+  useEffect(() => {
+    if (!isMember() || !boundedSessions.missingExactIds.length || boundedSessions.loadState.status === 'loading') return
+    const missing = new Set(boundedSessions.missingExactIds)
+    for (const row of sessions) {
+      missing.delete(row.id)
+      for (const alias of row.aliases ?? []) missing.delete(alias)
+    }
+    const closed = allTabs.filter(isChatTab).filter(tab => missing.has(tab.sessionId))
+    if (!closed.length) return
+    if (missing.has(loadStoredLastVisitedSession())) localStorage.removeItem(LAST_VISITED_SESSION_STORAGE_KEY)
+    const current = closed.find(tab => tab.id === route.tabId) ?? closed.find(tab => tab.id === focusedActiveTabId)
+    for (const tab of closed) if (tab !== current) void closeWorkbenchTab(tab.id, { bulkClose: true })
+    if (current) {
+      void closeWorkbenchTab(current.id)
+      const fallback = sidebarSessions[0]
+      if (fallback && !currentRouteTabIdRef.current) {
+        const tab = makeChatTab(fallback.id, sessionTitle(fallback.id), { preview: true })
+        upsertTab(tab, { activate: true })
+        navigateToTab(tab.id)
+      }
+    }
+  }, [boundedSessions.missingExactIds, boundedSessions.loadState.status, allTabs, sessions, route.tabId, focusedActiveTabId])
+
   closeActiveTabRef.current = () => {
     if (focusedActiveTabId) void closeWorkbenchTab(focusedActiveTabId)
   }

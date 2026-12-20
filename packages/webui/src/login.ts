@@ -156,12 +156,17 @@ function mountLogin() {
   // Provider buttons replace the token form as the primary action when the tenant publishes them.
   // The panel stays transparent for this short check so the layout doesn't jump.
   const hasGrant = arrivingGrant
+  const expired = location.hash === '#expired'
   if (!hasGrant) document.body.dataset.methods = 'pending'
   const methodsRequest = new AbortController()
   const methodsTimeout = window.setTimeout(() => methodsRequest.abort(), 3000)
   const methodsReady = loadMethods(methodsRequest.signal).then(result => {
     window.clearTimeout(methodsTimeout)
     methods = result?.accounts ?? null
+    if (expired && !edited) {
+      if (methods) grantErrorKey = 'login.expired'
+      else errorKey = 'login.expired'
+    }
     // An answer settles whether this is a hosted space; without one the remembered look stays.
     if (result && result.hosted !== cloud) {
       cloud = result.hosted

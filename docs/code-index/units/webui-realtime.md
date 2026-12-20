@@ -25,6 +25,8 @@ Chat records such a frame's `message` and replaces its connection banner with th
 
 The browser sends its first subscription snapshot after receiving the server's `connected` frame, not merely on WebSocket open: WebUI identity authentication can still be asynchronous after the HTTP upgrade, so sending on open could arrive before the server installs its message handler.
 
+Account and identity pages verify the browser login at reconnect because a failed WebSocket upgrade does not expose its HTTP status. Only a confirmed [login failure](./webui-login.md#d-login-cookie-ownership) leaves the page; a service interruption keeps the usual backoff.
+
 ## Server hub
 
 `WebUiRealtimeHub` authenticates the HTTP upgrade, validates bounded subscription snapshots, canonicalizes aliases, and multiplexes existing WebUI payloads over one socket. A client update installs its session/list sets before loading snapshots; live events that arrive during initialization are buffered and emitted after the snapshot. A newer requested revision supersedes an in-flight older snapshot, preventing stale untagged payloads from reaching the browser.

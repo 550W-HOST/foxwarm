@@ -673,7 +673,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [questionSection, setQuestionSection] = useState<HTMLElement | null>(null)
   const visibleRootSessions = useMemo(() => rootSessions.filter(session => !getSessionQuestionAttention(session)), [rootSessions])
 
-  const resolvedCurrentSessionId = currentSession ? resolveSessionId(currentSession) || currentSession : undefined
+  // A member hash can name a Session outside the list. Expanding a missing branch
+  // would replay its window, prune the unreachable branch and immediately retry.
+  const resolvedCurrentSessionId = resolveSessionId(currentSession) ?? (isMember() ? undefined : currentSession)
   // A canonical current-Session change reopens its group if the user collapsed it, as it clears
   // manual collapse along a branch path; refreshes for the same Session keep the collapse.
   const revealedGroupSessionRef = useRef<string | undefined>(undefined)

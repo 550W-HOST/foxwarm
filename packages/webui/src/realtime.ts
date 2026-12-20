@@ -56,6 +56,7 @@ export class WebUiRealtimeTransport {
   private readonly clearTimer: (timer: unknown) => void
   private readonly random: () => number
   private readonly listSubscriptions = new Map<number, ListSubscription>()
+  private checkLogin?: () => void
   private accountAccess?: (role: 'admin' | 'guest' | 'webui' | 'member', sessionIds: string[], agents: string[]) => void
   private readonly sessionSubscriptions = new Map<number, SessionSubscription>()
   private readonly logsSubscriptions = new Map<number, LogsSubscription>()
@@ -82,12 +83,14 @@ export class WebUiRealtimeTransport {
   }
 
   /** Keep the principal's one socket even when no shared Session currently resolves. */
-  watchAccountAccess(listener: (role: 'admin' | 'guest' | 'webui' | 'member', sessionIds: string[], agents: string[]) => void): () => void {
+  watchAccountAccess(listener: (role: 'admin' | 'guest' | 'webui' | 'member', sessionIds: string[], agents: string[]) => void, checkLogin: () => void): () => void {
     this.accountAccess = listener
+    this.checkLogin = checkLogin
     if (!this.subscriptionRevision) this.subscriptionRevision = 1
     this.ensureConnected()
     return () => {
       this.accountAccess = undefined
+      this.checkLogin = undefined
       if (!this.hasSubscriptions()) this.subscriptionChanged()
     }
   }
@@ -343,6 +346,7 @@ export class WebUiRealtimeTransport {
       if (!this.hasSubscriptions()) this.setStatus('disconnected')
       return
     }
+    this.checkLogin?.()
     const baseDelay = this.reconnectDelayMs
     const delayMs = Math.max(1, Math.round(baseDelay * (0.8 + this.random() * 0.4)))
     this.reconnectDelayMs = Math.min(baseDelay * 2, MAX_RECONNECT_DELAY_MS)

@@ -29,7 +29,7 @@ internal sealed record BrowserPrincipal(
 }
 
 internal sealed class WebUiAccessException()
-    : InvalidOperationException("WebUI identity session binding changed.");
+    : InvalidOperationException("Session access denied.");
 
 internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration configuration)
     : IDisposable
