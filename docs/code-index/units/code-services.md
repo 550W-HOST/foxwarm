@@ -69,4 +69,4 @@ Workbench, static, extension, filesystem, and Git routes use WebUI authenticatio
 
 The original-App Code fixture records bounded palette input, focus and result state only when its requested command-result wait fails. It rethrows the original error and avoids DOM evaluation after a native dialog has been reported, since that dialog can block CDP. This separates command-entry state from later editor-open failures without changing command selection or its timeout.
 
-`CodeRoutesTests` covers HTTP Code routes, and `mainHostCode.e2e.mjs` drives the built workbench with a real Node, terminal, file edits and Git details.
+`CodeRoutesTests` covers HTTP Code routes, and `mainHostCode.e2e.mjs` drives the built workbench with a real Node, terminal, file edits and Git details. With `FOXWARM_CODE_DECLARED_PROXY=http`, it also exercises Run queued through the public deployment prefix; browser request assertions use the deployed API path.

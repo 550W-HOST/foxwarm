@@ -250,9 +250,10 @@ try {
     assert.equal(result.ok, true, result.error)
     assert.equal(decodeURIComponent(new URL(result.result.uri).pathname), path)
   }
+  const apiBase = new URL('api/', options.publicRoot ?? owned.origin).pathname
   const mergedWorkspaceWrite = page.waitForResponse(response => {
     const url = new URL(response.url())
-    return response.request().method() === 'PUT' && url.pathname === '/api/vscode-web/fs/write-file'
+    return response.request().method() === 'PUT' && url.pathname === apiBase + 'vscode-web/fs/write-file'
       && url.searchParams.get('path') === remoteWorkspaceFile
   }, { timeout: 30000 })
   const [, mergedResponse] = await Promise.all([launch('code-peer', remoteRoot), mergedWorkspaceWrite])
@@ -367,7 +368,7 @@ try {
   for (const terminal of (await owned.api('GET', '/api/terminals')).body.terminals) assert.equal((await owned.api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
   // Opening the Nodes menu refreshes that registry. Code may take focus back while its terminal ends,
   // which closes the menu; whichever happens, the registry read and a closed menu are the precondition.
-  const registryRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/terminals' && response.request().method() === 'GET')
+  const registryRead = page.waitForResponse(response => new URL(response.url()).pathname === apiBase + 'terminals' && response.request().method() === 'GET')
   await page.click('[data-sidebar-nav="nodes"]')
   await registryRead
   await page.waitForFunction(() => !document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]'))
