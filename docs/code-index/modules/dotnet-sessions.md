@@ -14,6 +14,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 
 - [External Session runtime and Claude Code](../units/session-claude-runtime.md)
 - [ACP Session runtime](../units/session-acp-runtime.md)
+- [ACP Agent entry for editors](../units/acp-agent.md) — self-hosted project Sessions, owner tickets and replay.
 - [Shared SQLite writer mechanics](../units/dotnet-sqlite-writers.md)
 - [Session value types, messages, identity, and presentation](../units/session-domain.md)
 - [Session manager bootstrap, admission, and catalog publication](../units/session-manager-bootstrap.md)

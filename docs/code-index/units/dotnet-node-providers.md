@@ -6,6 +6,8 @@ Secondary/integration references: `dotnet/Foxwarm/Nodes/NodeRoutes.cs`, `dotnet/
 
 ## Purpose and current boundary
 
+When no `acp-workspace` Provider is configured, its prefix belongs to [temporary editor workspaces](./acp-agent.md#temporary-execution-authority), including references to disconnected projects. A configured Provider of that name keeps its namespace and disables editor enrollment at runtime.
+
 Main owns startup executable-provider configuration, qualified identities, discovery, lifecycle dispatch and canonical file capabilities. Fixed Main/native resident adapters keep their existing path, credential, protocol, completion and service owners. The external executable implements the existing public primitive protocol in `docs/executable-node-provider-protocol.md`, not model tools or a new resident Node protocol.
 
 Native credential IDs contain no slash; executable IDs are qualified by their validated configured provider name. These owner namespaces are disjoint. Executable discovery validates duplicates within that provider; slash-qualified and native identities remain disjoint. Main records trusted parent metadata and referenced offline provider identities in the existing native registry owner; see the [authorization forest contract](../behaviors/nodes-workspaces-and-permissions.md#node-authorization-forests).

@@ -40,6 +40,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Desktop instances](../units/desktop-instances.md)
 - [Main JSON and frontmatter serialization](../units/dotnet-serialization.md)
 - [Shared access identities and scoped WebUI](../units/dotnet-access-identities.md)
+- [ACP Agent WebSocket and editor bridge](../units/acp-agent.md)
 - [Secret store, references and redaction](../units/dotnet-secrets.md)
 - [Message routing and presentation commands](../units/message-routing.md)
 - [Public command administration](../units/dotnet-command-administration.md)
