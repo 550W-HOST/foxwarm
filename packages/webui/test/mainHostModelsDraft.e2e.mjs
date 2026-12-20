@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import test from 'node:test'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { chooseModelOption } from './selectDriver.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const models = `default: local/model-1
 providers:
@@ -59,9 +60,12 @@ providers:
     await page.click('[data-sidebar-nav="management"]')
     await chooseManagementSection(page, 'models')
     const popup = '[data-model-selector-popup]'
+    const filter = `${popup} input[type="search"]`
     const slider = `${popup} input[type="range"]:enabled`
     const effort = async (trigger, key, max) => {
       await page.click(trigger)
+      // The first frame focuses the filter, even if the slider is already enabled.
+      await page.waitForSelector(`${filter}:focus`)
       await page.waitForSelector(slider)
       assert.equal(await page.$eval(slider, el => el.max), max)
       await page.focus(slider)
@@ -75,8 +79,7 @@ providers:
     assert.match(await page.$eval('[data-model-keys] [role="status"]', el => el.textContent), /retired\/model/)
     await effort('[data-overview-default-model]', 'End', '5')
     await page.click('[data-overview-child-model]')
-    const filter = `${popup} input[type="search"]`
-    await page.waitForSelector(filter, { visible: true })
+    await page.waitForSelector(`${filter}:focus`)
     await page.type(filter, 'worker')
     await page.keyboard.press('Enter')
     await page.waitForSelector(`${popup}`, { hidden: true })
@@ -240,6 +243,7 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     // The last choice is browser-local and survives a reload.
     await click('[data-models-source="own"]')
     await page.reload()
+    await waitForWebUiReady(page)
     await click('[data-sidebar-nav="management"]')
     await chooseManagementSection(page, 'models')
     await visible(pressed('own'))
