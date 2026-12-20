@@ -7,7 +7,7 @@ import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
 import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
+import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DropAnimation, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
 import Chat from './components/Chat'
@@ -176,6 +176,15 @@ const snapCenterToPointer: Modifier = ({ activatorEvent, draggingNodeRect, trans
     x: transform.x + pointer.x - draggingNodeRect.left - draggingNodeRect.width / 2,
     y: transform.y + pointer.y - draggingNodeRect.top - draggingNodeRect.height / 2,
   }
+}
+
+// A drop that performed an action settles where it was released instead of flying back to a
+// source that may no longer show it. A canceled or no-op drop keeps dnd-kit's return animation.
+const fulfilledDropAnimation: DropAnimation = {
+  duration: 140,
+  easing: 'ease-out',
+  keyframes: () => [{ opacity: 1 }, { opacity: 0 }],
+  sideEffects: null,
 }
 
 function LazyViewFallback({ label }: { label?: string }) {
@@ -451,6 +460,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const updateSplitSizes = useWorkbenchStore((state) => state.updateSplitSizes)
 
   const [draggingItem, setDraggingItem] = useState<{ type: 'tab' | 'session' | 'pane'; id: string; title: string; tabId?: string; active?: boolean; more?: number; preview?: ReactNode } | null>(null)
+  const [dropSucceeded, setDropSucceeded] = useState(false)
   const [tabRevealRequest, setTabRevealRequest] = useState<{ tabId: string } | null>(null)
 
   const pendingRouteTabIdRef = useRef<string | null>(null)
@@ -2053,6 +2063,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const paneOverlayTab = draggingItem?.type === 'pane' && draggingItem.tabId ? (tabsById[draggingItem.tabId] || null) : null
 
   const handleDragStart = (event: DragStartEvent) => {
+    setDropSucceeded(false)
     const activeId = String(event.active.id)
     const activeData = event.active.data.current as { type?: string; title?: string; sessionId?: string; paneId?: string; preview?: ReactNode } | undefined
     if (activeData?.type === 'pane' && activeData.paneId) {
@@ -2088,110 +2099,93 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       parentSessionId?: string | null
     } | undefined
 
+    let performed = false
+
     setDraggingItem(null)
 
-    if (!overId || !activeData) {
-      return
-    }
-
-    if (activeData.type === 'pane') {
-      if (activeData.paneId && overData?.type === 'pane-edge' && overData.paneId && overData.edge) {
-        movePaneToEdge(activeData.paneId, overData.paneId, overData.edge)
-      }
-      return
-    }
-
-    if (activeData.type === 'session') {
-      const draggedSessionId = activeData.sessionId || activeId
-      if (overData?.type === 'sidebar-root-drop') {
-        if (activeData.sessionPinned) return
-        void handleMoveSession(draggedSessionId, { parentSessionId: null })
-        return
-      }
-
-      if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
-        if (activeData.sessionPinned) return
-        if (overData.sessionId !== draggedSessionId) {
-          void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId })
+    if (overId && activeData) {
+      if (activeData.type === 'pane') {
+        if (activeData.paneId && overData?.type === 'pane-edge' && overData.paneId && overData.edge) {
+          const state = useWorkbenchStore.getState()
+          if (activeData.paneId !== overData.paneId && findPaneNode(state.root, activeData.paneId) && findPaneNode(state.root, overData.paneId)) {
+            movePaneToEdge(activeData.paneId, overData.paneId, overData.edge)
+            performed = true
+          }
         }
-        return
-      }
-
-      if (overData?.type === 'tab' && overData.paneId) {
-        openPersistentChatTab(draggedSessionId, { paneId: overData.paneId, beforeTabId: overId })
-        return
-      }
-
-      if (overData?.type === 'tab-row' && overData.paneId) {
-        openPersistentChatTab(draggedSessionId, { paneId: overData.paneId })
-        return
-      }
-
-      if (overData?.type === 'pane-center' && overData.paneId) {
-        openPersistentChatTab(draggedSessionId, { paneId: overData.paneId })
-        return
-      }
-
-      if (overData?.type === 'pane-edge' && overData.paneId && overData.edge && overData.edge !== 'top') {
-        openPersistentChatTab(draggedSessionId, { paneId: overData.paneId, edge: overData.edge })
-      }
-      return
-    }
-
-    if (activeData.type !== 'tab') {
-      return
-    }
-
-    const state = useWorkbenchStore.getState()
-    const sourcePane = findPaneContainingTab(state.root, activeId)
-    if (!sourcePane || !state.tabsById[activeId]) return
-
-    const applyTabDrop = (targetPaneId: string, beforeTabId?: string) => {
-      const tabId = promotePreviewTab(activeId)
-      if (!tabId) return
-      moveTabToPane(tabId, targetPaneId, { beforeTabId, activate: true })
-      navigateToTab(tabId)
-    }
-
-    if (overData?.type === 'tab' && overData.paneId) {
-      const targetPane = findPaneNode(state.root, overData.paneId)
-      if (!targetPane || !targetPane.tabIds.includes(overId)) return
-      if (sourcePane.id === targetPane.id) {
-        const from = targetPane.tabIds.indexOf(activeId)
-        const to = targetPane.tabIds.indexOf(overId)
-        if (from < 0 || from === to) return
-        const tabId = promotePreviewTab(activeId)
-        if (tabId) {
-          reorderTabs(targetPane.id, tabId, overId)
+      } else if (activeData.type === 'session') {
+        const draggedSessionId = activeData.sessionId || activeId
+        if (overData?.type === 'sidebar-root-drop') {
+          if (!activeData.sessionPinned) {
+            void handleMoveSession(draggedSessionId, { parentSessionId: null })
+            performed = true
+          }
+        } else if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
+          if (!activeData.sessionPinned && overData.sessionId !== draggedSessionId) {
+            void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId })
+            performed = true
+          }
+        } else if (overData?.type === 'tab' && overData.paneId) {
+          performed = !!openPersistentChatTab(draggedSessionId, { paneId: overData.paneId, beforeTabId: overId })
+        } else if (overData?.type === 'tab-row' && overData.paneId) {
+          performed = !!openPersistentChatTab(draggedSessionId, { paneId: overData.paneId })
+        } else if (overData?.type === 'pane-center' && overData.paneId) {
+          performed = !!openPersistentChatTab(draggedSessionId, { paneId: overData.paneId })
+        } else if (overData?.type === 'pane-edge' && overData.paneId && overData.edge && overData.edge !== 'top') {
+          performed = !!openPersistentChatTab(draggedSessionId, { paneId: overData.paneId, edge: overData.edge })
         }
-        return
+      } else if (activeData.type === 'tab') {
+        const state = useWorkbenchStore.getState()
+        const sourcePane = findPaneContainingTab(state.root, activeId)
+        if (sourcePane && state.tabsById[activeId]) {
+          const applyTabDrop = (targetPaneId: string, beforeTabId?: string) => {
+            const tabId = promotePreviewTab(activeId)
+            if (!tabId) return false
+            moveTabToPane(tabId, targetPaneId, { beforeTabId, activate: true })
+            navigateToTab(tabId)
+            return true
+          }
+
+          if (overData?.type === 'tab' && overData.paneId) {
+            const targetPane = findPaneNode(state.root, overData.paneId)
+            if (targetPane && targetPane.tabIds.includes(overId)) {
+              if (sourcePane.id === targetPane.id) {
+                const from = targetPane.tabIds.indexOf(activeId)
+                const to = targetPane.tabIds.indexOf(overId)
+                if (from >= 0 && from !== to) {
+                  const tabId = promotePreviewTab(activeId)
+                  if (tabId) {
+                    reorderTabs(targetPane.id, tabId, overId)
+                    performed = true
+                  }
+                }
+              } else {
+                performed = applyTabDrop(targetPane.id, overId)
+              }
+            }
+          } else if (overData?.type === 'pane-center' && overData.paneId) {
+            if (sourcePane.id !== overData.paneId && findPaneNode(state.root, overData.paneId)) performed = applyTabDrop(overData.paneId)
+          } else if (overData?.type === 'tab-row' && overData.paneId) {
+            if (sourcePane.id !== overData.paneId && findPaneNode(state.root, overData.paneId)) performed = applyTabDrop(overData.paneId)
+          } else if (overData?.type === 'pane-edge' && overData.paneId && overData.edge) {
+            if (overData.edge !== 'top' && findPaneNode(state.root, overData.paneId)) {
+              const tabId = promotePreviewTab(activeId)
+              if (tabId) {
+                dockTabToPaneEdge(tabId, overData.paneId, overData.edge)
+                navigateToTab(tabId)
+                performed = true
+              }
+            }
+          }
+        }
       }
-
-      applyTabDrop(targetPane.id, overId)
-      return
     }
 
-    if (overData?.type === 'pane-center' && overData.paneId) {
-      if (sourcePane.id !== overData.paneId && findPaneNode(state.root, overData.paneId)) applyTabDrop(overData.paneId)
-      return
-    }
-
-    if (overData?.type === 'tab-row' && overData.paneId) {
-      if (sourcePane.id !== overData.paneId && findPaneNode(state.root, overData.paneId)) applyTabDrop(overData.paneId)
-      return
-    }
-
-    if (overData?.type === 'pane-edge' && overData.paneId && overData.edge) {
-      if (overData.edge === 'top' || !findPaneNode(state.root, overData.paneId)) return
-      const tabId = promotePreviewTab(activeId)
-      if (!tabId) return
-      dockTabToPaneEdge(tabId, overData.paneId, overData.edge)
-      navigateToTab(tabId)
-    }
+    setDropSucceeded(performed)
   }
 
   const handleDragCancel = () => {
     setDraggingItem(null)
+    setDropSucceeded(false)
   }
 
   const getPaneCollapseDirection = (node: WorkbenchLayoutNode, paneId: string, parentDirection: 'row' | 'column' = 'column'): 'row' | 'column' => {
@@ -2317,6 +2311,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           </div>
         )}
         <DragOverlay
+          dropAnimation={dropSucceeded ? fulfilledDropAnimation : undefined}
           style={draggingItem?.type === 'session' ? undefined : { width: 'max-content', height: 'auto' }}
           modifiers={draggingItem?.type === 'pane' ? [snapCenterToPointer] : undefined}
         >
