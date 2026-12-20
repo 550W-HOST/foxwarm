@@ -1,3 +1,4 @@
+import { ScopedWebUiContext } from '../memberAccess'
 import { accountLoginId } from '../accountLogin'
 import { getPartWebSearchAnnotations } from './webSearchCitations'
 import { MessageDeliveryNote } from './MessageDeliveryNote'
@@ -1084,11 +1085,12 @@ const MessageRow = memo(function MessageRow({
       .replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (tag, ref: string) => attachmentCorrelations.has(ref) ? 'FILE' : tag)
       .split('\n').some(line => !!line.trim() && (row.literalUserText && !!part.text || showUserMessageMetadata || !parseFoxwarmMetadataLine(line.trim()))))
   })
+  const scoped = useContext(ScopedWebUiContext)
   const userSource = useMemo(() => {
     if (msg.role !== 'user') return null
-    const source = getUserMessageSource(msg, showWebUiAuthor)
+    const source = getUserMessageSource(msg, scoped && showWebUiAuthor)
     return source && (source.kind === 'channel' || showWebUiAuthor) ? formatUserMessageSource(source) : null
-  }, [msg, locale, showWebUiAuthor])
+  }, [msg, locale, scoped, showWebUiAuthor])
   const sender = msg.__meta?.sender
   const mine = msg.__meta?.author?.mine ?? (sender?.kind === 'administrator' && (sender.accountId ?? null) === accountLoginId())
   const otherAuthor = !!userSource && showWebUiAuthor && !mine

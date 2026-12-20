@@ -1,3 +1,8 @@
+import { createContext } from 'react'
+
+// Guest and member projections omit the administrator-only sender audit field.
+export const ScopedWebUiContext = createContext(false)
+
 // Installed before the standalone Workbench (and its layout store) is imported.
 // Role/scope changes across this boundary reload it, discarding old Session state.
 export type MemberAccess = { role: 'member'; agents: string[]; sessions: string[]; agentNames?: Record<string, string | null>; personalAgent?: string }

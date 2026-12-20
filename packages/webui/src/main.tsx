@@ -1,4 +1,4 @@
-import { enterMember, isMember, sameAccess, type MemberAccess } from './memberAccess'
+import { enterMember, isMember, sameAccess, ScopedWebUiContext, type MemberAccess } from './memberAccess'
 import { renewAuthenticatedBrowserCookie } from './browserAuth'
 import { accountLoginId, setAccountLogin } from './accountLogin'
 import { webUiRealtime } from './realtime'
@@ -131,7 +131,11 @@ function AuthenticatedWebUiRoot() {
   // The preview entry page signs in at its own URL, which keeps the preview to continue to.
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>{t('login.again')}</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}{(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <ScopedWebUiContext.Provider value={auth.role !== 'admin'}>
+    {previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}
+    {(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}
+    {isStandaloneWebUi() && <BuildUpdateNotice />}
+  </ScopedWebUiContext.Provider>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

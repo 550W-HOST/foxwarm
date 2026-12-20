@@ -278,7 +278,7 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
             if (id is not null)
                 Add(cmd, "$id", id);
             if (filter?.Work is { } work)
-                Add(cmd, "$work", System.Text.Json.JsonSerializer.Serialize(work));
+                Add(cmd, "$work", JsonData.Serialize(work));
             if (filter?.ScopeIds is { } scopeIds)
                 for (var i = 0; i < scopeIds.Count; i++)
                     Add(cmd, "$scope" + i, scopeIds[i]);
