@@ -353,7 +353,8 @@ internal sealed partial class SessionManager
         string approvalId,
         bool approve,
         string? note,
-        JsonObject decidedBy
+        JsonObject decidedBy,
+        Action? beforeDecision = null
     )
     {
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
@@ -374,6 +375,7 @@ internal sealed partial class SessionManager
         JsonObject? final = null;
         await owner.Entry.SaveLane.MutateQuestionsAsync(meta =>
         {
+            beforeDecision?.Invoke();
             if (
                 SessionApprovals.Resolve(
                     meta,

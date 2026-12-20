@@ -432,6 +432,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             NodeProviders,
             Capabilities
         );
+        tools.AcpProjects = AcpProjects;
         secrets = models.ConfigurationOwner?.Secrets;
         if (secrets is { } owned)
         {
@@ -692,7 +693,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (
                 SessionWait
                     .Strings(CatalogMetadata(id)?.Wait?["waitExecIds"])
-                    .Any(SessionSaveLane.LostAfterRestart)
+                    .Any(value => IsAcpExec(value) || SessionSaveLane.LostAfterRestart(value))
             )
                 lostWaits.Add(id);
         }
@@ -711,7 +712,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             }
             using var use = acquired;
             if (use is not null)
-                await use.Owner.Entry.SaveLane.ClearLostBackgroundWaitsAsync();
+                await RecoverBackgroundWaitsAsync(use.Owner);
         }
         phases?.Mark("lostWaits");
         if (startMainServices)
@@ -806,7 +807,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     {
                         var owner = use.Owner;
                         if (lostWaits.Contains(id))
-                            await owner.Entry.SaveLane.ClearLostBackgroundWaitsAsync();
+                            await RecoverBackgroundWaitsAsync(owner);
                         if (startMainServices)
                             await ReconcileTimerWaitsAsync(owner);
                         StartRecoveredProcessing(owner);

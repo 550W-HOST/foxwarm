@@ -273,7 +273,7 @@ internal sealed partial class SessionToolExecutor(
             {
                 return declared;
             }
-        return declared ?? (ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null);
+        return declared ?? resolved.Project?.Binding.Cwd ?? (ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null);
     }
 
     private ToolApprovalOrigin ApprovalOrigin() =>
@@ -314,7 +314,14 @@ internal sealed partial class SessionToolExecutor(
         var started = ToolApprovalWaitMeter.Start();
         try
         {
-            return await sessions.AwaitToolApprovalAsync(hosted, pending, token);
+            if (pending.Resolved.Project is not { } project)
+                return await sessions.AwaitToolApprovalAsync(hosted, pending, token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, project.Token);
+            try { return await sessions.AwaitToolApprovalAsync(hosted, pending, linked.Token); }
+            catch (OperationCanceledException) when (project.Token.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                throw new InvalidDataException("Editor disconnected during approval. The call was not started.");
+            }
         }
         finally
         {
@@ -377,6 +384,7 @@ internal sealed partial class SessionToolExecutor(
                 ? value with
                 {
                     Target = preparations[index]?.Target,
+                    Project = preparations[index]?.Project,
                     Resolution = waited ? null : value.Resolution,
                     PreparationTime = preparations[index]?.PreparationTime ?? TimeSpan.Zero,
                 }
@@ -523,13 +531,14 @@ internal sealed partial class SessionToolExecutor(
                 "exec",
                 args,
                 execSnapshot.Value?.Node ?? sessions.CurrentNode(hosted),
-                token
+                token,
+                hosted
             );
             target = TargetRecord(resolved);
             try
             {
                 await AuthorizeAsync(resolved, token, target);
-                return new(null, Resolution: resolution, PreparationTime: Preparation());
+                return new(null, Resolution: resolution, PreparationTime: Preparation(), Project: resolved.Project);
             }
             catch (ToolApprovalRequiredException required)
             {
@@ -544,6 +553,7 @@ internal sealed partial class SessionToolExecutor(
                         ApprovalWorkingDirectory(resolved)
                     ),
                     Target: target,
+                    Project: resolved.Project,
                     PreparationTime: Preparation()
                 );
             }
@@ -663,6 +673,7 @@ internal sealed partial class SessionToolExecutor(
                 Command = command,
                 Started = started,
                 Prepared = approved?.PreparationTime ?? TimeSpan.Zero,
+                PreparedProject = approved?.Project,
             };
             invocation.Value = current;
             using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
@@ -1005,8 +1016,11 @@ internal sealed partial class SessionToolExecutor(
                 name,
                 args,
                 ExecutionNode,
-                cancellationToken
+                cancellationToken,
+                hosted
             );
+            if (invocation.Value?.PreparedProject is { } project && !ReferenceEquals(project, resolved.Project))
+                throw new InvalidDataException("Editor workspace changed. The command was not started.");
             // A ToolScript ctl command runs as its concrete capability; it keeps the command
             // it came from for display and denial attribution.
             if (
@@ -1839,7 +1853,8 @@ internal sealed record TurnToolPreparation(
     // The Node descriptors preparation resolved, for an execution that starts without waiting.
     ToolCallResolution? Resolution = null,
     // Working time of the preparation, which counts toward the call's recorded duration.
-    TimeSpan PreparationTime = default
+    TimeSpan PreparationTime = default,
+    AcpAttachment? Project = null
 );
 
 internal sealed record TurnToolExecution(
@@ -1892,6 +1907,7 @@ internal sealed class TurnToolInvocation(string callId)
     // exec adds the time its preparation took; approval waits inside the call are left out.
     internal long Started { get; init; } = System.Diagnostics.Stopwatch.GetTimestamp();
     internal TimeSpan Prepared { get; init; }
+    internal AcpAttachment? PreparedProject { get; init; }
     internal ToolApprovalWaitMeter ApprovalWait { get; } = new();
 
     // `durationMs` is the call's working time in whole milliseconds and `startedAt` is

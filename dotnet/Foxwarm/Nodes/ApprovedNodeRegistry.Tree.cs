@@ -362,6 +362,9 @@ internal sealed class NodeAuthorizationForest(IReadOnlyDictionary<string, string
 
     internal bool Contains(string id) => parents.ContainsKey(id);
 
+    internal NodeAuthorizationForest WithRoot(string id) =>
+        new(new Dictionary<string, string?>(parents, StringComparer.Ordinal) { [id] = null });
+
     internal string? Parent(string id) => parents.GetValueOrDefault(id);
 
     internal IReadOnlyList<string> Chain(string id)

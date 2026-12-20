@@ -248,6 +248,16 @@ internal sealed class HttpServer
         if (sessions.Admission is { } admission)
             app.Use((context, next) => Foxwarm.Limits.RequestLimits.InvokeAsync(context, admission, next));
         app.UseResponseCompression();
+        accessConfiguration.AcpRuntimeAvailable = sessions.Catalog is SessionCatalog
+            && sessions.Capabilities.MasterNode && !sessions.NodeProviders.HasProvider(AcpBinding.Provider);
+        app.Lifetime.ApplicationStopping.Register(() => accessConfiguration.AcpRuntimeAvailable = false);
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path == AcpWire.Route)
+                await AcpEditorConnection.AcceptAsync(context, sessions, accessConfiguration, app.Lifetime.ApplicationStopping);
+            else
+                await next();
+        });
         var resources = new HttpAssets(sessions.Models.ConfigurationOwner?.Paths.ResourceRoot ?? AppContext.BaseDirectory);
         app.Use(
             async (context, next) =>

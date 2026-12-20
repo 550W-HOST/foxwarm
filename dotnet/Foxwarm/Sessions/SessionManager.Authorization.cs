@@ -444,6 +444,11 @@ internal sealed partial class SessionManager
             {
                 NodeForest = await NodeProviders.PrepareAuthorizationForestAsync(endpoints, token),
             };
+        if (resolved.Project is { } project)
+        {
+            project.Require(owner, resolved);
+            request = request with { NodeForest = Nodes.Registry.Forest().WithRoot(project.Binding.NodeId) };
+        }
         var policy = global ?? await authorization.LoadAsync(token);
         // A Self call is not authorizable: every valid layer passes it. Structural failures (an
         // unavailable policy, an invalid creator chain, an unreadable layer) still reject it.

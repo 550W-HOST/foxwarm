@@ -67,7 +67,9 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidDataException("Invalid Node identity.");
     }
 
-    internal bool IsProviderNode(string id) => id.Contains('/');
+    internal bool IsWorkspace(string id) => AcpBinding.IsWorkspace(id) && !HasProvider(AcpBinding.Provider);
+
+    internal bool IsProviderNode(string id) => id.Contains('/') && !IsWorkspace(id);
 
     internal bool HasProvider(string providerId) => providers.ContainsKey(providerId);
 

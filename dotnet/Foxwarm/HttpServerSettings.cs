@@ -72,7 +72,7 @@ internal sealed record HttpServerSettings(
             webUiEnabled
             || trigger
             || configuration.Access.Snapshot.Values.Any(identity =>
-                identity.Mcp || identity.Webhook is not null
+                identity.Mcp || identity.Webhook is not null || identity.Acp is not null
             );
         var authentication = http ? createAuthentication?.Invoke(webUiEnabled) : null;
         var needsPlaintext = http && authentication?.Credential is null;

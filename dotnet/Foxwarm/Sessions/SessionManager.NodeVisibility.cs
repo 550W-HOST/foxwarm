@@ -80,7 +80,9 @@ internal sealed partial class SessionManager
         internal ToolAuthorizationPolicy[] Policies =>
             policies ??= [.. manager.authorization.GlobalLayers(manager.authorization.Load()), .. Layers ?? []];
 
-        internal NodeAuthorizationForest Forest => forest ??= manager.Nodes.Registry.Forest();
+        internal NodeAuthorizationForest Forest => forest ??= manager.NodeProviders.IsWorkspace(CurrentNode)
+            ? manager.Nodes.Registry.Forest().WithRoot(CurrentNode)
+            : manager.Nodes.Registry.Forest();
     }
 
     internal sealed record NodeVisibility(
