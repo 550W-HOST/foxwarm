@@ -345,8 +345,8 @@ internal sealed partial class ModelConfiguration
             app: app,
             includeRedundant: includeRedundant
         );
-        if (Platform is not null)
-            preview["platformDefaultKey"] = Platform.Catalog.DefaultKey;
+        if (catalog.DefaultChildModel is null && HostModels.Text(rawRoot, "defaultChildModel") is { } missing)
+            preview["ignoredDefaultChildModel"] = missing;
         if (Platform?.IgnoredContextLimits(rawRoot) is { Length: > 0 } ignored)
             preview["ignoredPlatformContextLimits"] = Strings(ignored);
         return preview;

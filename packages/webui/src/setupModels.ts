@@ -262,7 +262,7 @@ export type EffectivePreview = {
   options: import('./components/ModelPicker').ModelOption[]
   asOf: string
   defaultKey: string | null
-  platformDefaultKey?: string
+  ignoredDefaultChildModel?: string
   ignoredPlatformContextLimits?: string[]
   providers: Record<string, EffectiveProvider>
   models: EffectiveModelLeaf[]
@@ -1770,11 +1770,15 @@ export function removeProviderFromYaml(raw: string, providerKey: string): string
     return raw
   }
 
-  const currentDefault = scalarString(resolveYamlAlias(doc, root.get('default', true)))?.trim() ?? ''
+  const pointsToProvider = (field: 'default' | 'defaultChildModel') => {
+    const key = scalarString(resolveYamlAlias(doc, root.get(field, true)))?.trim()
+    return key === providerKey || key?.startsWith(`${providerKey}/`)
+  }
   const spliced = trySpliceDeleteMapField(raw, providers, providerKey)
   if (spliced === null) providers.delete(providerKey)
-  const next = spliced ?? finalizeDoc(doc)
-  if (currentDefault === providerKey || currentDefault.startsWith(`${providerKey}/`)) {
+  let next = spliced ?? finalizeDoc(doc)
+  if (pointsToProvider('defaultChildModel')) next = setSessionDefaultInYaml(next, 'defaultChildModel', null)
+  if (pointsToProvider('default')) {
     const outline = inspectModelsYaml(next)
     if (!outline.ok) return raw
     const first = outline.providerOrder.find((k) => outline.providers[k].modelIds.length > 0)

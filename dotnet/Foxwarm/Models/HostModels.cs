@@ -705,14 +705,12 @@ internal sealed partial class HostModels
                 return value;
             throw new InvalidDataException(field + " must be a canonical effort string.");
         }
+        // A retired platform or local model must not prevent loading the remaining catalog.
         var child = Text(root, "defaultChildModel")?.Trim();
-        if (root.ContainsKey("defaultChildModel"))
-        {
-            if (child is null || !models.TryGetValue(child, out var entry))
-                throw new InvalidDataException("defaultChildModel must name a configured model.");
-            if (!aliasKeys.Contains(child))
-                child = entry.Key;
-        }
+        if (child is null || !models.TryGetValue(child, out var childEntry))
+            child = null;
+        else if (!aliasKeys.Contains(child))
+            child = childEntry.Key;
         return new HostModels(selected, models, ordered, aliasKeys)
         {
             DefaultEffort = EffortPreference("defaultEffort"),

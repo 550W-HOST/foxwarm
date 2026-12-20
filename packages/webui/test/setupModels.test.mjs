@@ -884,6 +884,24 @@ test('platform context edits preserve tenant declarations, comments and unrelate
   assert.equal(set(shared, 123456), shared)
 })
 
+test('removing a provider clears only child targets on that provider and preserves effort preferences', () => {
+  const base = `default: a/m
+defaultEffort: max
+defaultChildEffort: xhigh
+providers:
+  a: {models: [m]}
+  ab: {models: [n]}
+`
+  for (const key of ['a', 'a/m', 'ab/n']) {
+    const next = mod.removeProviderFromYaml(`defaultChildModel: ${key}\n` + base, 'a')
+    const { sessionDefaults } = mod.inspectModelsYaml(next)
+    assert.equal(sessionDefaults.default.value, 'ab/n')
+    assert.equal(sessionDefaults.defaultChildModel.value, key === 'ab/n' ? key : null)
+    assert.equal(sessionDefaults.defaultEffort.value, 'max')
+    assert.equal(sessionDefaults.defaultChildEffort.value, 'xhigh')
+  }
+})
+
 test('removing the last entry of a nested block map keeps an explicit empty mapping', () => {
   // The last alias of a platform-only file: `providers:` alone would be null, which Main rejects.
   assert.equal(mod.setAliasInYaml('providers:\n  only: cloud/gpt-6-luna\n', 'only', null), 'providers: {}\n')

@@ -702,11 +702,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       platformKeys={platformKeys}
       preview={effectiveState}
       yaml={rawModelsYaml}
-      onChangeDefaults={changes => {
-        let next = rawModelsYamlRef.current
-        for (const [field, value] of changes) next = setSessionDefaultInYaml(next, field, value)
-        updateModelsYaml(next)
-      }}
+      onChangeDefault={(field, value) => updateModelsYaml(setSessionDefaultInYaml(rawModelsYamlRef.current, field, value))}
       onChangeAdvisorModel={(modelKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, 'advisor', modelKey))}
       onSetAlias={(aliasKey, targetKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, targetKey))}
       onRemoveAlias={(aliasKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, null))}

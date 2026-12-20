@@ -74,8 +74,12 @@ public sealed partial class SessionCreationParityTests
         Assert.Null(f.Manager.PlanCreationModel(new(), null, suggestion).Force);
         Assert.Throws<InvalidDataException>(() => f.Configuration.PreviewEffective(
             yaml.Replace("defaultEffort: low", "defaultEffort: fast")));
-        Assert.Throws<InvalidDataException>(() => f.Configuration.PreviewEffective(
-            yaml.Replace("defaultChildModel: worker", "defaultChildModel: unknown")));
+        var missing = yaml.Replace("defaultChildModel: worker", "defaultChildModel: unknown");
+        await f.Configuration.SaveAsync(new() { ["yaml"] = missing });
+        Assert.Null(f.Configuration.Capture().DefaultChildModel);
+        Assert.Equal("local/wire", (string?)f.Owner.BuildDto()["effectiveChildModelKey"]);
+        Assert.Equal("unknown", (string?)f.Configuration.PreviewEffective(missing)["ignoredDefaultChildModel"]);
+        Assert.Equal("model", f.Manager.PlanCreationModel(new(), null, suggestion).ModelSource);
     }
 
     internal static void RegisterAgentTools(ExternalChannelFixture f)

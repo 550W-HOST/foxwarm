@@ -190,11 +190,13 @@ public sealed class PlatformModelTests
         await config.SaveAsync(new() { ["yaml"] = routes });
         Assert.Equal(300000, config.Capture().Resolve("shared").ContextLimit);
 
-        var retired = WithLimit("180000").Replace("shared/chat: 180000", "old/retired: 40000, shared/chat: 180000");
+        var retired = "defaultChildModel: old/retired\n" + WithLimit("180000").Replace("shared/chat: 180000", "old/retired: 40000, shared/chat: 180000");
         await docs.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(retired), default);
         Assert.Equal(180000, config.Capture().Resolve("shared").ContextLimit);
         Assert.False(config.Capture().Contains("old/retired"));
+        Assert.Null(config.Capture().DefaultChildModel);
         var edited = retired.Replace("180000", "170000");
+        Assert.Equal("old/retired", (string?)config.PreviewEffective(edited)["ignoredDefaultChildModel"]);
         Assert.Equal("old/retired", (string?)Assert.Single(config.PreviewEffective(edited)["ignoredPlatformContextLimits"]!.AsArray()));
         await config.SaveAsync(new() { ["yaml"] = edited });
         Assert.Equal(170000, config.Capture().Resolve("shared").ContextLimit);

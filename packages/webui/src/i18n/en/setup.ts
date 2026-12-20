@@ -115,6 +115,7 @@ export default {
   'setup.models.defaultHint': 'Used unless a session has its own settings.',
   'setup.models.defaultChildModel': 'Default child model',
   'setup.models.childHint': 'Used when creating child sessions.',
+  'setup.models.missingChildModel': '{model} is unavailable. Child sessions follow the parent session.',
   'setup.models.followParent': 'Follow parent session',
   'setup.models.advisor': 'Advisor',
   'setup.models.advisorHint': 'The advisor skill uses this model.',

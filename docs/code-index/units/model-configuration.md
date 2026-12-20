@@ -29,7 +29,7 @@ Concrete `textRedaction` inherits detector fields from models defaults, provider
 
 ### Session defaults
 
-File and tenant `models.yaml` keep root `default` and the `advisor` alias. Optional siblings `defaultEffort`, `defaultChildModel` (any configured key) and `defaultChildEffort` are Session preferences. Both efforts use the [routing levels](../threads/model-routing.md#d-model-routing-effort), including explicit `none`.
+File and tenant `models.yaml` keep root `default` and the `advisor` alias. Optional siblings `defaultEffort`, `defaultChildModel` (any configured key) and `defaultChildEffort` are Session preferences. Both efforts use the [routing levels](../threads/model-routing.md#d-model-routing-effort), including explicit `none`. A missing child target (including a retired platform model) counts as omitted; Setup previews report `ignoredDefaultChildModel` and allow unrelated saves.
 
 `HostModels.Select` captures raw effort or `defaultEffort` before leaf fallback. Unpinned Sessions follow changes on the next independent request. `SessionModelSettings` resolves the [child policy](../behaviors/sessions-and-agents.md#prospective-model-and-effort-are-a-pair) for edits and presentation. `ModelOptions.Present` supplies live and draft pickers.
 

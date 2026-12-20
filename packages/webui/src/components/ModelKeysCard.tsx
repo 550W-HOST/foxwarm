@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { modelKeyChoices, type EffectivePreview, type ModelsYamlOutline, type SessionDefaultField } from '../setupModels'
+import { EFFORT_LEVELS, modelKeyChoices, type EffectivePreview, type ModelsYamlOutline, type SessionDefaultField } from '../setupModels'
 import { modelInlineFieldClass } from './modelUiHelpers'
 import { allowedOr, formatEffortLabel, ModelPicker, type ModelOption } from './ModelPicker'
 import { resolveModelTriggerDisplayName } from './modelFilter'
@@ -21,7 +21,7 @@ export interface ModelKeysCardProps {
   preview: { yaml: string; data: EffectivePreview } | null
   /** The current models YAML, which `outline` describes. */
   yaml: string
-  onChangeDefaults: (changes: [SessionDefaultField, string | null][]) => void
+  onChangeDefault: (field: SessionDefaultField, value: string | null) => void
   onChangeAdvisorModel: (modelKey: string | null) => void
   onSetAlias: (aliasKey: string, targetKey: string) => void
   onRemoveAlias: (aliasKey: string) => void
@@ -32,7 +32,7 @@ export interface ModelKeysCardProps {
  * own models file and can point at its own or at platform models, so both Models views show this
  * card. Hidden while there is no model to choose.
  */
-export default function ModelKeysCard({ outline, platformKeys, preview, yaml, onChangeDefaults, onChangeAdvisorModel, onSetAlias, onRemoveAlias }: ModelKeysCardProps) {
+export default function ModelKeysCard({ outline, platformKeys, preview, yaml, onChangeDefault, onChangeAdvisorModel, onSetAlias, onRemoveAlias }: ModelKeysCardProps) {
   const { t } = useI18n()
   const [addingAlias, setAddingAlias] = useState(false)
   const [newAliasName, setNewAliasName] = useState('')
@@ -70,48 +70,43 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
     const effortField = child ? 'defaultChildEffort' : 'defaultEffort'
     const title = child ? t('setup.models.defaultChildModel') : t('setup.models.defaultModel')
     const fallback = child ? t('setup.models.followParent') : platformKeys.length ? t('platformModels.defaultModel') : undefined
-    const selected = canonical(defaults[modelField].value)
+    const missing = child && effective?.ignoredDefaultChildModel
+    const selected = missing ? null : canonical(defaults[modelField].value)
     const resolved = selected || defaultKey
     const model = options.find(option => option.key === resolved)
-    const allowed = model?.allowedEfforts ?? []
+    // A session may use any model. A child is constrained only by an explicit child target.
+    const constrained = child && !!selected
+    const allowed = constrained ? model?.allowedEfforts ?? [] : [...EFFORT_LEVELS]
     const value = defaults[effortField].value
     const automatic = child ? allowedOr(defaults.defaultEffort.value, allowed, model?.defaultEffort) : model?.defaultEffort
     const active = allowedOr(value, allowed, automatic)
     const name = resolveModelTriggerDisplayName(resolved, options)
-    const onSelect = (key: string | null) => {
-      const changes: [SessionDefaultField, string | null][] = [[modelField, key]]
-      const target = options.find(option => option.key === (key || (child ? defaultKey : effective?.platformDefaultKey)))
-      const clearUnsupported = (field: 'defaultChildEffort' | 'defaultEffort') => {
-        const preference = defaults[field]
-        if (preference.editable && preference.value && target?.allowedEfforts && !target.allowedEfforts.includes(preference.value)) {
-          changes.push([field, null])
-        }
-      }
-      clearUnsupported(effortField)
-      if (!child && !defaults.defaultChildModel.value) clearUnsupported('defaultChildEffort')
-      onChangeDefaults(changes)
-    }
+    const stale = value && allowed.length && !allowed.includes(value)
+      ? t('composer.effort.staleCurrent', { effort: formatEffortLabel(value), fallback: formatEffortLabel(active || 'default') })
+      : null
     return (
       <div className="min-w-0 space-y-1">
         <div className="text-fw-control font-medium text-fw-text-strong">{title}</div>
         <ModelPicker
           triggerAttributes={{ [child ? 'data-overview-child-model' : 'data-overview-default-model']: true, 'aria-label': title }}
           triggerName={(!selected && fallback) || name || t('composer.model.fallback')}
-          triggerEffort={formatEffortLabel(active || value || 'default')}
+          triggerEffort={formatEffortLabel(value || active || 'default')}
           disabled={!defaults[modelField].editable}
           options={options}
           current={{
-            title, selected, resolved, onSelect,
+            title, selected, resolved, onSelect: key => onChangeDefault(modelField, key),
             fallback: fallback ? { label: fallback, follow: child } : undefined,
             effort: {
-              value, allowed, effective: active, automatic,
-              disabled: !defaults[effortField].editable || !model?.allowedEfforts,
+              value, allowed, effective: active, automatic, stale,
+              disabled: !defaults[effortField].editable || allowed.length === 0,
               policy: child ? 'parent' : 'model',
-              onCommit: next => onChangeDefaults([[effortField, next]]),
+              onCommit: next => onChangeDefault(effortField, next),
             },
           }}
         />
-        <div className="text-fw-small text-fw-text-muted">{child ? t('setup.models.childHint') : t('setup.models.defaultHint')}</div>
+        {missing
+          ? <div role="status" className="break-words text-fw-small text-fw-warning">{t('setup.models.missingChildModel', { model: missing })}</div>
+          : <div className="text-fw-small text-fw-text-muted">{child ? t('setup.models.childHint') : t('setup.models.defaultHint')}</div>}
       </div>
     )
   }

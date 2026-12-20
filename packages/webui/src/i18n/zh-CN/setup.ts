@@ -105,6 +105,7 @@ const setup: Translation<typeof en> = {
   'setup.models.defaultHint': '会话未单独设置时使用。',
   'setup.models.defaultChildModel': '默认子会话模型',
   'setup.models.childHint': '创建子会话时使用。',
+  'setup.models.missingChildModel': '{model} 不可用，子会话将跟随父会话。',
   'setup.models.followParent': '跟随父会话',
   'setup.models.advisor': '顾问',
   'setup.models.advisorHint': 'advisor 技能使用这个模型。',

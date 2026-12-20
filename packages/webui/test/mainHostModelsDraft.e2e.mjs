@@ -45,6 +45,7 @@ test('Model defaults edit the draft, use allowed effort levels and apply to an u
   const fixture = await createHostFixture('session-model-defaults')
   try {
     await writeFile(fixture.modelPath, `default: local/alpha # preserve
+defaultChildModel: retired/model
 providers:
   local:
     models:
@@ -71,6 +72,7 @@ providers:
     }
     await page.waitForSelector('[data-provider-add-models="local"]:enabled', { visible: true })
     await page.waitForSelector('[data-overview-default-model]', { visible: true })
+    assert.match(await page.$eval('[data-model-keys] [role="status"]', el => el.textContent), /retired\/model/)
     await effort('[data-overview-default-model]', 'End', '5')
     await page.click('[data-overview-child-model]')
     const filter = `${popup} input[type="search"]`
@@ -89,10 +91,29 @@ providers:
     assert.equal(state.effectiveChildModelKey, 'worker')
     assert.equal(state.effectiveChildEffort, 'none')
     await page.waitForSelector('[data-provider-add-models="local"]:enabled')
+    await chooseModelOption(page, '[data-overview-child-model]', '__default__')
+    await effort('[data-overview-child-model]', 'End', '5')
     await chooseModelOption(page, '[data-overview-default-model]', 'local/beta')
     await page.click(save)
     await page.waitForSelector(`${bar} [role="status"]`)
-    assert.doesNotMatch(await readFile(fixture.modelPath, 'utf8'), /defaultEffort/)
+    const switched = await readFile(fixture.modelPath, 'utf8')
+    assert.match(switched, /defaultEffort: max/)
+    assert.match(switched, /defaultChildEffort: max/)
+    assert.doesNotMatch(switched, /defaultChildModel/)
+    const updated = (await fixture.api('GET', `/api/sessions/${encodeURIComponent(id)}/state`)).body.session
+    assert.equal(updated.effectiveEffort, 'low')
+    assert.equal(updated.effectiveChildEffort, 'low')
+    for (const trigger of ['[data-overview-default-model]', '[data-overview-child-model]']) {
+      await page.click(trigger)
+      await page.waitForSelector(slider)
+      assert.deepEqual(await page.$eval(slider, el => [el.max, el.value]), ['5', '5'])
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(popup, { hidden: true })
+    }
+    await chooseModelOption(page, '[data-overview-child-model]', 'worker')
+    await page.click(save)
+    await page.waitForSelector(`${bar} [role="status"]`)
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /defaultChildEffort: max/)
   } finally { await fixture.cleanup() }
 })
 
