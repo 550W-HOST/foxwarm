@@ -20,6 +20,7 @@ Browser-local Notify when idle and unread idle-completion attention for Sessions
 
 - A qualifying watched idle completion adds one browser-local unread marker unless that Chat is actually visible in a visible document. Expanded/mobile/Code rows show one title-adjacent accent-colored dot; the collapsed rail keeps its runtime indicator at top-right and uses a separate unread dot at bottom-right. Viewing the Chat clears attention immediately, independently of history/scroll/focus, while Notify changes do not clear it.
 - Each live App or Code-sidebar root retains its own latest successfully created page Notification per canonical session. A later successful delivery is retained before the prior same-session handle is closed best-effort; failed delivery leaves the prior handle available, and unrelated sessions remain unaffected. Clearing that canonical session's unread attention by actual viewing, visible-document acknowledgement, observed deletion, or storage/same-document synchronization closes its locally owned handle. An OS/user close removes only that exact current handle.
+- [Desktop](./desktop-notifications.md#d-desktop-notifications) presents these page notifications under the app's own identity. The same registry and click path select the conversation in the original window.
 - Notifications name the Session by its display title (`sessionDisplayTitle`, [D-webui-session-display-title](./webui-session-list.md#d-webui-session-display-title)).
 
 ## Design Decisions

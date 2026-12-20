@@ -34,7 +34,13 @@ export default function NotificationSettings() {
     const refresh = () => setPermission(readPermission())
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
-    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh) }
+    // Desktop finishes checking the OS setting asynchronously after focus returns.
+    window.addEventListener('foxwarm-notification-permission', refresh)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('foxwarm-notification-permission', refresh)
+    }
   }, [])
 
   const requestPermission = async () => {

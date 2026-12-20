@@ -38,6 +38,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Windows Desktop host](../units/desktop-windows.md)
 - [macOS Desktop host](../units/desktop-macos.md)
 - [Desktop instances](../units/desktop-instances.md)
+- [Desktop notifications](../units/desktop-notifications.md): OS permissions, presentation and callbacks in both hosts.
 - [Main JSON and frontmatter serialization](../units/dotnet-serialization.md)
 - [Shared access identities and scoped WebUI](../units/dotnet-access-identities.md)
 - [ACP Agent WebSocket and editor bridge](../units/acp-agent.md)

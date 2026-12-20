@@ -48,6 +48,12 @@
     />
     <Content Include="README.md" CopyToPublishDirectory="PreserveNewest" />
     <Content
+      Include="../../packages/webui/public/favicon-128x128.png"
+      Link="Foxwarm.png"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+    />
+    <Content
       Include="../../packages/webui/public/favicon.LICENSE.txt"
       Link="Foxwarm-icon-LICENSE.txt"
       CopyToPublishDirectory="PreserveNewest"

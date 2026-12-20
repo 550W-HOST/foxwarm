@@ -33,6 +33,7 @@ internal sealed class DesktopPopupWindow
 
     internal DesktopPopupWindow(
         NSWindow? opener,
+        DesktopNotifications notifications,
         WKWebViewConfiguration configuration,
         WKContentRuleList rules,
         Uri scope,
@@ -77,9 +78,11 @@ internal sealed class DesktopPopupWindow
         configuration.UserContentController = controller;
         if (frameKind != DesktopWindowFrame.System)
         {
-            Frame = new DesktopFrame(Window, frameKind, instanceMenu);
+            Frame = new DesktopFrame(Window, notifications, frameKind, instanceMenu);
             Frame.Configure(configuration, scope);
         }
+        else
+            DesktopFrame.DenyDisplayCapture(controller);
         View = new WKWebView(Window.ContentView!.Bounds, configuration)
         {
             AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
@@ -156,11 +159,7 @@ internal sealed class DesktopPopupWindow
         observers.Clear();
         titleObserver?.Dispose();
         View.StopLoading();
-        if (Frame is not null)
-        {
-            View.Configuration.UserContentController.RemoveScriptMessageHandler(DesktopFrame.HandlerName);
-            Frame.Dispose();
-        }
+        Frame?.Dispose();
         closed(this);
     }
 }

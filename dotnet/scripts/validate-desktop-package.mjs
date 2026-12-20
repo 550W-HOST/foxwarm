@@ -33,7 +33,7 @@ export async function validateDesktopPackage(directory) {
     assert.equal(release.target, 'desktop-win-x64')
     assert.equal(release.native, true, 'The Windows Desktop is a NativeAOT package')
     for (const file of [
-      'Foxwarm.ico', 'Microsoft.UI.Xaml.Controls.pri', 'WindowsAppSDK-LICENSE.txt', 'WindowsAppSDK-NOTICE.txt',
+      'Foxwarm.ico', 'Foxwarm.png', 'Microsoft.UI.Xaml.Controls.pri', 'WindowsAppSDK-LICENSE.txt', 'WindowsAppSDK-NOTICE.txt',
       'webui-dist/index.html', 'packages/webui/login.html',
       'templates/agents/00_SYSTEM.md', 'templates/models.example.yaml',
       'templates/node/run.ps1', 'templates/node/run.sh',
