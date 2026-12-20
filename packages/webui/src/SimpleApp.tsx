@@ -5,7 +5,10 @@ import { requestMessageReveal, type MessageHit } from './globalSearch'
 import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 import Chat from './components/Chat'
 import SimpleSidebar, { SimpleDrawer } from './components/SimpleSidebar'
-import SimpleAccountCard, { type SimpleSettingsSection } from './components/SimpleAccountCard'
+import SimpleAccountCard from './components/SimpleAccountCard'
+import { PageCatalog, useSimplePageCatalog } from './management/pageSearch'
+import type { ManagementSection } from './management/sections'
+import type { ManagementFocusTarget } from './pageCatalog'
 import { useLiveSystemRows } from './components/SystemShared'
 import { loadReminders } from './simpleReminders'
 import { useBackgroundWork, WORK_CHANGED_EVENT } from './simpleBackground'
@@ -152,8 +155,10 @@ export default function SimpleApp() {
   const [creating, setCreating] = useState(false)
   const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
   const [setupNonce, setSetupNonce] = useState(0)
-  const [setupSection, setSetupSection] = useState<SimpleSettingsSection>('models')
-  const openSettings = useCallback((section: SimpleSettingsSection) => { setSetupSection(section); setSetupNonce(value => value + 1) }, [])
+  const [setupSection, setSetupSection] = useState<{ section: ManagementSection; focus?: ManagementFocusTarget }>({ section: 'models' })
+  // Each call opens Settings afresh at the section, and at a setting there for a search result.
+  const openSettings = useCallback((section: ManagementSection, focus?: ManagementFocusTarget) => { setSetupSection({ section, focus }); setSetupNonce(value => value + 1) }, [])
+  const pageCatalog = useSimplePageCatalog(openSettings)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY); return stored === null ? window.innerWidth < 1024 : stored === 'true' } catch { return false }
   })
@@ -451,9 +456,9 @@ export default function SimpleApp() {
         </button>
       </div>}
       {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
-      {searchOpen && <GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)}
+      {searchOpen && <PageCatalog.Provider value={pageCatalog}><GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)} onOpenedPage={() => closeSearch(false)}
         onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setOpenChild(null) }}
-        onOpenHit={openHit} />}
+        onOpenHit={openHit} /></PageCatalog.Provider>}
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
           <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
@@ -463,7 +468,7 @@ export default function SimpleApp() {
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
-              <StandaloneManagement key={setupNonce} simple initialSection={setupSection} webUiSettings={brandingLoaded ? branding : undefined}
+              <StandaloneManagement key={setupNonce} simple initialSection={setupSection.section} initialFocus={setupSection.focus} webUiSettings={brandingLoaded ? branding : undefined}
                 onBrandingSaved={setBranding} footer={<MoreSettings onOpen={openFullSettings} />} />
             </Suspense>
           </div>

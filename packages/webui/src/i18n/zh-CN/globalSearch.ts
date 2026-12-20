@@ -5,6 +5,7 @@ const zh: Translation<typeof en> = {
   'globalSearch.field': '搜索',
   'globalSearch.fieldTitle': '搜索（{shortcut}）',
   'globalSearch.placeholder': '搜索会话和消息',
+  'globalSearch.placeholderPages': '搜索会话、消息和页面',
   'globalSearch.close': '关闭搜索',
 
   'globalSearch.group.goTo': '转到',
@@ -14,6 +15,7 @@ const zh: Translation<typeof en> = {
   'globalSearch.group.messages': '消息',
   'globalSearch.group.topics': '话题',
   'globalSearch.group.conversations': '对话',
+  'globalSearch.group.pages': '页面',
   'globalSearch.matchCount': '{count} 个匹配',
 
   'globalSearch.noSessions': '没有匹配的会话',
@@ -45,8 +47,13 @@ const zh: Translation<typeof en> = {
   'globalSearch.referenceNoSession': '没有会话 {session}。',
   'globalSearch.referenceNeedsSession': '请先打开一个会话，或粘贴带会话的引用，例如 {example}。',
 
-  'globalSearch.emptyHint': '输入名称查找会话，按 {keys} 搜索消息，或粘贴 {example} 这样的引用。',
-  'globalSearch.emptyHintNoMessages': '输入名称查找会话，或粘贴 {example} 这样的引用。',
+  'globalSearch.emptyHint': '输入名称查找会话或页面，按 {keys} 搜索消息，或粘贴 {example} 这样的引用。',
+  'globalSearch.emptyHintNoMessages': '输入名称查找会话或页面，或粘贴 {example} 这样的引用。',
+
+  'globalSearch.page.code': 'Code',
+  'globalSearch.page.path': '{parent} › {page}',
+  'globalSearch.keywords.search': '查找 历史 消息',
+  'globalSearch.keywords.code': '编辑器 文件 文件夹',
 
   'globalSearch.footer.move': '选择',
   'globalSearch.footer.open': '打开',
@@ -54,11 +61,11 @@ const zh: Translation<typeof en> = {
   'globalSearch.footer.searchMessages': '搜索消息',
   'globalSearch.footer.close': '关闭',
 
-  'globalSearch.simple.placeholder': '搜索话题和对话',
+  'globalSearch.simple.placeholder': '搜索话题、对话和设置',
   'globalSearch.simple.searchConversations': '在对话中搜索“{query}”',
   'globalSearch.simple.inTopic': '位于 {topic}',
   'globalSearch.simple.noTopics': '没有匹配的话题',
-  'globalSearch.simple.emptyHint': '输入名称查找话题，或搜索对话内容。',
+  'globalSearch.simple.emptyHint': '输入名称查找话题或设置，或搜索对话内容。',
   'globalSearch.simple.messageGone': '这条消息已不在对话中。',
 }
 

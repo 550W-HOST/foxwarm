@@ -4,7 +4,7 @@ import ChannelsPanel from './ChannelsPanel'
 import type { ChannelSave } from './ChannelDialog'
 import type { ChannelStatus } from '../setupChannels'
 import { confirmDiscardModels, protectModelsDraft } from '../management/modelsDraft'
-import { AppearanceSearch, ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
+import { ManagementFocus, ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, managementAvailability, type ManagementAvailability } from '../management/offered'
 import type { ManagementSection, SetupSectionId } from '../management/sections'
 import { API_BASE_PATH } from '../config'
@@ -183,19 +183,6 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const modelsActive = isActive('models')
   const modelsOwner = forced ? 'first-run' : targets.find(target => target.section === 'models')?.owner
   const appearanceActive = isActive('appearance')
-  const [appearanceFocus, setAppearanceFocus] = useContext(AppearanceSearch)
-  useEffect(() => {
-    if (!appearanceActive || !appearanceFocus) return
-    const selector = {
-      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon', timeZone: '#webui-time-zone', interfaceMode: '[data-interface-mode][aria-pressed="true"]',
-      theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
-    }[appearanceFocus]
-    const field = document.querySelector<HTMLElement>(`#setup-panel-appearance ${selector}`)
-    if (!field) return
-    field.scrollIntoView({ block: 'center' })
-    field.focus({ preventScroll: true })
-    setAppearanceFocus(null)
-  }, [appearanceActive, appearanceFocus, setAppearanceFocus, webUiSettings])
   const configActive = isActive('config')
   const authorizationActive = isActive('authorization')
   const [modelsEditorFocusRequest, setModelsEditorFocusRequest] = useState(0)
@@ -397,6 +384,30 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     if (modelsYamlShownRef.current) setModelsEditorFocusRequest((current) => current + 1)
     requestAnimationFrame(() => modelsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
   }, [modelsActive, focusModelsRequest, onFocusModelsRequestHandled, status])
+
+  // A search result's setting: once its section shows it, scroll it into view and focus it.
+  // Appearance waits for the settings it shows; Models gives up when the loaded view has no such
+  // field (the YAML view, a file it can't outline).
+  const [focusTarget, setFocusTarget] = useContext(ManagementFocus)
+  const focusSection = !focusTarget ? null : focusTarget === 'defaultModel' || focusTarget === 'advisor' || focusTarget === 'aliases' ? 'models' : 'appearance'
+  const focusSectionActive = focusSection === 'models' ? modelsActive : focusSection === 'appearance' && appearanceActive
+  const modelsShown = !!status && (platform !== undefined || !!platformFailed)
+  useEffect(() => {
+    if (!focusTarget || !focusSectionActive) return
+    const selector = {
+      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon', timeZone: '#webui-time-zone', interfaceMode: '[data-interface-mode][aria-pressed="true"]',
+      theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
+      defaultModel: '[data-overview-default-model]', advisor: '[data-overview-advisor-model]', aliases: '[data-model-aliases]',
+    }[focusTarget]
+    const field = document.querySelector<HTMLElement>(`#setup-panel-${focusSection} ${selector}`)
+    if (!field) {
+      if (focusSection === 'models' && modelsShown) setFocusTarget(null)
+      return
+    }
+    field.scrollIntoView({ block: 'center' })
+    field.focus({ preventScroll: true })
+    setFocusTarget(null)
+  }, [focusTarget, focusSection, focusSectionActive, setFocusTarget, webUiSettings, modelsShown, modelsOutline])
 
   // Debounced effective-value preview for Overview and the platform view's default model and
   // aliases, bound to the exact YAML text it was computed from.

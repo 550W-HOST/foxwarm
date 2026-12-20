@@ -35,6 +35,7 @@ import { useWorkbenchStore } from './workbench/store'
 import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import ManagementCenter, { type ManagementBadges } from './components/ManagementCenter'
 import { ManagementRuntimeProvider } from './management/ManagementRuntime'
+import { WorkbenchPageCatalog } from './management/pageSearch'
 import { confirmDiscardModels } from './management/modelsDraft'
 import { sectionLabel, LEGACY_TAB_SECTIONS, MANAGEMENT_TAB_ID, availableCenterSection, RETAINED_SECTIONS, detachedTabId, detachedTabSection, type ManagementSection } from './management/sections'
 import { managementAvailability, type ManagementAvailability } from './management/offered'
@@ -1230,6 +1231,14 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     )
   }
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId, 'notification')
+  // Global search's Code page: the focused Session's folder, as its Code action opens it, else
+  // the sidebar launcher's folder. Not on the phone.
+  const searchCodeTarget = (() => {
+    if (isMobile) return null
+    const record = focusedChatSessionId ? sessions.find(session => session.id === focusedChatSessionId) : undefined
+    if (record && (masterOffered || record.currentNode && record.currentNode !== 'master')) return resolveSessionCodeTarget(record.currentNode, record.cwd)
+    return nodeTargetAllowed(launcherCodeNodeId, masterState) ? { nodeId: launcherCodeNodeId, path: normalizeCodePath(codePath) || '/' } : null
+  })()
 
   const getPaneHeight = (paneId: string): number => {
     const paneElement = document.querySelector<HTMLElement>(`[data-pane-id="${paneId}"]`)
@@ -2264,8 +2273,23 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 webUiSettings: webUiSettingsLoaded ? webUiSettings : undefined,
                 onBrandingSaved: setWebUiSettings,
               }}>
-              {content}
-              {renderStableContent()}
+              <WorkbenchPageCatalog availability={availability} search={!isMobile} navigate={openManagementSection}
+                code={searchCodeTarget ? `${searchCodeTarget.nodeId} · ${searchCodeTarget.path}` : null}
+                onOpenSearch={() => openSearchTab()} onOpenCode={() => { if (searchCodeTarget) openCode(searchCodeTarget) }}>
+                {content}
+                {renderStableContent()}
+                {searchPalette && !isMobile && <GlobalSearchPalette
+                  initialQuery={searchPalette.initialQuery}
+                  currentSession={focusedChatSessionId ? { id: focusedChatSessionId, name: sessionTitle(focusedChatSessionId) } : null}
+                  agents={agents}
+                  onClose={() => closeGlobalSearch(true)}
+                  onOpenSession={id => { closeGlobalSearch(false); void openChatTab(id) }}
+                  onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference) }}
+                  onOpenTask={id => { closeGlobalSearch(false); openTask(id) }}
+                  onOpenSearchTab={(query, sessionId) => { closeGlobalSearch(false); openSearchTab(query, { submit: true, sessionId }) }}
+                  onOpenedPage={() => closeGlobalSearch(false)}
+                />}
+              </WorkbenchPageCatalog>
             </ManagementRuntimeProvider>
           </TaskLinkContext.Provider>
         </SessionMessageNamesContext.Provider>
@@ -2474,16 +2498,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}
         />
       </div>
-      {searchPalette && <GlobalSearchPalette
-        initialQuery={searchPalette.initialQuery}
-        currentSession={focusedChatSessionId ? { id: focusedChatSessionId, name: sessionTitle(focusedChatSessionId) } : null}
-        agents={agents}
-        onClose={() => closeGlobalSearch(true)}
-        onOpenSession={id => { closeGlobalSearch(false); void openChatTab(id) }}
-        onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference) }}
-        onOpenTask={id => { closeGlobalSearch(false); openTask(id) }}
-        onOpenSearchTab={(query, sessionId) => { closeGlobalSearch(false); openSearchTab(query, { submit: true, sessionId }) }}
-      />}
     </div>,
   )
 }

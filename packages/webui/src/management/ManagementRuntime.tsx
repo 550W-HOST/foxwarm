@@ -11,6 +11,8 @@ import type { ProposalFocusRequest } from '../components/ProposalsView'
 import WorkbenchTabErrorBoundary from '../components/WorkbenchTabErrorBoundary'
 import { ManagementOffers, ManagementWebhooks, useManagementOffers, useManagementWebhooks } from './offered'
 import { useI18n } from '../i18n/react'
+import { writeModelsSource, type ModelsSource } from '../platformUsage'
+import type { ManagementFocusTarget } from '../pageCatalog'
 
 const SystemView = lazy(() => import('../components/SystemView'))
 const SetupView = lazy(() => import('../components/SetupView'))
@@ -30,8 +32,36 @@ interface ManagementHost {
 type Register = (id: string, host: ManagementHost | null) => void
 const Registration = createContext<Register | null>(null)
 
-export type AppearanceTarget = 'instanceName' | 'tabIcon' | 'timeZone' | 'theme' | 'language' | 'interfaceMode'
-export const AppearanceSearch = createContext<[AppearanceTarget | null, (target: AppearanceTarget | null) => void]>([null, () => {}])
+/** The setting the next shown section scrolls to and focuses (a search result's anchor). */
+export const ManagementFocus = createContext<[ManagementFocusTarget | null, (target: ManagementFocusTarget | null) => void]>([null, () => {}])
+
+/**
+ * A place that lists the sections without showing one (global search) asks for the navigation's
+ * data while `active`, as an open Management center would. Harmless outside the runtime.
+ */
+export function useManagementNavigationDemand(id: string, active: boolean) {
+  const register = useContext(Registration)
+  useLayoutEffect(() => {
+    if (!register || !active) return
+    register(id, { section: null, slot: null, actions: null, visible: true, phone: false, navigation: true })
+    return () => register(id, null)
+  }, [register, id, active])
+}
+
+/**
+ * Opens a section the way the navigation does: the setting to focus there, the Models half where
+ * platform models exist, then `navigate`.
+ */
+export function useManagementNavigator(navigate: (section: ManagementSection) => void) {
+  const [, setFocus] = useContext(ManagementFocus)
+  const { platform } = useContext(ManagementOffers)
+  return useCallback((target: { section: ManagementSection; focus?: ManagementFocusTarget; models?: ModelsSource }) => {
+    setFocus(target.focus ?? null)
+    // Also while the catalog answer is pending: Models applies it if a catalog arrives.
+    if (target.models && platform !== null) writeModelsSource(target.models)
+    navigate(target.section)
+  }, [navigate, platform, setFocus])
+}
 
 /** A tab or phone page lends the section its body and header slots for as long as it shows it. */
 export function useManagementHost(id: string, host: ManagementHost) {
@@ -61,6 +91,8 @@ interface ManagementRuntimeProps {
   setup: Omit<SetupViewProps, 'targets' | 'navigate'>
   taskFocus?: TaskFocusRequest | null
   proposalFocus?: ProposalFocusRequest | null
+  /** A setting to focus once its section first shows (Simple mode's Settings opened from search). */
+  initialFocus?: ManagementFocusTarget | null
   children: ReactNode
 }
 
@@ -70,9 +102,9 @@ interface ManagementRuntimeProps {
  * sits. The last place that displayed an editor owns its lifetime until closed. This also
  * covers an inactive child tab after merging panes, and the phone's visited home pages.
  */
-export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus }: ManagementRuntimeProps) {
+export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
   const { t } = useI18n()
-  const appearanceSearch = useState<AppearanceTarget | null>(null)
+  const focus = useState<ManagementFocusTarget | null>(initialFocus)
   const [hosts, setHosts] = useState<Map<string, ManagementHost>>(() => new Map())
   const register = useCallback<Register>((id, host) => {
     setHosts(previous => {
@@ -151,11 +183,11 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
   }
   const tasks = containers.has('tasks') ? target('tasks') : null
   return <Registration.Provider value={register}><ManagementWebhooks.Provider value={webhooks}><ManagementOffers.Provider value={offers}>
-    <AppearanceSearch.Provider value={appearanceSearch}>
+    <ManagementFocus.Provider value={focus}>
       {children}
       {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => navigate('authorization')} />)}
       {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
-    </AppearanceSearch.Provider>
+    </ManagementFocus.Provider>
     {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} /></Suspense>)}
     {containers.has('proposals') && target('proposals').render(<Suspense fallback={loading}><ProposalsView phone={shown.get('proposals')?.phone} onOpenSession={system?.onSelectSession} focus={proposalFocus} /></Suspense>)}
     {containers.has('logs') && target('logs').render(<Suspense fallback={loading}><LogsView /></Suspense>)}

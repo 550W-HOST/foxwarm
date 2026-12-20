@@ -158,8 +158,8 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
           </div>
         </div>
 
-        {/* Aliases */}
-        <div className="border-t border-fw-border pt-3">
+        {/* Aliases: search's "Model aliases" scrolls here. */}
+        <div data-model-aliases tabIndex={-1} className="border-t border-fw-border pt-3 outline-none">
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-xs font-medium text-fw-text-strong">{t('setup.models.aliases')}</div>

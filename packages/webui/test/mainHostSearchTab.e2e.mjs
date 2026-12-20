@@ -358,7 +358,7 @@ test('Simple mode finds topics by name and searches the conversations of every t
     // The header button opens the topic search: no IDs, Agents or references.
     await page.click('[data-simple-search]')
     await page.waitForSelector(`${INPUT}[data-global-search-variant="simple"]`)
-    assert.equal(await page.$eval(INPUT, input => input.placeholder), 'Search topics and conversations')
+    assert.equal(await page.$eval(INPUT, input => input.placeholder), 'Search topics, conversations and settings')
     await page.keyboard.type('invoice')
     // Topics by name: the archived digest and the child Session under release aren't topics.
     await page.waitForSelector('[data-global-search-group="sessions"] [data-global-search-row="session"]')

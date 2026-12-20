@@ -3,6 +3,9 @@ import type { TimelineView } from '../chatPreferences'
 import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader, WorkbenchTabHeaderProvider, type WorkbenchTabHeaderValue } from './WorkbenchTabHeader'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ChevronDown, ClipboardList, CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch, X } from 'lucide-react'
+import { matchPages, pagesLead } from '../pageCatalog'
+import { usePageCatalog } from '../management/pageSearch'
+import { SECTION_ICONS } from '../management/icons'
 import type { Session } from './SessionListCore'
 import ContextMenu from './ContextMenu'
 import SessionSelector from './SessionSelector'
@@ -28,6 +31,7 @@ const SESSION_MORE = 20
 const SESSION_LIMIT_MAX = 100
 const MESSAGE_LIMIT = 20
 const RECENT_SHOWN = 5
+const PAGE_LIMIT = 4
 
 export type SearchDraft = { query: string; agentName: string; sessionId: string }
 
@@ -134,6 +138,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   // Read again each time the page shows: Sessions opened meanwhile come first.
   const recent = useRecentSessions(undefined, RECENT_SHOWN, mobileHome && visible)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
+  // The mobile page also finds pages (the Management center's sections and settings), as the palette does.
+  const catalog = usePageCatalog(mobileHome && visible)
+  const pageMatches = useMemo(() => mobileHome && catalog && !parsed ? matchPages(catalog.pages, trimmed).slice(0, PAGE_LIMIT) : [], [mobileHome, catalog, parsed, trimmed])
 
   useEffect(() => {
     if (visible) queryInputRef.current?.focus({ preventScroll: true })
@@ -495,6 +502,26 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     </Section>
   }
 
+  // Pages: first when the query names one exactly (and no Session has that name), else after the
+  // Sessions, above the message search and its hits.
+  const pagesFirst = pageMatches.length > 0 && pagesLead(pageMatches, sessions.current ? sessions.page?.sessions || [] : [], trimmed)
+  const pagesSection = (): ReactNode => {
+    if (!pageMatches.length || !catalog) return null
+    return <Section id="pages" label={t('globalSearch.group.pages')}>
+      <div>{pageMatches.map(({ entry }) => {
+        const section = entry.kind === 'section' || entry.kind === 'anchor' ? entry.section : undefined
+        const Icon = section ? SECTION_ICONS[section] : Search
+        return <button key={entry.key} type="button" data-search-row="page" data-page-key={entry.key} data-page-section={section} onClick={() => catalog.open(entry)} className={rowClass}>
+          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium text-fw-text-strong"><Marked text={entry.label} query={trimmed} /></span>
+            {entry.hint && <span className="block truncate text-xs text-fw-text-muted">{entry.hint}</span>}
+          </span>
+        </button>
+      })}</div>
+    </Section>
+  }
+
   // The mobile page: recent lists for an empty box, then the action and compact hits.
   const mobileContent = (): ReactNode => {
     if (!trimmed) return <>
@@ -542,7 +569,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     {!mobileHome && <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />}
     <input ref={queryInputRef} data-history-query-input value={query} onChange={event => edit(event.target.value)}
       type="search" enterKeyHint="search" spellCheck={false} autoComplete="off"
-      aria-label={t('globalSearch.placeholder')} placeholder={t('globalSearch.placeholder')}
+      aria-label={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')} placeholder={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')}
       className={mobileHome ? 'mobile-header-search w-full pr-11 [&::-webkit-search-cancel-button]:hidden' : 'min-w-0 flex-1 bg-transparent py-1 text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted [&::-webkit-search-cancel-button]:hidden'} />
     {mobileHome
       ? query && <button type="button" aria-label={t('historySearch.clear')} onClick={() => { edit(''); queryInputRef.current?.focus() }} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-fw-text-muted"><X size={18} /></button>
@@ -586,7 +613,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
         </form>}
         {mobileHome && searchHint && <p data-history-search-hint role="status" className="px-1 text-xs text-fw-text-muted">{searchHint()}</p>}
         {goTo(reference)}
+        {pagesFirst && pagesSection()}
         {sessionsSection()}
+        {!pagesFirst && pagesSection()}
         {mobileHome ? mobileContent() : <>
           {(loading || error || searched) && <Section id="messages" label={t('globalSearch.group.messages')} aside={searched && results.length ? t('historySearch.resultCount', { count: results.length }) : undefined}>
             {loading && <p role="status" className="flex items-center gap-2 px-1 text-sm text-fw-text-muted"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />{t('globalSearch.searching')}</p>}

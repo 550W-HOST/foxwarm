@@ -6,39 +6,13 @@ import { useWorkbenchContentActivation } from './WorkbenchContentHost'
 import MobilePageHeader from './MobilePageHeader'
 import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n/core'
-import { sectionText, SECTION_TEXT, MANAGEMENT_GROUPS, SIMPLE_GROUPS, type ManagementSection } from '../management/sections'
-import { AppearanceSearch, useManagementHost, type AppearanceTarget } from '../management/ManagementRuntime'
+import { sectionText, MANAGEMENT_GROUPS, SIMPLE_GROUPS, type ManagementSection } from '../management/sections'
+import { useManagementHost, useManagementNavigator } from '../management/ManagementRuntime'
 import { MANAGEMENT_DETAIL_BACK_EVENT, MANAGEMENT_HEADER_BACK_ATTRIBUTE } from '../management/sectionActions'
 import { ManagementOffers, useOfferedSections, type ManagementAvailability } from '../management/offered'
-import { writeModelsSource, type ModelsSource } from '../platformUsage'
+import type { ModelsSource } from '../platformUsage'
 import { useWebUiMode } from '../webUiMode'
-
-/** Settings inside sections that search also finds. */
-// `models` opens that half of Models where the tenant has platform models.
-const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSection; keywords?: string; focus?: AppearanceTarget; models?: ModelsSource }> = [
-  { label: 'management.anchor.defaultModel', section: 'models', keywords: 'default' },
-  { label: 'management.anchor.aliases', section: 'models', keywords: 'alias' },
-  { label: 'management.anchor.advisor', section: 'models', keywords: 'advisor' },
-  { label: 'management.anchor.addProvider', section: 'models', keywords: 'provider', models: 'own' },
-  { label: 'management.anchor.modelsYaml', section: 'models', keywords: 'yaml', models: 'own' },
-  { label: 'management.anchor.language', section: 'appearance', keywords: 'language', focus: 'language' },
-  { label: 'management.anchor.theme', section: 'appearance', keywords: 'theme dark', focus: 'theme' },
-  { label: 'management.anchor.instanceName', section: 'appearance', keywords: 'name general', focus: 'instanceName' },
-  { label: 'management.anchor.tabIcon', section: 'appearance', keywords: 'icon favicon', focus: 'tabIcon' },
-  { label: 'appearance.timeZone', section: 'appearance', keywords: 'time zone timezone 时区', focus: 'timeZone' },
-  { label: 'appearance.interfaceMode', section: 'appearance', keywords: 'simple full mode interface 简洁 完整 模式', focus: 'interfaceMode' },
-  { label: 'management.anchor.weixin', section: 'channels', keywords: 'weixin wechat qr' },
-  { label: 'management.anchor.oauth', section: 'mcp', keywords: 'oauth' },
-  { label: 'management.anchor.agentRules', section: 'agents', keywords: 'rules' },
-  { label: 'management.anchor.agentMemory', section: 'agents', keywords: 'memory' },
-  { label: 'management.anchor.pairNode', section: 'nodes', keywords: 'pair' },
-  { label: 'management.anchor.nodeApprovals', section: 'nodes', keywords: 'approval' },
-  { label: 'management.anchor.approvalRules', section: 'authorization', keywords: 'approve ask' },
-  { label: 'management.anchor.platform', section: 'models', keywords: 'platform budget', models: 'platform' },
-  { label: 'management.anchor.importAgent', section: 'transfers', keywords: 'import' },
-  { label: 'management.anchor.exportAgent', section: 'transfers', keywords: 'export' },
-  { label: 'management.anchor.browserNotifications', section: 'notifications', keywords: 'push' },
-]
+import { buildPageCatalog, matchPages, type ManagementFocusTarget } from '../pageCatalog'
 
 export type ManagementBadge = { text: string; long?: string; tone?: 'muted' | 'accent' | 'warning' | 'danger'; dot?: boolean }
 export type ManagementBadges = Partial<Record<ManagementSection, ManagementBadge>>
@@ -66,40 +40,22 @@ function writeStored(key: string, value: string | null) {
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value) } catch { /* storage unavailable */ }
 }
 
-type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: AppearanceTarget; models?: ModelsSource }
+type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: ManagementFocusTarget; models?: ModelsSource }
 
 function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean, simple: boolean) {
-  const { t, locale } = useI18n()
+  const { locale } = useI18n()
   const { timeZone, switchable } = useWebUiMode()
-  return useMemo(() => {
-    const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-    if (!words.length) return null
-    const offered = new Set(sections)
-    const groupOf = (section: ManagementSection) => (simple ? SIMPLE_GROUPS : MANAGEMENT_GROUPS).find(group => group.sections.includes(section))?.label
-    const matches = (texts: string[]) => { const haystack = texts.join(' ').toLocaleLowerCase(); return words.every(word => haystack.includes(word)) }
-    const rows: NavRow[] = []
-    for (const section of sections) {
-      const group = groupOf(section)
-      const text = sectionText(section, simple)
-      if (matches([section, t(text.label), t(text.description), t(SECTION_TEXT[section].keywords), group ? t(group) : ''])) rows.push({ key: section, section })
-    }
-    for (const anchor of ANCHORS) {
-      if (anchor.focus === 'timeZone' && !timeZone) continue
-      if (anchor.focus === 'interfaceMode' && !switchable) continue
-      // Simple mode's Appearance leaves out the instance identity.
-      if (simple && (anchor.focus === 'instanceName' || anchor.focus === 'tabIcon')) continue
-      if (anchor.label === 'management.anchor.weixin' && !availability?.weixin) continue
-      if (anchor.label === 'management.anchor.exportAgent' && !availability?.transfers?.export) continue
-      if (anchor.label === 'management.anchor.importAgent' && !availability?.transfers?.import) continue
-      if (anchor.label === 'management.anchor.platform' && !platform) continue
-      const synonyms = anchor.focus === 'instanceName' ? t('management.keywords.identity') : ''
-      if (offered.has(anchor.section) && matches([t(anchor.label), anchor.keywords || '', synonyms])) {
-        rows.push({ key: `anchor:${anchor.label}`, section: anchor.section, label: anchor.label, focus: anchor.focus, models: anchor.models })
-      }
-    }
-    return rows
+  // The page catalog global search uses, with its availability rules and matcher.
+  const pages = useMemo(() => buildPageCatalog({
+    simple, sections, weixin: availability?.weixin, exportAgents: availability?.transfers?.export, importAgents: availability?.transfers?.import,
+    platform, timeZone: !!timeZone, switchable,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, sections, locale, availability, platform, timeZone, switchable, simple])
+  }), [sections, locale, availability, platform, timeZone, switchable, simple])
+  return useMemo(() => {
+    if (!query.trim()) return null
+    return matchPages(pages, query).flatMap(({ entry }): NavRow[] => entry.kind === 'section' ? [{ key: entry.section, section: entry.section }]
+      : entry.kind === 'anchor' ? [{ key: entry.key, section: entry.section, label: entry.labelKey, focus: entry.focus, models: entry.models }] : [])
+  }, [pages, query])
 }
 
 function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }: {
@@ -304,14 +260,11 @@ export default function ManagementCenter({
     if (rows) rootRef.current?.querySelector('[data-highlighted]')?.scrollIntoView({ block: 'nearest' })
   }, [rows, highlighted])
 
-  const [, setAppearanceFocus] = useContext(AppearanceSearch)
+  const openSection = useManagementNavigator(onSelect)
   const select = (row: NavRow) => {
     setSwitcherOpen(false)
     setQuery('')
-    setAppearanceFocus(row.focus ?? null)
-    // Also while the catalog answer is pending: Models applies it if a catalog arrives.
-    if (row.models && platform !== null) writeModelsSource(row.models)
-    onSelect(row.section)
+    openSection(row)
   }
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return

@@ -4,6 +4,7 @@ export default {
   'globalSearch.field': 'Search',
   'globalSearch.fieldTitle': 'Search ({shortcut})',
   'globalSearch.placeholder': 'Search sessions and messages',
+  'globalSearch.placeholderPages': 'Search sessions, messages and pages',
   'globalSearch.close': 'Close search',
 
   'globalSearch.group.goTo': 'Go to',
@@ -13,6 +14,7 @@ export default {
   'globalSearch.group.messages': 'Messages',
   'globalSearch.group.topics': 'Topics',
   'globalSearch.group.conversations': 'Conversations',
+  'globalSearch.group.pages': 'Pages',
   'globalSearch.matchCount': { one: '{count} match', other: '{count} matches' },
 
   'globalSearch.noSessions': 'No matching sessions',
@@ -44,8 +46,14 @@ export default {
   'globalSearch.referenceNoSession': 'No session {session}.',
   'globalSearch.referenceNeedsSession': 'Open a session first, or paste the reference with its session, such as {example}.',
 
-  'globalSearch.emptyHint': 'Type to find a session, press {keys} to search messages, or paste a reference such as {example}.',
-  'globalSearch.emptyHintNoMessages': 'Type to find a session, or paste a reference such as {example}.',
+  'globalSearch.emptyHint': 'Type to find a session or page, press {keys} to search messages, or paste a reference such as {example}.',
+  'globalSearch.emptyHintNoMessages': 'Type to find a session or page, or paste a reference such as {example}.',
+
+  // Pages: the Management center's sections and settings, and the workbench pages.
+  'globalSearch.page.code': 'Code',
+  'globalSearch.page.path': '{parent} › {page}',
+  'globalSearch.keywords.search': 'find history messages',
+  'globalSearch.keywords.code': 'editor vscode files folder',
 
   'globalSearch.footer.move': 'Move',
   'globalSearch.footer.open': 'Open',
@@ -53,10 +61,10 @@ export default {
   'globalSearch.footer.searchMessages': 'Search messages',
   'globalSearch.footer.close': 'Close',
 
-  'globalSearch.simple.placeholder': 'Search topics and conversations',
+  'globalSearch.simple.placeholder': 'Search topics, conversations and settings',
   'globalSearch.simple.searchConversations': 'Search conversations for “{query}”',
   'globalSearch.simple.inTopic': 'in {topic}',
   'globalSearch.simple.noTopics': 'No matching topics',
-  'globalSearch.simple.emptyHint': 'Type to find a topic or search your conversations.',
+  'globalSearch.simple.emptyHint': 'Type to find a topic or setting, or search your conversations.',
   'globalSearch.simple.messageGone': 'That message is no longer in the conversation.',
 } as const

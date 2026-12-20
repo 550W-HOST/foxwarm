@@ -8,13 +8,16 @@ import type { SetupViewProps } from '../components/SetupView'
 import { ManagementRuntimeProvider } from './ManagementRuntime'
 import { managementAvailability, type ManagementAvailability } from './offered'
 import { SIMPLE_SECTION_IDS, type ManagementSection } from './sections'
+import type { ManagementFocusTarget } from '../pageCatalog'
 
 /**
  * Popups and the embedded System can open Sessions. Embedded Setup stays in settings; simple mode's
  * Settings (`simple`) offer only its whitelist, even to a link inside a section.
  */
-export default function StandaloneManagement({ initialSection, onSelectSession, simple = false, footer, ...setup }: {
+export default function StandaloneManagement({ initialSection, initialFocus, onSelectSession, simple = false, footer, ...setup }: {
   initialSection: ManagementSection
+  /** A setting in the initial section to scroll to (a search result). */
+  initialFocus?: ManagementFocusTarget
   onSelectSession?: (id: string) => void
   simple?: boolean
   footer?: ReactNode
@@ -53,7 +56,7 @@ export default function StandaloneManagement({ initialSection, onSelectSession, 
       }).catch(() => {})
     return () => controller.abort()
   }, [loaded, setup.onBrandingSaved])
-  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession } : undefined}
+  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession } : undefined} initialFocus={initialFocus}
     setup={{
       webUiSettings: loaded ? settings : undefined,
       onBrandingSaved: setSettings,

@@ -279,7 +279,7 @@ test('global search opens Sessions, references and message hits from one box', a
     await chatOpen(page, fix)
     assert.match(await page.$eval('[data-global-search-field]', field => field.textContent), /搜索/)
     await openPalette(page)
-    assert.equal(await page.$eval(INPUT, input => input.placeholder), '搜索会话和消息')
+    assert.equal(await page.$eval(INPUT, input => input.placeholder), '搜索会话、消息和页面')
     await typeQuery(page, 'invoice')
     await page.waitForFunction(() => document.querySelectorAll('[data-global-search-row="session"]').length === 3)
     assert.match(await page.$eval('[data-global-search-group="sessions"]', group => group.textContent), /会话3 个匹配/)
