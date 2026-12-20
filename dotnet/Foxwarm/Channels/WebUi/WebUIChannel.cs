@@ -616,7 +616,7 @@ internal sealed partial class WebUIChannel(
                     context.RequestAborted,
                     app.Lifetime.ApplicationStopping
                 );
-                await realtime.RunAsync(socket, lifetime.Token, WebUiAccess.Request(context));
+                await realtime.RunAsync(socket, lifetime.Token, WebUiAccess.Request(context), context.Features.Get<BrowserPrincipal>());
             }
         );
         app.MapPost(

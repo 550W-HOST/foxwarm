@@ -3,8 +3,8 @@ using System.Text.Json.Nodes;
 namespace Foxwarm.Sessions;
 
 /// <summary>
-/// Who started the turn of a tool call, and the input row that did. <c>From</c> names a second
-/// party where one exists, such as the Session that assigned a Task.
+/// Who started the turn of a tool call, and the input row that did. <c>From</c> names
+/// the source, such as the Session that assigned a Task or an account's display name.
 /// </summary>
 internal sealed record ToolEffectInitiator(long Seq, string Kind, string? Id, string? From = null)
 {
@@ -45,12 +45,21 @@ internal static class TurnInitiator
     internal static ToolEffectInitiator? FromInput(long seq, JsonObject message)
     {
         if (message["__meta"]?[InputSender.Field] is JsonObject sender)
+        {
+            if (SessionWait.Text(sender["accountId"]) is { } accountId)
+                return new(
+                    seq,
+                    SessionWait.Text(sender["kind"]) == "administrator" ? "administrator" : "user",
+                    accountId,
+                    SessionWait.Text(message["__meta"]?["author"]?["displayName"])
+                );
             return SessionWait.Text(sender["kind"]) switch
             {
                 "identity" => new(seq, "identity", SessionWait.Text(sender["id"])),
                 "administrator" => new(seq, "administrator", null),
                 _ => new(seq, "user", "webui"),
             };
+        }
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
         {
             var text = SessionWait.Text(part["system"]) ?? SessionWait.Text(part["text"]);

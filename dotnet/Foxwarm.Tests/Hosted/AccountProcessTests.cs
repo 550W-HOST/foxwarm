@@ -301,12 +301,24 @@ public sealed class AccountProcessTests
             }
             catch (WebSocketException) { }
         }
-        Assert.Equal(401, (await Api(guest)).Status);
+        Assert.Equal("main/*", (string?)Assert.Single((await Api(guest)).Json["sessions"]!.AsArray()));
+        Assert.Equal(200, (await Api(guest, $"/sessions/{other}/history")).Status);
         var devCookie = developer.Cookie("__Host-foxwarm_account");
         var renewed = (string)(await Exchange((await Account("/api/spaces/alpha/enter", devCookie)).Grant)).Json["loginToken"]!;
         Assert.Equal(200, (await Api(renewed, $"/sessions/{other}/history")).Status);
         Assert.Equal(204, (await Api(first, members + "/" + guestId, "PATCH", """{"role":"admin"}""")).Status);
-        Assert.Equal(401, (await Api(renewed)).Status);
+        Assert.Equal("admin", (string?)(await Api(renewed)).Json["role"]);
+        Assert.Equal(200, (await Api(guest, members)).Status);
+        Assert.Equal(204, (await Api(first, members + "/" + guestId, "PATCH", guestScope)).Status);
+        Assert.Equal(403, (await Api(renewed, members)).Status);
+        Assert.Equal(403, (await Api(guest, $"/sessions/{other}/history")).Status);
+        Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/history")).Status);
+        foreach (var (source, handle) in new[] { ("github", "DEV"), ("google", "Guest@example.test") })
+        {
+            var duplicate = await Invite(source, handle);
+            Assert.Equal(409, duplicate.Status);
+            Assert.Equal("already_member", (string?)duplicate.Json["code"]);
+        }
         var listed = (await Api(first, members)).Json;
         Assert.Equal(3, listed["members"]!.AsArray().Count);
         Assert.Empty(listed["invites"]!.AsArray());

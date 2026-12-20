@@ -1,5 +1,6 @@
 import { renewAuthenticatedBrowserCookie } from './browserAuth'
-import { setAccountLogin } from './accountLogin'
+import { accountLoginId, setAccountLogin } from './accountLogin'
+import { webUiRealtime } from './realtime'
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'katex/dist/katex.min.css'
@@ -96,13 +97,25 @@ function AuthenticatedWebUiRoot() {
         setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null, data.account)
         // Only a Cloud space has account logins; the next start says it is opening the space.
         if (typeof data.accountId === 'string') rememberCloudSpace(true)
-        // The Cloud-only menu entries follow the server's answer, not the remembered hint.
-        void learnHostedSpace(`${API_BASE_PATH}/auth/methods`)
         setAuth({ role: 'admin' })
       } else setFailed(true)
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [])
+  const account = auth && accountLoginId()
+  useEffect(() => {
+    if (!account || previewEnter) return
+    return webUiRealtime.watchAccountAccess((role, sessionIds) => {
+      setAuth(previous => {
+        if (role === 'admin') return previous?.role === role ? previous : { role }
+        if (previous?.role === role && previous.sessionIds.join('\0') === sessionIds.join('\0')) return previous
+        return { role, sessionIds }
+      })
+    })
+  }, [account])
+  useEffect(() => {
+    if (auth?.role === 'admin') void learnHostedSpace(`${API_BASE_PATH}/auth/methods`)
+  }, [auth?.role])
   useEffect(() => { if (failed) markBootReady() }, [failed])
   // The preview entry page signs in at its own URL, which keeps the preview to continue to.
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>{t('login.again')}</a></div>

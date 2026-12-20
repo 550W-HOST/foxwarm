@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Chat from './components/Chat'
 import Select from './components/Select'
 import { WebUiImageSessionContext } from './components/ImageParts'
@@ -6,7 +6,7 @@ import { API_BASE_PATH } from './config'
 import { useChatPreferences } from './chatPreferences'
 import { useTheme } from './theme/useTheme'
 
-import { signOutAccount } from './accountLogin'
+import { signedInAccount, signOutAccount } from './accountLogin'
 import { useI18n } from './i18n/react'
 
 type WebUiAuth = { role: 'webui' | 'guest'; sessionIds: string[] }
@@ -18,6 +18,7 @@ export default function WebUiIdentityApp({ auth }: { auth: WebUiAuth }) {
   const { t } = useI18n()
   const [signingOut, setSigningOut] = useState(false)
   const [failed, setFailed] = useState(false)
+  const account = signedInAccount()
   const preferences = useChatPreferences()
   const [sessions, setSessions] = useState<WebUiSession[] | null>(null)
   const [selectedId, setSelectedId] = useState(() => auth.sessionIds[0] || '')
@@ -36,7 +37,12 @@ export default function WebUiIdentityApp({ auth }: { auth: WebUiAuth }) {
     return () => { active = false }
   }, [allowedIds])
 
-  const available: WebUiSession[] = sessions ?? auth.sessionIds.map(id => ({ id }))
+  const available = useMemo<WebUiSession[]>(() => {
+    if (auth.role === 'webui' && sessions) return sessions
+    // Apply the new access immediately, even while fetching the names for added Sessions.
+    const byId = new Map(sessions?.map(session => [session.id, session]))
+    return auth.sessionIds.map(id => byId.get(id) ?? { id })
+  }, [auth, sessions])
   const sessionId = available.some(session => session.id === selectedId) ? selectedId : available[0]?.id
   const current = available.find(session => session.id === sessionId)
   return (
@@ -44,8 +50,8 @@ export default function WebUiIdentityApp({ auth }: { auth: WebUiAuth }) {
       {(available.length > 1 || auth.role === 'guest') && <div className="flex shrink-0 items-center gap-3 border-b border-fw-border px-4 py-2 text-fw-control text-fw-text">
         {available.length > 1 && <Select searchable aria-label={t('members.session')} value={sessionId} onChange={setSelectedId} options={available.map(session => ({ value: session.id, label: session.displayName || session.id }))} className="h-fw-control min-w-0 flex-1 rounded-fw-control border border-fw-border bg-fw-surface px-2 text-fw-text" />}
         {auth.role === 'guest' && <>
-          {available.length <= 1 && <span>{t('members.guest')}</span>}
-          <button type="button" className="fw-button fw-button-ghost ml-auto" disabled={signingOut} onClick={async () => {
+          <span data-signed-in-guest className="ml-auto min-w-0 truncate text-fw-text-strong">{account?.displayName}</span>
+          <button type="button" className="fw-button fw-button-ghost shrink-0" disabled={signingOut} onClick={async () => {
             setSigningOut(true)
             if (!await signOutAccount()) { setFailed(true); setSigningOut(false) }
           }}>{t('sidebar.settings.signOut')}</button>

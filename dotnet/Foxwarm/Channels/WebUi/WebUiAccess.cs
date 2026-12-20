@@ -82,7 +82,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         var name = principal.DisplayName?.Trim().Replace('\r', ' ').Replace('\n', ' ');
         var author = new JsonObject();
         if (string.IsNullOrEmpty(name) || name.Contains('@'))
-            author["fallback"] = principal.Administrator ? "member" : "guest";
+            author["fallback"] = principal.Role;
         else
             author["displayName"] = name;
         if (principal.AvatarUrl is { } avatar) author["avatarUrl"] = avatar;

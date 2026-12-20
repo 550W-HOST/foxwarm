@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
 import { accountLoginId } from '../accountLogin'
-import { clearBrowserAuth } from '../browserAuth'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n/core'
 import FormDialog from './FormDialog'
-import Select, { type SelectOption } from './Select'
-import SessionSelector from './SessionSelector'
+import Select from './Select'
+import { SessionScopes, type ScopeNames } from './MemberScopes'
 
 type Identity = { provider: string; value: string }
 type Account = { id: string; displayName?: string | null; avatarUrl?: string | null; identities?: Identity[] | null }
@@ -23,6 +21,8 @@ export const identityText = (identity: Identity) => `${identity.provider === 'gi
 
 const errors: Record<string, PlainMessageKey> = {
   already_invited: 'members.error.alreadyInvited',
+  already_member: 'members.error.alreadyMember',
+  last_member: 'members.error.lastAdmin',
   last_admin: 'members.error.lastAdmin',
   invalid_scope: 'members.error.invalidScope',
   member_not_found: 'members.error.memberGone',
@@ -49,51 +49,9 @@ const inputClass = 'mt-1 h-fw-control w-full rounded-fw-control border border-fw
 const labelClass = 'block text-fw-control font-medium text-fw-text-strong'
 const helpClass = 'mt-1 text-fw-small text-fw-text-muted'
 
-/** Exact Sessions use the bounded catalog search. Agent-wide chat grants include future Sessions. */
-function SessionScopes({ sessions, change, busy }: { sessions: string[]; change: (next: string[]) => void; busy: boolean }) {
-  const { t } = useI18n()
-  const [all, setAll] = useState(false)
-  const [agents, setAgents] = useState<SelectOption[]>()
-  const [failed, setFailed] = useState(false)
-  const [retry, setRetry] = useState(0)
-  useEffect(() => {
-    if (!all || agents) return
-    const controller = new AbortController()
-    setFailed(false)
-    void fetch(`${API_BASE_PATH}/agents`, { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error()
-      const { agents } = await response.json()
-      setAgents(agents.map(({ id, displayName }: { id: string; displayName?: string }) => ({ value: `${id}/*`, label: displayName || id, detail: id })))
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
-    return () => controller.abort()
-  }, [all, agents, retry])
-  const add = (id: string | null) => { if (id && !sessions.includes(id)) change([...sessions, id]) }
-  return <div data-member-scopes>
-    <label className={labelClass} htmlFor="member-scope-kind">{t('members.scope')}</label>
-    {sessions.length > 0 && <ul className="my-2 max-h-40 overflow-y-auto rounded-fw-md border border-fw-border">
-      {sessions.map(id => {
-        const label = id.endsWith('/*') ? t('members.allInAgent', { agent: id.slice(0, -2) }) : id
-        const remove = t('members.removeScope', { name: label })
-        return <li key={id} className="flex items-center gap-2 border-t border-fw-border px-2 py-1 text-fw-control first:border-t-0">
-          <span title={label} className="min-w-0 flex-1 truncate">{label}</span>
-          <button type="button" aria-label={remove} title={remove} disabled={busy} className="fw-button fw-button-ghost fw-button-icon fw-button-compact" onClick={() => change(sessions.filter(item => item !== id))}><X size={15} /></button>
-        </li>
-      })}
-    </ul>}
-    <Select id="member-scope-kind" className={inputClass} value={all ? 'agent' : 'session'} disabled={busy} onChange={value => setAll(value === 'agent')}
-      options={[{ value: 'session', label: t('members.pickSession') }, { value: 'agent', label: t('members.pickAgent') }]} />
-    <div className="mt-2">
-      {!all ? <SessionSelector key={sessions.length} value={null} onChange={add} disabled={busy} />
-        : failed ? <p role="alert" className="text-fw-control text-fw-danger">{t('members.agentsFailed')} <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>{t('common.retry')}</button></p>
-        : <Select id="member-scope-agent" className={inputClass} aria-label={t('members.chooseAgent')} searchable value="" disabled={busy || !agents} onChange={add}
-          options={[{ value: '', label: agents ? t('members.chooseAgent') : t('common.loading'), disabled: true }, ...(agents || []).filter(option => !sessions.includes(option.value))]} />}
-    </div>
-    <p className={helpClass}>{t(all ? 'members.agentHint' : 'members.guestHint')}</p>
-  </div>
-}
-
 type Props = {
   member?: Member
+  names?: ScopeNames
   session?: SharedSession
   onClose: () => void
   onSaved: (notice: Notice) => void
@@ -101,7 +59,7 @@ type Props = {
 }
 
 /** Management edits the whole grant. Sharing from Chat fixes the role and Session. */
-export default function MemberAccessDialog({ member, session, onClose, onSaved, onMissing }: Props) {
+export default function MemberAccessDialog({ member, names, session, onClose, onSaved, onMissing }: Props) {
   const { t } = useI18n()
   const [role, setRole] = useState<Access['role']>(member?.role ?? 'guest')
   const [sessions, setSessions] = useState(member?.sessions ?? (session ? [session.id] : []))
@@ -138,8 +96,7 @@ export default function MemberAccessDialog({ member, session, onClose, onSaved, 
         body: JSON.stringify(!target ? { ...access, provider, value: handle } : session ? { addSession: session.id } : access),
       })
       if (target && target.account.id === accountLoginId()) {
-        clearBrowserAuth()
-        location.replace('login.html')
+        location.reload()
         return
       }
       onSaved(target ? { kind: 'updated', name: memberName(target.account) } : { kind: 'sent', name: identityText({ provider, value: handle.toLowerCase() }) })
@@ -189,9 +146,8 @@ export default function MemberAccessDialog({ member, session, onClose, onSaved, 
           options={[{ value: 'guest', label: t('members.guest') }, { value: 'admin', label: t('members.admin') }]} />
         {role === 'admin' && <p className={helpClass}>{t('members.adminHint')}</p>}
       </div>}
-      {!session && role === 'guest' && <SessionScopes sessions={sessions} change={next => { setSessions(next); setError(null) }} busy={busy} />}
+      {names && role === 'guest' && <SessionScopes names={names} sessions={sessions} change={next => { setSessions(next); setError(null) }} busy={busy} />}
       {session && <p className={helpClass}>{t('members.share.hint')}</p>}
-      {target && <p className={helpClass}>{t(target.account.id === accountLoginId() ? 'members.edit.self' : 'members.edit.hint')}</p>}
     </>}
   </FormDialog>
 }

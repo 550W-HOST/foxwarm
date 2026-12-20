@@ -9,6 +9,7 @@ import { ManagementSectionActions } from '../management/sectionActions'
 import { useConfirm } from './ConfirmDialog'
 import ContextMenu from './ContextMenu'
 import EmptyState from './EmptyState'
+import { AccessSummary, useScopeNames } from './MemberScopes'
 import MemberAccessDialog, { errorKey, identityText, memberName, MembersError, membersRequest, type Invite, type Member, type Members, type Notice } from './MemberAccessDialog'
 
 const DATE = { dateStyle: 'medium' } as const
@@ -22,16 +23,6 @@ function Avatar({ account }: { account: Member['account'] }) {
   return <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-fw-neutral-surface text-fw-control font-medium text-fw-text uppercase">{memberName(account).slice(0, 1)}</span>
 }
 
-function AccessSummary({ item }: { item: Member | Invite }) {
-  const { t } = useI18n()
-  const scope = item.role === 'admin' ? t('members.everything')
-    : item.sessions.map(id => id.endsWith('/*') ? t('members.allInAgent', { agent: id.slice(0, -2) }) : id).join(' · ')
-  return <div className="min-w-0 flex-1 basis-40">
-    <span className="text-fw-control text-fw-text">{t(item.role === 'admin' ? 'members.admin' : 'members.guest')}</span>
-    <p className="break-words text-fw-small text-fw-text-muted [overflow-wrap:anywhere]">{scope}</p>
-  </div>
-}
-
 export default function MembersPanel({ refreshRequest = 0, headerActions }: { refreshRequest?: number; headerActions?: ReactNode }) {
   const { t } = useI18n()
   const [data, setData] = useState<Members | null>(null)
@@ -42,6 +33,7 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
   const [notice, setNotice] = useState<Notice | null>(null)
   const [editing, setEditing] = useState<Member | 'invite' | null>(null)
   const [menu, setMenu] = useState<{ member: Member; trigger: HTMLButtonElement } | null>(null)
+  const names = useScopeNames(data)
   const self = accountLoginId()
   const { confirm, dialog } = useConfirm()
 
@@ -99,7 +91,7 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
   return <div className="flex flex-col gap-6" data-setup-members>
     <ManagementSectionActions>{headerActions}{invite}</ManagementSectionActions>
     {dialog}
-    {editing && <MemberAccessDialog member={editing === 'invite' ? undefined : editing} onClose={() => setEditing(null)} onSaved={saved} onMissing={load} />}
+    {editing && <MemberAccessDialog names={names} member={editing === 'invite' ? undefined : editing} onClose={() => setEditing(null)} onSaved={saved} onMissing={load} />}
     <ContextMenu open={!!menu} entries={menu ? [
       { key: 'edit', label: t('members.edit'), icon: <Pencil size={16} />, onSelect: () => setEditing(menu.member) },
       { key: 'remove', label: t('members.removeAction'), icon: <UserMinus size={16} />, danger: true, onSelect: () => void remove(menu.member) },
@@ -129,7 +121,7 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
                   {[identity && (identity.value === name ? identity.provider === 'github' ? 'GitHub' : 'Google' : identityText(identity)), t('members.added', { time: formatDateTime(new Date(member.addedAt), DATE) })].filter(Boolean).join(' · ')}
                 </p>
               </div>
-              <AccessSummary item={member} />
+              <AccessSummary names={names} item={member} />
             </div>
             <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" disabled={busy} aria-label={actions} title={actions} aria-expanded={menu?.member === member}
               onClick={event => setMenu({ member, trigger: event.currentTarget })}><MoreHorizontal size={16} /></button>
@@ -148,7 +140,7 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
                 <div className="break-all text-fw-control font-medium text-fw-text-strong">{name}</div>
                 <p className="text-fw-small text-fw-text-muted">{t('members.invites.expires', { time: formatDateTime(new Date(item.expiresAt), DATE) })}</p>
               </div>
-              <AccessSummary item={item} />
+              <AccessSummary names={names} item={item} />
             </div>
             <button type="button" className="fw-button fw-button-compact" disabled={busy} aria-label={t('members.invites.cancelLabel', { name })} onClick={() => void remove(item)}>{t('members.invites.cancel')}</button>
           </li>

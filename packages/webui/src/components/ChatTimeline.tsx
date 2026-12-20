@@ -3,7 +3,7 @@ import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
-import { formatUserMessageSource, getUserMessageSource, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
+import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
 import CompactionDetails, { compactionSummary } from './CompactionDetails'
 import SystemEventCard from './SystemEventCard'
@@ -954,6 +954,7 @@ interface MessageRowProps {
   hideMetrics: boolean
   isMobile: boolean
   showUserMessageMetadata: boolean
+  showWebUiAuthor: boolean
   sessionId: string
   nestedDepth: number
   onOpenCodeFile?: OpenCodeFileHandler
@@ -973,6 +974,7 @@ const MessageRow = memo(function MessageRow({
   isMobile,
   hideMetrics,
   showUserMessageMetadata,
+  showWebUiAuthor,
   sessionId,
   nestedDepth,
   onOpenCodeFile,
@@ -1084,8 +1086,8 @@ const MessageRow = memo(function MessageRow({
   const userSource = useMemo(() => {
     if (msg.role !== 'user') return null
     const source = getUserMessageSource(msg)
-    return source ? formatUserMessageSource(source) : null
-  }, [msg, locale])
+    return source && (source.kind === 'channel' || showWebUiAuthor) ? formatUserMessageSource(source) : null
+  }, [msg, locale, showWebUiAuthor])
   const hasUserAttachments = attachmentCorrelations.size > 0 || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
@@ -1219,7 +1221,7 @@ const MessageRow = memo(function MessageRow({
   prev.expandedTools.get(prev.row.key) === next.expandedTools.get(next.row.key) &&
   prev.onToolToggle === next.onToolToggle &&
   prev.isMobile === next.isMobile &&
-  (prev.row.msg.role !== 'user' || prev.row.systemLikeMessage || prev.showUserMessageMetadata === next.showUserMessageMetadata) &&
+  (prev.row.msg.role !== 'user' || prev.row.systemLikeMessage || (prev.showUserMessageMetadata === next.showUserMessageMetadata && prev.showWebUiAuthor === next.showWebUiAuthor)) &&
   prev.conversationDetails === next.conversationDetails &&
   prev.neutralToolSuccess === next.neutralToolSuccess &&
   prev.groupFirst === next.groupFirst &&
@@ -1512,6 +1514,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const activityMembersRef = useRef(new Map<object | string, string>())
   const [clockTick, setClockTick] = useState(0)
   const hasLinkBases = useHasCodeLinkBases()
+  const loadedHistory = historyMessages ?? messages
+  const showWebUiAuthor = useMemo(() => hasMultipleAuthors(loadedHistory), [loadedHistory])
   // File links resolve against the complete loaded history, plus any visible draft rows.
   const linkBaseMessages = useMemo(() => {
     if (!historyMessages) return messages
@@ -1732,7 +1736,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   })
 
   const activityLive = !!runtimeState && !isRuntimeStateInactiveName(runtimeState.state)
-  const rowProps = { hideMetrics, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
+  const rowProps = { hideMetrics, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
 
   const timeline = (
     <div className="foxwarm-chat-timeline min-w-0 max-w-full">

@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, type TouchEvent } from 'react'
+import { Fragment, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, type TouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, Search, X } from 'lucide-react'
 import { useBackdropDismiss } from './backdropDismiss'
@@ -19,6 +19,8 @@ export type SelectOption = {
   tag?: string
   /** More text a searchable Select matches, besides the label, detail and tag. */
   keywords?: string
+  /** A heading for consecutive options in a searchable list. */
+  group?: string
 }
 
 type DataAttributes = { [key: `data-${string}`]: string | number | boolean | undefined }
@@ -47,6 +49,10 @@ export type SelectProps = DataAttributes & {
   searchable?: boolean
   /** The search field's placeholder and accessible name; "Search" by default. */
   searchPlaceholder?: string
+  /** Supply additional matches from a bounded catalog as the search changes. */
+  onSearchChange?: (query: string) => void
+  /** Trigger label when no option is selected. */
+  placeholder?: string
 }
 
 const TOOLBAR_CLASS = 'h-9 rounded-lg border border-fw-border bg-fw-surface px-3 text-xs text-fw-text-strong outline-none hover:bg-fw-hover focus-visible:border-fw-accent-border disabled:cursor-not-allowed disabled:opacity-50'
@@ -77,6 +83,8 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
   'aria-describedby': ariaDescribedBy,
   searchable = false,
   searchPlaceholder,
+  onSearchChange,
+  placeholder,
   ...rest
 }, forwardedRef) {
   const coarse = usePrimaryPointerCoarse()
@@ -86,7 +94,7 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
   useImperativeHandle(forwardedRef, () => (native ? nativeRef.current : triggerRef.current) as HTMLElement, [native])
 
   const selectedIndex = options.findIndex(option => option.value === value)
-  const shown = options[selectedIndex >= 0 ? selectedIndex : 0]
+  const shown = selectedIndex < 0 && placeholder ? undefined : options[selectedIndex >= 0 ? selectedIndex : 0]
   const dataAttributes = Object.fromEntries(Object.entries(rest).filter(([key]) => key.startsWith('data-')))
   const triggerClass = `foxwarm-select relative inline-flex min-w-0 items-center gap-2 text-left ${variant === 'toolbar' ? TOOLBAR_CLASS : ''} ${className}`
 
@@ -99,7 +107,7 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
       {icon ? <span aria-hidden="true" className="flex shrink-0 items-center text-fw-text-muted">{icon}</span> : null}
       <span className="grid min-w-0 flex-1">
         {searchable ? null : options.map(option => <span key={option.value} aria-hidden="true" data-label={option.label} className="foxwarm-select-sizer invisible col-start-1 row-start-1 truncate whitespace-nowrap" />)}
-        <span data-select-value aria-hidden={native || undefined} className="col-start-1 row-start-1 truncate whitespace-nowrap">{shown?.label ?? ''}</span>
+        <span data-select-value aria-hidden={native || undefined} className="col-start-1 row-start-1 truncate whitespace-nowrap">{shown?.label ?? placeholder ?? ''}</span>
       </span>
       {shown?.detail ? <span data-select-detail aria-hidden={native || undefined} className="hidden max-w-[45%] shrink-0 truncate whitespace-nowrap text-fw-text-muted sm:block">{shown.detail}</span> : null}
       <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" />
@@ -145,6 +153,7 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
       searchable={searchable}
       sheet={coarse}
       searchPlaceholder={searchPlaceholder}
+      onSearchChange={onSearchChange}
     />
   )
 })
@@ -152,7 +161,7 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
 export default Select
 
 
-function SelectList({ triggerRef, triggerClass, content, variant, value, options, onChange, id, disabled, title, ariaLabel, ariaDescribedBy, dataAttributes, searchable, sheet, searchPlaceholder }: {
+function SelectList({ triggerRef, triggerClass, content, variant, value, options, onChange, id, disabled, title, ariaLabel, ariaDescribedBy, dataAttributes, searchable, sheet, searchPlaceholder, onSearchChange }: {
   triggerRef: RefObject<HTMLButtonElement>
   triggerClass: string
   content: ReactNode
@@ -170,6 +179,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   /** Only with `searchable`: the list is a full-screen modal sheet rather than anchored to the trigger. */
   sheet: boolean
   searchPlaceholder?: string
+  onSearchChange?: (query: string) => void
 }) {
   const { t } = useI18n()
   const baseId = useId()
@@ -188,6 +198,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   // The highlighted option by value, so it stays put when a search or new options reorder the list.
   const [activeValue, setActiveValue] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  useEffect(() => { onSearchChange?.(query) }, [onSearchChange, query])
   const [placement, setPlacement] = useState<{ left: number; top: number; side: 'below' | 'above'; width: number; minWidth: number; maxWidth: number; maxHeight: number } | null>(null)
   const typeaheadRef = useRef('')
   const typeaheadTimer = useRef<number | null>(null)
@@ -376,9 +387,11 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
 
   const rows = open ? shown.map((option, index) => {
     const selected = option.value === value
-    return (
+    return <Fragment key={option.value}>
+      {option.group && option.group !== shown[index - 1]?.group && (
+        <div role="presentation" className="truncate border-t border-fw-border px-3 pb-1 pt-2 text-fw-small font-medium text-fw-text-muted first:border-0">{option.group}</div>
+      )}
       <div
-        key={option.value}
         id={optionId(index)}
         role="option"
         aria-selected={selected}
@@ -400,7 +413,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         {option.tag ? <span data-select-tag className="shrink-0 rounded-md bg-fw-accent-surface px-1.5 py-0.5 text-[11px] font-medium text-fw-accent">{option.tag}</span> : null}
         <SelectionMark checked={selected} kind="radio" />
       </div>
-    )
+    </Fragment>
   }) : null
 
   const searchInput = (

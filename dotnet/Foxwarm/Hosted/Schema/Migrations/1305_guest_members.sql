@@ -66,6 +66,10 @@ BEGIN
         PERFORM 1 FROM tenant_members WHERE tenant_id=t AND account_id=actor AND role='admin' FOR KEY SHARE;
         IF NOT FOUND THEN RETURN NULL; END IF;
     END IF;
+    IF EXISTS (SELECT FROM tenant_members m JOIN account_identities i USING(account_id)
+            WHERE m.tenant_id=t AND i.provider=$1 AND lower(i.handle)=$2 AND (i.provider='github' OR i.email_verified)) THEN
+        RAISE EXCEPTION 'account already belongs to this tenant' USING ERRCODE='FW014';
+    END IF;
     DELETE FROM tenant_member_invites WHERE tenant_id=t AND expires_at<=now();
     PERFORM foxwarm_prune_member_scopes();
     INSERT INTO tenant_member_invites(tenant_id,provider,value,created_by,role)
@@ -90,7 +94,7 @@ BEGIN
 END $$;
 
 -- Both removal and edits lock the same ordered set, including against grant
--- redemption, before checking the administrator count and revoking credentials.
+-- redemption. Only removal revokes credentials; the next request reads the new role.
 CREATE FUNCTION foxwarm_change_member(target uuid, requested text, bindings text[], actor uuid, add_session text DEFAULT NULL)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE t integer := current_setting('foxwarm.tenant')::integer; previous tenant_members%ROWTYPE; scope uuid;
@@ -120,6 +124,7 @@ BEGIN
         DELETE FROM tenant_member_invites v WHERE v.tenant_id=t AND (v.created_by=target OR EXISTS (
             SELECT FROM account_identities i WHERE i.account_id=target AND i.provider=v.provider AND lower(i.handle)=v.value));
         DELETE FROM tenant_members WHERE tenant_id=t AND account_id=target;
+        DELETE FROM tenant_login_tokens WHERE tenant_id=t AND account_id=target;
     ELSE
         IF requested=previous.role AND (requested='admin' OR EXISTS (
             SELECT FROM tenant_member_scopes WHERE tenant_id=t AND scope_id=previous.scope_id AND sessions=bindings)) THEN
@@ -131,9 +136,7 @@ BEGIN
                 ON CONFLICT (tenant_id,scope_id) DO UPDATE SET sessions=excluded.sessions;
         END IF;
         UPDATE tenant_members SET role=requested,scope_id=scope WHERE tenant_id=t AND account_id=target;
-        DELETE FROM account_signin_grants WHERE tenant_id=t AND account_id=target;
     END IF;
-    DELETE FROM tenant_login_tokens WHERE tenant_id=t AND account_id=target;
     PERFORM foxwarm_prune_member_scopes();
     RETURN CASE WHEN requested IS NULL THEN 'removed' ELSE 'changed' END;
 END $$;

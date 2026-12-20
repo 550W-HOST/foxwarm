@@ -228,7 +228,7 @@ internal static class SessionBoundary
         if (author is not null)
         {
             var label = SessionWait.Text(author["displayName"])
-                ?? (SessionWait.Text(author["fallback"]) == "guest" ? "Guest" : "Member");
+                ?? (SessionWait.Text(author["fallback"]) == "admin" ? "Administrator" : "Guest");
             sender = $" sender=\"{Escape(label)}\"";
         }
         var opening =

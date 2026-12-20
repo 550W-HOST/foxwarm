@@ -88,7 +88,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
     public async Task RunAsync(
         WebSocket socket,
         CancellationToken stopped,
-        WebUiRequest? scoped = null
+        WebUiRequest? scoped = null,
+        BrowserPrincipal? principal = null
     )
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stopped);
@@ -367,7 +368,14 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         var initializationTasks = new HashSet<Task>();
         try
         {
-            await Send(new JsonObject { ["type"] = "connected" });
+            var connected = new JsonObject { ["type"] = "connected" };
+            if (principal is { Kind: "account" })
+            {
+                connected["role"] = principal.Role;
+                if (scoped is not null)
+                    connected["sessionIds"] = await runtime.Catalog.QueryAsync(scoped.SessionIds);
+            }
+            await Send(connected);
             while (
                 socket.State is WebSocketState.Open or WebSocketState.CloseSent
                 && !stopped.IsCancellationRequested

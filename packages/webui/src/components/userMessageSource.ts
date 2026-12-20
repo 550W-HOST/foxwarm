@@ -61,6 +61,28 @@ export function qqGroupContextText(parts: Message['parts'], text?: string): stri
   return items.join('\n')
 }
 
+/** Compare committed user inputs across the loaded history, independent of the mounted window.
+ * Scoped readers get only the public author snapshot. Never infer authors from user text. */
+export function hasMultipleAuthors(messages: readonly Message[]): boolean {
+  let first: string | undefined
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    const { author, sender } = message.__meta ?? {}
+    let key: string
+    if (sender?.accountId) key = `account:${sender.accountId}`
+    else if (sender?.kind === 'identity') key = `identity:${sender.id}`
+    else if (author) key = `author:${author.displayName || author.fallback}`
+    else {
+      const envelope = structuredChannelEnvelope(message.parts)
+      if (!envelope?.channelType) continue
+      key = envelope.channelType === 'webui' ? 'webui' : `channel:${envelope.channelType}:${envelope.sender ?? ''}`
+    }
+    if (first !== undefined && first !== key) return true
+    first = key
+  }
+  return false
+}
+
 /** Use the public snapshot at admission, with the old administrator-only identity evidence for earlier rows. */
 export function getUserMessageSource(message: Message): UserMessageSource | null {
   if (message.role !== 'user') return null
@@ -71,7 +93,7 @@ export function getUserMessageSource(message: Message): UserMessageSource | null
   if (channelType === 'webui') {
     const author = message.__meta?.author
     if (author) {
-      const name = author.displayName || t(author.fallback === 'guest' ? 'members.guest' : 'members.member')
+      const name = author.displayName || t(author.fallback === 'guest' ? 'members.guest' : 'members.admin')
       return { kind: 'webui', name, avatarUrl: author.avatarUrl }
     }
     const sender = message.__meta?.sender
@@ -90,7 +112,6 @@ export function getUserMessageSource(message: Message): UserMessageSource | null
 
 const channelTypeLabel = (type: string): string => {
   switch (type.toLowerCase()) {
-    case 'webui': return t('timeline.source.webui')
     case 'telegram': return t('timeline.source.channel.telegram')
     case 'matrix': return t('timeline.source.channel.matrix')
     case 'weixin': return t('timeline.source.channel.weixin')
@@ -103,7 +124,7 @@ const channelTypeLabel = (type: string): string => {
 /** The visible source line; null when the message has nothing worth showing. */
 export function formatUserMessageSource(source: UserMessageSource): UserMessageSourceDisplay | null {
   if (source.kind === 'webui') return {
-    text: `${t('timeline.source.webui')} · ${source.name}`,
+    text: source.name,
     ...(source.avatarUrl?.startsWith('https://') ? { avatarUrl: source.avatarUrl } : {}),
   }
   const typeLabel = channelTypeLabel(source.channelType)

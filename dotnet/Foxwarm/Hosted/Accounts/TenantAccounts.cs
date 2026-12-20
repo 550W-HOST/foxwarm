@@ -67,6 +67,27 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         internal readonly bool FromCookie = fromCookie;
         private IHttpRequestLifetimeFeature? lifetime = context.Features.GetRequiredFeature<IHttpRequestLifetimeFeature>();
         private CancellationTokenSource? expiry;
+        private bool stream;
+
+        internal void TrackStream(HttpContext request)
+        {
+            stream = request.WebSockets.IsWebSocketRequest;
+            if (stream) return;
+            // The upstream service chooses the content type of preview responses.
+            var response = request.Features.GetRequiredFeature<IHttpResponseFeature>();
+            request.Response.OnStarting(() =>
+            {
+                if (response.Headers.ContentType.ToString().StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (this)
+                    {
+                        stream = true;
+                        if (Revoked) lifetime?.Abort();
+                    }
+                }
+                return Task.CompletedTask;
+            });
+        }
 
         // A preview must not refresh its parent login. A socket can remain open
         // past that login's idle deadline, even if the browser never reconnects.
@@ -92,10 +113,14 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
             Abort();
         }
 
-        internal void Abort()
+        internal void Abort(bool accessChanged = false)
         {
-            Revoked = true;
-            lock (this) lifetime?.Abort();
+            // Scoped operations recheck this snapshot. A grant edit only disconnects streams.
+            lock (this)
+            {
+                Revoked = true;
+                if (!accessChanged || stream) lifetime?.Abort();
+            }
         }
 
         public void Dispose()
@@ -163,6 +188,7 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
                 // in its abort or check again against the committed database state.
                 if (started != revision) continue;
                 var login = new Login(this, context, session.Principal, digest, fromCookie);
+                login.TrackStream(context);
                 active.Add(login);
                 if (preview) login.WatchIdleDeadline(session.Remaining);
                 else context.Features.Set(login);
@@ -171,7 +197,7 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         }
     }
 
-    private void Revoke(Guid account, byte[]? digest, Login? caller)
+    private void Revoke(Guid account, byte[]? digest, Login? caller, bool accessChanged = false)
     {
         Login[] matches;
         lock (active)
@@ -180,7 +206,7 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
             matches = active.Where(item => item != caller && item.Account == account
                 && (digest is null || CryptographicOperations.FixedTimeEquals(digest, item.Digest))).ToArray();
         }
-        foreach (var match in matches) match.Abort();
+        foreach (var match in matches) match.Abort(accessChanged);
         revokeUploads?.Invoke(account, digest);
     }
 
@@ -219,6 +245,7 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         try { result = await ChangeAsync(context); }
         catch (AccountError problem) { result = problem.Result; }
         catch (Exception e) when (e is JsonException or ArgumentException) { result = new AccountError(400, "invalid_request").Result; }
+        catch (Npgsql.PostgresException e) when (e.SqlState == "FW014") { result = new AccountError(409, "already_member").Result; }
         catch (Npgsql.PostgresException e) when (e.SqlState == "23505") { result = new AccountError(409, "already_invited").Result; }
         await result.ExecuteAsync(context);
     }
@@ -316,7 +343,7 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
             if (outcome is "missing") throw new AccountError(404, "member_not_found");
             if (outcome is "full") throw new AccountError(400, "invalid_scope");
             if (outcome is "last") throw new AccountError(409, "last_admin");
-            if (outcome is not "unchanged") Revoke(id, null, login);
+            if (outcome is not "unchanged") Revoke(id, null, login, accessChanged: outcome is "changed");
         }
         return Results.NoContent();
     }

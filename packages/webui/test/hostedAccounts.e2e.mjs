@@ -182,10 +182,13 @@ async function shareWithGuest(browser, front, admin, adminId) {
     return [await upload('review'), await upload('brief'), refused]
   })
   assert.deepEqual(access, [200, 403, 1008])
+  await guest.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('Could you review the launch notes?'))
+  assert.equal(await guest.$('[data-user-message-source]'), null, 'one author needs no byline')
   await send(guest, 'I’ll check the release date and the screenshots.')
   const names = () => [...document.querySelectorAll('[data-user-message-source]')].map(el => el.textContent)
   await guest.waitForFunction(() => document.querySelectorAll('[data-user-message-source]').length === 2)
-  assert.deepEqual(await guest.evaluate(names), ['WebUI · Alice Example', 'WebUI · David Chen'])
+  assert.deepEqual(await guest.evaluate(names), ['Alice Example', 'David Chen'])
+  assert.equal(await guest.$eval('[data-signed-in-guest]', el => el.textContent), 'David Chen')
   const shared = (await history(guest)).filter(row => row.__meta?.author)
   assert.equal(shared.length, 2)
   assert.ok(shared.every(row => !row.__meta.sender))
@@ -216,6 +219,9 @@ async function shareWithGuest(browser, front, admin, adminId) {
     await waitForWebUiReady(admin)
   }
   await openShare(admin, 'brief', 'en')
+  await admin.type('#setup-member-value', 'DAVID')
+  await admin.click('[data-form-dialog-submit]')
+  await admin.waitForFunction(message => document.querySelector('[data-member-dialog] [role=alert]')?.textContent === message, {}, members.text('members.error.alreadyMember'))
   await chooseSelectOption(admin, '#member-recipient', auth.accountId)
   await guest.evaluate(async () => {
     const reader = (await fetch('./api/sessions/review/stream')).body.getReader()
@@ -232,9 +238,29 @@ async function shareWithGuest(browser, front, admin, adminId) {
   })
   await saved(admin)
   await guest.waitForFunction(() => window.streamClosed, { timeout: 10000 })
-  assert.equal(await guest.evaluate(async () => (await fetch('./api/auth/session')).status), 401)
+  const current = () => guest.evaluate(async () => (await fetch('./api/auth/session')).json())
+  assert.deepEqual((await current()).sessionIds, ['review', 'brief'])
+  await guest.waitForSelector('[data-webui-role] button[role=combobox]')
+  await chooseSelectOption(guest, '[data-webui-role] button[role=combobox]', 'brief')
+  await guest.waitForSelector('[data-chat-session-id="brief"]')
   const result = await admin.evaluate(async () => (await fetch('./api/setup/members')).json())
   assert.deepEqual(result.members.find(row => row.account.id === auth.accountId).sessions, ['review', 'brief'])
+  const editAccess = async (role, sessions = []) => {
+    const status = await admin.evaluate(async (id, role, sessions) => (await fetch(`./api/setup/members/${id}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, sessions }),
+    })).status, auth.accountId, role, sessions)
+    assert.equal(status, 204)
+  }
+  await editAccess('guest', ['review'])
+  await guest.waitForSelector('[data-chat-session-id="review"]')
+  assert.equal(await guest.$('[data-webui-role] button[role=combobox]'), null)
+  await editAccess('admin')
+  await guest.waitForSelector('[data-webui-role]', { hidden: true })
+  assert.equal((await current()).role, 'admin')
+  await editAccess('guest', ['brief'])
+  await guest.waitForSelector('[data-webui-role] [data-chat-session-id="brief"]')
+  assert.deepEqual((await current()).sessionIds, ['brief'])
+  assert.equal(await guest.evaluate(() => window.streamClosed), true, 'the original page stayed signed in')
   await context.close()
 }
 

@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Foxwarm.Channels.WebUi;
 using Foxwarm.Hosted.Accounts;
 using Foxwarm.Hosted.Postgres;
+using Foxwarm.Sessions;
 using Microsoft.AspNetCore.Http;
 using Xunit;
 
@@ -109,6 +110,11 @@ public sealed class TenantAccountsTests
             var sender = WebUiAccess.Sender(context.Request);
             Assert.Equal("administrator", (string?)sender["kind"]);
             Assert.Equal(first.ToString(), (string?)sender["accountId"]);
+            context.Features.Set(live.Principal with { DisplayName = "person@example.test" });
+            var author = WebUiAccess.Author(context.Request)!;
+            Assert.Equal("admin", (string?)author["fallback"]);
+            Assert.Null(author["displayName"]);
+            Assert.Contains("sender=\"Administrator\"", (string)SessionBoundary.ChannelInput([], "webui", author: author)[0]["system"]!);
         }
         app.Write(tx => tx.Execute("UPDATE tenant_login_tokens SET last_used_at=now()-interval '2 hours'"));
         using (var login = await accounts.AuthenticateAsync(context)) Assert.NotNull(login);

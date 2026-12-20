@@ -93,7 +93,6 @@ export default {
   'timeline.message.copyReference': 'Copy message reference',
   'timeline.assistant.invalidCommit': 'Invalid Foxwarm commit marker',
   'timeline.answeredQuestion': 'Answered the question',
-  'timeline.source.webui': 'WebUI',
   'timeline.source.channel.telegram': 'Telegram',
   'timeline.source.channel.matrix': 'Matrix',
   'timeline.source.channel.weixin': 'WeChat',

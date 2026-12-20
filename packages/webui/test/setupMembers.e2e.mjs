@@ -24,6 +24,7 @@ const en = await catalog('members'),
 const avatar = await readFile(new URL('../public/icon-192.png', import.meta.url))
 
 const alice = { id: '11111111-1111-4111-8111-111111111111', displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/alice.png', identities: [{ provider: 'github', value: 'alice', emailVerified: false }] }
+const launch = { id: 'studio/launch', displayName: 'Launch plan', agent: 'studio' }
 const bob = { id: '22222222-2222-4222-8222-222222222222', displayName: null, avatarUrl: null, identities: [{ provider: 'google', value: 'bob@example.test', emailVerified: true }] }
 let api, browser, server, origin
 
@@ -32,10 +33,10 @@ function freshApi(accounts = true) {
     accounts,
     requests: [],
     members: [
-      { account: alice, role: 'admin', addedAt: '2026-12-10T08:00:00+00:00', addedBy: null },
+      { account: alice, role: 'admin', sessions: [], addedAt: '2026-12-10T08:00:00+00:00', addedBy: null },
       { account: bob, role: 'guest', sessions: ['studio/launch', 'research/*'], addedAt: '2026-12-12T08:00:00+00:00', addedBy: alice.id },
     ],
-    invites: [{ id: '33333333-3333-4333-8333-333333333333', provider: 'github', value: 'carol', role: 'admin', createdAt: '2026-12-13T08:00:00+00:00', expiresAt: '2026-12-20T08:00:00+00:00', createdBy: alice.id }],
+    invites: [{ id: '33333333-3333-4333-8333-333333333333', provider: 'github', value: 'carol', role: 'admin', sessions: [], createdAt: '2026-12-13T08:00:00+00:00', expiresAt: '2026-12-20T08:00:00+00:00', createdBy: alice.id }],
     refuse: null,
   }
 }
@@ -75,8 +76,10 @@ before(async () => {
     for await (const chunk of request) body += chunk
     if (path.startsWith('/api/setup/members') || path === '/api/auth/methods') api.requests.push({ method: request.method, path, body })
     if (path === '/api/auth/methods') return api.accounts ? json(response, 200, { accountsUrl: 'https://cloud.example.test', tenant: 'alpha', providers: ['github', 'google'] }) : json(response, 401, { error: 'Unauthorized' })
-    if (path === '/api/session-list/search') return json(response, 200, { sessions: [{ id: 'studio/brief', displayName: 'Design brief' }] })
-    if (path === '/api/agents') return json(response, 200, { agents: [{ id: 'news' }] })
+    if (path === '/api/session-list/by-id') return json(response, 200, { results: [{ requestedId: 'studio/launch', session: launch }] })
+    if (path === '/api/session-list/sidebar') return json(response, 200, { sessions: [launch, { id: 'news/week', displayName: 'Weekly highlights', agent: 'news' }] })
+    if (path === '/api/session-list/search') return json(response, 200, { sessions: [{ id: 'studio/brief', displayName: 'Design brief', agent: 'studio' }] })
+    if (path === '/api/agents') return json(response, 200, { agents: [{ id: 'studio', displayName: 'Design Studio' }, { id: 'research', displayName: 'Research' }, { id: 'news', displayName: 'News desk' }] })
     if (path.startsWith('/api/setup/members')) {
       if (!api.accounts) return json(response, 404, { error: 'Not found' })
       if (api.refuse) { const [status, code] = api.refuse; api.refuse = null; return json(response, status, { code, error: code }) }
@@ -161,6 +164,8 @@ test('members and invitations list with the signed-in account marked, in both la
         assert.match(await text(page, `[data-member="${alice.id}"]`), /GitHub · alice/)
         assert.equal(await page.$eval('[data-invite] .break-all', element => element.textContent), 'GitHub · carol')
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+        await page.waitForFunction(id => document.querySelector(`[data-member="${id}"]`).textContent.includes('Launch plan'), {}, bob.id)
+        assert.match(await text(page, `[data-member="${bob.id}"]`), /Design Studio/)
         const variant = `${mobile ? 'mobile' : 'desktop'}-${locale}`
         await shot(page, `setup-members-${variant}`)
         await memberAction(page, bob.id, 'edit')
@@ -172,14 +177,17 @@ test('members and invitations list with the signed-in account marked, in both la
         assert.deepEqual(api.members[1].sessions, ['research/*'])
         await openInvite(page)
         await page.type('#setup-member-value', 'david')
-        await page.type('[data-session-selector-input]', 'brief')
-        await (await page.waitForSelector('[data-session-option="studio/brief"]')).click()
+        await (await page.waitForSelector('#member-scope:not(:disabled)')).click()
+        await page.waitForSelector('[data-select-option="studio/launch"]')
+        assert.deepEqual(await page.$$eval('[data-select-option]', rows => rows.map(row => row.dataset.selectOption)), ['studio/*', 'studio/launch', 'research/*', 'news/*', 'news/week'])
+        await shot(page, `picker-${variant}`)
+        await page.type('[data-select-search]', 'brief')
+        await (await page.waitForSelector('[data-select-option="studio/brief"]')).click()
         await page.waitForSelector('[data-member-scopes] li')
+        assert.match(await text(page, '[data-member-scopes] li'), /Design brief.*Design Studio/)
         await shot(page, `invite-${variant}`)
         if (!mobile) {
-          await chooseSelectOption(page, '#member-scope-kind', 'agent')
-          await page.waitForSelector('#member-scope-agent:not(:disabled)')
-          await chooseSelectOption(page, '#member-scope-agent', 'news/*')
+          await chooseSelectOption(page, '#member-scope', 'news/*')
         }
         await page.click('[data-form-dialog-submit]')
         await page.waitForSelector('[data-member-dialog]', { hidden: true })
@@ -247,7 +255,7 @@ test('a Chinese refusal and the absence of Members without account sign-in', asy
   let page = await open({ locale: 'zh-CN' })
   try {
     await page.waitForSelector(`[data-member="${bob.id}"]`)
-    api.refuse = [409, 'last_admin']
+    api.refuse = [409, 'last_member']
     const question = confirmNext(page, true)
     await memberAction(page, bob.id, 'remove')
     await question

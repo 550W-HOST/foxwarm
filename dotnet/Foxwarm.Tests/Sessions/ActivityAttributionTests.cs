@@ -21,6 +21,22 @@ public sealed class ActivityAttributionTests
         return f;
     }
 
+    [Theory]
+    [InlineData(true, "administrator")]
+    [InlineData(false, "user")]
+    public void Account_initiators_retain_the_verified_account_and_name(bool administrator, string kind)
+    {
+        var sender = InputSender.Account("private-account", administrator);
+        var message = new JsonObject
+        {
+            ["__meta"] = InputSender.With(new(), sender, new() { ["displayName"] = "Ada" }),
+        };
+        var initiator = TurnInitiator.FromInput(7, message);
+        Assert.Equal(new ToolEffectInitiator(7, kind, "private-account", "Ada"), initiator);
+        message["__meta"]!["initiator"] = initiator!.ToJson();
+        Assert.DoesNotContain("private-account", InputSender.Without(message)!.ToJsonString());
+    }
+
     [Fact]
     public async Task Pure_granted_calls_keep_runner_attribution_only_in_administrator_views()
     {

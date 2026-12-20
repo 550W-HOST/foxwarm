@@ -22,7 +22,7 @@ await esbuild.build({
   logLevel: 'silent',
 })
 
-const { formatUserMessageSource, getUserMessageSource } = await import(pathToFileURL(bundledPath).href)
+const { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors } = await import(pathToFileURL(bundledPath).href)
 test.after(() => rm(tempDir, { recursive: true, force: true }))
 
 const displayOf = (message) => {
@@ -46,20 +46,30 @@ test('administrator WebUI input hides its source line', () => {
   assert.equal(displayOf(message), null)
 })
 
-test('WebUI identity input shows the identity after WebUI', () => {
+test('WebUI identity input shows only the identity name', () => {
   const message = { ...webuiEnvelope(), __meta: { sender: { kind: 'identity', id: 'guest-1' } } }
-  assert.deepEqual(displayOf(message), { text: 'WebUI · guest-1' })
+  assert.deepEqual(displayOf(message), { text: 'guest-1' })
 })
 
 test('account messages show the admission snapshot even without private sender evidence', () => {
   const author = { displayName: 'Ada', avatarUrl: 'https://example.test/avatar.png' }
   for (const sender of [undefined, { kind: 'administrator', accountId: 'private' }, { kind: 'account', accountId: 'private' }]) {
-    assert.deepEqual(displayOf({ ...webuiEnvelope(), __meta: { author, sender } }), { text: 'WebUI · Ada', avatarUrl: author.avatarUrl })
+    assert.deepEqual(displayOf({ ...webuiEnvelope(), __meta: { author, sender } }), { text: 'Ada', avatarUrl: author.avatarUrl })
   }
-  for (const fallback of ['member', 'guest']) {
+  for (const fallback of ['admin', 'guest']) {
     const message = { ...webuiEnvelope(), __meta: { author: { fallback } } }
-    assert.deepEqual(displayOf(message), { text: fallback === 'guest' ? 'WebUI · Guest' : 'WebUI · Member' })
+    assert.deepEqual(displayOf(message), { text: fallback === 'guest' ? 'Guest' : 'Administrator' })
   }
+})
+
+test('the loaded history counts distinct authors, ignoring model rows and notices', () => {
+  const message = (name, id) => ({ ...webuiEnvelope(), __meta: { author: { displayName: name }, sender: id && { kind: 'account', accountId: id } } })
+  const notice = { role: 'user', parts: [{ system: '<foxwarm-system kind="timer" />' }] }
+  assert.equal(hasMultipleAuthors([message('Ada', 'one'), notice, { role: 'model' }, message('Ada L.', 'one')]), false)
+  assert.equal(hasMultipleAuthors([message('Ada', 'one'), message('Ada', 'two')]), true)
+  assert.equal(hasMultipleAuthors([message('Ada'), message('Ada')]), false)
+  assert.equal(hasMultipleAuthors([message('Ada'), message('Lin')]), true)
+  assert.equal(hasMultipleAuthors([message('Ada'), webuiEnvelope()]), true)
 })
 
 test('WebUI input without sender evidence shows nothing', () => {
