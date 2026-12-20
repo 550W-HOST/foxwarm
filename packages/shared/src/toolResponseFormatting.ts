@@ -60,11 +60,20 @@ export function formatToolScriptExecutionResponse(response: unknown): string {
 }
 
 function repeatsContent(value: Record<string, unknown>): boolean {
-  return value.truncated !== true && typeof value.output === 'string' && typeof value.content === 'string'
-    && (value.output.startsWith(value.content) || shortensContent(value.output, value.content))
+  if (value.truncated === true || typeof value.output !== 'string' || typeof value.content !== 'string') return false
+  // The display can rejoin lines with LF even when the entire log fits the excerpt.
+  const output = value.output.replace(/\r\n?/g, '\n')
+  const content = value.content.replace(/\r\n?/g, '\n')
+  return output.startsWith(content) || shortensContent(output, content)
 }
 
 const PLACEHOLDER = '[foxwarm: '
+
+function trimTrailingLineBreaks(text: string): string {
+  let end = text.length
+  while (end > 0 && (text[end - 1] === '\r' || text[end - 1] === '\n')) end--
+  return text.slice(0, end)
+}
 
 /**
  * `output` shows a head and a tail of `content` around display placeholders: the text before the
@@ -84,9 +93,9 @@ function shortensContent(output: string, content: string): boolean {
   let tail = output.slice(close + 1, footer)
   if (tail.startsWith('...')) tail = tail.slice(3)
   else if (tail.startsWith(' ---')) tail = tail.slice(4)
-  tail = tail.replace(/[\r\n]+$/, '')
+  tail = trimTrailingLineBreaks(tail)
   return head.length > 0 && tail.length > 0 && head.length + tail.length < content.length
-    && content.startsWith(head) && content.replace(/[\r\n]+$/, '').endsWith(tail)
+    && content.startsWith(head) && trimTrailingLineBreaks(content).endsWith(tail)
 }
 
 /**

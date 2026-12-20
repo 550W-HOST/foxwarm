@@ -34,7 +34,7 @@ public sealed class LlmRequestJournalQualificationTests
                 "{\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}"
             )
         );
-        var owner = new ModelRequestOwner(
+        var owner = TestModelOwners.Create(
             client,
             new ResponsesClientOptions(
                 new Uri("http://localhost"),
@@ -79,7 +79,7 @@ public sealed class LlmRequestJournalQualificationTests
             using var client = new HttpClient(
                 new DisposeJournalHandler(() => calls++, journal.Dispose)
             );
-            var owner = new ModelRequestOwner(
+            var owner = TestModelOwners.Create(
                 client,
                 new ResponsesClientOptions(
                     new Uri("http://localhost"),

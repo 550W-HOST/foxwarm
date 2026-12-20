@@ -1,3 +1,4 @@
+import { AGENT_FILES_AUTHORITY, type CodeFileOwner } from '../../../shared/src/codeFileTarget';
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity';
 export type FoxwarmUriTarget = {
   namespace: 'node';
@@ -60,6 +61,11 @@ export function parseFoxwarmUri(uri: UriLike): FoxwarmUriTarget {
     nodeId,
     realPath,
   };
+}
+
+export function fileTarget(uri: UriLike): CodeFileOwner & { realPath: string } {
+  if (uri.scheme === 'foxwarm' && uri.authority === AGENT_FILES_AUTHORITY) return { agentFiles: true, realPath: uri.path };
+  return parseFoxwarmUri(uri);
 }
 
 export function buildFoxwarmNodeUriString(nodeId: string, realPath: string): string {

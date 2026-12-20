@@ -1,4 +1,5 @@
-import { PanelLeftClose, PanelLeftOpen, Network, ClipboardList, Server, Lightbulb } from 'lucide-react'
+import { isMember, workAgents } from '../memberAccess'
+import { PanelLeftClose, PanelLeftOpen, LayoutDashboard, Server, Lightbulb } from 'lucide-react'
 import { ProposalCount } from './ProposalCount'
 import { SidebarNavRow, type SidebarNavEntry } from './SidebarNav'
 import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
@@ -18,17 +19,16 @@ interface SidebarProps {
   sessions: Session[]
   agents: AgentSummary[]
   currentSession: string
-  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
+  currentView: 'session' | 'management' | 'appearance' | 'logs' | 'proposals'
   currentSessionRecord?: Session
   onSelectSession: (sessionId: string) => void
   onKeepSession?: (sessionId: string) => void
-  onSelectArchitecture: () => void
+  onSelectManagement: () => void
   onOpenAgentSettings?: (agent: string) => void
   /** Opens global search; the Session list's search field replaces its filter. */
   onOpenSearch: (initialQuery?: string) => void
   onSelectSetup: () => void
   onSelectLogs?: () => void
-  onSelectTasks?: () => void
   onSelectProposals?: () => void
   openProposalCount?: number
   /** The Nodes menu: Code and terminals on each Node, approvals and running terminals. */
@@ -55,12 +55,11 @@ export default function Sidebar({
   currentSessionRecord,
   onSelectSession,
   onKeepSession,
-  onSelectArchitecture,
+  onSelectManagement,
   onOpenAgentSettings,
   onOpenSearch,
   onSelectSetup,
   onSelectLogs,
-  onSelectTasks,
   onSelectProposals,
   openProposalCount = 0,
   nodesMenu,
@@ -78,8 +77,7 @@ export default function Sidebar({
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
   const nodes = useNodesMenu(nodesMenu, 'below')
   const navEntries: SidebarNavEntry[] = [
-    { key: 'system', icon: Network, label: t('sidebar.nav.system'), title: t('sidebar.nav.systemTitle'), active: currentView === 'agents', onClick: onSelectArchitecture },
-    ...(onSelectTasks ? [{ key: 'tasks', icon: ClipboardList, label: t('sidebar.nav.tasks'), title: t('sidebar.nav.tasks'), active: currentView === 'tasks', onClick: onSelectTasks }] : []),
+    { key: 'management', icon: LayoutDashboard, label: t('sidebar.nav.management'), title: t('sidebar.nav.managementTitle'), active: currentView === 'management', onClick: onSelectManagement },
     ...(onSelectProposals ? [{ key: 'proposals', icon: Lightbulb, label: t('sidebar.nav.proposals'), title: t('sidebar.nav.proposals'), active: currentView === 'proposals', onClick: onSelectProposals, trailing: <ProposalCount count={openProposalCount} /> }] : []),
     {
       key: 'nodes', icon: Server, label: t('sidebar.nav.nodes'), title: t('sidebar.nav.nodes'), active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
@@ -100,7 +98,7 @@ export default function Sidebar({
               menuAlign="end"
               menuSide="bottom"
               onOpenSetup={onSelectSetup} onOpenLogs={onSelectLogs}
-              setupActive={currentView === 'setup' || currentView === 'logs'}
+              setupActive={currentView === 'appearance' || currentView === 'logs'}
             />
             <button
               type="button"
@@ -117,7 +115,7 @@ export default function Sidebar({
       </div>
       <div className="foxwarm-sidebar-body flex min-h-0 flex-1 flex-col">
         <div className="foxwarm-sidebar-nav shrink-0 px-3 pb-2 border-b border-fw-border">
-          <SidebarNavRow entries={navEntries} />
+          <SidebarNavRow entries={isMember() ? navEntries.filter(item => item.key !== 'nodes') : navEntries} />
           {nodes.element}
         </div>
 
@@ -134,7 +132,7 @@ export default function Sidebar({
             bounded={bounded}
             onRequestSession={setCreationRequest}
             onOpenAgentSettings={onOpenAgentSettings}
-            onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }}
+            onStartSession={isMember() && !agents.length ? undefined : () => { void onCreateSession(workAgents()[0] ?? 'main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }}
             onOpenSearch={onOpenSearch}
             toolbarActions={
               <AgentCreationMenu

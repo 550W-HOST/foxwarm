@@ -197,14 +197,19 @@ internal sealed partial class McpInboundCatalog
                     }
                 }
                 case "foxwarm_node":
-                    Keys(args, "action", "nodeId");
                     var action = Text(args, "action", true)!;
-                    if (action is not ("list" or "status" or "select"))
+                    if (action == "list")
+                        Keys(args, "action", "query", "availability");
+                    else
+                        Keys(args, "action", "nodeId");
+                    var filter = new NodeListFilter(Text(args, "query"), Text(args, "availability"));
+                    if (action is not ("list" or "status" or "select") || !filter.Valid)
                         throw new McpInboundSafeException("Invalid Node action arguments.");
                     result = await externalNodes.ActionAsync(
                         context,
                         action,
                         Text(args, "nodeId"),
+                        filter,
                         token
                     );
                     break;

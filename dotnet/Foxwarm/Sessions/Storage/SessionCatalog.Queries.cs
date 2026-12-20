@@ -9,7 +9,7 @@ internal sealed record CatalogChildren(string Parent, JsonObject[] Rows, long To
 
 internal sealed partial class SessionCatalog
 {
-    internal string[] RestartIds()
+    public string[] RestartIds()
     {
         lock (gate)
         {
@@ -29,7 +29,7 @@ internal sealed partial class SessionCatalog
     // Sessions whose last save announced pending tool approvals. No approval survives a restart,
     // so startup loads these owners to expire the records and settle the projection. The open
     // condition keeps the lookup on the question presence index.
-    internal string[] PendingApprovalIds()
+    public string[] PendingApprovalIds()
     {
         lock (gate)
         {
@@ -46,7 +46,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal string[] RecentWaitIds(long activityCutoff)
+    public string[] RecentWaitIds(long activityCutoff)
     {
         lock (gate)
         {
@@ -65,31 +65,17 @@ internal sealed partial class SessionCatalog
 
     // Tree-mode Sidebar queries rank by subtree activity; Flat, Architecture and every other
     // reader keep ranking by the row's own last message time.
-    private static string[] OrderColumns(string mode, bool child = false, bool activity = false)
+    internal static string[] OrderColumns(bool child = false, bool activity = false)
     {
         var rank = activity ? "subtree_rank" : "recent_rank";
-        return child
-            ? mode == "default"
-                ? ["archived", "sidebar_order_missing", "sidebar_order_value", rank, "session_id"]
-                : ["archived", rank, "session_id"]
-            : mode == "default"
-                ?
-                [
-                    "pinned_rank",
-                    "archived",
-                    "sidebar_order_missing",
-                    "sidebar_order_value",
-                    rank,
-                    "session_id",
-                ]
-                : ["pinned_rank", "archived", rank, "session_id"];
+        return child ? ["archived", rank, "session_id"] : ["pinned_rank", "archived", rank, "session_id"];
     }
 
     private static object?[] CursorArgs(JsonArray key) =>
         key.Select((value, index) => index == key.Count - 1 ? (object?)Text(value) : Number(value))
             .ToArray();
 
-    internal long Count(string? agent = null, string? parent = null)
+    public long Count(string? agent = null, string? parent = null)
     {
         lock (gate)
         {
@@ -112,7 +98,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal JsonObject[] OffsetPage(
+    public JsonObject[] OffsetPage(
         int limit,
         int offset,
         string? agent = null,
@@ -145,12 +131,20 @@ internal sealed partial class SessionCatalog
         }
     }
 
+    internal static string EmptyFilter(bool? empty) =>
+        empty switch
+        {
+            true => " AND message_count=0 AND busy=0 AND queue_length=0",
+            false => " AND (message_count>0 OR busy=1 OR queue_length>0)",
+            null => "",
+        };
+
     /// <summary>Unarchived top-level Sessions of one Agent, most recent first.</summary>
-    internal JsonObject[] AgentRoots(string agent, int limit)
+    public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
     {
         lock (gate)
             return Rows(
-                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $p1",
+                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0{EmptyFilter(empty)} ORDER BY recent_rank,session_id LIMIT $p1",
                     agent,
                     limit
                 )
@@ -161,7 +155,7 @@ internal sealed partial class SessionCatalog
     /// The Sessions of a subtree, its root included, whose persisted projection holds open
     /// questions or pending approvals; most recent first.
     /// </summary>
-    internal string[] SubtreeQuestionSessions(string root, int limit)
+    public string[] SubtreeQuestionSessions(string root, int limit)
     {
         lock (gate)
         {
@@ -179,7 +173,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal CatalogPage Page(
+    public CatalogPage Page(
         string mode,
         int limit,
         JsonArray? after,
@@ -190,7 +184,7 @@ internal sealed partial class SessionCatalog
     {
         lock (gate)
         {
-            var columns = OrderColumns(mode, false, mode != "flat-time" && agent is null);
+            var columns = OrderColumns(false, mode != "flat-time" && agent is null);
             var terms = new List<string>();
             var args = new List<object?>();
             string Param(object? value)
@@ -235,7 +229,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal CatalogChildren[] Children(
+    public CatalogChildren[] Children(
         IReadOnlyList<(string Id, JsonArray? After)> requests,
         string mode,
         int limit,
@@ -253,7 +247,7 @@ internal sealed partial class SessionCatalog
         {
             EnsureInitialized();
             var activity = agent is null && mode != "flat-time";
-            var columns = OrderColumns(mode, true, activity);
+            var columns = OrderColumns(true, activity);
             var args = new List<object?>();
             var branches = new List<string>();
             string Param(object? value)
@@ -264,7 +258,6 @@ internal sealed partial class SessionCatalog
             var index =
                 agent is not null ? "idx_session_catalog_parent_agent_architecture"
                 : !activity ? "idx_session_catalog_parent_time"
-                : mode == "default" ? "idx_session_catalog_parent_activity_default"
                 : "idx_session_catalog_parent_activity";
             foreach (var request in requests)
             {
@@ -328,7 +321,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal Dictionary<string, long> ChildCounts(string[] ids, string? agent = null)
+    public Dictionary<string, long> ChildCounts(string[] ids, string? agent = null)
     {
         if (ids.Length == 0)
             return new(StringComparer.Ordinal);
@@ -353,7 +346,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal Dictionary<string, JsonObject> Scopes(string[] ids)
+    public Dictionary<string, JsonObject> Scopes(string[] ids)
     {
         if (ids.Length == 0)
             return new(StringComparer.Ordinal);
@@ -380,7 +373,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal Dictionary<string, JsonObject> ResolveMany(string[] ids)
+    public Dictionary<string, JsonObject> ResolveMany(string[] ids)
     {
         if (ids.Length == 0)
             return new(StringComparer.Ordinal);
@@ -430,7 +423,7 @@ internal sealed partial class SessionCatalog
         }
     }
 
-    internal Dictionary<string, string[]> Paths(string[] ids)
+    public Dictionary<string, string[]> Paths(string[] ids)
     {
         if (ids.Length == 0)
             return new(StringComparer.Ordinal);
@@ -470,9 +463,9 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
         }
     }
 
-    internal JsonObject Summary() => Summary(out _);
+    public JsonObject Summary() => Summary(out _);
 
-    internal JsonObject Summary(out long costCount)
+    public JsonObject Summary(out long costCount)
     {
         lock (gate)
         {
@@ -503,7 +496,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
         }
     }
 
-    internal Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts()
+    public Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts()
     {
         lock (gate)
         {
@@ -548,7 +541,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
     }
 
     /// <summary>Latest message time of each Agent's Sessions (milliseconds), from the agent/recency index.</summary>
-    internal Dictionary<string, double> AgentLastActivity()
+    public Dictionary<string, double> AgentLastActivity()
     {
         lock (gate)
         {
@@ -567,7 +560,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
     }
 
     /// <summary>Sessions per current Node, from the maintained node count table.</summary>
-    internal JsonArray NodeCounts()
+    public JsonArray NodeCounts()
     {
         lock (gate)
         {
@@ -590,7 +583,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
         }
     }
 
-    internal JsonArray AgentCounts()
+    public JsonArray AgentCounts()
     {
         lock (gate)
         {
@@ -615,7 +608,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
     private const string DescendantCte =
         "WITH RECURSIVE subtree(session_id) AS (VALUES($p0) UNION SELECT child.session_id FROM session_catalog child JOIN subtree ON child.parent_session_id=subtree.session_id) ";
 
-    internal (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
+    public (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
         string id,
         int limit,
         int offset = 0
@@ -676,7 +669,7 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         }
     }
 
-    internal HashSet<string> FilterDescendants(string id, string[] candidates)
+    public HashSet<string> FilterDescendants(string id, string[] candidates)
     {
         if (candidates.Length == 0)
             return new(StringComparer.Ordinal);
@@ -702,30 +695,48 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         }
     }
 
-    internal Dictionary<string, int> BusyDescendants(string[] roots, string[] busy)
+    public Dictionary<string, DescendantActivity> DescendantActivity(
+        string[] roots,
+        string[] busy,
+        string[] waiting,
+        string[] local
+    )
     {
-        var result = roots.ToDictionary(id => id, _ => 0, StringComparer.Ordinal);
-        if (roots.Length == 0 || busy.Length == 0)
+        var result = roots.ToDictionary(id => id, _ => default(DescendantActivity), StringComparer.Ordinal);
+        if (roots.Length == 0)
             return result;
         lock (gate)
         {
             EnsureInitialized();
+            var busyList = Parameters(busy.Length);
+            var waitingList = Parameters(waiting.Length, busy.Length);
+            var localList = Parameters(local.Length, busy.Length + waiting.Length);
+            var rootList = Parameters(roots.Length, busy.Length + waiting.Length + local.Length);
+            // Local owners report their own state; persisted open requests count for the others.
+            // The local rows are found by ID through one list of both groups: an OR of two lists,
+            // one of them empty, makes SQLite read the whole catalog.
+            var localStart =
+                busy.Length + waiting.Length == 0
+                    ? ""
+                    : $"SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}) FROM session_catalog WHERE session_id IN ({Parameters(busy.Length + waiting.Length)})\nUNION ALL ";
             var sql = $"""
-WITH RECURSIVE ancestors(busy_id,session_id,parent_session_id,trail) AS (
-SELECT session_id,session_id,parent_session_id,'|'||hex(session_id)||'|' FROM session_catalog WHERE session_id IN ({Parameters(
-                    busy.Length
-                )})
-UNION ALL SELECT a.busy_id,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
+WITH RECURSIVE start(id,parent,is_busy,is_waiting) AS (
+{localStart}SELECT session_id,parent_session_id,0,1 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})),
+ancestors(start_id,is_busy,is_waiting,session_id,parent_session_id,trail) AS (
+SELECT id,is_busy,is_waiting,id,parent,'|'||hex(id)||'|' FROM start
+UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
 WHERE instr(a.trail,'|'||hex(p.session_id)||'|')=0)
-SELECT session_id,count(DISTINCT busy_id) FROM ancestors WHERE session_id<>busy_id AND session_id IN ({Parameters(
-                    roots.Length,
-                    busy.Length
-                )}) GROUP BY session_id
+SELECT session_id,count(DISTINCT CASE WHEN is_busy THEN start_id END),count(DISTINCT CASE WHEN is_waiting THEN start_id END) FROM ancestors
+WHERE session_id<>start_id AND session_id IN ({rootList}) GROUP BY session_id
 """;
-            using var command = Command(db!, sql, busy.Cast<object?>().Concat(roots).ToArray());
+            using var command = Command(
+                db!,
+                sql,
+                busy.Concat(waiting).Concat(local).Concat(roots).Cast<object?>().ToArray()
+            );
             using var reader = command.ExecuteReader();
             while (reader.Read())
-                result[reader.GetString(0)] = reader.GetInt32(1);
+                result[reader.GetString(0)] = new DescendantActivity(reader.GetInt32(1), reader.GetInt32(2));
             QueryObserved?.Invoke(sql, result.Count);
             return result;
         }

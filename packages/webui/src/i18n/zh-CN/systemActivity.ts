@@ -77,7 +77,7 @@ const zh: Translation<typeof en> = {
   'systemActivity.kind.read': '读取',
   'systemActivity.kind.other': '其他',
 
-  'systemActivity.outcomeFilter.any': '任意结果',
+  'systemActivity.outcomeFilter.any': '所有结果',
   'systemActivity.outcomeFilter.problems': '未完成',
   'systemActivity.outcomeFilter.ok': '已完成',
   'systemActivity.outcomeFilter.error': '失败',
@@ -86,7 +86,7 @@ const zh: Translation<typeof en> = {
   'systemActivity.outcomeFilter.approvalExpired': '审批已过期',
   'systemActivity.outcomeFilter.cancelled': '已取消',
 
-  'systemActivity.origin.any': '任意来源',
+  'systemActivity.origin.any': '所有来源',
   'systemActivity.origin.model': '会话轮次',
   'systemActivity.origin.timerScript': '定时器脚本',
   'systemActivity.origin.webhookScript': 'Webhook 脚本',
@@ -161,6 +161,7 @@ const zh: Translation<typeof en> = {
   'systemActivity.rule.global': '全局规则',
   'systemActivity.rule.agent': 'Agent {agent} 的规则',
   'systemActivity.rule.defaultAction': '默认动作',
+  'systemActivity.rule.ceiling': '运营方限制',
 }
 
 export default zh

@@ -15,7 +15,14 @@ internal sealed partial class SessionToolExecutor
     // arguments (its action), so help for a permitted action does not list a denied one.
     private bool CtlVisible(CtlCommand command) =>
         command.Local is not null
-        || sessions.ToolVisible(hosted, command.Source!, command.Name!, fixedArgs: command.Fixed);
+        || (command.Source != "builtin" || registry.HasBuiltin(command.Name!)) && sessions.ToolVisible(
+            hosted,
+            command.Source!,
+            command.Name!,
+            // A Node tool's command can name any Node; it is shown when one might allow it.
+            unknownNode: command.Source == "node",
+            fixedArgs: command.Fixed
+        );
 
     private async Task<JsonObject> ExecuteCtlAsync(JsonObject args, CancellationToken token)
     {
@@ -23,7 +30,7 @@ internal sealed partial class SessionToolExecutor
         switch (CtlParser.Parse(args))
         {
             case CtlHelpRequest request:
-                return CtlHelp.Render(request, visible) is { } help
+                return CtlHelp.Render(request, visible, masterNode: registry.MasterNode) is { } help
                     ? new JsonObject { ["output"] = help }
                     : CtlFailure(CtlHelp.Unknown(request), visible);
             case CtlError error:
@@ -136,7 +143,7 @@ internal sealed partial class SessionToolExecutor
 
     private JsonObject CtlFailure(CtlError error, Func<CtlCommand, bool> visible)
     {
-        var message = CtlHelp.Error(error, visible);
+        var message = CtlHelp.Error(error, visible, masterNode: registry.MasterNode);
         if (Programmatic)
             throw new InvalidDataException(message);
         return ToolFailure.Result(message);

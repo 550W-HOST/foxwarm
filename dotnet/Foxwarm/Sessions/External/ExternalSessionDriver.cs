@@ -23,16 +23,17 @@ internal abstract class ExternalSessionDriver(
         "Continue from the existing conversation. The prior input may already have been processed; do not repeat completed tool effects.";
 
     private readonly HashSet<string> observed = new(StringComparer.Ordinal);
-    private bool inputMayBeAccepted;
     private CancellationTokenRegistration processStop;
     private string? stream;
 
+    protected bool InputMayBeAccepted { get; private set; }
     protected SessionManager Manager => manager;
     protected SessionOwner Owner => owner;
     protected LocalSessionTurnHost Host => host;
     protected StringBuilder Text { get; } = new();
     protected StringBuilder Reasoning { get; } = new();
     protected JsonObject Checkpoint { get; set; } = new();
+    protected JsonObject AcpControls { get; private set; } = null!;
     protected JsonObject? LastAssistant { get; private set; }
     protected SessionSnapshot Snapshot { get; private set; } = null!;
     protected ExternalRuntimeRun Run { get; private set; } = null!;
@@ -106,6 +107,7 @@ internal abstract class ExternalSessionDriver(
             ?? new JsonObject { ["status"] = "new" }
         );
         var previousCheckpoint = (JsonObject)Checkpoint.DeepClone();
+        AcpControls = Snapshot.AuthorityEnvelope["acpControls"]?.DeepClone().AsObject() ?? new();
         ResumeId = SessionWait.Text(Checkpoint["sessionId"]);
         ExternalId = ResumeId ?? Guid.NewGuid().ToString();
         Cwd = ContextDirectory(ExternalId);
@@ -137,6 +139,11 @@ internal abstract class ExternalSessionDriver(
         )
             Snapshot = owner.Entry.Snapshot();
         var inputParts = await InputAsync(token);
+        // A long run only needs the submitted sequence and instruction snapshot from here.
+        Snapshot = Snapshot with
+        {
+            History = SessionHistory.Empty,
+        };
         Checkpoint["submittedThroughSeq"] ??= 0;
         Checkpoint["status"] = "running";
         await SaveCheckpointAsync();
@@ -216,7 +223,7 @@ internal abstract class ExternalSessionDriver(
                         partial.Add(new JsonObject { ["text"] = Text.ToString() });
                     await AssistantAsync(partial, incomplete: true);
                 }
-                if (inputMayBeAccepted)
+                if (InputMayBeAccepted)
                     Checkpoint["status"] = "interrupted";
                 else
                     Checkpoint = previousCheckpoint;
@@ -262,11 +269,8 @@ internal abstract class ExternalSessionDriver(
     {
         var frontier = SessionWait.Number(Checkpoint["submittedThroughSeq"]) ?? 0;
         var messages = Snapshot
-            .History.Materialize()
-            .Where(row =>
-                (SessionWait.Number(row["__meta"]?["seq"]) ?? 0) > frontier
-                && SessionWait.Text(row["role"]) == "user"
-            )
+            .History.Where(row => row.Sequence > frontier && row.Role == "user")
+            .Select(row => row.ToJson())
             .ToArray();
         var inputParts = new List<JsonObject>();
         var notices = 0;
@@ -330,7 +334,7 @@ internal abstract class ExternalSessionDriver(
     private async Task<JsonObject> WithMidTurnInputAsync(JsonObject result, CancellationToken token)
     {
         if (
-            !inputMayBeAccepted
+            !InputMayBeAccepted
             || token.IsCancellationRequested
             || result["content"] is not JsonArray content
         )
@@ -423,11 +427,15 @@ internal abstract class ExternalSessionDriver(
     {
         Checkpoint["submittedThroughSeq"] = Snapshot.NextMessageSeq - 1;
         await SaveCheckpointAsync();
-        inputMayBeAccepted = true;
+        InputMayBeAccepted = true;
     }
 
     protected Task SaveCheckpointAsync() =>
-        host.AppendHistoryMessageStrictAsync(null, externalRuntime: Checkpoint);
+        host.AppendHistoryMessageStrictAsync(
+            null,
+            externalRuntime: Checkpoint,
+            acpControls: AcpControls
+        );
 
     // Runs one observation inside the run lane, after tool calls admitted before it.
     protected async Task ObserveAsync(Func<Task> observe)

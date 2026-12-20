@@ -39,6 +39,7 @@ internal sealed partial class SessionManager
                 http,
                 clientOptions,
                 modelRouting,
+                Capabilities.Egress,
                 websockets: websockets,
                 images: Images,
                 journal: Journal,
@@ -71,18 +72,30 @@ internal sealed partial class SessionManager
             var persistent =
                 SessionWait.Text(snapshot.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
             string? attemptedModel = null;
+            var profileCurrent = memory.ProfileCurrent(snapshot.AuthorityEnvelope);
+            var builtWebSearch = AgentMemory.RecordedWebSearch(snapshot.AuthorityEnvelope);
             async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken token)
             {
                 attemptedModel = leaf.Key;
-                if (ConditionalMemory.ReadCurrentModelSnapshotId(persistent) != leaf.Key)
+                var webSearch = AgentMemory.WebSearch(leaf);
+                if (
+                    !profileCurrent
+                    || ConditionalMemory.ReadCurrentModelSnapshotId(persistent) != leaf.Key
+                    || builtWebSearch is { } built && built != webSearch
+                )
+                {
+                    profileCurrent = true;
+                    builtWebSearch = webSearch;
                     persistent = await memory.BuildAsync(
                         snapshot.AuthorityEnvelope["agent"]?.GetValue<string>() ?? source.Agent,
                         snapshot.Id,
                         leaf.Key,
                         token,
                         AgentMemory.Selection(snapshot.AuthorityEnvelope),
-                        topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
+                        topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope),
+                        webSearch: webSearch
                     );
+                }
                 return clientOptions.Instructions.Length == 0
                     ? persistent
                     : clientOptions.Instructions + "\n\n" + persistent;
@@ -92,7 +105,7 @@ internal sealed partial class SessionManager
                 request.Capture(
                     catalog,
                     selected.RawModel ?? catalog.DefaultKey,
-                    selected.RawEffort
+                    selected.RequestedEffort
                 ),
                 cacheKey,
                 requestId,
@@ -146,7 +159,8 @@ internal sealed partial class SessionManager
         }
         var text = "📝 [BTW result]\n" + (payload.Trim().Length == 0 ? "(empty)" : payload.Trim());
         // Resolve the existing identity after the request; moves can retain aliases, deletion cannot recreate it.
-        var target = await RequiredAsync(snapshot.Id);
+        using var targetUse = await UseRequiredAsync(snapshot.Id);
+        var target = targetUse.Owner;
         using var append = BeginOwnerMutation(target);
         var meta = new JsonObject { ["noticeType"] = "btw" };
         if (modelId is not null)

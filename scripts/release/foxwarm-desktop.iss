@@ -68,6 +68,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{autoprograms}\Foxwarm"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
 
 [Registry]
+; The app registers its notification identity when it opens the first window.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Foxwarm.Desktop"; Flags: uninsdeletekey
 ; A sign-in start opens in the notification area.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Foxwarm"; ValueData: """{app}\{#AppExe}"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
 

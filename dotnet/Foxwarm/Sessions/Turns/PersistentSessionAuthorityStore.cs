@@ -21,7 +21,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
     private readonly Action<AtomicJsonWriteStage>? authorityStageHook;
     private readonly Func<int, CancellationToken, Task>? canonicalCommitBarrier;
     private int canonicalCommitCount;
-    private readonly Action<SessionSnapshot>? publishProjection;
+    private readonly Func<SessionSnapshot, Task>? publishProjection;
     private readonly Func<JsonObject?>? mainFields;
     private readonly Action? checkLifetime;
     private readonly Action<
@@ -46,27 +46,28 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         checkLifetime?.Invoke();
     }
 
-    public PersistentSessionAuthorityStore(
+    internal PersistentSessionAuthorityStore(
         string root,
         string sessionId,
         string agent = "main",
         Action<AtomicJsonWriteStage>? authorityStageHook = null,
         Func<int, CancellationToken, Task>? canonicalCommitBarrier = null,
-        Action<SessionSnapshot>? publishProjection = null,
+        Func<SessionSnapshot, Task>? publishProjection = null,
         Func<JsonObject?>? mainFields = null,
         Action? checkLifetime = null,
         Action<
             SessionSnapshot,
             IReadOnlyList<ArchiveMessageRecord>,
             IReadOnlyList<ArchiveBlockRecord>
-        >? archiveCommitted = null
+        >? archiveCommitted = null,
+        Foxwarm.Storage.IBlobStore? imageBlobs = null
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(agent);
         this.root = root;
-        Images = new(root);
+        Images = new(root, imageBlobs);
         this.authorityStageHook = authorityStageHook;
         this.sessionId = sessionId;
         this.agent = agent;
@@ -92,6 +93,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
     string ISessionAuthority.SessionId => sessionId;
     string ISessionAuthority.Agent => agent;
     Foxwarm.Images.ImageBlobStore ISessionAuthority.Images => Images;
+    IArchiveSession ISessionAuthority.Archive => archive;
 
     void ISessionAuthority.RebindIdentity(string sessionId, string agent) =>
         RebindIdentity(sessionId, agent);
@@ -120,6 +122,13 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
     }
 
     public string AuthorityPath => authorityFile.FilePath;
+
+    // The authority file holds the history; its size stands for it.
+    Task<long?> ISessionAuthority.PersistedHistoryBytesAsync(CancellationToken token)
+    {
+        var file = new FileInfo(AuthorityPath);
+        return Task.FromResult<long?>(file.Exists ? file.Length : null);
+    }
     public string ArchivePath => archive.DatabasePath;
     public DirectorySyncResult LastDirectorySyncResult => authorityFile.LastDirectorySyncResult;
     public SqliteArchiveMessageStore Archive => archive;
@@ -131,7 +140,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         return Task.CompletedTask;
     }
 
-    public Task CommitAsync(
+    public async Task CommitAsync(
         SessionSnapshot snapshot,
         SaveKind kind,
         CancellationToken cancellationToken = default
@@ -148,8 +157,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         {
             publicationError = error;
         }
-        PublishProjection(snapshot, publicationError);
-        return Task.CompletedTask;
+        await PublishProjectionAsync(snapshot, publicationError).ConfigureAwait(false);
     }
 
     public async Task CommitCanonicalAppendAsync(
@@ -225,7 +233,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
             if (published)
                 NotifyArchiveCommitted(stagedSnapshot, records, []);
         }
-        PublishProjection(stagedSnapshot, publicationError);
+        await PublishProjectionAsync(stagedSnapshot, publicationError).ConfigureAwait(false);
     }
 
     public async Task CommitCompactionAsync(
@@ -293,7 +301,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
             if (published)
                 NotifyArchiveCommitted(stagedSnapshot, records, newBlocks);
         }
-        PublishProjection(stagedSnapshot, publicationError);
+        await PublishProjectionAsync(stagedSnapshot, publicationError).ConfigureAwait(false);
     }
 
     private void NotifyArchiveCommitted(
@@ -310,7 +318,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         catch { }
     }
 
-    private void PublishProjection(
+    private async Task PublishProjectionAsync(
         SessionSnapshot snapshot,
         AuthorityCommittedException? publicationError
     )
@@ -318,7 +326,8 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         // Known publication still needs its normal projection attempt before reporting durability failure.
         try
         {
-            publishProjection?.Invoke(snapshot);
+            if (publishProjection is not null)
+                await publishProjection(snapshot).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -362,37 +371,12 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
                 );
             return null;
         }
-        foreach (var message in ((JsonArray)normalized["history"]!).OfType<JsonObject>())
-            await Images.ExternalizeMessageAsync(message, strict: false, cancellationToken);
-        var loaded = SessionAuthorityCodec.FromAuthority(normalized, sessionId);
-        foreach (var item in loaded.Queue)
-        {
-            if (item.Message is not null)
-                await Images.ExternalizeMessageAsync(
-                    item.Message,
-                    strict: false,
-                    cancellationToken
-                );
-            if (item.Parts is not null)
-            {
-                var wrapper = new JsonObject
-                {
-                    ["parts"] = new JsonArray(
-                        item.Parts.Select(part => (JsonNode)part.DeepClone()).ToArray()
-                    ),
-                };
-                await Images.ExternalizeMessageAsync(wrapper, strict: false, cancellationToken);
-                foreach (var (part, index) in item.Parts.Select((part, index) => (part, index)))
-                    if (wrapper["parts"] is JsonArray parts && parts.Count == item.Parts.Count)
-                    {
-                        part.Clear();
-                        foreach (var pair in parts[index]!.AsObject())
-                            part[pair.Key] = pair.Value?.DeepClone();
-                    }
-            }
-        }
-        await Images.ExternalizeTreeAsync(loaded.Meta, strict: false, cancellationToken);
-        return loaded;
+        return await SessionAuthorityIngress.FromNormalizedAsync(
+            Images,
+            normalized,
+            sessionId,
+            cancellationToken
+        );
     }
 
     private void ValidateBoundSnapshot(SessionSnapshot snapshot)

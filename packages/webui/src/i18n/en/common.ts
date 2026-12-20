@@ -19,6 +19,13 @@ export default {
   'common.copied': 'Copied',
   'common.copy': 'Copy',
   'common.save': 'Save',
+  'common.saving': 'Saving…',
+  'common.saved': 'Saved',
+  'common.unsavedChanges': 'Unsaved changes',
+  'common.delete': 'Delete',
+  'common.clearFilters': 'Clear filters',
   'common.close': 'Close',
   'common.refresh': 'Refresh',
+  'common.search': 'Search',
+  'common.noMatches': 'No matches',
 } as const

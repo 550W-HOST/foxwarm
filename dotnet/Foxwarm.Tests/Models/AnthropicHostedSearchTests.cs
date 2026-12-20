@@ -265,7 +265,7 @@ public sealed partial class AnthropicHostedSearchTests
                 new JsonObject
                 {
                     ["id"] = "wire",
-                    ["pricing"] = Obj("""{"cached":1,"input":2,"output":3}"""),
+                    ["pricing"] = Obj("""{"cached":1,"input":2,"output":3,"webSearchPerCall":0.01}"""),
                 }
             ),
         };
@@ -354,7 +354,7 @@ public sealed partial class AnthropicHostedSearchTests
                 40000
             );
             Assert.Equal(
-                (20 + 300010 * 2 + 40 * 3) / 1_000_000d,
+                (20 + 300010 * 2 + 40 * 3) / 1_000_000d + .02,
                 finalUsage["cost"]!.GetValue<double>(),
                 9
             );

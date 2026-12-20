@@ -191,18 +191,18 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
       : loadError && !detail ? <p role="alert" className="text-sm text-fw-danger">{loadError}</p>
       : proposal && preview && <>
         <h4 className="tasks-detail-title" data-proposal-rule><ProposalText text={proposal.rule} /></h4>
-        <p className="text-sm text-fw-text-muted"><ProposalText text={proposal.reason} /></p>
+        {proposal.reason !== proposal.rule && <p className="text-sm text-fw-text-muted"><ProposalText text={proposal.reason} /></p>}
         {notice && <p role="status" className="proposals-banner" data-tone={notice.tone} data-proposal-notice>{notice.text}</p>}
         {undecided && preview.state === 'rebase' && <p className="proposals-banner" data-tone="warning" data-proposal-preview="rebase">{t('proposals.preview.rebase')}</p>}
         {undecided && preview.state === 'stale' && <p className="proposals-banner" data-tone="danger" data-proposal-preview="stale">{t('proposals.preview.stale')}{preview.message ? <span className="mt-1 block text-xs opacity-80">{preview.message}</span> : null}</p>}
         <dl className="mt-4 space-y-3 text-sm">
           <div><dt className="mb-1 text-xs text-fw-text-muted">{proposal.kind === 'note' ? t('proposals.field.about') : t('proposals.field.target')}</dt>
             <dd className="break-words [overflow-wrap:anywhere]">{proposal.kind === 'note' ? proposal.target.about : proposal.targetLabel}
-              {onOpenAgent && <> · <button type="button" className="proposals-link" onClick={() => onOpenAgent(proposal.targetAgent)}>{proposal.targetAgent}</button></>}</dd></div>
+              {proposal.targetAgent === '@skills' ? <> · {t('proposals.sharedSkills')}</> : onOpenAgent && <> · <button type="button" className="proposals-link" onClick={() => onOpenAgent(proposal.targetAgent)}>{proposal.targetAgent}</button></>}</dd></div>
           {proposal.kind !== 'note' && <div><dt className="mb-1 text-xs text-fw-text-muted">{t('proposals.field.reaches')}</dt>
             <dd data-proposal-reaches>{detail.reaches ? detail.reaches.join(', ') : t('proposals.reaches.everyAgent')}</dd></div>}
           <div><dt className="mb-1 text-xs text-fw-text-muted">{t('proposals.field.from')}</dt>
-            <dd>{proposal.source === 'facts' ? t('proposals.source.facts') : t('proposals.source.review')}
+            <dd>{proposal.source === 'direct' ? t('proposals.source.direct') : proposal.source === 'facts' ? t('proposals.source.facts') : t('proposals.source.review')}
               {proposal.sourceSessionId ? <> · <SessionLink sessionId={proposal.sourceSessionId} onOpenSession={onOpenSession} /></> : null}
               <span className="block text-xs text-fw-text-muted">{formatDateTime(proposal.createdAt)}
                 {proposal.occurrences && proposal.occurrences.length > 0 ? ' · ' + t('proposals.proposedAgain', { count: proposal.occurrences.length }) : ''}</span></dd></div>

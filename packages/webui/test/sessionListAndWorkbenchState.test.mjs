@@ -57,7 +57,7 @@ test('workbench normalization ignores and removes legacy tab pinned state', asyn
   assert.equal(normalized.tabsById['vscode-web:master'].title, 'Code · master')
 })
 
-test('workbench normalization persists System, Setup, Logs and Tasks tabs and folds a saved Nodes tab into System', async () => {
+test('workbench normalization preserves positions and selection of old pages as Management tabs', async () => {
   const { normalizePersistedWorkbenchState } = await loadTypeScriptModule('../src/workbench/utils.ts')
   const normalized = normalizePersistedWorkbenchState({
     version: 4,
@@ -77,16 +77,30 @@ test('workbench normalization persists System, Setup, Logs and Tasks tabs and fo
     focusedPaneId: 'pane-system',
   })
 
-  // An existing System tab absorbs the former Nodes page.
-  assert.deepEqual(normalized.root.tabIds, ['system:agents', 'system:setup', 'system:logs', 'system:tasks'])
-  assert.equal(normalized.root.activeTabId, 'system:setup')
-  assert.deepEqual(normalized.tabsById['system:agents'], { id: 'system:agents', type: 'agents', title: 'System' })
-  assert.equal(normalized.tabsById['system:setup'].type, 'setup')
-  assert.equal(normalized.tabsById['system:logs'].type, 'logs')
-  assert.equal(normalized.tabsById['system:tasks'].type, 'tasks')
-  assert.equal(normalized.tabsById['system:nodes'], undefined)
+  assert.deepEqual(normalized.root.tabIds, ['system:agents', 'manage:appearance', 'manage:logs', 'manage:tasks', 'manage:nodes'])
+  assert.equal(normalized.root.activeTabId, 'manage:appearance')
+  assert.equal(normalized.tabsById['system:agents'].type, 'agents')
+  for (const section of ['appearance', 'logs', 'tasks', 'nodes']) {
+    const tab = normalized.tabsById[`manage:${section}`]
+    assert.equal(tab.type, 'manage')
+    assert.equal(tab.section, section)
+  }
+  assert.deepEqual(normalizePersistedWorkbenchState(normalized), normalized)
 
-  // Without one, the Nodes tab becomes the System tab on its Nodes section, in the same place.
+  const both = normalizePersistedWorkbenchState({
+    version: 4,
+    tabsById: {
+      'system:agents': { id: 'system:agents', type: 'agents', title: 'System', section: 'nodes' },
+      'system:nodes': { id: 'system:nodes', type: 'nodes', title: 'Nodes' },
+    },
+    root: { id: 'pane', kind: 'pane', tabIds: ['system:agents', 'system:nodes'], activeTabId: 'system:nodes' },
+    focusedPaneId: 'pane',
+  })
+  assert.equal(both.tabsById['system:agents'].section, 'overview')
+  assert.equal(both.root.activeTabId, 'manage:nodes')
+  assert.equal(both.tabsById['manage:nodes'].section, 'nodes')
+
+  // Without one, the Nodes tab becomes the center on its Nodes section, in the same place.
   const nodesOnly = normalizePersistedWorkbenchState({
     version: 4,
     tabsById: {
@@ -102,10 +116,29 @@ test('workbench normalization persists System, Setup, Logs and Tasks tabs and fo
     focusedPaneId: 'right',
   })
   assert.deepEqual(nodesOnly.root.children.map(child => [child.id, child.tabIds, child.activeTabId, child.collapsed]), [['left', ['chat:a'], 'chat:a', false], ['right', ['system:agents'], 'system:agents', true]])
-  assert.deepEqual(nodesOnly.tabsById['system:agents'], { id: 'system:agents', type: 'agents', title: 'System', section: 'nodes' })
+  assert.deepEqual(nodesOnly.tabsById['system:agents'], { id: 'system:agents', type: 'agents', title: 'Management', section: 'nodes' })
   assert.equal(nodesOnly.focusedPaneId, 'right')
   // Written state is already in the new form.
   assert.deepEqual(normalizePersistedWorkbenchState(nodesOnly), nodesOnly)
+})
+
+test('saved General locations reopen as one Appearance section', async () => {
+  const { normalizePersistedWorkbenchState } = await loadTypeScriptModule('../src/workbench/utils.ts')
+  const normalize = (...tabs) => normalizePersistedWorkbenchState({
+    version: 4, tabsById: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    root: { id: 'pane', kind: 'pane', tabIds: tabs.map(tab => tab.id), activeTabId: tabs[0].id },
+    focusedPaneId: 'pane',
+  })
+  const center = { id: 'system:agents', type: 'agents', title: 'Management', section: 'general' }
+  const general = { id: 'manage:general', type: 'manage', title: 'General', section: 'general' }
+  const appearance = { id: 'manage:appearance', type: 'manage', title: 'Appearance', section: 'appearance' }
+  assert.equal(normalize(center).tabsById[center.id].section, 'appearance')
+  const migrated = normalize(general)
+  assert.equal(migrated.root.activeTabId, appearance.id)
+  assert.equal(migrated.tabsById[appearance.id].section, 'appearance')
+  assert.deepEqual(normalizePersistedWorkbenchState(migrated), migrated)
+  assert.deepEqual(normalize(general, appearance).root.tabIds, [appearance.id])
+  assert.equal(normalize(center, appearance).tabsById[center.id].section, 'overview')
 })
 
 test('overlapping global session refreshes cannot let an older response hide a new child', async () => {

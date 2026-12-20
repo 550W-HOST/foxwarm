@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
+using Foxwarm.Net;
 using Foxwarm.Secrets;
 using Foxwarm.Sessions;
 using Microsoft.Extensions.Configuration;
@@ -61,7 +62,7 @@ internal sealed partial class FoxwarmTraces : IDisposable
         }
     }
 
-    internal static FoxwarmTraces? Open(ModelConfiguration configuration)
+    internal static FoxwarmTraces? Open(ModelConfiguration configuration, EgressPolicy egress)
     {
         var app = configuration.AppConfiguration;
         if (OtlpConfiguration.Capture(app) is not { Enabled: true } config)
@@ -96,16 +97,16 @@ internal sealed partial class FoxwarmTraces : IDisposable
         if (missing.Count != 0)
         {
             Console.Error.WriteLine(
-                "OTLP tracing disabled because a header secret is unavailable. Check Setup and restart Main."
+                "OTLP tracing disabled because a header secret is unavailable. Check Management Center › Secrets and restart the Main server."
             );
             return null;
         }
-        var http = new HttpClient(
-            new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }
-        )
-        {
-            Timeout = TimeSpan.FromSeconds(3),
-        };
+        var http = EgressHttp.Client(
+            egress,
+            EgressPurpose.Telemetry,
+            new() { AllowAutoRedirect = false, UseCookies = false },
+            timeout: TimeSpan.FromSeconds(3)
+        );
         try
         {
             foreach (var name in config.Headers.Keys)

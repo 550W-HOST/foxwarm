@@ -54,32 +54,48 @@ internal sealed partial class SessionListQueries
     private JsonObject[] Persisted(string[] ids) =>
         ids.Chunk(200).SelectMany(chunk => Catalog.GetMany(chunk)).ToArray();
 
-    public JsonObject GlobalSummary()
+    public async Task<JsonObject> GlobalSummaryAsync()
     {
-        var summary = Catalog.Summary(out var costCount);
+        if (visible is not null) return Summary([.. visible.Values]);
+        var (summary, costCount) = await Catalog.QueryAsync(() => (Catalog.Summary(out var count), count));
         var local = runtime.LocalProjections();
-        var live = runtime.Projections(local.Select(Id).ToArray());
-        AdjustSummary(summary, live, Persisted(live.Select(Id).ToArray()), costCount);
+        var live = await runtime.ProjectionsAsync(local.Select(Id).ToArray());
+        AdjustSummary(summary, live, await Catalog.QueryAsync(() => Persisted(live.Select(Id).ToArray())), costCount);
         return summary;
     }
 
-    public JsonArray AgentCounts() => Catalog.AgentCounts();
+    public Task<JsonArray> AgentCountsAsync() => visible is null ? Catalog.QueryAsync(Catalog.AgentCounts) : Task.FromResult(Counts("agent"));
 
-    public JsonArray NodeCounts() => Catalog.NodeCounts();
+    public Task<JsonArray> NodeCountsAsync() => visible is null ? Catalog.QueryAsync(Catalog.NodeCounts) : Task.FromResult(Counts("node"));
 
-    public Dictionary<string, int> DescendantActivity(string[] ids)
+    public Task<Dictionary<string, DescendantActivity>> DescendantActivityAsync(string[] ids)
     {
         var local = runtime.LocalProjections();
+        if (visible is not null)
+            return Task.FromResult(ids.Distinct().ToDictionary(id => id, id => new DescendantActivity(
+                Descendants(id).Count(row => row.Busy), Descendants(id).Count(row => row.Waiting))));
         var busy = local.Where(row => SessionCatalog.Flag(row["busy"])).Select(Id).ToArray();
+        // An open question or pending approval: the Session waits for the user.
+        var waiting = local
+            .Where(row => (SessionCatalog.Number(row["meta"]?["questions"]?["open"]) ?? 0) > 0)
+            .Select(Id)
+            .ToArray();
         // Every busy Main-local owner is maintained in the visible overlay; no owner scan.
-        return Catalog.BusyDescendants(ids.Distinct(StringComparer.Ordinal).ToArray(), busy);
+        return Catalog.QueryAsync(() =>
+            Catalog.DescendantActivity(
+                ids.Distinct(StringComparer.Ordinal).ToArray(),
+                busy,
+                waiting,
+                local.Select(Id).ToArray()
+            )
+        );
     }
 
-    public JsonObject Descendants(string requested, int limit, int offset = 0)
+    public async Task<JsonObject> DescendantsAsync(string requested, int limit, int offset = 0)
     {
-        var resolution = Catalog.Resolve(requested);
+        var resolution = await Catalog.QueryAsync(() => Catalog.Resolve(requested));
         var kind = SessionCatalog.Text(resolution["kind"]);
-        if (kind == "missing")
+        if (kind == "missing" || visible is not null && !visible.ContainsKey(SessionCatalog.Text(resolution["sessionId"]) ?? ""))
             throw new SessionListQueryException("SESSION_NOT_FOUND", "Session not found.");
         if (kind == "ambiguous")
             throw new SessionListQueryException(
@@ -87,13 +103,23 @@ internal sealed partial class SessionListQueries
                 "Session alias is ambiguous."
             );
         var id = SessionCatalog.Text(resolution["sessionId"])!;
-        var baseRows = Catalog.Descendants(id, limit, offset);
-        var projections = runtime.Projections(baseRows.Rows.Select(Id).ToArray(), true);
-        var descendants = Catalog.FilterDescendants(id, projections.Select(Id).ToArray());
+        if (visible is not null)
+        {
+            var rows = Descendants(id).OrderByDescending(row => row.Activity).ThenBy(row => row.Id).ToArray();
+            var summary = Summary(rows);
+            summary["version"] = 1;
+            summary["sessionId"] = id;
+            summary["previewOnly"] = true;
+            summary["sessions"] = Array(await PresentAsync(rows.Skip(offset).Take(limit).Select(row => row.Id).ToArray()));
+            return summary;
+        }
+        var baseRows = await Catalog.QueryAsync(() => Catalog.Descendants(id, limit, offset));
+        var projections = await runtime.ProjectionsAsync(baseRows.Rows.Select(Id).ToArray(), true);
+        var descendants = await Catalog.QueryAsync(() => Catalog.FilterDescendants(id, projections.Select(Id).ToArray()));
         AdjustSummary(
             baseRows.Summary,
             projections.Where(row => descendants.Contains(Id(row))).ToArray(),
-            Persisted(descendants.ToArray()),
+            await Catalog.QueryAsync(() => Persisted(descendants.ToArray())),
             baseRows.CostCount
         );
         var previewIds = baseRows.Rows.Select(Id).ToHashSet(StringComparer.Ordinal);
@@ -113,7 +139,7 @@ internal sealed partial class SessionListQueries
     /// `topics` keeps Simple mode's topics (the default Agent's top-level, unarchived Sessions)
     /// and matches their display names only.
     /// </summary>
-    public JsonObject Search(
+    public async Task<JsonObject> SearchAsync(
         string query,
         int limit,
         int offset = 0,
@@ -121,18 +147,17 @@ internal sealed partial class SessionListQueries
         bool topics = false
     )
     {
-        var rows = runtime.SearchRows();
+        var rows = searchable ?? await runtime.SearchRowsAsync();
         IEnumerable<SessionSearchRow> candidates = rows;
         if (agent is not null)
             candidates = candidates.Where(row => row.Agent == agent);
         if (topics)
             candidates = candidates.Where(row =>
-                row.Agent == WebUiMode.DefaultAgent && row.ParentSessionId is null && !row.Archived
+                (visible is not null || row.Agent == WebUiMode.DefaultAgent) && row.ParentSessionId is null && !row.Archived
             );
         var ranked = SessionSearch.Rank(candidates, query, nameOnly: topics);
         var page = ranked.Skip(offset).Take(limit).ToArray();
-        var projected = runtime
-            .Projections(page.Select(match => match.Row.Id).ToArray())
+        var projected = (await PresentAsync(page.Select(match => match.Row.Id).ToArray()))
             .ToDictionary(Id, StringComparer.Ordinal);
         var byId = rows.ToDictionary(row => row.Id, StringComparer.Ordinal);
         var matches = new JsonObject();

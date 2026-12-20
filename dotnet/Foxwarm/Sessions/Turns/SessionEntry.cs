@@ -72,6 +72,8 @@ public sealed class SessionEntry
     internal Func<Foxwarm.Models.ModelRetryEvent, bool, bool, Task>? RetryPresented { get; set; }
     internal Func<IDisposable>? MutationAdmission { get; set; }
     internal Func<IDisposable>? InputAdmission { get; set; }
+    internal Func<bool>? PauseTurns { get; set; }
+    internal bool TurnsPaused => PauseTurns?.Invoke() == true;
 
     internal IDisposable? AdmitMutation()
     {
@@ -83,10 +85,65 @@ public sealed class SessionEntry
 
     private static readonly AsyncLocal<TurnScope?> currentTurn = new();
 
-    private sealed class TurnScope(SessionEntry entry, TurnScope? previous) : IDisposable
+    internal sealed class TurnScope(SessionEntry entry, TurnScope? previous) : IDisposable
     {
         internal readonly SessionEntry Entry = entry;
         internal volatile bool Active = true;
+        private IDisposable? slot;
+        private int users;
+        private bool ownerReleased;
+
+        internal void AttachSlot(IDisposable admitted)
+        {
+            lock (this)
+            {
+                slot = admitted;
+                users = 1;
+            }
+        }
+
+        internal IDisposable? BorrowSlot()
+        {
+            lock (this)
+            {
+                if (ownerReleased || slot is null)
+                    return null;
+                users++;
+                return new Borrow(this);
+            }
+        }
+
+        internal void ReleaseOwnerSlot()
+        {
+            lock (this)
+            {
+                if (ownerReleased || slot is null)
+                    return;
+                ownerReleased = true;
+                ReleaseSlot();
+            }
+        }
+
+        private void ReleaseSlot()
+        {
+            if (--users == 0)
+            {
+                slot!.Dispose();
+                slot = null;
+            }
+        }
+
+        private sealed class Borrow(TurnScope scope) : IDisposable
+        {
+            private TurnScope? held = scope;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref held, null) is { } owner)
+                    lock (owner)
+                        owner.ReleaseSlot();
+            }
+        }
 
         public void Dispose()
         {
@@ -95,18 +152,24 @@ public sealed class SessionEntry
         }
     }
 
-    internal IDisposable EnterTurnScope()
+    internal TurnScope EnterTurnScope()
     {
         var scope = new TurnScope(this, currentTurn.Value);
         currentTurn.Value = scope;
         return scope;
     }
 
+    internal IDisposable? BorrowTurnSlot() =>
+        currentTurn.Value is { Active: true } scope && ReferenceEquals(scope.Entry, this)
+            ? scope.BorrowSlot() : null;
+
     internal bool CanSettleDuringShutdown =>
         currentTurn.Value is { Active: true } scope && ReferenceEquals(scope.Entry, this);
 
+
     public SessionState State { get; }
     public SessionSaveLane SaveLane { get; }
+    internal SessionForeground Foreground { get; }
     public int BestEffortFailureCount => Volatile.Read(ref bestEffortFailures);
     public int ProcessorClaimCount => Volatile.Read(ref processorClaimCount);
     public int PostCommitNotificationFailureCount =>
@@ -117,6 +180,9 @@ public sealed class SessionEntry
     public Action<SessionSnapshot>? Committed { get; set; }
     internal Action<IReadOnlyList<JsonObject>>? HistoryAppended { get; set; }
     internal Action<SessionSnapshot, IReadOnlyList<JsonObject>>? QueueHistoryAppended { get; set; }
+
+    /// <summary>Queued input rows committed to history, by a turn or by a stop.</summary>
+    internal Action<IReadOnlyList<JsonObject>>? QueuedInputsAppended { get; set; }
     internal Func<Action>? CaptureForegroundRelease { get; set; }
 
     public SessionEntry(
@@ -126,6 +192,7 @@ public sealed class SessionEntry
     )
     {
         State = state;
+        Foreground = new(this);
         SaveLane = new SessionSaveLane(this, store, migrateGoal);
     }
 
@@ -185,13 +252,23 @@ public sealed class SessionEntry
         return TryClaimAdmittedProcessor();
     }
 
-    internal bool TryClaimAdmittedProcessor()
+    internal bool TryClaimAdmittedProcessor(bool finishCompact = false, bool ordinary = false)
     {
         lock (stateGate)
         {
-            if (historyMutation != 0 || Interlocked.CompareExchange(ref processorClaim, 1, 0) != 0)
+            if (historyMutation != 0 || !Foreground.CanClaim(ordinary)
+                || Interlocked.CompareExchange(ref processorClaim, 1, 0) != 0)
                 return false;
+            // Publish the claim before checking the pause. A concurrent drain then
+            // sees this processor or we leave the input for recovery. Stop still
+            // needs a processor to finalize its previously accepted cancellation.
+            if (TurnsPaused && !State.Stopping && !finishCompact)
+            {
+                ReleaseProcessor();
+                return false;
+            }
             Interlocked.Increment(ref processorClaimCount);
+            Foreground.Claimed();
             return true;
         }
     }
@@ -359,6 +436,7 @@ public sealed class SessionEntry
             if (idle)
                 return null;
             State.Stopping = true;
+            Foreground.Stopping();
             if (runQueued)
                 State.Meta["runQueuedAfterStop"] = true;
             else

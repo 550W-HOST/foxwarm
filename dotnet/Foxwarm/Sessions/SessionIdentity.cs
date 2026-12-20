@@ -50,6 +50,6 @@ public static partial class SessionIdentity
         return agent == "main" ? sessionName : agent + "/" + sessionName;
     }
 
-    [GeneratedRegex("^[a-zA-Z0-9_-]+$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-zA-Z0-9_-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex AgentName();
 }

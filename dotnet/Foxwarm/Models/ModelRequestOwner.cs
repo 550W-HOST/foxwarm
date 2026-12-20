@@ -9,10 +9,13 @@ internal sealed class ModelRequestOwner(
     HttpClient http,
     ResponsesClientOptions defaults,
     ModelRouting routing,
+    // The runtime's egress policy for HTTP model requests; file mode passes
+    // EgressPolicy.Unguarded. The WebSocket transport carries the same runtime's policy.
+    Foxwarm.Net.EgressPolicy egress,
     Func<int, CancellationToken, Task>? delay = null,
     ResponsesWsTransport? websockets = null,
     Foxwarm.Images.ImageBlobStore? images = null,
-    LlmRequestJournalStore? journal = null,
+    ILlmJournalStore? journal = null,
     ModelInteractionDiagnostics? diagnostics = null,
     Func<string, IReadOnlyList<int>>? retryIntervals = null,
     Foxwarm.Secrets.InstanceSecrets? secrets = null,
@@ -50,7 +53,10 @@ internal sealed class ModelRequestOwner(
         string? RawEffort,
         ConcreteHostModel Route,
         ModelRouting.Request? Routing
-    );
+    )
+    {
+        internal bool RequireWebSearch { get; init; }
+    }
 
     internal CapturedRequest Capture(HostModels catalog, string routeKey, string? rawEffort)
     {
@@ -216,6 +222,11 @@ internal sealed class ModelRequestOwner(
         Task manifestCompletion = Task.CompletedTask;
         var interaction = diagnostics?.Begin(journalIteration);
         bool? redactionRequired = null;
+        // Targets this request's local policies refused: never retried, not counted against
+        // their route health, passed over like ineligible ones.
+        var refused = new HashSet<string>(StringComparer.Ordinal);
+        // The latest refusal, which ends the request if no admissible target is left.
+        ModelRetryEvent? lastRefusal = null;
         // The attempt in progress was reported to Overview (counted, and a flight when watched);
         // its end is reported once. Attempts that never reached the prepared stage aren't.
         var overviewOpen = false;
@@ -254,11 +265,17 @@ internal sealed class ModelRequestOwner(
                     explicitSelectionChanged = true;
                     interaction = diagnostics?.Begin(journalIteration);
                     requestStarted = null;
+                    // The replaced request is over: its start data goes.
+                    EndJournalRequest(journal, journalRequestId);
                     journalRequestId = null;
                     journalAttempt = 0;
                 }
                 if (explicitSelectionChanged)
+                {
                     redactionRequired = null;
+                    refused.Clear();
+                    lastRefusal = null;
+                }
                 // Route health is shared by every Session. When a failover route's primary
                 // target redacts, every request on it admits only redacting targets from its
                 // first attempt, so a cooling primary never starts a request on a plain one.
@@ -269,8 +286,12 @@ internal sealed class ModelRequestOwner(
                 )
                     redactionRequired = true;
                 var redactingCatalog = catalog;
-                Func<string, bool>? eligible =
+                Func<string, bool>? redacting =
                     redactionRequired == true ? target => Redacts(redactingCatalog, target) : null;
+                Func<string, bool>? eligible =
+                    refused.Count == 0
+                        ? redacting
+                        : target => !refused.Contains(target) && redacting?.Invoke(target) != false;
                 var selection = request is null
                     ? null
                     : routing.Select(request, cacheKey, eligible);
@@ -287,6 +308,17 @@ internal sealed class ModelRequestOwner(
                 redactionRequired ??=
                     leaf.Configuration["textRedaction"] is JsonObject started
                     && TextRedactionOptions.FromResolved(started) is not null;
+                // Selection falls back to an ineligible target when nothing else is left (route
+                // health can also change between the refusal and this selection): a refused
+                // target is never tried again, the request ends with its refusal.
+                if (refused.Contains(leaf.Key) && lastRefusal is { } ended)
+                    throw new ModelRequestException(
+                        ended.Platform is not null
+                            ? ended.Reason
+                            : $"API request failed after {ended.Attempt} attempts: {ended.Reason}",
+                        ended with { NextAttempt = null, DelayMs = null, Final = true },
+                        scope
+                    );
                 if (redactionRequired == true && !Redacts(catalog, leaf.Key))
                     throw new ModelPreparationException(
                         string.Format(RedactionFailoverRefused, leaf.Key)
@@ -295,7 +327,7 @@ internal sealed class ModelRequestOwner(
                     scope == ModelRequestScope.Canonical && journalPurpose == "normal-turn"
                         ? threads.Begin(leaf, sessionId, cacheKey)
                         : null;
-                catalog.RequireSecrets(leaf);
+                leaf.RequireSecrets();
                 var effort =
                     rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
                         ? rawEffort
@@ -315,6 +347,8 @@ internal sealed class ModelRequestOwner(
                         interaction = diagnostics?.Begin(journalIteration);
                         // An adoption notice refreshes journal input, but the same
                         // response still includes elapsed retries and failover.
+                        // The replaced request is over: its start data goes.
+                        EndJournalRequest(journal, journalRequestId);
                         journalRequestId = null;
                         journalAttempt = 0;
                     }
@@ -387,6 +421,20 @@ internal sealed class ModelRequestOwner(
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
+                if (leaf.IsPlatform && catalog.PlatformBudget is { } budget)
+                {
+                    // Observe terminal wire usage before conversion, local validation and cancellation:
+                    // even a failed or empty response can have billed tokens. One debit per attempt.
+                    var settled = false;
+                    options = options with { ReportPlatformUsage = raw =>
+                    {
+                        if (settled) return;
+                        settled = true;
+                        var usage = ResponsesCanonicalConverter.ResponseUsage(raw);
+                        var priced = ModelUsageCost.Complete(leaf, new ChatResult(null, usage));
+                        if (SessionWait.Number(priced?["cost"]) is { } cost) budget.Settle((decimal)cost);
+                    } };
+                }
                 options = options with
                 {
                     MessageThread = thread,
@@ -529,6 +577,11 @@ internal sealed class ModelRequestOwner(
                         options.TextRedaction is not null && traces?.NeedsWireResult == true,
                     AttemptPrepared = async payload =>
                     {
+                        // Check the selected attempt's final tools, including extraFields overrides.
+                        if (captured.RequireWebSearch && !DeclaresWebSearch(leaf, payload))
+                            throw new ModelPreparationException(
+                                "Web search is unavailable. In models.yaml, set the web-search alias under providers to a model with native web search enabled (webSearch: true)."
+                            );
                         // Serializers call this only after the complete semantic body exists.
                         // A cancelled plan still records its durable start/abort, without a new notice.
                         if (!cancellationToken.IsCancellationRequested)
@@ -760,6 +813,19 @@ internal sealed class ModelRequestOwner(
                     options.HistoryCompatibility,
                     websocket: leaf.ProviderType == "openai-ws"
                 );
+                var sizeAware = scope != ModelRequestScope.LowLevel && leaf.ProviderType != "anthropic";
+                if (sizeAware)
+                    options = options with { WireSize = new() };
+                var historyOverridden = sizeAware && options.ExtraFields?.ContainsKey(
+                    leaf.ProviderType == "openai-completions" ? "messages" : "input"
+                ) == true;
+                var imageBudget = sizeAware && images is not null && !historyOverridden
+                    ? new Foxwarm.Images.ImageRequestBudget(
+                        leaf.MaxRequestImageBytes,
+                        leaf.MaxRequestImages,
+                        plannerHistory?.OmitImages == true
+                    )
+                    : null;
                 if (images is not null)
                 {
                     try
@@ -775,7 +841,8 @@ internal sealed class ModelRequestOwner(
                             concreteModelId: leaf.Key,
                             compatibility: options.HistoryCompatibility,
                             imageInput: leaf.ImageInput,
-                            audioInput: leaf.AudioInput
+                            audioInput: leaf.AudioInput,
+                            imageBudget: imageBudget
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)
@@ -789,6 +856,7 @@ internal sealed class ModelRequestOwner(
                     leaf,
                     options,
                     providerCache,
+                    egress,
                     // Only a watched attempt reports its first output: the first text, reasoning
                     // or tool call, not an empty output item.
                     progress is null || Overview is not { Active: true } feed
@@ -816,10 +884,14 @@ internal sealed class ModelRequestOwner(
                 cancellationToken.ThrowIfCancellationRequested();
                 ModelAttemptFailure failure;
                 string? sizeDiagnostic = null;
+                var bodyLimit = false;
                 ChatResult? result = null;
                 var succeeded = false;
                 try
                 {
+                    if (leaf.IsPlatform)
+                        await (catalog.PlatformBudget ?? throw new ModelPreparationException("Platform model budget is unavailable."))
+                            .AdmitAsync(cancellationToken).ConfigureAwait(false);
                     requestStarted ??= Stopwatch.GetTimestamp();
                     result = await service.ChatAsync(sessionId, prepared, cancellationToken);
                     if (!result.ConfirmedSteeringParent)
@@ -852,6 +924,10 @@ internal sealed class ModelRequestOwner(
                         error.Retryable,
                         false
                     );
+                }
+                catch (ModelAttemptFailure error) when (error.Platform is not null)
+                {
+                    failure = error;
                 }
                 catch (Exception) when (!attemptPrepared)
                 {
@@ -889,6 +965,16 @@ internal sealed class ModelRequestOwner(
                     failure = error switch
                     {
                         ModelAttemptFailure known => known,
+                        OpenAiResponsesTerminalException { TerminalKind: "response.incomplete" } incomplete =>
+                            new ModelAttemptFailure(error.Message, "request-error", true, true)
+                            {
+                                Stop = SessionWait.Text((incomplete.Details?["incomplete_details"] as JsonObject)?["reason"]) switch
+                                {
+                                    "max_output_tokens" => ModelStop.MaxTokens,
+                                    "content_filter" => ModelStop.Refusal,
+                                    _ => null,
+                                },
+                            },
                         ResponsesHttpException response => ModelAttemptFailure.Http(
                             (int)response.StatusCode!,
                             response.ClassificationBody
@@ -899,13 +985,27 @@ internal sealed class ModelRequestOwner(
                             true,
                             true
                         ),
+                        // A blocked address stays blocked: no retry, and the reason is kept.
+                        _ when Foxwarm.Net.EgressDeniedException.Find(error) is { } denied =>
+                            ModelAttemptFailure.Refused(denied),
+                        _ when Foxwarm.Net.EgressCertificateException.Find(error) is { } chain =>
+                            new ModelAttemptFailure(chain.Message, "request-error", true, true),
                         _ => new ModelAttemptFailure(error.Message, "request-error", true, true),
                     };
                     FoxwarmTraces.End(attemptSpan, "failed", failure.Kind);
+                    var limitCode = sizeAware ? RequestSizeDiagnostics.LimitCode(error) : null;
+                    bodyLimit = sizeAware && failure.Cause is null
+                        && (failure.Status == "413" || limitCode is not null and not "too_many_images");
+                    if (bodyLimit && (failure.Retryable || failure.Countable))
+                        failure = new ModelAttemptFailure(
+                            failure.Message, failure.Kind, false, false, failure.Status
+                        );
                     if (
                         journalPurpose == "compact-plan"
+                        || limitCode is not null
                         || RequestSizeDiagnostics.IsSizeFailure(failure)
                     )
+                    {
                         sizeDiagnostic = RequestSizeDiagnostics.Breakdown(
                             instructions,
                             requestDefaults.Instructions,
@@ -913,6 +1013,11 @@ internal sealed class ModelRequestOwner(
                             history,
                             ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
+                        if (options.WireSize is { } wire)
+                            sizeDiagnostic += RequestSizeDiagnostics.Details(
+                                wire, imageBudget, plannerHistory, failure.Status, limitCode
+                            );
+                    }
                     await RecordFailedAttemptAsync(
                         "failure",
                         new JsonObject
@@ -933,15 +1038,20 @@ internal sealed class ModelRequestOwner(
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (
-                    plannerHistory?.IncludesTail == true
+                    plannerHistory is not null
+                    && !historyOverridden
                     && failure.Cause is null
                     && failure.Kind != "text-redaction"
-                    && RequestSizeDiagnostics.IsSizeFailure(failure)
+                    && (
+                        plannerHistory.IncludesTail
+                            && (bodyLimit || RequestSizeDiagnostics.IsSizeFailure(failure))
+                        || bodyLimit && imageBudget is { LabelsOnly: false, HasImages: true }
+                    )
                 )
                 {
                     // Preserve the route and redaction requirement. The rejected input is already
-                    // journaled; the next physical attempt needs a manifest for the shorter form.
-                    history = plannerHistory.OmitTail();
+                    // journaled. Dropping the tail alone could bring older images back into view.
+                    history = plannerHistory.OmitTail(omitImages: bodyLimit);
                     journalRequestId = null;
                     journalAttempt = 0;
                     if (attempt == maxAttempts)
@@ -970,8 +1080,27 @@ internal sealed class ModelRequestOwner(
                         || routing.Select(request!, cacheKey, eligible).TargetKey
                             != selection!.TargetKey
                     );
+                // A refused target is final for this request; a failover route moves on to
+                // another eligible target without waiting.
+                if (failure.PolicyRefusal)
+                {
+                    refused.Add(leaf.Key);
+                    if (failure.Platform is not null && request is not null)
+                        refused.UnionWith(request.Targets.Where(target => catalog.Resolve(target).IsPlatform));
+                    // The redaction requirement as this leaf settled it, not as it stood
+                    // before selection: an alternative must satisfy both conditions.
+                    var requireRedaction = redactionRequired == true;
+                    var refusalCatalog = catalog;
+                    bool Admissible(string target) =>
+                        !refused.Contains(target) && (!requireRedaction || Redacts(refusalCatalog, target));
+                    failsOver =
+                        request is not null
+                        && routing.Select(request, cacheKey, Admissible) is { } alternative
+                        && Admissible(alternative.TargetKey);
+                }
                 var final =
-                    !failure.Retryable
+                    failure.PolicyRefusal ? !failsOver || attempt == maxAttempts
+                    : !failure.Retryable
                     || terminalTarget
                     || attempt == maxAttempts
                     || cause is not null && !failsOver;
@@ -982,14 +1111,15 @@ internal sealed class ModelRequestOwner(
                     retry: !final,
                     cooldown: routed?.EnteredCooldown == true
                 );
-                var reason =
-                    ModelAttemptFailure.Summary(
+                var reason = failure.Platform is not null
+                    ? failure.Message
+                    : ModelAttemptFailure.Summary(
                         ConfiguredModelRequests.SafeReason(failure.Message, leaf)
                     ) + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic);
                 var explanation = cause is null
                     ? null
                     : ModelAttemptFailure.ConfigurationExplanation(cause, leaf);
-                var retryDelay = final
+                var retryDelay = final || failure.PolicyRefusal
                     ? 0
                     : RetryDelay(
                         attempt,
@@ -1010,8 +1140,13 @@ internal sealed class ModelRequestOwner(
                     final,
                     cause,
                     explanation,
-                    backoff?.Id
+                    backoff?.Id,
+                    failure.Platform is { } platform
+                        ? platform with { HasOwnModels = catalog.All.Any(m => !m.IsVirtual && !m.IsPlatform) }
+                        : null
                 );
+                if (failure.PolicyRefusal)
+                    lastRefusal = value;
                 var delivered = false;
                 if (retry is not null)
                 {
@@ -1032,13 +1167,14 @@ internal sealed class ModelRequestOwner(
                 cancellationToken.ThrowIfCancellationRequested();
                 if (final)
                     throw new ModelRequestException(
-                        value.ConfigurationMessage()
+                        value.UserMessage()
                             ?? $"API request failed after {attempt} attempts: {reason}",
                         value,
                         scope
                     )
                     {
                         TerminalNoticeDelivered = delivered,
+                        Stop = failure.Stop,
                     };
                 try
                 {
@@ -1062,6 +1198,8 @@ internal sealed class ModelRequestOwner(
                         history = updated;
                         interaction = diagnostics?.Begin(journalIteration);
                         requestStarted = null;
+                        // The replaced request is over: its start data goes.
+                        EndJournalRequest(journal, journalRequestId);
                         journalRequestId = null;
                         journalAttempt = 0;
                     }
@@ -1098,7 +1236,26 @@ internal sealed class ModelRequestOwner(
             }
             throw;
         }
+        finally
+        {
+            // Success, final failure and abort all end the request here.
+            EndJournalRequest(journal, journalRequestId);
+        }
     }
+
+    private static void EndJournalRequest(ILlmJournalStore? journal, string? requestId)
+    {
+        if (journal is not null && requestId is not null)
+            journal.EndRequest(requestId);
+    }
+
+    private static bool DeclaresWebSearch(ConcreteHostModel leaf, JsonNode payload) =>
+        payload is JsonObject body && leaf.ProviderType switch
+        {
+            "openai" or "openai-responses" or "openai-ws" => ResponsesRequestPlan.HasSearchTool(body),
+            "anthropic" => AnthropicRequestSerializer.HasSearchTool(body),
+            _ => false,
+        };
 
     private static ChatResult JournalResult(ChatResult result)
     {
@@ -1119,7 +1276,7 @@ internal sealed class ModelRequestOwner(
     }
 
     private static async Task JournalAttemptStartAsync(
-        LlmRequestJournalStore store,
+        ILlmJournalStore store,
         string requestId,
         int attempt,
         string concreteModelId,

@@ -26,8 +26,8 @@ public sealed class ProviderTransportParityTests
                     cookie: index == 0 ? "provider-session=first; Path=/" : null
                 )
         );
-        using var http = ProviderHttpRequest.CreateClient();
-        var owner = new ModelRequestOwner(http, Options(peer.BaseUri), new ModelRouting());
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, Options(peer.BaseUri), new ModelRouting());
         var catalog = Catalog(peer.BaseUri);
         await Request(owner, catalog, "a/wire");
         await Request(owner, catalog, "b/wire");

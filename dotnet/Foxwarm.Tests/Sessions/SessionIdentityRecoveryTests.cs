@@ -36,7 +36,7 @@ public sealed class SessionIdentityRecoveryTests
             var owner = await seed.CreateNamedAsync("main", "old", null, null);
             await ForkClearLifecycleTests.AppendAsync(owner, Text("Original immutable audit"));
             row = seed.Catalog.Get("old")!;
-            catalogPath = seed.Catalog.FilePath;
+            catalogPath = seed.Catalog.File().FilePath;
         }
         File.Delete(catalogPath);
         File.Delete(catalogPath + "-wal");
@@ -101,6 +101,7 @@ public sealed class SessionIdentityRecoveryTests
     }
 
     [Theory]
+    [Trait("Backend", "neutral")]
     [InlineData("owned-name")]
     [InlineData("old-agent")]
     [InlineData("symlink")]
@@ -113,28 +114,21 @@ public sealed class SessionIdentityRecoveryTests
         using var temp = new TempDirectory();
         var data = Path.Combine(temp.Path, "data");
         var work = Path.Combine(temp.Path, "work");
-        string catalogPath;
+        string? catalogPath;
         await using (var seed = Manager(data, work))
         {
             await seed.LoadAsync();
             var owner = await seed.CreateNamedAsync("main", "old", null, null);
             await ForkClearLifecycleTests.AppendAsync(owner, Text("Retained byte proof"));
-            catalogPath = seed.Catalog.FilePath;
+            catalogPath = (seed.Storage.Catalog as SessionCatalog)?.FilePath;
             if (mode == "other-lifetime")
             {
                 await seed.CreateAgentAsync("claimed", false, null);
                 await seed.CreateNamedAsync("claimed", "foreign", null, null);
             }
         }
-        var journal = new SessionIdentityMoveJournal(data);
-        var original = await File.ReadAllBytesAsync(journal.AuthorityPath("old"));
-        var audit = new SqliteArchiveMessageStore(
-            Path.Combine(data, "state", "archive-store.sqlite"),
-            "old"
-        )
-            .ReadMessages()
-            .Single()
-            .MessageJson;
+        var original = await IdentityTestStorage.AuthorityText(data, "old");
+        var audit = IdentityTestStorage.Archive(data, "old").ReadMessages().Single().MessageJson;
         var outside = Path.Combine(temp.Path, "outside");
         Directory.CreateDirectory(outside);
         await File.WriteAllTextAsync(
@@ -146,11 +140,18 @@ public sealed class SessionIdentityRecoveryTests
             Directory.CreateSymbolicLink(claimed, outside);
         else if (!Directory.Exists(claimed))
             Directory.CreateDirectory(claimed);
+        var storage = IdentityTestStorage.Open(data);
         if (mode == "ambiguous")
         {
-            using var catalog = new SessionCatalog(data);
-            catalog.Initialize();
-            catalog.Upsert([SessionCatalogTests.Row("claimed/main", 0)]);
+            // A catalog row for the rollback target makes the lifetime proof ambiguous.
+            if (storage.Catalog is SessionCatalog)
+            {
+                using var catalog = new SessionCatalog(data);
+                catalog.Initialize();
+                catalog.Upsert([SessionCatalogTests.Row("claimed/main", 0)]);
+            }
+            else
+                storage.Catalog.Upsert([SessionCatalogTests.Row("claimed/main", 0)]);
         }
         var record = new SessionIdentityMoveRecord(
             "rolling-back",
@@ -162,26 +163,22 @@ public sealed class SessionIdentityRecoveryTests
             mode == "owned-name" ? "unrelated" : "claimed",
             1000
         );
-        journal.Write(record);
-        var metadata = await File.ReadAllBytesAsync(catalogPath);
+        storage.Identities.WritePendingMove(record);
+        // The catalog file's bytes in file mode; the catalog rows otherwise.
+        async Task<string> Metadata() =>
+            catalogPath is null
+                ? new JsonArray(storage.Catalog.List().Select(row => (JsonNode)row.DeepClone()).ToArray()).ToJsonString()
+                : Convert.ToBase64String(await File.ReadAllBytesAsync(catalogPath));
+        var metadata = await Metadata();
         await Assert.ThrowsAnyAsync<InvalidDataException>(async () =>
         {
             await using var rejected = Manager(data, work);
             await rejected.LoadAsync();
         });
-        Assert.Equal(original, await File.ReadAllBytesAsync(journal.AuthorityPath("old")));
-        Assert.Equal(metadata, await File.ReadAllBytesAsync(catalogPath));
-        Assert.Equal(
-            audit,
-            new SqliteArchiveMessageStore(
-                Path.Combine(data, "state", "archive-store.sqlite"),
-                "old"
-            )
-                .ReadMessages()
-                .Single()
-                .MessageJson
-        );
-        Assert.True(File.Exists(journal.FilePath));
+        Assert.Equal(original, await IdentityTestStorage.AuthorityText(data, "old"));
+        Assert.Equal(metadata, await Metadata());
+        Assert.Equal(audit, IdentityTestStorage.Archive(data, "old").ReadMessages().Single().MessageJson);
+        Assert.True(IdentityTestStorage.PendingMove(data));
         Assert.True(Directory.Exists(claimed));
         Assert.Equal(
             "Other directory byte proof",

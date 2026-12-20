@@ -7,6 +7,7 @@ using ScriptFixture = Foxwarm.Tests.MainToolScriptTests.Fixture;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class ToolScriptHostTests
 {
 
@@ -78,9 +79,7 @@ public sealed class ToolScriptHostTests
         Assert.NotNull(fatal["error"]);
         Assert.True(f.Tools.PolicyUnavailable);
         Assert.False(File.Exists(Path.Combine(f.Work, "fatal-after")));
-        var row = Directory
-            .GetFiles(Path.Combine(f.Data, "state", "toolscript-runs"))
-            .Select(path => JsonNode.Parse(File.ReadAllText(path))!)
+        var row = (await f.Manager.ToolScript.Store.ListAsync(f.Owner.Id, 50, "failed", 0, default))
             .Single(record =>
                 record["error"]
                     ?.ToString()
@@ -146,11 +145,8 @@ public sealed class ToolScriptHostTests
         );
         Assert.True(JsonNode.DeepEquals(direct, values[3]), values[3]?.ToJsonString());
         Assert.Equal("alpha\nbeta\n", await File.ReadAllTextAsync(Path.Combine(f.Work, "probe.txt")));
-        var record = JsonNode.Parse(
-            await File.ReadAllTextAsync(
-                Directory.GetFiles(Path.Combine(f.Data, "state", "toolscript-runs")).Single()
-            )
-        )!;
+        var record = await f.Manager.ToolScript.Store.ReadAsync(run["runId"]!.GetValue<string>(), default);
+        Assert.NotNull(record);
         Assert.Equal(
             ["failed", "failed", "failed", "completed"],
             record["subCalls"]!

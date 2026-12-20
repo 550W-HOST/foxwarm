@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Tests.Hosted;
 using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Tests;
@@ -10,8 +11,8 @@ public sealed class TaskStoreTests
     public async Task IndependentConnectionsAllowOnlyOneSuccessfulClaim()
     {
         using var temp = new TempDirectory();
-        using var first = new TaskStore(temp.Path, id => id, _ => []);
-        using var second = new TaskStore(temp.Path, id => id, _ => []);
+        using var first = OpenStore(temp.Path, id => id, _ => []);
+        using var second = OpenStore(temp.Path, id => id, _ => []);
         var created = first.Execute(
             new JsonObject { ["action"] = "create", ["title"] = "race" },
             "creator"
@@ -79,6 +80,16 @@ public sealed class TaskStoreTests
         Assert.Equal("main", row.GetString(1));
         Assert.Equal(0L, row.GetInt64(2));
     }
+
+    private static TaskStore OpenStore(
+        string root,
+        Func<string, string?> resolve,
+        Func<string, IReadOnlyList<string>> aliases
+    ) => new(
+        HostedTestBackend.Active ? HostedTestBackend.Create(root).Tasks : new SqliteTaskRowStore(root),
+        resolve,
+        aliases
+    );
 
     private sealed class TempDirectory : IDisposable
     {

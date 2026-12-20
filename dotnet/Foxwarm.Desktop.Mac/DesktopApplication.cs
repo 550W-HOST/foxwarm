@@ -33,6 +33,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
 
     internal DesktopDownloads Downloads => downloads!;
 
+    internal DesktopNotifications Notifications { get; } = new();
+
     internal WKContentRuleListStore RulesStore => rulesStore!;
 
     public override void DidFinishLaunching(NSNotification notification)
@@ -243,6 +245,7 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
             if (sideButtons is not null)
                 NSEvent.RemoveMonitor(sideButtons);
             downloads?.Close();
+            Notifications.CloseAll();
             foreach (var window in windows.ToArray())
                 window.BeginExit();
             _ = StopAsync(sender);

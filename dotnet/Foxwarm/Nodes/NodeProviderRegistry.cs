@@ -18,14 +18,20 @@ internal sealed partial class NodeProviderRegistry
         StringComparer.Ordinal
     );
     private readonly PendingWriteRefs pending;
+    private readonly bool grantFiltered;
+    private readonly RuntimeTimeZone? clock;
 
     internal NodeProviderRegistry(
         NodeConnectionHub native,
         JsonObject? configuration = null,
-        PendingWriteRefs? pending = null
+        PendingWriteRefs? pending = null,
+        TenantProviders? tenant = null,
+        RuntimeTimeZone? clock = null
     )
     {
         this.native = native;
+        this.clock = clock;
+        grantFiltered = tenant is not null;
         this.pending = pending ?? new();
         forwardEvent = value => ServiceReceived?.Invoke(value);
         forwardDisconnect = (generation, reason) =>
@@ -35,11 +41,14 @@ internal sealed partial class NodeProviderRegistry
         if (configuration is not null)
             app["nodeProviders"] = configuration.DeepClone();
         AppConfigurationRules.Validate(app);
+        if (tenant is not null)
+            configuration = new JsonObject(configuration?.Where(pair => tenant.Drivers.ContainsKey(pair.Key))
+                .Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())) ?? []);
         foreach (var (id, raw) in configuration ?? new JsonObject())
         {
             if (id is "master" or "authenticated-remote")
                 throw new InvalidDataException("Node provider identity is reserved.");
-            providers.Add(id, new(id, (JsonObject)raw!.DeepClone()));
+            providers.Add(id, tenant?.Drivers[id] ?? new(id, (JsonObject)raw!.DeepClone()));
         }
         native.Registry.ConfigureProviders(configuration);
     }
@@ -58,7 +67,13 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidDataException("Invalid Node identity.");
     }
 
-    internal bool IsProviderNode(string id) => id.Contains('/');
+    internal bool IsWorkspace(string id) => AcpBinding.IsWorkspace(id) && !HasProvider(AcpBinding.Provider);
+
+    internal bool IsProviderNode(string id) => id.Contains('/') && !IsWorkspace(id);
+
+    internal bool HasProvider(string providerId) => providers.ContainsKey(providerId);
+
+    internal bool MasterNode => native.MasterNode;
 
     internal bool Online(string id) =>
         IsProviderNode(id)
@@ -87,6 +102,7 @@ internal sealed partial class NodeProviderRegistry
         );
         foreach (var record in native.Registry.ProviderRecords().OfType<JsonObject>())
         {
+            if (grantFiltered && !providers.ContainsKey(SessionWait.Text(record["provider"])!)) continue;
             var id = SessionWait.Text(record["nodeId"])!;
             if (!values.ContainsKey(id) && record["descriptor"] is JsonObject descriptor)
             {
@@ -103,6 +119,16 @@ internal sealed partial class NodeProviderRegistry
         );
     }
 
+    // `node select --none`: a select with none set and no Node named.
+    internal static bool ClearsSelection(string source, string name, JsonObject args) =>
+        source == "builtin"
+        && name == "node"
+        && SessionWait.Text(args["action"])?.Trim().ToLowerInvariant() == "select"
+        && !args.ContainsKey("nodeId")
+        && args["none"] is JsonValue none
+        && none.TryGetValue<bool>(out var clear)
+        && clear;
+
     internal IReadOnlyList<string>? AuthorizationTargets(JsonObject args)
     {
         var action = SessionWait.Text(args["action"])?.Trim().ToLowerInvariant();
@@ -116,6 +142,10 @@ internal sealed partial class NodeProviderRegistry
             var parent = ProviderParent(SessionWait.Text(args["providerId"])?.Trim());
             return parent is null ? null : [parent];
         }
+        // Clearing the selection: master where there is one, which an unset Node means; no Node
+        // otherwise.
+        if (ClearsSelection("builtin", "node", args))
+            return native.MasterNode ? ["master"] : [];
         return
             action is "select" or "inspect" or "destroy"
             && id is not null
@@ -198,6 +228,8 @@ internal sealed partial class NodeProviderRegistry
         // Fixed native owners never consult optional executable discovery.
         if (id == "master")
         {
+            if (!native.MasterNode)
+                return null;
             var summary = MasterSummary();
             summary["availability"] = "ready";
             return summary;
@@ -380,7 +412,7 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidOperationException("Node exec capability is unavailable: " + node);
         if (environment && descriptor["execEnv"]?.GetValue<bool>() != true)
             throw new InvalidOperationException(ExecSecretEnvironment.Unsupported(node));
-        return ResolveExecBackend(node[..node.IndexOf('/')], node);
+        return new(RequiredProvider(node[..node.IndexOf('/')]), node, grantFiltered);
     }
 
     // Stopping a tracked command needs the Node's current declaration of exec-stop; a Node that
@@ -388,25 +420,26 @@ internal sealed partial class NodeProviderRegistry
     internal async Task<ProviderExecBackend?> ExecStopBackendAsync(
         string providerId,
         string node,
+        ProviderExecDestination? destination,
         CancellationToken token
     )
     {
+        ProviderExecBackend backend;
         JsonObject? descriptor;
         try
         {
+            backend = ResolveExecBackend(providerId, node, destination);
             descriptor = await ResolveAsync(node, token);
         }
-        catch (Exception error) when (error is NodeProviderException or IOException)
+        catch (Exception error) when (error is InvalidOperationException or IOException)
         {
             return null;
         }
-        return descriptor?["execStop"]?.GetValue<bool>() == true
-            ? ResolveExecBackend(providerId, node)
-            : null;
+        return descriptor?["execStop"]?.GetValue<bool>() == true ? backend : null;
     }
 
     // An admitted persistent reference belongs to the exact configured backend, not live discovery.
-    internal ProviderExecBackend ResolveExecBackend(string providerId, string node)
+    internal ProviderExecBackend ResolveExecBackend(string providerId, string node, ProviderExecDestination? destination)
     {
         ValidateId(node);
         if (
@@ -416,7 +449,9 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidOperationException(
                 "Execution provider is not configured: " + providerId
             );
-        return new(provider, node);
+        if ((grantFiltered && destination is null) || destination?.ResourceNamespace != provider.ResourceNamespace)
+            throw new InvalidOperationException("The execution's Provider destination is unavailable.");
+        return new(provider, node, grantFiltered);
     }
 
     internal async Task<ProviderFileOperations> FileOperationsAsync(

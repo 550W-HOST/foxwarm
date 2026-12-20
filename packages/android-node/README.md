@@ -5,7 +5,7 @@ A sideloadable Android app that connects a phone directly to a Foxwarm Main serv
 ## Pair a phone
 
 1. Download the release APK from [foxwarm.net/android](https://foxwarm.net/android), or scan the download QR code in WebUI onboarding. Open it and allow your browser to install apps when prompted.
-2. In Foxwarm, open **System → Nodes → New nodes → Android**. Enter an address reachable from the phone and a Node ID, then choose **Create**.
+2. In Foxwarm, open **Management Center → Nodes → New nodes → Android**. Enter an address reachable from the phone and a Node ID, then choose **Create**.
 3. In the app, scan the QR code or enter the Main server address, Node ID and credential manually. Check the address before connecting. Use HTTPS outside a trusted local network.
 4. Enable **Foxwarm Node** in Android Accessibility settings. On Android 13 or later, a sideloaded app may first require **App info → ⋮ → Allow restricted settings**. The app links to both settings screens.
 5. Set battery use to unrestricted and allow notifications. Choose **Connect**. The persistent notification shows connection state and has a **Stop** action.

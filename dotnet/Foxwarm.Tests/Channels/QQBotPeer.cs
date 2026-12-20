@@ -24,11 +24,8 @@ internal sealed class QQBotPeer : IAsyncDisposable
     private readonly Channel<JsonObject> outgoing = Channel.CreateUnbounded<JsonObject>();
     internal Func<ProtocolCall, Task<IResult?>>? Respond;
     internal bool AutoAck = true;
-    internal int HeartbeatMs;
     internal int Connections;
     internal DateTimeOffset Now = DateTimeOffset.UtcNow;
-    internal TimeSpan? MediaTimeout;
-    internal TimeSpan? PartTimeout;
 
     private QQBotPeer(WebApplication app) => this.app = app;
 
@@ -57,9 +54,7 @@ internal sealed class QQBotPeer : IAsyncDisposable
                     span > TimeSpan.FromSeconds(1) ? TimeSpan.FromMilliseconds(30) : span,
                     token
                 );
-            },
-            QQBotMediaTimeout: MediaTimeout,
-            QQBotPartTimeout: PartTimeout
+            }
         );
 
     internal HttpMessageHandler CreateHttpHandler() => new PrivateTransport(Address);
@@ -203,7 +198,7 @@ internal sealed class QQBotPeer : IAsyncDisposable
             new()
             {
                 ["op"] = 10,
-                ["d"] = new JsonObject { ["heartbeat_interval"] = HeartbeatMs },
+                ["d"] = new JsonObject { ["heartbeat_interval"] = 0 },
             }
         );
         var push = PushLoop();

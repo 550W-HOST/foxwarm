@@ -8,6 +8,7 @@ namespace Foxwarm.Tests;
 // Session of another Agent can be searched by ID. Policy decides each form; every hit is
 // rechecked against its source's current canonical Agent.
 [Collection("Vector native")]
+[Trait("Backend", "neutral")]
 public sealed class RecallCrossAgentTests
 {
     private sealed record World(

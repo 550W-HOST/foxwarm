@@ -168,7 +168,7 @@ public sealed class ModelInteractionDiagnosticsTests
         var uri = new Uri("http://unused.invalid");
         await Assert.ThrowsAsync<ModelRequestException>(() =>
             Request(
-                new(
+                TestModelOwners.Create(
                     http,
                     Options(uri),
                     new ModelRouting(),

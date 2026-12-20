@@ -25,8 +25,7 @@ internal static class WebUiContract
                 : models.Resolve(rawModel);
         var allowed = model?.AllowedEfforts ?? HostModels.Efforts;
         var defaultEffort = model is null ? "high" : model.DefaultEffort;
-        var effectiveEffort =
-            rawEffort is not null && allowed.Contains(rawEffort) ? rawEffort : defaultEffort;
+        var effectiveEffort = model is null ? defaultEffort : models.EffectiveEffort(model, rawEffort);
         var queueLength = snapshot.Queue.Count(SessionCompactor.Ordinary);
         var runtime = SessionRuntimeState.Build(
             snapshot.Busy,
@@ -86,6 +85,7 @@ internal static class WebUiContract
             SessionWait.Text(snapshot.AuthorityEnvelope["runtime"]) ?? "foxwarm",
             external
         );
+        AcpSessionOptions.Present(result, snapshot.AuthorityEnvelope);
         return result;
     }
 
@@ -159,6 +159,12 @@ internal static class WebUiContract
                 snapshot.Queue.Count(SessionCompactor.Ordinary) - preview.Count
             ),
         };
+        if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
+        {
+            result["windowedHistory"] = true;
+            result["hasEarlier"] = prefix > 0 || snapshot.AuthorityEnvelope.ContainsKey(AcpHistory.Key);
+            result["session"]!["latestMessageSeq"] = snapshot.NextMessageSeq - 1;
+        }
         return result;
     }
 
@@ -359,54 +365,14 @@ internal static class WebUiContract
         return new()
         {
             ["defaultKey"] = config.DefaultKey,
+            ["defaultEffort"] = config.DefaultEffort,
+            ["defaultChildModel"] = config.DefaultChildModel,
+            ["defaultChildEffort"] = config.DefaultChildEffort,
             ["currentKey"] =
                 current is not null && config.Contains(current)
                     ? config.Canonical(current)
                     : config.DefaultKey,
-            ["models"] = new JsonArray(
-                config
-                    .Options.Select(model =>
-                    {
-                        return (JsonNode?)
-                            new JsonObject
-                            {
-                                ["key"] = model.Key,
-                                ["label"] = model.Key,
-                                ["displayName"] = model.DisplayName,
-                                ["isDefault"] = model.Key == config.DefaultKey,
-                                ["contextLimit"] = model.ContextLimit,
-                                ["imageInput"] = model.ImageInput,
-                                ["audioInput"] = model.AudioInput,
-                                ["providerKey"] = model.ProviderKey,
-                                ["modelId"] = model.ModelId,
-                                ["providerType"] = model.ProviderType,
-                                ["isVirtual"] = model.IsVirtual,
-                                ["targets"] = new JsonArray(
-                                    model
-                                        .Targets.Select(value => (JsonNode?)JsonValue.Create(value))
-                                        .ToArray()
-                                ),
-                                ["allowedEfforts"] = new JsonArray(
-                                    model
-                                        .AllowedEfforts.Select(v => (JsonNode?)JsonValue.Create(v))
-                                        .ToArray()
-                                ),
-                                ["defaultEffort"] = model.DefaultEffort,
-                                ["asyncCompact"] = !ModelRoutingFingerprint.False(
-                                    model.Configuration["asyncCompact"]
-                                ),
-                                ["failureThreshold"] =
-                                    model.IsVirtual && model.ProviderType == "failover"
-                                        ? model.Configuration["failureThreshold"]?.DeepClone()
-                                        : null,
-                                ["cooldownMs"] =
-                                    model.IsVirtual && model.ProviderType == "failover"
-                                        ? model.Configuration["cooldownMs"]?.DeepClone()
-                                        : null,
-                            };
-                    })
-                    .ToArray()
-            ),
+            ["models"] = ModelOptions.Present(config),
         };
     }
 }

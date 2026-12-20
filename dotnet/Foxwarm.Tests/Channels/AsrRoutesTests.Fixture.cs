@@ -29,10 +29,13 @@ public sealed partial class AsrRoutesTests
         internal readonly List<JsonObject> Controls = [];
         internal readonly List<string> ReceivedCookies = [];
         internal readonly List<string> ReceivedOrigins = [];
+        internal Func<HttpContext, Task>? Upload;
+        internal Func<HttpContext, Task>? BeforeStream;
+        internal readonly TaskCompletionSource StreamCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private string Data => Path.Combine(Temp.Path, "data");
         private string Work => Path.Combine(Temp.Path, "work");
 
-        internal static async Task<Fixture> Create(bool prefix = false)
+        internal static async Task<Fixture> Create(bool prefix = false, Func<string, string>? config = null, RuntimeCapabilities? capabilities = null)
         {
             var f = new Fixture();
             Directory.CreateDirectory(f.Data);
@@ -56,6 +59,8 @@ public sealed partial class AsrRoutesTests
                         await context.Response.WriteAsJsonAsync(new { error = Key });
                         return;
                     }
+                    if (context.Request.Path == "/ws/stream" && f.BeforeStream is not null)
+                        await f.BeforeStream(context);
                     await next(context);
                 }
             );
@@ -64,6 +69,11 @@ public sealed partial class AsrRoutesTests
                 async (HttpContext context) =>
                 {
                     Interlocked.Increment(ref f.Uploads);
+                    if (f.Upload is not null)
+                    {
+                        await f.Upload(context);
+                        return;
+                    }
                     var form = await context.Request.ReadFormAsync(context.RequestAborted);
                     var file = form.Files.GetFile("audio")!;
                     f.AudioLength = (int)file.Length;
@@ -99,9 +109,9 @@ public sealed partial class AsrRoutesTests
                 }
             );
             await f.Peer.StartAsync();
-            var config = Path.Combine(f.Data, "state", "config.yaml");
-            Directory.CreateDirectory(Path.GetDirectoryName(config)!);
-            await File.WriteAllTextAsync(config, $"asrService:\n  url: {f.Peer.Urls.Single()}\n  key: {Key}\n");
+            var path = Path.Combine(f.Data, "state", "config.yaml");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, config?.Invoke(f.Peer.Urls.Single()) ?? $"asrService:\n  url: {f.Peer.Urls.Single()}\n  key: {Key}\n");
             var model = new ModelConfiguration(f.Data);
             f.Manager = new(
                 f.Data,
@@ -114,7 +124,7 @@ public sealed partial class AsrRoutesTests
                     "",
                     1000
                 ),
-                model.Models
+                model.Models, capabilities: capabilities
             );
             await f.Manager.LoadAsync();
             var address = prefix
@@ -127,6 +137,11 @@ public sealed partial class AsrRoutesTests
                 : new PublicWebAddress("http://127.0.0.1:0", PathString.Empty, "/", false);
             f.Terminals = new(f.Data, CancellationToken.None);
             f.Server = new([], 0, Token, null, f.Manager, f.Terminals, address, webUiEnabled: true);
+            f.Server.App.Use(async (context, next) =>
+            {
+                try { await next(context); }
+                finally { if (context.Request.Path == "/api/asr/stream") f.StreamCompleted.TrySetResult(); }
+            });
             var runtime = new SessionRuntime(f.Manager);
             new Foxwarm.Channels.WebUi.WebUIChannel(
                 f.Manager,
@@ -182,11 +197,11 @@ public sealed partial class AsrRoutesTests
             }
         }
 
-        internal async Task<ClientWebSocket> Connect(string path, string origin)
+        internal async Task<ClientWebSocket> Connect(string path = "/api/asr/stream", string? origin = null)
         {
             var socket = new ClientWebSocket();
             socket.Options.SetRequestHeader("Authorization", "Bearer " + Token);
-            socket.Options.SetRequestHeader("Origin", origin);
+            if (origin is not null) socket.Options.SetRequestHeader("Origin", origin);
             var uri = new UriBuilder(new Uri(Client.BaseAddress!, path)) { Scheme = "ws" };
             try
             {

@@ -4,6 +4,7 @@ import Select from './Select'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
 import { useI18n } from '../i18n/react'
+import { useMasterNodeOffered } from '../masterNode'
 
 /** Mutable Agent settings shared by the New agent dialog and the Agents inspector. */
 export type AgentSettingsDraft = {
@@ -50,7 +51,7 @@ export function nodeDisplayName(nodes: readonly WebUiNodeTarget[], nodeId: strin
   return nodes.find(node => node.id === nodeId)?.displayName || nodeId
 }
 
-const sectionTitle = 'flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'
+const sectionTitle = 'flex items-center gap-1.5 text-fw-control font-semibold text-fw-text-strong [&>svg]:text-fw-text-muted'
 const labelClass = 'mt-2 block text-xs font-medium text-fw-text-muted'
 const controlClass = 'mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface-sunken px-2.5 py-2 text-sm font-normal text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:cursor-not-allowed disabled:opacity-70 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong'
 const hintClass = 'mt-1 block text-[11px] font-normal text-fw-text-muted'
@@ -76,8 +77,11 @@ export default function AgentSettingsFields({ value, onChange, agentId, agents, 
     return [...nodes, ...extra]
   }
   const startNode = value.defaultNode
+  // Without master (confirmed), unset means no Node and master isn't a choice.
+  const noMaster = useMasterNodeOffered() === false
   // With an installation default, unset and an explicit master choose different Nodes.
   const installDefault = installDefaultNode && installDefaultNode !== 'master' ? installDefaultNode : null
+  const placeholderNode = startNode && !(noMaster && startNode === 'master') ? startNode : installDefault || (noMaster ? null : 'master')
   const nodeOptions = withSaved([value.defaultNode, installDefault || ''])
   const inheritOptions = agents.filter(agent => agent.id !== agentId.trim() && agent.inheritable !== false)
 
@@ -108,15 +112,15 @@ export default function AgentSettingsFields({ value, onChange, agentId, agents, 
         <h3 className={sectionTitle}><FolderOpen className="h-3.5 w-3.5" /> {t('agentCreation.settings.sessionDefaults')}</h3>
         <label className={labelClass}>
           {t('agentCreation.settings.node')}
-          <Select data-agent-default-node value={startNode === 'master' && !installDefault ? '' : startNode} disabled={disabled} onChange={defaultNode => set({ defaultNode })} className={controlClass} options={[
-            { value: '', label: installDefault ? t('agentCreation.settings.installationDefault', { node: nodeDisplayName(nodeOptions, installDefault) }) : t('agentCreation.settings.defaultNode', { node: nodeDisplayName(nodes, 'master') }) },
-            ...(installDefault ? [{ value: 'master', label: nodeDisplayName(nodes, 'master') }] : []),
+          <Select data-agent-default-node value={startNode === 'master' && (!installDefault || noMaster) ? '' : startNode} disabled={disabled} onChange={defaultNode => set({ defaultNode })} className={controlClass} options={[
+            { value: '', label: installDefault ? t('agentCreation.settings.installationDefault', { node: nodeDisplayName(nodeOptions, installDefault) }) : noMaster ? t('agentCreation.settings.noDefaultNode') : t('agentCreation.settings.defaultNode', { node: nodeDisplayName(nodes, 'master') }) },
+            ...(installDefault && !noMaster ? [{ value: 'master', label: nodeDisplayName(nodes, 'master') }] : []),
             ...nodeOptions.filter(node => node.id !== 'master').map(node => ({ value: node.id, label: node.online ? node.displayName : t('agentCreation.settings.offlineNode', { node: node.displayName }) })),
           ]} />
         </label>
         <label className={labelClass}>
           {t('agentCreation.settings.cwd')}
-          <input data-agent-default-cwd value={value.defaultCwd} disabled={disabled} onChange={event => set({ defaultCwd: event.target.value })} placeholder={t('agentCreation.settings.cwdPlaceholder', { node: nodeDisplayName(nodeOptions, startNode || installDefault || 'master') })} spellCheck={false} autoComplete="off" className={`${controlClass} font-mono`} />
+          <input data-agent-default-cwd value={value.defaultCwd} disabled={disabled} onChange={event => set({ defaultCwd: event.target.value })} placeholder={placeholderNode ? t('agentCreation.settings.cwdPlaceholder', { node: nodeDisplayName(nodeOptions, placeholderNode) }) : undefined} spellCheck={false} autoComplete="off" className={`${controlClass} font-mono`} />
           <span className={hintClass}>{t('agentCreation.settings.cwdHint')}</span>
         </label>
       </section>

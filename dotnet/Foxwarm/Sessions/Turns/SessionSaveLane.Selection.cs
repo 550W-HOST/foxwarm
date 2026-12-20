@@ -36,7 +36,7 @@ public sealed partial class SessionSaveLane
                         var previous = EffectiveRequestSelection.Read(
                             state.Meta["lastEffectiveRequest"]
                         );
-                        var notice = selection.Notice(previous, failover);
+                        var notice = selection.Notice(previous, failover, state.MasterNode, state.Clock.Zone);
                         var change = messageEffort
                             ? MessageEffort.Change(state.History, selection, previous)
                             : null;
@@ -110,7 +110,8 @@ public sealed partial class SessionSaveLane
                             SessionWait.Text(state.Meta["lastRuntimeNode"]),
                             node,
                             SessionWait.Text(state.Meta["lastRuntimeCwd"]),
-                            cwd
+                            cwd,
+                            state.Clock.Zone
                         );
                         appended = notice is not null;
                         var operation = LocalSessionTurnHost.PrepareCanonicalAppend(

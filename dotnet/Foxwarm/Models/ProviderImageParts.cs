@@ -9,7 +9,7 @@ internal static class ProviderImageParts
 {
     private sealed record Dimensions(int Width, int Height);
 
-    private sealed class OmittedMarker { }
+    private sealed record OmittedMarker(string? BudgetReason);
 
     private static readonly ConditionalWeakTable<JsonObject, Dimensions> SentDimensions = new();
     private static readonly ConditionalWeakTable<JsonObject, OmittedMarker> Omitted = new();
@@ -21,10 +21,20 @@ internal static class ProviderImageParts
     internal static void MarkUnsupported(JsonObject part)
     {
         part.Remove("inlineData");
-        Omitted.GetValue(part, _ => new OmittedMarker());
+        Omitted.Add(part, new(null));
     }
 
-    internal static bool IsUnsupported(JsonObject part) => Omitted.TryGetValue(part, out _);
+    internal static void MarkBudgetOmission(JsonObject part, bool oversized)
+    {
+        part.Remove("inlineData");
+        Omitted.Add(part, new(oversized ? "oversize" : "budget"));
+    }
+
+    internal static bool IsBudgetOmitted(JsonObject part) =>
+        Omitted.TryGetValue(part, out var mark) && mark.BudgetReason is not null;
+
+    internal static bool IsUnsupported(JsonObject part) =>
+        Omitted.TryGetValue(part, out var mark) && mark.BudgetReason is null;
 
     internal static void SetSentDimensions(JsonObject part, int? width, int? height)
     {
@@ -36,7 +46,7 @@ internal static class ProviderImageParts
         part["inlineData"] is JsonObject
         || part["inlineDataRef"] is JsonObject
         || Foxwarm.Images.ProviderImageDedup.IsDeduplicated(part)
-        || IsUnsupported(part);
+        || Omitted.TryGetValue(part, out _);
 
     // Image or audio: the parts that travel with a tool result rather than as message text.
     internal static bool IsMedia(JsonObject part) =>
@@ -49,7 +59,7 @@ internal static class ProviderImageParts
             if (
                 part["inlineDataRef"] is not null
                 && !Foxwarm.Images.ProviderImageDedup.IsDeduplicated(part)
-                && !IsUnsupported(part)
+                && !Omitted.TryGetValue(part, out _)
             )
                 throw new ModelPreparationException(
                     "Image reference was not hydrated before provider serialization."
@@ -98,14 +108,15 @@ internal static class ProviderImageParts
             return;
         var image = Block(part, protocol);
         var duplicate = Foxwarm.Images.ProviderImageDedup.IsDeduplicated(part);
-        var unsupported = IsUnsupported(part);
-        if (image is null && !duplicate && !unsupported)
+        Omitted.TryGetValue(part, out var omission);
+        if (image is null && !duplicate && omission is null)
             return;
         var metadata = part["imageMeta"] as JsonObject;
         var reference = part["inlineDataRef"] as JsonObject;
         var id = SessionWait.Text(metadata?["imageId"]) ?? SessionWait.Text(reference?["imageId"]);
         var textType = protocol == "responses" ? "input_text" : "text";
-        if (!string.IsNullOrEmpty(id))
+        var reason = omission?.BudgetReason;
+        if (!string.IsNullOrEmpty(id) || reason is not null)
         {
             var width = SessionWait.Number(reference?["width"] ?? metadata?["width"]);
             var height = SessionWait.Number(reference?["height"] ?? metadata?["height"]);
@@ -128,21 +139,23 @@ internal static class ProviderImageParts
                         )
                     : "";
             var resized =
-                size.Length > 0
+                reason is null
+                && size.Length > 0
                 && SentDimensions.TryGetValue(part, out var sent)
                 && (sent.Width != width || sent.Height != height)
                     ? FormattableString.Invariant($", sent_size={sent.Width}x{sent.Height}")
                     : "";
+            var label = string.IsNullOrEmpty(id)
+                ? size.TrimStart(',', ' ')
+                : "id=" + JsonValue.Create(id)!.ToJsonText() + size + resized;
+            if (reason is not null)
+                label += (label.Length == 0 ? "" : ", ") + "omitted=" + reason;
             blocks.Add(
                 new JsonObject
                 {
                     ["type"] = textType,
                     ["text"] =
-                        "[IMAGE: id="
-                        + JsonValue.Create(id)!.ToJsonText()
-                        + size
-                        + resized
-                        + "]"
+                        "[IMAGE: " + label + "]"
                         + (
                             resized.Length > 0
                                 ? " `ctl image crop` coordinates use the original size."
@@ -151,7 +164,9 @@ internal static class ProviderImageParts
                 }
             );
         }
-        if (unsupported)
+        if (reason is not null)
+            return;
+        if (omission is not null)
             blocks.Add(new JsonObject { ["type"] = textType, ["text"] = UnsupportedInputText });
         else if (duplicate)
             blocks.Add(

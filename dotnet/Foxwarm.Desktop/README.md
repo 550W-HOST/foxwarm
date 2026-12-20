@@ -17,7 +17,7 @@ components link the C runtime statically or import only Windows DLLs.
    default into `%LOCALAPPDATA%\Programs\Foxwarm`, with a Start menu shortcut, an
    entry in **Settings → Apps** and an optional sign-in start. Setup is in
    Simplified Chinese on a Chinese Windows display language and in English
-   otherwise. Configure a model/provider in the WebUI's Setup page.
+   otherwise. Configure a model/provider in the WebUI's Management Center → Models.
 
 The portable `foxwarm-desktop-win-x64.zip` holds the same files without
 installation: extract the entire ZIP to a folder you can read, then open
@@ -139,6 +139,11 @@ user across Windows login sessions, so those sessions cannot run competing
 writers against the same user data, and to every copy: starting an installed
 copy while a portable one runs shows the portable one's window. External links open in
 your default browser; the app view remains on its own local WebUI.
+
+The selected instance can use the default microphone for dictation, subject to Windows
+privacy settings. Camera and screen capture are disabled. Session alerts appear as
+Foxwarm notifications in Windows. Clicking one brings its window forward and opens
+the conversation. You can turn off Foxwarm notifications in Windows Settings.
 
 Settings, conversations and the owned WebView2 profile live under
 `%LOCALAPPDATA%\Foxwarm\Desktop\data`, not in the extracted ZIP. Each Agent owns

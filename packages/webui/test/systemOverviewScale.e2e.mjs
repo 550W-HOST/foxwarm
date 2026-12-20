@@ -6,15 +6,16 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // System › Overview at the scale of a large installation, over a fake realtime socket: about
 // 3,000 Sessions in 20 Agents with a few active, 35 model keys, 7 providers with 2 busy, 35 Nodes
 // with 10 online and 15 MCP servers. Only targets with work get cards; idle ones share one line
 // per group, no wire is drawn to an idle target, and a target that starts working is promoted to
 // a card after those already shown and leaves again a while after its work ends.
-// FOXWARM_OVERVIEW_SCALE_SHOTS=<dir> also writes light and dark, English and Chinese screenshots.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark, English and Chinese screenshots.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_OVERVIEW_SCALE_SHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 
 const NOW = Date.now()

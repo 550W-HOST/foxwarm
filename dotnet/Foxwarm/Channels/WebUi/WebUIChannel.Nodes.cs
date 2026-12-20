@@ -12,8 +12,8 @@ internal sealed partial class WebUIChannel
             "/api/sessions/{id}/nodes",
             async (string id, HttpRequest request) =>
             {
-                var canonical = CatalogRoute(request);
-                var row = canonical is null ? null : sessions.Catalog.Get(canonical);
+                var canonical = await CatalogRouteAsync(request);
+                var row = canonical is null ? null : await sessions.Catalog.QueryAsync(() => sessions.Catalog.Get(canonical));
                 if (row is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 var choices = new JsonArray();
@@ -25,7 +25,7 @@ internal sealed partial class WebUIChannel
                     : node => sessions.NodeUsable(visibility, node);
                 foreach (
                     var node in (
-                        await sessions.NodeSummariesAsync(token: request.HttpContext.RequestAborted)
+                        await sessions.NodeSummariesAsync(token: request.HttpContext.RequestAborted, session: canonical)
                     ).OfType<JsonObject>()
                 )
                 {
@@ -85,6 +85,10 @@ internal sealed partial class WebUIChannel
                     var node = SessionWait.Text(body?["nodeId"])?.Trim();
                     if (string.IsNullOrEmpty(node))
                         throw new InvalidDataException("nodeId is required.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    owner = use.Owner;
                     await sessions.SelectNodeAsync(
                         owner,
                         node,

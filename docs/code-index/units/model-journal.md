@@ -1,6 +1,6 @@
 # Unit: LLM request journal
 
-Files: `dotnet/Foxwarm/Models/LlmRequestJournal.cs`, `dotnet/Foxwarm/Models/LlmRequestJournal.Usage.cs`
+Files: `dotnet/Foxwarm/Models/LlmRequestJournal.cs`, `dotnet/Foxwarm/Models/LlmRequestJournal.Usage.cs`, `dotnet/Foxwarm/Models/LlmJournalReconstruction.cs`
 Secondary files: `dotnet/Foxwarm.NodePrimitives/JsonStringQuoting.cs`
 
 ## Purpose
@@ -38,7 +38,7 @@ Selection/adjacency repair still runs for each new manifest. Dropped/hidden rows
 
 ## Stored format, reconstruction, and migration
 
-The independent SQLite journal uses WAL/FULL durability and the [shared SQLite writer mechanics](./dotnet-sqlite-writers.md); it is not an Archive dual-write. A root-owned long-lived connection executes ordered bounded batches, with savepoint isolation per command and successful completions only after the outer transaction commits. Content-addressed objects hold neutral messages, prompts, schemas, and results. Pure canonical encoding and hashes remain outside admission; mutable JSON does not cross the queue. Latest-request lookup, delta/checkpoint selection and object/manifest/attempt SQL run inside the writer. Maximum delta depth remains eight.
+The independent SQLite journal uses WAL/FULL durability and the [shared SQLite writer mechanics](./dotnet-sqlite-writers.md); it is not an Archive dual-write. A root-owned long-lived connection executes ordered bounded batches, with savepoint isolation per command and successful completions only after the outer transaction commits. Content-addressed objects hold neutral messages, prompts, schemas, and results. Pure canonical encoding and hashes remain outside admission; mutable JSON does not cross the queue. Latest-request lookup, delta/checkpoint selection and object/manifest/attempt SQL run inside the writer. Maximum delta depth remains eight. The delta plan and the validated reconstruction live in `LlmJournalReconstruction` over `ILlmJournalRows`, shared with the [hosted journal](./hosted-journal.md) so both backends reject the same inconsistencies.
 
 `ModelRequestOwner` admits the neutral manifest before concrete history preparation/image hydration/service construction. The provider's `AttemptPrepared` callback admits the concrete semantic digest as soon as its body exists, then awaits both completions before transport. Owner-admitted manifest and prepared-start commands do not carry the outer cancellation token: a complete plan must preserve its durable start/abort pair even if Stop arrives while either dependency is queued. The owner checks cancellation before manifest admission, before concrete serialization and after prepared-start durability. Earlier cancellation may leave an admitted neutral manifest without an attempt; it cannot send or publish a new active-attempt notice. Local serializer/notice errors do not become provider retries or health failures. They may share a transaction. Local preparation failures resolve accepted manifest work before returning and remain outside provider retry/health accounting. Direct journal APIs retain their cancellation contract: accepted cancellation can skip a command before execution; once executed, its completion waits for the actual transaction outcome instead of cancelling the waiter. Attempt starts require their manifest; results require a persisted or earlier-in-batch start. Successful result persistence remains the final diagnostic-only wait: there is no substantial remaining independent preparation to move ahead of it, and failure never resends a successful provider result.
 
@@ -53,3 +53,5 @@ Legacy JSONL import validates the versioned record shapes, object hashes/kinds, 
 ## Tests
 
 `LlmRequestJournalTests` exercises delta reconstruction, legacy import/export and rejected input retaining its source. `LlmRequestJournalQualificationTests` verifies pre-send durability from an independent reader and that a failed post-success journal write does not resend. `LlmUsageLedgerTests` covers resumable backfill/downgrade catch-up, and DevTools retains its journal probes.
+
+`LlmJournalContractTests` runs reconstruction (including server-steered attempts), request listing, usage and writer cases on SQLite and PostgreSQL.

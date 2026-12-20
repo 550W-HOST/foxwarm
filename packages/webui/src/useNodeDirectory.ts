@@ -1,36 +1,73 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { create } from 'zustand'
 import { API_BASE_PATH } from './config'
+import { t } from './i18n/core'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews'
+import { recordDirectoryMasterNode } from './masterNode'
 
-/**
- * Directory/status only; pending approvals and setup credentials have separate owners.
- * `enabled: false` performs no reads and keeps the last published result.
- */
+// One directory per page. The workbench reads it on demand; Management and remote
+// Node pickers also refresh it while visible. Pending approvals and credentials stay separate.
+const emptyDirectory: {
+  nodes: WebUiNodeTarget[]
+  agentDefaultNode: string | null
+  previewSupport: NodePreviewSupport
+  error: string
+  loaded: boolean
+} = { nodes: [], agentDefaultNode: null, previewSupport: parseNodePreviewSupport(null), error: '', loaded: false }
+
+export const useNodeDirectoryState = create(() => emptyDirectory)
+const reportWorkbenchError = (error: string) => useNodeDirectoryState.setState({ error })
+
+let requested = 0
+let published = 0
+
+export async function refreshNodeDirectory(signal?: AbortSignal, reportError = reportWorkbenchError): Promise<WebUiNodeTarget[] | null> {
+  const request = ++requested
+  try {
+    const response = await fetch(`${API_BASE_PATH}/nodes`, { signal })
+    const payload = await response.json().catch(() => null)
+    if (!response.ok || !payload) throw new Error(payload?.error || t('composer.node.loadFailed'))
+    if (signal?.aborted) return null
+    if (request < published) {
+      const current = useNodeDirectoryState.getState()
+      return current.error ? null : current.nodes
+    }
+    published = request
+    recordDirectoryMasterNode(payload)
+    const nodes = parseWebUiNodeTargets(payload)
+    const support = parseNodePreviewSupport(payload)
+    useNodeDirectoryState.setState(({ previewSupport }) => ({
+      nodes, agentDefaultNode: parseAgentDefaultNode(payload), error: '', loaded: true,
+      previewSupport: support.enabled === previewSupport.enabled && support.master === previewSupport.master ? previewSupport : support,
+    }))
+    return nodes
+  } catch (error) {
+    if (!signal?.aborted && request > published) {
+      published = request
+      reportError(error instanceof Error ? error.message : t('composer.node.loadFailed'))
+    }
+    return null
+  }
+}
+
 export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {}) {
-  const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
-  const [agentDefaultNode, setAgentDefaultNode] = useState<string | null>(null)
-  const [error, setError] = useState('')
+  // Only share successful snapshots. Each view waits for its first read and owns its errors.
   const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState('')
+  const directory = useNodeDirectoryState(state => loaded ? state : emptyDirectory)
   const requestRef = useRef<AbortController | null>(null)
   const reload = useCallback(async () => {
     if (document.hidden) return
     requestRef.current?.abort()
     const request = new AbortController()
     requestRef.current = request
-    try {
-      const response = await fetch(`${API_BASE_PATH}/nodes`, { signal: request.signal })
-      const payload = await response.json()
-      if (!response.ok) throw new Error(payload.error || 'Could not load Nodes.')
-      if (requestRef.current === request) {
-        setNodes(parseWebUiNodeTargets(payload))
-        setAgentDefaultNode(parseAgentDefaultNode(payload))
-        setError('')
-        setLoaded(true)
-      }
-    } catch (error) {
-      if (requestRef.current === request && !request.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load Nodes.')
-    } finally {
-      if (requestRef.current === request) requestRef.current = null
+    const nodes = await refreshNodeDirectory(request.signal, setError)
+    if (requestRef.current !== request) return
+    requestRef.current = null
+    if (nodes) {
+      setLoaded(true)
+      setError('')
     }
   }, [])
 
@@ -53,5 +90,5 @@ export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {})
     }
   }, [enabled, reload])
 
-  return { nodes, agentDefaultNode, error, loaded, reload }
+  return { ...directory, loaded, error, reload }
 }

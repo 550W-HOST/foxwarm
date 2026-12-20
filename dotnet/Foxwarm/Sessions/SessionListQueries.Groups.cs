@@ -37,18 +37,28 @@ internal sealed partial class SessionListQueries
     /// their members in Flat. Ties go by name. Nodes missing from the directory keep their ID
     /// as the name.
     /// </summary>
-    public JsonArray Groups(
+    public async Task<JsonArray> GroupsAsync(
         string by,
         string mode,
         IReadOnlyDictionary<string, SessionGroupNode> nodes
     )
     {
         var tree = mode != "flat-time";
-        var counts = Catalog.GroupCounts(by, tree);
-        var times = new Dictionary<string, double>(StringComparer.Ordinal);
-        foreach (var chunk in counts.Keys.Chunk(100))
-        foreach (var pair in Catalog.GroupTimes(by, tree, chunk))
-            times[pair.Key] = pair.Value;
+        var (counts, times) = await Catalog.QueryAsync(() =>
+        {
+            if (visible is not null)
+            {
+                var grouped = ScopedGroupRows(tree).GroupBy(row => GroupKey(row, by)).ToArray();
+                return (grouped.ToDictionary(group => group.Key, group => group.LongCount()),
+                    grouped.ToDictionary(group => group.Key, group => group.Max(row => Time(row, tree))));
+            }
+            var counts = Catalog.GroupCounts(by, tree);
+            var times = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var chunk in counts.Keys.Chunk(100))
+            foreach (var pair in Catalog.GroupTimes(by, tree, chunk))
+                times[pair.Key] = pair.Value;
+            return (counts, times);
+        });
         var groups = counts
             .Select(pair =>
             {
@@ -90,7 +100,7 @@ internal sealed partial class SessionListQueries
     /// five and possibly none. An empty window reports the total and has no cursor;
     /// continuations are sized by the limit.
     /// </summary>
-    public JsonObject GroupPages(
+    public async Task<JsonObject> GroupPagesAsync(
         (string Key, string? Cursor)[] requests,
         string by,
         string mode,
@@ -110,28 +120,30 @@ internal sealed partial class SessionListQueries
             cursor is not null && SessionCatalog.Text(cursor["revision"]) != Revision
         );
         var tree = mode != "flat-time";
-        var counts = Catalog.GroupCounts(by, tree);
+        var counts = visible is null ? await Catalog.QueryAsync(() => Catalog.GroupCounts(by, tree))
+            : ScopedGroupRows(tree).GroupBy(row => GroupKey(row, by)).ToDictionary(group => group.Key, group => group.LongCount());
         var windowed = recentWindow is null
             ? []
             : requests
                 .Where((request, index) => (reset || decoded[index] is null) && recentWindow.Contains(request.Key))
                 .Select(request => request.Key)
                 .ToArray();
-        var limits = RecentGroupWindows(by, tree, windowed, Math.Min(limit, RecentChildWindowMax));
-        var reads = requests
+        var limits = await Catalog.QueryAsync(() => RecentGroupWindows(by, tree, windowed, Math.Min(limit, RecentChildWindowMax)));
+        var reads = await Catalog.QueryAsync(() => requests
             .Select(
                 (request, index) =>
                 {
                     var after = reset ? null : decoded[index]?["key"] as JsonArray;
                     var take = limits.GetValueOrDefault(request.Key, limit);
                     var page = take > 0
-                        ? Catalog.GroupPage(by, request.Key, mode, take, after)
+                        ? visible is null ? Catalog.GroupPage(by, request.Key, mode, take, after)
+                            : ScopedPage(scopedKeys.Values.Where(row => InGroup(row, by, request.Key, mode)), take, after, true, tree)
                         : new CatalogPage([], false);
                     return (request.Key, After: after, Take: take, Page: page);
                 }
             )
-            .ToArray();
-        var candidates = runtime.Projections(
+            .ToArray());
+        var candidates = await PresentAsync(
             reads
                 .SelectMany(read => read.Page.Rows.Select(Id))
                 .Distinct(StringComparer.Ordinal)
@@ -144,9 +156,9 @@ internal sealed partial class SessionListQueries
             var members = candidates
                 .Where(row => InGroup(row, by, read.Key, mode))
                 .Where(row =>
-                    read.After is null || Compare(Key(row, mode, true, tree), read.After) > 0
+                    read.After is null || Compare(Key(row, true, tree), read.After) > 0
                 )
-                .OrderBy(row => Key(row, mode, true, tree), Comparer<JsonArray>.Create(Compare))
+                .OrderBy(row => Key(row, true, tree), Comparer<JsonArray>.Create(Compare))
                 .ToArray();
             var selected = members.Take(read.Take).ToArray();
             var more = read.Page.HasMore || members.Length > read.Take;
@@ -178,6 +190,9 @@ internal sealed partial class SessionListQueries
     {
         var result = new Dictionary<string, int>(StringComparer.Ordinal);
         var since = clock() - RecentChildWindowMilliseconds;
+        if (visible is not null)
+            return keys.ToDictionary(key => key, key => ScopedGroupRows(tree)
+                .Where(row => GroupKey(row, by) == key && !row.Archived && Time(row, tree) >= since).Take(max).Count());
         foreach (var chunk in keys.Chunk(100))
         foreach (var pair in Catalog.RecentGroupCounts(by, tree, chunk, since, max))
             result[pair.Key] = Math.Min(pair.Value, max);
@@ -190,7 +205,10 @@ internal sealed partial class SessionListQueries
     /// The group of each Session the Sidebar may show outside a loaded group page: in tree
     /// modes the group of its top-level ancestor, in Flat its own.
     /// </summary>
-    public JsonObject PresentationGroups(IEnumerable<string> ids, string by, string mode)
+    public Task<JsonObject> PresentationGroupsAsync(IEnumerable<string> ids, string by, string mode) =>
+        visible is null ? Catalog.QueryAsync(() => PresentationGroups(ids, by, mode)) : Task.FromResult(ScopedGroups(ids, by, mode));
+
+    private JsonObject PresentationGroups(IEnumerable<string> ids, string by, string mode)
     {
         var requested = ids.Distinct(StringComparer.Ordinal).ToArray();
         var owners = requested.ToDictionary(id => id, id => id, StringComparer.Ordinal);

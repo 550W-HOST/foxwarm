@@ -2,6 +2,8 @@
 
 For developers and Agents changing history, working instructions, or Chat. This page owns the observable distinction between the current conversation, model context, historical originals, and durable Agent memory, including when instruction changes reach the model. It is not a transcript format specification. [Sessions and Agents](./sessions-and-agents.md) owns choosing, creating, and reorganizing the lifetime that uses this context.
 
+Product atlas journeys that show this behavior: [J04 session-list](../units/product-atlas.md#j04-session-list), [J07 memory](../units/product-atlas.md#j07-memory), [J15 tool-activity](../units/product-atlas.md#j15-tool-activity).
+
 ## Four things that are not interchangeable
 
 **Governing requirements; directly requested.** Keep historical originals retrievable after clear/deletion, let active context evolve independently, and distinguish reusable Agent instructions from conversation state. The storage, compaction and display designs linked below implement those separate lifetimes; their current file or cache layout is not the requirement.
@@ -17,6 +19,12 @@ Active history is not the entire provider request, and not every active row is m
 
 Archive is not a fallback for repairing active history. Compaction summarizes the active payload, including already-pruned tool results or edited wording, rather than silently substituting the original bytes. Technical authority and fail-closed persistence rules remain in [active-history authority](../threads/context-compaction-and-recall.md#d-context-active-history-authority).
 
+### D-acp-recent-history
+
+**User decision (2026-12-17).** ACP Sessions, including Claude Code, keep recent history in Foxwarm and load older messages on demand in Conversation, Grouped and Detailed. The external agent retains its own model context. Moving a row out of the recent window does not remove it from Chat, submit it to the agent again, or request a summary. `view_session` and active-context statistics cover the recent window. Global search can still jump to a surviving older message. In-pane Find works over loaded messages.
+
+For ACP, `/session delete-messages` counts from either end of the surviving conversation, and `/session clear-reasoning` also covers its older pages. Clear starts a fresh conversation. As with native Sessions, removed content remains available in the independent Archive viewer. See [rolling transcript](../units/session-acp-runtime.md#rolling-transcript) and [Chat synchronization](../units/webui-chat.md).
+
 ## Which instructions are in the working context?
 
 A memory-backed Session uses a retained system-prompt snapshot, not a fresh scan of every instruction file on every request. Its selected memory sources, skill catalog, and ordinary loaded tool results have different lifetimes:
@@ -30,7 +38,7 @@ A memory-backed Session uses a retained system-prompt snapshot, not a fresh scan
 | `ctl skill run <name>` | The result of running that skill's entry script as an ordinary ToolScript run ([running a skill entry](./automation-and-scheduled-work.md#run-a-skills-entry)). | Does not load `SKILL.md` into the context. |
 | Read a resource or historical evidence | The selected content returned by that authorized operation. | Not a memory-file write or reinsertion of archived messages into active history. |
 
-Ongoing Agent inheritance selects reusable sources for later snapshots. One-time memory copying initializes independent files and does not keep them synchronized. Ongoing inheritance rejects self/cyclic relationships and source Agents marked `inheritable: false`; copying is a separate choice, not an implicit inheritance relationship or permission grant. Skill resolution uses local over inherited over global sources, with the first matching name winning. A directory containing `SKILL.md` is a skill boundary; nested documents are resources, not automatically additional catalog entries. Exact source order, filtering, and resource bounds remain in [prompt assembly](../threads/conditional-memory-snapshots.md) and [skills](../threads/conditional-memory-snapshots.md).
+Ongoing Agent inheritance selects reusable sources for later snapshots. One-time memory copying initializes independent files and does not keep them synchronized. Ongoing inheritance rejects self/cyclic relationships and source Agents marked `inheritable: false`; copying is a separate choice, not an implicit inheritance relationship or permission grant. Skill resolution uses local, inherited, installation-wide shared and global sources, in that order, with the first valid match winning. A directory containing `SKILL.md` is a skill boundary; nested documents are resources, not automatically additional catalog entries. Exact source order, filtering, and resource bounds remain in [prompt assembly](../threads/conditional-memory-snapshots.md) and [skills](../units/skills.md#shared-skills).
 
 ### Framework prompt sources
 
@@ -38,10 +46,13 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 
 - The bundled `templates/agents/00_SYSTEM.md` is the live base, read at snapshot build and never copied into the installation.
 - [2026-12-09] While the WebUI mode is simple, the default Agent's top-level Sessions also get the bundled `templates/agents/simple-mode.md` right after the base, as part of the stable snapshot ([D-webui-simple-mode](../units/webui-simple-mode.md#d-webui-simple-mode)).
-- Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after the base for every Agent with the same raw-content and conditional treatment.
+- [2026-12-17, user decision] A hosted deployment can add [operator instructions](../units/hosted-config.md#operator-prompt) after the base and applicable simple-mode section. They precede tenant additions for every Agent on either hosted profile. Each source is filtered independently. The operator block has no file path, even with a master Node; the installation addition's block carries `path=agents/00_SYSTEM.local.md` when it is a regular editable file.
+- Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after those framework layers for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
 
 [2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.
+
+[2026-12-19, user decision] A model-conditioned block in the bundled template addresses Claude models (`model-id="*claude*"`): it asks them to batch independent tool calls in one response, because each extra response is a separate request that re-reads the whole context. The block serves fewer request steps and the same fixed-prefix rules as other template text.
 
 ### When do changed instructions reach the model?
 
@@ -64,7 +75,7 @@ Refreshing available instructions does not retarget an already-dispatched provid
 
 ## Source selection and display are independent
 
-The source/render split established on 2026-10-17 maps the current Chat setting as follows:
+The source/render split established on 2026-10-17 maps the current Chat setting as follows for native Sessions. [ACP](#d-acp-recent-history) uses the same on-demand transcript in each renderer.
 
 | Timeline view | Selected history source | Visible treatment of compacted history |
 | --- | --- | --- |

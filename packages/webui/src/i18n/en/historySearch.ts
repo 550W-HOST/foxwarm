@@ -20,8 +20,8 @@ export default {
   'historySearch.factKind': 'Matched memory fact ({kind}): {text}',
 
   'historySearch.hint.checking': 'Checking search availability…',
-  'historySearch.hint.unavailable': 'Conversation search is unavailable. You can still open exact message references such as sessionId=… msg#123.',
-  'historySearch.hint.unavailableReason': '{reason} You can still open exact message references such as sessionId=… msg#123.',
+  'historySearch.hint.temporarilyUnavailable': 'Message search is unavailable right now. You can still open message references such as sessionId=… msg#123.',
+  'historySearch.hint.unavailable': 'Message search isn’t available on this server. You can still open message references such as sessionId=… msg#123.',
   'historySearch.hint.unknown': 'Search availability could not be checked. You can still open exact message references.',
 
   'historySearch.range.messages': 'Messages',
@@ -33,6 +33,8 @@ export default {
   'historySearch.range.label': '{action}, {range}',
 
   'historySearch.error.load': 'Unable to load history.',
+  'historySearch.error.disabled': 'Message search isn’t available on this server.',
+  'historySearch.error.unavailable': 'Message search is unavailable right now. Try again later.',
   'historySearch.error.empty': 'Enter a search or message reference.',
   'historySearch.error.chooseSession': 'Choose a session to open a message reference.',
   'historySearch.error.notFound': 'No archived message found at that reference.',

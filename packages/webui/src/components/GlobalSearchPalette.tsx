@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ClipboardList, CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch } from 'lucide-react'
+import { ClipboardList, Code2, CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import { agentDisplayNames, type AgentSummary } from '../agentCreation'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
@@ -9,12 +9,17 @@ import { formatRelativeTime } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { shortcutPlatform, workbenchShortcut } from '../workbenchShortcuts'
 import {
-  formatReference, markTerms, parseSearchReference, readMessageSearchState,
+  formatReference, markTerms, parseSearchReference, readSearchStatus,
   readRecentSearches, recordRecentSearch, searchMessages, useRecentSessions, useReferenceCheck, useSessionSearch,
   type MessageHit, type MessageSearchState, type ReferenceTarget,
 } from '../globalSearch'
+import { matchPages, pagesLead, type PageEntry } from '../pageCatalog'
+import { usePageCatalog } from '../management/pageSearch'
+import { SECTION_ICONS } from '../management/icons'
 
 const SESSION_PAGE = 6
+// Pages beyond these are a few more letters away; the Management center lists them all.
+const PAGE_LIMIT = 4
 const SESSION_MORE = 20
 // The route's largest page; Show more stops there.
 const SESSION_LIMIT_MAX = 100
@@ -44,6 +49,8 @@ export interface GlobalSearchPaletteProps {
   onOpenTask?: (taskId: string) => void
   /** The Search tab with this query submitted, scoped to one Session when given. */
   onOpenSearchTab?: (query: string, sessionId?: string) => void
+  /** Closes the palette for a page about to open (without returning focus); the page catalog in context opens it. */
+  onOpenedPage?: () => void
 }
 
 type MessagesState =
@@ -59,6 +66,7 @@ type Row =
   | { kind: 'message'; key: string; hit: MessageHit }
   | { kind: 'search-tab'; key: string }
   | { kind: 'retry'; key: string }
+  | { kind: 'page'; key: string; page: PageEntry }
 
 const isMod = (event: KeyboardEvent, apple: boolean) => apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
@@ -78,7 +86,7 @@ function Kbd({ children }: { children: ReactNode }) {
  * The quick search palette (D-webui-global-search): Sessions match as you type, message search
  * runs on request, and an exact message reference resolves to a Go to row. Mounted while open.
  */
-export default function GlobalSearchPalette({ variant = 'workbench', initialQuery = '', currentSession, agents, onClose, onOpenSession, onOpenMessage, onOpenHit, onOpenTask, onOpenSearchTab }: GlobalSearchPaletteProps) {
+export default function GlobalSearchPalette({ variant = 'workbench', initialQuery = '', currentSession, agents, onClose, onOpenSession, onOpenMessage, onOpenHit, onOpenTask, onOpenSearchTab, onOpenedPage }: GlobalSearchPaletteProps) {
   const simple = variant === 'simple'
   const { t, rich } = useI18n()
   const apple = shortcutPlatform().apple
@@ -109,6 +117,11 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
   // A reference resolves its Session (the current one for a bare `msg#` or `B#`) and checks the
   // message or block, or reads the Task.
   const referenceCurrent = useReferenceCheck(parsed, currentSession?.id)
+  // Pages match as you type, on the client; a reference isn't a page name.
+  // Asks for the conditional pages' availability only once there is text to match.
+  const catalog = usePageCatalog(!!trimmed)
+  const noteStatus = catalog?.noteStatus
+  const pageMatches = useMemo(() => catalog && !parsed ? matchPages(catalog.pages, trimmed).slice(0, PAGE_LIMIT) : [], [catalog, parsed, trimmed])
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -117,7 +130,8 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
     const length = inputRef.current?.value.length || 0
     inputRef.current?.setSelectionRange(length, length)
     const controller = new AbortController()
-    void readMessageSearchState(controller.signal).then(setSearchState, () => {})
+    // The same status answer tells Simple mode's catalog which settings exist here.
+    void readSearchStatus(controller.signal).then(({ state, status }) => { setSearchState(state); if (status) noteStatus?.(status) }, () => {})
     return () => { controller.abort(); messageRequest.current?.abort() }
   }, [])
 
@@ -200,11 +214,19 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
       if (!simple && currentSession && messageScopeAllowed(currentSession.id)) messageRows.push({ kind: 'search-messages', key: 'search-in-session', sessionId: currentSession.id })
     }
     const messageGroup = { id: 'messages', label: simple ? t('globalSearch.group.conversations') : t('globalSearch.group.messages'), rows: messageRows }
+    const pageGroup = pageMatches.length
+      ? { id: 'pages', label: simple ? t('simple.settings.title') : t('globalSearch.group.pages'), rows: pageMatches.map(match => ({ kind: 'page' as const, key: `page:${match.entry.key}`, page: match.entry })) }
+      : null
+    // A page's exact name puts the pages first, so Enter opens it, unless a Session of the answer
+    // has that exact name; other matching pages follow the groups Enter acts on without them.
+    const lead = !!pageGroup && pagesLead(pageMatches, sessionsCurrent ? page?.sessions || [] : [], trimmed)
     // Simple mode searches conversations on Enter: that action comes first, topics below it.
-    if (simple) result.push(messageGroup, sessionGroup)
-    else result.push(sessionGroup, messageGroup)
+    const ordered = simple ? [messageGroup, sessionGroup] : [sessionGroup, messageGroup]
+    if (pageGroup && lead) ordered.unshift(pageGroup)
+    else if (pageGroup) ordered.push(pageGroup)
+    result.push(...ordered)
     return result
-  }, [canShowMore, currentSession, messages, messagesCurrent, onOpenSearchTab, page, parsed, recent, recentSearches, referenceCurrent, searchState, simple, t, trimmed])
+  }, [canShowMore, currentSession, messages, messagesCurrent, onOpenSearchTab, page, pageMatches, parsed, recent, recentSearches, referenceCurrent, searchState, sessionsCurrent, simple, t, trimmed])
 
   const rows = useMemo(() => groups.flatMap(group => group.rows), [groups])
   const rowsKey = rows.map(row => row.key).join('\n')
@@ -239,6 +261,7 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
       case 'search-messages': runMessageSearch(row.sessionId); return
       case 'retry': runMessageSearch(messageScope); return
       case 'search-tab': onOpenSearchTab?.(trimmed, messageScope); return
+      case 'page': onOpenedPage?.(); catalog?.open(row.page); return
       case 'message':
         if (simple) onOpenHit?.(row.hit)
         else if (row.hit.anchorSeq) onOpenMessage?.(row.hit.sessionId, row.hit.anchorSeq, row.hit.kind === 'block' && row.hit.blockId ? `B#${row.hit.blockId}` : undefined)
@@ -250,8 +273,9 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
   // for an empty box, a reference's check, otherwise the Sessions.
   const firstGroupSettled = () => {
     if (!trimmed) return recent.status === 'ready'
-    // Simple mode's first row is the conversation search, there at once.
-    if (simple && messageScopeAllowed()) return true
+    // Simple mode's first row is the conversation search, there at once, unless a page's exact
+    // name may put Settings first: that waits for the topics, as below.
+    if (simple && messageScopeAllowed() && pageMatches[0]?.tier !== 3) return true
     if (parsed) {
       if (!referenceCurrent || referenceCurrent.status === 'checking') return false
       if (referenceCurrent.status === 'found') return true
@@ -291,7 +315,9 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
     if (event.repeat) return
     if (event.altKey) { pendingEnter.current = null; if (trimmed && onOpenSearchTab && !simple) onOpenSearchTab(trimmed, messagesCurrent ? messageScope : undefined); return }
     if (isMod(event, apple)) { pendingEnter.current = null; runMessageSearch(); return }
-    if (!firstGroupSettled()) { pendingEnter.current = trimmed; return }
+    // A row picked with the arrows (or the pointer) opens as it is; only the default first row
+    // waits for its group to settle.
+    if (selectedKey === null && !firstGroupSettled()) { pendingEnter.current = trimmed; return }
     activate(rows[active])
   }
 
@@ -353,16 +379,20 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
         const match = page?.matches[session.id]
         const parentName = session.parentSessionId ? page?.parentNames[session.parentSessionId] : null
         const agent = session.agent || 'main'
+        const name = sessionName(session)
+        const agentLabel = agentNames.get(agent) || agent
+        // An unnamed Session shows its ID as its name: neither the Agent nor a matched field repeats it.
+        const matchValue = match && match.field !== 'name' && match.field !== 'agent' && match.value && match.value !== name ? match.value : null
         const note = session.id === currentSession?.id ? t('globalSearch.currentSession')
-          : match && match.field !== 'name' && match.field !== 'agent' ? null
+          : matchValue ? null
           : parentName ? t('globalSearch.inParent', { parent: parentName }) : null
         return <div key={row.key} {...common} data-session-id={session.id}>
           <MessageSquareText className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
           <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="min-w-0 truncate font-medium"><Marked text={sessionName(session)} query={row.recent ? '' : trimmed} /></span>
-            <span className="shrink-0 rounded bg-fw-surface-sunken px-1.5 text-xs text-fw-text-muted"><Marked text={agentNames.get(agent) || agent} query={match?.field === 'agent' ? trimmed : ''} /></span>
-            {match && match.field !== 'name' && match.field !== 'agent' && match.value && (
-              <span className="min-w-0 truncate font-mono text-xs text-fw-text-muted" data-global-search-match-field={match.field}><Marked text={match.value} query={trimmed} /></span>
+            <span className="min-w-0 truncate font-medium"><Marked text={name} query={row.recent ? '' : trimmed} /></span>
+            {agentLabel !== name && <span className="shrink-0 rounded bg-fw-surface-sunken px-1.5 text-xs text-fw-text-muted" data-global-search-agent={agent}><Marked text={agentLabel} query={match?.field === 'agent' ? trimmed : ''} /></span>}
+            {matchValue && match && (
+              <span className="min-w-0 truncate font-mono text-xs text-fw-text-muted" data-global-search-match-field={match.field}><Marked text={matchValue} query={trimmed} /></span>
             )}
             {note && <span className="min-w-0 shrink truncate text-xs text-fw-text-muted">{note}</span>}
             {session.archived && <span className="shrink-0 rounded border border-fw-border px-1 text-[11px] text-fw-text-muted">{t('globalSearch.archived')}</span>}
@@ -394,6 +424,16 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
             : simple ? t('globalSearch.simple.searchConversations', { query: trimmed })
             : t('globalSearch.searchMessages', { query: trimmed })}</span>
           {!scoped && !simple && <span className="flex shrink-0 gap-1"><Kbd>{modKey}</Kbd><Kbd>↵</Kbd></span>}
+        </div>
+      }
+      case 'page': {
+        const entry = row.page
+        const section = entry.kind === 'section' || entry.kind === 'anchor' ? entry.section : undefined
+        const Icon = section ? SECTION_ICONS[section] : entry.kind === 'code' ? Code2 : Search
+        return <div key={row.key} {...common} data-page-key={entry.key} data-page-section={section}>
+          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-medium"><Marked text={entry.label} query={trimmed} /></span>
+          {entry.hint && <span className={`min-w-0 max-w-[55%] shrink truncate text-xs text-fw-text-muted ${entry.kind === 'code' ? 'font-mono' : ''}`}>{entry.hint}</span>}
         </div>
       }
       case 'retry':
@@ -458,9 +498,11 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
 
   let index = 0
   const emptyBox = !trimmed && !groups.some(group => group.rows.length)
+  // With message search off or down, nothing offers the Messages shortcut.
+  const messagesOff = searchState === 'off' || searchState === 'unavailable'
   const activeRow = rows[active]
   const enterLabel = !simple && (activeRow?.kind === 'message' || activeRow?.kind === 'reference' && activeRow.target.kind !== 'task') ? t('globalSearch.footer.goToMessage') : t('globalSearch.footer.open')
-  const placeholder = simple ? t('globalSearch.simple.placeholder') : t('globalSearch.placeholder')
+  const placeholder = simple ? t('globalSearch.simple.placeholder') : catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')
 
   return createPortal(
     <div data-global-search-overlay className="fixed inset-0 z-50 bg-fw-overlay/30" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
@@ -477,7 +519,7 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
           <button type="button" onClick={onClose} aria-label={t('globalSearch.close')} title={t('globalSearch.close')} className="shrink-0 rounded"><Kbd>Esc</Kbd></button>
         </div>
         <div ref={listRef} id={listId} role="listbox" aria-label={t('globalSearch.field')} className="min-h-0 flex-1 overflow-y-auto p-1.5" data-global-search-list>
-          {emptyBox && <p className="px-3 py-3 text-sm text-fw-text-muted" data-global-search-empty-hint>{simple ? t('globalSearch.simple.emptyHint') : t('globalSearch.emptyHint', { keys: `${modKey} ↵`, example: REFERENCE_EXAMPLE })}</p>}
+          {emptyBox && <p className="px-3 py-3 text-sm text-fw-text-muted" data-global-search-empty-hint>{simple ? t('globalSearch.simple.emptyHint') : messagesOff ? t('globalSearch.emptyHintNoMessages', { example: REFERENCE_EXAMPLE }) : t('globalSearch.emptyHint', { keys: `${modKey} ↵`, example: REFERENCE_EXAMPLE })}</p>}
           {groups.map(group => {
             const notice = group.id === 'messages' ? messageNotice() : group.id === 'goto' ? referenceNotice() : null
             // A reference typed into the box isn't looking for a Session: no "No matching sessions" then.
@@ -502,7 +544,7 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-fw-border px-4 py-2 text-xs text-fw-text-muted" aria-hidden="true">
           <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd>{t('globalSearch.footer.move')}</span>
           <span className="flex items-center gap-1"><Kbd>↵</Kbd>{enterLabel}</span>
-          {!simple && <span className="flex items-center gap-1"><Kbd>{modKey}</Kbd><Kbd>↵</Kbd>{t('globalSearch.footer.searchMessages')}</span>}
+          {!simple && !messagesOff && <span className="flex items-center gap-1" data-global-search-footer-messages><Kbd>{modKey}</Kbd><Kbd>↵</Kbd>{t('globalSearch.footer.searchMessages')}</span>}
           <span className="ml-auto flex items-center gap-1"><Kbd>Esc</Kbd>{t('globalSearch.footer.close')}</span>
         </div>
       </div>

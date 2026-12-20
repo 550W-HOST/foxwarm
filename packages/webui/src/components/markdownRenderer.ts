@@ -4,6 +4,7 @@ import katex from 'katex'
 import { Marked } from 'marked'
 import type { Token, Tokens, TokenizerAndRendererExtension } from 'marked'
 import { prepareWebSearchCitations, type CitationLexeme, type CitationRenderOptions } from './webSearchCitations'
+import { getLocale, t } from '../i18n/core'
 
 type MathToken = Tokens.Generic & {
   text: string
@@ -278,20 +279,64 @@ const markdown = new Marked({
   extensions: [citationExtension, artifactReferenceExtension, displayMathBlockExtension, displayMathPrefixExtension, displayMathExtension, inlineMathExtension],
 })
 
+/**
+ * Where Markdown images may load from: this server's image blobs (`/api/blobs/<id>`) under the
+ * WebUI's own base path. Set by the WebUI at startup; until then every image renders as a link.
+ */
+let markdownImages: { origin: string; blobBase: string } | null = null
+export function configureMarkdownImages(value: { origin: string; blobBase: string } | null) { markdownImages = value }
+
+/** The WebUI URL of a same-origin image blob reference, or null for any other image. */
+export function markdownBlobImageSource(href: string): string | null {
+  if (!markdownImages) return null
+  let url: URL
+  try { url = new URL(href, markdownImages.origin + '/') } catch { return null }
+  if (url.origin !== markdownImages.origin) return null
+  const blob = /(?:^|\/)api\/blobs\/([^/]+)$/.exec(url.pathname)?.[1]
+  return blob ? markdownImages.blobBase + blob : null
+}
+
+// Images load only from this server's blobs: any other `img` the HTML carries loses its source and
+// leaves its alternative text. A private instance, so these hooks apply to Markdown alone.
+const purifier = typeof window === 'undefined' ? DOMPurify : DOMPurify(window)
+if (purifier.isSupported) {
+  purifier.addHook('uponSanitizeAttribute', (node, data) => {
+    if (node.nodeName === 'IMG' && data.attrName === 'src' && !(markdownImages && data.attrValue.startsWith(markdownImages.blobBase))) data.keepAttr = false
+  })
+  purifier.addHook('afterSanitizeAttributes', node => {
+    if (node.nodeName === 'IMG' && !node.hasAttribute('src')) node.replaceWith(node.ownerDocument.createTextNode(node.getAttribute('alt') || ''))
+  })
+}
+
 const sanitizeHtml = (html: string, allowTableScrollWrapper = false): string => {
-  return DOMPurify.sanitize(html, {
-    FORBID_TAGS: ['img', 'video', 'audio', 'iframe', 'embed', 'object', 'script', 'style'],
-    FORBID_ATTR: ['src', 'xlink:href', 'action', 'formaction'],
+  return purifier.sanitize(html, {
+    FORBID_TAGS: ['video', 'audio', 'iframe', 'embed', 'object', 'script', 'style'],
+    FORBID_ATTR: ['xlink:href', 'action', 'formaction'],
     ALLOWED_TAGS: [
       'p', 'br', 'strong', 'em', 'u', 's', 'code', 'pre', 'blockquote',
-      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'a',
-      ...(allowTableScrollWrapper ? ['div', 'span'] : []),
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'a', 'span', 'img',
+      ...(allowTableScrollWrapper ? ['div'] : []),
       'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ],
-    ALLOWED_ATTR: ['class', 'href', 'target', 'rel', ...(allowTableScrollWrapper ? ['title'] : [])],
+    ALLOWED_ATTR: ['class', 'href', 'target', 'rel', 'src', 'alt', 'loading', 'title', 'role'],
     ALLOW_UNKNOWN_PROTOCOLS: false,
     ALLOWED_URI_REGEXP: /^(?:https?|mailto|tel):/i,
   })
+}
+
+// Task list items show a box instead of a bullet; a form control has no place in a reply.
+const renderListItem = function (this: InstanceType<typeof markdown.Renderer>, item: Tokens.ListItem): string {
+  const body = this.parser.parse(item.tokens)
+  return item.task ? `<li class="foxwarm-task-item">${body}</li>\n` : `<li>${body}</li>\n`
+}
+const renderCheckbox = ({ checked }: Tokens.Checkbox): string => (
+  `<span class="foxwarm-task-checkbox${checked ? ' foxwarm-task-checkbox-checked' : ''}" role="img" aria-label="${escapeHtml(t(checked ? 'timeline.markdown.taskDone' : 'timeline.markdown.taskOpen'))}"></span> `
+)
+// This server's image blobs show; any other image is a link to it, so nothing loads unasked.
+const renderImage = ({ href, title, text }: Tokens.Image): string => {
+  const source = markdownBlobImageSource(href)
+  if (source) return `<img src="${escapeHtml(source)}" alt="${escapeHtml(text)}"${title ? ` title="${escapeHtml(title)}"` : ''} class="foxwarm-markdown-image" loading="lazy">`
+  return `<a href="${escapeHtml(href)}" class="foxwarm-markdown-image-link">${escapeHtml(t('timeline.markdown.image', { alt: text.trim() || href }))}</a>`
 }
 
 const addLinkTargetAttrs = (html: string): string => {
@@ -309,15 +354,18 @@ const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTab
     markerPrefix: createMathMarkerPrefix(),
     placeholders: [],
   }
-  const renderer = wrapTables || fileLink ? new markdown.Renderer(markdown.defaults) : undefined
+  const renderer = new markdown.Renderer(markdown.defaults)
+  renderer.listitem = renderListItem
+  renderer.checkbox = renderCheckbox
+  renderer.image = renderImage
 
-  if (renderer && wrapTables) {
+  if (wrapTables) {
     const renderTable = renderer.table
     renderer.table = function (token) {
       return `<div class="foxwarm-markdown-table-scroll">${renderTable.call(this, token)}</div>`
     }
   }
-  if (renderer && fileLink) {
+  if (fileLink) {
     const renderLink = renderer.link
     renderer.link = function (token) {
       const resolved = fileLink(token.href)
@@ -333,7 +381,7 @@ const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTab
   activeMathRenderContext = context
   let html = ''
   try {
-    html = markdown.parser(tokens, renderer ? { ...markdown.defaults, renderer } : undefined) as string
+    html = markdown.parser(tokens, { ...markdown.defaults, renderer }) as string
   } finally {
     activeMathRenderContext = previousContext
   }
@@ -454,7 +502,7 @@ export const renderAssistantMarkdownSegments = (text: string, artifacts?: { enab
  */
 export const ASSISTANT_MARKDOWN_CACHE_LIMITS = Object.freeze({ entries: 400, bytes: 8 * 1024 * 1024, entryBytes: 512 * 1024 })
 // Change with the renderer, its extensions or the assistant sanitizer allowlists.
-const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-1'
+const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-2'
 const assistantMarkdownCache = new Map<string, { segments: readonly MarkdownRenderSegment[]; bytes: number }>()
 const assistantMarkdownCacheStats = { bytes: 0, hits: 0, misses: 0 }
 
@@ -474,7 +522,8 @@ export const renderCachedAssistantMarkdownSegments = (
   const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, undefined, artifacts, citations, fileLinks?.render)
   if (artifacts.streaming || (citations && citations.streaming)) return render()
   const citationKey = citations === false ? false : citations ? [citations.annotations ?? null, citations.sourceText ?? null, citations.sourceOffset ?? null] : null
-  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, text])
+  // The locale names external images ("Image: …").
+  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, getLocale(), artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, text])
   const cached = assistantMarkdownCache.get(key)
   if (cached) {
     assistantMarkdownCacheStats.hits++

@@ -12,13 +12,16 @@ import {
   type ProviderSettingsPatch,
   type RawProviderInfo,
 } from '../setupModels'
-import { modelFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import { ServiceMark } from './BrandMarks'
+import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
 interface ProviderSettingsDialogProps {
   providerKey: string
   rawProvider: RawProviderInfo
   effectiveProviderType?: string
+  /** Built-in service the saved endpoint resolves to, as shown in Overview. */
+  effectiveServiceId?: string | null
   services: readonly KnownServiceRow[]
   catalogLoaded: boolean
   onApply: (patch: ProviderSettingsPatch, secretFallbackNotice?: string) => void
@@ -31,6 +34,7 @@ export default function ProviderSettingsDialog({
   providerKey,
   rawProvider,
   effectiveProviderType,
+  effectiveServiceId,
   services,
   catalogLoaded,
   onApply,
@@ -99,6 +103,12 @@ export default function ProviderSettingsDialog({
   const [disallowEmptyResponse, setDisallowEmptyResponse] = useState<'unset' | 'retry' | 'accept'>(initialDisallowEmpty)
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+
+  // Display only: while the form still names no service and the original endpoint, show the service that
+  // endpoint resolves to, as Overview does. A chosen service or another URL replaces it.
+  const markServiceId =
+    serviceId ||
+    (serviceId === initialServiceId && baseUrl.trim() === initialBaseUrl.trim() ? effectiveServiceId : null)
 
   const protocolOptions = selectedService
     ? serviceAllProtocols(selectedService)
@@ -224,7 +234,7 @@ export default function ProviderSettingsDialog({
         className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl"
       >
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
-          <ServiceAvatar serviceId={serviceId || undefined} label={selectedService?.name || providerKey} size="md" />
+          <ServiceMark serviceId={markServiceId} />
           <h3 id="provider-dialog-title" className="flex-1 truncate text-base font-semibold text-fw-text-strong">
             {t('setup.models.providerDialog.title', { name: providerKey })}
           </h3>

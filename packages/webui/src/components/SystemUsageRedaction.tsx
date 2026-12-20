@@ -22,7 +22,7 @@ function Counts({ values, format, tone = 'normal', label }: { values: Record<str
   return (
     <ul aria-label={label} className="flex flex-wrap gap-1.5">
       {items.map(([key, value]) => (
-        <li key={key} className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] ${tone === 'warning' ? 'bg-fw-warning-surface text-fw-warning' : 'bg-fw-section text-fw-text'}`} data-redaction-count={key}>
+        <li key={key} className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] ${tone === 'warning' ? 'bg-fw-warning-surface text-fw-warning' : 'bg-fw-surface-sunken text-fw-text'}`} data-redaction-count={key}>
           <span>{format(key)}</span>
           <span className="font-medium tabular-nums">{formatCount(value)}</span>
         </li>

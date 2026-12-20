@@ -9,7 +9,7 @@ public static class ConditionalMemory
     public const string FoxwarmRuntime = "foxwarm";
 
     // Each attribute is one condition; all attributes must match (AND).
-    private static readonly string[] ConditionAttributes = ["model-id", "runtime"];
+    private static readonly string[] ConditionAttributes = ["model-id", "runtime", "master-node", "node-previews", "web-search"];
     private static readonly Regex ConditionalOpen = new(
         "^[ \\t]*<foxwarm-if((?: [a-z-]+=\"[^\"]*\")+)>[ \\t]*$",
         RegexOptions.CultureInvariant
@@ -40,7 +40,30 @@ public static class ConditionalMemory
     public static string FilterConditionalMemorySource(
         string source,
         string modelId,
-        string runtime = FoxwarmRuntime
+        string runtime = FoxwarmRuntime,
+        bool masterNode = true,
+        bool nodePreviews = false,
+        // Whether the model has hosted web search. Callers that don't know keep the default, so a
+        // web-search="false" block only ever states what the configuration says.
+        bool webSearch = true
+    ) => Filter(source, modelId, runtime, masterNode, nodePreviews, webSearch, masterNodeOnly: false);
+
+    /// <summary>
+    /// Filters only the <c>master-node</c> wrappers of <paramref name="source"/>: a text that has
+    /// no model identity of its own, such as a bundled skill document read as a tool result.
+    /// A wrapper with any other attribute stays literal.
+    /// </summary>
+    public static string FilterMasterNodeSource(string source, bool masterNode) =>
+        Filter(source, "", FoxwarmRuntime, masterNode, nodePreviews: false, webSearch: true, masterNodeOnly: true);
+
+    private static string Filter(
+        string source,
+        string modelId,
+        string runtime,
+        bool masterNode,
+        bool nodePreviews,
+        bool webSearch,
+        bool masterNodeOnly
     )
     {
         if (
@@ -50,6 +73,10 @@ public static class ConditionalMemory
             return source;
         var lines = SplitSourceLines(source);
         var ranges = FindConditionalRanges(lines, FindFencedLines(lines));
+        if (masterNodeOnly)
+            ranges = ranges
+                .Where(range => range.Conditions.Keys.All(key => key == "master-node"))
+                .ToList();
         if (ranges.Count == 0)
             return source;
 
@@ -62,7 +89,17 @@ public static class ConditionalMemory
             output.Append(source, sourceOffset, open.Start - sourceOffset);
             if (
                 range.Conditions.All(condition =>
-                    ListMatches(condition.Value, condition.Key == "runtime" ? runtime : modelId)
+                    ListMatches(
+                        condition.Value,
+                        condition.Key switch
+                        {
+                            "runtime" => runtime,
+                            "master-node" => masterNode ? "true" : "false",
+                            "node-previews" => nodePreviews ? "true" : "false",
+                            "web-search" => webSearch ? "true" : "false",
+                            _ => modelId,
+                        }
+                    )
                 )
             )
                 output.Append(source, open.End, close.Start - open.End);

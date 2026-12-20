@@ -206,6 +206,9 @@ public sealed class SetupModelsRoutesTests
             .Select(n => n!.AsObject())
             .Single(m => m["key"]!.GetValue<string>() == $"main/{sampleRow.Id}");
         Assert.Equal(sampleRow.Name, knownApiModel["displayName"]!.GetValue<string>());
+        Assert.Equal(sampleService.Id, (string?)knownApiModel["service"]);
+        Assert.Null(knownApiModel["upstreamModelId"]);
+        Assert.DoesNotContain(secretValue, catalogModels.ToJsonString());
         var unknownApiModel = catalogModels
             .Select(n => n!.AsObject())
             .Single(m => m["key"]!.GetValue<string>() == "main/unlisted-custom-model");
@@ -214,6 +217,7 @@ public sealed class SetupModelsRoutesTests
         // 6. Scoped identity cannot reach Setup routes.
         using var scopedClient = new HttpClient { BaseAddress = client.BaseAddress };
         scopedClient.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-scoped-token");
+        Assert.Equal(HttpStatusCode.Forbidden, (await scopedClient.GetAsync("/api/models")).StatusCode);
         Assert.Equal(
             HttpStatusCode.Forbidden,
             (await scopedClient.GetAsync("/api/setup/models/services")).StatusCode
@@ -322,7 +326,7 @@ public sealed class SetupModelsRoutesTests
         var explicitKey = "sk-explicit-provider-key-112233";
         var observed = new List<(string RequestLine, string? Auth)>();
         await using var legacyPeer = new ScriptedResponsesSequenceServer(
-            4,
+            6,
             (_, stream, request) =>
             {
                 request.Headers.TryGetValue("authorization", out var auth);
@@ -352,12 +356,13 @@ public sealed class SetupModelsRoutesTests
             }
         );
 
-        string? changedPeerAuth = null;
+        var changedPeerAuth = new List<string?>();
         await using var changedPeer = new ScriptedResponsesSequenceServer(
-            1,
+            2,
             (_, stream, request) =>
             {
-                request.Headers.TryGetValue("authorization", out changedPeerAuth);
+                request.Headers.TryGetValue("authorization", out var auth);
+                changedPeerAuth.Add(auth);
                 var listBody = new JsonObject
                 {
                     ["data"] = new JsonArray(new JsonObject { ["id"] = "other-model" }),
@@ -379,12 +384,15 @@ public sealed class SetupModelsRoutesTests
             + "    providerType: openai-completions\n"
             + $"    baseUrl: {legacyBaseUrl}\n"
             + "    models:\n"
+            + $"      - {{id: changed, baseUrl: '{changedPeer.BaseUri}', apiKey: '{explicitKey}'}}\n"
             + "      - legacy-model\n"
             + "  legacy-url:\n"
             + "    providerType: openai-completions\n"
             + $"    apiKey: {explicitKey}\n"
             + "    models:\n"
-            + "      - legacy-model\n";
+            + "      - legacy-model\n"
+            + $"  mixed:\n    providerType: openai-completions\n    baseUrl: '{changedPeer.BaseUri}'\n"
+            + $"    models: [base, {{id: local, baseUrl: '{legacyBaseUrl}', upstreamModelId: vendor/wire}}]\n";
 
         using var temp = new TempDirectory();
         var (host, client, _) = await StartHostAsync(
@@ -460,6 +468,57 @@ public sealed class SetupModelsRoutesTests
             }
         );
         Assert.Equal(HttpStatusCode.OK, changedRes.StatusCode);
-        Assert.DoesNotContain(appKey, changedPeerAuth ?? "", StringComparison.Ordinal);
+        Assert.Null(Assert.Single(changedPeerAuth));
+
+        // A leaf probe matches the saved local ID, independent of its upstream name. A
+        // provider-default endpoint cannot claim a sibling's inherited app key.
+        var probe = new
+        {
+            providerKey = "mixed", providerType = "openai-completions",
+            modelId = "local", baseUrl = legacyBaseUrl,
+        };
+        (await client.PostAsJsonAsync("/api/setup/models/list", probe)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/setup/models/test", new
+        {
+            probe.providerKey, probe.providerType, probe.modelId, probe.baseUrl, model = "vendor/wire",
+        })).EnsureSuccessStatusCode();
+        Assert.Equal("Bearer " + appKey, observed[4].Auth);
+        Assert.Equal("Bearer " + appKey, observed[5].Auth);
+        Assert.Equal("vendor/wire", (string?)JsonNode.Parse((await legacyPeer.RequestAt(5)).Body)!["model"]);
+        (await client.PostAsJsonAsync("/api/setup/models/list", probe with
+        {
+            baseUrl = changedPeer.BaseUri.ToString(),
+        })).EnsureSuccessStatusCode();
+        Assert.Null(changedPeerAuth[1]);
+    }
+    [Fact]
+    public async Task Saves_report_a_yaml_syntax_error_with_its_position()
+    {
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(temp, configYaml: "vector: false\n");
+        await using var _host = host;
+        using var _client = client;
+        var policy = await client.GetFromJsonAsync<JsonObject>("/api/setup/authorization");
+        var saves = new (string Path, object Body, string Error)[]
+        {
+            ("/api/setup/config", new { yaml = "bot:\n  name: First\nx: ]\n" }, "Invalid app config YAML at line 3, column 4."),
+            ("/api/setup/models", new { yaml = "default: a/b\nproviders: ]\n" }, "Invalid models config YAML at line 2, column 12."),
+            (
+                "/api/setup/authorization",
+                new { yaml = "version: 1\nx: ]\n", revision = policy!["revision"]!.GetValue<string>() },
+                "Invalid tool policy YAML at line 2, column 4."
+            ),
+        };
+        foreach (var (path, body, error) in saves)
+        {
+            var response = await client.PostAsJsonAsync(path, body);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var payload = await response.Content.ReadFromJsonAsync<JsonObject>();
+            Assert.Equal(error, payload!["error"]!.GetValue<string>());
+            Assert.Equal("YAML_SYNTAX", payload["code"]!.GetValue<string>());
+            var line = int.Parse(error.Split("line ")[1].Split(',')[0]);
+            var column = int.Parse(error.Split("column ")[1].TrimEnd('.'));
+            Assert.Equal((line, column), (payload["line"]!.GetValue<int>(), payload["column"]!.GetValue<int>()));
+        }
     }
 }

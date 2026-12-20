@@ -14,13 +14,15 @@ namespace Foxwarm.Desktop;
 /// the web view turns presses inside those surfaces into native window drags, because
 /// WKWebView has no app-region and <c>performDrag</c> must run inside the native mouse-down.
 /// </summary>
-internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
+internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler, IWKScriptMessageHandlerWithReply
 {
-    internal const string HandlerName = "foxwarmFrame";
+    private const string HandlerName = "foxwarmFrame";
+    private const string NotificationsName = "foxwarmNotifications";
+    private readonly DesktopNotifications notifications;
     private readonly NSWindow window;
     private readonly bool codeWindow;
     private readonly Action<WKWebView, FrameRect>? instanceMenu;
-    private readonly NSToolbar toolbar = new("FoxwarmFrame") { ShowsBaselineSeparator = false };
+    private readonly NSToolbar toolbar = new("FoxwarmFrame");
     private readonly List<NSObject> observers = [];
     private WKWebView? view;
     private FrameDragView? dragView;
@@ -31,15 +33,18 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
 
     internal DesktopFrame(
         NSWindow window,
+        DesktopNotifications notifications,
         DesktopWindowFrame frameKind = DesktopWindowFrame.WebUi,
         Action<WKWebView, FrameRect>? instanceMenu = null
     )
     {
         this.window = window;
+        this.notifications = notifications;
         this.instanceMenu = instanceMenu;
         codeWindow = frameKind == DesktopWindowFrame.Code;
         window.StyleMask |= NSWindowStyle.FullSizeContentView;
         window.TitlebarAppearsTransparent = true;
+        window.TitlebarSeparatorStyle = NSTitlebarSeparatorStyle.None;
         window.TitleVisibility = NSWindowTitleVisibility.Hidden;
         // An empty toolbar in the compact unified style gives the taller title area.
         window.Toolbar = toolbar;
@@ -77,8 +82,10 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
     {
         this.scope = scope;
         state = StateJson();
-        configuration.UserContentController.AddUserScript(DocumentScript(state));
-        configuration.UserContentController.AddScriptMessageHandler(this, HandlerName);
+        var controller = configuration.UserContentController;
+        InstallScripts(controller);
+        controller.AddScriptMessageHandler(this, HandlerName);
+        controller.AddScriptMessageHandler((IWKScriptMessageHandlerWithReply)this, WKContentWorld.Page, NotificationsName);
     }
 
     /// <summary>Places the drag view above the web view and keeps the window title in sync.</summary>
@@ -105,9 +112,7 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
         if (view is null || scope == next)
             return;
         scope = next;
-        var controller = view.Configuration.UserContentController;
-        controller.RemoveAllUserScripts();
-        controller.AddUserScript(DocumentScript(state));
+        InstallScripts(view.Configuration.UserContentController);
     }
 
     /// <summary>Whether the page last reported a dark color scheme; native menus and dialogs follow it.</summary>
@@ -127,8 +132,7 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
             message.Name != HandlerName
             || message.FrameInfo is not { MainFrame: true } frame
             || scope is null
-            || !DesktopNavigation.IsApp(scope, frame.Request?.Url?.AbsoluteString)
-            || !IsOwnOrigin(frame.SecurityOrigin)
+            || !InScope(scope, frame)
         )
             return;
         var body = message.Body;
@@ -157,12 +161,27 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
         ApplyRegions();
     }
 
-    private bool IsOwnOrigin(WKSecurityOrigin? security) =>
-        scope is not null
-        && security is not null
+    internal static bool InScope(Uri scope, WKFrameInfo frame) =>
+        DesktopNavigation.IsApp(scope, frame.Request?.Url?.AbsoluteString) && IsOwnOrigin(scope, frame.SecurityOrigin);
+
+    internal static bool IsOwnOrigin(Uri scope, WKSecurityOrigin? security) =>
+        security is not null
         && security.Protocol == scope.Scheme
         && string.Equals(security.Host, scope.Host, StringComparison.OrdinalIgnoreCase)
         && (security.Port == scope.Port || (security.Port == 0 && scope.IsDefaultPort));
+
+    [Export("userContentController:didReceiveScriptMessage:replyHandler:")]
+    public void DidReceiveScriptMessage(WKUserContentController controller, WKScriptMessage message, Action<NSObject, NSString> replyHandler)
+    {
+        if (message.Name == NotificationsName && scope is not null && view is not null && message.WebView == view
+            && DesktopNavigation.IsApp(scope, view.Url?.AbsoluteString) && InScope(scope, message.FrameInfo)
+            && message.Body is NSDictionary request)
+            notifications.Receive(window, request, result => replyHandler(new NSString(result), null!));
+        else
+            replyHandler(null!, new NSString("Invalid notification request"));
+    }
+
+    internal void CloseNotifications() => notifications.CloseAll(window);
 
     /// <summary>The traffic lights' zone in window points, top-left origin; empty in full screen.</summary>
     private (double Left, double Top) ControlZone()
@@ -198,8 +217,25 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
     private string Script(string json) =>
         "if (" + DesktopNavigation.ScopeCondition(scope!) + ") window.foxwarmFrame = " + json + ";";
 
-    private WKUserScript DocumentScript(string json) =>
-        new(new NSString(Script(json)), WKUserScriptInjectionTime.AtDocumentStart, true);
+    private void InstallScripts(WKUserContentController controller)
+    {
+        controller.RemoveAllUserScripts();
+        DenyDisplayCapture(controller);
+        controller.AddUserScript(new WKUserScript(new NSString(Script(state)), WKUserScriptInjectionTime.AtDocumentStart, true));
+        controller.AddUserScript(DesktopNotifications.DocumentScript(scope!));
+    }
+
+    // Screen capture bypasses WKUIDelegate's public camera/microphone permission callback.
+    // Reject the separate display API at document start, including in subframes and popups.
+    internal static void DenyDisplayCapture(WKUserContentController controller) =>
+        controller.AddUserScript(new WKUserScript(new NSString("""
+            if (window.MediaDevices?.prototype.getDisplayMedia) {
+              Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', {
+                value: () => Promise.reject(new DOMException('Screen capture disabled', 'NotAllowedError')),
+                writable: false, configurable: false
+              });
+            }
+            """), WKUserScriptInjectionTime.AtDocumentStart, false));
 
     private void Update()
     {
@@ -210,10 +246,8 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
         if (next == state)
             return;
         state = next;
-        var controller = view.Configuration.UserContentController;
-        controller.RemoveAllUserScripts();
-        controller.AddUserScript(DocumentScript(next));
-        view.EvaluateJavaScript(Script(next) + " window.dispatchEvent(new Event('foxwarm-frame'));", null);
+        InstallScripts(view.Configuration.UserContentController);
+        view.EvaluateJavaScript(Script(next) + " window.dispatchEvent(new Event('foxwarm-frame'));", (_, _) => { });
     }
 
     private void ApplyRegions()
@@ -247,8 +281,14 @@ internal sealed class DesktopFrame : NSObject, IWKScriptMessageHandler
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
+            CloseNotifications();
+            var controller = view?.Configuration.UserContentController;
+            controller?.RemoveScriptMessageHandler(HandlerName);
+            controller?.RemoveScriptMessageHandler(NotificationsName, WKContentWorld.Page);
             foreach (var observer in observers)
                 NSNotificationCenter.DefaultCenter.RemoveObserver(observer);
+        }
         base.Dispose(disposing);
     }
 }

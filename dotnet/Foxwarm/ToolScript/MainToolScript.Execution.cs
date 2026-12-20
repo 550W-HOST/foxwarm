@@ -37,6 +37,8 @@ internal sealed partial class MainToolScript
             }
         }
         MontyWorker? worker = null;
+        IDisposable? workerSlot = null;
+        IDisposable? processSlot = null;
         var stdout = new ToolScriptStdout(Text(record["stdout"]) ?? "");
         var offset = stdout.Count;
         // A detachable segment's output so far is read by its waiting call when it detaches.
@@ -105,7 +107,18 @@ internal sealed partial class MainToolScript
             await CommitAsync();
             run.Token.ThrowIfCancellationRequested();
             context.Owner.Entry.RequireIdentityAuthority();
+            // One Monty process per running top-level segment, within the tenant's and the
+            // replica's ToolScript slots; a run over them waits here. A nested run uses its root
+            // run's slot, which that run holds while it waits for the nested call.
+            if (AdmitProcess is { } admit && !context.Nested)
+            {
+                processSlot = await admit(run.Token);
+                context.Owner.Entry.RequireIdentityAuthority();
+            }
+            if (AdmitWorker is { } enterWorker)
+                workerSlot = await enterWorker(context.Nested, run.Token);
             worker = new MontyWorker(binary);
+            WorkerStarted?.Invoke(worker.Pid);
             WorkerEvent progress;
             ToolScriptDataBudget progressBudget;
             DateTimeOffset? sleepUntil = null;
@@ -505,10 +518,22 @@ internal sealed partial class MainToolScript
         }
         finally
         {
-            if (worker is not null)
-                await worker.DisposeAsync();
-            active.TryRemove(id, out _);
-            run.Dispose();
+            try
+            {
+                if (worker is not null)
+                {
+                    await worker.DisposeAsync();
+                    if (WorkerDisposedForTest is { } disposed)
+                        await disposed();
+                }
+            }
+            finally
+            {
+                workerSlot?.Dispose();
+                processSlot?.Dispose();
+                active.TryRemove(id, out _);
+                run.Dispose();
+            }
         }
     }
 

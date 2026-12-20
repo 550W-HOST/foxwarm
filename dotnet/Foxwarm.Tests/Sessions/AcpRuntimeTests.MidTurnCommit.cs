@@ -228,7 +228,7 @@ public sealed partial class AcpRuntimeTests
                     .OfType<JsonObject>()
                     .Single();
                 File.Delete(
-                    f.Main.Manager.Images.ResolveBlob(reference["blobId"]!.GetValue<string>())
+                    f.Main.Manager.Images.Blobs.LocalPath(reference["blobId"]!.GetValue<string>())!
                 );
                 result = await InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(output, "one"));
                 left =
@@ -357,7 +357,7 @@ public sealed partial class AcpRuntimeTests
         var output = Path.Combine(f.Main.Manager.AgentDirectory("main"), "effect.txt");
         var failures = 0;
         var armed = 0;
-        f.Main.Manager.Catalog.BeforeAuthorityProjection = id =>
+        f.Main.Manager.Catalog.File().BeforeAuthorityProjection = id =>
         {
             if (id == f.Owner.Id && Interlocked.CompareExchange(ref armed, 3, 2) == 2)
             {

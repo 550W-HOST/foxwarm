@@ -3,7 +3,7 @@
 // Session from its menu, then accept, accept after a rebase confirmation, edit then accept and
 // reject the proposals it produced; a second review shows in another tab and after a reload, and
 // is cancelled from that tab's review bar. Opening Sessions reads no per-Session review state.
-// FOXWARM_PROPOSALS_SHOTS=<dir> also saves screenshots, in FOXWARM_PROPOSALS_LOCALE (en, zh-CN)
+// FOXWARM_SCREENSHOT_DIR=<dir> also saves screenshots, in FOXWARM_PROPOSALS_LOCALE (en, zh-CN)
 // and FOXWARM_PROPOSALS_THEME (light, dark). All data is fictional.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -11,8 +11,9 @@ import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_PROPOSALS_SHOTS || ''
+const shots = screenshotDir(import.meta.url) || ''
 const locale = process.env.FOXWARM_PROPOSALS_LOCALE || 'en'
 const theme = process.env.FOXWARM_PROPOSALS_THEME || 'light'
 const suffix = `${locale}${theme === 'dark' ? '-dark' : ''}`
@@ -54,6 +55,13 @@ const provider = createServer(async (request, response) => {
       if (holdReviews) { request.on('close', () => response.end()); return }
       await new Promise(done => setTimeout(done, shots ? 1500 : 300))
       complete(final('```json\n' + JSON.stringify({ proposals }) + '\n```'))
+      return
+    }
+    if (input.includes('PROP-TASK:shared') && body.tools?.length && !body.input.some(item => item.call_id === 'file-shared')) {
+      complete([{ type: 'function_call', call_id: 'file-shared', name: 'ctl', arguments: JSON.stringify({
+        command: 'skill propose preview SKILL.md --content @text --reason @why',
+        values: { text: '# Preview\nBuild before previewing.', why: 'Share the preview steps.' },
+      }) }])
       return
     }
     complete(final('Done: ' + ([...input.matchAll(/PROP-TASK:([a-z]+)/g)].at(-1)?.[1] || 'none')))
@@ -136,7 +144,12 @@ try {
   const byRule = prefix => open.find(item => item.rule.startsWith(prefix)).id
   const [build, split, note] = [byRule('Build the site'), byRule('Split code'), byRule('Add a link check')]
   await click('[data-proposal-status="open"]')
+  await page.waitForSelector('[data-proposal-run-filter]', { hidden: true })
+  await click('[data-sidebar-nav="management"]')
+  await page.waitForSelector('[data-system-overview]', { visible: true })
+  await click('[data-sidebar-nav="proposals"]')
   await page.waitForSelector(`[data-proposal-group="harbor"] [data-proposal-row="${build}"]`)
+  assert.equal(await page.$('[data-proposal-run-filter]'), null, 'returning does not replay the completed review jump')
   await page.waitForSelector(`[data-proposal-group="harbor-docs"] [data-proposal-row="${split}"]`)
   // Code spans in a rule show as inline code, without their backticks.
   const ruleCode = sel => page.$eval(sel, node => ({ text: node.textContent, code: [...node.querySelectorAll('code.proposals-inline-code')].map(code => [code.textContent, getComputedStyle(code).backgroundColor]) }))
@@ -235,6 +248,42 @@ try {
   await page.waitForSelector('[data-proposal-agent-panel] [data-proposal-runs]', { visible: true })
   assert.equal(await page.$$eval('[data-proposal-run]', rows => rows.length), 2)
   await shot('08-agent-settings')
+  await send('shared')
+  await click('[data-proposal-status="open"]')
+  const group = '[data-proposal-group="@skills"]'
+  await page.waitForSelector(`${group} [data-proposal-row]`, { visible: true })
+  assert.equal(await page.$(`${group} .proposals-group-actions`), null)
+  const shared = (await fixture.api('GET', '/api/proposals?status=open')).body.proposals.find(p => p.source === 'direct')
+  assert.equal(shared.sourceSessionId, SESSION)
+  assert.equal(shared.targetAgent, '@skills')
+  await openDetail(shared.id)
+  const detail = `[data-proposal-detail="${shared.id}"]`
+  assert((await textIn(detail)).includes('Build before previewing.'))
+  assert.equal(await page.$eval(`${detail} dl`, root => [...root.querySelectorAll('button')].some(button => button.textContent === '@skills')), false)
+  await click(`${detail} [data-proposal-accept]`)
+  await notice(shared.id)
+  assert.equal(await readFile(join(fixture.data, 'agents', '@skills', 'preview', 'SKILL.md'), 'utf8'), shared.content)
+
+  // A main Agent Session's ID has no Agent prefix: the review bar names the Session's Agent, and
+  // "Enable and review" turns review on for that Agent and starts the review.
+  const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'notes' })
+  assert.equal(created.status, 200)
+  const notes = created.body.sessionId
+  assert(!notes.includes('/'), notes)
+  assert.equal((await fixture.api('POST', route(notes) + '/message', { text: 'Summarize the install page.' })).status, 202)
+  await until(async () => !(await fixture.api('GET', route(notes) + '/history')).body.session.busy, 'main Session turn')
+  await page.evaluate(value => window.foxwarmTest.switchToSession(value), notes)
+  await page.waitForSelector(`[data-session-id="${notes}"]`, { visible: true })
+  await page.click(`[data-session-id="${notes}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForSelector('[data-session-review="warning"] [data-session-review-enable]', { visible: true })
+  assert.equal(await textIn('[data-session-review="warning"] span'), 'Review is off for main.')
+  await shot('09-main-review-off')
+  await click('[data-session-review-enable]')
+  await page.waitForSelector('[data-session-review="running"]', { visible: true, timeout: 30000 })
+  assert.equal((await fixture.api('GET', '/api/proposals/agents/main')).body.review, true)
+  await click('[data-session-review-cancel]')
+  await page.waitForSelector('[data-session-review-result="cancelled"]', { visible: true, timeout: 30000 })
   assert.deepEqual(failures, [])
   console.log('proposals e2e passed' + (shots ? ' (screenshots: ' + suffix + ')' : ''))
 } catch (error) {

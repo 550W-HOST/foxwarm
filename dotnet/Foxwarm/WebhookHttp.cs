@@ -316,7 +316,8 @@ internal sealed class WebhookHttp
             );
             return;
         }
-        var item = Frame(id, eventName, action, delivery, text);
+        var zone = runtime.Manager.Clock.Zone;
+        var item = Frame(id, eventName, action, delivery, text, zone);
         var omitted = false;
         var refused = false;
         bool admitted;
@@ -338,7 +339,7 @@ internal sealed class WebhookHttp
                                 return null;
                             case PassiveBacklog.OverSoft:
                                 omitted = true;
-                                return Frame(id, eventName, action, delivery, null);
+                                return Frame(id, eventName, action, delivery, null, zone);
                             default:
                                 return candidate;
                         }
@@ -551,7 +552,8 @@ internal sealed class WebhookHttp
         string? eventName,
         string? action,
         string? delivery,
-        string? text
+        string? text,
+        TimeZoneInfo? zone = null
     )
     {
         var open = new StringBuilder(FrameStart(id));
@@ -563,7 +565,7 @@ internal sealed class WebhookHttp
             open.Append(" deliveryId=\"").Append(SecurityElement.Escape(delivery)).Append('"');
         open.Append(" time=\"")
             .Append(
-                DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)
+                RuntimeTimeZone.Local(DateTimeOffset.UtcNow, zone).ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)
             )
             .Append("\" hint=\"")
             .Append(SecurityElement.Escape(Hint))

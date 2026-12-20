@@ -7,6 +7,8 @@ Secondary files: `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/M
 
 Implementation of the [secret references and redaction](../threads/secret-references-and-redaction.md) thread, which owns the cross-module contract, sinks, failure rules, redaction points, model-facing restrictions and the decision `D-secrets-store-references-redaction`. This unit owns the store and key formats, the matcher, exposure records, the secret destination comparison, the Agent store tools, the Setup surface and tests.
 
+Storage: the master key comes from an `IKeyRing`, and `secrets.json` and `secret-exposures.json` are state documents ([storage context](./storage-context.md#secrets-and-instance-credentials)).
+
 ## Store and key
 
 `InstanceKeys` owns `<data root>/keys/secrets.key`: a versioned JSON document with a key ID and 32 random bytes, created once at Main start in an owner-only directory (0700) and file (0600) through a temporary file and a no-overwrite move. Purpose keys are derived with HKDF-SHA256 (`foxwarm/<purpose>/v1`); `secret-store` encrypts the store and `text-redaction-placeholder` keys reversible [text-redaction placeholders](./model-text-redaction.md) through `InstanceSecrets.TextRedactionPlaceholderKey`, which throws (so enabled redaction fails closed) while the key is unavailable; `text-redaction-store` (64 bytes) encrypts and keys the [text-redaction store](./model-text-redaction-persistence.md) opened by `InstanceSecrets.TextRedactor`. `InstanceKeys.Read` loads an existing key without creation, for read-only diagnostics. The key directory is outside `state/` so state backups and Git-backed copies do not carry it; restores must carry the key separately. When `state/secrets.json` exists and the key file does not, Main never creates a replacement key.
@@ -38,6 +40,8 @@ Secret questions use the same store calls: `AskUserAsync` refuses names that alr
 ## Setup
 
 `/api/setup/secrets` (administrator-only like all Setup routes) lists metadata (including the owner), usages by provider/channel/setting/MCP server, referenced-but-missing names, exposures, the lock state and the key file path. `InstanceSecrets.LockError` is always a `SecretStoreLockedException` whose message is one of the fixed user-facing locked-store sentences (other key-loading or store-read failures are wrapped as "the instance key is unavailable" or "its file cannot be read"), and `lockMessage` is that message alone, without the exception type. `PUT /api/setup/secrets/{name}` sets a value and/or description (accepting optional `createOnly: true` to refuse overwriting an existing secret with `409 { code: "secret_exists" }`, while a locked store returns `409 { code: "secret_store_locked" }`), `DELETE` retires the current value, `POST .../forget-retired` drops retained values and `POST /api/setup/secrets/exposures/clear` dismisses one exposure label. Responses never contain values. The WebUI Secrets tab offers add/replace/describe/delete, prefill for missing names and exposure dismissal; value inputs are password fields cleared after save.
+
+[Channel forms](./webui-setup-view.md#d-setup-channel-forms) share the create-only route. [Weixin login](./dotnet-matrix-weixin.md#configuration-setup-and-lifecycle-ordering) can create its credential server-side. `SecretUnavailableException.Names` lets channel status report the referenced names without parsing diagnostic prose.
 
 ## Tests
 

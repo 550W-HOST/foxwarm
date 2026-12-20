@@ -1,16 +1,42 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Storage;
 using YamlDotNet.Serialization;
 
 namespace Foxwarm.Models;
 
+/// <summary>
+/// The stores of a configuration that doesn't live in data-root files (hosted mode): the
+/// tenant's configuration documents, the operator's deployment configuration (already checked
+/// to hold only deployment paths), the instance secrets and the instance credentials.
+/// </summary>
+internal sealed record ConfigurationSources(
+    IConfigDocumentStore Documents,
+    JsonObject Deployment,
+    Func<HostPaths, Foxwarm.Secrets.InstanceSecrets> Secrets,
+    IInstanceCredentials Credentials
+)
+{
+    /// <summary>The tenant's operator ceiling (hosted mode); null means none.</summary>
+    internal Foxwarm.Tools.IOperatorCeilingSource? OperatorCeiling { get; init; }
+
+    /// <summary>The tenant's profile, which selects the paths its <c>config</c> document may hold.</summary>
+    internal TenantProfile Profile { get; init; }
+    internal PlatformModels? Platform { get; init; }
+    internal PlatformBudget? PlatformBudget { get; init; }
+}
+
 internal sealed partial class ModelConfiguration
 {
-    private readonly object gate = new();
+    private readonly StoreGate gate = new();
+    private readonly JsonObject? deployment;
+    private readonly IInstanceCredentials? credentials;
     private readonly SemaphoreSlim mutation = new(1);
     private readonly SemaphoreSlim appPersistence = new(1);
     private readonly JsonObject app;
+    internal PlatformModels? Platform { get; }
+    internal PlatformBudget? PlatformBudget { get; }
     private HostModels? catalog;
     private string? cachedRaw;
     private long cachedSecretGeneration;
@@ -19,6 +45,17 @@ internal sealed partial class ModelConfiguration
     // key or store file then refreshes the catalog without a configuration change.
     private bool cachedWhileLocked;
     internal HostPaths Paths { get; }
+
+    // Where the app, models and other configuration documents live.
+    internal IConfigDocumentStore Documents { get; }
+
+    // Paths of the stored tenant app document that the load left out because they aren't
+    // tenant settings (hosted mode); logged once at load.
+    internal IReadOnlyList<string> IgnoredAppPaths { get; private set; } = [];
+
+    // The operator ceiling the tool authorization evaluates before the tenant policy; null in
+    // file mode.
+    internal Foxwarm.Tools.IOperatorCeilingSource? OperatorCeiling { get; }
     public string ActivePath { get; }
     public string TemplatePath { get; }
     internal string AppTemplatePath { get; }
@@ -29,7 +66,11 @@ internal sealed partial class ModelConfiguration
     internal JsonObject ConfigDiagnostics()
     {
         var raw = ReadCurrentAppRaw();
-        var current = ConfigurationYaml.Parse(raw, "app config");
+        return ConfigDiagnostics(raw, ConfigurationYaml.Parse(raw, "app config"));
+    }
+
+    private JsonObject ConfigDiagnostics(string raw, JsonObject current)
+    {
         AppConfigurationRules.Validate(current);
         var configured = current["channels"] as JsonObject ?? new JsonObject();
         return new JsonObject
@@ -56,12 +97,12 @@ internal sealed partial class ModelConfiguration
         ConfigurationYaml.Parse(ReadCurrentAppRaw(), "app config")["channels"] as JsonObject
         ?? new JsonObject();
 
-    internal JsonArray ChannelDiagnostics(bool webUiRunning)
+    internal JsonArray ChannelDiagnostics(bool webUiRunning, JsonObject? parsedApp = null)
     {
-        if (ManagedChannels is { } runtime)
-            return runtime.Statuses(webUiRunning);
-        var current = ConfigurationYaml.Parse(ReadCurrentAppRaw(), "app config");
+        var current = parsedApp ?? ConfigurationYaml.Parse(ReadCurrentAppRaw(), "app config");
         var channels = current["channels"] as JsonObject ?? new JsonObject();
+        if (ManagedChannels is { } runtime)
+            return runtime.Statuses(channels, webUiRunning);
         var result = new JsonArray();
         foreach (var (channelId, raw) in channels)
         {
@@ -147,6 +188,7 @@ internal sealed partial class ModelConfiguration
 
     public HostModels Models { get; }
     internal JsonObject AppConfiguration => (JsonObject)app.DeepClone();
+    internal Previews.PreviewDomain? PreviewDomain { get; }
     private volatile bool sessionAutoTitle;
     private volatile string? agentDefaultNode;
 
@@ -162,17 +204,33 @@ internal sealed partial class ModelConfiguration
         : this(HostPaths.ForDataRoot(dataRoot)) { }
 
     internal ModelConfiguration(HostPaths paths)
+        : this(paths, null) { }
+
+    internal ModelConfiguration(HostPaths paths, ConfigurationSources? sources)
     {
-        ActivePath = paths.ModelsPath;
+        deployment = sources?.Deployment;
+        Platform = sources?.Platform;
+        PlatformBudget = sources?.PlatformBudget;
+        credentials = sources?.Credentials;
+        OperatorCeiling = sources?.OperatorCeiling;
+        Profile = sources?.Profile;
+        // The app file's location is captured before it is read; its `paths` section can move
+        // only the other documents.
+        var captured = sources?.Documents ?? new FileConfigDocuments(paths);
+        ActivePath = captured.Locator(ConfigDocumentName.Models);
         TemplatePath = Path.Combine(paths.ResourceRoot, "templates", "models.example.yaml");
         AppTemplatePath = Path.Combine(paths.ResourceRoot, "templates", "config.example.yaml");
-        AppPath = paths.ConfigPath;
-        AppRaw = File.Exists(AppPath) ? File.ReadAllText(AppPath, Encoding.UTF8) : "";
-        app = ConfigurationYaml.Parse(AppRaw, "app config");
+        AppPath = captured.Locator(ConfigDocumentName.Config);
+        AppRaw = captured.Read(ConfigDocumentName.Config) is { } appBytes
+            ? ConfigDocumentText.Decode(appBytes)
+            : "";
+        app = Effective(ConfigurationYaml.Parse(AppRaw, "app config"), load: true);
         AppConfigurationRules.Validate(app);
-        Paths = paths.WithConfiguration(app);
+        PreviewDomain = Previews.PreviewDomain.Read(app);
+        Paths = sources is null ? paths.WithConfiguration(app) : paths;
+        Documents = sources?.Documents ?? new FileConfigDocuments(Paths);
         Access = new(app);
-        Secrets = new Foxwarm.Secrets.InstanceSecrets(Paths.DataRoot);
+        Secrets = sources?.Secrets(Paths) ?? new Foxwarm.Secrets.InstanceSecrets(Paths.DataRoot);
         RegisterSecretSources();
         sessionAutoTitle = AppConfigurationRules.SessionAutoTitle(app);
         agentDefaultNode = AppConfigurationRules.AgentDefaultNode(app);
@@ -215,38 +273,48 @@ internal sealed partial class ModelConfiguration
 
     internal HostModels Capture()
     {
-        lock (gate)
-        {
-            var read = File.Exists(ActivePath) ? ActivePath : TemplatePath;
-            if (!File.Exists(read))
-                throw new InvalidDataException("Models configuration is missing.");
-            var raw = File.ReadAllText(read, Encoding.UTF8);
-            var generation = Secrets.Store.Generation;
-            if (
-                catalog is not null
-                && raw == cachedRaw
-                && generation == cachedSecretGeneration
-                && !(cachedWhileLocked && !Secrets.Locked)
-            )
-                return catalog;
-            resolvedWhileLocked = false;
-            var next = Validate(raw);
-            Secrets.SetTextRedactionKnownLabels(next.KnownLabels);
-            catalog = next;
-            cachedRaw = raw;
-            cachedSecretGeneration = generation;
-            cachedWhileLocked = resolvedWhileLocked;
-            return next;
-        }
+        using (gate.Enter())
+            return Capture(ReadCurrentModelsRaw());
     }
 
-    private HostModels Validate(string raw)
+    internal Task<HostModels> CaptureAsync(CancellationToken token = default) => gate.HoldAsync(async () =>
     {
-        var (root, resolvedApp, missing) = ResolveModelSecrets(
-            ConfigurationYaml.Parse(raw, "models config")
-        );
-        var next = HostModels.Parse(root, resolvedApp);
-        next.MissingSecrets = missing;
+        var bytes = await Documents.ReadAsync(ConfigDocumentName.Models, token).ConfigureAwait(false);
+        var raw = bytes is null ? TemplateText() : ConfigDocumentText.Decode(bytes);
+        return gate.InBody(() => Capture(raw));
+    }, token);
+
+    private HostModels Capture(string? raw)
+    {
+        if (raw is null)
+            throw new InvalidDataException("Models configuration is missing.");
+        var generation = Secrets.Store.Generation;
+        if (
+            catalog is not null
+            && raw == cachedRaw
+            && generation == cachedSecretGeneration
+            && !(cachedWhileLocked && !Secrets.Locked)
+        )
+            return catalog;
+        resolvedWhileLocked = false;
+        var next = Validate(raw);
+        Secrets.SetTextRedactionKnownLabels(next.KnownLabels);
+        catalog = next;
+        cachedRaw = raw;
+        cachedSecretGeneration = generation;
+        cachedWhileLocked = resolvedWhileLocked;
+        return next;
+    }
+
+    private HostModels Validate(string raw, bool install = false)
+    {
+        var document = ConfigurationYaml.Parse(raw, "models config");
+        Platform?.RemoveCollisions(document, install);
+        var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
+        if (Platform?.IgnoredContextLimits(document) is { Length: > 0 } ignored)
+            Console.Error.WriteLine($"Warning: ignoring platformContextLimits for unlisted models: {string.Join(", ", ignored)}.".ReplaceLineEndings(" "));
+        next.LogPricingWarnings();
+        next.PlatformBudget = PlatformBudget;
         return next;
     }
 
@@ -257,31 +325,31 @@ internal sealed partial class ModelConfiguration
     internal JsonObject PreviewEffective(string raw, bool includeRedundant = true)
     {
         var rawRoot = ConfigurationYaml.Parse(raw, "models config");
-        JsonObject resolvedRoot;
-        JsonObject resolvedApp;
+        Platform?.RemoveCollisions(rawRoot, install: true);
         HostModels catalog;
-        lock (gate)
+        using (gate.Enter())
         {
             var savedLocked = resolvedWhileLocked;
             try
             {
-                IReadOnlyDictionary<string, IReadOnlyList<string>> missing;
-                (resolvedRoot, resolvedApp, missing) = ResolveModelSecrets(rawRoot);
-                catalog = HostModels.Parse(resolvedRoot, resolvedApp);
-                catalog.MissingSecrets = missing;
+                catalog = HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true);
             }
             finally
             {
                 resolvedWhileLocked = savedLocked;
             }
         }
-        return ModelEffectivePreview.Build(
+        var preview = ModelEffectivePreview.Build(
             rawRoot,
             catalog,
-            resolvedRoot: resolvedRoot,
-            resolvedApp: resolvedApp,
+            app: app,
             includeRedundant: includeRedundant
         );
+        if (catalog.DefaultChildModel is null && HostModels.Text(rawRoot, "defaultChildModel") is { } missing)
+            preview["ignoredDefaultChildModel"] = missing;
+        if (Platform?.IgnoredContextLimits(rawRoot) is { Length: > 0 } ignored)
+            preview["ignoredPlatformContextLimits"] = Strings(ignored);
+        return preview;
     }
 
     private static object? JsonNodeToObject(JsonNode? node)
@@ -304,65 +372,69 @@ internal sealed partial class ModelConfiguration
         return null;
     }
 
-    private static string ReplaceTopLevelSection(string raw, string key, string replacement)
+    // The operator's deployment settings in hosted mode; null in file mode.
+    internal JsonObject? Deployment => (JsonObject?)deployment?.DeepClone();
+
+    // The grant's profile determines which settings the tenant document may contain.
+    internal TenantProfile? Profile { get; }
+
+    // The profile name a hosted runtime records with its prompt snapshots; null in file mode.
+    internal string? PromptProfile => Profile is { } profile ? TenantProfiles.Name(profile) : null;
+
+    // The effective app configuration of an app document: the document itself in file mode,
+    // otherwise the tenant document with the deployment settings laid over it. A tenant document
+    // being installed or read at startup may hold no deployment or unavailable settings.
+    // The effective app configuration over a tenant document. `tenantDocument` validates a
+    // document being installed; `load` validates the stored one at startup, which leaves out
+    // and logs paths that aren't tenant settings instead of refusing to start.
+    private JsonObject Effective(JsonObject document, bool tenantDocument = false, bool load = false)
     {
-        var hasNewline = raw.EndsWith('\n');
-        var lines = raw.Split('\n').ToList();
-        if (hasNewline)
-            lines.RemoveAt(lines.Count - 1);
-        var start = lines.FindIndex(line =>
+        if (Profile is not { } profile)
+            return document;
+        if (load)
         {
-            if (line.Length != line.TrimStart().Length)
-                return false;
-            var colon = line.IndexOf(':');
-            return colon >= 0 && line[..colon].Trim() == key;
-        });
-        if (start < 0)
-        {
-            var prefix = raw.TrimEnd();
-            return prefix.Length == 0 ? replacement + "\n" : prefix + "\n\n" + replacement + "\n";
+            document = AppConfigurationSplit.LoadTenantDocument(document, profile, out var ignored);
+            IgnoredAppPaths = ignored;
+            if (ignored.Count > 0)
+                Console.Error.WriteLine(
+                    "Tenant app config: ignoring "
+                        + string.Join(", ", ignored.Select(path => $"`{path}`"))
+                        + (ignored.Count == 1 ? ", which isn't a tenant setting." : ", which aren't tenant settings.")
+                );
         }
-        var end = lines.Count;
-        for (var index = start + 1; index < lines.Count; index++)
+        else if (tenantDocument)
         {
-            if (
-                lines[index].Length > 0
-                && !char.IsWhiteSpace(lines[index][0])
-                && !lines[index].StartsWith('#')
-            )
-            {
-                end = index;
-                break;
-            }
+            AppConfigurationSplit.RequireTenantDocument(document, profile);
+            AppConfigurationSplit.RequireHostedChannels(document);
         }
-        // Keep trailing comments and spacing with the surrounding document, not old entries.
-        while (
-            end > start + 1
-            && (
-                string.IsNullOrWhiteSpace(lines[end - 1])
-                || lines[end - 1].TrimStart().StartsWith('#')
-            )
-        )
-            end--;
-        var next = lines.Take(start).Concat(replacement.Split('\n')).Concat(lines.Skip(end));
-        return string.Join('\n', next) + (hasNewline ? "\n" : "");
+        return AppConfigurationSplit.Merge(deployment!, document);
     }
 
     internal string ReadCurrentAppRaw() =>
-        File.Exists(AppPath) ? File.ReadAllText(AppPath, Encoding.UTF8) : "";
+        Documents.Read(ConfigDocumentName.Config) is { } bytes
+            ? ConfigDocumentText.Decode(bytes)
+            : "";
+
+    // Whether a models configuration has been installed; before that, Setup is the first run.
+    internal bool ModelsInstalled => Platform is not null || Documents.Exists(ConfigDocumentName.Models);
+
+    // The installed models document as text, or null before the first save.
+    private string? ReadInstalledModelsText() =>
+        Documents.Read(ConfigDocumentName.Models) is { } bytes
+            ? ConfigDocumentText.Decode(bytes)
+            : null;
 
     // The installed models or app file as text, and whether it starts with a UTF-8 byte order
     // mark, for edits that rewrite parts of it in place.
     internal (string Text, bool Bom) ReadInstalledRaw(string target)
     {
-        var path = target == "models" ? ActivePath : AppPath;
-        if (!File.Exists(path))
-            throw new InvalidOperationException(
+        var bytes =
+            Documents.Read(target == "models" ? ConfigDocumentName.Models : ConfigDocumentName.Config)
+            ?? throw new InvalidOperationException(
                 target == "models"
                     ? "No models configuration has been saved yet."
                     : "No app configuration has been saved yet."
             );
-        var bytes = File.ReadAllBytes(path);
         var bom = bytes is [0xEF, 0xBB, 0xBF, ..];
         try
         {
@@ -376,101 +448,122 @@ internal sealed partial class ModelConfiguration
 
     // The models file the catalog reads: the installed file, or the template before the first
     // save. Null when neither exists.
-    internal string? ReadCurrentModelsRaw()
-    {
-        var read = File.Exists(ActivePath) ? ActivePath : TemplatePath;
-        return File.Exists(read) ? File.ReadAllText(read, Encoding.UTF8) : null;
-    }
+    internal string? ReadCurrentModelsRaw() =>
+        ReadInstalledModelsText() ?? TemplateText();
+
+    private string? TemplateText() => Platform is not null ? "providers: {}" : File.Exists(TemplatePath) ? File.ReadAllText(TemplatePath, Encoding.UTF8) : null;
 
     internal JsonObject Diagnostics()
     {
-        lock (gate)
+        using (gate.Enter()) return Diagnostics(ReadInstalledModelsText());
+    }
+
+    internal Task<(JsonObject Models, JsonObject Config, JsonArray Channels)> SetupStatusAsync(CancellationToken token) =>
+        gate.HoldAsync(async () =>
         {
-            var exists = File.Exists(ActivePath);
-            var raw = exists ? File.ReadAllText(ActivePath, Encoding.UTF8) : "";
-            var parsed = ConfigurationYaml.Parse(raw, "models config");
-            var providers =
-                (parsed["providers"] ?? parsed["models"]) as JsonObject ?? new JsonObject();
-            var defaultModel = SessionWait.Text(parsed["default"]);
-            var placeholder = new JsonArray();
-            var drafts = new JsonArray();
-            foreach (var (key, value) in providers)
-            {
-                var config = value is JsonObject obj
-                    ? obj
-                    : new JsonObject
-                    {
-                        ["providerType"] = "alias",
-                        ["targets"] = new JsonArray(SessionWait.Text(value)?.Trim()),
-                    };
-                var declaredService = KnownModels.Default.FindService(
-                    HostModels.Text(config, "service")
-                );
-                var type =
-                    HostModels.Text(config, "providerType")
-                    ?? HostModels.Text(config, "provider")
-                    ?? declaredService?.ProviderType
-                    ?? "openai-completions";
-                // Entries without connection settings of their own.
-                var virtualModel = type is "session-hash" or "failover" or "alias";
-                var secret = SessionWait.Text(config["apiKey"]) ?? "";
-                if (!virtualModel && ModelApiKeys.IsPlaceholder(secret))
-                    placeholder.Add((System.Text.Json.Nodes.JsonNode?)(key));
-                var members =
-                    config["models"] as JsonArray
-                    ?? config["model"] as JsonArray
-                    ?? (
-                        config["model"] is not null
-                            ? new JsonArray(config["model"]!.DeepClone())
-                            : new JsonArray()
-                    );
-                var draftEntry = new JsonObject
+            var models = await Documents.ReadAsync(ConfigDocumentName.Models, token).ConfigureAwait(false);
+            var appBytes = await Documents.ReadAsync(ConfigDocumentName.Config, token).ConfigureAwait(false);
+            var raw = appBytes is null ? "" : ConfigDocumentText.Decode(appBytes);
+            var parsed = ConfigurationYaml.Parse(raw, "app config");
+            return (Diagnostics(models is null ? null : ConfigDocumentText.Decode(models)), ConfigDiagnostics(raw, parsed), ChannelDiagnostics(true, parsed));
+        }, token);
+
+    private JsonObject Diagnostics(string? installed)
+    {
+        var exists = installed is not null;
+        var raw = installed ?? "";
+        var parsed = ConfigurationYaml.Parse(raw, "models config");
+        var providers =
+            (parsed["providers"] ?? parsed["models"]) as JsonObject ?? new JsonObject();
+        var defaultModel = SessionWait.Text(parsed["default"]);
+        var placeholder = new JsonArray();
+        var drafts = new JsonArray();
+        foreach (var (key, value) in providers)
+        {
+            var config = value is JsonObject obj
+                ? obj
+                : new JsonObject
                 {
-                    ["id"] = key,
-                    ["providerType"] = type,
-                    ["isVirtual"] = virtualModel,
-                    ["baseUrl"] = config["baseUrl"]?.DeepClone() ?? JsonValue.Create(""),
-                    ["apiKey"] = secret,
-                    ["models"] = string.Join(
-                        "\n",
-                        members
-                            .Select(member =>
-                                SessionWait.Text(member) ?? SessionWait.Text(member?["id"])
-                            )
-                            .Where(id => !string.IsNullOrWhiteSpace(id))
-                    ),
-                    ["targets"] = config["targets"] is JsonArray targets
-                        ? targets.DeepClone()
-                        : new JsonArray(),
-                    ["failureThreshold"] =
-                        config["failureThreshold"]?.DeepClone()
-                        ?? (type == "failover" ? JsonValue.Create(5) : null),
-                    ["cooldownMs"] =
-                        config["cooldownMs"]?.DeepClone()
-                        ?? (type == "failover" ? JsonValue.Create(600000) : null),
-                    ["defaultModel"] =
-                        defaultModel?.StartsWith(key + "/", StringComparison.Ordinal) == true
-                            ? defaultModel[(key.Length + 1)..]
-                            : "",
+                    ["providerType"] = "alias",
+                    ["targets"] = new JsonArray(SessionWait.Text(value)?.Trim()),
                 };
-                if (HostModels.Text(config, "service") is { } serviceName)
-                    draftEntry["service"] = serviceName;
-                drafts.Add(draftEntry);
-            }
-            return new JsonObject
+            var declaredService = KnownModels.Default.FindService(
+                HostModels.Text(config, "service")
+            );
+            var type =
+                HostModels.Text(config, "providerType")
+                ?? HostModels.Text(config, "provider")
+                ?? declaredService?.ProviderType
+                ?? "openai-completions";
+            // Entries without connection settings of their own.
+            var virtualModel = type is "session-hash" or "failover" or "alias";
+            var secret = SessionWait.Text(config["apiKey"]) ?? "";
+            var members =
+                config["models"] as JsonArray
+                ?? config["model"] as JsonArray
+                ?? (
+                    config["model"] is not null
+                        ? new JsonArray(config["model"]!.DeepClone())
+                        : new JsonArray()
+                );
+            if (!virtualModel && (members.Count == 0
+                ? ModelApiKeys.IsPlaceholder(secret)
+                : members.Any(member => ModelApiKeys.IsPlaceholder(
+                    member is JsonObject item ? HostModels.Text(item, "apiKey") ?? secret : secret))))
+                placeholder.Add((JsonNode?)key);
+            var draftEntry = new JsonObject
             {
-                ["path"] = ActivePath,
-                ["templatePath"] = TemplatePath,
-                ["exists"] = exists,
-                ["providerCount"] = providers.Count,
-                ["defaultModel"] = defaultModel,
-                ["rawYaml"] = raw,
-                ["providers"] = drafts,
-                ["hasPlaceholderSecrets"] = placeholder.Count > 0,
-                ["placeholderProviders"] = placeholder,
-                ["oobe"] = !exists,
+                ["id"] = key,
+                ["providerType"] = type,
+                ["isVirtual"] = virtualModel,
+                ["baseUrl"] = config["baseUrl"]?.DeepClone() ?? JsonValue.Create(""),
+                ["apiKey"] = secret,
+                ["models"] = string.Join(
+                    "\n",
+                    members
+                        .Select(member =>
+                            SessionWait.Text(member) ?? SessionWait.Text(member?["id"])
+                        )
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                ),
+                ["targets"] = config["targets"] is JsonArray targets
+                    ? targets.DeepClone()
+                    : new JsonArray(),
+                ["failureThreshold"] =
+                    config["failureThreshold"]?.DeepClone()
+                    ?? (type == "failover" ? JsonValue.Create(5) : null),
+                ["cooldownMs"] =
+                    config["cooldownMs"]?.DeepClone()
+                    ?? (type == "failover" ? JsonValue.Create(600000) : null),
+                ["defaultModel"] =
+                    defaultModel?.StartsWith(key + "/", StringComparison.Ordinal) == true
+                        ? defaultModel[(key.Length + 1)..]
+                        : "",
             };
+            if (HostModels.Text(config, "service") is { } serviceName)
+                draftEntry["service"] = serviceName;
+            drafts.Add(draftEntry);
         }
+        var diagnostics = new JsonObject
+        {
+            ["path"] = ActivePath,
+            ["templatePath"] = TemplatePath,
+            ["exists"] = exists,
+            ["providerCount"] = providers.Count,
+            ["defaultModel"] = defaultModel,
+            ["rawYaml"] = raw,
+            ["providers"] = drafts,
+            ["hasPlaceholderSecrets"] = placeholder.Count > 0,
+            ["placeholderProviders"] = placeholder,
+            ["oobe"] = !exists && Platform is null,
+        };
+        if (Platform is not null)
+        {
+            diagnostics["platformNameCollisions"] = Strings(Platform.RemoveCollisions(parsed, install: false));
+            if (Platform.IgnoredContextLimits(parsed) is { Length: > 0 } ignored)
+                diagnostics["ignoredPlatformContextLimits"] = Strings(ignored);
+        }
+        return diagnostics;
     }
 
     internal string SafeAppError(Exception error) =>
@@ -478,7 +571,15 @@ internal sealed partial class ModelConfiguration
             ? error.Message
             : "Configuration operation failed.";
 
-    internal string SafeError(Exception error, JsonObject? incoming = null)
+    internal async Task<string> SafeStatusErrorAsync(Exception error, CancellationToken token)
+    {
+        if (error is InvalidDataException && error.Message.Contains("YAML at line", StringComparison.Ordinal)) return error.Message;
+        try { return SafeError(error, models: await CaptureAsync(token)); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch { return "Models configuration validation failed."; }
+    }
+
+    internal string SafeError(Exception error, JsonObject? incoming = null, HostModels? models = null)
     {
         var message = error is InvalidDataException or AuthorityCommittedException
             ? error.Message
@@ -487,7 +588,7 @@ internal sealed partial class ModelConfiguration
             return message;
         try
         {
-            var secrets = Capture()
+            var secrets = (models ?? Capture())
                 .All.SelectMany(model =>
                     new[] { model.Token }.Concat(
                         (

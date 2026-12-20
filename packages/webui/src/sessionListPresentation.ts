@@ -1,4 +1,5 @@
-export type SessionListOrderMode = 'default' | 'time' | 'flat-time'
+import { isMember, personalKey } from './memberAccess'
+export type SessionListOrderMode = 'time' | 'flat-time'
 
 export function getSessionListChildDisclosure(options: {
   boundedTotal?: number
@@ -136,7 +137,7 @@ export function assignSessionListGroupRoots(
   return { byGroup, ungrouped }
 }
 
-export const SESSION_LIST_GROUPING_KEY = 'foxwarm_session_list_grouping_v1'
+export const SESSION_LIST_GROUPING_KEY = personalKey('foxwarm_session_list_grouping_v1')
 export const SESSION_LIST_GROUPINGS: SessionListGrouping[] = ['none', 'agent', 'node']
 
 /** The stored Sidebar grouping. The mobile list stays ungrouped. */
@@ -146,5 +147,5 @@ export function loadStoredSessionListGrouping(): SessionListGrouping {
     const stored = localStorage.getItem(SESSION_LIST_GROUPING_KEY)
     if (SESSION_LIST_GROUPINGS.includes(stored as SessionListGrouping)) return stored as SessionListGrouping
   } catch { /* Preferences are optional when browser storage is unavailable. */ }
-  return 'none'
+  return isMember() ? 'agent' : 'none'
 }

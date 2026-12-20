@@ -53,7 +53,7 @@ internal sealed record EffectiveRequestSelection(
         return value;
     }
 
-    internal JsonObject? Notice(EffectiveRequestSelection? previous, bool failover)
+    internal JsonObject? Notice(EffectiveRequestSelection? previous, bool failover, bool masterNode, TimeZoneInfo? zone = null)
     {
         var modelChanged = previous is not null && previous.ModelId != ModelId;
         var nodeChanged = previous is not null && previous.NodeId != NodeId;
@@ -82,8 +82,8 @@ internal sealed record EffectiveRequestSelection(
         }
         if (nodeChanged)
         {
-            attrs["oldNode"] = previous!.NodeId;
-            attrs["newNode"] = NodeId;
+            attrs["oldNode"] = SessionBoundary.NodeLabel(previous!.NodeId, masterNode);
+            attrs["newNode"] = SessionBoundary.NodeLabel(NodeId, masterNode);
         }
         if (cwdChanged)
         {
@@ -95,7 +95,7 @@ internal sealed record EffectiveRequestSelection(
             attrs["requestedModel"] = MissingModelKey!;
             attrs["fallback"] = "global-default";
         }
-        return NoticeRow(attrs);
+        return NoticeRow(attrs, zone);
     }
 
     private static bool CwdChanged(string? previous, string? current) =>
@@ -107,7 +107,8 @@ internal sealed record EffectiveRequestSelection(
         string? previousNode,
         string node,
         string? previousCwd,
-        string cwd
+        string cwd,
+        TimeZoneInfo? zone = null
     )
     {
         var nodeChanged = previousNode is not null && previousNode != node;
@@ -129,17 +130,15 @@ internal sealed record EffectiveRequestSelection(
             attrs["oldCwd"] = previousCwd!;
             attrs["newCwd"] = cwd;
         }
-        return NoticeRow(attrs);
+        return NoticeRow(attrs, zone);
     }
 
     // Node IDs and paths keep their exact value, as in the session tag.
     private static readonly HashSet<string> Locators = ["oldNode", "newNode", "oldCwd", "newCwd"];
 
-    private static JsonObject NoticeRow(Dictionary<string, string> attrs)
+    private static JsonObject NoticeRow(Dictionary<string, string> attrs, TimeZoneInfo? zone)
     {
-        attrs["time"] = ArchiveBlockRecord.LocalTimestamp(
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-        );
+        attrs["time"] = RuntimeTimeZone.Timestamp(zone);
         return new JsonObject
         {
             ["role"] = "user",

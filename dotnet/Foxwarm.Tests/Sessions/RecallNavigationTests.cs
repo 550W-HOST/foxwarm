@@ -3,6 +3,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed partial class RecallNavigationTests
 {
     private static JsonObject Target(string target, int? previewLength = null)

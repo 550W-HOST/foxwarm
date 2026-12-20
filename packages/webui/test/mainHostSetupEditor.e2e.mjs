@@ -8,19 +8,19 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence: completion, hover and diagnostics in light and dark.
-const shots = process.env.FOXWARM_SETUP_EDITOR_SHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const LABEL = { config: 'Application config YAML editor', models: 'Models YAML editor' }
 const textbox = section => `[aria-label="${LABEL[section]}"] [role="textbox"]`
 
 async function openSection(page, section) {
   await page.evaluate(() => { location.hash = 'setup' })
-  await page.waitForSelector(`#setup-tab-${section}`)
-  await page.click(`#setup-tab-${section}`)
+  await chooseManagementSection(page, section)
   if (section === 'models') { await page.waitForSelector('[data-models-view="yaml"]'); await page.click('[data-models-view="yaml"]') }
   await page.waitForSelector(textbox(section), { visible: true })
 }
@@ -86,7 +86,8 @@ async function diagnostics(page, section) {
 const configSaveSettled = page => page.evaluate(() => {
   const feedback = document.querySelector('[data-save-feedback="config"]')?.textContent.trim()
   const button = [...document.querySelectorAll('button')].find(node => ['Save config', 'Saving…'].includes(node.textContent.trim()))
-  return feedback === 'Config saved.' && button?.textContent.trim() === 'Save config' && !button.disabled
+  // Save is off again once the saved text is what the editor shows.
+  return feedback === 'Config saved.' && button?.textContent.trim() === 'Save config' && button.disabled
 })
 const markerCount = (page, section) => page.$eval(`[aria-label="${LABEL[section]}"]`, node => Number(node.dataset.markerCount))
 
@@ -183,7 +184,7 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     await setDocument(page, 'config', configFile + '#\n|')
     const crlf = configFile.replace(/\n/g, '\r\n')
     await writeFile(configPath, crlf)
-    await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Refresh')?.click())
+    await page.click('[data-setup-refresh]')
     await until(async () => (await editorText(page, 'config')) === configFile, 'CRLF file shown as its lines')
     await page.focus(textbox('config'))
     await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
@@ -263,6 +264,8 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     // Dark theme: the editor follows the runtime theme.
     if (shots) {
       await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
+      // The last completion case left an unsaved Models draft.
+      page.once('dialog', dialog => { void dialog.accept() })
       await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
       await openSection(page, 'config')
       await setDocument(page, 'config', 'channels:\n  tg:\n    type: telegram\n    |')

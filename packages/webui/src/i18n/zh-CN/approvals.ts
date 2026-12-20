@@ -34,6 +34,9 @@ const zh: Translation<typeof en> = {
   'approvals.args.gone': '完整参数已不可用。',
   'approvals.args.hide': '隐藏参数',
   'approvals.args.show': '显示参数',
+  'approvals.args.hideOther': '隐藏其他参数',
+  'approvals.args.showOther': '显示其他参数',
+  'approvals.command': '命令',
   'approvals.args.shortened': '为显示已截短。',
   'approvals.args.showAll': '显示全部',
   'approvals.decisionFailedStatus': '无法发送审批决定（{status}）',
@@ -59,6 +62,7 @@ const zh: Translation<typeof en> = {
   'approvals.plain.note': '备注（可选）',
   'approvals.sending': '正在发送…',
   'approvals.review': '审阅',
+  'approvals.rule.ceiling': '运营方限制',
 }
 
 export default zh

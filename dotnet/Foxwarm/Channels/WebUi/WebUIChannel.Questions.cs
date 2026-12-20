@@ -48,11 +48,17 @@ internal sealed partial class WebUIChannel
                 }
                 try
                 {
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    hosted = use.Owner;
                     await sessions.AnswerQuestionAsync(
                         hosted,
                         questionId,
                         body,
-                        WebUiAccess.Sender(request)
+                        WebUiAccess.Sender(request),
+                        WebUiAccess.Author(request),
+                        WebUiAccess.Request(request) is { } scoped ? () => scoped.Require(hosted.Id) : null
                     );
                 }
                 catch (KeyNotFoundException error)

@@ -1,6 +1,6 @@
 # Export Main traces over OTLP
 
-Add `otlp` to `state/config.yaml` and restart Main. The endpoint is the full OTLP/HTTP protobuf traces URL. Configure any collector credentials in Setup's secret store and reference them in request headers.
+Add `otlp` to `state/config.yaml` and restart Main. The endpoint is the full OTLP/HTTP protobuf traces URL. Configure any collector credentials in **Management Center → Secrets** and reference them in request headers.
 
 ```yaml
 otlp:
@@ -15,7 +15,7 @@ The existing `set_config` permission covers OTLP settings. An enabled destinatio
 
 ## What is exported
 
-A `foxwarm.run` span describes a foreground Session turn. Model spans (`chat <model>` or `generate_content <model>`) describe concrete model attempts, including retry and failover. `execute_tool <name>` spans describe local, Node and MCP invocations and calls settled before dispatch. The trace carries the Session ID as `gen_ai.conversation.id`, with one root per turn. Independent Session model or tool work has its own trace. Setup’s Test Connection request is outside Session tracing. Span timestamps, status, `error.type` where available and `foxwarm.outcome` describe settlement. Traces appear as spans finish.
+A `foxwarm.run` span describes a foreground Session turn. Model spans (`chat <model>` or `generate_content <model>`) describe concrete model attempts, including retry and failover. `execute_tool <name>` spans describe local, Node and MCP invocations and calls settled before dispatch. The trace carries the Session ID as `gen_ai.conversation.id`, with one root per turn. Independent Session model or tool work has its own trace. The Test connection request in Management Center → Models is outside Session tracing. Span timestamps, status, `error.type` where available and `foxwarm.outcome` describe settlement. Traces appear as spans finish.
 
 An endpoint alone exports metadata. Model attempts carry `gen_ai.response.finish_reasons` when the provider reported a termination or tool call. When a journal entry exists, `foxwarm.journal.request.id` and `foxwarm.journal.attempt` identify the local request and attempt. The local journal remains the source for request history; a collector can drop spans.
 

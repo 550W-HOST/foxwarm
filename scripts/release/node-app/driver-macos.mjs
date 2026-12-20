@@ -160,7 +160,7 @@ export class Driver {
     let current = menu
     for (let index = 0; index < parts.length; index++) {
       const found = current.menuItems().find(entry => (entry.name() || '') === parts[index])
-      if (!found) { ${CLOSE_MENU}; throw new Error('No menu item ' + parts[index]) }
+      if (!found) { ${CLOSE_MENU}; throw new Error('Menu item not found: ' + parts[index]) }
       if (index === parts.length - 1) { found.click(); return true }
       found.click()
       delay(0.3)

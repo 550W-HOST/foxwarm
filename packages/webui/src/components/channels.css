@@ -1,0 +1,118 @@
+.channel-list-wrap { container: channels / inline-size; max-width: 896px; margin: auto; width: 100%; }
+.channel-row {
+  display: grid;
+  grid-template-columns: minmax(0, 34fr) minmax(0, 48fr) 120px;
+  gap: 12px;
+  align-items: center;
+  min-height: 65px;
+  padding: 12px 12px 12px 16px;
+}
+.channel-row + .channel-row { border-top: 1px solid var(--foxwarm-color-border-muted); }
+.channel-row:focus-within, .channel-row:has(button):hover { background: color-mix(in srgb, var(--foxwarm-color-hover) 35%, transparent); }
+.channel-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+[data-channel-mark] {
+  display: inline-grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px;
+  background: var(--foxwarm-color-surface); color: var(--foxwarm-color-text-strong);
+}
+[data-channel-mark] svg { width: 24px; height: 24px; }
+[data-channel-mark=qqbot] svg { width: 26px; height: 26px; }
+[data-channel-mark=webui] svg { width: 21px; height: 21px; color: var(--foxwarm-color-text); }
+.channel-health { min-width: 0; }
+.channel-health p { color: var(--foxwarm-color-text-muted); margin: 2px 0 0 22px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; text-wrap: pretty; }
+.channel-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.channel-icon, .channel-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; border-radius: 6px; color: var(--foxwarm-color-text);
+  font-size: 13px; line-height: 18px; font-weight: 500; white-space: nowrap;
+}
+.channel-button { border: 1px solid var(--foxwarm-color-border); padding: 5px 12px; }
+.channel-icon { color: var(--foxwarm-color-text-muted); width: 32px; flex-shrink: 0; }
+.channel-button:not(:disabled):hover, .channel-icon:not(:disabled):hover { background: var(--foxwarm-color-hover); color: var(--foxwarm-color-text-strong); }
+.channel-button.primary { background: var(--foxwarm-color-accent); border-color: transparent; color: var(--foxwarm-color-accent-text); }
+.channel-button.primary:not(:disabled):hover { background: var(--foxwarm-color-accent-muted); color: var(--foxwarm-color-accent-text); }
+.channel-button.danger { background: var(--foxwarm-color-danger-surface); border-color: var(--foxwarm-color-danger-border); color: var(--foxwarm-color-danger); }
+.channel-button.danger:not(:disabled):hover { background: var(--foxwarm-color-danger-surface-strong); color: var(--foxwarm-color-danger); }
+.channel-button:disabled, .channel-icon:disabled { opacity: .55; }
+.channel-actions .channel-button { min-width: 70px; min-height: 30px; font-size: 12px; padding: 4px 12px; }
+.channel-button.highlight { border-color: var(--foxwarm-color-accent-border); color: var(--foxwarm-color-accent); background: var(--foxwarm-color-accent-surface); }
+.channel-banner { display: flex; align-items: center; padding: 10px 12px; gap: 8px; font-size: 13px; line-height: 19px; border-radius: 8px; border-width: 1px; overflow-wrap: anywhere; }
+.channel-banner svg { flex-shrink: 0; }
+
+.channel-dialog {
+  margin: auto; width: min(532px, calc(100vw - 32px)); max-height: 90dvh; padding: 0;
+  border: 1px solid var(--foxwarm-color-border); border-radius: 12px; overflow: hidden;
+  background: var(--foxwarm-color-surface); color: var(--foxwarm-color-text);
+  box-shadow: 0 22px 58px #0005; font-size: 14px; line-height: 21px; overflow-wrap: anywhere;
+}
+.channel-dialog[open] { display: flex; flex-direction: column; }
+.channel-dialog::backdrop { background: color-mix(in srgb, var(--foxwarm-color-overlay) 78%, transparent); }
+.channel-dialog:is([data-channel-dialog=pick], [data-channel-dialog=qr]) { width: min(460px, calc(100vw - 32px)); }
+.channel-dialog[data-channel-dialog=toggle] { width: min(418px, calc(100vw - 32px)); }
+.channel-dialog header { display: flex; align-items: center; gap: 10px; padding: 14px 18px 14px 20px; border-bottom: 1px solid var(--foxwarm-color-border); }
+.channel-dialog h2 { font-size: 16px; font-weight: 600; line-height: 22px; color: var(--foxwarm-color-text-strong); outline: none; }
+.channel-dialog [data-channel-mark] { background: var(--foxwarm-color-surface-sunken); }
+.channel-dialog .body, .channel-dialog .chooser { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; }
+.channel-dialog small { font-size: 12px; color: var(--foxwarm-color-text-muted); line-height: 18px; }
+.channel-dialog small:not(.flex) { display: block; }
+.channel-dialog .chooser { padding: 8px; }
+.channel-dialog .chooser button { display: flex; width: 100%; text-align: left; align-items: center; gap: 13px; padding: 11px 13px; border-radius: 7px; outline-offset: -2px; }
+.channel-dialog .chooser button:hover { background: var(--foxwarm-color-hover); }
+.channel-dialog .chooser strong { font-size: 14px; font-weight: 600; color: var(--foxwarm-color-text-strong); }
+.channel-dialog .chooser small { font-size: 13px; margin-top: 1px; }
+.channel-dialog .chooser [data-channel-mark] { width: 36px; height: 36px; }
+.channel-dialog footer {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
+  padding: 14px 20px; border-top: 1px solid var(--foxwarm-color-border);
+  background: color-mix(in srgb, var(--foxwarm-color-surface-sunken) 50%, transparent);
+}
+.channel-dialog footer small { margin-right: auto; line-height: 17px; flex: 1 1 168px; text-wrap: pretty; }
+.channel-dialog footer .channel-button { min-height: 34px; }
+.channel-dialog .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.channel-dialog label { font-size: 13px; font-weight: 500; color: var(--foxwarm-color-text-strong); }
+.channel-dialog .input, .channel-dialog .kept {
+  background: var(--foxwarm-color-input); padding: 8px 11px; width: 100%; min-height: 38px; min-width: 0;
+  border: 1px solid var(--foxwarm-color-border); border-radius: 7px; font-size: 14px; line-height: 20px; color: var(--foxwarm-color-text-strong);
+}
+.channel-dialog textarea.input { resize: vertical; min-height: 56px; }
+.channel-dialog .input::placeholder { color: var(--foxwarm-color-text-subtle); }
+.channel-dialog .input:focus { outline: none; border-color: var(--foxwarm-color-accent-border); box-shadow: 0 0 0 2px color-mix(in srgb, var(--foxwarm-color-focus-ring) 18%, transparent); }
+.channel-dialog .link { font-size: 12px; color: var(--foxwarm-color-accent); font-weight: 500; }
+.channel-dialog .link:hover { text-decoration: underline; }
+.channel-dialog .kept { display: flex; gap: 8px; align-items: center; background: var(--foxwarm-color-surface-sunken); font-size: 13px; }
+.channel-dialog .kept span { min-width: 0; flex: 1; }
+.channel-dialog .kept svg { flex: none; color: var(--foxwarm-color-text-muted); }
+
+@container management (max-width: 720px) {
+  [data-setup-edit-config] .management-action-label { display: none; }
+}
+@container management (max-width: 540px) {
+  [data-channel-add].channel-button { width: 32px; padding: 0; }
+}
+@container channels (max-width: 610px) {
+  .channel-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; align-items: start; padding: 14px 8px 14px 12px; }
+  .channel-identity { gap: 10px; align-items: start; }
+  .channel-identity [data-channel-mark] { margin-top: 3px; }
+  .channel-health { grid-column: 1 / -1; grid-row: 2; margin: -12px 0 0 42px; }
+  .channel-row:has(.channel-identity code) .channel-health { margin-top: 3px; }
+  .channel-actions { grid-area: 1 / 2 / 2 / 3; gap: 3px; align-self: center; }
+  .channel-health p { margin: 3px 4px 0 0; }
+  .channel-actions .channel-button { min-width: 58px; padding: 5px 10px; }
+}
+@container channels (max-width: 310px) {
+  .channel-row { padding-inline: 9px 4px; }
+  .channel-identity { gap: 7px; }
+  .channel-health { margin-left: 39px; }
+  .channel-actions .channel-button { min-width: auto; padding-inline: 7px; }
+  .channel-actions { gap: 0; }
+}
+@media (max-width: 600px) {
+  .channel-dialog { max-height: calc(100dvh - 24px); }
+  .channel-dialog header, .channel-dialog .body, .channel-dialog footer { padding: 14px 16px; }
+  .channel-dialog footer small { flex: 1 0 100%; }
+  .channel-dialog small, .channel-dialog .link { font-size: 13px; line-height: 20px; }
+  .channel-dialog footer .channel-button { min-height: 38px; font-size: 14px; padding-inline: 10px; }
+  .channel-dialog .channel-icon { height: 36px; }
+  .channel-dialog .chooser button { padding: 12px 10px; }
+  .channel-actions .channel-button { min-height: 34px; font-size: 13px; }
+  .channel-health p { font-size: 13px; line-height: 19px; }
+}

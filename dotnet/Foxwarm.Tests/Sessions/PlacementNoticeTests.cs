@@ -169,8 +169,8 @@ public sealed class PlacementNoticeTests
         );
         Assert.Null(legacy!.Cwd);
         var current = new EffectiveRequestSelection("a/wire", "master", "high", null, "/x");
-        Assert.Null(current.Notice(legacy, false));
-        Assert.NotNull(current.Notice(legacy with { Cwd = "" }, false));
+        Assert.Null(current.Notice(legacy, false, masterNode: true));
+        Assert.NotNull(current.Notice(legacy with { Cwd = "" }, false, masterNode: true));
         Assert.Equal("/x", EffectiveRequestSelection.Read(current.ToJson())!.Cwd);
     }
 

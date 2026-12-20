@@ -1,8 +1,6 @@
 // System page frame (SystemView), System › Sessions (SystemSessions) and the shared System pieces
 // (SystemShared, SystemSplit).
 export default {
-  'system.title': 'System',
-  'system.sections': 'System sections',
   'system.section.overview': 'Overview',
   'system.section.agents': 'Agents',
   'system.section.sessions': 'Sessions',
@@ -11,14 +9,6 @@ export default {
   'system.section.usage': 'Usage',
   'system.section.activity': 'Activity',
   'system.section.webhooks': 'Webhooks',
-  'system.subtitle.overview': 'What Foxwarm is doing now.',
-  'system.subtitle.agents': 'Agent workspaces, inheritance and memory.',
-  'system.subtitle.sessions': 'Session state, placement and usage, and how sessions work together.',
-  'system.subtitle.nodes': 'Connected nodes and how to add more.',
-  'system.subtitle.timers': 'Scheduled messages and scripts, their next runs and recent results.',
-  'system.subtitle.webhooks': 'Events from outside services, where they go and what arrived recently.',
-  'system.subtitle.usage': 'Model requests, tokens and estimated cost across the installation.',
-  'system.subtitle.activity': 'Who ran which tools, on which Nodes, and what happened.',
   'system.header.managed': '{count} managed',
   'system.header.nodeStatusUnavailable': 'node status unavailable',
 
@@ -85,6 +75,7 @@ export default {
   'system.sessions.inspector.agent': 'Agent',
   'system.sessions.inspector.node': 'Node',
   'system.sessions.inspector.nodeId': 'Node ID',
+  'system.sessions.inspector.noNode': 'No node',
   'system.sessions.inspector.cwd': 'CWD',
   'system.sessions.inspector.messages': 'Messages',
   'system.sessions.inspector.updated': 'Updated',
@@ -107,6 +98,7 @@ export default {
   'system.usagePie.globalTitle': '{tokens} tokens in conversation turns of existing sessions',
   'system.usagePie.loadedTitle': '{tokens} loaded tokens',
   'system.usagePie.unavailable': 'Token usage unavailable',
-  'system.usagePie.turns': 'Conversation turns',
-  'system.usagePie.scope': 'Conversation turns of existing sessions. System › Usage counts every model request.',
+  // Above the token total, so it names the unit.
+  'system.usagePie.conversationTokens': 'Conversation tokens',
+  'system.usagePie.scope': 'Conversation turns of existing sessions. Management › Usage counts every model request.',
 } as const

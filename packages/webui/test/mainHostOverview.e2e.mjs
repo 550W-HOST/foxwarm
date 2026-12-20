@@ -1,11 +1,11 @@
-// Original App with an owned normal Main and a stub Responses provider: System › Overview
+// Original App with an owned normal Main and a stub Responses provider: Management › Overview
 // follows real traffic. The status bar's running count opens it; a turn's input, a provider
 // error and its retry, a streamed answer, an asked and approved write, a denied edit and a
 // Session in another Agent appear as rows, wires, marks and counters. Hidden, the page drops
 // the overview topic; shown again, it starts from a fresh snapshot, and a request that began
 // meanwhile shows from its Session's row in the trace. Inspect selects the Session in System ›
 // Sessions. The page also renders in zh-CN.
-// FOXWARM_OVERVIEW_SHOTS=<dir> also writes light and dark screenshots and the frames of a
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark screenshots and the frames of a
 // recording of one turn (request out and back, an ask and a denial) there.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -14,6 +14,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const socketFrames = []
 const options = {
@@ -41,7 +42,8 @@ const peer = createServer(async (request, response) => {
     const key = [...user.matchAll(/OV:([a-z0-9-]+)/g)].at(-1)?.[1] || 'none'
     const outputs = new Set(body.input.filter(item => item.type === 'function_call_output').map(item => item.call_id))
     const attempt = requests.filter(item => item.key === key).length + 1
-    requests.push({ key, attempt, outputs: [...outputs] })
+    const record = { key, attempt, outputs: [...outputs] }
+    requests.push(record)
     if (key.startsWith('turn') && attempt === 1) {
       await sleep(700)
       response.writeHead(503, { 'content-type': 'application/json' })
@@ -72,6 +74,7 @@ const peer = createServer(async (request, response) => {
     }
     event(response, { type: 'response.completed', response: { id, status: 'completed', output: [message, ...calls], usage: { input_tokens: 10, output_tokens: 3 } } })
     response.end()
+    record.calls = calls.map(call => call.name)
   } catch (error) { errors.push(error.stack); response.destroy() }
 })
 peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
@@ -86,7 +89,7 @@ await writeFile(host.modelPath, JSON.stringify({
 }))
 await writeFile(join(host.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n- id: confirm-write\n  action: ask\n  match: {tool: {source: node, name: write}}\n- id: no-edit\n  action: deny\n  match: {tool: {source: node, name: edit}}\n')
 await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
-const shots = process.env.FOXWARM_OVERVIEW_SHOTS
+const shots = screenshotDir(import.meta.url)
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const history = async id => (await host.api('GET', route(id) + '/history')).body
 const idle = id => until(async () => !(await history(id)).session.busy, id + ' idle', 30000)
@@ -108,9 +111,9 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   await page.setViewport({ width: 1440, height: 940 })
 
-  // The running count opens System › Overview.
+  // The running count opens Management › Overview.
   await page.click('[data-status-running]')
-  await page.waitForSelector('[data-system-tab="overview"][aria-selected="true"]')
+  await page.waitForSelector('[data-management-section="overview"]')
   await page.waitForSelector('[data-system-overview][data-overview-ready]')
   await until(() => overviewSent().some(frame => frame.overview?.id), 'the overview subscription')
   assert.equal(await page.$eval('.ov-status', node => node.dataset.status), 'connected')
@@ -138,11 +141,17 @@ try {
   }
   await send(main, 'OV:turn')
   const row = `[data-overview-session="${main}"]`
+  // Start each activity timeout after the scripted response, excluding queueing and retries.
+  const waitForCall = (key, tool) => until(() => requests.some(request => request.key === key && request.calls?.includes(tool)), `${key} ${tool} response`)
+  const waitForAsk = async key => {
+    await waitForCall(key, 'write')
+    await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  }
   await page.waitForSelector(`${row}[data-overview-activity="input"], ${row}[data-overview-activity="model"]`, { timeout: 10000 })
   await page.waitForSelector('[data-overview-provider="local"] .ov-pill.ov-tone-err', { timeout: 10000 })
   await page.waitForSelector(`${row}[data-overview-activity="model"]`, { timeout: 10000 })
   await page.waitForSelector(`[data-wire^="sm|${main}|"][data-state="flow"]`, { timeout: 10000 })
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 15000 })
+  await waitForAsk('turn')
   await page.waitForSelector('.ov-mark-ask')
   await page.waitForSelector(`[data-wire="sr|${main}"][data-state="lit"]`)
   await sleep(1600)
@@ -162,11 +171,14 @@ try {
   assert.ok(latest.includes('deny'), latest.join(' '))
 
   // Three Sessions at once: an approval pending, a held request in another Agent, a command running.
-  await send(helper, 'OV:helper')
-  await send(watch, 'OV:hold-watch')
+  // Start the short-lived command last so a slow retry or approval save cannot outlast it.
   await send(main, 'OV:turn-two')
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await waitForAsk('turn-two')
+  await send(watch, 'OV:hold-watch')
+  await until(() => holds.has('hold-watch'), 'the held request')
   await page.waitForSelector(`[data-overview-session="${watch}"][data-overview-activity="model"]`, { timeout: 10000 })
+  await send(helper, 'OV:helper')
+  await waitForCall('helper', 'exec')
   await page.waitForSelector(`[data-overview-session="${helper}"][data-overview-activity="tool"]`, { timeout: 10000 })
   // The exec gives master a card with its kind and what runs there.
   await page.waitForSelector('[data-ov-anchor="node:master"]')
@@ -192,24 +204,25 @@ try {
   holds.get('hold-watch')?.()
   await Promise.all([idle(main), idle(watch), idle(helper)])
 
-  // Idle, the page asks for no animation frames.
-  await sleep(4000)
-  const frameRequests = await page.evaluate(async () => {
-    let count = 0
+  // Idle rows linger before leaving the diagram. Once they leave, a workbench layout pass
+  // can still request a frame, but there must be a full 1.5 s without any animation frames.
+  await page.waitForFunction(() => !document.querySelector('[data-overview-session]'), { polling: 'mutation', timeout: 30000 })
+  await until(() => page.evaluate(async () => {
+    let requested = false
     const original = window.requestAnimationFrame
-    window.requestAnimationFrame = callback => { count++; return original.call(window, callback) }
-    await new Promise(done => setTimeout(done, 1500))
-    window.requestAnimationFrame = original
-    return count
-  })
-  assert.equal(frameRequests, 0)
+    window.requestAnimationFrame = callback => { requested = true; return original.call(window, callback) }
+    try {
+      await new Promise(done => setTimeout(done, 1500))
+      return !requested
+    } finally { window.requestAnimationFrame = original }
+  }), '1.5 seconds without frame requests on idle Overview', 10000)
 
   // Hidden, the page drops the topic; shown again, it starts from a fresh snapshot.
   const snapshots = received('overview-snapshot')
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), main)
   await until(() => !overviewSent().at(-1).overview, 'the overview topic dropped')
   await page.click('[data-status-running]')
-  await page.waitForSelector('[data-system-tab="overview"][aria-selected="true"]')
+  await page.waitForSelector('[data-management-section="overview"]')
   await until(() => overviewSent().at(-1).overview?.id, 'the overview topic again')
   await until(() => received('overview-snapshot') > snapshots, 'a fresh snapshot')
 
@@ -227,8 +240,13 @@ try {
   assert.match(await page.$eval(trace, node => node.textContent), /requesting/)
   // Inspect selects that Session in System › Sessions.
   await page.click(`${trace} [data-overview-trace-action="inspect"]`)
-  await page.waitForSelector('[data-system-tab="sessions"][aria-selected="true"]')
+  await page.waitForSelector('[data-management-section="sessions"]')
   await page.waitForSelector(`[data-architecture-session-id="${watch}"][data-architecture-session-selected="true"]`)
+  // With master, a Session without a Node is on master.
+  const inspector = `[data-architecture-inspector-session-id="${watch}"]`
+  const placement = await (await page.waitForSelector(inspector)).$$eval('dt', terms => Object.fromEntries(terms.map(term => [term.textContent, term.nextElementSibling.textContent])))
+  assert.deepEqual([placement.Node, placement['Node ID']], ['master', 'master'])
+  assert.equal(await page.$(`${inspector} [data-inspector-no-node]`), null)
 
   // zh-CN, with an approval waiting.
   await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
@@ -236,7 +254,7 @@ try {
   await send(main, 'OV:turn-three')
   await page.waitForSelector('[data-status-running]')
   await page.click('[data-status-running]')
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await waitForAsk('turn-three')
   await page.click(row)
   await page.waitForSelector(`[data-overview-trace="${main}"]`)
   assert.match(await page.$eval('.ov-rules header', node => node.textContent), /1 个等待审批|等待审批/)
@@ -254,7 +272,7 @@ try {
 
   assert.deepEqual(errors, [])
   await host.stop()
-  console.log(JSON.stringify({ qualified: 'System › Overview follows real Main traffic', requests: requests.length, recordedFrames: frames.length }))
+  console.log(JSON.stringify({ qualified: 'Management › Overview follows real Main traffic', requests: requests.length, recordedFrames: frames.length }))
 } catch (error) {
   console.error(host.output, JSON.stringify(requests))
   const main = await history('overview').catch(() => null)

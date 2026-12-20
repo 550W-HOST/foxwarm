@@ -4,7 +4,8 @@
 //   file `zh-CN/<area>.ts`; both index files include every area;
 // - each translation has exactly the English keys (missing and extra keys are reported);
 // - a translation uses the same `{placeholders}` as the English message;
-// - every English key is referenced literally somewhere in the WebUI source.
+// - every English key is referenced literally somewhere in the WebUI source;
+// - zh-CN/commands.json translates the current user copy of the ctl registry.
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -76,7 +77,50 @@ async function checkCatalogs() {
   return problems
 }
 
-const problems = await checkCatalogs()
+/**
+ * zh-CN/commands.json translates the user copy of the ctl registry: every user command's
+ * summary, its parameters' help and the summaries of nouns with user commands, as Main's
+ * Channels/UserCommands.cs shows them in the `/` menu. Each entry records the English it
+ * translates, so a changed English text is reported until the translation follows.
+ */
+async function checkCommandCopy() {
+  const problems = []
+  const repository = path.resolve(webuiRoot, '../..')
+  const registry = JSON.parse(await readFile(path.join(repository, 'dotnet/Foxwarm/Tools/Ctl/CtlCommands.json'), 'utf8'))
+  const commandsSource = await readFile(path.join(repository, 'dotnet/Foxwarm/Channels/UserCommands.cs'), 'utf8')
+  const copy = JSON.parse(await readFile(path.join(i18nRoot, 'zh-CN/commands.json'), 'utf8'))
+  const expected = new Map()
+  const user = registry.commands.filter(command => command.ingress?.includes('user'))
+  for (const noun of registry.nouns) {
+    if (user.some(command => command.path.split(' ')[0] === noun.name)) expected.set(`nouns.${noun.name}`, noun.copy?.user ?? noun.summary)
+  }
+  for (const command of user) {
+    const userCopy = command.copy?.user ?? {}
+    expected.set(`commands.${command.path}.summary`, userCopy.summary ?? command.summary)
+    for (const parameter of command.params ?? []) {
+      if (parameter.ingress && !parameter.ingress.includes('user')) continue
+      const help = userCopy.params?.[parameter.name] ?? parameter.help
+      if (help != null) expected.set(`commands.${command.path}.params.${parameter.name}`, help)
+    }
+  }
+  const actual = new Map()
+  if (!commandsSource.includes(JSON.stringify(copy.help?.en))) problems.push('zh-CN/commands.json: help.en is not the /help description in UserCommands.cs')
+  if (!copy.help?.zh) problems.push('zh-CN/commands.json: help needs zh')
+  for (const [noun, entry] of Object.entries(copy.nouns ?? {})) actual.set(`nouns.${noun}`, entry)
+  for (const [commandPath, command] of Object.entries(copy.commands ?? {})) {
+    actual.set(`commands.${commandPath}.summary`, command.summary)
+    for (const [name, entry] of Object.entries(command.params ?? {})) actual.set(`commands.${commandPath}.params.${name}`, entry)
+  }
+  for (const [key, english] of expected) {
+    const entry = actual.get(key)
+    if (!entry?.zh) problems.push(`zh-CN/commands.json: missing ${key}`)
+    else if (entry.en !== english) problems.push(`zh-CN/commands.json: ${key} translates "${entry.en}", but the English is now "${english}"`)
+  }
+  for (const key of actual.keys()) if (!expected.has(key)) problems.push(`zh-CN/commands.json: extra ${key}`)
+  return problems
+}
+
+const problems = [...await checkCatalogs(), ...await checkCommandCopy()]
 if (problems.length) {
   console.error(`WebUI catalogs: ${problems.length} problem(s)`)
   for (const problem of problems) console.error(`  ${problem}`)

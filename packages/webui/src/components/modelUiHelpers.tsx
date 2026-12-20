@@ -1,7 +1,9 @@
-import { useEffect, type ReactNode } from 'react'
+import { useContext, useEffect, type ReactNode } from 'react'
+import { AlertTriangle, Globe, KeyRound } from 'lucide-react'
+import { OverlayOwnerVisible } from './menuPositioning'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n/react'
-import type { FieldSource } from '../setupModels'
+import { maskApiKey, type FieldSource } from '../setupModels'
 
 const fieldBase = 'min-w-0 rounded-lg border border-fw-border-strong bg-fw-input text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-60'
 export const modelFieldClass = `${fieldBase} h-[38px] px-3 text-sm`
@@ -14,15 +16,17 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   'aria-labelledby': string
   [key: `data-${string}`]: string | boolean
 }) {
+  const visible = useContext(OverlayOwnerVisible)
   useEffect(() => {
-    if (!onClose) return
+    if (!visible || !onClose) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  }, [onClose, visible])
 
+  if (!visible) return null
   return createPortal(
     <div
       {...attributes}
@@ -36,63 +40,6 @@ export function ModelDialog({ children, onClose, ...attributes }: {
       {children}
     </div>,
     document.body
-  )
-}
-
-const SERVICE_COLORS: Record<string, string> = {
-  openai: '#10a37f',
-  anthropic: '#c96442',
-  google: '#4285f4',
-  gemini: '#4285f4',
-  deepseek: '#4d6bfe',
-  openrouter: '#6b7280',
-  xai: '#1f2937',
-  moonshot: '#0f172a',
-  kimi: '#0f172a',
-  zhipu: '#3859ff',
-  glm: '#3859ff',
-  qwen: '#615ced',
-  dashscope: '#615ced',
-  minimax: '#e2364f',
-  mistral: '#f97316',
-  groq: '#f55036',
-  ollama: '#475569',
-  lmstudio: '#334155',
-}
-
-export function serviceColor(serviceId: string | null | undefined, fallbackKey?: string): string {
-  const key = (serviceId || fallbackKey || '').toLowerCase()
-  if (SERVICE_COLORS[key]) return SERVICE_COLORS[key]
-  for (const [k, color] of Object.entries(SERVICE_COLORS)) {
-    if (key.includes(k)) return color
-  }
-  return '#6366f1'
-}
-
-export function serviceLetter(label: string): string {
-  const clean = label.trim()
-  if (!clean) return '?'
-  return clean[0].toUpperCase()
-}
-
-export function ServiceAvatar({
-  serviceId,
-  label,
-  size = 'md',
-}: {
-  serviceId?: string | null
-  label: string
-  size?: 'sm' | 'md' | 'lg'
-}) {
-  const dim = size === 'sm' ? 'h-6 w-6 text-xs rounded-md' : size === 'lg' ? 'h-9 w-9 text-sm rounded-lg' : 'h-8 w-8 text-xs rounded-lg'
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center font-semibold text-white shadow-sm ${dim}`}
-      style={{ backgroundColor: serviceColor(serviceId, label) }}
-    >
-      {serviceLetter(label)}
-    </span>
   )
 }
 
@@ -201,6 +148,61 @@ export function SourcePill({
   return (
     <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${tone}`}>
       {label}
+    </span>
+  )
+}
+
+/** The key of a connection: missing secrets first, then the secret name, a placeholder, a masked key or none. */
+/** Marks a model that searches the web itself, so a user looking for one can find it. */
+export function WebSearchBadge() {
+  const { t } = useI18n()
+  return (
+    <span data-model-web-search title={t('setup.models.badge.webSearchTitle')}
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-fw-border bg-fw-surface-sunken px-1.5 py-0.5 text-[10px] font-medium text-fw-text">
+      <Globe className="h-3 w-3" aria-hidden="true" />{t('setup.models.badge.webSearch')}
+    </span>
+  )
+}
+
+export function ApiKeyChip({ apiKey, missingSecrets = [] }: { apiKey: string | undefined; missingSecrets?: readonly string[] }) {
+  const { t } = useI18n()
+  const masked = maskApiKey(apiKey)
+  if (missingSecrets.length > 0) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-danger-border bg-fw-danger-surface px-2.5 py-0.5 text-xs text-fw-danger">
+        <AlertTriangle className="h-3 w-3" />
+        {t('setup.models.missingSecret', { names: missingSecrets.join(', ') })}
+      </span>
+    )
+  }
+  if (masked.kind === 'secret') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text">
+        <KeyRound className="h-3 w-3 text-fw-text-muted" />
+        {t('setup.models.secretKey', { name: masked.text })}
+      </span>
+    )
+  }
+  if (masked.kind === 'placeholder') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-warning-border bg-fw-warning-surface px-2.5 py-0.5 text-xs text-fw-warning">
+        <KeyRound className="h-3 w-3" />
+        {t('setup.models.placeholderKey')}
+      </span>
+    )
+  }
+  if (masked.kind === 'key') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 font-mono text-xs text-fw-text">
+        <KeyRound className="h-3 w-3 text-fw-text-muted" />
+        {masked.text}
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text-muted">
+      <KeyRound className="h-3 w-3" />
+      {t('setup.models.noKey')}
     </span>
   )
 }

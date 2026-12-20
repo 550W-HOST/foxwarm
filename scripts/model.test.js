@@ -40,6 +40,23 @@ function invoke(args, env, input = '') {
   });
 }
 
+test('agent convert forwards paths and exit codes to the standalone reader', async t => {
+  const assembly = path.join(__dirname, '../runtime/current/Foxwarm.dll');
+  if (!fs.existsSync(assembly)) { t.skip('requires npm run build'); return; }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foxwarm-convert-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { FOXWARM_DATA_DIR: path.join(root, 'unused') };
+  const input = path.join(__dirname, '../dotnet/Foxwarm.Tests/Transfer/Fixtures/export-v1.fwagent');
+  const target = path.join(root, 'new installation');
+  const args = ['agent', 'convert', '--input', input, '--out', path.relative(process.cwd(), target)];
+  assert.equal((await invoke(['agent', 'convert'], env)).code, 2);
+  const result = await invoke(args, env);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(target + '.report.json', 'utf8')).agent, 'previous');
+  assert.equal((await invoke(args, env)).code, 1);
+  assert.equal(fs.existsSync(env.FOXWARM_DATA_DIR), false);
+});
+
 function completed(response, text) {
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const event of [
@@ -192,4 +209,30 @@ test('terminating the public frontend stops the one-shot provider process after 
       server.removeAllListeners('request');
     }
   }
+});
+
+test('db and hosted verbs pass their command line to the managed binary unchanged', async () => {
+  const { EventEmitter } = require('node:events');
+  const calls = [];
+  const fake = (command, args, options) => {
+    calls.push({ command, args, options });
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    setImmediate(() => { child.stdout.end('out'); child.emit('close', 78, null); });
+    return child;
+  };
+  const stdout = capture();
+  const stderr = capture();
+  const streams = {
+    stdout: stdout.stream, stderr: stderr.stream, spawn: fake,
+    coreExecutable: () => ({ command: 'core', args: ['--installation-root', '/install'] }),
+  };
+  assert.equal(await run(['hosted', 'import', '--data-root', '/data', '--dry-run'], streams), 78);
+  assert.equal(await run(['db', 'status'], streams), 78);
+  assert.deepEqual(calls.map(call => [call.command, ...call.args]), [
+    ['core', '--installation-root', '/install', 'hosted', 'import', '--data-root', '/data', '--dry-run'],
+    ['core', '--installation-root', '/install', 'db', 'status'],
+  ]);
+  assert.equal(stdout.value(), 'outout');
 });

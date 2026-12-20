@@ -164,7 +164,7 @@ internal sealed partial class SessionManager
         {
             var rule = new JsonObject
             {
-                ["layer"] = layer.Layer is null ? "global" : "agent:" + layer.Layer,
+                ["layer"] = OperatorCeiling.Label(layer.Layer),
                 ["id"] = SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction",
             };
             if (!seen.Add($"{rule["layer"]}\n{rule["id"]}"))
@@ -353,7 +353,8 @@ internal sealed partial class SessionManager
         string approvalId,
         bool approve,
         string? note,
-        JsonObject decidedBy
+        JsonObject decidedBy,
+        Action? beforeDecision = null
     )
     {
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
@@ -374,6 +375,7 @@ internal sealed partial class SessionManager
         JsonObject? final = null;
         await owner.Entry.SaveLane.MutateQuestionsAsync(meta =>
         {
+            beforeDecision?.Invoke();
             if (
                 SessionApprovals.Resolve(
                     meta,

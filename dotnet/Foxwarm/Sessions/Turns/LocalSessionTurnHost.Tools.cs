@@ -17,8 +17,11 @@ public sealed partial class LocalSessionTurnHost
     {
         var results = new TurnToolExecution?[planned.Count];
         // The Session's Node and cwd once each call settled, including a cwd it changed.
-        var placements = new (string Node, string? Cwd)?[planned.Count];
-        (string Node, string? Cwd)? Placement() =>
+        var placements = new (string? Node, string? Cwd)?[planned.Count];
+        // The Session's Node before each call that isn't part of an exec segment (exec never
+        // selects a Node): a call that moved the Session, directly or from a ToolScript, records it.
+        var nodesBefore = new (string? Node, bool Known)[planned.Count];
+        (string? Node, string? Cwd)? Placement() =>
             tools is SessionToolExecutor executor ? executor.SessionPlacement : null;
         var cursor = 0;
         var selectionFailed = false;
@@ -40,6 +43,8 @@ public sealed partial class LocalSessionTurnHost
             }
             if (SessionWait.Text(planned[cursor].Call["name"]) != "exec")
             {
+                if (Placement() is { } before)
+                    nodesBefore[cursor] = (before.Node, true);
                 results[cursor] = await ExecutePlannedToolAsync(
                         planned[cursor],
                         token,
@@ -149,14 +154,23 @@ public sealed partial class LocalSessionTurnHost
                 response["__meta"] = meta;
             }
             // Display base for file links the model writes after this call: the Session's Node
-            // and cwd once the call settled, including a cwd the call itself changed.
+            // and cwd once the call settled, including a cwd the call itself changed. Without a
+            // Node (a runtime without master, Node unset) it records none, so later links stay plain.
             if (placements[index] is { } after)
             {
                 var meta = response["__meta"] as JsonObject ?? new JsonObject();
-                var value = new JsonObject { ["node"] = after.Node };
+                var value = new JsonObject();
+                if (after.Node is not null)
+                    value["node"] = after.Node;
                 if (after.Cwd is { Length: > 0 } cwd)
                     value["cwd"] = cwd;
                 meta["placementAfter"] = value;
+                // Only a call that moved the Session to another Node records where it was, so the
+                // WebUI can show the move; like placementAfter it never reaches a model request.
+                if (nodesBefore[index] is { Known: true } before && before.Node != after.Node)
+                    meta["placementBefore"] = before.Node is null
+                        ? new JsonObject()
+                        : new JsonObject { ["node"] = before.Node };
                 response["__meta"] = meta;
             }
             if (result.ExecPlacement is { } placement)
@@ -194,7 +208,8 @@ public sealed partial class LocalSessionTurnHost
                 {
                     await persistent.Images.ExternalizeMessageAsync(wrapper);
                 }
-                catch (Foxwarm.Images.ImageInputException error)
+                catch (Exception error)
+                    when (error is Foxwarm.Images.ImageInputException or Foxwarm.Limits.TenantLimitException)
                 {
                     response["response"] = ToolFailure.Result(
                         error.Message + " The tool call completed; its effects were not reversed."

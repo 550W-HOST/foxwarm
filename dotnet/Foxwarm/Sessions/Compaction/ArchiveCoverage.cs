@@ -171,7 +171,7 @@ internal sealed record CoverageLabel(string Full, string Compact)
 /// it keeps using the tree the caller can navigate.
 /// </summary>
 internal sealed class RecallNavigation(
-    Func<string, SqliteArchiveMessageStore> archiveReader,
+    Func<string, IArchiveSession> archiveReader,
     RecallActiveContext? active
 )
 {
@@ -241,7 +241,7 @@ internal sealed class RecallNavigation(
 /// Labels therefore say a message is in a block's raw span, not that the block covers it.
 /// </remarks>
 internal sealed class ArchiveCoverage(
-    SqliteArchiveMessageStore archive,
+    IArchiveSession archive,
     RecallActiveContext? active
 )
 {
@@ -483,15 +483,17 @@ internal sealed class ArchiveCoverage(
             + ")";
     }
 
-    internal static string TimeSpan(ArchiveBlockRecord block)
+    internal static string TimeSpan(ArchiveBlockRecord block, TimeZoneInfo? timeZone = null)
     {
         if (block.RawStartTimestamp is null && block.RawEndTimestamp is null)
             return "";
-        static DateTimeOffset Local(double stamp) =>
-            DateTimeOffset.FromUnixTimeMilliseconds(checked((long)stamp)).ToLocalTime();
+        DateTimeOffset Local(double stamp) =>
+            RuntimeTimeZone.Local(DateTimeOffset.FromUnixTimeMilliseconds(checked((long)stamp)), timeZone);
         var first = Local(block.RawStartTimestamp ?? block.RawEndTimestamp!.Value);
         var last = Local(block.RawEndTimestamp ?? block.RawStartTimestamp!.Value);
         var start = first.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        if (timeZone is not null && first.Offset != last.Offset)
+            return " " + RuntimeTimeZone.Timestamp(timeZone, first) + "→" + RuntimeTimeZone.Timestamp(timeZone, last);
         var range =
             start == last.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ? start
             : first.Date == last.Date
@@ -509,10 +511,11 @@ internal sealed class ArchiveCoverage(
     internal static PreviewItem ListItem(
         ArchiveBlockRecord block,
         IReadOnlyList<ArchiveBlockTopology>? interleaved,
-        string? marker = null
+        string? marker = null,
+        TimeZoneInfo? zone = null
     ) =>
         new(
-            $"B#{block.Id} L{block.Level} {Span(Topology(block), interleaved)}{TimeSpan(block)}{marker}:",
+            $"B#{block.Id} L{block.Level} {Span(Topology(block), interleaved)}{TimeSpan(block, zone)}{marker}:",
             block.Summary,
             block.Summary,
             null,

@@ -19,6 +19,14 @@ public sealed partial class SessionSaveLane
                 var messages = 0;
                 var items = 0;
                 var dropped = 0;
+                var prefix = AcpHistory.Read(before.AuthorityEnvelope);
+                if (prefix.Count > 0)
+                    prefix.ClearReasoning(
+                        ((ISessionAuthority)store).Archive,
+                        ref messages,
+                        ref items,
+                        ref dropped
+                    );
                 var history = new List<HistoryMessage>(before.History.Count);
                 foreach (var row in before.History)
                 {
@@ -38,10 +46,11 @@ public sealed partial class SessionSaveLane
                     history.Add(HistoryMessage.FromJson(json));
                 }
                 var next = SessionHistory.FromMessages(history);
-                result = (messages, items, dropped, next.Count);
+                result = (messages, items, dropped, next.Count + prefix.Count);
                 if (messages == 0)
                     return;
                 var envelope = (JsonObject)before.AuthorityEnvelope.DeepClone();
+                prefix.Write(envelope);
                 envelope.Remove("indexingState");
                 if (SessionWait.Number(envelope["vectorIndexPosition"]) is double position)
                     envelope["vectorIndexPosition"] = Math.Min(position, next.Count);
@@ -63,6 +72,7 @@ public sealed partial class SessionSaveLane
                         before.NextMessageSeq,
                         before.NextMessageSeq
                     );
+                    AcpHistory.Publish(envelope, state);
                     state.AuthorityEnvelope.Remove("indexingState");
                     if (envelope["vectorIndexPosition"] is { } value)
                         state.AuthorityEnvelope["vectorIndexPosition"] = value.DeepClone();

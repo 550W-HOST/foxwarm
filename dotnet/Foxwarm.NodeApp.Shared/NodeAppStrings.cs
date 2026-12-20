@@ -121,6 +121,7 @@ internal static partial class NodeAppText
     internal const string StateRemovedReissued = "state.removed.reissued";
     internal const string StateElsewhere = "state.elsewhere";
     internal const string StateIncompatible = "state.incompatible";
+    internal const string StateUnreadable = "state.unreadable";
 
     internal const string FailureAddressNotFound = "failure.addressNotFound";
     internal const string FailureRefused = "failure.refused";
@@ -157,6 +158,27 @@ internal static partial class NodeAppText
     internal const string MenuQuit = "menu.quit";
     internal const string MenuDesktopControl = "menu.desktopControl";
 
+    // Two or more connections: the summary line, a row per connection, Pause all.
+    internal const string SummaryConnected = "summary.connected";
+    internal const string SummaryPartlyConnected = "summary.partlyConnected";
+    internal const string SummaryAttention = "summary.attention";
+    internal const string SummaryAttentionMany = "summary.attentionMany";
+    internal const string MenuConnectionRow = "menu.connectionRow";
+    internal const string MenuConnectionRowRunning = "menu.connectionRowRunning";
+    internal const string ShortConnected = "short.connected";
+    internal const string ShortConnecting = "short.connecting";
+    internal const string ShortUnreachable = "short.unreachable";
+    internal const string ShortPaused = "short.paused";
+    internal const string ShortRemoved = "short.removed";
+    internal const string ShortElsewhere = "short.elsewhere";
+    internal const string ShortIncompatible = "short.incompatible";
+    internal const string ShortUnreadable = "short.unreadable";
+    internal const string MenuPauseAll = "menu.pauseAll";
+    internal const string MenuResumeAll = "menu.resumeAll";
+    internal const string NoticeConnection = "notice.connection";
+    // Joins host names in a sentence.
+    internal const string ListSeparator = "common.listSeparator";
+
     internal const string DurationUnderMinute = "duration.underMinute";
     internal const string DurationMinutes = "duration.minutes";
     internal const string DurationHours = "duration.hours";
@@ -171,6 +193,9 @@ internal static partial class NodeAppText
     internal const string PairClipboardEmpty = "pair.clipboardEmpty";
     internal const string PairUpdateRequired = "pair.updateRequired";
     internal const string PairAlreadyConnected = "pair.alreadyConnected";
+    internal const string PairKeeps = "pair.keeps";
+    internal const string PairLimit = "pair.limit";
+    internal const string PairSaveFailed = "pair.saveFailed";
 
     internal const string StopHeading = "stop.heading";
     internal const string StopNote = "stop.note";
@@ -207,6 +232,8 @@ internal static partial class NodeAppText
     internal const string UninstallConfirm = "uninstall.confirm";
     internal const string UninstallRemoveHeading = "uninstall.removeHeading";
     internal const string UninstallRemoveBody = "uninstall.removeBody";
+    internal const string UninstallRemoveHeadingMany = "uninstall.removeHeadingMany";
+    internal const string UninstallRemoveBodyMany = "uninstall.removeBodyMany";
     internal const string UninstallRemove = "uninstall.remove";
     internal const string UninstallKeep = "uninstall.keep";
     internal const string UninstallFailed = "uninstall.failed";

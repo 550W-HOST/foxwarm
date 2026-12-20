@@ -1,7 +1,8 @@
 using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Text.Json.Nodes;
-using Microsoft.Data.Sqlite;
+using Foxwarm.Models;
+using Foxwarm.Storage;
 
 namespace Foxwarm.Sessions;
 
@@ -45,8 +46,8 @@ internal sealed partial class SessionManager
                 "displayName",
                 "archived",
                 "pinned",
-                "sidebarOrder",
                 "currentNode",
+                "acpBinding",
                 "cwd",
                 "runtime",
                 "externalRuntime",
@@ -86,7 +87,7 @@ internal sealed partial class SessionManager
         return raw;
     }
 
-    private void PublishCatalogSnapshot(SessionSnapshot snapshot, IdentitySlot slot)
+    private async Task PublishCatalogSnapshotAsync(SessionSnapshot snapshot, IdentitySlot slot)
     {
         lock (lifecycle)
             if (
@@ -103,7 +104,9 @@ internal sealed partial class SessionManager
             batch.Enqueue(projection);
             return;
         }
-        Catalog.PublishAuthority(projection, slot.Creating && !slot.CatalogCreated);
+        await Catalog
+            .PublishAuthorityAsync(projection, slot.Creating && !slot.CatalogCreated)
+            .ConfigureAwait(false);
         slot.CatalogCreated = true;
     }
 
@@ -125,8 +128,20 @@ internal sealed partial class SessionManager
                     new ParallelOptions { MaxDegreeOfParallelism = 4 },
                     async (owner, _) =>
                     {
-                        if (!owner.Entry.Retired)
+                        if (owner.Entry.Retired)
+                            return;
+                        try
+                        {
                             await owner.Entry.SaveLane.SaveStrictAsync();
+                        }
+                        catch (StorageFencedException)
+                        {
+                            // This owner must keep its last durable checkpoint. Handle the refusal
+                            // per lane so a concurrent, unrelated save failure still fails shutdown.
+                            Console.Error.WriteLine(
+                                $"Warning: the storage fence refused the final save for Session '{owner.Id}'. Only its last saved state is available."
+                            );
+                        }
                     }
                 );
             }
@@ -142,7 +157,16 @@ internal sealed partial class SessionManager
             // Publish every submitted row, including when another file failed before rename.
             try
             {
-                Catalog.PublishFinalAuthorities(rows.ToArray());
+                await Catalog.PublishFinalAuthoritiesAsync(rows.ToArray());
+            }
+            catch (StorageFencedException)
+            {
+                // Ownership can also end between the authority commits and this transaction.
+                // Continue teardown unless a save above failed for another reason.
+                foreach (var row in rows)
+                    Console.Error.WriteLine(
+                        $"Warning: the storage fence refused the final catalog update for Session '{row["id"]}'. Its snapshot was saved."
+                    );
             }
             catch (Exception error)
             {
@@ -176,7 +200,6 @@ internal sealed partial class SessionManager
             SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0,
             SessionCatalog.Flag(row["archived"]),
             SessionCatalog.Flag(row["pinned"]),
-            SessionCatalog.Number(row["sidebarOrder"]),
             ExternalRuntimeState.IsExternalKind(T(row["runtime"]))
                 ? T(row["externalRuntime"]?["model"])
                 : T(row["model"]),
@@ -205,9 +228,11 @@ internal sealed partial class SessionManager
             : null;
     }
 
-    private SessionMetadata OverlayMainMetadata(SessionMetadata value)
+    private SessionMetadata OverlayMainMetadata(SessionMetadata value) => OverlayMainMetadata(value, Catalog.Get(value.Id));
+
+    private static SessionMetadata OverlayMainMetadata(SessionMetadata value, JsonObject? main)
     {
-        if (Catalog.Get(value.Id) is not { } main)
+        if (main is null)
             return value;
         return value with
         {
@@ -216,7 +241,6 @@ internal sealed partial class SessionManager
             DisplayName = SessionCatalog.Text(main["displayName"]),
             Archived = SessionCatalog.Flag(main["archived"]),
             Pinned = SessionCatalog.Flag(main["pinned"]),
-            SidebarOrder = SessionCatalog.Number(main["sidebarOrder"]),
             LastReplyExcerpt =
                 value.LastReplyExcerpt
                 ?? (
@@ -227,11 +251,10 @@ internal sealed partial class SessionManager
         };
     }
 
-    private void CaptureLocalProjection(SessionOwner owner)
+    private void CaptureLocalProjection(SessionOwner owner, SessionMetadata meta, JsonObject? persisted)
     {
         if (!IsCurrentOwner(owner))
             return;
-        var meta = owner.Metadata();
         var context = ExecutionPlacement(owner);
         var runtime = owner.RuntimeSnapshot(meta);
         var execs = RunningExecs(owner);
@@ -303,7 +326,6 @@ internal sealed partial class SessionManager
                 nodes[group.Key] = group.Count();
             projected["_runningExecNodes"] = nodes;
         }
-        var persisted = Catalog.Get(owner.Id);
         if (persisted is not null)
             SessionCatalog.OverlayMain(projected, persisted);
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
@@ -381,9 +403,23 @@ internal sealed partial class SessionManager
 
     internal JsonObject[] CatalogPresentations(string[] ids, bool includeLocal)
     {
+        var render = PreparePresentations(ids, includeLocal);
+        return render is null ? [] : render(models.Capture());
+    }
+
+    internal async Task<JsonObject[]> CatalogPresentationsAsync(string[]? ids, bool includeLocal)
+    {
+        var render = await Catalog.QueryAsync(() => PreparePresentations(ids, includeLocal)).ConfigureAwait(false);
+        return render is null ? [] : render(await models.CaptureAsync().ConfigureAwait(false));
+    }
+
+    // Collect catalog and archive data first. Rendering uses the model configuration, which
+    // can read its own tenant documents; it must run outside the catalog transaction and gate.
+    private Func<HostModels, JsonObject[]>? PreparePresentations(string[]? ids, bool includeLocal)
+    {
         var all = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var chunk in ids.Distinct(StringComparer.Ordinal).Chunk(200))
-        foreach (var row in Catalog.GetMany(chunk))
+        var rows = ids is null ? Catalog.List() : ids.Distinct(StringComparer.Ordinal).Chunk(200).SelectMany(Catalog.GetMany);
+        foreach (var row in rows)
             all[SessionCatalog.Text(row["id"])!] = row;
         var current = LocalProjections();
         var currentMain = new Dictionary<string, JsonObject>(all, StringComparer.Ordinal);
@@ -406,6 +442,8 @@ internal sealed partial class SessionManager
                 SessionCatalog.OverlayMain(copy, main);
             all[id] = copy;
         }
+        if (all.Count == 0)
+            return null;
         var scopes = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var childCounts = new Dictionary<string, long>(StringComparer.Ordinal);
         var subtreeTimes = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -418,15 +456,15 @@ internal sealed partial class SessionManager
             foreach (var pair in Catalog.ChildCounts(chunk))
                 childCounts[pair.Key] = pair.Value;
         }
-        var sequences = ArchiveSequenceCounts(all.Keys.ToArray());
+        var sequences = Storage.Archive.SequenceCounts(all.Keys.ToArray());
         var ancestry = PresentationAncestry(all, current);
-        return all
+        return snapshot => all
             .Values.Select(row =>
             {
                 var id = SessionCatalog.Text(row["id"])!;
                 var dto = SessionPresentation.Build(
                     Metadata(row),
-                    models,
+                    snapshot,
                     id => ancestry.GetValueOrDefault(id),
                     SessionCatalog.Flag(row["_toolActive"]),
                     SessionCatalog.Flag(row["_compacting"])
@@ -436,7 +474,9 @@ internal sealed partial class SessionManager
                 if (row["_runningExecs"] is JsonNode runningExecs)
                     dto["runningExecs"] = runningExecs.DeepClone();
                 dto["aliases"] = row["aliases"]?.DeepClone() ?? new JsonArray();
-                dto["currentNode"] = row["currentNode"]?.DeepClone();
+                dto["currentNode"] = Capabilities.MasterNode
+                    ? row["currentNode"]?.DeepClone()
+                    : PresentedNode(SessionCatalog.Text(row["currentNode"]) ?? "master", false);
                 dto["cwd"] = row["cwd"]?.DeepClone();
                 if (scopes.TryGetValue(id, out var scope))
                 {
@@ -525,13 +565,16 @@ internal sealed partial class SessionManager
     /// owner's live values, from one catalog read and no projection. The model keys follow the
     /// presentation: the effective model key (the default when none is set) and the child default.
     /// </summary>
-    internal SessionSearchRow[] SearchRows()
+    internal async Task<SessionSearchRow[]> SearchRowsAsync()
     {
         var local = LocalProjections()
             .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
-        var catalog = models.Capture();
-        return Catalog
-            .List()
+        var rows = await Catalog.QueryAsync(() => Catalog.List()).ConfigureAwait(false);
+        var catalog = await models.CaptureAsync().ConfigureAwait(false);
+        var agentNames = new Dictionary<string, string?>(StringComparer.Ordinal);
+        string? AgentName(string agent) =>
+            agentNames.TryGetValue(agent, out var name) ? name : agentNames[agent] = agents.DisplayName(agent);
+        return rows
             .Select(main =>
             {
                 var row = main;
@@ -542,15 +585,16 @@ internal sealed partial class SessionManager
                 }
                 var meta = Metadata(row);
                 var external = ExternalRuntimeState.IsExternalKind(meta.Runtime);
+                var agent = SessionCatalog.Text(main["agent"]) ?? meta.Agent;
                 return new SessionSearchRow(
                     meta.Id,
                     meta.DisplayName,
-                    SessionCatalog.Text(main["agent"]) ?? meta.Agent,
+                    agent,
                     (row["aliases"] as JsonArray ?? [])
                         .Select(SessionCatalog.Text)
                         .OfType<string>()
                         .ToArray(),
-                    SessionCatalog.Text(row["currentNode"]),
+                    SessionCatalog.Text(row["currentNode"]) is { } node ? PresentedNode(node, Capabilities.MasterNode) : null,
                     SessionCatalog.Text(row["cwd"]),
                     external ? meta.Model
                         : meta.Model is not null && catalog.Contains(meta.Model)
@@ -559,7 +603,9 @@ internal sealed partial class SessionManager
                     external ? null : catalog.Canonical(meta.ChildModel),
                     meta.ParentSessionId,
                     meta.Archived,
-                    meta.LastMessageTime
+                    meta.LastMessageTime,
+                    AgentName(agent), meta.Pinned, meta.Busy, meta.QueueLength > 0,
+                    (SessionCatalog.Number(meta.Questions?["open"]) ?? 0) > 0, meta.MessageCount == 0
                 );
             })
             .ToArray();
@@ -572,15 +618,24 @@ internal sealed partial class SessionManager
         return CatalogPresentations(ids, true);
     }
 
-    internal PresentationChange ChangePresentation(Func<SessionCatalog, PresentationChange> action)
+    internal async Task<PresentationChange> ChangePresentationAsync(
+        Func<ISessionCatalogStore, Task<PresentationChange>> action
+    )
     {
-        var change = action(Catalog);
+        var change = await action(Catalog).ConfigureAwait(false);
         try
         {
+            var changed = new List<(SessionOwner Owner, JsonObject Row)>();
             foreach (var id in change.ChangedIds)
-                SyncHotParent(id);
-            foreach (var id in change.ChangedIds)
-                Find(id)?.PublishStateChanged();
+                if (FindCanonical(id) is { } owner)
+                {
+                    var row = await SyncHotParentAsync(owner).ConfigureAwait(false);
+                    if (row is not null)
+                        changed.Add((owner, row));
+                }
+            foreach (var (owner, row) in changed)
+                if (IsCurrentOwner(owner))
+                    owner.PublishStateChanged(row);
         }
         catch (Exception error)
         {
@@ -589,15 +644,14 @@ internal sealed partial class SessionManager
         return change;
     }
 
-    private void SyncHotParent(string id)
+    private async Task<JsonObject?> SyncHotParentAsync(SessionOwner owner)
     {
-        var owner = Find(id);
-        if (owner is null)
-            return;
         while (true)
         {
-            var revision = Catalog.Revision;
-            var parent = SessionCatalog.Text(Catalog.Get(id)?["parentSessionId"]);
+            var (revision, row) = await Catalog.QueryAsync(() =>
+                (Catalog.Revision, Catalog.Get(owner.Id))
+            ).ConfigureAwait(false);
+            var parent = SessionCatalog.Text(row?["parentSessionId"]);
             owner.Entry.WithState(state =>
             {
                 if (parent is null)
@@ -606,7 +660,7 @@ internal sealed partial class SessionManager
                     state.AuthorityEnvelope["parentSessionId"] = parent;
             });
             if (revision == Catalog.Revision)
-                return;
+                return row;
         }
     }
 
@@ -626,72 +680,32 @@ internal sealed partial class SessionManager
                 ["isCommandResponse"] = true,
             },
         };
-        if (Find(id) is { } owner)
-            owner.Emit(SessionEventKind.CommandReply, data);
+        using var use = Find(id) is { } owner ? TryUseOwner(owner) : null;
+        if (use is not null)
+            use.Owner.Emit(SessionEventKind.CommandReply, data);
         else
             Changed?.Invoke(new(id, SessionEventKind.CommandReply, data));
     }
 
+    // An explicit rename by the user or an Agent. A name it sets is never replaced by an
+    // automatic title, even one equal to the welcome topic's prepared name; clearing it leaves
+    // the Session to be titled by its first message, if that is still to come.
     internal Task RenameAsync(string id, string? name)
     {
         Catalog.Rename(id, name);
-        Find(id)?.PublishStateChanged();
+        var owner = Find(id);
+        if (owner is not null)
+            owner.AutoTitle.UserNamed = name is not null;
+        owner?.PublishStateChanged();
         return Task.CompletedTask;
     }
 
-    internal bool RenameIfUnnamed(string id, string name)
+    internal bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
-        if (!Catalog.RenameIfUnnamed(id, name))
+        if (!Catalog.RenameIfUnnamed(id, name, provisional))
             return false;
         Find(id)?.PublishStateChanged();
         return true;
-    }
-
-    // Count is the Session's own messages (a fork's after its fork point); Latest is the seq of
-    // its newest message, inherited history included.
-    private Dictionary<string, (long Count, long Latest)> ArchiveSequenceCounts(string[] ids)
-    {
-        var result = new Dictionary<string, (long Count, long Latest)>(StringComparer.Ordinal);
-        var file = Path.Combine(root, "state", "archive-store.sqlite");
-        if (!File.Exists(file))
-            return result;
-        using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = file,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false,
-            }.ToString()
-        );
-        connection.Open();
-        foreach (var chunk in ids.Chunk(200))
-        {
-            using var command = connection.CreateCommand();
-            var parameters = Enumerable
-                .Range(0, chunk.Length)
-                .Select(index => "$id" + index)
-                .ToArray();
-            for (var index = 0; index < chunk.Length; index++)
-                command.Parameters.AddWithValue(parameters[index], chunk[index]);
-            command.CommandText = $"""
-WITH requested(session_id) AS (VALUES {string.Join(
-                    ',',
-                    parameters.Select(parameter => "(" + parameter + ")")
-                )}),
-local_max AS (SELECT messages.session_id,MAX(messages.seq) max_seq FROM archive_messages messages INNER JOIN requested ON requested.session_id=messages.session_id GROUP BY messages.session_id)
-SELECT requested.session_id,COALESCE(local_max.max_seq,0),branches.parent_session_id,branches.fork_message_seq
-FROM requested LEFT JOIN local_max ON local_max.session_id=requested.session_id LEFT JOIN archive_branches branches ON branches.session_id=requested.session_id
-""";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                result[reader.GetString(0)] = reader.IsDBNull(2)
-                    ? (reader.GetInt64(1), reader.GetInt64(1))
-                    : (
-                        Math.Max(0, reader.GetInt64(1) - reader.GetInt64(3)),
-                        Math.Max(reader.GetInt64(1), reader.GetInt64(3))
-                    );
-        }
-        return result;
     }
 }
 

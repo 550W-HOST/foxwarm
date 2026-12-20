@@ -32,16 +32,38 @@ internal sealed partial class WebUIChannel
                     );
                 }
                 if (
-                    body.Any(pair => pair.Key != "suffix")
+                    body.Any(pair => pair.Key is not ("suffix" or "displayName"))
                     || body.ContainsKey("suffix") && body["suffix"] is not JsonValue
                 )
                     return Results.BadRequest(new JsonObject { ["error"] = "Invalid fork suffix" });
+                if (WebUiAccess.Request(request) is not null && body.ContainsKey("suffix"))
+                    throw new WebUiAccessException();
+                // The WebUI names the fork after its source in the user's language; a fork's
+                // inherited first input never receives an automatic title.
+                // Any name that isn't a string (number, boolean, null, object) is refused before
+                // anything is created.
+                if (body.ContainsKey("displayName") && SessionWait.Text(body["displayName"]) is null)
+                    return Results.BadRequest(new JsonObject { ["error"] = "Invalid fork name" });
+                var displayName = SessionWait.Text(body["displayName"])?.Trim() is { Length: > 0 } named
+                    ? named
+                    : null;
                 try
                 {
-                    var child = await sessions.ForkAsync(parent, SessionWait.Text(body["suffix"]));
-                    return Results.Ok(
-                        new JsonObject { ["success"] = true, ["newSessionId"] = child.Id }
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    parent = use.Owner;
+                    var child = await sessions.ForkAsync(
+                        parent,
+                        SessionWait.Text(body["suffix"]),
+                        displayName: displayName
                     );
+                    return Forked(child.Id);
+                }
+                catch (CommittedSessionCreationException error) when (error.SessionId is { } childId
+                    && error.InnerException is Foxwarm.Limits.TenantLimitException { Limit: "hotOwnerBytes" })
+                {
+                    return Forked(childId);
                 }
                 catch (CommittedSessionCreationException error)
                 {
@@ -59,6 +81,9 @@ internal sealed partial class WebUIChannel
                 {
                     return Results.BadRequest(new JsonObject { ["error"] = error.Message });
                 }
+
+                static IResult Forked(string childId) => Results.Ok(
+                    new JsonObject { ["success"] = true, ["newSessionId"] = childId });
             }
         );
         app.MapGet(
@@ -74,8 +99,8 @@ internal sealed partial class WebUIChannel
             "/api/sessions/{id}/debug-file",
             async (string id, HttpRequest request) =>
             {
-                var resolved = CatalogRoute(request);
-                if (resolved is null || runtime.Catalog.Get(resolved) is null)
+                var resolved = await CatalogRouteAsync(request);
+                if (resolved is null || await runtime.Catalog.QueryAsync(() => runtime.Catalog.Get(resolved)) is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 var stored = await sessions.Storage.Authority.ReadRawAsync(
                     resolved,
@@ -179,6 +204,7 @@ internal sealed partial class WebUIChannel
                     hosted.ExecutionNode(snapshot.AuthorityEnvelope),
                     hosted.RuntimeSnapshot()
                 );
+                result["session"]!["currentNode"] = hosted.PresentedNode(snapshot.AuthorityEnvelope);
                 result["session"]!["childPolicyChain"] = hosted
                     .BuildDto()["childPolicyChain"]
                     ?.DeepClone();
@@ -189,7 +215,7 @@ internal sealed partial class WebUIChannel
                     result.Remove("memorySize");
                     result["session"] = scoped.Session(result["session"]!.AsObject());
                     WebUiSessionImages.Project(result, hosted.Id, archive: false);
-                    result = InputSender.Without(result)!;
+                    result = scoped.ForViewer(result);
                 }
                 return Results.Ok(JsonData.WebNode(result));
             }
@@ -227,15 +253,17 @@ internal sealed partial class WebUIChannel
                         new JsonObject { ["error"] = "Choose one paging direction." }
                     );
                 var canonicalId = hosted.Id;
-                var latest = hosted.Entry.Snapshot().NextMessageSeq - 1;
-                var page = WebUiContinuousHistory.Read(hosted.Archive, before, after, latest);
+                var snapshot = hosted.Entry.Snapshot();
+                var page = ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+                    ? WebUiContinuousHistory.ReadAcp(hosted.Archive, snapshot, before, after)
+                    : WebUiContinuousHistory.Read(hosted.Archive, before, after, snapshot.NextMessageSeq - 1);
                 WebUiMessageTransport.ProjectMessages(page["messages"]);
                 await sessions.Images.ExternalizeTreeAsync(
                     page,
                     strict: false,
                     request.HttpContext.RequestAborted
                 );
-                if (CatalogRoute(request) != canonicalId)
+                if (await CatalogRouteAsync(request) != canonicalId)
                     return Results.Json(
                         new JsonObject { ["error"] = "Session binding changed." },
                         statusCode: 403
@@ -244,25 +272,28 @@ internal sealed partial class WebUIChannel
                 {
                     scoped.Require(canonicalId);
                     WebUiSessionImages.Project(page, canonicalId, archive: true);
-                    page = InputSender.Without(page)!;
+                    page = scoped.ForViewer(page);
                 }
                 return Results.Ok(JsonData.WebNode(page));
             }
         );
         app.MapGet(
             "/api/sessions/{id}/history/turns",
-            (string id, HttpRequest request) =>
+            async (string id, HttpRequest request) =>
             {
-                // Archive-only presentation read: resolve through the catalog and read the
-                // Archive without hydrating the Session owner.
+                // ACP bounds turn previews to the surviving conversation. Native Sessions
+                // retain their Archive-wide turn index, even when the owner is cold.
                 if (RouteIdentity(request) is not { } routeId)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 var scoped = WebUiAccess.Request(request);
-                scoped?.Bind(routeId);
-                var canonicalId = CatalogRoute(request);
-                if (canonicalId is null || runtime.Catalog.Get(canonicalId) is null)
+                var (canonicalId, external) = await runtime.Catalog.QueryAsync(() =>
+                {
+                    var key = scoped?.Bind(routeId) ?? SessionCatalog.Text(runtime.Catalog.Resolve(routeId)["sessionId"]);
+                    var row = key is null ? null : runtime.Catalog.Get(key);
+                    return (key, row is not null && ExternalRuntimeState.IsExternal(ExternalRuntimeState.Current(row)));
+                });
+                if (canonicalId is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
-                scoped?.Require(canonicalId);
                 if (
                     !TryReadHistoryQuery(
                         request,
@@ -297,7 +328,13 @@ internal sealed partial class WebUIChannel
                             ["error"] = $"limit must be at most {WebUiTurnIndex.MaxLimit}.",
                         }
                     );
-                var resident = sessions.Find(canonicalId)?.Entry.Snapshot().NextMessageSeq - 1;
+                var resident = sessions.Find(canonicalId)?.Entry.Snapshot();
+                if (resident is null && external)
+                {
+                    resident = (await FindRouteAsync(request, id))?.Entry.Snapshot();
+                    if (resident is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                }
                 var index = WebUiTurnIndex.Read(
                     sessions.ArchiveReader(canonicalId),
                     after ?? 0,
@@ -305,6 +342,8 @@ internal sealed partial class WebUIChannel
                     (int)(limit ?? WebUiTurnIndex.DefaultLimit),
                     resident
                 );
+                if (scoped is not null)
+                    await runtime.Catalog.QueryAsync(() => { scoped.Require(canonicalId); return true; });
                 return Results.Ok(JsonData.WebNode(index));
             }
         );
@@ -398,7 +437,8 @@ internal sealed partial class WebUIChannel
                     hosted.Archive,
                     hosted.Id,
                     index,
-                    preview
+                    preview,
+                    sessions.Clock.Zone
                 );
                 if (result is not null)
                 {
@@ -499,8 +539,11 @@ internal sealed partial class WebUIChannel
                             ["code"] = "HISTORY_SEARCH_INVALID",
                         }
                     );
+                var member = WebUiAccess.Request(request);
+                if (agentName.Length > 0) member?.RequireAgent(agentName);
                 if (sessionId.Length > 0)
                 {
+                    member?.RequireWork(sessionId);
                     var archive = sessions.ArchiveReader(sessionId);
                     var session = runtime.Catalog.Get(sessionId);
                     if (session is null && !archive.HasReadOnlyIdentity())
@@ -544,14 +587,20 @@ internal sealed partial class WebUIChannel
                         sessionId,
                         view == "compact",
                         aborted,
-                        topics: scope == "topics"
+                        topics: scope == "topics",
+                        workAgent: member is null ? null : member.Principal.CanWorkIn
                     );
                     foreach (
                         var source in (result["results"] as JsonArray ?? []).OfType<JsonObject>()
                     )
+                    {
+                        member?.RequireWork(SessionWait.Text(source["sessionId"])!);
+                        if (SessionWait.Text(source["topicId"]) is { } topic) member?.RequireWork(topic);
                         WebUiMessageTransport.ProjectHistoryViewerMessages(source["messages"]);
-                    return Results.Ok(JsonData.WebNode(result));
+                    }
+                    return Results.Ok(JsonData.WebNode(member?.ForViewer(result) ?? result));
                 }
+                catch (WebUiAccessException) { throw; }
                 catch (OperationCanceledException) when (aborted.IsCancellationRequested)
                 {
                     return Results.Empty;
@@ -747,6 +796,8 @@ internal sealed partial class WebUIChannel
                             }
                         );
                 }
+                var member = WebUiAccess.Request(request);
+                member?.RequireWork(sessionId);
                 var archive = sessions.ArchiveReader(sessionId);
                 if (runtime.Catalog.Get(sessionId) is null && !archive.HasReadOnlyIdentity())
                     return Results.NotFound(
@@ -803,11 +854,12 @@ internal sealed partial class WebUIChannel
                     strict: false,
                     request.HttpContext.RequestAborted
                 );
+                member?.RequireWork(sessionId);
                 return Results.Ok(
                     new JsonObject
                     {
                         ["sessionId"] = sessionId,
-                        ["messages"] = JsonData.WebNode(messages),
+                        ["messages"] = JsonData.WebNode(member?.ForViewer(messages) ?? messages),
                         ["firstSeq"] = first,
                         ["lastSeq"] = last,
                         ["hasEarlier"] =
@@ -841,7 +893,7 @@ internal sealed partial class WebUIChannel
     private async Task<IResult> BlockWindowAsync(
         HttpRequest request,
         string sessionId,
-        SqliteArchiveMessageStore archive,
+        IArchiveSession archive,
         ArchiveStats all,
         long blockId
     )
@@ -856,7 +908,7 @@ internal sealed partial class WebUIChannel
                 }
             );
         block = ArchiveContextReader.HydrateBlock(archive, block);
-        var card = block.ToMessage();
+        var card = block.ToMessage(sessions.Clock.Zone);
         card["__meta"]!["contextArchiveItem"] = new JsonObject
         {
             ["kind"] = "block",
@@ -869,6 +921,8 @@ internal sealed partial class WebUIChannel
             strict: false,
             request.HttpContext.RequestAborted
         );
+        var member = WebUiAccess.Request(request);
+        member?.RequireWork(sessionId);
         return Results.Ok(
             new JsonObject
             {
@@ -881,7 +935,7 @@ internal sealed partial class WebUIChannel
                     ["rawStartSeq"] = block.RawStartSeq,
                     ["rawEndSeq"] = block.RawEndSeq,
                 },
-                ["messages"] = JsonData.WebNode(messages),
+                ["messages"] = JsonData.WebNode(member?.ForViewer(messages) ?? messages),
                 ["firstSeq"] = block.RawStartSeq,
                 ["lastSeq"] = block.RawEndSeq,
                 ["hasEarlier"] = all.First is long first && first < block.RawStartSeq,

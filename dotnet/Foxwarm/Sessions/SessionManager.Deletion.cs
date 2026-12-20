@@ -160,11 +160,9 @@ internal sealed partial class SessionManager
                             "Deletion target membership disappeared."
                         );
                     var snapshot = operation.Owners[id].Entry.Snapshot();
-                    ValidateExecutionEnvironment(
-                        snapshot.AuthorityEnvelope,
-                        agents.AgentDirectory(operation.Owners[id].Agent),
-                        Directory.GetCurrentDirectory()
-                    );
+                    // Before any turn stops or queued message drops: the owner's Agent exists.
+                    agents.RequireMember(operation.Owners[id].Agent);
+                    ValidateExecutionEnvironment(snapshot.AuthorityEnvelope, "", "");
                 }
                 await DeleteStageAsync(operation, "prepare", operation.Selection.Root);
                 var busy = new List<string>();
@@ -260,7 +258,7 @@ internal sealed partial class SessionManager
                     {
                         try
                         {
-                            ChangePresentation(catalog => catalog.SetParent(id, null));
+                            await ChangePresentationAsync(catalog => catalog.SetParentAsync(id, null));
                         }
                         catch (PresentationCommittedException)
                         {
@@ -330,10 +328,10 @@ internal sealed partial class SessionManager
                 catch
                 {
                     if (Catalog.Get(id) is null)
-                        CompleteDeletedOwner(operation, id, owner);
+                        await CompleteDeletedOwnerAsync(operation, id, owner);
                     throw;
                 }
-                CompleteDeletedOwner(operation, id, owner);
+                await CompleteDeletedOwnerAsync(operation, id, owner);
             }
             lock (lifecycle)
                 foreach (
@@ -483,13 +481,16 @@ internal sealed partial class SessionManager
             );
     }
 
-    private void CompleteDeletedOwner(DeleteOperation operation, string id, SessionOwner owner)
+    private async Task CompleteDeletedOwnerAsync(DeleteOperation operation, string id, SessionOwner owner)
     {
         operation.Deleted.Add(id);
         lock (lifecycle)
         {
             if (sessions.TryGetValue(id, out var current) && ReferenceEquals(current, owner))
+            {
                 sessions.TryRemove(id, out _);
+                ReleaseHotCharge(owner);
+            }
             if (identities.TryGetValue(id, out var slot))
                 foreach (
                     var key in identities
@@ -507,5 +508,6 @@ internal sealed partial class SessionManager
         Changed?.Invoke(new(id, SessionEventKind.Deleted, null));
         waitLiveness.Transition(id);
         TopologyChanged?.Invoke();
+        await PendingBindingChecks().ConfigureAwait(false);
     }
 }

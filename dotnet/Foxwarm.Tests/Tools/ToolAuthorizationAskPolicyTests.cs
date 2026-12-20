@@ -12,6 +12,14 @@ public sealed class ToolAuthorizationAskPolicyTests
     private static ToolAuthorizationPolicy Yaml(string text) =>
         ToolAuthorizationYaml.Parse(Encoding.UTF8.GetBytes(text));
 
+    [Fact]
+    public void Syntax_errors_report_the_parsers_one_based_position()
+    {
+        var error = Assert.Throws<InvalidDataException>(() => Yaml("version: 1\nx: ]\n"));
+        Assert.Equal("Invalid tool policy YAML at line 2, column 4.", error.Message);
+        Assert.Equal((2, 4), YamlSyntaxError.Position(error));
+    }
+
     private static ToolAuthorizationRequest Request(
         string source = "node",
         string name = "exec",

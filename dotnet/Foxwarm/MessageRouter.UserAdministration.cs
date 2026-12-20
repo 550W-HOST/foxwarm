@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Timers;
 
@@ -33,7 +34,7 @@ internal sealed partial class MessageRouter
         var manager = runtime.Manager;
         var names = manager.Agents();
         var rows = manager.Catalog.List();
-        var metadata = manager.AgentMetadata;
+        var metadata = manager.AgentMetadataSnapshot;
         var output = $"🤖 *Agents* ({names.Length})\n\n";
         foreach (var agent in names)
         {
@@ -84,7 +85,7 @@ internal sealed partial class MessageRouter
                     )
             );
         }
-        catch (Exception error)
+        catch (Exception error) when (!command.FromWebUi || error is not AgentFrozenException)
         {
             throw new UserCommandException("❌ Failed to create agent: " + error.Message);
         }
@@ -218,12 +219,12 @@ internal sealed partial class MessageRouter
         }
     }
 
-    private static string TimerDate(JsonNode? value) =>
+    private string TimerDate(JsonNode? value) =>
         SessionWait.Number(value) is > 0 and var stamp
-            ? DateTimeOffset
-                .FromUnixTimeMilliseconds((long)stamp)
-                .ToString(
-                    "yyyy-MM-dd\'T\'HH:mm:ss.fff\'Z\'",
+            ? runtime.Manager.Clock.TenantZone is { } zone
+                ? MainTimers.LocalDate((long)stamp, zone)
+                : DateTimeOffset.FromUnixTimeMilliseconds((long)stamp).ToString(
+                    "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
                     System.Globalization.CultureInfo.InvariantCulture
                 )
             : "n/a";
@@ -263,7 +264,8 @@ internal sealed partial class MessageRouter
         await command.Reply(
             SessionManager.ExecListText(
                 listed["execs"] as JsonArray ?? [],
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                runtime.Manager.Clock.Zone
             )
         );
     }
@@ -388,9 +390,14 @@ internal sealed partial class MessageRouter
         var current = await command.CurrentAsync();
         var reply = "📋 **Nodes**\n\n";
         if (current is not null)
-            reply += $"💡 Current node: `{manager.CurrentNode(current)}`\n\n";
+        {
+            var node = current.Entry.WithState(state => current.PresentedNode(state.AuthorityEnvelope));
+            reply += node is null ? "💡 Current node: none\n\n" : $"💡 Current node: `{node}`\n\n";
+        }
+        var filter = new NodeListFilter(command.Text("query"), command.Text("availability"));
         foreach (var node in (await manager.NodeSummariesAsync()).OfType<JsonObject>())
-            reply += NodeRow(node) + "\n";
+            if (filter.Matches(node))
+                reply += NodeRow(node) + "\n";
         await command.Reply(reply + "\n" + NodePairList());
     }
 
@@ -422,7 +429,10 @@ internal sealed partial class MessageRouter
     private async Task NodeSelectAsync(UserCommand command)
     {
         var owner = await command.TargetAsync();
-        var selected = await runtime.Manager.SelectNodeAsync(owner, command.Text("nodeId")!);
+        var selected = await runtime.Manager.SelectNodeAsync(
+            owner,
+            command.Text("nodeId") ?? throw new UserCommandException("❌ Name a Node: /node <node-id>")
+        );
         await command.Reply(
             $"✅ Switched to node `{selected["nodeId"]}`\n\nAll file/exec/browser tools will now execute on this node."
         );
@@ -480,7 +490,7 @@ internal sealed partial class MessageRouter
         var url = SessionWait.Text(manager.Bootstrap!.Info()["baseUrl"])!;
         var quote = "'" + url.Replace("'", "'\"'\"'") + "'";
         await command.Reply(
-            $"✅ Created node `{result["nodeId"]}`. Its per-node auth token is in the command below. Save it now; it will not be shown again.\n\nStart the Node directly, without a pending approval:\n```bash\nBASE_URL={quote}\ncurl -fsSL \"$BASE_URL/node/run.sh\" | bash -s -- --dir=/opt/foxwarm-node --host=\"$BASE_URL\" --node-id={result["nodeId"]} --auth-token={result["authToken"]}\n```"
+            $"✅ Created node `{result["nodeId"]}`. Its per-node auth token is in the command below. Save it now; it will not be shown again.\n\nStart the Node directly, without a pending approval:\n```bash\nBASE_URL={quote}\ncurl -fsSL \"$BASE_URL/node/run.sh\" | bash -s -- --dir='~/foxwarm-node' --host=\"$BASE_URL\" --node-id={result["nodeId"]} --auth-token={result["authToken"]}\n```"
         );
     }
 

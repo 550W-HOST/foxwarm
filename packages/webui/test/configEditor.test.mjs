@@ -30,6 +30,24 @@ after(async () => {
   await rm(tempDir, { recursive: true, force: true })
 })
 
+test('hosted application YAML has no local runtime completions and rejects their configuration', () => {
+  const { schema } = schemas.YAML_CONFIG_SCHEMAS.find(entry => entry.fileMatch.includes('**/foxwarm-hosted-config.yaml'))
+  const validate = new Ajv({ strict: false }).compile(schema)
+  assert(validate({ sessionAutoTitle: false }))
+  for (const key of ['acpRuntimes', 'claudeCode', 'previewDomain']) {
+    assert.equal(schema.properties[key], undefined)
+    assert.equal(validate({ [key]: {} }), false)
+  }
+})
+
+test('app YAML accepts a preview DNS suffix and rejects a wildcard, URL or oversized label', () => {
+  const validate = new Ajv({ strict: false }).compile(schemas.APP_CONFIG_SCHEMA)
+  assert(validate({ previewDomain: 'app-previews.example.test' }))
+  for (const previewDomain of ['*.example.test', 'https://example.test', `${'x'.repeat(64)}.test`]) {
+    assert.equal(validate({ previewDomain }), false)
+  }
+})
+
 test('tool authorization schema agrees with the Main server parser on its corpus', async () => {
   const { parse } = await import('yaml')
   const corpus = JSON.parse(await readFile(path.resolve(webuiRoot, '../shared/src/toolAuthorizationPolicySchema.fixtures.json'), 'utf8'))
@@ -79,10 +97,24 @@ test('Agent rule layer schema accepts policy rules without caller selectors', ()
   assert.equal(documentUris.agentRulesYamlModelUri('docs writer'), 'inmemory://foxwarm/system/agents/docs%20writer/foxwarm-agent-rules.yaml')
 })
 
+test('platform models allow an empty tenant catalog with positive context sizes', () => {
+  const { schema } = schemas.YAML_CONFIG_SCHEMAS.find(entry => entry.fileMatch.includes('**/foxwarm-hosted-models.yaml'))
+  const validate = new Ajv({ strict: false }).compile(schema)
+  const document = limit => ({ providers: {}, platformContextLimits: { 'shared/chat': limit } })
+  assert.ok(validate(document(180000)))
+  assert.equal(validate(document(1.5)), false)
+  assert.equal(validate(document(0)), false)
+  assert.equal(new Ajv({ strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)(document(180000)), false)
+})
+
 test('models config schema validates service shorthand, knownAs, listPrices and longContext pricing', () => {
   assert.deepEqual(schemas.MODELS_CONFIG_SCHEMA, sharedSchemas.MODELS_CONFIG_SCHEMA)
   const validate = new Ajv({ allErrors: true, strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)
   const valid = [
+    {
+      defaults: { idleCompactSessions: ['*/main', 'team/*', 'team/Project One', 'notes'] },
+      providers: { a: { idleCompactSessions: [], models: [{ id: 'm', idleCompactSessions: ['*'] }] } },
+    },
     {
       providers: {
         main: { service: 'openai', apiKey: 'k', models: ['m-a'] },
@@ -105,6 +137,14 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
   ]
   for (const doc of valid) assert.equal(validate(doc), true, `${JSON.stringify(doc)}: ${JSON.stringify(validate.errors)}`)
   const invalid = [
+    { defaults: { idleCompactSessions: ['*/other'] }, providers: { a: { models: ['m'] } } },
+    { defaults: { maxRequestImageBytes: 0 }, providers: { a: { models: ['m'] } } },
+    { providers: { a: { models: [{ id: 'm', maxRequestImages: 2.5 }] } } },
+    { providers: { a: { providerType: 'failover', targets: ['x/a', 'x/b'], maxRequestImages: 100 } } },
+    { providers: { a: { idleCompactSessions: ['a/test*'], models: ['m'] } } },
+    { providers: { a: { models: [{ id: 'm', idleCompactSessions: '*' }] } } },
+    { providers: { a: { providerType: 'session-hash', targets: ['x/a'], idleCompactSessions: [] } } },
+    { providers: { a: { providerType: 'failover', targets: ['x/a', 'x/b'], idleCompactSessions: [] } } },
     { providers: { a: { service: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['m'] } } },
     { providers: { a: { service: 'unknown-svc', models: ['m'] } } },
     { providers: { a: { service: 'anthropic', providerType: 'openai-ws', models: ['m'] } } },

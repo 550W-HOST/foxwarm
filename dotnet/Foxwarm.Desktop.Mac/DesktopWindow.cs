@@ -73,7 +73,7 @@ internal sealed class DesktopWindow
             MinSize = new CGSize(640, 440),
         };
         Window.ReleaseWhenClosed(false);
-        frame = new DesktopFrame(Window, DesktopWindowFrame.WebUi, (webView, anchor) => app.ShowInstanceMenu(this, webView, anchor));
+        frame = new DesktopFrame(Window, app.Notifications, DesktopWindowFrame.WebUi, (webView, anchor) => app.ShowInstanceMenu(this, webView, anchor));
         status.Alignment = NSTextAlignment.Center;
         status.PreferredMaxLayoutWidth = 520;
         placeholder.AddArrangedSubview(status);
@@ -210,7 +210,6 @@ internal sealed class DesktopWindow
             };
             // The first switch sets the real scope, with its rules, before the first navigation.
             scope = new Uri("http://127.0.0.1/");
-            // The frame's one-way script message is the only page-to-host channel.
             frame.Configure(configuration, scope);
             navigation = new Navigation(this, frame, null);
             browserUi = new BrowserUi(this);
@@ -459,11 +458,7 @@ internal sealed class DesktopWindow
         observers.Clear();
         // Its app windows belong to it.
         CloseAppWindows();
-        if (view is not null)
-        {
-            view.StopLoading();
-            view.Configuration.UserContentController.RemoveScriptMessageHandler(DesktopFrame.HandlerName);
-        }
+        view?.StopLoading();
         frame.Dispose();
         app.WindowClosed(this);
     }
@@ -482,6 +477,7 @@ internal sealed class DesktopWindow
     {
         var popup = new DesktopPopupWindow(
             opener.Window,
+            app.Notifications,
             configuration,
             ruleList!,
             scope!,
@@ -513,6 +509,9 @@ internal sealed class DesktopWindow
         DesktopPopupWindow? popup
     ) : WKNavigationDelegate
     {
+        public override void DidCommitNavigation(WKWebView webView, WKNavigation navigation) =>
+            frame?.CloseNotifications();
+
         public override void DidStartProvisionalNavigation(WKWebView webView, WKNavigation navigation)
         {
             frame?.ResetRegions();
@@ -726,7 +725,13 @@ internal sealed class DesktopWindow
             Action<WKPermissionDecision> decisionHandler
         )
         {
-            decisionHandler(WKPermissionDecision.Deny);
+            var allowed = type == WKMediaCaptureType.Microphone
+                && !owner.Ending
+                && owner.scope is { } scope
+                && DesktopNavigation.IsApp(scope, webView.Url?.AbsoluteString)
+                && DesktopFrame.InScope(scope, frame)
+                && DesktopFrame.IsOwnOrigin(scope, origin);
+            decisionHandler(allowed ? WKPermissionDecision.Grant : WKPermissionDecision.Deny);
         }
     }
 }

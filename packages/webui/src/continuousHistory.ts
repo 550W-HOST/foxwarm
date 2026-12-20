@@ -29,6 +29,37 @@ export function mergeContinuousHistory(loaded: Message[], incoming: Message[]): 
   return mergeHistoryMessages(loaded, incoming.filter(isRawHistoryMessage).map(withArchiveImageProof))
 }
 
+/** ACP pages already carry the visible payload. Keep the current reader independently of
+ * the live tail, with one page of slack on either side of the mounted source window. */
+export type ChatHistoryWindow = { rows: Message[]; hasEarlier: boolean; hasLater: boolean; latestSeq: number }
+const CACHE_SIZE = CONTINUOUS_HISTORY_WINDOW_SIZE + 2 * CONTINUOUS_HISTORY_PAGE_SIZE
+
+export function pageChatHistory(previous: ChatHistoryWindow | undefined, page: ChatHistoryWindow, direction: 'earlier' | 'later' | 'replace'): ChatHistoryWindow {
+  if (!previous || direction === 'replace') {
+    const rows = mergeContinuousHistory([], page.rows)
+    return { ...page, rows: rows.slice(-CACHE_SIZE), hasEarlier: page.hasEarlier || rows.length > CACHE_SIZE }
+  }
+  const rows = mergeContinuousHistory(previous.rows, page.rows)
+  const earlier = direction === 'earlier'
+  return {
+    rows: earlier ? rows.slice(0, CACHE_SIZE) : rows.slice(-CACHE_SIZE),
+    latestSeq: earlier ? previous.latestSeq : page.latestSeq,
+    hasEarlier: earlier ? page.hasEarlier : previous.hasEarlier || rows.length > CACHE_SIZE,
+    hasLater: earlier ? previous.hasLater || rows.length > CACHE_SIZE : page.hasLater,
+  }
+}
+
+export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[], following: boolean): ChatHistoryWindow {
+  if (window.hasLater) return window
+  // Deleting the tail leaves a deliberate gap before the next allocated sequence.
+  const rows = appendContinuousCommits(window.rows, incoming, window.latestSeq)
+  if (rows === window.rows || !rows.length) return window
+  // Pin a detached reader before any live row can move the mounted source window.
+  // Queue, draft and sequence continue to reconcile in the separate live tail.
+  if (!following && window.rows.length) return { ...window, hasLater: true }
+  return { rows: rows.slice(-CACHE_SIZE), hasEarlier: window.hasEarlier || rows.length > CACHE_SIZE, hasLater: false, latestSeq: rows.at(-1)!.__meta!.seq! }
+}
+
 export type ContinuousContextRange = { start: number; end: number }
 export type ContinuousContextDemand = { message: Message; sequences: number[] }
 
@@ -84,9 +115,9 @@ export function projectContinuousHistory(loaded: Message[], active: Message[], r
 }
 
 /** Published canonical deltas cannot replace originals or bridge an unloaded gap. */
-export function appendContinuousCommits(loaded: Message[], committed: Message[]): Message[] {
-  if (!loaded.length) return committed.filter(isRawHistoryMessage).map(withArchiveImageProof)
-  const lastSeq = loaded.at(-1)?.__meta?.seq || 0
+export function appendContinuousCommits(loaded: Message[], committed: Message[], through?: number): Message[] {
+  if (!loaded.length && through === undefined) return committed.filter(isRawHistoryMessage).map(withArchiveImageProof)
+  const lastSeq = through ?? loaded.at(-1)?.__meta?.seq ?? 0
   const newer = committed.filter(message => isRawHistoryMessage(message) && (message.__meta?.seq || 0) > lastSeq)
     .sort((left, right) => left.__meta!.seq! - right.__meta!.seq!)
   const contiguous: Message[] = []

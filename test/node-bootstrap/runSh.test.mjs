@@ -26,7 +26,7 @@ function buildNodeBootstrapCommands({ baseUrl, pairingToken, authToken, nodeId, 
   const args = ` --host=${shellQuote(baseUrl)}`
     + (authToken ? ` --auth-token=${shellQuote(authToken)}` : ` --pairing=${shellQuote(pairingToken)}`)
     + ` --node-id=${shellQuote(nodeId)}`;
-  const linuxDir = installDir ?? '/opt/foxwarm-node';
+  const linuxDir = installDir ?? '~/foxwarm-node';
   return {
     bareMetal: `${download('run.sh')} --dir=${shellQuote(linuxDir)}${args}`,
     bareMetalInstall: `${download('run.sh')} --dir=${shellQuote(linuxDir)}${args} --install`,

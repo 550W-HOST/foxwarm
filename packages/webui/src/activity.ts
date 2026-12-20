@@ -131,9 +131,9 @@ export function activityInitiatorLabel(item: Pick<ActivityItem, 'initiator'>): s
   if (!initiator) return t('systemActivity.notRecorded')
   const id = initiator.id || ''
   switch (initiator.kind) {
-    case 'administrator': return t('systemActivity.initiator.administrator')
+    case 'administrator': return initiator.from || t('systemActivity.initiator.administrator')
     case 'identity': return id || t('systemActivity.initiator.scopedUser')
-    case 'user': return id === 'webui' ? t('systemActivity.initiator.webuiUser') : t('systemActivity.initiator.user')
+    case 'user': return initiator.from || (id === 'webui' ? t('systemActivity.initiator.webuiUser') : t('systemActivity.initiator.user'))
     case 'channel': return initiator.from ? (id ? t('systemActivity.initiator.channelFrom', { from: initiator.from, channel: id }) : t('systemActivity.initiator.channelFromUnnamed', { from: initiator.from })) : id ? t('systemActivity.initiator.channelNamed', { channel: id }) : t('systemActivity.initiator.channel')
     case 'session': return id ? t('systemActivity.initiator.sessionNamed', { session: id }) : t('systemActivity.initiator.session')
     case 'task': return id ? (initiator.from ? t('systemActivity.initiator.taskFrom', { task: id, from: initiator.from }) : t('systemActivity.initiator.taskNamed', { task: id })) : t('systemActivity.initiator.task')
@@ -212,7 +212,7 @@ const RULE_EFFECTS: Readonly<Record<string, ActivityKey>> = { allow: 'systemActi
 
 /** One deciding rule: its policy layer, rule and effect. */
 export function activityRuleLabel(rule: { layer: string; id: string; effect: string }): string {
-  const layer = rule.layer === 'global' ? t('systemActivity.rule.global') : rule.layer.startsWith('agent:') ? t('systemActivity.rule.agent', { agent: rule.layer.slice(6) }) : rule.layer
+  const layer = rule.layer === 'global' ? t('systemActivity.rule.global') : rule.layer === 'ceiling' ? t('systemActivity.rule.ceiling') : rule.layer.startsWith('agent:') ? t('systemActivity.rule.agent', { agent: rule.layer.slice(6) }) : rule.layer
   const id = rule.id === 'defaultAction' ? t('systemActivity.rule.defaultAction') : rule.id
   return `${layer} · ${id} · ${RULE_EFFECTS[rule.effect] ? t(RULE_EFFECTS[rule.effect]) : humanize(rule.effect)}`
 }

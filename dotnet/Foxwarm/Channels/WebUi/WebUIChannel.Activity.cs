@@ -198,7 +198,8 @@ internal sealed partial class WebUIChannel
                         "1" => true,
                         _ => throw new ArgumentException("tree must be 0 or 1."),
                     };
-                    var resolution = sessions.Catalog.Resolve(RouteIdentity(request) ?? id);
+                    var requested = RouteIdentity(request) ?? id;
+                    var resolution = await sessions.Catalog.QueryAsync(() => sessions.Catalog.Resolve(requested));
                     if (SessionCatalog.Text(resolution["kind"]) is "missing" or "ambiguous")
                         return Results.Json(
                             new JsonObject
@@ -209,7 +210,7 @@ internal sealed partial class WebUIChannel
                             statusCode: 404
                         );
                     root = SessionCatalog.Text(resolution["sessionId"])!;
-                    scope = tree ? sessions.Activity.TreeSessions(root) : [root];
+                    scope = tree ? await sessions.Catalog.QueryAsync(() => sessions.Activity.TreeSessions(root)) : [root];
                 }
                 catch (ArgumentException error)
                 {
@@ -222,12 +223,12 @@ internal sealed partial class WebUIChannel
                 result["sessionId"] = root;
                 // The directory the Session's relative paths start from, for showing paths
                 // relative to it: its own, else on master its Agent directory.
-                var row = sessions.Catalog.Get(root);
+                var row = await sessions.Catalog.QueryAsync(() => sessions.Catalog.Get(root));
                 var cwdNode = SessionCatalog.Text(row?["currentNode"]) ?? "master";
                 result["cwd"] =
                     SessionCatalog.Text(row?["cwd"])
                     ?? (
-                        cwdNode == "master" && SessionCatalog.Text(row?["agent"]) is { } agent
+                        sessions.Capabilities.MasterNode && cwdNode == "master" && SessionCatalog.Text(row?["agent"]) is { } agent
                             ? sessions.AgentDirectory(agent)
                             : null
                     );

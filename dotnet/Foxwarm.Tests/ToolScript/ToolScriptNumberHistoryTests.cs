@@ -7,6 +7,7 @@ using Foxwarm.ToolScript;
 namespace Foxwarm.Tests.ToolScript;
 
 // ToolScript values reach Session history and its Archive as finite binary64 numbers.
+[Trait("Backend", "neutral")]
 public sealed class ToolScriptNumberHistoryTests
 {
     private static ResponsesClientOptions Options =>
@@ -102,7 +103,7 @@ public sealed class ToolScriptNumberHistoryTests
         );
         await manager.LoadAsync();
         var owner = await manager.CreateNamedAsync("main", "numbers", null, null);
-        await using var mcp = new Foxwarm.McpClient(data);
+        await using var mcp = new Foxwarm.McpClient(Foxwarm.Net.EgressPolicy.Unguarded, data);
         var definitions = WorkspaceTools.Definitions();
         foreach (var definition in ToolScriptToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
@@ -155,11 +156,14 @@ public sealed class ToolScriptNumberHistoryTests
         );
 
         // The persisted authority carries the same numbers as ECMAScript JSON.
-        var authority = Directory
-            .EnumerateFiles(Path.Combine(data, "state", "sessions"), "*.json")
-            .Select(File.ReadAllText)
-            .Single(text => text.Contains("get_toolscript_run"));
-        Assert.Contains("\"ratio\": 0.1", authority);
-        Assert.Contains("\"arg\": 0.25", authority);
+        var authority = (await manager.Storage.Authority.ReadRawAsync(owner.Id))!.Document!;
+        var persisted = authority["history"]!
+            .AsArray()
+            .Where(row => row?["role"]?.ToString() == "tool")
+            .SelectMany(row => row!["parts"]!.AsArray())
+            .Select(part => part?["functionResponse"])
+            .Single(response => response?["name"]?.ToString() == "get_toolscript_run");
+        Assert.Equal("0.1", persisted!["response"]!["result"]!["ratio"]!.ToJsonString());
+        Assert.Equal("0.25", persisted["response"]!["result"]!["arg"]!.ToJsonString());
     }
 }

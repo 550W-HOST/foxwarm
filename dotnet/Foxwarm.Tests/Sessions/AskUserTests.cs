@@ -1,11 +1,13 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 using ScriptFixture = Foxwarm.Tests.MainToolScriptTests.Fixture;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class AskUserTests
 {
     private static JsonObject Call(string id, string name, JsonObject args) =>
@@ -71,7 +73,7 @@ public sealed class AskUserTests
 
         internal static async Task<Harness> Create(
             int requests,
-            Func<Harness, int, JsonArray> reply
+            Func<Harness, int, Task<JsonArray>> reply
         )
         {
             var harness = new Harness();
@@ -80,7 +82,7 @@ public sealed class AskUserTests
                 async (index, stream, request) =>
                 {
                     harness.Requests.Add(JsonNode.Parse(request.Body)!.AsObject());
-                    await Respond(stream, reply(harness, index));
+                    await Respond(stream, await reply(harness, index));
                 }
             );
             harness.F = await ScriptFixture.Create(
@@ -108,14 +110,8 @@ public sealed class AskUserTests
 
         internal async Task UserText(string text)
         {
-            await Owner.Entry.SaveLane.AdmitAsync(
-                new QueueItem(
-                    QueueItemType.User,
-                    SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui"),
-                    OpenFields: new JsonObject { ["userInput"] = true }
-                ),
-                SaveKind.BestEffort
-            );
+            var router = new MessageRouter(new SessionRuntime(F.Manager));
+            await router.HandleMessageAsync(new(Owner.Id, "webui"), new(text, null));
         }
 
         internal JsonObject Meta => Owner.Entry.Snapshot().Meta;
@@ -132,12 +128,127 @@ public sealed class AskUserTests
         }
     }
 
+    // Send a positive test reply strictly after the millisecond of the ask.
+    private static async Task AfterQuestionCreated(JsonObject meta)
+    {
+        var createdAt = Assert.Single(SessionQuestions.Records(meta))["createdAt"]!.GetValue<long>();
+        while (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() <= createdAt)
+            await Task.Delay(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Queued_message_answers_only_a_question_already_asked_when_it_arrived(
+        bool alreadyAsked
+    )
+    {
+        // Send while the model is still generating the call that declares the wait.
+        var waitingRequest = alreadyAsked ? 1 : 0;
+        await using var h = await Harness.Create(
+            waitingRequest + 2,
+            async (session, index) =>
+            {
+                if (index < waitingRequest)
+                    return [Call("ask", "ask_user", Ask("continue"))];
+                if (index == waitingRequest)
+                {
+                    if (alreadyAsked)
+                        await AfterQuestionCreated(session.Meta);
+                    await session.UserText("Use SQLite");
+                    if (!alreadyAsked)
+                        return [Call("ask", "ask_user", Ask())];
+                }
+                // On resumption, the model can wait again on a question still open.
+                var wait =
+                    index > waitingRequest && alreadyAsked
+                        ? new JsonObject { ["waitForInput"] = true }
+                        : new JsonObject
+                        {
+                            ["waitQuestionIds"] = new JsonArray(session.OnlyQuestionId()),
+                        };
+                return [Call("wait-" + index, "wait", wait)];
+            }
+        );
+        await h.UserText("start");
+        await h.Process();
+        var id = h.OnlyQuestionId();
+        var record = SessionQuestions.Find(h.Meta, id)!;
+        Assert.Null(SessionWait.Current(h.Meta));
+        Assert.Equal(alreadyAsked ? "answered" : "open", SessionQuestions.Status(record));
+        Assert.Equal(
+            alreadyAsked ? "Use SQLite" : null,
+            SessionWait.Text(record["answer"]?["text"])
+        );
+
+        await h.Process();
+        var input = h.Input(waitingRequest + 1);
+        Assert.Contains("Use SQLite", input);
+        Assert.Contains("queueInputHint", input);
+        if (alreadyAsked)
+            Assert.Contains("question-answer", input);
+        else
+        {
+            Assert.DoesNotContain("question-answer", input);
+            Assert.Equal(new[] { id }, SessionWait.Strings(h.Meta["wait"]?["waitQuestionIds"]));
+        }
+    }
+
+    [Theory]
+    [InlineData("webui")]
+    [InlineData("telegram")]
+    public async Task Plain_message_answers_an_already_waiting_question(string channel)
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() }
+        );
+        var asked = await f.Manager.AskUserAsync(f.Owner, Ask(), "ask");
+        var id = Assert.IsType<string>(asked.WaitQuestionId);
+        await f.Manager.DeclareWaitAsync(
+            f.Owner,
+            new JsonObject { ["waitQuestionIds"] = new JsonArray(id) }
+        );
+        Assert.NotNull(f.Owner.WaitSnapshot());
+        await AfterQuestionCreated(f.Owner.Entry.Snapshot().Meta);
+
+        const string reply = "Use SQLite";
+        if (channel == "webui")
+            await f.Router.HandleMessageAsync(new(f.Owner.Id, channel), new(reply, null));
+        else
+        {
+            var source = new ExternalChannelContext(
+                "alpha",
+                channel,
+                "chat",
+                "11",
+                "operator",
+                _ => Task.CompletedTask
+            );
+            f.Manager.AttachChannel(source.Target, f.Owner);
+            await f.Router.HandleExternalMessageAsync(
+                source,
+                new([new JsonObject { ["text"] = reply }])
+            );
+        }
+
+        var state = f.Owner.Entry.Snapshot();
+        Assert.Null(SessionWait.Current(state.Meta));
+        var record = SessionQuestions.Find(state.Meta, id)!;
+        Assert.Equal("answered", SessionQuestions.Status(record));
+        Assert.Equal(reply, SessionWait.Text(record["answer"]?["text"]));
+        var message = Assert.Single(state.Queue);
+        Assert.Equal(
+            new[] { id },
+            SessionWait.Strings(message.OpenFields?["questionAnswer"]?["questionIds"])
+        );
+    }
+
     [Fact]
     public async Task Open_question_and_its_wait_survive_restart()
     {
         await using var h = await Harness.Create(
             1,
-            (_, _) => new JsonArray(Call("ask", "ask_user", Ask()))
+            (_, _) => Task.FromResult(new JsonArray(Call("ask", "ask_user", Ask())))
         );
         await h.UserText("start");
         await h.Process();
@@ -150,6 +261,7 @@ public sealed class AskUserTests
         await h.F.Manager.LoadMainHostAsync();
         var row = h.F.Manager.Catalog.Get(sessionId)!;
         Assert.True(SessionCatalog.Flag(row["meta"]!["questions"]!["waiting"]));
+        Assert.Equal(new[] { id }, SessionWait.Strings(row["meta"]!["questions"]!["waitingQuestionIds"]));
         var owner = (await h.F.Manager.GetExistingAsync(sessionId))!;
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         var view = h.F.Manager.QuestionsView(owner);

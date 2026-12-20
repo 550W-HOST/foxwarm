@@ -21,23 +21,28 @@ export interface SidebarNavEntry {
 const GAP = 4
 const buttonClass = 'flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium whitespace-nowrap'
 
+type NavLabelMode = 'full' | 'labels' | 'icons'
+
 /**
- * The Sidebar's navigation: one row of icon buttons with tooltips. When the row is wide enough for
- * every label it shows them all beside their icons; otherwise none, so a label is never cut. The
- * row measures its own width, so it follows Sidebar resizing rather than the viewport.
+ * The Sidebar's navigation: one row of buttons with tooltips. When the row is wide enough it shows
+ * every label beside its icon; when only the labels fit (English at the default width), the labels
+ * alone; otherwise icons alone. All buttons switch together, so a label is never cut. The row
+ * measures its own width, so it follows Sidebar resizing rather than the viewport.
  */
 export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
   const { t } = useI18n()
   const rowRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
-  const [labels, setLabels] = useState(false)
+  const [mode, setMode] = useState<NavLabelMode>('icons')
+  const labels = mode !== 'icons'
   useLayoutEffect(() => {
     const row = rowRef.current
     const measure = measureRef.current
     if (!row || !measure) return
     const update = () => {
       const widths = [...measure.children].map(child => child.getBoundingClientRect().width)
-      setLabels(navLabelsFit(row.clientWidth, widths, GAP))
+      const full = widths.slice(0, entries.length), bare = widths.slice(entries.length)
+      setMode(navLabelsFit(row.clientWidth, full, GAP) ? 'full' : navLabelsFit(row.clientWidth, bare, GAP) ? 'labels' : 'icons')
     }
     update()
     const observer = new ResizeObserver(update)
@@ -46,22 +51,23 @@ export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
     return () => observer.disconnect()
   }, [entries.length])
 
-  const content = (entry: SidebarNavEntry, withLabel: boolean) => {
+  // The decoration (an attention dot) sits on the icon, or on the label when it stands alone.
+  const content = (entry: SidebarNavEntry, shown: NavLabelMode) => {
     const Icon = entry.icon
     return (
       <>
-        <span className="relative inline-flex shrink-0">
+        {shown !== 'labels' && <span className="relative inline-flex shrink-0">
           <Icon className="h-4 w-4" />
           {entry.decoration}
-        </span>
-        {withLabel ? <span>{entry.label}</span> : null}
+        </span>}
+        {shown !== 'icons' ? <span className={shown === 'labels' ? 'relative' : undefined}>{entry.label}{shown === 'labels' ? entry.decoration : null}</span> : null}
         {entry.trailing}
       </>
     )
   }
 
   return (
-    <nav ref={rowRef} className="relative flex items-center" style={{ gap: GAP }} aria-label={t('sidebar.nav.label')} data-sidebar-nav-list data-sidebar-nav-labels={labels || undefined}>
+    <nav ref={rowRef} className="relative flex items-center" style={{ gap: GAP }} aria-label={t('sidebar.nav.label')} data-sidebar-nav-list data-sidebar-nav-labels={labels ? mode : undefined}>
       {entries.map(entry => (
         <button
           key={entry.key}
@@ -80,12 +86,12 @@ export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
             ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40'
             : 'text-fw-text hover:bg-fw-hover dark:text-fw-text-strong'}`}
         >
-          {content(entry, labels)}
+          {content(entry, mode)}
         </button>
       ))}
-      {/* Natural widths with labels, for the all-or-nothing switch. */}
+      {/* Natural widths with icons and labels, then with labels alone, for the row-wide switch. */}
       <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 w-max overflow-hidden" style={{ gap: GAP }}>
-        {entries.map(entry => <span key={entry.key} className={`${buttonClass} shrink-0`}>{content({ ...entry, decoration: null }, true)}</span>)}
+        {(['full', 'labels'] as const).flatMap(shown => entries.map(entry => <span key={`${shown}:${entry.key}`} className={`${buttonClass} shrink-0`}>{content({ ...entry, decoration: null }, shown)}</span>))}
       </div>
     </nav>
   )

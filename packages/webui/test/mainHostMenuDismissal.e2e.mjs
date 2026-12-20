@@ -232,6 +232,64 @@ test('remaining dismissals still close an open menu', async () => {
     document.body.append(frame)
   })))
   await page.evaluate(() => document.querySelector('[data-menu-dismissal-frame]')?.remove())
+  // Back or Forward shows another page; the menu belonged to the old one.
+  await closes('history navigation', () => page.evaluate(() => { history.pushState(history.state, '', location.href); history.back() }))
+})
+
+test('the app moving its own hash, as opening another Session does, leaves an open menu alone', async () => {
+  await closeMenu()
+  await openDisplayMenu()
+  const before = await page.evaluate(() => location.hash)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), rowIds[3])
+  await page.waitForFunction(previous => location.hash !== previous, {}, before)
+  await sleep(300)
+  assert.ok(await page.$('[role="menu"]'), 'the menu stays open')
+  await closeMenu()
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), streamId)
+})
+
+test('a row menu button opened from the keyboard focuses its first item and takes focus back', async () => {
+  await closeMenu()
+  const id = await middleRow()
+  // The ⋯ button shows while its row has focus; Tab reaches it from the row.
+  await page.focus(row(id))
+  for (let step = 0; step < 4 && !(await page.$eval(button(id), element => element === document.activeElement)); step++) await page.keyboard.press('Tab')
+  assert.equal(await page.$eval(button(id), element => element === document.activeElement), true, 'Tab reaches the menu button')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[role="menu"] [data-context-menu-key="rename"]')
+  await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]') && document.activeElement.matches('[data-context-menu-key]'))
+  const first = await page.evaluate(() => document.activeElement.getAttribute('data-context-menu-key'))
+  assert.equal(first, await page.$eval('[role="menu"] [data-context-menu-key]', item => item.getAttribute('data-context-menu-key')))
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+  assert.equal(await page.$eval(button(id), element => element === document.activeElement), true, 'focus is back on the menu button')
+})
+
+test('a menu taller than the viewport scrolls inside it, following the focused item', async () => {
+  await closeMenu()
+  await page.setViewport({ width: 1280, height: 320 })
+  await sleep(300)
+  const id = await page.evaluate(ids => ids.find(id => { const box = document.querySelector(`[data-session-id="${id}"]`)?.getBoundingClientRect(); return box && box.top > 60 && box.bottom < innerHeight - 20 }), rowIds)
+  assert.ok(id, 'a visible row')
+  await openRowMenuByKeyboard(id)
+  const fits = await page.evaluate(() => {
+    const element = document.querySelector('[role="menu"]')
+    const box = element.getBoundingClientRect()
+    return { top: box.top, bottom: box.bottom, height: innerHeight, scrolls: element.scrollHeight > element.clientHeight }
+  })
+  assert.ok(fits.top >= 0 && fits.bottom <= fits.height, 'the menu stays in the viewport: ' + JSON.stringify(fits))
+  assert.ok(fits.scrolls, 'the menu scrolls')
+  await page.keyboard.press('End')
+  const last = await page.evaluate(() => {
+    const menu = document.querySelector('[role="menu"]').getBoundingClientRect()
+    const item = document.activeElement.getBoundingClientRect()
+    return { key: document.activeElement.getAttribute('data-context-menu-key'), inside: item.top >= menu.top - 1 && item.bottom <= menu.bottom + 1 }
+  })
+  assert.equal(last.key, 'delete')
+  assert.ok(last.inside, 'the last item scrolled into view')
+  await closeMenu()
+  await page.setViewport({ width: 1280, height: 1100 })
+  await sleep(300)
 })
 
 test('the row menu button anchors a menu that follows its row on touch screens', async () => {
@@ -261,5 +319,47 @@ test('the row menu button anchors a menu that follows its row on touch screens',
   await sleep(200)
   await assertAttached(button(id), 'end', 'row button menu after a row left')
   await closeMenu()
+  assert.deepEqual(errors, [])
+})
+
+test('on a phone the row menu is a modal sheet that takes focus and closes on Back', async () => {
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.waitForFunction(() => innerWidth < 768)
+  // The phone shows the Session list at the app's root.
+  await page.evaluate(() => { location.hash = '#' })
+  await page.waitForFunction(() => [...document.querySelectorAll('.session-menu-trigger')].some(element => element.getBoundingClientRect().width > 0), { timeout: 10000 })
+  await sleep(300)
+  const id = await page.evaluate(ids => ids.find(id => {
+    const box = document.querySelector(`[data-session-id="${id}"] .session-menu-trigger`)?.getBoundingClientRect()
+    return box && box.width > 0 && box.top > 80 && box.bottom < innerHeight - 80
+  }), rowIds)
+  assert.ok(id, 'a row with its menu button on screen')
+  const inSheet = () => page.evaluate(() => !!document.querySelector('[data-bottom-sheet]')?.contains(document.activeElement))
+  // From a keyboard: focus moves into the sheet, Tab and Shift+Tab stay inside it (the app's
+  // modal focus trap), and Escape gives focus back to the menu button.
+  await page.focus(button(id))
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-bottom-sheet][role="dialog"][aria-modal="true"] [data-context-menu-key="rename"]')
+  await page.waitForFunction(() => document.querySelector('[data-bottom-sheet]').contains(document.activeElement))
+  const count = await page.$$eval('[data-bottom-sheet] button:not(:disabled)', items => items.length)
+  for (let step = 0; step <= count; step++) {
+    await page.keyboard.press('Tab')
+    assert.ok(await inSheet(), 'Tab stays in the sheet, step ' + step)
+  }
+  await page.keyboard.down('Shift')
+  for (let step = 0; step <= count; step++) {
+    await page.keyboard.press('Tab')
+    assert.ok(await inSheet(), 'Shift+Tab stays in the sheet, step ' + step)
+  }
+  await page.keyboard.up('Shift')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-bottom-sheet]'))
+  assert.equal(await page.$eval(button(id), element => element === document.activeElement), true, 'focus is back on the menu button')
+  // A tap opens it too, and Back closes it.
+  await page.$eval(button(id), element => element.click())
+  await page.waitForSelector('[data-bottom-sheet] [data-context-menu-key="rename"]')
+  await page.waitForFunction(() => document.querySelector('[data-bottom-sheet]').contains(document.activeElement))
+  await page.evaluate(() => { history.pushState(history.state, '', location.href); history.back() })
+  await page.waitForFunction(() => !document.querySelector('[data-bottom-sheet]'), { timeout: 3000 })
   assert.deepEqual(errors, [])
 })

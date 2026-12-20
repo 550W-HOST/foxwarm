@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
@@ -18,19 +20,21 @@ public sealed class AgentExportTests
         var output = Path.Combine(temp.Path, "export");
         await using var host = await Host(source);
         var manager = host.Sessions;
-        var catalog = manager.AgentStore;
+        var catalog = manager.AgentMetadata;
         await catalog.CreateAsync("writer", rules: new JsonObject { ["script"] = "return []" });
+        RunnableSkillTests.WriteSkill(Path.Combine(catalog.AgentRoot, "@skills"), "guide", "", entry: null);
 
         Assert.Equal(3, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
-        Assert.Equal(3, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Equal(3, catalog.MinimumReaderVersion());
         await manager.ExportAgentAsync("writer", output, false, TimeSpan.Zero, default);
+        Assert.False(Directory.Exists(Path.Combine(output, "agents", "@skills")));
         Assert.Equal(4, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
-        Assert.Equal(4, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
-        Assert.Equal(3, AgentCatalog.MinimumReaderVersion(Path.Combine(output, "state", AgentCatalog.InstallationFileName)));
+        Assert.Equal(4, catalog.MinimumReaderVersion());
+        Assert.Equal(3, (int?)JsonNode.Parse(File.ReadAllText(Path.Combine(output, "state", AgentCatalog.InstallationFileName)))?["minimumReaderVersion"]);
 
         await manager.UnfreezeAgentAsync("writer", default);
         Assert.Equal(3, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
-        Assert.Equal(4, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Equal(4, catalog.MinimumReaderVersion());
     }
 
     [Fact]
@@ -143,10 +147,86 @@ public sealed class AgentExportTests
         );
 
     [Fact]
-    public async Task One_agent_export_boots_and_the_source_remains_frozen_across_restart()
+    public async Task WebUI_reports_a_transfer_freeze_as_a_conflict_until_unfreeze()
     {
         using var temp = new TempDirectory();
+        var root = Path.Combine(temp.Path, "source");
+        await using var host = await Host(root);
+        var manager = host.Sessions;
+        await manager.CreateAgentAsync("writer", true);
+        await manager.ExportAgentAsync(
+            "writer",
+            Path.Combine(temp.Path, "copy"),
+            false,
+            TimeSpan.FromSeconds(5),
+            default
+        );
+        using var client = new HttpClient { BaseAddress = new Uri(host.App.Urls.Single()) };
+        client.DefaultRequestHeaders.Authorization = new(
+            "Bearer",
+            File.ReadAllText(Path.Combine(root, "state", "token")).Trim()
+        );
+        const string sessions = "api/sessions";
+        var path = sessions + "/" + Uri.EscapeDataString("writer/main");
+        async Task Conflict(string route, object body)
+        {
+            using var response = await client.PostAsJsonAsync(route, body);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<JsonObject>();
+            Assert.Equal("agent_frozen", (string?)result!["code"]);
+            Assert.False(string.IsNullOrWhiteSpace((string?)result["error"]));
+        }
+        var create = new { agentId = "writer", sessionId = "new-session" };
+        await Conflict(sessions, create);
+        await Conflict(path + "/children", new { suffix = "child" });
+        await Conflict(path + "/fork", new { suffix = "fork" });
+        await Conflict(path + "/message", new { text = "unavailable" });
+        await Conflict(path + "/message", new { text = "/fork" });
+        await manager.UnfreezeAgentAsync("writer", default);
+        using var resumed = await client.PostAsJsonAsync(sessions, create);
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+    }
+
+    [Fact]
+    public async Task Direct_export_rejects_a_linked_Agent_root()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using var temp = new TempDirectory();
         var source = Path.Combine(temp.Path, "source");
+        var output = Path.Combine(temp.Path, "output");
+        await using var host = await Host(source);
+        var agent = host.Sessions.AgentDirectory("main");
+        var target = Path.Combine(temp.Path, "outside");
+        Directory.CreateDirectory(agent);
+        Directory.Move(agent, target);
+        Directory.CreateSymbolicLink(agent, target);
+
+        var error = await Assert.ThrowsAsync<IOException>(() =>
+            host.Sessions.ExportAgentAsync("main", output, false, TimeSpan.Zero, default)
+        );
+        Assert.Contains("Agent directory changed", error.Message);
+        Assert.False(Path.Exists(output));
+        Assert.False(Path.Exists(output + ".report.json"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task One_agent_export_boots_and_the_source_remains_frozen_across_restart(
+        bool linkedParent
+    )
+    {
+        if (linkedParent && OperatingSystem.IsWindows())
+            return;
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        var dataRoot = source;
+        if (linkedParent)
+        {
+            dataRoot = Path.Combine(temp.Path, "data");
+            Directory.CreateSymbolicLink(dataRoot, "source");
+        }
         var output = Path.Combine(temp.Path, "output");
         Directory.CreateDirectory(Path.Combine(source, "state"));
         await File.WriteAllTextAsync(
@@ -172,7 +252,7 @@ public sealed class AgentExportTests
         );
         await Models(source, peer.BaseUri);
         string child;
-        await using (var original = await Host(source))
+        await using (var original = await Host(dataRoot))
         {
             var manager = original.Sessions;
             await manager.CreateAgentAsync(
@@ -301,6 +381,10 @@ public sealed class AgentExportTests
                     Path.Combine(output, "state", "sessions", child + ".json")
                 )
             );
+            Assert.Equal(
+                "Selected memory.",
+                File.ReadAllText(Path.Combine(output, "agents", "writer", "memory", "MEMORY.md"))
+            );
             foreach (var id in blobs)
                 Assert.True(File.Exists(Path.Combine(output, "state", "image-blobs", id[..2], id)));
             var report = JsonNode.Parse(File.ReadAllText(output + ".report.json"))!;
@@ -382,7 +466,7 @@ public sealed class AgentExportTests
             };
             await Assert.ThrowsAsync<IOException>(() =>
                 export.WriteAsync(
-                    manager.AgentMetadata["writer"]!.AsObject(),
+                    manager.AgentMetadataSnapshot["writer"]!.AsObject(),
                     awaitedPolicy,
                     manager.Secrets!.Store,
                     ["writer-key"],

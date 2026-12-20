@@ -7,6 +7,129 @@ namespace Foxwarm.Tests;
 public sealed class KnownModelsResolutionTests
 {
     [Fact]
+    public void Image_budgets_follow_the_endpoint_and_independent_model_provider_and_default_overrides()
+    {
+        var root = ConfigurationYaml.Parse("""
+            providers:
+              first:
+                service: openai
+                providerType: openai-ws
+                models: [native, { id: other, baseUrl: 'https://relay.example/v1' }]
+              google: { service: google, models: [m] }
+              relay:
+                baseUrl: https://relay.example/v1
+                maxRequestImages: 12
+                models: [m, { id: small, maxRequestImages: 3, maxRequestImageBytes: 65536 }]
+              shortcut: relay/small
+            """, "models");
+        var catalog = HostModels.Parse(root, new());
+        void Check(string name, int bytes, int count)
+        {
+            var leaf = catalog.Resolve(name);
+            Assert.Equal(bytes, leaf.MaxRequestImageBytes);
+            Assert.Equal(count, leaf.MaxRequestImages);
+        }
+        Check("first/native", 128 * 1024 * 1024, 1500);
+        Check("first/other", 24 * 1024 * 1024, 600);
+        Check("google/m", 12 * 1024 * 1024, 3600);
+        Check("relay/m", 24 * 1024 * 1024, 12);
+        root["defaults"] = new JsonObject { ["maxRequestImageBytes"] = 99999, ["maxRequestImages"] = 42 };
+        catalog = HostModels.Parse(root, new());
+        Check("google/m", 99999, 42);
+        Check("relay/m", 99999, 12);
+        Check("shortcut", 65536, 3);
+        var provenance = catalog.Resolve("relay/m").Resolution!.Fields;
+        Assert.Equal("provider", provenance["maxRequestImages"].Source);
+        Assert.Equal("defaults", provenance["maxRequestImageBytes"].Source);
+        root["defaults"]!["maxRequestImages"] = 0;
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(root, new()));
+    }
+
+    [Fact]
+    public void Idle_selectors_replace_inherited_lists_and_match_current_session_ids()
+    {
+        var root = ConfigurationYaml.Parse("""
+            defaults: { idleCompactMinutes: 55, idleCompactSessions: ["*/main"] }
+            providers:
+              plain: { models: [m] }
+              p:
+                idleCompactSessions: ["main/*", "staff/*", "team/Project One"]
+                models:
+                  - base
+                  - { id: off, idleCompactSessions: [] }
+                  - { id: all, idleCompactSessions: ["*"] }
+                  - { id: repeat, idleCompactSessions: ["main/*", "staff/*", "team/Project One"] }
+              alias: p/base
+            """, "models");
+        var catalog = HostModels.Parse(root, new JsonObject());
+        var plain = catalog.Resolve("plain");
+        Assert.True(plain.AllowsIdleCompaction("main"));
+        Assert.True(plain.AllowsIdleCompaction("team/main"));
+        Assert.False(plain.AllowsIdleCompaction("team/domain"));
+        Assert.False(plain.AllowsIdleCompaction("team/Main"));
+        var leaf = catalog.Resolve("alias");
+        Assert.True(leaf.AllowsIdleCompaction("notes"));
+        Assert.True(leaf.AllowsIdleCompaction("staff/notes"));
+        Assert.True(leaf.AllowsIdleCompaction("team/Project One"));
+        Assert.False(leaf.AllowsIdleCompaction("team/main"));
+        Assert.False(leaf.AllowsIdleCompaction("staff2/notes"));
+        Assert.False(leaf.AllowsIdleCompaction("team/project one"));
+        Assert.False(catalog.Resolve("p/off").AllowsIdleCompaction("main"));
+        Assert.True(catalog.Resolve("p/all").AllowsIdleCompaction("team/other"));
+        Assert.Equal("defaults", plain.Resolution!.Fields["idleCompactSessions"].Source);
+        Assert.Equal("provider", leaf.Resolution!.Fields["idleCompactSessions"].Source);
+        Assert.Equal("model", catalog.Resolve("p/off").Resolution!.Fields["idleCompactSessions"].Source);
+        Assert.Equal(55, SessionWait.Number(leaf.Configuration["idleCompactMinutes"]));
+
+        var preview = ModelEffectivePreview.Build(root, catalog);
+        var redundant = Assert.Single(preview["redundant"]!.AsArray());
+        Assert.Equal("idleCompactSessions", SessionWait.Text(redundant!["field"]));
+        Assert.Equal("repeat", SessionWait.Text(redundant["modelId"]));
+        root["defaults"]!.AsObject().Remove("idleCompactSessions");
+        var unrestricted = HostModels.Parse(root, new JsonObject()).Resolve("plain");
+        Assert.True(unrestricted.AllowsIdleCompaction("team/other"));
+        Assert.Equal(
+            ModelRoutingFingerprint.Build("session-hash", [plain.Key], [plain], 5, 600000),
+            ModelRoutingFingerprint.Build("session-hash", [plain.Key], [unrestricted], 5, 600000)
+        );
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"*\"")]
+    [InlineData("[42]")]
+    [InlineData("[\"   \"]")]
+    [InlineData("[\"a/b/c\"]")]
+    [InlineData("[\"*/other\"]")]
+    [InlineData("[\"a*/main\"]")]
+    [InlineData("[\"a/prefix*\"]")]
+    [InlineData("[\"a/b/*\"]")]
+    public void Idle_selectors_validate_even_when_overridden(string value)
+    {
+        var root = ConfigurationYaml.Parse($$"""
+            defaults: { idleCompactSessions: {{value}} }
+            providers:
+              p: { idleCompactSessions: [], models: [m] }
+            """, "models");
+        Assert.Contains("idleCompactSessions", Assert.Throws<InvalidDataException>(() =>
+            HostModels.Parse(root, new JsonObject())).Message);
+    }
+
+    [Theory]
+    [InlineData("session-hash")]
+    [InlineData("failover")]
+    public void Virtual_providers_forbid_idle_selectors(string type)
+    {
+        var root = ConfigurationYaml.Parse($$"""
+            providers:
+              p: { models: [a, b] }
+              r: { providerType: {{type}}, targets: [p/a, p/b], idleCompactSessions: [] }
+            """, "models");
+        Assert.Contains("idleCompactSessions", Assert.Throws<InvalidDataException>(() =>
+            HostModels.Parse(root, new JsonObject())).Message);
+    }
+
+    [Fact]
     public void Field_by_field_precedence_and_provenance_cover_every_scope()
     {
         var table = KnownModelsTests.CreateSyntheticTable();

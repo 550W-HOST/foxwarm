@@ -301,8 +301,8 @@ internal sealed partial class McpClient
             await using (connection)
             {
                 var count = 0;
-                await foreach (var page in ListToolPagesAsync(connection.Client, entry.Token))
-                    count += page.Tools.Count;
+                await foreach (var _ in ListDiscoveredToolsAsync(name, connection.Client, entry.Token))
+                    ++count;
                 return count;
             }
         }

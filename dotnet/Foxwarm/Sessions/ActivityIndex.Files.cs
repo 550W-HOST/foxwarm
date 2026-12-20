@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
 
@@ -35,10 +36,12 @@ internal sealed partial class ActivityIndex
         internal bool Deleted;
     }
 
-    // Where a memory file lives on master, so the panel can open it like any file; none when the
-    // Agent is gone or the name doesn't resolve inside its memory directory.
+    // Code addresses a stored memory file inside the Agent files workspace.
     private string? MemoryFile(string agent, string file)
     {
+        if (manager.AgentStore is not null)
+            return AgentCatalog.IsValidName(agent) && AgentFilePaths.Problem(file) is null
+                ? $"/{agent}/memory/{file}" : null;
         try
         {
             var directory = Path.GetFullPath(manager.MemoryDirectory(agent));
@@ -70,7 +73,9 @@ internal sealed partial class ActivityIndex
         var changed = new Dictionary<string, FileEntry>(StringComparer.Ordinal);
         var memory = new Dictionary<string, FileEntry>(StringComparer.Ordinal);
         var sent = new Dictionary<string, FileEntry>(StringComparer.Ordinal);
-        if (File.Exists(path))
+        if (hosted is not null)
+            hosted.ReadFileEffects(sessions, FileTools, Aggregate);
+        else if (File.Exists(path))
         {
             using var connection = OpenRead();
             if (ArchiveToolEffects.TableExists(connection, null, ArchiveToolEffects.Table))
@@ -79,7 +84,7 @@ internal sealed partial class ActivityIndex
                 command.CommandText =
                     // The Session key, not the tool index: a scope's rows are few next to the
                     // installation's file-tool rows.
-                    $"SELECT session_id,seq,started_at,tool,node,refs FROM {ArchiveToolEffects.Table} INDEXED BY sqlite_autoindex_{ArchiveToolEffects.Table}_1 "
+                    $"SELECT session_id,seq,started_at,tool,node,refs,agent FROM {ArchiveToolEffects.Table} INDEXED BY sqlite_autoindex_{ArchiveToolEffects.Table}_1 "
                     + "WHERE session_id IN (SELECT value FROM json_each($sessions)) AND outcome='ok' AND refs IS NOT NULL "
                     + $"AND tool IN ({string.Join(',', FileTools.Select(tool => "'" + tool + "'"))})";
                 command.Parameters.AddWithValue(
@@ -87,111 +92,126 @@ internal sealed partial class ActivityIndex
                     new JsonArray(sessions.Select(id => (JsonNode?)id).ToArray()).ToJsonText()
                 );
                 using var reader = command.ExecuteReader();
-                while (reader.Read())
+                Aggregate(reader);
+            }
+        }
+
+        void Aggregate(System.Data.Common.DbDataReader reader)
+        {
+            while (reader.Read())
+            {
+                JsonObject? refs;
+                try
                 {
-                    JsonObject? refs;
-                    try
+                    refs = JsonNode.Parse(reader.GetString(5)) as JsonObject;
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    continue;
+                }
+                if (refs is null)
+                    continue;
+                var session = reader.GetString(0);
+                var seq = reader.GetInt64(1);
+                var at = reader.GetInt64(2);
+                var tool = reader.GetString(3);
+                var node = reader.IsDBNull(4) ? null : reader.GetString(4);
+                void Count(
+                    Dictionary<string, FileEntry> group,
+                    string id,
+                    Func<JsonObject> key,
+                    bool deleted = false
+                )
+                {
+                    if (!group.TryGetValue(id, out var entry))
+                        group[id] = entry = new FileEntry { Key = key() };
+                    entry.Count++;
+                    if (at > entry.LastAt || at == entry.LastAt && seq >= entry.LastSeq)
                     {
-                        refs = JsonNode.Parse(reader.GetString(5)) as JsonObject;
+                        entry.LastAt = at;
+                        entry.LastSeq = seq;
+                        entry.LastSession = session;
+                        entry.Deleted = deleted;
                     }
-                    catch (System.Text.Json.JsonException)
-                    {
-                        continue;
-                    }
-                    if (refs is null)
-                        continue;
-                    var session = reader.GetString(0);
-                    var seq = reader.GetInt64(1);
-                    var at = reader.GetInt64(2);
-                    var tool = reader.GetString(3);
-                    var node = reader.IsDBNull(4) ? null : reader.GetString(4);
-                    void Count(
-                        Dictionary<string, FileEntry> group,
-                        string id,
-                        Func<JsonObject> key,
-                        bool deleted = false
-                    )
-                    {
-                        if (!group.TryGetValue(id, out var entry))
-                            group[id] = entry = new FileEntry { Key = key() };
-                        entry.Count++;
-                        if (at > entry.LastAt || at == entry.LastAt && seq >= entry.LastSeq)
-                        {
-                            entry.LastAt = at;
-                            entry.LastSeq = seq;
-                            entry.LastSession = session;
-                            entry.Deleted = deleted;
-                        }
-                    }
-                    if (tool == "send_file")
-                    {
-                        if (
-                            refs["sent"] is JsonObject delivery
-                            && SessionWait.Text(delivery["path"]) is { } sentPath
-                        )
-                            Count(
-                                sent,
-                                sentPath,
-                                () =>
-                                    new JsonObject
-                                    {
-                                        ["name"] = SessionWait.Text(delivery["name"]),
-                                        ["path"] = sentPath,
-                                        ["nodeId"] = SessionWait.Text(delivery["node"]) ?? "master",
-                                    }
-                            );
-                        continue;
-                    }
-                    if (refs["memory"] is JsonObject files)
-                    {
-                        var agent = SessionWait.Text(files["agent"]) ?? "";
-                        var deleted = (files["deletedPaths"] as JsonArray ?? [])
-                            .Select(SessionWait.Text)
-                            .OfType<string>()
-                            .ToHashSet(StringComparer.Ordinal);
-                        foreach (
-                            var file in (files["paths"] as JsonArray ?? [])
-                                .Select(SessionWait.Text)
-                                .OfType<string>()
-                        )
-                            Count(
-                                memory,
-                                agent + "\n" + file,
-                                () => new JsonObject
-                                {
-                                    ["agent"] = agent,
-                                    ["path"] = file,
-                                    ["fullPath"] = MemoryFile(agent, file),
-                                },
-                                deleted.Contains(file)
-                            );
-                        continue;
-                    }
-                    var nodeId = SessionWait.Text(refs["node"]) ?? node ?? "master";
-                    foreach (
-                        var file in (refs["paths"] as JsonArray ?? [])
-                            .Select(SessionWait.Text)
-                            .OfType<string>()
+                }
+                if (tool == "send_file")
+                {
+                    if (
+                        refs["sent"] is JsonObject delivery
+                        && SessionWait.Text(delivery["path"]) is { } sentPath
                     )
                         Count(
-                            changed,
-                            nodeId + "\n" + file,
-                            () => new JsonObject { ["nodeId"] = nodeId, ["path"] = file }
-                        );
-                    // A path the execution could not make absolute: listed, but it opens nothing.
-                    if (SessionWait.Text(refs["relativePath"]) is { } relative)
-                        Count(
-                            changed,
-                            nodeId + "\n\n" + relative,
+                            sent,
+                            sentPath,
                             () =>
                                 new JsonObject
                                 {
-                                    ["nodeId"] = nodeId,
-                                    ["path"] = relative,
-                                    ["located"] = false,
+                                    ["name"] = SessionWait.Text(delivery["name"]),
+                                    ["path"] = sentPath,
+                                    ["nodeId"] = SessionWait.Text(delivery["node"]) ?? "master",
                                 }
                         );
+                    continue;
                 }
+                if (refs["memory"] is JsonObject files)
+                {
+                    var agent = SessionWait.Text(files["agent"]) ?? "";
+                    var deleted = (files["deletedPaths"] as JsonArray ?? [])
+                        .Select(SessionWait.Text)
+                        .OfType<string>()
+                        .ToHashSet(StringComparer.Ordinal);
+                    foreach (
+                        var file in (files["paths"] as JsonArray ?? [])
+                            .Select(SessionWait.Text)
+                            .OfType<string>()
+                    )
+                        Count(
+                            memory,
+                            agent + "\n" + file,
+                            () => new JsonObject
+                            {
+                                ["agent"] = agent,
+                                ["path"] = file,
+                                ["nodeId"] = manager.AgentStore is null ? "master" : AgentStorePaths.Endpoint,
+                                ["fullPath"] = MemoryFile(agent, file),
+                            },
+                            deleted.Contains(file)
+                        );
+                    continue;
+                }
+                var nodeId = SessionWait.Text(refs["node"]) ?? node ?? "master";
+                foreach (
+                    var file in (refs["paths"] as JsonArray ?? [])
+                        .Select(SessionWait.Text)
+                        .OfType<string>()
+                )
+                {
+                    var path = file;
+                    if (
+                        nodeId == AgentStorePaths.Endpoint
+                        && file.StartsWith(AgentFolderPaths.Variable + "/", StringComparison.Ordinal)
+                        && !reader.IsDBNull(6)
+                    )
+                        path = "/" + reader.GetString(6) + file[AgentFolderPaths.Variable.Length..];
+                    Count(
+                        changed,
+                        nodeId + "\n" + path,
+                        () => new JsonObject { ["nodeId"] = nodeId, ["path"] = path }
+                    );
+                }
+                // A path the execution could not make absolute: listed, but it opens nothing.
+                if (SessionWait.Text(refs["relativePath"]) is { } relative)
+                    Count(
+                        changed,
+                        nodeId + "\n\n" + relative,
+                        () =>
+                            new JsonObject
+                            {
+                                ["nodeId"] = nodeId,
+                                ["path"] = relative,
+                                ["located"] = false,
+                            }
+                    );
             }
         }
         JsonObject Group(Dictionary<string, FileEntry> group, string countName)

@@ -2,9 +2,11 @@ import type en from '../en/systemWebhooks'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
-  'systemWebhooks.intro': '每个 Webhook 都是设置 › 配置中的一个访问身份。',
-  'systemWebhooks.summary': '{webhooks} 个 Webhook · {attention} 个需要处理',
-  'systemWebhooks.empty': '还没有 Webhook。在设置 › 配置中添加一个带 {surface} 入口的身份，即可接收来自 GitHub、Cloudflare 或你自己的工具的事件。',
+  'systemWebhooks.intro': '每个 Webhook 都是管理 › 配置文件中的一个访问身份。',
+  'systemWebhooks.summary': '{webhooks} · {attention}',
+  'systemWebhooks.summary.webhooks': '{value} 个 Webhook',
+  'systemWebhooks.summary.attention': '{value} 个需要处理',
+  'systemWebhooks.empty': '还没有 Webhook。在管理 › 配置文件中添加一个带 {surface} 入口的身份，即可接收来自 GitHub、Cloudflare 或你自己的工具的事件。',
   'systemWebhooks.noDeliveries': '尚未收到投递',
   'systemWebhooks.sessionUnavailable': '会话不可用',
   'systemWebhooks.copyAddress': '复制地址',
@@ -33,7 +35,7 @@ const zh: Translation<typeof en> = {
   'systemWebhooks.inspector.emptyTitle': '选择一个 Webhook',
   'systemWebhooks.inspector.emptyText': '查看它的地址、投递去向和最近收到的内容。',
   'systemWebhooks.inspector.address': '地址',
-  'systemWebhooks.inspector.localUrl': '在设置 › 配置中把 {key} 设为外部服务访问 Foxwarm 所用的地址。',
+  'systemWebhooks.inspector.localUrl': '在管理 › 配置文件中把 {key} 设为外部服务访问 Foxwarm 所用的地址。',
   'systemWebhooks.inspector.delivery': '投递',
   'systemWebhooks.inspector.openTarget': '打开目标会话',
   'systemWebhooks.inspector.targetMissing': '{session} 不可用。在它存在之前，投递都会被拒绝。',

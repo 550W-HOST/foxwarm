@@ -3,7 +3,10 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
-internal sealed class CompletionsEventAccumulator(ResponsesStreamCallbacks? callbacks = null)
+internal sealed class CompletionsEventAccumulator(
+    ResponsesStreamCallbacks? callbacks = null,
+    Action? onRefusal = null
+)
 {
     private sealed record Tool(int StreamIndex, int ProgressIndex, int Sequence, JsonObject Call);
 
@@ -19,11 +22,14 @@ internal sealed class CompletionsEventAccumulator(ResponsesStreamCallbacks? call
     internal void Consume(JsonObject item)
     {
         if (CompletionsRequestSerializer.Truthy(item["error"]))
-            throw new InvalidDataException(
-                SessionWait.Text((item["error"] as JsonObject)?["message"]) is { Length: > 0 } error
-                    ? error
-                    : "OpenAI chat stream error."
-            );
+        {
+            var message = SessionWait.Text((item["error"] as JsonObject)?["message"]) is { Length: > 0 } error
+                ? error
+                : "OpenAI chat stream error.";
+            if (RequestSizeDiagnostics.LimitCode(item) is { } code)
+                throw new ModelAttemptFailure(message, "request-error", true, true) { LimitCode = code };
+            throw new InvalidDataException(message);
+        }
         if (CompletionsRequestSerializer.Truthy(item["usage"]))
             usage = item["usage"]?.DeepClone();
         foreach (var rawChoice in item["choices"] as JsonArray ?? [])
@@ -47,7 +53,10 @@ internal sealed class CompletionsEventAccumulator(ResponsesStreamCallbacks? call
                 changed = true;
             }
             if (SessionWait.Text(delta["refusal"]) is { Length: > 0 })
+            {
                 callbacks?.OnMeaningfulProgress?.Invoke();
+                onRefusal?.Invoke();
+            }
             foreach (var key in new[] { "provider_specific_fields", "extra_fields" })
                 if (delta[key] is JsonObject opaque)
                     message[key] = MergeOpaqueFields(message[key] as JsonObject, opaque);
@@ -193,10 +202,11 @@ internal static class CompletionsSseCollector
     internal static async Task<JsonObject> CollectAsync(
         Stream stream,
         CancellationToken cancellationToken,
-        ResponsesStreamCallbacks? callbacks = null
+        ResponsesStreamCallbacks? callbacks = null,
+        Action? onRefusal = null
     )
     {
-        var accumulator = new CompletionsEventAccumulator(callbacks);
+        var accumulator = new CompletionsEventAccumulator(callbacks, onRefusal);
         await OpenAISseReader
             .ReadAsync(
                 stream,

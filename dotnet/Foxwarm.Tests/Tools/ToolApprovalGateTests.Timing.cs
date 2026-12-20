@@ -71,6 +71,8 @@ public sealed partial class ToolApprovalGateTests
     {
         await using var f = await ScriptFixture.Create();
         await Policy(f.Manager, AskWrite);
+        // As in a turn, so the runtime state shows the running call.
+        Assert.NotEqual(0, f.Owner.Entry.MarkBusy(false, out _));
         var before = Now();
         var call = Start(
             f,
@@ -84,6 +86,20 @@ public sealed partial class ToolApprovalGateTests
         );
         var pending = Assert.Single(await PendingAsync(f.Owner));
         Assert.Equal("write", pending["tool"]!["name"]!.GetValue<string>());
+        // The foreground script's running call names the approval its subcall waits on, so the
+        // turn reads as waiting on a decision.
+        var waiting = f.Owner.RuntimeSnapshot();
+        for (var attempt = 0; attempt < 50 && waiting["tool"]?["approval"] is null; attempt++)
+        {
+            await Task.Delay(20);
+            waiting = f.Owner.RuntimeSnapshot();
+        }
+        Assert.Equal("run_script", waiting["tool"]!["name"]!.GetValue<string>());
+        Assert.Equal(
+            pending["id"]!.GetValue<string>(),
+            waiting["tool"]!["approval"]!["id"]!.GetValue<string>()
+        );
+        Assert.Equal("pending", waiting["tool"]!["approval"]!["status"]!.GetValue<string>());
         await Task.Delay(1500);
         var decidedAt = Now();
         await f.Manager.DecideToolApprovalAsync(
@@ -95,6 +111,7 @@ public sealed partial class ToolApprovalGateTests
         );
         var execution = await call.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Null(execution.Response!["error"]);
+        Assert.Null(f.Owner.RuntimeSnapshot()["tool"]?["approval"]);
         var (started, completed, duration) = Timing(execution);
         Assert.True(completed - before >= 1500);
         Assert.True(

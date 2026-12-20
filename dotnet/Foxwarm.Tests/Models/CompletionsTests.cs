@@ -35,6 +35,21 @@ public sealed class CompletionsTests
         Assert.True(stream.Disposed);
     }
 
+    [Fact]
+    public async Task A_refusal_delta_marks_the_result_even_with_an_ordinary_stop_reason()
+    {
+        await using var peer = new ScriptedResponsesSequenceServer(1, (_, stream, _) =>
+            LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream",
+                Encoding.UTF8.GetBytes("data: " + Event("""{"refusal":"declined"}""").ToJsonString()
+                    + "\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")));
+        using var http = new HttpClient();
+        var service = new CompletionsChatService(http,
+            new ResponsesClientOptions(peer.BaseUri, "wire", "wire", "", "", 713), "reasoning", "cache");
+        var result = await service.ChatAsync("s", [], default);
+        Assert.Equal(Foxwarm.Sessions.ModelStop.Refusal, result.Stop);
+        Assert.Equal("stop", result.FinishReason);
+    }
+
     private sealed class OneByteStream(byte[] bytes) : MemoryStream(bytes)
     {
         public bool Disposed { get; private set; }

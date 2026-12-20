@@ -22,7 +22,7 @@ internal sealed partial class LocalExecManager
                         {
                             ["type"] = "string",
                             ["description"] =
-                                "Briefly describe what this command or script will do. State its purpose, not an expected result.",
+                                "Briefly describe what this command or script will do, in the user's language; the user sees it as progress. State its purpose, not an expected result.",
                         },
                         ["command"] = new JsonObject
                         {

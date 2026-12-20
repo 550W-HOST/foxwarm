@@ -2,6 +2,8 @@
 
 For developers and Agents changing delegation, shared Tasks, or inter-session communication. A child Session is an execution/conversation lifetime, a Task is a shared work record, and a message is delivered input. None automatically stands in for the other two. This page explains the observable choices and outcomes; exact schemas and storage mechanics remain at the linked owners.
 
+Product atlas journeys that show this behavior: [J05 background-work](../units/product-atlas.md#j05-background-work), [J09 usage-cost](../units/product-atlas.md#j09-usage-cost), [J12 simple-full](../units/product-atlas.md#j12-simple-full).
+
 ## Do I need a child, a Task, or a message?
 
 **Governing product distinction; directly selected.** Track work with lightweight Tasks, use Sessions for conversations/execution, and use messages for communication. Assignment must not silently create a scheduling, approval or workspace-management platform. The stores and handoff transitions below are derived mechanisms for that scope.

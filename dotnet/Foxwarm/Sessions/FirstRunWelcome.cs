@@ -12,6 +12,10 @@ internal static class FirstRunWelcome
     internal const string English = "en";
     internal const string Chinese = "zh";
 
+    // The simple-mode welcome topic's prepared name, in the welcome's language. It counts as
+    // an automatic title: the first message there replaces it (SessionAutoTitle.ProvisionalName).
+    internal static string Title(string language) => language == Chinese ? "欢迎" : "Welcome";
+
     /// <summary>
     /// Chooses the welcome language. An explicit client locale wins; otherwise the
     /// Accept-Language preference with the highest weight among the available
@@ -62,11 +66,16 @@ internal static class FirstRunWelcome
         };
     }
 
-    /// <summary>The welcome text; simple mode has its own plain welcome in both languages.</summary>
+    /// <summary>
+    /// The welcome text; simple mode has its own plain welcome in both languages. A full-mode
+    /// welcome without a master Node (a hosted tenant) has no computer Foxwarm is installed on:
+    /// its own text points to sandboxes and connected computers instead.
+    /// </summary>
     internal static async Task<string> TextAsync(
         string resourceRoot,
         string language,
-        bool simple = false
+        bool simple = false,
+        bool masterNode = true
     )
     {
         var path = Path.Combine(
@@ -74,7 +83,9 @@ internal static class FirstRunWelcome
             "templates",
             "main",
             "welcome",
-            (simple ? "simple-" : "") + (language == Chinese ? Chinese : English) + ".md"
+            (simple ? "simple-" : masterNode ? "" : "hosted-")
+                + (language == Chinese ? Chinese : English)
+                + ".md"
         );
         return (await File.ReadAllTextAsync(path, Encoding.UTF8)).Trim();
     }

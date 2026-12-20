@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -22,6 +23,15 @@ internal sealed record ActivityQuery(
     string? Text = null
 );
 
+internal interface IActivityStore
+{
+    event Action<bool>? ActivityCommitted;
+    Task BackfillActivityAsync(int batchSize, Action changed, CancellationToken token);
+    JsonObject ActivityCoverage();
+    void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Action<System.Data.Common.DbDataReader> aggregate);
+    List<(long Time, string Key, JsonObject Row)> ReadActivity(ActivityQuery query, int limit);
+}
+
 /// <summary>
 /// Installation activity: who ran which tool, on which Node, with which effect. Owns the
 /// background backfill of the derived Archive index, direct records of effects that never reach
@@ -35,7 +45,9 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
     private const int MaxScopedSessions = 20000;
 
     private readonly SessionManager manager;
-    private readonly string path;
+    // SQLite file access and hosted tenant access are mutually exclusive.
+    private readonly string? path;
+    private readonly IActivityStore? hosted;
     private readonly object gate = new();
     private Task backfill = Task.CompletedTask;
     private CancellationToken stop = CancellationToken.None;
@@ -52,7 +64,12 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
     internal ActivityIndex(SessionManager manager)
     {
         this.manager = manager;
-        path = Path.GetFullPath(manager.ArchiveDatabase);
+        path = manager.Storage.Archive is SqliteArchiveStore file
+            ? Path.GetFullPath(file.DatabasePath)
+            : null;
+        hosted = manager.Storage.Archive as IActivityStore;
+        if (hosted is not null)
+            hosted.ActivityCommitted += HostedCommitted;
         SqliteArchiveMessageStore.ToolEffectsRecorded += Recorded;
         SqliteArchiveMessageStore.ToolEffectsFailed += Failed;
     }
@@ -61,6 +78,13 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
     internal event Action? Changed;
 
     internal TimeSpan ChangeDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+    private void HostedCommitted(bool needsRepair)
+    {
+        NotifyChanged();
+        if (needsRepair)
+            Repair();
+    }
 
     private void Recorded(string database)
     {
@@ -172,6 +196,8 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (hosted is not null)
+            hosted.ActivityCommitted -= HostedCommitted;
         SqliteArchiveMessageStore.ToolEffectsRecorded -= Recorded;
         SqliteArchiveMessageStore.ToolEffectsFailed -= Failed;
         await BackfillTask.ConfigureAwait(false);
@@ -184,7 +210,7 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
     )
     {
         var receipt = await SqliteArchiveMessageStore
-            .EnqueueWriteAsync(path, execute, token)
+            .EnqueueWriteAsync(path!, execute, token)
             .ConfigureAwait(false);
         return await receipt.Completion.ConfigureAwait(false);
     }
@@ -303,6 +329,11 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
         Action<int>? written = null
     )
     {
+        if (hosted is not null)
+        {
+            await hosted.BackfillActivityAsync(batchSize, NotifyChanged, token).ConfigureAwait(false);
+            return;
+        }
         if (!File.Exists(path))
             return;
         var (low, high) = await PrepareAsync(token).ConfigureAwait(false);
@@ -657,22 +688,8 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
                     {
                         try
                         {
-                            await WriteAsync(
-                                    (connection, transaction) =>
-                                    {
-                                        ArchiveToolEffects.InitializeSchema(
-                                            connection,
-                                            transaction
-                                        );
-                                        ArchiveToolEffects.InsertDirect(
-                                            connection,
-                                            transaction,
-                                            row
-                                        );
-                                        return true;
-                                    },
-                                    CancellationToken.None
-                                )
+                            await manager
+                                .Storage.Archive.RecordDirectEffectAsync(row, CancellationToken.None)
                                 .ConfigureAwait(false);
                             NotifyChanged();
                         }
@@ -708,6 +725,10 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
     /// <summary>Whether every Archive row is indexed, and the oldest indexed time.</summary>
     internal JsonObject Coverage()
     {
+        if (hosted is not null)
+            return hosted.ActivityCoverage();
+        if (path is null)
+            return new JsonObject { ["complete"] = false, ["earliest"] = null };
         if (!File.Exists(path))
             return new JsonObject { ["complete"] = true, ["earliest"] = null };
         using var connection = OpenRead();
@@ -736,7 +757,7 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
         };
     }
 
-    private static string Key(SqliteDataReader reader, bool direct) =>
+    private static string Key(DbDataReader reader, bool direct) =>
         direct
             ? "d:" + reader.GetInt64(0).ToString("D19", CultureInfo.InvariantCulture)
             : "s:"
@@ -744,9 +765,9 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
                 + ":"
                 + reader.GetInt64(2).ToString("D19", CultureInfo.InvariantCulture)
                 + ":"
-                + reader.GetInt64(3).ToString("D6", CultureInfo.InvariantCulture)
+                + reader.GetInt32(3).ToString("D6", CultureInfo.InvariantCulture)
                 + ":"
-                + reader.GetInt64(4).ToString("D6", CultureInfo.InvariantCulture);
+                + reader.GetInt32(4).ToString("D6", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// One newest-first page. Each table is read through its time index with the same filters
@@ -756,7 +777,9 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
     {
         var limit = Math.Clamp(query.Limit, 1, MaxLimit);
         var rows = new List<(long Time, string Key, JsonObject Row)>();
-        if (File.Exists(path))
+        if (hosted is not null)
+            rows.AddRange(hosted.ReadActivity(query, limit + 1));
+        else if (File.Exists(path))
         {
             using var connection = OpenRead();
             if (ArchiveToolEffects.TableExists(connection, null, ArchiveToolEffects.Table))
@@ -887,6 +910,11 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
             + $" ORDER BY started_at DESC,{keyExpression} DESC LIMIT $limit";
         command.Parameters.AddWithValue("$limit", limit);
         using var reader = command.ExecuteReader();
+        return ReadPageRows(reader, direct);
+    }
+
+    internal static List<(long Time, string Key, JsonObject Row)> ReadPageRows(DbDataReader reader, bool direct)
+    {
         var columns = ArchiveToolEffects.Columns.Split(',');
         var result = new List<(long, string, JsonObject)>();
         while (reader.Read())
@@ -902,7 +930,7 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
             {
                 ["sessionId"] = Text(reader.FieldCount - 1),
                 ["seq"] = direct ? null : reader.GetInt64(2),
-                ["sub"] = direct ? null : reader.GetInt64(4),
+                ["sub"] = direct ? null : (long)reader.GetInt32(4),
                 ["agent"] = Text(Column("agent")),
                 ["startedAt"] = reader.GetInt64(Column("started_at")),
                 ["durationMs"] = reader.IsDBNull(Column("duration_ms"))

@@ -124,7 +124,7 @@ try {
   // A new installation offers only the first-run Models step, which opens in the form view;
   // this proof writes exact YAML through the editor.
   await page.waitForSelector('[data-first-run-surface] [data-setup-first-run]')
-  assert.equal(await page.$('#setup-tab-models'), null)
+  assert.equal(await page.$('[data-management-center]'), null)
   await page.waitForSelector('[data-setup-first-run] [data-models-view="yaml"]'); await page.click('[data-setup-first-run] [data-models-view="yaml"]')
   const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
   await page.waitForSelector(editor); await page.focus(editor)

@@ -92,6 +92,7 @@ internal sealed partial class AgentCatalog
         return chain.ToArray();
     }
 
+    private readonly PolicyLoadWarnings loadWarnings = new();
     /// <summary>Agents whose own rule layer is not empty.</summary>
     internal int RuleAgentCount()
     {
@@ -144,7 +145,7 @@ internal sealed partial class AgentCatalog
         try
         {
             var policy = AgentRulePolicy.Parse(rawRules ?? new JsonArray());
-            ToolAuthorizationPolicy.Report("rules of Agent " + agent, policy);
+            loadWarnings.Report("rules of Agent " + agent, policy);
             ruleLayerCache[agent] = (digest, policy);
             ruleLayerErrorCache.TryRemove(agent, out _);
             return policy;
@@ -273,6 +274,38 @@ internal sealed partial class AgentCatalog
             );
     }
 
+    // Over an Agent store, a rule whose path root the store can't decide is refused where it
+    // is set; one that is already stored fails closed when it is evaluated.
+    private void RequireStoreRoots(string agent, ToolAuthorizationPolicy policy)
+    {
+        if (store is null)
+            return;
+        ValidateStoreRoots(agent, policy);
+    }
+
+    internal static void ValidateStoreRoots(string agent, ToolAuthorizationPolicy policy)
+    {
+        // The roots as the evaluator sees them: those of the parsed rules.
+        foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
+        {
+            var roots = new[]
+            {
+                rule["match"]?["path"]?["allWithin"],
+                rule["match"]?["path"]?["anyNotWithin"],
+                rule["resources"]?["path"]?["within"],
+                rule["resources"]?["path"]?["notWithin"],
+            };
+            foreach (var root in roots.Select(SessionWait.Text).OfType<string>())
+            {
+                _ = AgentStorePaths.PolicyRoot(root, agent, out var refused);
+                if (refused)
+                    throw new InvalidDataException(
+                        $"Rule `{SessionWait.Text(rule["id"]) ?? "?"}`: `{root}` isn't a path inside this Agent's folder."
+                    );
+            }
+        }
+    }
+
     internal async Task SetRulesAsync(
         string name,
         JsonNode rules,
@@ -281,6 +314,7 @@ internal sealed partial class AgentCatalog
     )
     {
         var parsed = await AgentRulePolicy.ParseAsync(rules);
+        RequireStoreRoots(name, parsed);
         await createGate.WaitAsync();
         try
         {
@@ -306,9 +340,7 @@ internal sealed partial class AgentCatalog
             var digest = RuleLayerDigest(rules);
             try
             {
-                AtomicIndexWrite(
-                    indexPath,
-                    Payload(List().Where(id => id != "main"), next).ToJsonText()
+                AtomicIndexWrite(Payload(List().Where(id => id != "main"), next).ToJsonText()
                 );
             }
             catch (AuthorityCommittedException)
@@ -321,7 +353,7 @@ internal sealed partial class AgentCatalog
             }
             lock (stateGate)
                 metadata = next;
-            ToolAuthorizationPolicy.Report("rules of Agent " + name, parsed);
+            loadWarnings.Report("rules of Agent " + name, parsed);
             ruleLayerCache[name] = (digest, parsed);
             ruleLayerErrorCache.TryRemove(name, out _);
         }
@@ -361,9 +393,7 @@ internal sealed partial class AgentCatalog
                 row["defaultCwd"] = cwd;
             try
             {
-                AtomicIndexWrite(
-                    indexPath,
-                    Payload(List().Where(id => id != "main"), next).ToJsonText()
+                AtomicIndexWrite(Payload(List().Where(id => id != "main"), next).ToJsonText()
                 );
             }
             catch (AuthorityCommittedException)

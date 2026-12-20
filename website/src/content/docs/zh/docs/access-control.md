@@ -1,0 +1,162 @@
+---
+title: 访问控制
+description: 决定谁能访问你的 Agent、每个 Agent 能在哪个节点上使用哪些工具，以及如何让凭据远离 Agent。
+---
+
+新安装的实例默认信任它的 Agent：它们可以在你添加的每个节点上使用所有工具。对个人实例来说这很方便。如果 Agent 要为其他人工作、会读取不可信的内容，或者只应该接触某几台机器，Foxwarm 可以在几个相互独立的地方收紧权限。
+
+| 问题 | 由什么控制 |
+| --- | --- |
+| 谁能登录或调用进来？ | WebUI 令牌、[身份](#限定范围的-webui-访问)、[Webhook](/zh/docs/webhooks/) 和渠道的[允许列表](/zh/docs/channels/#谁能和-agent-对话) |
+| 这个 Agent 能在哪个节点上、用什么参数调用哪些工具？ | [实例规则](#实例规则)和[每个 Agent 的规则](#每个-agent-的规则) |
+| 一条被允许的命令实际能访问到什么？ | 节点的操作系统用户、文件和网络 |
+
+工具规则不是沙箱。被允许的 shell 命令能做节点用户能做的一切事情。请按工作内容选择节点、系统用户和网络权限。
+
+## 实例规则
+
+实例规则写在 `state/tool-authorization.yaml` 里：
+
+```yaml
+version: 1
+defaultAction: allow
+rules:
+  - agent: support
+    tool: { source: node, name: [read, exec] }
+    node: support-box
+    action: allow
+  - agent: support
+    action: deny
+```
+
+- 规则按顺序检查，**第一条匹配的规则生效**。前面的 allow 不会被后面的 deny 推翻。
+- 一条规则里的所有条件都要满足。`agent` 和 `session` 选择**发起调用**的 Agent 或会话；`tool` 选择具体的工具（`source: builtin`、`node` 或 `mcp`）；`node` 选择工具在哪里运行；`args` 和 `path` 匹配参数和文件路径。
+- 没有匹配任何规则的调用使用 `defaultAction`。来自外部 MCP 客户端、没有匹配任何规则的调用一律拒绝。
+
+要限制某个 Agent，先列出它可以做的事，最后为这个 Agent 加一条 deny，如上例所示。完整的匹配写法和安全的更新步骤，可以让 Agent 加载 `access-control` 技能查看。
+
+## 工具运行前先询问
+
+规则除了允许或拒绝，还可以要求先询问：
+
+```yaml
+version: 1
+defaultAction: allow
+rules:
+  - id: confirm-production
+    agent: ops
+    tool: { source: node, name: exec }
+    node: production
+    action: ask
+    reason: Commands on production
+    approval:
+      timeoutSeconds: 1800
+      approvers: [alex]
+```
+
+匹配的调用会等待，直到有人在 WebUI 里批准或驳回。审批请求显示在输入框上方，包括工具、参数、目标和规则给出的原因。无论批准还是驳回，都可以给 Agent 留一句说明。调用只在批准后运行；被驳回或超时的请求会给 Agent 返回错误，点停止会取消正在等待的调用。
+
+- 作为管理员，你始终可以做决定。[受限身份](#限定范围的-webui-访问)只有在能看到这个会话、并且每条要求询问的规则都在 `approvers` 里列出了它时，才能做决定。能打开这个会话的人都能看到审批请求和参数，`approvers` 只限制谁可以做决定。
+- 没有设置 `timeoutSeconds` 时，调用会一直等到有人决定或这一轮被停止。定时脚本和 Webhook 处理脚本在规则没有设置期限时，等待一小时后放弃。
+- Foxwarm 重启时仍在等待的请求会被丢弃，这次调用之后也不会再运行。
+- 每次批准只对应一次调用。重复同样的调用会再次询问。
+- 每一层的规则仍然都要满足：任何一层拒绝都以拒绝为准，只有没有任何一层拒绝时调用才会进入等待。`defaultAction: ask` 和 Agent 的规则列表同样可以要求询问。
+- 外部 MCP 客户端无法等待，所以对它们来说，要求询问的规则等同于拒绝。
+- 其他渠道会收到一条有调用在等待审批的通知，决定要在 WebUI 里做。
+
+### 每条命令都先确认
+
+新安装的实例运行命令时不会先问你。如果希望每条命令运行前都先经你批准，把下面这条规则加进 `state/tool-authorization.yaml`，或者让 Agent 替你添加：
+
+```yaml
+version: 1
+defaultAction: allow
+rules:
+  - id: confirm-commands
+    tool: { source: node, name: exec }
+    action: ask
+    reason: Confirm commands before they run
+```
+
+编辑文件和其他工具仍会直接运行，需要时可以用同样的方式为它们加规则。
+
+## 每个 Agent 的规则
+
+每个 Agent 还可以有自己的规则列表。格式相同，只是没有选择调用者的字段（`agent`、`session`、`externalId`）：这些规则总是作用于该 Agent 发起的调用。
+
+每次工具调用，Foxwarm 先检查实例规则，再从最上层的 Agent 一直到发起调用的 Agent，依次检查链上每个 Agent 的规则列表。**每一层都必须允许这次调用。** 在单个 Agent 的列表里，没有匹配任何规则的调用会通过这一层，所以当你的意思是“只允许这些”时，请以 `{ action: deny }` 结尾：
+
+```yaml
+# ci-runner Agent 的规则
+- node: build-box
+  action: allow
+- tool: { source: builtin, name: [send_to_session, wait] }
+  action: allow
+- action: deny
+```
+
+Agent 的规则在创建时设定（`create_agent` 的 `rules` 和可选的 `defaultNode`），之后可以用 `set_agent_rules` 替换。只有 Agent 的创建者，或者作为管理员的你，可以修改它的规则，而创建者自己的规则仍然叠加在上面。所以 Agent 可以给帮手设置比自己更少的权限，但不能更多。见[由 Agent 创建 Agent](/zh/docs/agents-sessions-memory/#由-agent-创建-agent)。
+
+## 节点树
+
+节点可以有父节点。在规则里授权一个节点，也就覆盖了它下面的节点，所以一条规则就能让某个 Agent 使用“build-box 以及在它下面创建的一切”。
+
+| 选择器 | 匹配 |
+| --- | --- |
+| `node: build-box` | `build-box` 及其下级节点 |
+| `node: { exact: build-box }` | 只匹配 `build-box` |
+| `node: { current: true }` | 会话当前选中的节点 |
+| `node: { provider: development }` | 某个节点 Provider 创建的节点 |
+
+父节点在节点创建时设定：用某个父节点创建的配对凭据，或者 Provider 配置里的 `parentNode`。在某个父节点下创建节点需要有这个父节点的权限，所以只能使用 `build-box` 的 Agent 可以在它下面添加节点，但不能在别处添加。有子节点的节点，要先删除子节点，或者连同子节点一起删除。
+
+给已有节点加上父节点，可能会改变之前规则的匹配结果，因为针对父节点的规则现在也覆盖了它。引入父节点时请检查规则顺序；只想授权单个节点时，用 `{ exact: ... }`。
+
+## 让凭据远离 Agent
+
+模型请求和 MCP 调用由 Foxwarm 服务器代表 Agent 发出，Agent 本身从来不需要看到密钥。你可以这样配置一个 Agent：它照常使用模型和 MCP 工具，却没有任何工具能读取存放这些密钥的文件：
+
+```yaml
+# helper Agent 的规则
+- node: build-box                                  # 只在 build-box 上操作文件和运行命令
+  action: allow
+- tool: { source: mcp, server: project-tools }      # 使用这个 MCP 服务器的工具
+  action: allow
+- tool: { source: builtin, name: [send_to_session, wait] }
+  action: allow
+- action: deny                                     # 不能在 master 上做任何事，也没有配置类工具
+```
+
+有了这些规则，helper 无法在 `master` 上读取或运行任何东西，也就碰不到 `state/models.yaml`、`state/mcp.json` 或其他服务器文件；提示词注入也没法让它输出它读不到的内容。`build-box` 上没有 Foxwarm 的密钥。不过你自己放在那个节点上的东西，比如环境变量或文件，在那里仍然可以读到。
+
+## 限定范围的 WebUI 访问
+
+你的登录令牌是完整的管理员凭据。要让别人在浏览器里只和指定的会话聊天，在 `state/config.yaml` 里为对方添加一个身份：
+
+```yaml
+access:
+  identities:
+    alex:
+      token: REPLACE_WITH_A_LONG_PRIVATE_TOKEN
+      surfaces:
+        webui:
+          sessions:
+            - support/main     # 一个会话
+            - docs/*           # docs Agent 的所有会话
+```
+
+Alex 用这个令牌登录后，只能看到这些会话的对话、历史和工具结果，没有管理中心、Code、终端和斜杠命令。在**管理 › 配置文件**里保存这项修改，不需要重启就会生效。
+
+这些会话仍按各自 Agent 的规则运行。不想让 Alex 看到的内容，就不要让这个会话的工具返回它。
+
+## 外部 MCP 客户端
+
+其他程序和其他 Foxwarm 实例可以通过入站 MCP 端点，用自己的身份（`surfaces.mcp: {}`）调用进来。在实例规则按 `externalId` 允许之前，它们没有任何工具可用。见[外部 MCP 客户端](/zh/docs/mcp-inbound/)。
+
+## Webhook
+
+GitHub、Cloudflare 和监控工具可以通过 Webhook 身份（`surfaces.webhook`）通知某一个会话。投递的内容只是给那个会话的数据，不会让发送方获得任何工具权限。见 [Webhook](/zh/docs/webhooks/)。
+
+## 编辑器
+
+Zed 通过编辑器身份（`surfaces.acp`）接入，可以在身份列出的 Agent 下创建会话。连接期间，编辑器所在的电脑是一个节点，只有这些会话及其下级会话能使用，并且照常受 Agent 工具规则的约束。见[在 Zed 中使用 Foxwarm](/zh/docs/zed/#权限)。

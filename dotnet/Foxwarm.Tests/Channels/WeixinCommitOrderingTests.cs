@@ -133,6 +133,7 @@ public sealed class WeixinCommitOrderingTests
             Assert.Equal("preserve", SessionWait.Text(current["wx-first"]!["custom"]));
             var saved = await File.ReadAllTextAsync(configuration.AppPath);
             Assert.Contains("# retained YAML comment", saved);
+            Assert.Contains("# between Weixin entries", saved);
             Assert.Contains("# retained following section\nlast: {preserve: true}", saved);
             Assert.Equal(2, current.Count);
             Assert.True(

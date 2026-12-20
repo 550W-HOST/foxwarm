@@ -63,7 +63,7 @@ public sealed class TaskTurnActionTests
             );
             await fixture.manager.LoadAsync();
             fixture.Owner = await fixture.manager.CreateNamedAsync("main", "worker", null, null);
-            fixture.mcp = new Foxwarm.McpClient(data);
+            fixture.mcp = new Foxwarm.McpClient(Foxwarm.Net.EgressPolicy.Unguarded, data);
             var created = await fixture.manager.Tasks.ExecuteForToolAsync(
                 fixture.Owner,
                 new JsonObject
@@ -328,7 +328,33 @@ public sealed class TaskTurnActionTests
         );
 
         // Apart from the native snapshot's model header, the bundled prompt differs between
-        // runtimes only by lines that offer end_turn.
+        // runtimes only by lines that offer end_turn and by template lines guarded for the
+        // native runtime, such as the image budget explanation.
+        var template = await File.ReadAllTextAsync(
+            FrameworkPrompt.TemplatePath(AppContext.BaseDirectory)
+        );
+        var nativeOnlyTemplateLines = new HashSet<string>(StringComparer.Ordinal);
+        var nativeBlocks = new Stack<bool>();
+        foreach (var rawLine in template.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+            if (line.TrimStart().StartsWith("<foxwarm-if ", StringComparison.Ordinal))
+            {
+                nativeBlocks.Push(
+                    nativeBlocks.Any(block => block)
+                        || line.Contains("runtime=\"foxwarm\"", StringComparison.Ordinal)
+                );
+                continue;
+            }
+            if (line.TrimStart().StartsWith("</foxwarm-if>", StringComparison.Ordinal))
+            {
+                nativeBlocks.Pop();
+                continue;
+            }
+            if (nativeBlocks.Any(block => block))
+                nativeOnlyTemplateLines.Add(line);
+        }
+
         var externalLines = external.Split('\n').ToHashSet(StringComparer.Ordinal);
         var nativeOnly = native
             .Split('\n')
@@ -338,7 +364,15 @@ public sealed class TaskTurnActionTests
             )
             .ToArray();
         Assert.NotEmpty(nativeOnly);
-        Assert.All(nativeOnly, line => Assert.Contains("end_turn", line));
+        Assert.All(
+            nativeOnly,
+            line =>
+                Assert.True(
+                    line.Contains("end_turn", StringComparison.Ordinal)
+                        || nativeOnlyTemplateLines.Contains(line),
+                    $"Unexpected native-only prompt line: {line}"
+                )
+        );
         Assert.DoesNotContain("<foxwarm-if", external);
         Assert.DoesNotContain("<foxwarm-if", native);
     }

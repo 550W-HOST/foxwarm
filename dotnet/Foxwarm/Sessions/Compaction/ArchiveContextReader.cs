@@ -3,10 +3,10 @@ using System.Text.Json.Nodes;
 namespace Foxwarm.Sessions;
 
 // Pure source lookup shared by model recall and the existing WebUI block expansion.
-internal sealed class ArchiveContextReader(SqliteArchiveMessageStore archive)
+internal sealed class ArchiveContextReader(IArchiveSession archive, TimeZoneInfo? zone = null)
 {
     internal static ArchiveBlockRecord HydrateBlock(
-        SqliteArchiveMessageStore archive,
+        IArchiveSession archive,
         ArchiveBlockRecord block
     )
     {
@@ -76,9 +76,9 @@ internal sealed class ArchiveContextReader(SqliteArchiveMessageStore archive)
         return topology.Where(row => !parents.ContainsKey(row.Id)).ToArray();
     }
 
-    internal static PreviewItem BlockItem(ArchiveBlockRecord block, string? ownerId = null)
+    internal static PreviewItem BlockItem(ArchiveBlockRecord block, string? ownerId = null, TimeZoneInfo? zone = null)
     {
-        var text = SessionWait.Text(block.ToMessage()["parts"]?[0]?["text"]) ?? block.Summary;
+        var text = SessionWait.Text(block.ToMessage(zone)["parts"]?[0]?["text"]) ?? block.Summary;
         return new(
             $"[CTX B#{block.Id}{ContextPreviewRenderer.Time(block.CreatedAt)}] "
                 + (
@@ -105,7 +105,7 @@ internal sealed class ArchiveContextReader(SqliteArchiveMessageStore archive)
         if (target.SourceKind == "block")
             foreach (var child in Children(target))
             {
-                var message = child.ToMessage();
+                var message = child.ToMessage(zone);
                 ((JsonObject)message["__meta"]!)["contextArchiveItem"] = new JsonObject
                 {
                     ["kind"] = "block",
@@ -158,7 +158,7 @@ internal sealed class ArchiveContextReader(SqliteArchiveMessageStore archive)
             ["target"] = $"B#{blockId}",
             ["previewLength"] = previewLength,
             ["text"] = renderer.RenderItems(
-                [BlockItem(target, sessionId)],
+                [BlockItem(target, sessionId, zone)],
                 $"CTX-BLOCK B#{blockId} for session `{sessionId}`.",
                 _ => "Block summary:",
                 "No summary."

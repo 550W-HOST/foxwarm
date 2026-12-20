@@ -31,6 +31,8 @@ internal static class Program
             : null;
         try
         {
+            if (args.FirstOrDefault() == "acp")
+                return await AcpBridge.RunAsync(args[1..], stop.Token);
             if (args.Contains("--help") || args.Contains("-h"))
             {
                 Console.WriteLine(Help);

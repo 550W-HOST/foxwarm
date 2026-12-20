@@ -7,6 +7,7 @@ namespace Foxwarm.Tests;
 
 // `request_model` through the real ToolScript host, Session executor and model request owner,
 // against a process-local Responses endpoint.
+[Trait("Backend", "neutral")]
 public sealed class ToolScriptRequestModelTests
 {
     private static HostModels Catalog(Uri uri) =>
@@ -117,13 +118,6 @@ public sealed class ToolScriptRequestModelTests
 
     private static IEnumerable<JsonObject> Input(JsonObject request) =>
         request["input"]!.AsArray().OfType<JsonObject>();
-
-    private static JsonObject Record(ScriptFixture f, string runId) =>
-        JsonNode
-            .Parse(
-                File.ReadAllText(Path.Combine(f.Data, "state", "toolscript-runs", runId + ".json"))
-            )!
-            .AsObject();
 
     // The user text and system prompt are built at run time, so neither appears in the source.
     private const string Conversation = """
@@ -237,12 +231,13 @@ public sealed class ToolScriptRequestModelTests
         Assert.All(rows, row => Assert.Equal("a/m", SessionWait.Text(row!["requestedModelKey"])));
 
         // The run record keeps neither the messages nor the system prompt or declarations.
-        var record = Record(f, SessionWait.Text(run["runId"])!).ToJsonString();
+        var saved = await f.OpenRunStore().ReadAsync(SessionWait.Text(run["runId"])!, default);
+        var record = saved!.ToJsonString();
         Assert.DoesNotContain("user-text-42", record);
         Assert.DoesNotContain("system-prompt-42", record);
         Assert.DoesNotContain("Read a repository file.", record);
         Assert.Contains("\"functionName\":\"request_model\"", record);
-        Assert.Empty(Record(f, SessionWait.Text(run["runId"])!)["executedTools"]!.AsArray());
+        Assert.Empty(saved["executedTools"]!.AsArray());
     }
 
     [Fact]

@@ -23,7 +23,7 @@ public sealed partial class TextRedactionTests
     public async Task Malformed_offsets_fail_closed_and_unknown_categories_are_redacted()
     {
         await using var detector = await TextDetectionPeer.StartAsync("😀");
-        using var http = ProviderHttpRequest.CreateClient();
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
         var options = new TextRedactionOptions(detector.Endpoint, null, .5, 30000);
         detector.Transform = value =>
         {

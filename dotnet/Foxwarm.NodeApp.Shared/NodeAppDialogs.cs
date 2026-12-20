@@ -34,17 +34,27 @@ internal sealed record NodeAppDialog(
 internal static class NodeAppDialogs
 {
     // The pairing confirmation (design 1.1 and 1.3): names the server and the Node, states the
-    // access granted, warns about plain http, and names the connection it replaces.
-    internal static NodeAppDialog Pairing(NodePairing pairing, NodeAppState current, NodeAppStrings strings)
+    // access granted, warns about plain http, and names the connection to the same server it
+    // replaces, or the connections to other servers that stay. Host is how the menu will name
+    // the server (NodeAppConnections.Labels).
+    internal static NodeAppDialog Pairing(
+        NodePairing pairing,
+        string host,
+        NodeAppState replaces,
+        IReadOnlyList<string> keeps,
+        NodeAppStrings strings
+    )
     {
         var body = new List<string> { strings[NodeAppText.PairAccess] };
         if (pairing.Unencrypted)
             body.Add(strings[NodeAppText.PairUnencrypted]);
-        if (current.Paired)
-            body.Add(strings.Format(NodeAppText.PairReplaces, ("host", current.Host), ("node", current.NodeId ?? "")));
+        if (replaces.Paired)
+            body.Add(strings.Format(NodeAppText.PairReplaces, ("host", replaces.Host), ("node", replaces.NodeId ?? "")));
+        else if (keeps.Count > 0)
+            body.Add(strings.Format(NodeAppText.PairKeeps, ("hosts", string.Join(strings[NodeAppText.ListSeparator], keeps))));
         return new(
             strings[NodeAppText.AppName],
-            strings.Format(NodeAppText.PairHeading, ("host", pairing.DisplayHost), ("node", pairing.NodeId)),
+            strings.Format(NodeAppText.PairHeading, ("host", host), ("node", pairing.NodeId)),
             body,
             [
                 new(NodeAppDialogResult.Accept, strings[NodeAppText.PairConnect]),
@@ -59,6 +69,17 @@ internal static class NodeAppDialogs
         error == NodePairingError.UpdateRequired
             ? Message(strings, strings[NodeAppText.PairUpdateRequired], [], NodeAppDialogIcon.Warning)
             : Message(strings, strings[NodeAppText.PairInvalid], [strings[NodeAppText.PairCopyAgain]], NodeAppDialogIcon.Error);
+
+    internal static NodeAppDialog PairingLimit(NodeAppStrings strings) =>
+        Message(
+            strings,
+            strings.Format(NodeAppText.PairLimit, ("count", NodeAppConnections.MaxConnections)),
+            [],
+            NodeAppDialogIcon.Information
+        );
+
+    internal static NodeAppDialog PairingNotSaved(NodeAppStrings strings) =>
+        Message(strings, strings[NodeAppText.PairSaveFailed], [], NodeAppDialogIcon.Error);
 
     internal static NodeAppDialog ClipboardEmpty(NodeAppStrings strings) =>
         Message(strings, strings[NodeAppText.PairClipboardEmpty], [strings[NodeAppText.PairCopyAgain]], NodeAppDialogIcon.Information);

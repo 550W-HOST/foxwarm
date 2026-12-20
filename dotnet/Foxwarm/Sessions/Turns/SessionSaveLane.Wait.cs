@@ -13,6 +13,7 @@ public sealed partial class SessionSaveLane
     private sealed record ReceiptSlot(string Key, int Limit);
 
     private static readonly ReceiptSlot ExternalEventReceipts = new("acceptedExternalEventIds", 32);
+    private static readonly ReceiptSlot ChannelReceipts = new("acceptedChannelEventIds", 256);
     internal const string WebhookReceiptKey = "acceptedWebhookDeliveryIds";
     private static readonly ReceiptSlot WebhookReceipts = new(WebhookReceiptKey, 64);
 
@@ -22,6 +23,7 @@ public sealed partial class SessionSaveLane
     )
     {
         [ExternalEventReceipts.Key] = new(StringComparer.Ordinal),
+        [ChannelReceipts.Key] = new(StringComparer.Ordinal),
         [WebhookReceipts.Key] = new(StringComparer.Ordinal),
     };
 
@@ -61,6 +63,9 @@ public sealed partial class SessionSaveLane
         }
         PublishGoalOnly(staged);
     }
+
+    internal Task<bool> AdmitPolledInputAsync(QueueItem item, string? receipt, Action beforeAdmission) =>
+        AdmitWithReceiptAsync(item, receipt, SaveKind.Strict, beforeAdmission: beforeAdmission, receiptSlot: ChannelReceipts);
 
     // All wait/queue mutations share the existing ordered save lane. Stop retains its immediate state/CTS path.
     internal Task<bool> AdmitAsync(
@@ -212,7 +217,7 @@ public sealed partial class SessionSaveLane
                 item = ShapeDelivery(state, meta, item, deliveredNow);
                 // Question answers resolve in the same staged meta as the wait they release.
                 item = SessionQuestions.ApplyAdmission(meta, item);
-                var items = SessionWait.Apply(meta, item);
+                var items = SessionWait.Apply(meta, item, state.Clock.Zone);
                 if (items.Count == 0 && JsonNode.DeepEquals(meta, snapshot.Meta))
                     return (Snapshot: (SessionSnapshot?)null, Items: items);
                 return (
@@ -231,8 +236,12 @@ public sealed partial class SessionSaveLane
                 // A prior committed-but-unsynced receipt needs strict durability, not a second queue insertion.
                 if (!declined && receipt is not null && uncertainExternalReceipts.Contains(receipt))
                 {
-                    await CommitWaitSnapshotAsync(entry.SnapshotForPersistence());
+                    await CommitWaitSnapshotAsync(entry.SnapshotForPersistence(),
+                        slot == ChannelReceipts ? beforeAdmission : null);
                     uncertainExternalReceipts.Remove(receipt);
+                    // The failed attempt published the input, but never returned to ingress
+                    // to schedule its turn. Confirmed retries owe exactly one trigger check.
+                    if (slot == ChannelReceipts) admitted = true;
                 }
                 return;
             }
@@ -388,12 +397,14 @@ public sealed partial class SessionSaveLane
                 meta["wait"] = wait;
                 // Fast replies/events were admitted while tools ran; apply exactly the same transition now.
                 var existing = queue.ToArray();
+                var zone = entry.State.Clock.Zone;
                 queue.Clear();
                 foreach (var item in existing)
                     queue.AddRange(
                         SessionWait.Apply(
                             meta,
-                            SessionQuestions.ApplyAdmission(meta, item, structured: false)
+                            SessionQuestions.ApplyAdmission(meta, item, structured: false),
+                            zone
                         )
                     );
                 return SessionWait.Text(wait["id"]);
@@ -466,7 +477,8 @@ public sealed partial class SessionSaveLane
     /// </summary>
     internal async Task<QueuedInputChange> ChangeQueuedInputAsync(
         string clientMessageId,
-        QueueDelivery? delivery
+        QueueDelivery? delivery,
+        Func<System.Text.Json.Nodes.JsonObject, bool>? owns = null
     )
     {
         using var admission = entry.AdmitMutation();
@@ -477,6 +489,7 @@ public sealed partial class SessionSaveLane
                 {
                     var index = queue.FindIndex(item =>
                         item.Type == QueueItemType.User && item.ClientMessageId == clientMessageId
+                        && (owns is null || item.OpenFields?[InputSender.Field] is JsonObject sender && owns(sender))
                     );
                     if (index < 0)
                         return nameof(QueuedInputChange.Missing);
@@ -505,7 +518,7 @@ public sealed partial class SessionSaveLane
                     {
                         item = SessionQuestions.ApplyAdmission(meta, item);
                         items = SessionWait
-                            .Apply(meta, item)
+                            .Apply(meta, item, state.Clock.Zone)
                             .Select(entry => entry with { UserReplacement = true })
                             .ToArray();
                     }
@@ -536,6 +549,16 @@ public sealed partial class SessionSaveLane
             )
             .ConfigureAwait(false);
         return Enum.Parse<QueuedInputChange>(result ?? nameof(QueuedInputChange.Missing));
+    }
+
+    // A foreground reservation fences processor claims until this exact removal settles.
+    // Keep any admission-time wait or question transition, just like ordinary queue edits.
+    internal async Task WithdrawForegroundAsync(ForegroundInput input)
+    {
+        using var admission = entry.AdmitMutation();
+        await MutateQueueAsync((_, _, queue) =>
+            queue.RemoveAll(item => ReferenceEquals(item.ForegroundInput, input)) > 0
+                ? "withdrawn" : null).ConfigureAwait(false);
     }
 
     // Question records share the strict wait/queue lane so ask, answer and close stay ordered.
@@ -621,7 +644,7 @@ public sealed partial class SessionSaveLane
     private static void PublishMeta(JsonObject target, JsonObject source)
     {
         foreach (
-            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, "questions" }
+            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, "questions" }
         )
         {
             if (source.TryGetPropertyValue(key, out var value))

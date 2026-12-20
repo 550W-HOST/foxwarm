@@ -24,12 +24,21 @@ internal static class NodeAppMacDialogs
     }
 
     // The second question while paired (design Q10: default Yes, as the Windows uninstaller
-    // asks). Closing it any other way keeps the connection.
-    internal static NodeAppDialog UninstallRemoveConnection(NodeAppState current, NodeAppStrings strings) =>
+    // asks), naming every connection. Closing it any other way keeps the connections.
+    internal static NodeAppDialog UninstallRemoveConnection(IReadOnlyList<NodeAppState> connections, NodeAppStrings strings) =>
         new(
             strings[NodeAppText.AppName],
-            strings.Format(NodeAppText.UninstallRemoveHeading, ("host", current.Host)),
-            [strings.Format(NodeAppText.UninstallRemoveBody, ("node", current.NodeId ?? ""))],
+            connections.Count == 1
+                ? strings.Format(NodeAppText.UninstallRemoveHeading, ("host", connections[0].Host))
+                : strings.Format(
+                    NodeAppText.UninstallRemoveHeadingMany,
+                    ("hosts", string.Join(strings[NodeAppText.ListSeparator], connections.Select(connection => connection.Host)))
+                ),
+            [
+                connections.Count == 1
+                    ? strings.Format(NodeAppText.UninstallRemoveBody, ("node", connections[0].NodeId ?? ""))
+                    : strings[NodeAppText.UninstallRemoveBodyMany],
+            ],
             [
                 new(NodeAppDialogResult.Accept, strings[NodeAppText.UninstallRemove]),
                 new(NodeAppDialogResult.Cancel, strings[NodeAppText.UninstallKeep]),

@@ -7,6 +7,23 @@ namespace Foxwarm.Tests;
 public sealed class SessionUpgradeInspectionTests
 {
     [Fact]
+    public void Empty_installation_is_quiet_but_diagnostics_without_sessions_are_reported()
+    {
+        using var temp = new TempDirectory();
+        using var output = new StringWriter();
+        var report = SessionUpgradeInspection.Inspect(HostPaths.ForDataRoot(temp.Path));
+        report.WriteTo(output);
+        Assert.True(report.CanSelect);
+        Assert.Empty(output.ToString());
+
+        var blocked = report with { Issues = [new(true, "Catalog", "unreadable")] };
+        blocked.WriteTo(output);
+        Assert.False(blocked.CanSelect);
+        Assert.Contains("unreadable", output.ToString());
+        Assert.Contains("blockers=1", output.ToString());
+    }
+
+    [Fact]
     public async Task Legacy_catalog_inspection_preserves_candidates_and_authorities()
     {
         using var temp = new TempDirectory();

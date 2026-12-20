@@ -13,7 +13,6 @@ internal sealed partial class SessionCatalog
         "displayName",
         "archived",
         "pinned",
-        "sidebarOrder",
     ];
     private static readonly string[] Efforts = ["none", "low", "medium", "high", "xhigh", "max"];
 
@@ -154,7 +153,6 @@ internal sealed partial class SessionCatalog
         foreach (
             var key in new[]
             {
-                "sidebarOrder",
                 "vectorIndexPosition",
                 "compactThresholdTokens",
                 "busyStartedAt",
@@ -227,6 +225,8 @@ internal sealed partial class SessionCatalog
         };
         if (meta.Count > 0)
             result["meta"] = meta;
+        if (AcpBinding.Read(raw) is { } binding)
+            result["acpBinding"] = binding.ToJson();
         if (ExternalRuntimeState.IsExternalKind(Text(raw["runtime"])))
         {
             result["runtime"] = Text(raw["runtime"]);
@@ -254,7 +254,6 @@ internal sealed partial class SessionCatalog
                 "pinned",
                 "stopping",
                 "verbose",
-                "sidebarOrder",
                 "busyStartedAt",
                 "compactThresholdTokens",
             }

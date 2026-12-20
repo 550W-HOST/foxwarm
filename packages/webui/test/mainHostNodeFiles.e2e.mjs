@@ -268,7 +268,7 @@ rules:
   await page.click('button[title="Download crop.png"]')
   await until(async () => (await readdir(downloads)).includes('crop.png'), 'original remote delivery tool-row download')
   assert.deepEqual(await readFile(join(downloads, 'crop.png')), cropped)
-  await page.evaluate(id => window.foxwarmTest.switchToSession(id), bound); await page.waitForSelector('#file-upload')
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), bound); await page.waitForSelector('[data-composer-file-input]')
   plans.set('picker', [body => {
     const descriptors = JSON.stringify(body).match(/node=\\"master\\" path=\\"([^"\\]+)\\"/g) || []
     assert(descriptors.length >= 2, 'provider gets actual master file and image descriptors')
@@ -276,7 +276,7 @@ rules:
     return done('picker')
   }])
   await page.type('[role="textbox"][aria-label="Message"]', 'NODEFILES:picker ')
-  await page.$eval('#file-upload', (input, image) => {
+  await page.$eval('[data-composer-file-input]', (input, image) => {
     const transfer = new DataTransfer(); transfer.items.add(new File(['上传 Unicode 🦊'], '输入.txt', { type: 'text/plain' })); transfer.items.add(new File([Uint8Array.from(atob(image), char => char.charCodeAt(0))], 'photo.png', { type: 'image/png' })); input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true }))
   }, png.toString('base64'))
   await page.waitForSelector('.foxwarm-composer-attachment-chip'); await page.click('button[aria-label="Send message"]'); state = await finish(bound, 'picker')

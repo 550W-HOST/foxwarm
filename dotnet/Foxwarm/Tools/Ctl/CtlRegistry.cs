@@ -23,7 +23,10 @@ internal sealed record CtlParameter(
     // The ingresses that must supply it, when that differs by ingress; null to use Required.
     IReadOnlyList<string>? RequiredIngress = null,
     // For a boolean flag: the value it writes to Arg when given; omitted when negated.
-    JsonNode? Const = null
+    JsonNode? Const = null,
+    // Hidden flag spellings that parse to this parameter without appearing in help, usage or
+    // generated command text.
+    IReadOnlyList<string>? Aliases = null
 )
 {
     internal bool AvailableTo(string ingress) =>
@@ -85,6 +88,12 @@ internal sealed record CtlCommand(
     internal IReadOnlyList<CtlAlias> IngressAliases { get; init; } = [];
     internal IReadOnlyDictionary<string, CtlCopy> Copy { get; init; } =
         new Dictionary<string, CtlCopy>();
+    internal CtlCopy? WithoutMaster { get; init; }
+
+    // Apply the installation's copy to an already parsed or projected model command.
+    internal CtlCommand ForRuntime(bool masterNode) =>
+        !masterNode && WithoutMaster is { } copy ? View(CtlRegistry.Ingress, copy) : this;
+
     // The user handler and whether it needs the conversation's current Session.
     internal string? UserHandler { get; init; }
     internal string UserSession { get; init; } = "none";
@@ -92,9 +101,9 @@ internal sealed record CtlCommand(
     internal bool Available(string ingress) => Ingress.Contains(ingress, StringComparer.Ordinal);
 
     // The command as one ingress sees it: its parameters, aliases and copy.
-    internal CtlCommand View(string ingress)
+    internal CtlCommand View(string ingress, CtlCopy? copy = null)
     {
-        var copy = Copy.GetValueOrDefault(ingress);
+        copy ??= Copy.GetValueOrDefault(ingress);
         return this with
         {
             Aliases =
@@ -143,7 +152,9 @@ internal sealed record CtlCommand(
 
     internal CtlParameter? FindFlag(string flag) =>
         Parameters.FirstOrDefault(parameter =>
-            parameter.FlagName == flag || parameter.Name == flag
+            parameter.FlagName == flag
+            || parameter.Name == flag
+            || parameter.Aliases?.Contains(flag, StringComparer.Ordinal) == true
         );
 }
 
@@ -312,6 +323,32 @@ internal static class CtlRegistry
                     throw new InvalidDataException(
                         "ctl const parameter must be a boolean flag: " + path
                     );
+                var parameterAliases = (item?["aliases"] as JsonArray)
+                    ?.Select(alias => Required(alias, "parameter alias"))
+                    .ToArray();
+                if (parameterAliases is { Length: > 0 })
+                {
+                    if (kind != "flag")
+                        throw new InvalidDataException(
+                            "ctl parameter aliases must name flags: " + path
+                        );
+                    if (
+                        parameterAliases.Any(alias =>
+                            alias == parameterName
+                            || alias == Kebab(parameterName)
+                            || parameters.Any(parameter =>
+                                parameter.Name == alias
+                                || parameter.FlagName == alias
+                                || parameter.Aliases?.Contains(alias) == true
+                            )
+                        )
+                        || parameterAliases.Distinct(StringComparer.Ordinal).Count()
+                            != parameterAliases.Length
+                    )
+                        throw new InvalidDataException(
+                            "Duplicate or conflicting ctl parameter alias: " + path
+                        );
+                }
                 parameters.Add(
                     new(
                         parameterName,
@@ -325,7 +362,8 @@ internal static class CtlRegistry
                         SessionWait.Text(item?["help"]),
                         IngressList(item?["ingress"], path),
                         item?["required"] is JsonArray ? IngressList(item["required"], path) : null,
-                        constant
+                        constant,
+                        parameterAliases
                     )
                 );
             }
@@ -356,15 +394,15 @@ internal static class CtlRegistry
             var user = entry["user"] as JsonObject;
             if (ingress.Contains("user") != user is not null)
                 throw new InvalidDataException("ctl user ingress needs a user handler: " + path);
-            var copy = new Dictionary<string, CtlCopy>();
-            foreach (var (key, value) in IngressMap(entry["copy"], path))
-                copy[key] = new(
-                    SessionWait.Text(value?["summary"]),
-                    value is JsonObject replaced && replaced.ContainsKey("help"),
-                    SessionWait.Text(value?["help"]) is { Length: > 0 } helpText ? helpText : null,
-                    (value?["params"] as JsonObject ?? [])
-                        .ToDictionary(pair => pair.Key, pair => Required(pair.Value, "parameter copy"))
-                );
+            static CtlCopy ReadCopy(JsonNode? value) => new(
+                SessionWait.Text(value?["summary"]),
+                value is JsonObject replaced && replaced.ContainsKey("help"),
+                SessionWait.Text(value?["help"]) is { Length: > 0 } helpText ? helpText : null,
+                (value?["params"] as JsonObject ?? [])
+                    .ToDictionary(pair => pair.Key, pair => Required(pair.Value, "parameter copy"))
+            );
+            var copy = IngressMap(entry["copy"], path)
+                .ToDictionary(pair => pair.Key, pair => ReadCopy(pair.Value));
             commands.Add(
                 new(
                     path,
@@ -385,6 +423,7 @@ internal static class CtlRegistry
                 {
                     IngressAliases = ingressAliases,
                     Copy = copy,
+                    WithoutMaster = entry["withoutMaster"] is { } variant ? ReadCopy(variant) : null,
                     UserHandler = user is null ? null : Required(user["handler"], "user handler"),
                     UserSession = SessionWait.Text(user?["session"]) is { } session
                         ? session is "required" or "optional" or "none"

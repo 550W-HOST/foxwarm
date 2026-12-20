@@ -1,3 +1,4 @@
+import { platformFailureText } from './sessionNotices'
 import type { CompactionStep, CompactionTrigger, SessionRuntimeState, SessionRuntimeRetryDetails } from './sessionRuntimeState'
 import type { RuntimeFoxKind } from './components/RuntimeFox'
 import { t } from './i18n'
@@ -102,7 +103,8 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
     if (compact.round) details.push([t('runtimeStatus.detail.plannerRound'), String(compact.round)])
     if (compact.retry) {
       details.push([t('runtimeStatus.detail.requestRetry'), retryLabel(compact.retry, now)])
-      if (compact.retry.reason) details.push([t('runtimeStatus.detail.compactionError'), compact.retry.reason])
+      const reason = platformFailureText(compact.retry) ?? compact.retry.reason
+      if (reason) details.push([t('runtimeStatus.detail.compactionError'), reason])
     }
   }
   if (state === 'llm-failed') return { kind: 'error', tone: 'danger', label: t('runtimeStatus.failed'), details }
@@ -112,8 +114,9 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
     return { kind: retry ? 'retry' : 'compact', tone: retry ? 'warning' : 'accent', retryWaitId: retryWaitId(retry, now), label: retry ? t('runtimeStatus.compactingRetry', { retry: retryLabel(retry, now) }) : compact?.phase === 'committing' ? t('runtimeStatus.compactionApplying') : compact?.phase === 'ready' || compact?.phase === 'enqueueing' ? t('runtimeStatus.compactionWaiting') : t('runtimeStatus.compacting'), details }
   }
   if (runtime?.retry) {
-    if (runtime.retry.final) return { kind: 'error', tone: 'danger', label: t('runtimeStatus.failed'), details: [...details, ...(runtime.retry.reason ? [[t('runtimeStatus.detail.error'), runtime.retry.reason] as [string,string]] : [])] }
-    if (runtime.retry.reason) details.push([t('runtimeStatus.detail.lastError'), runtime.retry.reason])
+    const reason = platformFailureText(runtime.retry) ?? runtime.retry.reason
+    if (reason) details.push([runtime.retry.final ? t('runtimeStatus.detail.error') : t('runtimeStatus.detail.lastError'), reason])
+    if (runtime.retry.final) return { kind: 'error', tone: 'danger', label: t('runtimeStatus.failed'), details }
     return { kind: 'retry', tone: 'warning', label: retryLabel(runtime.retry, now), retryWaitId: retryWaitId(runtime.retry, now), details }
   }
   if (state === 'requesting-model') return !runtime || runtime.active?.phase === 'unknown'
@@ -132,9 +135,33 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
  * of the reasoning heading and tool summary. Waiting, approval, retry, compaction, stopping and
  * failure keep their own labels.
  */
-export function getRuntimeActivityText(runtime: SessionRuntimeState | undefined, view: RuntimeStatusView | null): string | undefined {
+export function getRuntimeActivityText(runtime: SessionRuntimeState | undefined, view: RuntimeStatusView | null, { plain = false } = {}): string | undefined {
   const activity = runtime?.activity
   if (!activity || !view || !(view.playful || view.kind === 'tool')) return undefined
+  // Plain presentation (Simple mode) shows what the model wrote for the user, its tool summaries,
+  // never reasoning headings, which providers often write in another language.
+  if (plain) return activity.tool?.trim() || undefined
   const text = activity.latest === 'reasoning' ? activity.reasoning ?? activity.tool : activity.tool ?? activity.reasoning
   return text?.trim() || undefined
+}
+
+/**
+ * The status in plain words (Simple mode) when there is no live activity text or wait reason:
+ * thinking, working, waiting for the user or for background work, instead of decorative
+ * captions, tool names and wait mechanics. Retry, failure, stopping and interruption keep their
+ * own labels.
+ */
+export function plainRuntimeLabel(view: RuntimeStatusView, runtime: SessionRuntimeState | undefined): string {
+  if (view.kind === 'request') return view.playful ? t('status.plain.thinking') : view.label
+  if (view.kind === 'tool') return t('status.plain.working')
+  if (view.kind === 'compact') return t('status.plain.tidying')
+  if (view.kind !== 'waiting') return view.label
+  if (runtime?.state === 'running-tool') return t('status.plain.approval')
+  switch (runtime?.waiting?.waitingFor) {
+    case 'question': return view.label
+    case 'all-sessions':
+    case 'any-session': return t('status.plain.backgroundWork')
+    case 'exec': return t('status.plain.step')
+    default: return t('status.plain.waiting')
+  }
 }

@@ -22,12 +22,13 @@ import '../styles/home.css';
       <p class="error-code">404</p>
       <h1>That page is not here.</h1>
       <p>The address may have changed, or the link may be incomplete.</p>
-      <div class="hero-actions">
+      <div class="not-found-links">
         <a class="button primary" href="/docs/">Open documentation</a>
         <a class="button secondary" href="/">Project home</a>
       </div>
     </main>
     <style>
+      .not-found-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: 20px; }
       .not-found { min-height: 100svh; display: flex; max-width: 740px; flex-direction: column; justify-content: center; align-items: flex-start; padding-block: 60px; }
       .error-code { margin: 80px 0 12px; color: var(--orange); font: 800 .8rem ui-monospace, monospace; letter-spacing: .16em; }
       .not-found h1 { font-size: clamp(3rem, 8vw, 5.5rem); }

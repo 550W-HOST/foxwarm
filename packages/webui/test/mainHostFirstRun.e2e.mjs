@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { clickSaveModels, createHostFixture, openModelsYaml, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // First run shows only the Models step, then the mode choice; choosing full mode creates `main`
 // with its welcome and opens it at the start of the welcome in place of Setup, and the
@@ -26,18 +27,34 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     await page.setViewport({ width: 1280, height: 720 })
     // Nothing but the Models step is offered, so no Session can exist before the welcome.
     await page.waitForSelector('[data-first-run-surface] [data-setup-first-run]')
+    await page.waitForSelector('[data-first-run-add-flow] [data-service-tile]', { visible: true })
+    await page.waitForSelector('[data-setup-first-run] [data-models-view="yaml"]', { visible: true })
     assert.deepEqual(await page.evaluate(() => ({
       sidebar: !!document.querySelector('.foxwarm-sidebar-frame, .foxwarm-sidebar-panel'),
       startConversation: [...document.querySelectorAll('button, a')].some(element => element.textContent?.trim() === 'Start a conversation'),
       newSession: !!document.querySelector('button[aria-label="New session"], button[aria-label="New session options"]'),
       tabStrip: !!document.querySelector('[data-tab-id]'),
-      setupRail: !!document.querySelector('#setup-tab-models'),
+      setupRail: !!document.querySelector('[data-management-center]'),
     })), { sidebar: false, startConversation: false, newSession: false, tabStrip: false, setupRail: false })
+    const dialogs = []
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss() })
     await openModelsYaml(page)
     const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
-    await page.waitForSelector(editor); await page.focus(editor)
+    await page.waitForSelector(editor, { visible: true })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    assert.deepEqual(dialogs, [], 'opening the untouched example does not arm an unload prompt')
+    await waitForWebUiReady(page)
+    await openModelsYaml(page)
+    await page.waitForSelector(editor, { visible: true }); await page.focus(editor)
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
     await page.keyboard.sendCharacter(raw)
+    await page.waitForSelector('[data-models-unsaved]')
+    for (const leave of [() => location.reload(), () => { location.href = 'about:blank' }]) {
+      await page.evaluate(leave)
+      await until(() => dialogs.length > 0, 'first-run YAML asks before unloading', 5000)
+      assert.deepEqual(dialogs.splice(0), ['beforeunload'])
+      assert.match(await page.$eval(editor, node => node.textContent), /local\/wire/)
+    }
     await clickSaveModels(page)
     await until(async () => (await readFile(fixture.modelPath, 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === raw, 'first-run Models saved')
     // The mode choice creates the welcome; until then there is no Session.
@@ -49,7 +66,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     await page.waitForFunction(() => location.hash === '#tab/' + encodeURIComponent('chat:main')
       && document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main'
       && document.querySelector('.foxwarm-chat-messages [data-chat-message-anchor-key]'), { timeout: 15_000 })
-    assert.equal(await page.$('[data-tab-id="system:setup"]'), null)
+    assert.equal(await page.$('[data-tab-id="system:agents"]'), null)
     assert.equal(await page.$('[data-first-run-surface]'), null)
     // A new installation sends with Enter in a browser that never chose a send key.
     await page.waitForFunction(() => {
@@ -70,6 +87,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
 
     // A Session that already has a conversation opens at the latest message as before.
     await page.reload({ waitUntil: 'networkidle0' })
+    assert.deepEqual(dialogs, [], 'saving and continuing releases the unload prompt')
     await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
     await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.textContent.includes('Call me Ming.'), { timeout: 15_000 })
     await until(async () => (await viewport(page)).distanceFromBottom <= 2, 'existing conversation opens at the bottom')

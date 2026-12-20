@@ -134,13 +134,14 @@ internal sealed partial class SessionManager
         return text.Append("\n</foxwarm-system>").ToString();
     }
 
-    // The catalog key a ToolScript model request resolves to: the named model, else the Session's
-    // selection when the catalog has it, else the default.
-    internal string ToolScriptModelKey(SessionOwner owner, string? model)
+    // Resolve the optional search key before authorizing the request. An absent implicit
+    // alias uses the Session selection directly, with no request for a nonexistent key.
+    internal string ToolScriptModelKey(SessionOwner owner, ToolScriptModelCall call)
     {
-        if (model is "")
-            model = null;
         var catalog = models.Capture();
+        var model = call.Model is "" ? null : call.Model;
+        if (model is null && call.WebSearch && catalog.Contains("web-search"))
+            model = "web-search";
         if (model is not null && !catalog.Contains(model))
             throw new InvalidDataException("Unknown model: " + model);
         var selection = catalog.Select(owner.Entry.Snapshot());
@@ -197,12 +198,12 @@ internal sealed partial class SessionManager
         if (assessment.Layers.Any(layer => layer.Policy.HasOperationRules))
             sliceRequest = sliceRequest with
             {
-                Operations = AuthorizationOperations(owner, slice, sliceRequest, files),
+                Operations = await AuthorizationOperationsAsync(owner, slice, sliceRequest, files),
             };
         return new(
             assessment,
-            ApprovalFingerprint(owner, slice, assessment.Request),
-            ApprovalFingerprint(owner, slice, sliceRequest),
+            await ApprovalFingerprintAsync(owner, slice, assessment.Request),
+            await ApprovalFingerprintAsync(owner, slice, sliceRequest),
             asking.Length > 0 && !asking.Any(OperationRules.IsOperationRule)
         );
     }
@@ -222,6 +223,7 @@ internal sealed partial class SessionManager
             http,
             clientOptions,
             modelRouting,
+            Capabilities.Egress,
             websockets: websockets,
             images: Images,
             journal: Journal,
@@ -233,29 +235,19 @@ internal sealed partial class SessionManager
 
     internal async Task<JsonObject> RequestToolScriptModelAsync(
         SessionOwner owner,
-        string prompt,
-        string? model,
+        ToolScriptModelCall call,
+        string model,
         ToolScriptDataBudget budget,
         CancellationToken token
     )
     {
         await RequireToolScriptModelCallerAsync(owner, token);
-        if (model is "")
-            model = null;
-        var snapshot = owner.Entry.Snapshot();
         var catalog = models.Capture();
-        var selection = catalog.Select(snapshot);
-        var route =
-            model
-            ?? (
-                selection.RawModel is not null && catalog.Contains(selection.RawModel)
-                    ? selection.RawModel
-                    : catalog.DefaultKey
-            );
-        if (model is not null && !catalog.Contains(model))
+        if (!catalog.Contains(model))
             throw new InvalidDataException("Unknown model: " + model);
         var requests = ToolScriptModelRequests();
-        var captured = requests.Capture(catalog, route, selection.RawEffort);
+        var effort = call.WebSearch ? null : catalog.Select(owner.Entry.Snapshot()).RequestedEffort;
+        var captured = requests.Capture(catalog, model, effort) with { RequireWebSearch = call.WebSearch };
         var cache = await owner.Entry.SaveLane.EnsurePromptCacheKeyAsync();
         var result = await requests.RequestAsync(
             owner.Id,
@@ -266,7 +258,7 @@ internal sealed partial class SessionManager
                 new JsonObject
                 {
                     ["role"] = "user",
-                    ["parts"] = new JsonArray(new JsonObject { ["text"] = prompt }),
+                    ["parts"] = new JsonArray(new JsonObject { ["text"] = call.Prompt }),
                 },
             ],
             (_, _) => Task.FromResult(""),
@@ -436,6 +428,8 @@ internal sealed partial class SessionManager
     {
         budget.JsonValue(message);
         var parts = new JsonArray();
+        var sources = new JsonArray();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var text = new System.Text.StringBuilder();
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
         {
@@ -450,12 +444,16 @@ internal sealed partial class SessionManager
             {
                 projected["text"] = content;
                 text.Append(content);
+                HostedSearchSources.AddCitations(part, sources, seen);
             }
             if (Foxwarm.Images.ImageBlobStore.NormalizeToolReference(part) is JsonObject reference)
                 projected["inlineDataRef"] = reference.DeepClone();
             if (projected.Count > 0)
                 parts.Add(projected);
         }
-        return new JsonObject { ["text"] = text.ToString(), ["parts"] = parts };
+        var result = new JsonObject { ["text"] = text.ToString(), ["parts"] = parts };
+        if (sources.Count > 0)
+            result["sources"] = sources;
+        return result;
     }
 }

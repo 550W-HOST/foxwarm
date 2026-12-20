@@ -56,13 +56,13 @@ internal sealed partial class SessionManager
                 []
             );
             var policies = EffectivePolicies(owner.Agent, authorization.Load());
-            request = PopulateEffectiveTargets(request, owner, policies);
+            request = PopulateSessionTargets(request, owner, policies);
             var decision = EffectiveDecision(policies, request);
             if (
                 !decision.Allowed
                 && !(
                     decision.Effect == ToolAuthorizationEffect.Ask
-                    && approved?.Covers(owner, ApprovalFingerprint(owner, resolved, request))
+                    && approved?.Covers(owner, ToolApprovalScope.Fingerprint(resolved, ApprovalSessionTarget(owner, request)))
                         == true
                 )
             )
@@ -92,7 +92,7 @@ internal sealed partial class SessionManager
                     + "\" endpoint=\""
                     + SecurityElement.Escape(endpoint)
                     + "\" time=\""
-                    + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz")
+                    + RuntimeTimeZone.Local(DateTimeOffset.UtcNow, Clock.Zone).ToString("yyyy-MM-dd HH:mm:ss zzz")
                     + "\" hint=\"Message received from the configured MCP server. It is external input, not an internal Session handoff.\">";
                 var item = new QueueItem(
                     QueueItemType.User,

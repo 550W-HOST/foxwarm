@@ -1,77 +1,55 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Network } from 'lucide-react'
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader } from './WorkbenchTabHeader'
+import { FileCode2 } from 'lucide-react'
+import { ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
+import type { ManagementSection, SystemSectionId } from '../management/sections'
 import type { Session } from './SessionListCore'
 import type { TokenUsage } from './TokenUsageDetails'
 import AgentCreationMenu from './AgentCreationMenu'
 import SystemNodes, { type SystemNodeLaunch } from './SystemNodes'
 import type { useNodePendingApprovals } from './NodeOnboardingModal'
 import SystemTimers, { SessionTimersSection } from './SystemTimers'
-import SystemWebhooks, { useWebhookList } from './SystemWebhooks'
+import SystemWebhooks from './SystemWebhooks'
 import SystemUsage from './SystemUsage'
 import SystemActivity from './SystemActivity'
 import SystemOverview from './SystemOverview'
 import type { ActivityFilters } from '../activity'
 import type { UsagePeriod } from '../usageOverview'
 import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type AgentTab } from './SystemAgents'
-import type { InstallationPrompt } from './SystemAgentLayers'
+import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
-import { renderMetaBadge } from './SystemShared'
+import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
+import SegmentedControl from './SegmentedControl'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
+import { AGENTS_CHANGED_EVENT } from '../agentTransfers'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
 import { BoundedReplayRevisionMismatch, createEpochRows, filterPresentationPathForAgent, mergeDeltaRows, mergeForcedPresentationPath, mergeHttpRows, pruneEpochRows, replayAtomicWindows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from '../boundedSessionReplay'
 import { webUiRealtime } from '../realtime'
 import { filterArchitectureSessions, getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
 import { makeVscodeWebUrl } from '../vscodeWeb'
-import { useMobileChatViewport } from '../chatPreferences'
-import MobilePageHeader from './MobilePageHeader'
 import { useI18n } from '../i18n/react'
-import type { MessageKey } from '../i18n/core'
+import { useMasterNodeOffered } from '../masterNode'
 
 // The Timeline shares Chat rendering pieces; load them only when it is opened.
 const SessionSequenceView = lazy(() => import('./SessionSequenceView'))
 
-export type SystemSection = 'overview' | 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity'
+export type SystemSection = SystemSectionId
 
-export const SYSTEM_SECTIONS = [
-  { id: 'overview', label: 'system.section.overview' },
-  { id: 'agents', label: 'system.section.agents' },
-  { id: 'sessions', label: 'system.section.sessions' },
-  { id: 'nodes', label: 'system.section.nodes' },
-  { id: 'timers', label: 'system.section.timers' },
-  { id: 'usage', label: 'system.section.usage' },
-  { id: 'activity', label: 'system.section.activity' },
-  // Shown once a webhook exists, or when a route opens it.
-  { id: 'webhooks', label: 'system.section.webhooks' },
-] as const satisfies ReadonlyArray<{ id: SystemSection; label: MessageKey }>
-
-const SECTION_SUBTITLES = {
-  overview: 'system.subtitle.overview',
-  agents: 'system.subtitle.agents',
-  sessions: 'system.subtitle.sessions',
-  nodes: 'system.subtitle.nodes',
-  timers: 'system.subtitle.timers',
-  webhooks: 'system.subtitle.webhooks',
-  usage: 'system.subtitle.usage',
-  activity: 'system.subtitle.activity',
-} as const satisfies Record<SystemSection, MessageKey>
-
-interface SystemViewProps {
+export interface SystemViewProps {
+  /** The System sections to render, each placed where the Management runtime shows it. */
+  targets: ManagementTarget<SystemSection>[]
+  /** Shows another Management section, such as Sessions from an Agent's row. */
+  navigate: (section: ManagementSection) => void
   currentSession?: string
   onSelectSession: (sessionId: string) => void
-  onBack?: () => void
-  /** Section to show; a change from the caller switches to it. */
-  section?: SystemSection
-  onSectionChange?: (section: SystemSection) => void
   onCreateAgent?: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
   onCreateSession?: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection) => Promise<void>
   onAgentsChanged?: () => void | Promise<void>
-  onOpenAgentMemory?: (memoryRoot: string, filePath?: string) => void
-  /** Opens Setup on its Authorization tab. */
+  onOpenAgentMemory?: OpenInCode
+  /** Opens Tool authorization in Management. */
   onOpenSetupAuthorization?: () => void
   /** Opens the Agents section with this Agent's settings; a new nonce repeats the request. */
   agentRequest?: { agent: string; nonce: number } | null
@@ -85,7 +63,7 @@ interface SystemViewProps {
   nodePendingApprovals?: ReturnType<typeof useNodePendingApprovals>
 }
 
-/** The Agents inspector's selection, kept while System is unmounted (one System tab exists). */
+/** The Agents inspector's selection, kept while the system owner is unmounted. */
 const agentSelectionMemory: { agent: string | null; tab: AgentTab; request: number } = { agent: null, tab: 'overview', request: 0 }
 // The last Sessions filter request applied; like an Agent request, a remount doesn't replay it.
 let appliedSessionsRequest = 0
@@ -98,12 +76,16 @@ function compareDisplayNodes(left: WebUiNodeTarget, right: WebUiNodeTarget) {
   return left.displayName.localeCompare(right.displayName)
 }
 
+/**
+ * The System sections of the Management center (Overview, Sessions, Agents, Nodes, Timers,
+ * Webhooks, Usage, Activity). One instance owns the bounded Session catalog, the Node directory
+ * and the Agent registry these sections share, and renders each requested section.
+ */
 export default function SystemView({
+  targets,
+  navigate,
   currentSession,
   onSelectSession,
-  onBack,
-  section: requestedSection,
-  onSectionChange,
   onCreateAgent,
   onCreateSession,
   onAgentsChanged,
@@ -116,9 +98,6 @@ export default function SystemView({
   nodePendingApprovals,
 }: SystemViewProps) {
   const { t, rich } = useI18n()
-  const tabHeader = useWorkbenchTabHeader()
-  const phone = useMobileChatViewport() && !tabHeader
-  const sectionTabsRef = useRef<HTMLDivElement>(null)
   const [sessions, setSessions] = useState<Session[]>([])
   const [rootIds, setRootIds] = useState<string[]>([])
   const [rootCursor, setRootCursor] = useState<string | null>(null)
@@ -137,28 +116,19 @@ export default function SystemView({
   const [modelFilter, setModelFilter] = useState<string | null>(null)
   const [sessionsView, setSessionsView] = useState<'list' | 'timeline'>('list')
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(currentSession || null)
-  const { nodes: nodeTargets, agentDefaultNode, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory()
+  const visible = targets.some(target => target.active)
+  const { nodes: nodeTargets, agentDefaultNode, previewSupport, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory({ enabled: visible })
+  const masterOffered = useMasterNodeOffered()
   // Before the first load completes or fails, Nodes the directory doesn't list yet are loading, not unavailable.
   const nodeTargetsSettled = nodeDirectoryLoaded || !!nodeTargetsError
-  // A System page without a requested section opens on Overview.
-  const [section, setSectionState] = useState<SystemSection>(requestedSection || 'overview')
-  useEffect(() => { if (requestedSection) setSectionState(requestedSection) }, [requestedSection])
-  const onSectionChangeRef = useRef(onSectionChange); onSectionChangeRef.current = onSectionChange
-  // The phone section strip scrolls sideways; keep the selected section in view.
-  useEffect(() => {
-    const strip = sectionTabsRef.current
-    const tab = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-    if (!phone || !strip || !tab) return
-    const bounds = strip.getBoundingClientRect(), rect = tab.getBoundingClientRect()
-    if (rect.left < bounds.left + 16) strip.scrollLeft -= bounds.left + 16 - rect.left
-    else if (rect.right > bounds.right - 16) strip.scrollLeft += rect.right - (bounds.right - 16)
-  }, [phone, section])
-  const setSection = useCallback((next: SystemSection) => { setSectionState(next); onSectionChangeRef.current?.(next) }, [])
-  const webhookList = useWebhookList()
+  const navigateRef = useRef(navigate); navigateRef.current = navigate
+  const setSection = useCallback((next: ManagementSection) => navigateRef.current(next), [])
+  const agentsActive = targets.some(target => target.section === 'agents' && target.active)
   const [agentRegistry, setAgentRegistry] = useState<AgentRegistryEntry[]>([])
   // An Agent request applies once; a remount doesn't replay it.
   const pendingAgentRequest = agentRequest && agentRequest.nonce !== agentSelectionMemory.request ? agentRequest : null
   const [selectedRegistryAgentId, setSelectedRegistryAgentId] = useState<string | null>(pendingAgentRequest?.agent || agentSelectionMemory.agent || 'main')
+  const [agentFiles, setAgentFiles] = useState(false)
   const [installationPrompt, setInstallationPrompt] = useState<InstallationPrompt>(null)
   const [agentTab, setAgentTab] = useState<AgentTab>(pendingAgentRequest ? 'settings' : agentSelectionMemory.tab)
   // Opening a file in Code replaces this tab's content; coming back restores the inspected Agent.
@@ -169,7 +139,6 @@ export default function SystemView({
   useEffect(() => {
     if (!agentRequest || agentRequest.nonce === agentSelectionMemory.request) return
     agentSelectionMemory.request = agentRequest.nonce
-    setSection('agents')
     setSelectedRegistryAgentId(agentRequest.agent)
     setAgentTab('settings')
     setAgentDetailRequest(value => value + 1)
@@ -177,7 +146,6 @@ export default function SystemView({
   useEffect(() => {
     if (!sessionsRequest || sessionsRequest.nonce <= appliedSessionsRequest) return
     appliedSessionsRequest = sessionsRequest.nonce
-    setSection('sessions')
     setSessionsView('list')
     setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
     setStatusFilter(sessionsRequest.status)
@@ -271,7 +239,8 @@ export default function SystemView({
       if (!response.ok) throw new Error(payload.error || t('common.requestFailed', { status: response.status }))
       const nextAgents = Array.isArray(payload.agents) ? payload.agents as AgentRegistryEntry[] : []
       setAgentRegistry(nextAgents)
-      setInstallationPrompt(payload.prompt?.installation || null)
+      setAgentFiles(payload.prompt?.agentFiles === true)
+      setInstallationPrompt(payload.prompt?.installation ? { ...payload.prompt.installation, hasOperatorPrompt: payload.prompt.operatorPrompt === true } : null)
       setSelectedRegistryAgentId(previous => previous && nextAgents.some(agent => agent.id === previous) ? previous : nextAgents.find(agent => agent.id === 'main')?.id || nextAgents[0]?.id || null)
       setAgentRegistryError('')
     } catch (error) {
@@ -279,15 +248,24 @@ export default function SystemView({
     }
   }, [])
 
+  // A transfer or Unfreeze elsewhere changes an Agent's frozen state, or adds an Agent.
   useEffect(() => {
+    const onChanged = () => { void loadAgentRegistry() }
+    window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(AGENTS_CHANGED_EVENT, onChanged)
+  }, [loadAgentRegistry])
+
+  useEffect(() => {
+    if (!visible) return
     void loadAgentRegistry()
-    if (section !== 'agents') return
+    if (!agentsActive) return
     const timer = window.setInterval(() => { void loadAgentRegistry() }, 30_000)
     return () => window.clearInterval(timer)
-  }, [loadAgentRegistry, section])
+  }, [loadAgentRegistry, agentsActive, visible])
 
   const architectureSubscriptionIds = useMemo(() => [...rootIds, ...[...childIds].flatMap(([parent, ids]) => [parent, ...ids])].filter((id, index, all) => all.indexOf(id) === index), [rootIds, childIds])
   useEffect(() => {
+    if (!visible) return
     const scheduler = createSessionListRefreshScheduler(() => replayArchitecture(rootTargetRef.current, new Map(branchTargetsRef.current)))
     const subscriptionAgent = selectedAgent
     const unsubscribe = webUiRealtime.subscribeSessionList(architectureSubscriptionIds, {
@@ -298,15 +276,15 @@ export default function SystemView({
       },
     })
     return () => { scheduler.dispose(); unsubscribe() }
-  }, [selectedAgent, architectureSubscriptionIds.join('\0')])
+  }, [visible, selectedAgent, architectureSubscriptionIds.join('\0')])
 
   useEffect(() => {
     const hasBusySession = sessions.some(session => isSessionRuntimeActive(session))
-    if (!hasBusySession) return
+    if (!visible || !hasBusySession) return
 
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [sessions])
+  }, [sessions, visible])
 
   const sessionMap = useMemo(() => new Map(sessions.map(session => [session.id, session])), [sessions])
 
@@ -372,12 +350,11 @@ export default function SystemView({
     totalOutputTokens: globalSummary.outputTokens,
     cost: globalSummary.cost,
   }
-  const agentCount = agentRegistry.length || summary.agentCount
 
   const visibleSessions = useMemo(
-    () => filterArchitectureSessions(sessions, statusFilter, searchQuery, { nodeId: nodeFilter, model: modelFilter })
+    () => filterArchitectureSessions(sessions, statusFilter, searchQuery, { nodeId: nodeFilter, model: modelFilter, masterOffered })
       .sort((left, right) => (right.lastMessageTime || 0) - (left.lastMessageTime || 0) || left.id.localeCompare(right.id)),
-    [sessions, statusFilter, searchQuery, nodeFilter, modelFilter],
+    [sessions, statusFilter, searchQuery, nodeFilter, modelFilter, masterOffered],
   )
   const nodeSessionCounts = useMemo(() => new Map(nodeCounts.map(item => [item.node, Number(item.count) || 0])), [nodeCounts])
   const modelOptions = useMemo(() => {
@@ -397,9 +374,9 @@ export default function SystemView({
   // Loaded Sessions per effective Node, counted once per Session list change.
   const loadedNodeCounts = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const session of sessions) { const nodeId = getArchitectureSessionNodeId(session); counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
+    for (const session of sessions) { const nodeId = getArchitectureSessionNodeId(session, masterOffered); if (nodeId) counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
     return counts
-  }, [sessions])
+  }, [sessions, masterOffered])
 
   const nodeMap = useMemo(() => new Map(displayNodes.map(node => [node.id, node])), [displayNodes])
   // Where Agents start: the installation default and each Agent's own start Node.
@@ -415,7 +392,8 @@ export default function SystemView({
   const inspectedParent = inspectedParentId ? sessionMap.get(inspectedParentId) || null : null
   const inspectedChildren = inspectedSession ? childrenMap.get(inspectedSession.id) || [] : []
   const inspectedChildTotal = inspectedSession ? childTotals.get(inspectedSession.id) ?? inspectedChildren.length : 0
-  const inspectedNode = inspectedSession ? nodeMap.get(getArchitectureSessionNodeId(inspectedSession)) || null : null
+  const inspectedNodeId = inspectedSession ? getArchitectureSessionNodeId(inspectedSession, masterOffered) : null
+  const inspectedNode = inspectedNodeId ? nodeMap.get(inspectedNodeId) || null : null
 
   const loadSessionRelationships = (sessionId: string, increment = 10) => {
     const targets = new Map(branchTargetsRef.current)
@@ -467,10 +445,9 @@ export default function SystemView({
     await loadAgentRegistry(); await onAgentsChanged?.()
   }
 
-  const openAgentMemory = (memoryRoot: string, filePath?: string) => {
-    if (onOpenAgentMemory) { onOpenAgentMemory(memoryRoot, filePath); return }
-    const workspace = { nodeId: 'master', path: memoryRoot }
-    window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, workspace, filePath ? { openFile: { kind: 'openFile', nodeId: 'master', path: filePath } } : undefined).toString(), '_blank', 'noopener,noreferrer')
+  const openAgentMemory: OpenInCode = (workspace, filePath) => {
+    if (onOpenAgentMemory) { onOpenAgentMemory(workspace, filePath); return }
+    window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, workspace, filePath ? { openFile: { ...workspace, kind: 'openFile', cwd: workspace.agentFiles ? workspace.path : undefined, path: filePath } } : undefined).toString(), '_blank', 'noopener,noreferrer')
   }
 
   const saveRegistryAgent = async (agentId: string, changes: AgentRegistryChanges) => {
@@ -529,31 +506,20 @@ export default function SystemView({
   // Creates the empty installation additions file through Code's file route, then opens it.
   const createInstallationPrompt = async () => {
     if (!installationPrompt) return
-    const params = new URLSearchParams({ nodeId: 'master', path: installationPrompt.path, create: 'true', overwrite: 'false' })
+    const target = installationLocation(installationPrompt.path, agentFiles)
+    const params = new URLSearchParams({ ...(target.workspace.agentFiles ? { agentFiles: target.path } : { nodeId: 'master', path: target.path }), create: 'true', overwrite: 'false' })
     const response = await fetch(`${API_BASE_PATH}/vscode-web/fs/write-file?${params}`, { method: 'PUT', body: new Uint8Array() })
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}))
       // Created meanwhile by someone else: open it as it is.
       if (payload.code !== 'FileExists') throw new Error(payload.message || payload.error || t('system.agents.error.createFile', { status: response.status }))
     }
-    await loadAgentRegistry()
-    openAgentMemory(installationPrompt.path.replace(/[\\/][^\\/]*$/, ''), installationPrompt.path)
+    // Both creation and FileExists establish the target. Opening it must not wait for a
+    // second request to list the tenant's Agents.
+    setInstallationPrompt({ ...installationPrompt, exists: true })
+    openAgentMemory(target.workspace, target.path)
   }
-  const tabClass = (active: boolean, kind = 'foxwarm-system-tab', touch = false) => `${kind} shrink-0 whitespace-nowrap rounded-md font-medium ${touch ? 'min-h-9 px-3.5 text-[13px]' : 'px-3 py-1 text-xs'} ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
-
-  const sectionTabs = (
-    <div ref={sectionTabsRef} className={phone ? 'mobile-system-tabs -mx-4 overflow-x-auto px-4' : undefined}>
-      <div className={`inline-flex rounded-lg border border-fw-border bg-fw-section p-0.5 ${phone ? 'mobile-glass-surface' : ''}`} role="tablist">
-        {SYSTEM_SECTIONS.filter(item => item.id !== 'webhooks' || section === 'webhooks' || webhookList.webhooks.length > 0).map(item => (
-          <button key={item.id} type="button" role="tab" aria-selected={section === item.id} data-active={section === item.id} data-system-tab={item.id} onClick={() => setSection(item.id)} className={tabClass(section === item.id, 'foxwarm-system-tab', phone)}>{t(item.label)}</button>
-        ))}
-      </div>
-    </div>
-  )
-  const headerBadges = summary.managedCount > 0 || nodeTargetsError ? <>
-    {summary.managedCount > 0 ? renderMetaBadge(t('system.header.managed', { count: summary.managedCount }), 'active') : null}
-    {nodeTargetsError ? renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning') : null}
-  </> : null
+  const managedBadge = summary.managedCount > 0 ? renderMetaBadge(t('system.header.managed', { count: summary.managedCount }), 'active') : null
   const renderSessionInspector = () => (
   <SessionInspector
     session={inspectedSession}
@@ -570,7 +536,7 @@ export default function SystemView({
     extra={inspectedSession ? <>
       <SessionTimersSection key={inspectedSession.id} sessionId={inspectedSession.id} onShowTimers={showSessionTimers} />
       <section className="mt-4 flex items-center justify-between gap-2 border-t border-fw-border-muted pt-4" data-session-activity={inspectedSession.id}>
-        <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.activity')}</h3>
+        <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.activity')}</h3>
         <button type="button" onClick={() => showActivity({ sessionId: inspectedSession.id, tree: true })} className="text-xs font-medium text-fw-accent hover:underline" data-session-activity-open>{t('system.sessions.viewActivity')}</button>
       </section>
     </> : null}
@@ -578,15 +544,13 @@ export default function SystemView({
   )
   const sessionsHeaderRow = (
   <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-    <div className="inline-flex rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label={t('system.sessions.view')}>
-      <button type="button" aria-pressed={sessionsView === 'list'} data-sessions-view="list" data-active={sessionsView === 'list'} onClick={() => setSessionsView('list')} className={tabClass(sessionsView === 'list', 'foxwarm-system-view-tab')}>{t('system.sessions.view.list')}</button>
-      <button type="button" aria-pressed={sessionsView === 'timeline'} data-sessions-view="timeline" data-active={sessionsView === 'timeline'} onClick={() => setSessionsView('timeline')} className={tabClass(sessionsView === 'timeline', 'foxwarm-system-view-tab')}>{t('system.sessions.view.timeline')}</button>
-    </div>
+    <SegmentedControl label={t('system.sessions.view')} value={sessionsView} onChange={setSessionsView} attribute="data-sessions-view"
+      options={[{ value: 'list', label: t('system.sessions.view.list') }, { value: 'timeline', label: t('system.sessions.view.timeline') }]} />
     <div className="flex flex-wrap items-center gap-1 text-xs" data-system-summary="sessions">
       {sessionsSummary.map(item => (
         <button key={item.id} type="button" aria-pressed={sessionsView === 'list' && statusFilter === item.id}
           onClick={() => { setSessionsView('list'); setStatusFilter(statusFilter === item.id ? 'all' : item.id) }}
-          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-section text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
+          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
           {rich(item.label, { value: <strong className="font-semibold tabular-nums text-fw-text-strong">{item.value}</strong> })}
         </button>
       ))}
@@ -615,47 +579,56 @@ export default function SystemView({
   // The list holds a bounded window: say how much of it is shown and how much exists.
   const sessionLoadMore = (
     <>
-      <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-xs text-fw-text-muted" data-system-session-count>
+      {/* Only worth a line when the list doesn't show every Session. */}
+      {visibleSessions.length < summary.sessionCount ? <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-fw-small tabular-nums text-fw-text-muted" data-system-session-count>
         <span>{t('system.sessions.loadedCount', { count: sessions.length, visible: visibleSessions.length, total: summary.sessionCount })}</span>
-      </div>
-      {rootCursor ? <button type="button" onClick={() => { void replayArchitecture(rootTargetRef.current + 50, new Map(branchTargetsRef.current)) }} className="w-full border-t border-fw-border-muted px-3 py-2.5 text-sm font-medium text-fw-accent hover:bg-fw-section">{t('system.sessions.loadMoreRoots', { count: 50 })}</button> : null}
+      </div> : null}
+      {rootCursor ? <button type="button" onClick={() => { void replayArchitecture(rootTargetRef.current + 50, new Map(branchTargetsRef.current)) }} className="w-full border-t border-fw-border-muted px-3 py-2.5 text-sm font-medium text-fw-accent hover:bg-fw-hover">{t('system.sessions.loadMoreRoots', { count: 50 })}</button> : null}
     </>
   )
+  // New agent is the section's primary action; a new Session starts from an Agent's details.
   const agentToolbar = (
-    <div className="flex items-center gap-2">
-      <span className="text-xs text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentCount })}</span>
-      <AgentCreationMenu agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} compact onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
-    </div>
+    <>
+      <ManagementSectionActions>
+        <AgentCreationMenu kind="agent" agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} triggerLabel={t('agentCreation.title.agent')}
+          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
+      </ManagementSectionActions>
+      <span className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
+    </>
   )
   const inspectSessionFromSection = (sessionId: string) => sessionMap.has(sessionId) ? showSession(sessionId) : onSelectSession(sessionId)
-  // Sections whose list and details fill the pane and scroll separately when it is wide.
-  const splitSection = section === 'agents' || section === 'timers' || section === 'webhooks' || (section === 'sessions' && sessionsView === 'list')
-  const content = (
+  const renderSection = (section: SystemSection, phone: boolean) => (
     section === 'overview' ? (
-      <div className="pb-4"><SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={showAgent}
-        onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} /></div>
+      <div className="pb-4">
+        {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
+        <SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={showAgent}
+          onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} />
+      </div>
     ) : section === 'sessions' ? (
-      sessionsView === 'timeline' ? (
-        <div className="space-y-4 pb-4">
-          {sessionsHeaderRow}
-          <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionSequenceView currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
-        </div>
-      ) : (
-        <SystemSessionsList
-          phone={phone}
-          detailRequest={sessionDetailRequest}
-          toolbar={sessionToolbar}
-          sessions={visibleSessions}
-          selectedId={inspectedSessionId}
-          currentId={currentSession}
-          now={now}
-          nodeLabels={nodeLabels}
-          onSelect={inspectSession}
-          onOpen={onSelectSession}
-          footer={sessionLoadMore}
-          detail={renderSessionInspector()}
-        />
-      )
+      <>
+        {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
+        {sessionsView === 'timeline' ? (
+          <div className="space-y-4 pb-4">
+            {sessionsHeaderRow}
+            <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionSequenceView currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
+          </div>
+        ) : (
+          <SystemSessionsList
+            phone={phone}
+            detailRequest={sessionDetailRequest}
+            toolbar={sessionToolbar}
+            sessions={visibleSessions}
+            selectedId={inspectedSessionId}
+            currentId={currentSession}
+            now={now}
+            nodeLabels={nodeLabels}
+            onSelect={inspectSession}
+            onOpen={onSelectSession}
+            footer={sessionLoadMore}
+            detail={renderSessionInspector()}
+          />
+        )}
+      </>
     ) : section === 'agents' ? (
       <SystemAgents
         phone={phone}
@@ -665,6 +638,7 @@ export default function SystemView({
         sessions={sessions}
         nodes={nodeTargets}
         installDefaultNode={agentDefaultNode}
+        agentFiles={agentFiles}
         installationPrompt={installationPrompt}
         selectedId={selectedRegistryAgentId}
         onSelect={setSelectedRegistryAgentId}
@@ -672,7 +646,10 @@ export default function SystemView({
         onTabChange={setAgentTab}
         detailRequest={agentDetailRequest}
         toolbar={agentToolbar}
-        onCreateSession={agentId => { void createSessionFromRegistry(agentId) }}
+        onCreateSession={agentId => {
+          // A freeze made elsewhere can still refuse it; say so rather than fail silently.
+          createSessionFromRegistry(agentId).catch(error => window.alert(error instanceof Error && error.message ? error.message : t('system.agents.error.createSession')))
+        }}
         onInspectSession={showSession}
         onOpenSession={onSelectSession}
         onShowAgentSessions={showAgentSessions}
@@ -683,7 +660,15 @@ export default function SystemView({
         onDelete={deleteRegistryAgent}
       />
     ) : section === 'webhooks' ? (
-      <SystemWebhooks phone={phone} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
+      <>
+        {/* Webhooks are read-only here; they are defined in the config file. */}
+        <ManagementSectionActions>
+          <button type="button" data-webhooks-edit-config aria-label={t('management.webhooks.editConfig')} title={t('management.webhooks.editConfig')} onClick={() => setSection('config')} className="inline-flex items-center gap-1.5 rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover">
+            <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" /><span className="management-action-label">{t('management.webhooks.editConfig')}</span>
+          </button>
+        </ManagementSectionActions>
+        <SystemWebhooks phone={phone} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
+      </>
     ) : section === 'usage' ? (
       <div className="pb-4"><SystemUsage request={usageRequest} onOpenSession={onSelectSession} /></div>
     ) : section === 'activity' ? (
@@ -691,57 +676,23 @@ export default function SystemView({
     ) : section === 'timers' ? (
       <SystemTimers phone={phone} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
     ) : (
-      <SystemNodes nodes={nodeTargets} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
+      <>
+        {nodeTargetsError ? <ManagementSectionActions>{renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning')}</ManagementSectionActions> : null}
+        <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} onOpenConfig={() => setSection('config')} />
+      </>
     )
   )
 
-  // Phones use the mobile page frame: a floating header with Back, the title and the section
-  // switch, over content that scrolls beneath it and clears the bottom safe area. Both frames
-  // share one element tree with `content` at the same position, so crossing the phone
-  // breakpoint restyles the page without remounting the open section, its modals or its state.
-  return (
-    <div className={phone ? 'mobile-page-root mobile-system-page h-full min-h-0 overflow-hidden bg-fw-canvas' : 'flex h-full min-h-0 flex-col overflow-hidden bg-fw-canvas'} data-system-section={section}>
-      {phone ? (
-        <MobilePageHeader title={t('system.title')}
-          leading={onBack ? <button type="button" onClick={onBack} aria-label={t('common.back')} className="mobile-header-circle"><ArrowLeft size={20} /></button> : null}
-          actions={headerBadges ? <div className="flex flex-wrap justify-end gap-1">{headerBadges}</div> : null}>
-          {sectionTabs}
-        </MobilePageHeader>
-      ) : null}
-      <div className={phone ? 'h-full overflow-y-auto overflow-x-hidden px-4' : 'mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 pt-4 md:px-5 md:pt-5 lg:px-6 lg:pt-6'} data-system-scroll={phone ? '' : undefined}>
-        {phone ? null : (
-          <header className="mb-4 shrink-0">
-            <WorkbenchHeaderDragArea className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex items-center gap-3">
-                {tabHeader ? <WorkbenchTabClose className="inline-flex items-center justify-center rounded-lg p-2 text-fw-text hover:bg-fw-hover" /> : onBack ? (
-                  <button onClick={onBack} className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-section px-3 py-1.5 text-sm text-fw-text hover:bg-fw-hover md:hidden">
-                    <ArrowLeft className="h-4 w-4" /> {t('common.back')}
-                  </button>
-                ) : null}
-                <WorkbenchTabIcon className="flex h-10 w-10 items-center justify-center rounded-xl bg-fw-text-strong text-fw-surface"><Network className="h-5 w-5" /></WorkbenchTabIcon>
-                <div>
-                  <h1 className="text-2xl font-bold text-fw-text-strong">{t('system.title')}</h1>
-                  <p className="mt-0.5 text-sm text-fw-text-muted">{t(SECTION_SUBTITLES[section])}</p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-fw-text-muted">
-                {headerBadges}
-                <WorkbenchPaneControls />
-              </div>
-            </WorkbenchHeaderDragArea>
-            <nav className="mt-4 flex items-center gap-1 border-b border-fw-border-muted pb-3" aria-label={t('system.sections')}>
-              {sectionTabs}
-            </nav>
-          </header>
-        )}
-        {/* On desktop the header stays put; the section scrolls below it, or fills it and scrolls
-            its list and details separately. Phones scroll the whole page. The same elements
-            render on both, so crossing the breakpoint keeps the section and its modals mounted. */}
+  // Desktop sections scroll below the section header, or fill it and scroll their list and
+  // details separately. Phones scroll the whole page beneath the floating page header.
+  return <>{targets.map(({ section, phone, render }) => {
+    const split = section === 'agents' || section === 'timers' || section === 'webhooks' || (section === 'sessions' && sessionsView === 'list')
+    return render(
+      <div className={phone ? 'h-full overflow-y-auto overflow-x-hidden px-4' : 'mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 pt-4'} data-system-section={section} data-system-scroll={phone ? '' : undefined}>
         <div className={phone ? '' : 'min-h-0 flex-1 overflow-y-auto'} data-system-scroll={phone ? undefined : ''}>
-          <div className={!phone && splitSection ? 'h-full pb-4' : ''}>{content}</div>
+          <div className={!phone && split ? 'h-full pb-4' : ''}>{renderSection(section, phone)}</div>
         </div>
-      </div>
-    </div>
-  )
-
+      </div>,
+    )
+  })}</>
 }

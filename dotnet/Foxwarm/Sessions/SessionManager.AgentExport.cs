@@ -85,8 +85,9 @@ internal sealed partial class SessionManager
             );
         if (!agents.Exists(name))
             throw new InvalidDataException($"Agent '{name}' does not exist.");
-        var folder = agents.SourceDirectory(name);
-        var output = AgentExportFiles.Destination(destination, root, folder);
+        var source = AuthorizationPaths.CanonicalPotential(root);
+        var folder = AgentExportFiles.ResolveParent(agents.SourceDirectory(name));
+        var output = AgentExportFiles.Destination(destination, source, folder);
         var lane = transferLanes.GetOrAdd(name, _ => new(1, 1));
         await lane.WaitAsync(token);
         try
@@ -136,7 +137,7 @@ internal sealed partial class SessionManager
                     token
                 );
             }
-            var run = new AgentExport(root, folder, name, output, journal, token);
+            var run = new AgentExport(source, folder, name, output, journal, token);
             void RequireCreatorPolicy()
             {
                 var restrictedAncestors = agents
@@ -212,24 +213,30 @@ internal sealed partial class SessionManager
         }
     }
 
-    internal async Task UnfreezeAgentAsync(string name, CancellationToken token)
+    internal async Task UnfreezeAgentAsync(string name, CancellationToken token, bool wait = true)
     {
         AgentCatalog.ValidateName(name);
         var lane = transferLanes.GetOrAdd(name, _ => new(1, 1));
-        await lane.WaitAsync(token);
+        if (!await lane.WaitAsync(wait ? Timeout.Infinite : 0, token))
+            throw new TransferError(409, "busy", "An export is in progress for this Agent.");
         try
         {
-            await agents.SetTransferFreezeAsync(name, null);
-            foreach (
-                var owner in sessions.Values.Where(o =>
-                    o.Agent == name && o.Registry.HasRunnableWork(o.Entry)
-                )
-            )
-                owner.Registry.Trigger(owner.Id);
+            await ReleaseTransferFreezeAsync(name);
         }
         finally
         {
             lane.Release();
         }
+    }
+
+    private async Task ReleaseTransferFreezeAsync(string name)
+    {
+        await agents.SetTransferFreezeAsync(name, null);
+        foreach (
+            var owner in sessions.Values.Where(o =>
+                o.Agent == name && o.Registry.HasRunnableWork(o.Entry)
+            )
+        )
+            owner.Registry.Trigger(owner.Id);
     }
 }

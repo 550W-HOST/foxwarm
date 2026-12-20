@@ -161,6 +161,26 @@ public sealed partial class OperationRulesTests
     }
 
     [Fact]
+    public void Sharing_requires_an_unconditional_cross_session_grant_through_every_layer()
+    {
+        bool Warn(params ToolAuthorizationPolicy[] layers) =>
+            ToolAuthorizationEvaluation.UnrestrictedSessionAccess(layers, Request("node", "exec", targetNode: null));
+        var open = Yaml("rules: []");
+        var viewOnly = Yaml("defaultAction: deny\nrules:\n- {op: session.view, action: allow}");
+        var sendOnly = Yaml("defaultAction: deny\nrules:\n- {tool: send_to_session, action: allow}");
+        Assert.True(Warn(open));
+        Assert.True(Warn(open, sendOnly));
+        Assert.False(Warn(viewOnly, sendOnly));
+        Assert.False(Warn(open, Yaml("""
+            rules:
+            - {op: session.view, targetSession: {session: {self: true}}, action: allow}
+            - {tool: recall, args: {sessionId: {equals: alpha-main}}, action: allow}
+            - {op: session.send, action: deny}
+            """)));
+        Assert.True(Warn(Yaml("defaultAction: deny\nrules:\n- {op: history.read, action: allow}")));
+    }
+
+    [Fact]
     public void Unresolved_resources_never_reach_an_allow_they_cannot_decide()
     {
         // The Session target does not exist: a rule testing it cannot decide, and no default

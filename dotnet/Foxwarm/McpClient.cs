@@ -13,6 +13,7 @@ namespace Foxwarm;
 internal sealed partial class McpClient : IAsyncDisposable
 {
     private readonly McpConfiguration configuration;
+    internal int MaxResponseBytes { get; set; } = 64 * 1024 * 1024;
     internal McpOAuthService OAuth { get; }
     private readonly object lifecycle = new();
     private readonly Dictionary<long, Task> operations = [];
@@ -20,16 +21,26 @@ internal sealed partial class McpClient : IAsyncDisposable
     private long nextOperation;
     private bool closed;
 
-    internal McpClient(string root, string? publicBaseUrl = null, string? configPath = null)
+    internal McpClient(
+        // The runtime's policy; file mode passes EgressPolicy.Unguarded.
+        Foxwarm.Net.EgressPolicy egress,
+        string root,
+        string? publicBaseUrl = null,
+        string? configPath = null,
+        Foxwarm.Storage.IStateDocuments? documents = null,
+        Foxwarm.Storage.IConfigDocumentStore? configDocuments = null
+    )
     {
-        configuration = new(root, configPath);
+        configuration = configDocuments is null ? new(root, configPath) : new(configDocuments);
         OAuth = new(
             root,
             publicBaseUrl,
             configuration.Get,
             name => configuration.Snapshot()[name] as JsonObject,
             FenceServer,
-            shutdown.Token
+            shutdown.Token,
+            documents: documents,
+            egress: egress
         );
     }
 
@@ -329,14 +340,8 @@ internal sealed partial class McpClient : IAsyncDisposable
                         async (client, config, requestToken) =>
                         {
                             var tools = new List<JsonObject>();
-                            await foreach (var page in ListToolPagesAsync(client, requestToken, perPageDeadline: true))
-                                tools.AddRange(
-                                    page.Tools.Select(tool =>
-                                        JsonSerializer
-                                            .SerializeToNode(tool, McpJsonUtilities.DefaultOptions)!
-                                            .AsObject()
-                                    )
-                                );
+                            await foreach (var tool in ListDiscoveredToolsAsync(server, client, requestToken, perPageDeadline: true))
+                                tools.Add(tool);
                             // A Session's discovery is the server's last observed outcome.
                             if (external is null)
                                 RecordObservation(server, revision, true, null, tools.Count);
@@ -360,13 +365,19 @@ internal sealed partial class McpClient : IAsyncDisposable
             cancellationToken
         );
 
-    private static async IAsyncEnumerable<ListToolsResult> ListToolPagesAsync(
+    private static async IAsyncEnumerable<JsonObject> ListDiscoveredToolsAsync(
+        string name,
         SdkClient client,
         [EnumeratorCancellation] CancellationToken token,
         bool perPageDeadline = false
     )
     {
         string? cursor = null;
+        int count = 0, pages = 0;
+        long bytes = 0;
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        var toolType = McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(Tool));
+        InvalidDataException DiscoveryLimit() => new($"The response from {name} was too large to process.");
         do
         {
             // Ordinary discovery uses the Source SDK deadline per page. Setup checks
@@ -385,8 +396,22 @@ internal sealed partial class McpClient : IAsyncDisposable
             {
                 throw new TimeoutException("MCP tool discovery timed out.");
             }
-            yield return page;
+            if (page.Tools.Count > 8192 - count) throw DiscoveryLimit();
+            count += page.Tools.Count;
+            foreach (var tool in page.Tools)
+            {
+                var encoded = JsonSerializer.SerializeToUtf8Bytes(tool, toolType);
+                bytes += encoded.Length;
+                if (bytes > 32 * 1024 * 1024) throw DiscoveryLimit();
+                yield return JsonNode.Parse(encoded)!.AsObject();
+            }
             cursor = page.NextCursor;
+            ++pages;
+            if (cursor is not null)
+            {
+                bytes += System.Text.Encoding.UTF8.GetByteCount(cursor);
+                if (pages >= 128 || bytes > 32 * 1024 * 1024 || !cursors.Add(cursor)) throw DiscoveryLimit();
+            }
         } while (cursor is not null);
     }
 
@@ -541,7 +566,7 @@ internal sealed partial class McpClient : IAsyncDisposable
         return true;
     }
 
-    private static JsonNode? NormalizeResult(JsonNode? value)
+    internal static JsonNode? NormalizeResult(JsonNode? value)
     {
         if (value is not JsonObject obj)
             return value;

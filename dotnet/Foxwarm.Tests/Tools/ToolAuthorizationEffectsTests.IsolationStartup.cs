@@ -8,7 +8,7 @@ namespace Foxwarm.Tests;
 public sealed partial class ToolAuthorizationEffectsTests
 {
     private static JsonObject Row(SessionManager manager, string agent = "alpha") =>
-        manager.AgentMetadata[agent]!.AsObject();
+        manager.AgentMetadataSnapshot[agent]!.AsObject();
 
     private static string? CurrentNode(SessionOwner owner) =>
         owner.Entry.WithState(state => SessionWait.Text(state.AuthorityEnvelope["currentNode"]));

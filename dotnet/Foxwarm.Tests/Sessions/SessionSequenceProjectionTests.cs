@@ -120,7 +120,7 @@ public sealed class SessionSequenceProjectionTests
 
         var projection = new SessionSequenceProjection(
             new SessionRuntime(f.Manager),
-            f.Manager.ArchiveDatabase
+            f.Manager.Storage.Archive
         );
         var result = projection.BuildPage(new(), null);
         var links = Objects(result["links"])

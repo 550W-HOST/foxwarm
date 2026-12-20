@@ -41,7 +41,7 @@ Owns durable raw-message and block archives, lineage, the optional Vector derive
 
 ## WebUI expansion
 
-The WebUI block endpoint expands exactly one layer into structured timeline messages. A block backed by lower-level blocks returns child CTX-BLOCK messages; a message-backed/L1 block returns raw archive messages. Parent and immediate source records are loaded once and shared by structured output plus the compatible text formatter. Expansion is local read-only UI state and never changes history, queue, or broadcasts.
+The WebUI block endpoint expands exactly one layer into structured timeline messages. A block backed by lower-level blocks returns child CTX-BLOCK messages; a message-backed/L1 block returns raw archive messages. Expanded messages keep their `__meta` model, usage and timing attribution, so the nested timeline shows the same request usage badge as active history. Parent and immediate source records are loaded once and shared by structured output plus the compatible text formatter. Expansion is local read-only UI state and never changes history, queue, or broadcasts.
 
 ## Modules and units
 
@@ -109,6 +109,8 @@ The slice's original prohibition on bootstrap opening, live Archive reads, sched
 The canonical product contract is [Conversation and history](../behaviors/conversation-and-history.md#conversation-is-an-active-backed-projection), including active/CTX representation, preserved-row deletion, clear, independent source/render selection, bounded reading, and context/statistics boundaries. This stable anchor owns the retrieval and synchronization mechanisms below, not a second set of product rules.
 
 `GET /api/sessions/:sessionId/history/continuous` reuses the normal live Session/alias/access-identity authorization boundary and supports one exclusive `beforeSeq` or `afterSeq` anchor. It uses effective alias/cumulative fork caps without Vector. The SessionRuntime snapshot supplies a sequence upper bound for both Main-local and Worker-owned paths. That bound is not a publication watermark or a strict committed snapshot: allocation and an unrelated authority save can interleave before append publication under the existing Main-local guarantees. Archive pages never advance the browser's trusted realtime frontier. No transaction, persistent watermark, Archive deletion, or second runtime subscription is added.
+
+[Windowed ACP Chat](../units/webui-chat.md#windowed-acp-history) uses these cursors for surviving transcript pages and reconciles the recent tail separately. The native projection below uses CTX membership.
 
 One mounted synchronization owner retains an immutable-original cache across active compaction/pruning and overlays optimistic/queue/draft state separately. Every Archive request journals concurrent canonical deltas and merges the now-contiguous suffix after arrival; success clears the journal, while failure retains live continuity and retry evidence. Earlier/later pages merge rather than replace loaded originals. Active snapshots cannot rewrite this cache or bridge an unloaded gap; only published canonical deltas extend its contiguous suffix. A bounded catch-up after an active snapshot can leave explicit newer-page continuation. The renderer receives separate active authority and projected display arrays. Initial settings map the independent `historyMode` and `timelineView` axes; fetching/cache ownership consumes only the former.
 

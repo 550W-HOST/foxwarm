@@ -133,8 +133,9 @@ internal static class ArchiveControlTools
         var first = Number(args["startId"]);
         var last = Number(args["endId"]);
         var blocks = archive.ReadEffectiveBlocksNumericRange(first, last);
+        var zone = manager.Clock.Zone;
         var items = blocks
-            .Select(block => ArchiveContextReader.BlockItem(block, archive.CanonicalSessionId))
+            .Select(block => ArchiveContextReader.BlockItem(block, archive.CanonicalSessionId, zone))
             .ToArray();
         var renderer = new ContextPreviewRenderer(args, 1000);
         var output = renderer.RenderItems(
@@ -166,8 +167,9 @@ internal static class ArchiveControlTools
         };
 
         var targetId = manager.ResolveSessionReference(source, SessionGoal.Trim(requested));
+        using var use = await manager.UseExistingAsync(targetId, token);
         var target =
-            await manager.GetExistingAsync(targetId, token)
+            use?.Owner
             ?? throw new InvalidDataException(
                 $"Session `{SessionGoal.Trim(requested)}` not found."
             );
@@ -204,7 +206,7 @@ internal static class ArchiveControlTools
 
     private static async Task<(
         string SessionId,
-        SqliteArchiveMessageStore Archive
+        IArchiveSession Archive
     )> AuthorizeArchiveAsync(
         SessionManager manager,
         SessionOwner source,

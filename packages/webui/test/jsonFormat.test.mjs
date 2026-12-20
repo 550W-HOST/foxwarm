@@ -49,4 +49,3 @@ test('formatting stops at its output budget instead of growing with the square o
   assert.equal(formatJson('[[1]]', 2, 8), null)
   assert.equal(formatJson('[[1]]', 2, 100), '[\n  [\n    1\n  ]\n]')
 })
-

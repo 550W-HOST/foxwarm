@@ -34,6 +34,8 @@ const zh: Translation<typeof en> = {
   'chat.history.showingLatest': '显示最近 {visible} 条消息。向上滚动可加载更早的 {count} 条消息。',
   'chat.history.earlierFailed': '无法加载更早的消息。',
   'chat.history.loading': '正在加载消息…',
+  'chat.empty.desktop': '说说要做什么。也可以把文件拖到这里，或直接粘贴图片。',
+  'chat.empty.mobile': '说说要做什么。',
   'chat.history.failed': '无法加载消息。',
   'chat.history.scrollUp': '向上滚动查看更早的消息。',
   'chat.history.loadEarlier': '加载更早的消息',
@@ -56,11 +58,8 @@ const zh: Translation<typeof en> = {
   'chat.control.checkState': '请先检查会话状态再重试。',
   'chat.control.commandFailed': '命令失败（{status}）',
   'chat.control.requestFailed': '请求未能完成。',
-  'chat.error.uploadAttachment': '错误：{error}',
-  'chat.error.uploadAttachmentFallback': '无法上传附件',
-  'chat.send.notConfirmed': '消息未确认',
   'chat.send.draftKept': '草稿已保留。',
-  'chat.send.failed': '无法发送消息',
+  'chat.send.notSent': '消息未发送',
   'chat.queue.alreadyDispatched': "这条消息已发送给模型，无法更改或移除。",
   'chat.queue.changeFailed': '无法更改排队消息',
   'chat.queue.changeFailedStatus': '请求失败（{status}）',
@@ -87,6 +86,8 @@ const zh: Translation<typeof en> = {
   'chat.sentVersion.known': '已知值',
   'chat.debug.partial': '部分调试信息不可用。',
   'chat.debug.refreshFailed': '无法刷新调试信息',
+  'chat.codeLaunch.chooseNode': '选择要在 Code 中打开的节点。',
+  'chat.codeLaunch.noNodes': '没有可用的节点。',
 }
 
 export default zh

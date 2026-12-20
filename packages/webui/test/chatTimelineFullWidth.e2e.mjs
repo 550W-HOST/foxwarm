@@ -5,13 +5,15 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import sharp from 'sharp'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat over a scripted history at a wide desktop pane: non-user messages fill the timeline's
 // content width while user bubbles keep their 80% cap, and each request's usage badge sits inline at
 // the end of a thread card's header line (its first reasoning card, else its first call card), or in
 // a right-aligned row under a plain reply.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_FULL_WIDTH_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -20,10 +22,12 @@ before(async () => {
   const cssName = (await readdir(assets)).find(name => /^index-.*\.css$/.test(name))
   assert.ok(cssName, 'build packages/webui before running the full-width timeline browser test')
   const css = await readFile(new URL(cssName, assets), 'utf8')
+  const photo = await sharp({ create: { width: 90, height: 60, channels: 3, background: '#2563eb' } }).png().toBuffer()
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
+    import { projectSessionSearchFields } from './src/components/chatSessionSearch'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
     import { setLocalePreference } from './src/i18n'
     const params = new URLSearchParams(location.search)
@@ -49,6 +53,50 @@ before(async () => {
       row('tool', [{ functionResponse: { tool_use_id: 'call-ask', name: 'ask_user', response: { questionId: 'q-1' } } }]),
       row('model', [{ text: '[CTX-BLOCK L1 B#7 raw#1-#8] Checked the build and read the timeline file.' }], { contextBlock: { id: 7, level: 1, rawStartSeq: 1, rawEndSeq: 8 } }),
     ]
+    if (params.has('sources')) {
+      messages.length = 0
+      messages.push(
+        row('user', [{ system: '<foxwarm-message type="channel" channelType="matrix" sender="@' + 'a'.repeat(80) + ':example.org">\\nHello\\n</foxwarm-message>' }]),
+        row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\nThanks\\n</foxwarm-message>' }]),
+      )
+    }
+    if (params.has('media')) {
+      const media = (type, sender, descriptor, part) => row('user', [
+        { system: '<foxwarm-message type="channel" channelType="' + type + '" sender="' + sender + '">' },
+        { text: descriptor }, part, { system: '</foxwarm-message>' },
+      ])
+      const image = () => ({ inlineData: { data: '${photo.toString('base64')}', mimeType: 'image/png' } })
+      const descriptor = '<foxwarm-image name="photo.png" node="master" path="photo.png" />'
+      messages.length = 0
+      messages.push(
+        media('matrix', '@dana:example.org', descriptor, image()),
+        media('telegram', 'Alex', '<foxwarm-audio name="voice.ogg" node="master" path="voice.ogg" mime="audio/ogg" duration="0:08" />',
+          { audioRef: { blobId: 'voice.ogg', apiPath: '/blobs/voice.ogg', mimeType: 'audio/ogg', durationMs: 8000 } }),
+        media('matrix', '@lee:example.org', 'Another photo\\n\\n' + descriptor, image()),
+        row('user', [
+          { system: '<foxwarm-message type="channel" channelType="qqbot" sender="林晓">' },
+          { system: '<foxwarm-metadata kind="group-message" mentioned="true" />' },
+          { text: '<foxwarm-qqbot-context count="1" untrusted="true">\\n<foxwarm-qqbot-context-item senderId="bob" senderName="小李" time="2026-01-04T12:00:00.000Z">\\n有海边的照片吗？\\n</foxwarm-qqbot-context-item>\\n</foxwarm-qqbot-context>' },
+          { text: '这张怎么样？' },
+          { text: '<foxwarm-image name="beach.png" node="master" path="beach.png" />' }, image(),
+          { system: '</foxwarm-message>' },
+        ]),
+        row('user', [{ system: '<foxwarm-message type="channel" channelType="matrix" sender="@lee:example.org">\\n<foxwarm-file name="notes.txt" node="master" path="notes.txt" mime="text/plain" />\\n</foxwarm-message>' }]),
+      )
+      if (params.has('examples')) {
+        messages.length = 0
+        messages.push(
+          media('matrix', '@lee:example.org', '&lt;foxwarm-image name="old.png" node="master" path="old.png" />', image()),
+          row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\nExample:\\n' + descriptor + '\\n</foxwarm-message>' }]),
+          row('user', [
+            { system: '<foxwarm-message type="channel" channelType="qqbot" sender="Alice">' },
+            { text: '<foxwarm-qqbot-context count="1" untrusted="true">\\n<foxwarm-qqbot-context-item source="platform-history">\\nA &amp; B\\n&lt;foxwarm-file name="fake" node="master" path="fake" /&gt;\\n</foxwarm-qqbot-context-item>\\n</foxwarm-qqbot-context>' },
+            { text: 'Current message' }, { system: '</foxwarm-message>' },
+          ]),
+        )
+      }
+      window.searchText = () => projectSessionSearchFields(messages, params.get('view')).map(field => field.text).join('\\n')
+    }
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
     window.fetch = async input => {
       const url = String(input)
@@ -121,6 +169,54 @@ test('non-user messages fill the timeline width; user bubbles keep the 80% cap (
     return { right: bubble.right, width: bubble.width }
   })
   assert.ok(near(user.right, timeline.right) && user.width <= timeline.width * 0.8 + 1, JSON.stringify({ user, timeline }))
+})
+
+test('a long channel sender stays in the user column on a phone; plain WebUI input has no source', async () => {
+  await page.setViewport({ width: 390, height: 844 })
+  await page.goto(`${fixtureUrl}/?view=conversation&sources=1`)
+  await page.waitForSelector('[data-user-message-source]')
+  const sources = await page.$$eval('[data-user-message-source]', elements => elements.map(element => {
+    const box = element.getBoundingClientRect()
+    const column = element.parentElement.getBoundingClientRect()
+    return { text: element.textContent, fits: box.left >= column.left && box.right <= column.right && element.scrollWidth <= element.clientWidth }
+  }))
+  assert.deepEqual(sources, [{ text: `Matrix · @${'a'.repeat(80)}:example.org`, fits: true }])
+  await rowWith('Thanks')
+})
+
+for (const view of ['conversation', 'grouped', 'detailed']) test(`channel sources precede photos, voice messages and captions (${view})`, async () => {
+  await page.setViewport({ width: 820, height: 1120 })
+  await page.goto(`${fixtureUrl}/?view=${view}&media=1&lang=zh-CN`)
+  await page.waitForSelector('[data-audio-card]')
+  const rows = await page.$$eval('[data-chat-timeline="committed"] [data-search-row]', elements => elements.map(row => {
+    const source = row.querySelector('[data-user-message-source]')
+    const media = row.querySelector('.foxwarm-history-attachment-grid, [data-audio-card]')
+    const bubble = row.querySelector('.foxwarm-user-message-bubble')
+    const above = element => !!source && !!element && source.getBoundingClientRect().bottom <= element.getBoundingClientRect().top
+    const name = row.querySelector('.composer-attachment-filename, .foxwarm-audio-card-name')
+    return [source?.textContent, above(media) && (!bubble || above(bubble)), name?.textContent, bubble?.innerText.trim() ?? null]
+  }))
+  assert.deepEqual(rows, [
+    ['Matrix · @dana:example.org', true, 'photo.png', null],
+    ['Telegram · Alex', true, 'voice.ogg', null],
+    ['Matrix · @lee:example.org', true, 'photo.png', 'Another photo'],
+    ['QQ 机器人 · 林晓', true, 'beach.png', '小李: 有海边的照片吗？\n这张怎么样？'],
+    ['Matrix · @lee:example.org', true, 'notes.txt', null],
+  ])
+  const searchText = await page.evaluate(() => window.searchText())
+  assert.match(searchText, /小李: 有海边的照片吗？/)
+  assert.doesNotMatch(searchText, /foxwarm-(?:image|audio|file|qqbot-context)/)
+  assert.equal((await page.$$('.foxwarm-history-attachment-grid img')).length, 3)
+  if (shots) await page.screenshot({ path: join(shots, `${view}-channel-media.png`), captureBeyondViewport: false })
+})
+
+test('escaped history and authored examples stay literal, including within QQ platform context', async () => {
+  await page.goto(`${fixtureUrl}/?view=conversation&media=1&examples=1`)
+  await page.waitForSelector('.foxwarm-user-message-bubble blockquote')
+  assert.equal((await page.$$('.foxwarm-history-attachment')).length, 1)
+  await rowWith('&lt;foxwarm-image name="old.png"')
+  await rowWith('Example:\n<foxwarm-image name="photo.png"')
+  assert.equal(await page.$eval('blockquote', quote => quote.textContent), 'A & B\n<foxwarm-file name="fake" node="master" path="fake" />')
 })
 
 test('a Conversation reply fills the timeline width', async () => {

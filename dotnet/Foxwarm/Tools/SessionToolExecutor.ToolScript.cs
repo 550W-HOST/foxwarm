@@ -24,8 +24,10 @@ internal sealed partial class SessionToolExecutor
         var descriptor = new JsonObject { ["source"] = resolved.Source, ["name"] = resolved.Name };
         if (resolved.Source == "mcp")
             descriptor["server"] = resolved.Server;
+        // An Agent-folder tool stays the endpoint's, on master too, where its ExecutionNode is
+        // master's.
         else if (resolved.Source == "node")
-            descriptor["nodeId"] = resolved.ExecutionNode;
+            descriptor["nodeId"] = resolved.AgentFolder ? AgentStorePaths.Endpoint : resolved.ExecutionNode;
         return descriptor;
     }
     internal bool Programmatic => scriptScope.Value is not null;
@@ -309,7 +311,7 @@ internal sealed partial class SessionToolExecutor
                 InvalidDataException? unknown = null;
                 try
                 {
-                    key = sessions.ToolScriptModelKey(hosted, model);
+                    key = sessions.ToolScriptModelKey(hosted, call);
                 }
                 catch (InvalidDataException error) when (model is { Length: > 0 })
                 {
@@ -331,7 +333,7 @@ internal sealed partial class SessionToolExecutor
                     )
                     : await sessions.RequestToolScriptModelAsync(
                         hosted,
-                        call.Prompt!,
+                        call,
                         key,
                         budget,
                         currentToken
@@ -458,6 +460,7 @@ internal sealed partial class SessionToolExecutor
             WaitScope = waitScope,
             Detach = detach,
             SourceSkill = skill,
+            Nested = nested,
             Grant = grant,
         };
         try

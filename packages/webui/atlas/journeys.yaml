@@ -1,0 +1,701 @@
+# Product atlas journeys: the user paths the atlas shows, in order.
+#
+# A journey is a user goal; its steps are the screens on the way. Journey IDs (J01...) and
+# step IDs are stable references shared by the atlas, the behavior docs and any reference
+# library of comparable products: rename a title freely, but keep an ID once published and
+# add new journeys or steps with new IDs.
+#
+# Each step lists its screenshot sources:
+#   tour: <name>          a tour script in tours/<name>.mjs that calls shot() for this step
+#   test: <file>          a browser e2e test under packages/webui/test; `shots` lists the
+#   shots: [<glob>...]    PNG names (without .png) it writes that belong to this step.
+#   mode: simple          optional: these PNGs show simple mode although their names don't say so.
+# A PNG goes to the first step whose patterns match it, so keep patterns of one test disjoint.
+# Tests that call shot() with this journey and step need no `shots` list. The atlas runs the
+# tours a selected journey lists, so list every tour that shoots a step.
+# `behaviors` names files in docs/code-index/behaviors/ (without .md).
+
+journeys:
+  - id: J01
+    slug: first-run
+    title: First run
+    titleZh: 首次运行
+    summary: Open a new installation, sign in, connect the first model and choose how to use Foxwarm.
+    behaviors: [configuration-and-activation, models-and-requests]
+    steps:
+      - id: sign-in
+        title: Sign in with the access token
+        titleZh: 用访问令牌登录
+        sources:
+          - tour: first-run
+          - test: login.e2e.mjs
+            shots: ['login-light-*', 'login-dark-*', 'login-pending']
+      - id: connect-model
+        title: Connect the first model
+        titleZh: 连接第一个模型
+        sources:
+          - tour: first-run
+      - id: provider-form
+        title: Fill in the provider connection
+        titleZh: 填写模型服务连接
+        sources:
+          - tour: first-run
+          - test: mainHostSetupModelConnections.e2e.mjs
+            shots: ['*']
+      - id: mode-choice
+        title: Choose simple or full mode
+        titleZh: 选择简洁或完整模式
+        sources:
+          - tour: first-run
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-first-run-choice']
+      - id: welcome
+        title: First conversation
+        titleZh: 第一个对话
+        sources:
+          - tour: first-run
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-simple-welcome']
+            mode: simple
+
+  - id: J02
+    slug: models
+    title: Models
+    titleZh: 模型
+    summary: Add model connections, pick the default model and switch the model of a conversation.
+    behaviors: [models-and-requests, configuration-and-activation]
+    steps:
+      - id: models-section
+        title: Models in Management
+        titleZh: 管理中心里的模型
+        sources:
+          - tour: management
+      - id: add-connection
+        title: Add a model connection
+        titleZh: 添加模型连接
+        sources:
+          - tour: management
+      - id: default-model
+        title: Choose the default model
+        titleZh: 设置默认模型
+        sources:
+          - tour: management
+      - id: model-picker
+        title: Switch a conversation's model
+        titleZh: 切换对话的模型
+        sources:
+          - tour: conversation
+          - test: mainHostModelPicker.e2e.mjs
+            shots: ['*']
+      - id: platform-models
+        title: Platform models and budget (hosted)
+        titleZh: 平台模型与额度（托管版）
+        sources:
+          - test: setupPlatformModels.e2e.mjs
+            shots: ['models-*']
+
+  - id: J03
+    slug: conversation
+    title: Conversation
+    titleZh: 对话
+    summary: Send a message, watch the reply stream, stop and continue, queue more input, attach files and answer questions.
+    behaviors: [messages-and-turns, execution-and-waiting, files-images-and-attachments, workbench-and-chat]
+    steps:
+      - id: compose
+        title: Write a message
+        titleZh: 写消息
+        sources:
+          - tour: conversation
+          - test: mainHostTextRedaction.e2e.mjs
+            shots: ['sent-version*']
+      - id: streaming
+        title: Reply streams in
+        titleZh: 回复流式输出
+        sources:
+          - tour: conversation
+      - id: reply
+        title: Finished reply with rich content
+        titleZh: 完成的回复（富文本）
+        sources:
+          - tour: conversation
+      - id: stop-continue
+        title: Stop a turn and continue
+        titleZh: 停止与继续
+        sources:
+          - tour: conversation
+      - id: send-failed
+        title: A message that could not be sent
+        titleZh: 消息没有发出去
+        sources:
+          - test: mainHostSendFailure.e2e.mjs
+            shots: ['send-failed-*']
+      - id: queued-input
+        title: Send more while the Agent works
+        titleZh: 工作中继续输入（排队）
+        sources:
+          - tour: conversation
+      - id: attachments
+        title: Attach files and images
+        titleZh: 附件与图片
+        sources:
+          - tour: conversation
+          - test: mainHostAudio.e2e.mjs
+            shots: ['*']
+      - id: question
+        title: Answer a question from the Agent
+        titleZh: 回答 Agent 的提问
+        sources:
+          - tour: conversation
+          - test: mainHostQuestionContext.e2e.mjs
+            shots: ['*']
+
+  - id: J04
+    slug: session-list
+    title: Session list and search
+    titleZh: 会话列表与搜索
+    summary: Find, create, pin and organize Sessions, browse child Sessions and search history.
+    behaviors: [sessions-and-agents, conversation-and-history]
+    steps:
+      - id: list
+        title: Session list
+        titleZh: 会话列表
+        sources:
+          - tour: sessions
+      - id: new-session
+        title: Start a new Session
+        titleZh: 新建会话
+        sources:
+          - tour: sessions
+      - id: row-menu
+        title: Pin, rename and other row actions
+        titleZh: 置顶、改名等行操作
+        sources:
+          - tour: sessions
+      - id: children
+        title: Child Sessions
+        titleZh: 子会话
+        sources:
+          - tour: sessions
+      - id: list-modes
+        title: Sort and group the list
+        titleZh: 列表排序与分组
+        sources:
+          - tour: sessions
+      - id: filter
+        title: Filter the list
+        titleZh: 筛选列表
+        sources:
+          - tour: sessions
+      - id: history-search
+        title: Search all history
+        titleZh: 搜索全部历史
+        sources:
+          - tour: sessions
+          - test: mainHostGlobalSearch.e2e.mjs
+            shots: ['*']
+          - test: mainHostSearchTab.e2e.mjs
+            shots: ['*']
+
+  - id: J05
+    slug: background-work
+    title: Background work and Tasks
+    titleZh: 后台工作与 Task
+    summary: Follow long-running commands, delegated child Sessions, Tasks and the live Overview.
+    behaviors: [collaboration-and-tasks, execution-and-waiting, persistence-and-recovery]
+    steps:
+      - id: running-command
+        title: A command running in the background
+        titleZh: 后台运行的命令
+        sources:
+          - tour: background
+          - tour: timeline
+      - id: delegation
+        title: Delegate to a child Session
+        titleZh: 委派给子会话
+        sources:
+          - tour: background
+      - id: tasks
+        title: Tasks
+        titleZh: Task 列表
+        sources:
+          - tour: background
+          - test: mainHostManagement.e2e.mjs
+            shots: ['tasks']
+      - id: overview
+        title: Live Overview of all work
+        titleZh: 实时总览
+        sources:
+          - tour: background
+          - test: mainHostOverview.e2e.mjs
+            shots: ['*']
+      - id: activity
+        title: Activity history
+        titleZh: 活动记录
+        sources:
+          - tour: background
+
+  - id: J06
+    slug: channels
+    title: Channels
+    titleZh: 接入聊天软件
+    summary: Connect a chat app, bind it to a Session and see messages from other apps.
+    behaviors: [channels-and-replies]
+    steps:
+      - id: channels-section
+        title: Channels in Management
+        titleZh: 管理中心里的渠道
+        sources:
+          - tour: management
+          - test: mainHostChannels.e2e.mjs
+            shots: ['channels-list-*']
+          - test: mainHostManagement.e2e.mjs
+            shots: ['channels']
+      - id: add-channel
+        title: Connect a chat app
+        titleZh: 接入聊天软件
+        sources:
+          - tour: management
+          - test: mainHostChannels.e2e.mjs
+            shots: ['channels-picker-*', 'channels-edit-*', 'channels-phone-*']
+      - id: channel-message
+        title: A message from another app
+        titleZh: 来自其他应用的消息
+        sources:
+          - tour: background
+
+  - id: J07
+    slug: memory
+    title: Memory
+    titleZh: 记忆
+    summary: See what an Agent remembers, edit it, and review the memory changes it proposes.
+    behaviors: [conversation-and-history, sessions-and-agents]
+    steps:
+      - id: memory-files
+        title: An Agent's memory files
+        titleZh: Agent 的记忆文件
+        sources:
+          - tour: agents
+      - id: edit-memory
+        title: Edit memory
+        titleZh: 修改记忆
+        sources:
+          - tour: agents
+      - id: memory-warning
+        title: Oversized memory warning
+        titleZh: 记忆过大提醒
+        sources:
+          - tour: background
+      - id: proposals
+        title: Review proposed memory and skill changes
+        titleZh: 审阅记忆与技能提议
+        sources:
+          - test: mainHostProposals.e2e.mjs
+            shots: ['*']
+      - id: compaction-recall
+        title: Compacted context and recall
+        titleZh: 上下文压缩与回忆
+        sources:
+          - tour: background
+          - test: mainHostContextThreshold.e2e.mjs
+
+  - id: J08
+    slug: agents
+    title: Agents, permissions and skills
+    titleZh: Agent、权限与技能
+    summary: Create an Agent, adjust what it may do, give it skills and move Agents between installations.
+    behaviors: [sessions-and-agents, nodes-workspaces-and-permissions]
+    steps:
+      - id: agents-section
+        title: Agents in Management
+        titleZh: 管理中心里的 Agent
+        sources:
+          - tour: agents
+      - id: create-agent
+        title: Create an Agent
+        titleZh: 创建 Agent
+        sources:
+          - tour: sessions
+      - id: agent-detail
+        title: An Agent's settings
+        titleZh: Agent 设置
+        sources:
+          - tour: agents
+          - test: mainHostAgentNames.e2e.mjs
+            shots: ['*']
+      - id: skills
+        title: Skills
+        titleZh: 技能
+        sources:
+          - tour: agents
+          - test: mainHostAgentSkills.e2e.mjs
+            shots: ['*']
+      - id: permissions
+        title: Tool permissions
+        titleZh: 工具权限
+        sources:
+          - tour: management
+          - tour: agents
+      - id: approval
+        title: Approve a tool call
+        titleZh: 审批工具调用
+        sources:
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-simple-approval-*']
+            mode: simple
+      - id: transfers
+        title: Export and import Agents
+        titleZh: 导出与导入 Agent
+        sources:
+          - test: mainHostAgentTransfers.e2e.mjs
+            shots: ['*']
+
+  - id: J09
+    slug: usage-cost
+    title: Usage and cost
+    titleZh: 用量与花费
+    summary: See what a turn cost, usage over time and remaining budget.
+    behaviors: [models-and-requests, collaboration-and-tasks]
+    steps:
+      - id: turn-usage
+        title: Usage of one turn
+        titleZh: 单轮用量
+        sources:
+          - tour: conversation
+          - test: mainHostTextRedaction.e2e.mjs
+            shots: ['turn-usage-popover']
+      - id: usage-section
+        title: Usage over time
+        titleZh: 用量统计
+        sources:
+          - tour: management
+          - test: mainHostTextRedaction.e2e.mjs
+            shots: ['usage-overview-redaction']
+      - id: platform-budget
+        title: Platform budget (hosted)
+        titleZh: 平台额度（托管版）
+        sources:
+          - test: setupPlatformModels.e2e.mjs
+            shots: ['*budget*', '*usage*']
+
+  - id: J10
+    slug: settings
+    title: Management and settings
+    titleZh: 管理中心与设置
+    summary: Find any setting from one Management Center, change appearance, notifications, secrets and configuration.
+    behaviors: [configuration-and-activation, workbench-and-chat]
+    steps:
+      - id: manage-home
+        title: Management Center
+        titleZh: 管理中心
+        sources:
+          - tour: management
+          - test: mainHostManagement.e2e.mjs
+            shots: ['overview', 'picker']
+      - id: manage-search
+        title: Search settings
+        titleZh: 搜索设置
+        sources:
+          - tour: management
+      - id: appearance
+        title: Appearance and language
+        titleZh: 外观与语言
+        sources:
+          - tour: management
+          - test: mainHostAppearance.e2e.mjs
+            shots: ['time-zone-*']
+      - id: notifications
+        title: Notifications
+        titleZh: 通知
+        sources:
+          - tour: management
+      - id: secrets
+        title: Secrets
+        titleZh: 密钥
+        sources:
+          - tour: management
+      - id: config
+        title: Configuration file
+        titleZh: 配置文件
+        sources:
+          - tour: management
+          - test: mainHostSetupEditorScroll.e2e.mjs
+            shots: ['*']
+
+  - id: J11
+    slug: mobile
+    title: On a phone
+    titleZh: 手机上
+    summary: The main paths on a 390 px phone screen.
+    behaviors: [workbench-and-chat]
+    steps:
+      - id: session-list
+        title: Session list
+        titleZh: 会话列表
+        sources:
+          - tour: mobile
+      - id: chat
+        title: Conversation
+        titleZh: 对话
+        sources:
+          - tour: mobile
+      - id: composer
+        title: Composer and attachments
+        titleZh: 输入框与附件
+        sources:
+          - tour: mobile
+      - id: manage-home
+        title: Manage
+        titleZh: 管理
+        sources:
+          - tour: mobile
+          - test: mainHostManagement.e2e.mjs
+            shots: ['phone-*']
+      - id: simple-mode
+        title: Simple mode on a phone
+        titleZh: 手机上的简洁模式
+        sources:
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-mobile']
+            mode: simple
+
+  - id: J12
+    slug: simple-full
+    title: Simple and full mode
+    titleZh: 简洁模式与完整模式
+    summary: One conversation with progress cards and a question dock, and the switch to the full workbench.
+    behaviors: [workbench-and-chat, collaboration-and-tasks]
+    steps:
+      - id: simple-home
+        title: Simple mode
+        titleZh: 简洁模式
+        sources:
+          - tour: simple
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-simple-page', '*-child-view', '*-finished-chip*']
+            mode: simple
+      - id: progress-cards
+        title: Progress of background work
+        titleZh: 后台工作进度卡
+        sources:
+          - tour: simple
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-simple-page-cards-dock']
+            mode: simple
+      - id: topics
+        title: Topics
+        titleZh: 话题
+        sources:
+          - tour: simple
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-topic-list-menu']
+            mode: simple
+      - id: switch-mode
+        title: Switch between modes
+        titleZh: 切换模式
+        sources:
+          - tour: simple
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-full-menu-switch', '*-phone-tools-switch']
+
+  - id: J13
+    slug: nodes
+    title: Nodes
+    titleZh: 远程执行节点
+    summary: Add a computer as a Node, choose where a Session runs and preview ports it serves.
+    behaviors: [nodes-workspaces-and-permissions]
+    steps:
+      - id: nodes-section
+        title: Nodes in Management
+        titleZh: 管理中心里的节点
+        sources:
+          - tour: management
+          - test: systemNodesMissing.e2e.mjs
+            shots: ['*']
+      - id: add-node
+        title: Add a Node
+        titleZh: 添加节点
+        sources:
+          - tour: management
+      - id: session-node
+        title: Choose a Session's Node
+        titleZh: 选择会话的节点
+        sources:
+          - tour: files
+      - id: ports-preview
+        title: Preview a port served on a Node
+        titleZh: 预览节点上的端口
+        sources:
+          - test: mainHostNodePreview.e2e.mjs
+            shots: ['*']
+          - test: nodePorts.e2e.mjs
+            shots: ['*']
+
+  - id: J14
+    slug: files-code
+    title: Files, Code and Terminal
+    titleZh: 文件、Code 与终端
+    summary: Open files the Agent mentions, review changes, edit in Code and use a terminal.
+    behaviors: [files-images-and-attachments, workbench-and-chat, nodes-workspaces-and-permissions]
+    steps:
+      - id: file-link
+        title: Open a file from the conversation
+        titleZh: 从对话打开文件
+        sources:
+          - tour: files
+          - test: mainHostFileViewer.e2e.mjs
+            shots: ['*']
+      - id: patch
+        title: Review a change
+        titleZh: 查看改动
+        sources:
+          - tour: timeline
+      - id: session-files
+        title: Session files panel
+        titleZh: 会话文件面板
+        sources:
+          - test: mainHostSessionPanel.e2e.mjs
+            shots: ['files-*']
+      - id: code
+        title: Code editor
+        titleZh: Code 编辑器
+        sources:
+          - tour: files
+      - id: terminal
+        title: Terminal
+        titleZh: 终端
+        sources:
+          - tour: files
+          - test: hostedTerminal.e2e.mjs
+            shots: ['*']
+
+  - id: J15
+    slug: tool-activity
+    title: Tool activity and timeline views
+    titleZh: 工具活动与时间线视图
+    summary: Read what the Agent did at three levels of detail, from the conversation to every tool call.
+    behaviors: [execution-and-waiting, messages-and-turns, conversation-and-history]
+    steps:
+      - id: conversation-view
+        title: Conversation view
+        titleZh: 对话视图
+        sources:
+          - tour: timeline
+          - test: chatTimelineFullWidth.e2e.mjs
+            shots: ['conversation-*']
+      - id: grouped-view
+        title: Grouped view
+        titleZh: 分组视图
+        sources:
+          - tour: timeline
+          - test: chatTimelineFullWidth.e2e.mjs
+            shots: ['grouped-*']
+      - id: detailed-view
+        title: Detailed view
+        titleZh: 详细视图
+        sources:
+          - tour: timeline
+          - test: chatTimelineFullWidth.e2e.mjs
+            shots: ['detailed-*']
+      - id: tool-card
+        title: A tool call, expanded
+        titleZh: 展开的工具卡片
+        sources:
+          - tour: timeline
+          - test: chatToolCardTitles.e2e.mjs
+            shots: ['*']
+          - test: mainHostToolImages.e2e.mjs
+            shots: ['*']
+      - id: errors
+        title: Errors, retries and interruptions
+        titleZh: 错误、重试与中断
+        sources:
+          - tour: timeline
+          - test: mainHostRetryNow.e2e.mjs
+            shots: ['*']
+          - test: mainHostSendFailure.e2e.mjs
+            shots: ['request-failed-*']
+
+  - id: J16
+    slug: workbench
+    title: Workbench layout
+    titleZh: 工作台布局
+    summary: Arrange Sessions and tools in tabs and split panes.
+    behaviors: [workbench-and-chat]
+    steps:
+      - id: tabs
+        title: Tabs
+        titleZh: 标签页
+        sources:
+          - tour: workbench
+      - id: split
+        title: Split panes
+        titleZh: 分栏
+        sources:
+          - tour: workbench
+          - test: mainHostManagement.e2e.mjs
+            shots: ['split']
+      - id: pane-menu
+        title: Pane actions
+        titleZh: 分栏操作
+        sources:
+          - tour: workbench
+          - test: mainHostPaneActions.e2e.mjs
+            shots: ['*']
+      - id: session-panel
+        title: Session side panel
+        titleZh: 会话侧栏
+        sources:
+          - tour: workbench
+          - test: mainHostSessionPanel.e2e.mjs
+            shots: ['wide-*', 'split-*', 'narrow-*', 'caps-*', 'frame-*', 'dock-card-in-panel']
+
+  - id: J17
+    slug: automation
+    title: Timers, webhooks and scripts
+    titleZh: 定时、Webhook 与脚本
+    summary: Schedule work, react to external events and run ToolScript programs.
+    behaviors: [automation-and-scheduled-work]
+    steps:
+      - id: timers
+        title: Timers
+        titleZh: 定时任务
+        sources:
+          - tour: management
+      - id: webhooks
+        title: Webhooks
+        titleZh: Webhook
+        sources:
+          - tour: management
+      - id: toolscript
+        title: A ToolScript run in the conversation
+        titleZh: 对话中的 ToolScript 运行
+        sources:
+          - tour: timeline
+
+  - id: J18
+    slug: accounts
+    title: Accounts and members
+    titleZh: 账户与成员
+    summary: Sign in with an account, invite members and manage a hosted instance.
+    behaviors: [configuration-and-activation]
+    steps:
+      - id: account-sign-in
+        title: Sign in with an account
+        titleZh: 账户登录
+        sources:
+          - test: login.e2e.mjs
+            shots: ['login-accounts-*', 'login-hosted-*']
+      - id: account-pages
+        title: Account pages
+        titleZh: 账户页面
+        sources:
+          - test: accountPages.e2e.mjs
+            shots: ['*']
+          - test: hostedAccounts.e2e.mjs
+            shots: ['*']
+      - id: members
+        title: Members of an instance
+        titleZh: 实例成员
+        sources:
+          - test: setupMembers.e2e.mjs
+            shots: ['*']

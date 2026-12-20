@@ -20,12 +20,7 @@ export default defineConfig({
       title: 'Foxwarm',
       description: 'Self-hosted AI agents with persistent sessions, tools, and optional nodes and channels.',
       favicon: '/favicon.svg',
-      logo: {
-        light: './src/assets/foxwarm-wordmark-light.svg',
-        dark: './src/assets/foxwarm-wordmark-dark.svg',
-        alt: 'Foxwarm',
-        replacesTitle: true
-      },
+      components: { SiteTitle: './src/components/DocsSiteTitle.astro' },
       customCss: ['@fontsource-variable/ibm-plex-sans/wght.css', '@fontsource/ibm-plex-mono/400.css', '@fontsource/ibm-plex-mono/500.css', './src/styles/diagram.css', './src/styles/docs.css'],
       social: [{ icon: 'github', label: 'GitHub', href: github }],
       editLink: { baseUrl: `${github}/edit/main/website/` },
@@ -37,6 +32,9 @@ export default defineConfig({
         zh: { label: '简体中文', lang: 'zh-CN' }
       },
       sidebar: [
+        { label: 'Foxwarm Cloud', items: [
+          { label: 'Using Foxwarm Cloud', translations: { 'zh-CN': '使用帮助' }, slug: 'docs/cloud' }
+        ] },
         { label: 'Get started', translations: { 'zh-CN': '开始' }, items: [
           { label: 'Overview', translations: { 'zh-CN': '概览' }, slug: 'docs' },
           { label: 'Quick start', translations: { 'zh-CN': '快速开始' }, slug: 'docs/quick-start' },
@@ -51,8 +49,10 @@ export default defineConfig({
         { label: 'Use Foxwarm', translations: { 'zh-CN': '使用' }, items: [
           { label: 'Delegate work', translations: { 'zh-CN': '委派与协作' }, slug: 'docs/delegation' },
           { label: 'Nodes', translations: { 'zh-CN': '节点' }, slug: 'docs/nodes' },
+          { label: 'Node previews', translations: { 'zh-CN': '节点预览' }, slug: 'docs/node-previews' },
+          { label: 'Use in Zed', translations: { 'zh-CN': '在 Zed 中使用' }, slug: 'docs/zed' },
           { label: 'Channels and group chats', translations: { 'zh-CN': '渠道与群聊' }, slug: 'docs/channels' },
-          { label: 'Tools, Skills, and MCP', translations: { 'zh-CN': '工具、Skill 和 MCP' }, slug: 'docs/tools-skills-mcp' },
+          { label: 'Tools, Skills, and MCP', translations: { 'zh-CN': '工具、技能和 MCP' }, slug: 'docs/tools-skills-mcp' },
           { label: 'Timers', translations: { 'zh-CN': '定时任务' }, slug: 'docs/timers' },
           { label: 'Webhooks', translations: { 'zh-CN': 'Webhook' }, slug: 'docs/webhooks' },
           { label: 'Using the WebUI', translations: { 'zh-CN': '使用 WebUI' }, slug: 'docs/webui' }
@@ -63,6 +63,7 @@ export default defineConfig({
         ] },
         { label: 'Operate', translations: { 'zh-CN': '运维' }, items: [
           { label: 'Data, upgrades, and backups', translations: { 'zh-CN': '数据、升级与备份' }, slug: 'docs/data-upgrades-backups' },
+          { label: 'Export and convert an Agent', translations: { 'zh-CN': '导出与转换 Agent' }, slug: 'docs/agent-transfers' },
           { label: 'Model options and routing', translations: { 'zh-CN': '模型选项与路由' }, slug: 'docs/model-options' },
           { label: 'Migrate from TypeScript', translations: { 'zh-CN': '从 TypeScript 版迁移' }, slug: 'docs/typescript-migration' },
           { label: 'FAQ', slug: 'docs/faq' }

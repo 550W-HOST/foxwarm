@@ -41,7 +41,8 @@ import {
   type ListedProviderModel,
   type RawProviderInfo,
 } from '../setupModels'
-import { modelFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
+import { ServiceMark } from './BrandMarks'
+import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
 type CandidateModel = {
@@ -60,6 +61,8 @@ type CandidateModel = {
   deprecated: boolean
   isKnown: boolean
   fromList: boolean
+  /** Typed in, and the service's model list (when it was read) doesn't include it. */
+  notListed: boolean
 }
 
 interface AddProviderDialogProps {
@@ -130,6 +133,8 @@ export default function AddProviderDialog({
   const [listedModels, setListedModels] = useState<ListedProviderModel[] | null>(null)
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
   const [customAddedModels, setCustomAddedModels] = useState<string[]>([])
+  const customAddedRef = useRef(customAddedModels)
+  customAddedRef.current = customAddedModels
   const [modelTab, setModelTab] = useState<'recommended' | 'all'>('recommended')
   const [modelFilter, setModelFilter] = useState('')
   const [defaultModelId, setDefaultModelId] = useState('')
@@ -258,6 +263,7 @@ export default function AddProviderDialog({
           deprecated: Boolean(k?.deprecated || knownRow?.deprecated),
           isKnown: Boolean(k || knownRow),
           fromList: true,
+          notListed: false,
         })
       }
     } else if (knownForService.length > 0) {
@@ -275,6 +281,7 @@ export default function AddProviderDialog({
           deprecated: item.deprecated,
           isKnown: true,
           fromList: false,
+          notListed: false,
         })
       }
     }
@@ -291,14 +298,19 @@ export default function AddProviderDialog({
         knownContextLimit: knownRow?.settings?.contextLimit,
         knownMaxOutput: knownRow?.settings?.maxOutput,
         knownImageInput: knownRow?.settings?.imageInput,
-        recommended: true,
+        // Recommended means a pick of the built-in catalog, so a typed ID gets it only from there.
+        recommended: Boolean(knownRow?.recommended || recSet.has(id.toLowerCase())),
         deprecated: Boolean(knownRow?.deprecated),
         isKnown: Boolean(knownRow),
         fromList: false,
+        notListed: listedModels !== null,
       })
     }
 
+    // IDs the user typed lead the list, where they see what they just added.
+    const typed = new Set(customAddedModels)
     return [...map.values()].sort((a, b) => {
+      if (typed.has(a.id) !== typed.has(b.id)) return typed.has(a.id) ? -1 : 1
       if (a.recommended !== b.recommended) return a.recommended ? -1 : 1
       if (a.deprecated !== b.deprecated) return a.deprecated ? 1 : -1
       return a.name.localeCompare(b.name)
@@ -343,7 +355,9 @@ export default function AddProviderDialog({
     if (svc && !svc.listModels) return
     if (!svcId && !url.trim()) return
 
-    // Abort any previous in-flight /list request and clear stale list state.
+    // Abort any previous in-flight /list request. The last successful listing stays until this one
+    // succeeds, so the rows, the ticks and what is saved keep coming from one candidate set; a
+    // connection change has already dropped it (connectionChanged, enterService).
     listGenRef.current += 1
     const gen = listGenRef.current
     listAbortRef.current?.abort()
@@ -352,7 +366,6 @@ export default function AddProviderDialog({
 
     setListing(true)
     setListError(null)
-    setListedModels(null)
     try {
       const payload: Record<string, unknown> = {}
       if (pKey) payload.providerKey = pKey
@@ -375,9 +388,18 @@ export default function AddProviderDialog({
       })
       const data = await res.json().catch(() => ({}))
       if (gen !== listGenRef.current || controller.signal.aborted) return
-      if (!res.ok) throw new Error(data.error || `Failed to list models (${res.status})`)
+      if (!res.ok) throw new Error(data.error || t('setup.error.listModels', { status: res.status }))
       const models: ListedProviderModel[] = Array.isArray(data.models) ? data.models : []
       setListedModels(models)
+      // Typed IDs read when the response arrives: the user may add one while the listing runs.
+      const typed = customAddedRef.current
+      if (existingProvider) {
+        // Adding to an existing provider ticks nothing for the user: models they left out of it
+        // stay out unless chosen again. A new listing keeps their choices that are still offered.
+        const offered = new Set([...models.map((m) => m.id), ...typed])
+        setSelectedModelIds((prev) => prev.filter((id) => offered.has(id)))
+        return
+      }
       // Pre-tick ONLY recommended models returned by the endpoint; when none are recommended,
       // leave selection and default empty until the user chooses.
       const recSet = new Set((svc?.recommendedModels ?? []).map((id) => id.toLowerCase()))
@@ -392,12 +414,11 @@ export default function AddProviderDialog({
           )
         })
         .map((m) => m.id)
-      setSelectedModelIds(recIds)
-      setDefaultModelId(recIds[0] || '')
+      setSelectedModelIds((prev) => [...recIds, ...prev.filter((id) => typed.includes(id) && !recIds.includes(id))])
+      setDefaultModelId((prev) => recIds[0] || (typed.includes(prev) ? prev : ''))
       setModelTab(recIds.length > 0 ? 'recommended' : 'all')
     } catch (err) {
       if (gen !== listGenRef.current || controller.signal.aborted) return
-      setListedModels(null)
       setListError(err instanceof Error ? err.message : String(err))
     } finally {
       if (gen === listGenRef.current) setListing(false)
@@ -487,6 +508,17 @@ export default function AddProviderDialog({
     }
   }
 
+  // A connection change (key, URL, API type) drops the listing. The selection keeps what the
+  // dialog still offers without it, the service's built-in models and IDs typed in, and drops
+  // models only the old listing offered, so nothing hidden is added.
+  const connectionChanged = () => {
+    invalidateListing()
+    const remaining = new Set([...knownForService.map((m) => m.id), ...customAddedModels])
+    const next = selectedModelIds.filter((id) => remaining.has(id))
+    setSelectedModelIds(next)
+    setDefaultModelId(next.includes(defaultModelId) ? defaultModelId : next[0] || '')
+  }
+
   const toggleModel = (id: string) => {
     setSelectedModelIds((prev) => {
       const exists = prev.includes(id)
@@ -501,6 +533,7 @@ export default function AddProviderDialog({
   const addCustomModelId = (rawId: string) => {
     const id = rawId.trim()
     if (!id) return
+    if (!customAddedRef.current.includes(id)) customAddedRef.current = [...customAddedRef.current, id]
     setCustomAddedModels((prev) => (prev.includes(id) ? prev : [...prev, id]))
     setSelectedModelIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
     if (!defaultModelId) setDefaultModelId(id)
@@ -665,7 +698,7 @@ export default function AddProviderDialog({
         onClick={() => enterService(service)}
         className="flex items-center gap-3 rounded-lg border border-fw-border bg-fw-surface p-3 text-left transition hover:border-fw-accent-border hover:bg-fw-hover"
       >
-        <ServiceAvatar serviceId={service.id} label={service.name} size="md" />
+        <ServiceMark serviceId={service.id} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-medium text-fw-text-strong">{service.name}</span>
@@ -691,9 +724,7 @@ export default function AddProviderDialog({
     (detected?.kind === 'env-ambiguous' && detected.choices.some((c) => Boolean(c.apiKey)))
 
   const changeProtocol = (value: string) => {
-    invalidateListing()
-    setSelectedModelIds([])
-    setDefaultModelId('')
+    connectionChanged()
     setProviderType(value)
   }
 
@@ -762,11 +793,7 @@ export default function AddProviderDialog({
                         }
                         className="inline-flex items-center gap-2 rounded-lg border border-fw-border bg-fw-surface-sunken px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:border-fw-accent-border hover:bg-fw-hover"
                       >
-                        <ServiceAvatar
-                          serviceId={choice.service?.id}
-                          label={choice.service?.name || (choice.kind === 'url' ? suggestProviderKeyFromUrl(choice.baseUrl) : 'service')}
-                          size="sm"
-                        />
+                        <ServiceMark serviceId={choice.service?.id} size="sm" />
                         <span>
                           {choice.kind === 'service-key'
                             ? `${choice.service.name} (${maskApiKey(choice.apiKey).text})`
@@ -780,7 +807,7 @@ export default function AddProviderDialog({
                 </div>
               ) : detected.kind === 'service-key' ? (
                 <div className="flex flex-wrap items-center gap-3">
-                  <ServiceAvatar serviceId={detected.service.id} label={detected.service.name} size="md" />
+                  <ServiceMark serviceId={detected.service.id} />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-fw-text-strong">
                       {t('setup.models.add.detectedKey', { service: detected.service.name })}
@@ -816,11 +843,7 @@ export default function AddProviderDialog({
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
-                  <ServiceAvatar
-                    serviceId={detected.service?.id}
-                    label={detected.service?.name || suggestProviderKeyFromUrl(detected.baseUrl)}
-                    size="md"
-                  />
+                  <ServiceMark serviceId={detected.service?.id} />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-fw-text-strong">
                       {detected.service
@@ -859,7 +882,7 @@ export default function AddProviderDialog({
           )}
           {groupedServices.popular.length > 0 && (
             <div>
-              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+              <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
                 {t('setup.models.add.groupPopular')}
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -870,7 +893,7 @@ export default function AddProviderDialog({
 
           {groupedServices.more.length > 0 && (
             <div>
-              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+              <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
                 {t('setup.models.add.groupMore')}
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -880,7 +903,7 @@ export default function AddProviderDialog({
           )}
 
           <div>
-            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+            <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
               {t('setup.models.add.groupLocal')}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -925,11 +948,7 @@ export default function AddProviderDialog({
                 <ArrowLeft className="h-3.5 w-3.5" />
                 {t('setup.models.add.back')}
               </button>
-              <ServiceAvatar
-                serviceId={selectedService?.id}
-                label={selectedService?.name || providerKey || t('setup.models.otherService')}
-                size="sm"
-              />
+              <ServiceMark serviceId={selectedService?.id} size="sm" />
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold text-fw-text-strong">
                   {selectedService?.name || t('setup.models.otherService')}
@@ -951,9 +970,7 @@ export default function AddProviderDialog({
                   data-add-base-url
                   value={baseUrl}
                   onChange={(e) => {
-                    invalidateListing()
-                    setSelectedModelIds([])
-                    setDefaultModelId('')
+                    connectionChanged()
                     // Changing endpoint URL clears any previously entered key so it cannot be sent elsewhere.
                     if (apiKey.trim()) setApiKey('')
                     setBaseUrl(e.target.value)
@@ -1006,9 +1023,7 @@ export default function AddProviderDialog({
                   type={showKey ? 'text' : 'password'}
                   value={apiKey}
                   onChange={(e) => {
-                    invalidateListing()
-                    setSelectedModelIds([])
-                    setDefaultModelId('')
+                    connectionChanged()
                     setApiKey(e.target.value)
                   }}
                   placeholder={t('setup.models.add.apiKeyPlaceholder')}
@@ -1051,7 +1066,7 @@ export default function AddProviderDialog({
           )}
 
           {/* List status / error */}
-          {listedModels && (
+          {listedModels && !listError && (
             <div className="flex items-center gap-2 rounded-lg border border-fw-success-border bg-fw-success-surface px-3 py-2 text-xs text-fw-success">
               <Check className="h-3.5 w-3.5 shrink-0" />
               <span>{t('setup.models.add.connectedListed', { count: listedModels.length })}</span>
@@ -1125,6 +1140,7 @@ export default function AddProviderDialog({
               {isAddModelsMode && canListModels && (
                 <button
                   type="button"
+                  data-add-refresh-models
                   disabled={listing}
                   onClick={() => void runListModels()}
                   className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs text-fw-text hover:bg-fw-hover"
@@ -1137,8 +1153,10 @@ export default function AddProviderDialog({
 
             <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
               {visibleCandidates.length === 0 ? (
-                <div className="px-3.5 py-4 text-center text-xs text-fw-text-muted">
-                  {t('setup.models.add.filterPlaceholder')}
+                <div data-add-model-no-match className="px-3.5 py-4 text-center text-xs text-fw-text-muted">
+                  {trimmedFilter && !exactFilterExists
+                    ? t('setup.models.add.noMatch', { id: trimmedFilter })
+                    : t('setup.models.add.filterPlaceholder')}
                 </div>
               ) : (
                 visibleCandidates.map((cand) => {
@@ -1165,6 +1183,11 @@ export default function AddProviderDialog({
                           {cand.recommended && (
                             <span className="rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
                               {t('setup.models.badge.recommended')}
+                            </span>
+                          )}
+                          {cand.notListed && (
+                            <span data-add-model-not-listed className="rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
+                              {t('setup.models.badge.notListed')}
                             </span>
                           )}
                           {cand.deprecated && (
@@ -1228,13 +1251,14 @@ export default function AddProviderDialog({
               <div className="rounded-lg border border-fw-border bg-fw-surface-sunken/30">
                 <button
                   type="button"
+                  data-add-advanced
                   onClick={() => setShowAdvanced((v) => !v)}
                   className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
                 >
                   {showAdvanced ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   <span>{t('setup.models.add.advanced')}</span>
                   <span className="font-normal text-fw-text-muted">
-                    {isCustomService ? t('setup.models.add.providerName') : t('setup.models.add.advancedSub')}
+                    {selectedService && serviceAllProtocols(selectedService).length > 1 ? t('setup.models.add.advancedSub') : t('setup.models.add.providerName')}
                   </span>
                 </button>
                 {showAdvanced && (
@@ -1260,6 +1284,16 @@ export default function AddProviderDialog({
                           options={serviceAllProtocols(selectedService).map((value) => ({ value, label: protocolLabel(value) }))}
                         />
                       </label>
+                    )}
+                    {/* A built-in service keeps its official address; a compatible service elsewhere is Other service. */}
+                    {selectedService && (
+                      <p data-add-custom-url-hint className="text-xs text-fw-text-muted sm:col-span-2">
+                        {t('setup.models.add.customUrlHint', {
+                          back: t('setup.models.add.back'),
+                          other: t('setup.models.otherService'),
+                          group: t('setup.models.add.groupLocal'),
+                        })}
+                      </p>
                     )}
                   </div>
                 )}

@@ -58,7 +58,7 @@ public sealed partial class WorkspaceTools
     {
         var files = targetFiles!;
         var stat = await TargetStatAsync(path, token);
-        if (stat is null)
+        if (stat is null || AgentFolder is not null && stat.Kind is not ("file" or "directory"))
         {
             if (Programmatic)
                 throw new FileNotFoundException("Regular file or directory not found.", path);
@@ -185,22 +185,22 @@ public sealed partial class WorkspaceTools
         CancellationToken token
     )
     {
+        var files = targetFiles!;
         // The parent is needed only to create it or to explain a missing one.
         if (createDirs)
-            await targetFiles!.MakeDirectoryAsync(
-                await targetFiles.ParentAsync(path, token),
-                token
-            );
+            await files.MakeDirectoryAsync(await files.ParentAsync(path, token), token);
         try
         {
-            await targetFiles!.WriteAsync(
+            await files.WriteAsync(
                 path,
                 System.Text.Encoding.UTF8.GetBytes(content),
                 overwrite ? "w" : "wx",
                 token
             );
         }
-        catch (NodeProviderException error) when (!overwrite && error.Code == "EEXIST")
+        // An existing directory refuses the write either way, as a physical writer does.
+        catch (NodeProviderException error)
+            when (error.Code == "EEXIST" && (!overwrite || AgentFolder is not null && error.Message.StartsWith("File already exists", StringComparison.Ordinal)))
         {
             return Error(
                 $"File already exists: {display}. Use overwrite=true to overwrite, or use edit to modify it."
@@ -210,15 +210,19 @@ public sealed partial class WorkspaceTools
         catch (NodeProviderException error)
             when (!createDirs && error.Code is "ENOENT" or "ENOTDIR")
         {
-            var parent = await targetFiles.ParentAsync(path, token);
+            var parent = await files.ParentAsync(path, token);
             var stat = await TargetStatAsync(parent, token);
+            // An Agent store's paths are shown as the Agent folder's.
+            var shown = AgentFolder is not null
+                ? AgentFolderPaths.Variable + (parent.Length == 0 ? "" : "/" + parent)
+                : parent;
             if (stat is null)
                 return Error(
-                    $"Parent directory does not exist: {parent}. write does not create parent directories by default. Retry with createDirs=true."
+                    $"Parent directory does not exist: {shown}. write does not create parent directories by default. Retry with createDirs=true."
                         + hint(true)
                 );
             if (stat.Kind != "directory")
-                return Error($"Parent path is not a directory: {parent}.");
+                return Error($"Parent path is not a directory: {shown}.");
             throw;
         }
         return null;

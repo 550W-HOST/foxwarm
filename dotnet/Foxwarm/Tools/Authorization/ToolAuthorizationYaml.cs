@@ -46,9 +46,10 @@ internal static class ToolAuthorizationYaml
     private const int MaxDataDepth = 32;
     private const int MaxDataNodes = 4096;
 
-    internal static ToolAuthorizationPolicy Parse(byte[] bytes)
+    internal static ToolAuthorizationPolicy Parse(byte[] bytes, Action<JsonObject>? inspect = null)
     {
         var root = ParseRoot(bytes);
+        inspect?.Invoke(root);
         if (!root.ContainsKey("script"))
         {
             if (root.ContainsKey("data"))
@@ -103,9 +104,7 @@ internal static class ToolAuthorizationYaml
         }
         catch (YamlException error)
         {
-            throw new InvalidDataException(
-                $"Invalid tool policy YAML at line {error.Start.Line + 1}, column {error.Start.Column + 1}."
-            );
+            throw YamlSyntaxError.Create("tool policy", error.Start);
         }
     }
 

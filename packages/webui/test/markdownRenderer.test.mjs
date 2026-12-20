@@ -23,6 +23,8 @@ await esbuild.build({
 })
 
 const {
+  configureMarkdownImages,
+  markdownBlobImageSource,
   renderAssistantMarkdownSegmentsWithSanitizer,
   renderMarkdownWithSanitizer,
 } = await import(pathToFileURL(bundledRendererPath).href)
@@ -90,4 +92,28 @@ test('special-block extraction stays behind the ordinary Markdown sanitizer', ()
   const ordinaryHtml = segments.filter(segment => segment.kind === 'html').map(segment => segment.html).join('')
   assert.doesNotMatch(ordinaryHtml, /<script|javascript:/i)
   assert.equal(segments[1].source, 'graph TD\nA-->B')
+})
+
+test('task list items render a box instead of a form control', () => {
+  const html = renderMarkdownWithSanitizer('- [ ] Draft\n- [x] Review\n- Plain', identitySanitizer)
+  assert.doesNotMatch(html, /<input/)
+  assert.match(html, /<li class="foxwarm-task-item"><span class="foxwarm-task-checkbox" role="img" aria-label="Not done"><\/span> Draft<\/li>/)
+  assert.match(html, /<li class="foxwarm-task-item"><span class="foxwarm-task-checkbox foxwarm-task-checkbox-checked" role="img" aria-label="Done"><\/span> Review<\/li>/)
+  assert.match(html, /<li>Plain<\/li>/)
+})
+
+test('only this server\'s image blobs render as images; other images become links', () => {
+  configureMarkdownImages({ origin: 'http://app.test', blobBase: 'http://app.test/team/api/blobs/' })
+  try {
+    assert.equal(markdownBlobImageSource('/api/blobs/abc.png'), 'http://app.test/team/api/blobs/abc.png')
+    assert.equal(markdownBlobImageSource('http://app.test/team/api/blobs/abc.png'), 'http://app.test/team/api/blobs/abc.png')
+    assert.equal(markdownBlobImageSource('https://elsewhere.test/api/blobs/abc.png'), null)
+    assert.equal(markdownBlobImageSource('/api/blobs/abc.png/../../secret'), null)
+    const html = renderMarkdownWithSanitizer('![Chart](/api/blobs/abc.png "Weekly") and ![Logo](https://elsewhere.test/logo.png)', identitySanitizer)
+    assert.match(html, /<img src="http:\/\/app\.test\/team\/api\/blobs\/abc\.png" alt="Chart" title="Weekly" class="foxwarm-markdown-image" loading="lazy">/)
+    assert.match(html, /<a target="_blank" rel="noopener noreferrer" href="https:\/\/elsewhere\.test\/logo\.png" class="foxwarm-markdown-image-link">Image: Logo<\/a>/)
+    assert.doesNotMatch(html, /src="https:\/\/elsewhere/)
+  } finally {
+    configureMarkdownImages(null)
+  }
 })

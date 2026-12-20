@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat: a collapsed Detailed or Grouped tool card whose call states a summary (an exec or
 // run_script purpose, a ctl caption, a Node or MCP tool's summary, a wait reason) shows it as
@@ -12,7 +13,7 @@ import puppeteer from 'puppeteer-core'
 // their command, path or arguments. The view menu's Summary / Command choice switches every
 // card; Conversation's headers don't follow it.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_TOOL_CARD_TITLES_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 
 const COMMAND = 'git grep -n "Briefly explain what you are waiting for" -- dotnet packages | cut -c1-200'
@@ -130,7 +131,7 @@ async function chooseTitles(value) {
   await page.click('[aria-label="Open session options"]')
   await page.waitForSelector('[data-session-ui-tool-titles]')
   await page.click(`[data-session-ui-tool-titles] [data-tool-titles="${value}"]`)
-  assert.equal(await page.$eval(`[data-tool-titles="${value}"]`, node => node.getAttribute('aria-checked')), 'true')
+  assert.equal(await page.$eval(`[data-tool-titles="${value}"]`, node => node.getAttribute('aria-pressed')), 'true')
   await page.keyboard.press('Escape')
 }
 
@@ -219,7 +220,7 @@ test('dark mode and zh-CN', async () => {
   await page.waitForSelector('[data-tool-summary-title]')
   await page.click('[aria-label="打开会话选项"]')
   await page.waitForSelector('[data-session-ui-tool-titles]')
-  assert.deepEqual(await page.$eval('[data-session-ui-tool-titles]', node => [node.querySelector('legend').textContent, ...[...node.querySelectorAll('[role=radio]')].map(radio => radio.textContent)]), ['工具卡片标题', '摘要', '命令'])
+  assert.deepEqual(await page.$eval('[data-session-ui-tool-titles]', node => [node.querySelector('legend').textContent, ...[...node.querySelectorAll('[data-tool-titles]')].map(option => option.textContent)]), ['工具卡片标题', '摘要', '命令'])
   if (shots) {
     const box = await page.$eval('[data-session-ui-settings-menu]', node => { const rect = node.getBoundingClientRect(); return { x: rect.left, y: rect.top, width: rect.width, height: rect.height } })
     await page.screenshot({ path: join(shots, 'menu-zh-CN.png'), captureBeyondViewport: false, clip: box })

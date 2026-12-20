@@ -1,4 +1,5 @@
 using Foxwarm.Nodes;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Tools;
 
@@ -35,6 +36,7 @@ internal sealed partial class LocalExecManager
     internal Func<
         string,
         string,
+        ProviderExecDestination?,
         CancellationToken,
         Task<ProviderExecBackend?>
     >? ResolveProviderStop { get; set; }
@@ -81,7 +83,7 @@ internal sealed partial class LocalExecManager
         {
             provider = ResolveProviderStop is null
                 ? null
-                : await ResolveProviderStop(record.ProviderId, record.NodeId, token);
+                : await ResolveProviderStop(record.ProviderId, record.NodeId, record.Destination, token);
             if (provider is null)
                 return (StopOutcome.Unsupported, null);
         }
@@ -101,6 +103,9 @@ internal sealed partial class LocalExecManager
                 replaced = true;
             }
         });
+        // A refused stop marker cannot authorize a signal from the retired owner.
+        if (registryFenced)
+            throw new HostShuttingDownException();
         if (!replaced)
             return pending.TryGetValue(execId, out var current) && current.StopRequestedAt is not null
                 ? (StopOutcome.AlreadyRequested, null)

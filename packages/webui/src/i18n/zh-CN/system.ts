@@ -2,8 +2,6 @@ import type en from '../en/system'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
-  'system.title': '系统',
-  'system.sections': '系统分区',
   'system.section.overview': '总览',
   'system.section.agents': 'Agent',
   'system.section.sessions': '会话',
@@ -12,14 +10,6 @@ const zh: Translation<typeof en> = {
   'system.section.usage': '用量',
   'system.section.activity': '活动',
   'system.section.webhooks': 'Webhook',
-  'system.subtitle.overview': 'Foxwarm 此刻在做什么。',
-  'system.subtitle.agents': 'Agent 的工作区、继承关系和记忆。',
-  'system.subtitle.sessions': '会话的状态、位置和用量，以及会话之间如何协作。',
-  'system.subtitle.nodes': '已连接的节点，以及如何添加更多节点。',
-  'system.subtitle.timers': '定时发送的消息和脚本、下次运行时间和最近结果。',
-  'system.subtitle.webhooks': '来自外部服务的事件、它们的去向和最近收到的内容。',
-  'system.subtitle.usage': '整个实例的模型请求、token 和预估费用。',
-  'system.subtitle.activity': '谁在哪个节点上运行了哪些工具，结果如何。',
   'system.header.managed': '托管会话 {count} 个',
   'system.header.nodeStatusUnavailable': '节点状态不可用',
 
@@ -86,6 +76,7 @@ const zh: Translation<typeof en> = {
   'system.sessions.inspector.agent': 'Agent',
   'system.sessions.inspector.node': '节点',
   'system.sessions.inspector.nodeId': '节点 ID',
+  'system.sessions.inspector.noNode': '无节点',
   'system.sessions.inspector.cwd': '工作目录',
   'system.sessions.inspector.messages': '消息',
   'system.sessions.inspector.updated': '更新时间',
@@ -108,8 +99,8 @@ const zh: Translation<typeof en> = {
   'system.usagePie.globalTitle': '现有会话的对话轮次共 {tokens} token',
   'system.usagePie.loadedTitle': '已加载 {tokens} token',
   'system.usagePie.unavailable': 'Token 用量不可用',
-  'system.usagePie.turns': '对话轮次',
-  'system.usagePie.scope': '现有会话的对话轮次。系统 › 用量统计所有模型请求。',
+  'system.usagePie.conversationTokens': '对话 token',
+  'system.usagePie.scope': '现有会话的对话轮次。管理 › 用量统计所有模型请求。',
 }
 
 export default zh

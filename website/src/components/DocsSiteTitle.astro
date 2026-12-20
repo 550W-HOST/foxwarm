@@ -1,0 +1,32 @@
+---
+// Docs header brand (Starlight SiteTitle override): the same icon and name as the homepage header.
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+<a href={siteTitleHref} class="site-title" aria-label={siteTitle}>
+  <img src="/favicon.svg" alt="" width="36" height="36" />
+  <span translate="no">{siteTitle}</span>
+</a>
+
+<style>
+  /* Size, weight, spacing and ink follow the homepage brand in landing.css. */
+  .site-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: #201f1c;
+    font-size: 1.42rem;
+    font-weight: 700;
+    letter-spacing: -.04em;
+    line-height: 1;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  :global([data-theme='dark']) .site-title { color: #f8f6f1; }
+  img { flex: none; width: 36px; height: 36px; }
+  span { overflow: hidden; }
+  @media (max-width: 720px) {
+    .site-title { gap: 2px; font-size: 1.1rem; }
+    img { width: 29px; height: 29px; }
+  }
+</style>

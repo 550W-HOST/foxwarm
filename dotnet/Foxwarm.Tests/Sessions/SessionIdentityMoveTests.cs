@@ -1,10 +1,10 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
-using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class SessionIdentityMoveTests
 {
     private static ResponsesClientOptions Options =>

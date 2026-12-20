@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 
 const fixture = await createHostFixture('setup-authorization')
@@ -67,8 +67,7 @@ try {
 
   page = await fixture.openApp()
   await page.evaluate(() => { location.hash = 'setup' })
-  await page.waitForSelector('#setup-tab-authorization')
-  await page.click('#setup-tab-authorization')
+  await chooseManagementSection(page, 'authorization')
   const editor = '[aria-label="Tool authorization YAML editor"] [role="textbox"]'
   await page.waitForSelector(editor, { visible: true })
   await page.waitForSelector('[data-authorization-absent]')
@@ -147,7 +146,7 @@ try {
   assert.equal(broken.body.yaml, 'version: 1\nrules: null\n')
   assert.match(broken.body.error, /rules must be an array/)
   assert.equal((await fixture.api('POST', '/api/setup/authorization', { yaml: reopened, revision: beforeEdit.revision })).status, 409)
-  await page.click('button::-p-text(Refresh)')
+  await page.click('[data-setup-refresh]')
   await page.waitForSelector('[data-authorization-invalid]')
   const repaired = await fixture.api('POST', '/api/setup/authorization', { yaml: 'version: 1\n', revision: broken.body.revision })
   assert.equal(repaired.status, 200, JSON.stringify(repaired))

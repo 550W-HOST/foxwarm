@@ -24,10 +24,23 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
         .Select(value => value!.GetValue<string>())
         .ToArray();
     private readonly int timeoutSeconds = (int)(SessionWait.Number(config["timeoutSeconds"]) ?? 90);
+    // Reject duplicate fields throughout the envelope before JsonObject lazily indexes them.
+    internal static readonly JsonDocumentOptions ResponseOptions = new() { AllowDuplicateProperties = false };
     private int active;
     private readonly object descriptionGate = new();
     private Task<JsonObject>? description;
     internal string Id => id;
+    internal int? TenantId { get; init; }
+    internal string? ResourceNamespace { get; private set; }
+    internal ProviderQuotas? Quotas { get; init; }
+    internal Action<string>? Stderr { get; init; }
+    internal Func<CancellationToken, Task>? ChargeLifecycle { get; init; }
+
+    internal void Identify(JsonObject envelope)
+    {
+        if (TenantId is int id) envelope["tenantId"] = id;
+        if (ResourceNamespace is { } destination) envelope["resourceNamespace"] = destination;
+    }
     internal int TimeoutSeconds => timeoutSeconds;
     internal string? ParentNode => SessionWait.Text(config["parentNode"]);
     private static readonly string[] EnvironmentKeys =
@@ -79,10 +92,18 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
                 "lifecycle",
                 "createParameters",
                 "ensureParameters",
+                "createTimeZone",
                 "lifecycleDescription",
                 "dataRetention",
+                "tenancy",
+                "resourceNamespace",
             ]
         );
+        if (value.ContainsKey("tenancy") && SessionWait.Text(value["tenancy"]) != "per-tenant")
+            throw new NodeProviderException("NODE_PROVIDER_TENANCY_MISMATCH", $"Provider '{id}' reported tenancy '{value["tenancy"]}'; only per-tenant is supported.");
+        if (value.ContainsKey("createTimeZone")
+            && (value["createTimeZone"] is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
+            throw Invalid("Provider createTimeZone must be a boolean.");
         Bounded(value["label"], 256);
         Bounded(value["description"], 4096);
         if (
@@ -102,6 +123,10 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
         foreach (var key in new[] { "lifecycleDescription", "dataRetention" })
             if (value.ContainsKey(key))
                 Bounded(value[key], 4096);
+        if (TenantId.HasValue && SessionWait.Text(value["tenancy"]) == "per-tenant")
+            ResourceNamespace = Exact(value["resourceNamespace"], 128, @"\A[A-Za-z0-9][A-Za-z0-9._:-]*\z");
+        else if (value.ContainsKey("resourceNamespace"))
+            throw Invalid("Only a hosted per-tenant description can declare a resource namespace.");
         return value;
     }
 
@@ -193,7 +218,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
     }
 
     /// <summary>Fixed Code/Terminal services a Provider Node may declare.</summary>
-    internal static readonly string[] ServiceNames = ["vscode-fs", "vscode-git", "vscode-pty"];
+    internal static readonly string[] ServiceNames = ["vscode-fs", "vscode-git", "vscode-pty", PortTunnelProtocol.Service];
 
     // Shape is validated strictly; names Main does not know are ignored so a newer adapter's
     // extra declarations do not invalidate its whole inventory.
@@ -334,6 +359,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
                 ["requestId"] = requestId,
                 ["operation"] = operation,
             };
+            Identify(envelope);
             if (request is not null)
                 envelope["request"] = request.DeepClone();
             ValidateJson(envelope, 32, 100_000);
@@ -357,7 +383,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
             JsonObject response;
             try
             {
-                response = Object(JsonNode.Parse(raw));
+                response = Object(JsonNode.Parse(raw, documentOptions: ResponseOptions));
             }
             catch (JsonException)
             {
@@ -381,10 +407,15 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
         JsonObject response
     )
     {
-        Keys(
-            response,
-            ["protocol", "providerId", "requestId", "operation", "ok", "result", "error"]
-        );
+        if (envelope.ContainsKey("tenantId") != response.ContainsKey("tenantId")
+            || envelope["tenantId"] is { } expected && (response["tenantId"] is not JsonValue value
+                || !value.TryGetValue<int>(out var actual) || actual != expected.GetValue<int>()))
+            throw new NodeProviderException("NODE_PROVIDER_TENANT_MISMATCH", "Provider response identity does not match the request.");
+        if (envelope.ContainsKey("resourceNamespace") != response.ContainsKey("resourceNamespace")
+            || envelope["resourceNamespace"] is { } destination
+                && SessionWait.Text(response["resourceNamespace"]) != destination.GetValue<string>())
+            throw new NodeProviderException("NODE_PROVIDER_NAMESPACE_MISMATCH", "Provider resource namespace does not match the request.");
+        Keys(response, ["protocol", "providerId", "requestId", "operation", "ok", "result", "error", "tenantId", "resourceNamespace"]);
         foreach (var key in new[] { "protocol", "providerId", "requestId", "operation" })
             if (SessionWait.Text(response[key]) != SessionWait.Text(envelope[key]))
                 throw new NodeProviderException(

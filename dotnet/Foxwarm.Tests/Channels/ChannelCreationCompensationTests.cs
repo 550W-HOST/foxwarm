@@ -19,7 +19,8 @@ public sealed class ChannelCreationCompensationTests
         f.Manager.BeforeCreationPublication = id =>
         {
             candidate = id;
-            File.SetUnixFileMode(state, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(state, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             return Task.CompletedTask;
         };
         try
@@ -112,10 +113,11 @@ public sealed class ChannelCreationCompensationTests
                         }
                         else
                             Assert.Single(candidate.Entry.Snapshot().Queue);
-                        File.SetUnixFileMode(
-                            state,
-                            UnixFileMode.UserRead | UnixFileMode.UserExecute
-                        );
+                        if (!OperatingSystem.IsWindows())
+                            File.SetUnixFileMode(
+                                state,
+                                UnixFileMode.UserRead | UnixFileMode.UserExecute
+                            );
                         return candidate;
                     }
                 )

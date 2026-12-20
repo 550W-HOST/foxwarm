@@ -7,7 +7,8 @@ namespace Foxwarm.DesktopControl;
 // driver. On by default like the rest of the app's access; the menu's toggle turns off only
 // these tools and stops a running action. Screenshots and input share one lane, so input
 // never interleaves; an action group is validated completely before its first input, and
-// pressed buttons and keys are released when it ends for any reason.
+// pressed buttons and keys are released when it ends for any reason. Scope() gives another
+// caller (one connection of the Node app) the same desktop, lane and toggle with its own frames.
 internal sealed class DesktopTools : INodeHostTools
 {
     internal const int MaxDelay = 1000;
@@ -17,18 +18,43 @@ internal sealed class DesktopTools : INodeHostTools
     // Pause after each action so the application can react before the next one.
     internal const int Settle = 50;
 
+    // What every scope shares: the desktop, its input lane and Allow desktop control.
+    private sealed class Desktop(IDesktopDriver driver)
+    {
+        internal readonly IDesktopDriver Driver = driver;
+        internal readonly SemaphoreSlim Lane = new(1, 1);
+        internal readonly object Gate = new();
+        internal bool Enabled = true;
+        // Cancelled when desktop control is turned off.
+        internal CancellationTokenSource EnabledToken = new();
+        // Counts the times desktop control was turned off; frames of an earlier count are gone.
+        internal int Epoch;
+    }
+
+    private readonly Desktop shared;
     private readonly IDesktopDriver driver;
-    private readonly SemaphoreSlim lane = new(1, 1);
-    private readonly object gate = new();
+    private readonly SemaphoreSlim lane;
+    private readonly object gate;
+    // This scope's screenshots, valid while frameEpoch is the shared Epoch.
     private readonly LinkedList<DesktopFrame> frames = new();
-    private bool enabled = true;
-    // Cancelled when desktop control is turned off.
-    private CancellationTokenSource enabledToken = new();
+    private int frameEpoch;
 
     internal DesktopTools(IDesktopDriver driver)
+        : this(new Desktop(driver)) { }
+
+    private DesktopTools(Desktop shared)
     {
-        this.driver = driver;
+        this.shared = shared;
+        driver = shared.Driver;
+        lane = shared.Lane;
+        gate = shared.Gate;
+        frameEpoch = shared.Epoch;
     }
+
+    // Another caller of the same desktop: the input lane and the toggle are shared, so input of
+    // two callers never interleaves; screenshot frames are the scope's own, so one caller's
+    // screenshots don't push out another's.
+    internal DesktopTools Scope() => new(shared) { Delay = Delay };
 
     // Test hook: replaces Task.Delay between input steps.
     internal Func<int, CancellationToken, Task> Delay { get; init; } = Task.Delay;
@@ -38,21 +64,22 @@ internal sealed class DesktopTools : INodeHostTools
         get
         {
             lock (gate)
-                return enabled;
+                return shared.Enabled;
         }
         set
         {
             CancellationTokenSource? stopped = null;
             lock (gate)
             {
-                if (enabled == value)
+                if (shared.Enabled == value)
                     return;
-                enabled = value;
+                shared.Enabled = value;
                 if (!value)
                 {
-                    stopped = enabledToken;
-                    enabledToken = new();
-                    frames.Clear();
+                    stopped = shared.EnabledToken;
+                    shared.EnabledToken = new();
+                    // Turning it off forgets the frames of every scope.
+                    shared.Epoch++;
                 }
             }
             stopped?.Cancel();
@@ -312,16 +339,26 @@ internal sealed class DesktopTools : INodeHostTools
     {
         lock (gate)
         {
-            if (!enabled)
+            if (!shared.Enabled)
                 throw Unavailable(DesktopUnavailable.Off);
-            return CancellationTokenSource.CreateLinkedTokenSource(token, enabledToken.Token);
+            return CancellationTokenSource.CreateLinkedTokenSource(token, shared.EnabledToken.Token);
         }
+    }
+
+    // Under the gate: drops frames from before desktop control was last turned off.
+    private void Current()
+    {
+        if (frameEpoch == shared.Epoch)
+            return;
+        frames.Clear();
+        frameEpoch = shared.Epoch;
     }
 
     private DesktopFrame Remember(DesktopDisplay display, int width, int height)
     {
         lock (gate)
         {
+            Current();
             string id;
             do
                 id = "f" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3)).ToLowerInvariant();
@@ -337,7 +374,10 @@ internal sealed class DesktopTools : INodeHostTools
     private DesktopFrame? Find(string id)
     {
         lock (gate)
+        {
+            Current();
             return frames.FirstOrDefault(frame => frame.Id == id);
+        }
     }
 
     internal static string Reason(DesktopUnavailable state) =>

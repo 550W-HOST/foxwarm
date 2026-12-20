@@ -37,7 +37,7 @@ An optional reference executable Provider that creates disposable Docker or Podm
 - Output, logs and status files are written inside the container and can be forged by its workload; coordinators verify deliverables independently.
 - The image needs Linux, `python3`, `/bin/bash` and a working directory writable by the container user. `requireExec` in the shared probe checks the writable working/state directories and Bash at creation.
 - Code/Terminal requires a native CLI Node with `--stdio` in the image; the example `Containerfile`'s optional `with-code` stage adds a local CLI archive from the build context. These are administrator WebUI services, not model tools.
-- Disk use is not limited by the adapter. Containers share the host kernel; profiles may name another OCI runtime (for example gVisor or Kata) when that matters.
+- Disk use is not limited by the adapter; the README points to the engine's per-container quota (Docker's classic `overlay2` driver on xfs with `pquota`, which the containerd image store doesn't support). Containers share the host kernel; profiles may name another OCI runtime (for example gVisor or Kata) when that matters. gVisor's default rootfs overlay discards file changes when the container stops, so the README tells administrators to register `runsc` with `--overlay2=none`; otherwise `ensure` restarts a stopped Node with an empty workspace.
 - Node-ID reuse is a policy hazard for `node: {current: true}` rules, so the README and development workflow require a fresh ID per assignment.
 
 ## Validation

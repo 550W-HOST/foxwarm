@@ -1,0 +1,172 @@
+---
+import Icon from './Icon.astro';
+import Command from './Command.astro';
+import InstallCommands, { type InstallTab } from './InstallCommands.astro';
+import PlatformMark from './PlatformMark.astro';
+import DownloadSchematic from './DownloadSchematic.astro';
+import { strings, installCommands, downloadFiles, latestReleaseUrl, type Lang } from '../i18n/home';
+import type { LandingStrings } from '../i18n/landing.zh';
+
+interface Props { lang: Lang; download: LandingStrings['download'] }
+const { lang, download } = Astro.props;
+const { cloud } = download;
+const guides = [download.desktop, download.server, download.cloudName, download.android];
+const anchors = ['desktop', 'server', 'cloud', 'android'];
+const t = strings[lang];
+const installTabs: InstallTab[] = [
+  { id: 'linux', label: t.install.tabs.linux, command: installCommands.linux, prompt: '$' },
+  { id: 'windows', label: t.install.tabs.windows, command: installCommands.windows, prompt: 'PS>' }
+];
+const d = t.downloads;
+const desktopDownloads = [
+  { option: d.desktop.windows, file: downloadFiles.windowsDesktop, mark: 'windows' as const, alternative: { label: d.desktop.windows.alternative, file: downloadFiles.windowsDesktopPortable } },
+  { option: d.desktop.mac, file: downloadFiles.macDesktop, mark: 'macos' as const, alternative: undefined }
+];
+---
+<section class="downloads" id="download" aria-labelledby="download-title">
+  <div class="container">
+    <header>
+      <p class="kicker"><span>07</span>{download.eyebrow}</p>
+      <h2 id="download-title">{download.title}</h2>
+      <nav class="anchor-list" aria-label={download.eyebrow}>
+        {guides.map((guide, index) => <a href={`#download-${anchors[index]}`}>{guide} ↓</a>)}
+      </nav>
+    </header>
+    <div class="download-row" id="download-desktop">
+      <div class="download-kind">
+        <DownloadSchematic kind="desktop" />
+        <h3>{d.desktop.title}</h3>
+        <p>{d.desktop.body}</p>
+      </div>
+      <div class="download-options">
+        {desktopDownloads.map(({ option, file, mark, alternative }) => (
+          <div class="download-option" data-platform={file.platform}>
+            <p class="download-name"><PlatformMark name={mark} />{option.name} <span>{option.detail}</span><span class="download-current" hidden>{d.current}</span></p>
+            <p class="download-action"><a class="download-button" href={file.href}><Icon name="download" />{d.download}</a><code>{file.file}</code></p>
+            {alternative && <p class="download-alternative"><a href={alternative.file.href}>{alternative.label}</a><code>{alternative.file.file}</code></p>}
+            <p class="download-note">{option.note} <a href={option.guide.href}>{option.guide.label} →</a></p>
+          </div>
+        ))}
+      </div>
+    </div>
+    <div class="download-row" id="download-server">
+      <div class="download-kind">
+        <DownloadSchematic kind="server" />
+        <h3>{d.server.title}</h3>
+        <p>{d.server.body}</p>
+      </div>
+      <div class="download-options download-options-wide">
+        <div class="download-option">
+          <p class="download-name"><span class="platform-marks"><PlatformMark name="linux" /><PlatformMark name="macos" /><PlatformMark name="windows" /></span>{d.server.installers.name}</p>
+          <InstallCommands label={d.server.installers.name} tabs={installTabs} copy={t.install.copy} />
+          <p class="download-note">{d.server.installers.note} <a href={d.server.installers.guide.href}>{d.server.installers.guide.label} →</a></p>
+        </div>
+        <div class="download-option">
+          <p class="download-name"><PlatformMark name="docker" />{d.server.docker.name} <span>{d.server.docker.detail}</span></p>
+          <div class="command-card"><Command command={installCommands.docker} prompt="$" copy={t.install.copy} /></div>
+          <p class="download-note">{d.server.docker.note} <a href={d.server.docker.guide.href}>{d.server.docker.guide.label} →</a></p>
+        </div>
+        <p class="download-more"><a href={d.server.packages.href}>{d.server.packages.label} →</a></p>
+      </div>
+    </div>
+    <div class="download-row" id="download-cloud">
+      <div class="download-kind">
+        <DownloadSchematic kind="cloud" />
+        <h3>{cloud.title}</h3>
+        <p>{cloud.body}</p>
+      </div>
+      <div class="download-option">
+        <p class="download-name">{cloud.name}</p>
+        <p>{cloud.note}</p>
+        <ul>{cloud.items.map(item => <li>{item}</li>)}</ul>
+        <a class="more" href={cloud.link.href}>{cloud.link.label} ↗</a>
+      </div>
+    </div>
+    <div class="download-row" id="download-android">
+      <div class="download-kind">
+        <DownloadSchematic kind="android" />
+        <h3>{d.android.title}</h3>
+        <p>{d.android.body}</p>
+      </div>
+      <div class="download-options">
+        <div class="download-option" data-platform={downloadFiles.androidNode.platform}>
+          <p class="download-name"><PlatformMark name="android" />{d.android.app.name} <span>{d.android.app.detail}</span><span class="download-current" hidden>{d.current}</span></p>
+          <p class="download-action"><a class="download-button" href={downloadFiles.androidNode.href}><Icon name="download" />{d.download}</a><code>{downloadFiles.androidNode.file}</code></p>
+          <p class="download-note">{d.android.app.note} <a href={d.android.app.guide.href}>{d.android.app.guide.label} →</a></p>
+        </div>
+      </div>
+    </div>
+    <div class="download-foot">
+      <p><a href={latestReleaseUrl}>{d.release} →</a></p>
+      <p class="download-attribution">{d.attribution}</p>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { detectPlatform } from '../scripts/platform.mjs';
+
+  const platform = detectPlatform(navigator);
+  for (const group of document.querySelectorAll('[data-tabs]')) {
+    const tabs = [...group.querySelectorAll('[role="tab"]')];
+    const select = (tab, focus) => {
+      for (const other of tabs) {
+        const active = other === tab;
+        other.setAttribute('aria-selected', String(active));
+        other.tabIndex = active ? 0 : -1;
+        document.getElementById(other.getAttribute('aria-controls')).hidden = !active;
+      }
+      if (focus) tab.focus();
+    };
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => select(tab, false));
+      tab.addEventListener('keydown', (event) => {
+        const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        select(tabs[(index + step + tabs.length) % tabs.length], true);
+      });
+    });
+    if (platform === 'windows') select(tabs.find((tab) => tab.dataset.tab === 'windows'), false);
+  }
+
+  // Emphasize the download for this device; every option stays available.
+  if (platform) {
+    for (const option of document.querySelectorAll(`.download-option[data-platform="${platform}"]`)) {
+      option.classList.add('current');
+      option.querySelector('.download-current')?.removeAttribute('hidden');
+    }
+  }
+
+  // The icon shows a check while the live region tells assistive technology that the command was copied.
+  const copyStatus = document.querySelector('[data-copy-status]');
+  for (const button of document.querySelectorAll('.copy-button')) {
+    button.addEventListener('click', async () => {
+      try {
+        const text = button.dataset.copy || '';
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          // Plain HTTP previews can still copy from a user gesture without copying the shell prompts.
+          const source = document.createElement('textarea');
+          source.className = 'visually-hidden';
+          source.value = text;
+          document.body.append(source);
+          try {
+            source.select();
+            if (!document.execCommand('copy')) return;
+          } finally {
+            source.remove();
+            button.focus({ preventScroll: true });
+          }
+        }
+        button.classList.add('copied');
+        if (copyStatus) copyStatus.textContent = copyStatus.dataset.copied || '';
+        setTimeout(() => {
+          button.classList.remove('copied');
+          if (copyStatus) copyStatus.textContent = '';
+        }, 1500);
+      } catch {}
+    });
+  }
+</script>

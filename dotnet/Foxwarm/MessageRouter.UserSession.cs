@@ -57,7 +57,13 @@ internal sealed partial class MessageRouter
             output +=
                 $"`{sid}`"
                 + (SessionWait.Text(row["displayName"]) is { } display ? " (" + display + ")" : "")
-                + $" - {row["messageCount"]} msgs - node: `{SessionWait.Text(row["currentNode"]) ?? "master"}`"
+                + $" - {row["messageCount"]} msgs - node: "
+                // Null without a master Node is a Session without a Node.
+                + (
+                    SessionWait.Text(row["currentNode"]) is { } node ? $"`{node}`"
+                    : manager.Capabilities.MasterNode ? "`master`"
+                    : "none"
+                )
                 + "\n";
             var channels = bindings
                 .Where(pair =>
@@ -93,7 +99,7 @@ internal sealed partial class MessageRouter
             throw new UserCommandException("❌ No active session. Specify the target session explicitly.");
         await ReplyRouteAsync(
             command.Source,
-            HandlePresentationCommand(
+            await HandlePresentationCommandAsync(
                 new(command.CurrentId ?? "", command.Source.Type),
                 command.Verb,
                 id,
@@ -112,14 +118,6 @@ internal sealed partial class MessageRouter
             : null;
         var effort = EffortValue(command.Text("effort"));
         var parentSettings = current?.Entry.Snapshot().AuthorityEnvelope;
-        var inheritedModel =
-            model
-            ?? SessionWait.Text(parentSettings?["childModelDefault"])
-            ?? SessionWait.Text(parentSettings?["model"]);
-        var inheritedEffort =
-            effort
-            ?? SessionWait.Text(parentSettings?["childEffortDefault"])
-            ?? SessionWait.Text(parentSettings?["effort"]);
         var force = new JsonObject();
         if (model is not null)
             force["modelId"] = model;
@@ -131,7 +129,9 @@ internal sealed partial class MessageRouter
             command.Text("sessionName")!,
             command.Text("displayName"),
             force,
-            inherited: (inheritedModel, inheritedEffort),
+            inherited: parentSettings is null
+                ? null
+                : manager.PlanCreationModel(parentSettings, force, null).Inherited,
             selectedFiles: files.Length == 0 ? null : files,
             parentSessionId: command.Text("parentSessionId"),
             initialNode: command.Text("node")
@@ -221,7 +221,8 @@ internal sealed partial class MessageRouter
             );
             return;
         }
-        if (!owner.Metadata().Busy)
+        // A turn waiting for its busy-turn slot isn't busy yet, but its processor runs.
+        if (!owner.Metadata().Busy && !owner.Processing)
         {
             await command.Reply("⚠️ Session is not currently running.");
             return;
@@ -337,7 +338,7 @@ internal sealed partial class MessageRouter
             ? new List<string>
             {
                 "🧒 *Child model / effort defaults*",
-                $"- model override: {(SessionWait.Text(dto["childModelDefault"]) is { } model ? "`" + model + "`" : "follow current")}",
+                $"- model override: {(SessionWait.Text(dto["childModelDefault"]) is { } model ? "`" + model + "`" : "unset")}",
                 $"- policy source: {dto["childModelPolicySource"]}",
                 $"- effective model: `{dto["effectiveChildModelKey"]}`",
                 $"- effort override: {SessionWait.Text(dto["childEffortDefault"]) ?? "unset"}",
@@ -398,7 +399,7 @@ internal sealed partial class MessageRouter
         {
             throw;
         }
-        catch (Exception error)
+        catch (Exception error) when (!command.FromWebUi || error is not AgentFrozenException)
         {
             throw new UserCommandException("❌ Fork failed: " + error.Message);
         }
@@ -436,7 +437,7 @@ internal sealed partial class MessageRouter
             await command.Reply($"No messages found in session `{owner.Id}` (total: {total} messages).");
             return;
         }
-        await command.Reply(ContextPreviewRenderer.CommandMessages(owner.Id, total, start, selected));
+        await command.Reply(ContextPreviewRenderer.CommandMessages(owner.Id, total, start, selected, runtime.Manager.Clock.Zone));
     }
 
     private async Task SessionDeleteMessagesAsync(UserCommand command)
@@ -455,9 +456,10 @@ internal sealed partial class MessageRouter
     {
         var owner = await command.TargetAsync();
         var cleared = await owner.Entry.SaveLane.ClearReasoningAsync();
+        var external = owner.Entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope));
         if (cleared.Messages == 0)
         {
-            await command.Reply("No reasoning found in active history.");
+            await command.Reply(external ? "No reasoning found in this conversation." : "No reasoning found in active history.");
             return;
         }
         var dropped =
@@ -465,7 +467,7 @@ internal sealed partial class MessageRouter
                 ? $", {cleared.Dropped} reasoning-only message(s) dropped"
                 : "";
         await command.Reply(
-            $"✅ Cleared reasoning from {cleared.Messages} message(s) ({cleared.Items} item(s) removed{dropped}). Active history: {cleared.Remaining} message(s). Archive is unchanged."
+            $"✅ Cleared reasoning from {cleared.Messages} message(s) ({cleared.Items} item(s) removed{dropped}). {(external ? "Conversation" : "Active history")}: {cleared.Remaining} message(s). Archive is unchanged."
         );
     }
 

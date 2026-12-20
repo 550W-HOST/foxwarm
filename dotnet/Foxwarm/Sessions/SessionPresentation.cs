@@ -7,23 +7,19 @@ internal static class SessionPresentation
 {
     internal static JsonObject Build(
         SessionMetadata meta,
-        HostModels models,
+        HostModels catalog,
         Func<string, SessionMetadata?>? resolveAncestry,
         bool toolActive = false,
         bool compacting = false
     )
     {
-        var catalog = models.Capture();
         var model =
             ExternalRuntimeState.IsExternalKind(meta.Runtime) || catalog.All.Count == 0
                 ? null
                 : catalog.Resolve(meta.Model);
         var allowed = model?.AllowedEfforts ?? HostModels.Efforts;
         var defaultEffort = model is null ? "high" : model.DefaultEffort;
-        var effort =
-            meta.Effort is not null && allowed.Contains(meta.Effort, StringComparer.Ordinal)
-                ? meta.Effort
-                : defaultEffort;
+        var effort = model is null ? defaultEffort : catalog.EffectiveEffort(model, meta.Effort);
         var runtime = SessionRuntimeState.Build(meta, toolActive, compacting);
         var result = new JsonObject
         {
@@ -41,7 +37,6 @@ internal static class SessionPresentation
             ["lastMessageTime"] = meta.LastMessageTime,
             ["archived"] = meta.Archived,
             ["pinned"] = meta.Pinned,
-            ["sidebarOrder"] = meta.SidebarOrder,
             ["runtimeState"] = runtime,
             // Stored lookup aliases are reported under their canonical keys.
             ["model"] = catalog.Canonical(meta.Model),
@@ -99,8 +94,8 @@ internal static class SessionPresentation
         }
         var childModels = hops.Select(hop => catalog.Canonical(hop.ChildModel)).ToArray();
         var effectiveRaw = childModels[0] ?? policyModel;
-        var supplier = 0;
-        if (effectiveRaw is not null)
+        var supplier = childModels[0] is null && catalog.DefaultChildModel is not null ? -1 : 0;
+        if (supplier == 0 && effectiveRaw is not null)
             for (var index = 0; index < hops.Count; index++)
                 if (childModels[index] == effectiveRaw)
                     supplier = index;
@@ -119,7 +114,7 @@ internal static class SessionPresentation
                                 ["childModelDefault"] = childModels[index],
                                 ["childEffortDefault"] = hop.ChildEffort,
                                 ["source"] =
-                                    childModels[index] is null ? "follow-parent"
+                                    childModels[index] is null ? (catalog.DefaultChildModel is null ? "follow-parent" : "global")
                                     : index + 1 < hops.Count
                                     && childModels[index + 1] == childModels[index]
                                         ? "inherited"

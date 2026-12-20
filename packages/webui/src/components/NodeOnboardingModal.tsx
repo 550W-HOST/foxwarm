@@ -5,10 +5,13 @@ import AndroidPairingDetails from './AndroidPairingDetails'
 import NodeAppPairing from './NodeAppPairing'
 import { nodeAppPairingLink, openNodeAppPairingLink, uniqueNodeName } from '../nodeAppPairing'
 import NodeSetupQr from './NodeSetupQr'
+import NodeAddressNotice from './NodeAddressNotice'
+import NodePendingList, { type PendingRequest } from './NodePendingList'
+import type { NodeSetupListener } from '../nodeSetupAddress'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import { useBackdropDismiss } from './backdropDismiss'
-import { formatDateTime, t } from '../i18n'
+import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { NODE_SETUP_PLATFORMS, detectNodeSetupPlatform, nodeSetupFromLaunch, nodeSetupPlatform, type NodeSetupMethod, type NodeSetupPlatformId } from '../nodeSetupPlatforms'
 import NodeReconnectPanel, { type NodeLaunchCommand } from './NodeReconnectPanel'
@@ -16,7 +19,6 @@ import { canReconnectNode, type WebUiNodeTarget } from '../nodeTargets'
 
 const BROWSER_PACKAGES = [{ value: 'chrome', label: 'Chrome / Chromium' }, { value: 'firefox', label: 'Firefox 153+' }]
 
-type PendingRequest = { id: string; requestedName: string; nodeType: string; requestedAt: number; connected: boolean }
 type PendingPage = { items: PendingRequest[]; total: number; nextOffset: number | null }
 type Commands = Record<string, string>
 type CreatedNode = { nodeId: string; baseUrl: string; authToken: string; commands: Commands; androidPairing: { type: string; version: number; baseUrl: string; nodeId: string; authToken: string } }
@@ -97,9 +99,11 @@ const currentSetup = (node: WebUiNodeTarget) => nodeSetupFromLaunch(node.launch,
 /** Main's answer when a created Node's ID is taken. */
 const ID_EXISTS = 409
 
-export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, nodes = [], reconnect }: {
+export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, nodes = [], reconnect, onOpenConfig }: {
   pending: ReturnType<typeof useNodePendingApprovals>
   onClose: () => void
+  /** Opens Management › Config file, where the address Main listens on is set. */
+  onOpenConfig?: () => void
   onNodesChanged: () => Promise<void>
   /** Existing Nodes: the app method's suggested name is new, and a taken ID offers to replace that Node's connection. */
   nodes?: readonly WebUiNodeTarget[]
@@ -159,9 +163,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   const [browserKind, setBrowserKind] = useState<'chrome' | 'firefox'>('chrome')
   const [pairingToken, setPairingToken] = useState('')
   const [browserCopied, setBrowserCopied] = useState<'address' | 'token' | null>(null)
-  const [approving, setApproving] = useState<string | null>(null)
-  const [approvalError, setApprovalError] = useState('')
-  const [approvalNotice, setApprovalNotice] = useState('')
+  const [listener, setListener] = useState<NodeSetupListener | undefined>(undefined)
   const requests = useRef(new Set<AbortController>())
   const mounted = useRef(true)
   const closeRef = useRef<() => void>(onClose)
@@ -198,7 +200,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     setBusy(true)
     const fallbackUrl = `${window.location.origin}${API_BASE_PATH.slice(0, -4)}`
     void post('commands', { fallbackUrl }).then(payload => {
-      if (mounted.current) { setBaseUrl(payload.baseUrl); setCommands(payload.commands); setDefaultInstallDirs(payload.defaultInstallDirs || {}); setAppDownloads(payload.appDownloads || {}) }
+      if (mounted.current) { setBaseUrl(payload.baseUrl); setCommands(payload.commands); setDefaultInstallDirs(payload.defaultInstallDirs || {}); setAppDownloads(payload.appDownloads || {}); setListener(payload.listener) }
     }).catch(failure => { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.loadCommands')) })
       .finally(() => { if (mounted.current) setBusy(false) })
     return () => { mounted.current = false; requests.current.forEach(controller => controller.abort()); requests.current.clear(); document.removeEventListener('keydown', escape); if (previousFocus instanceof HTMLElement) previousFocus.focus() }
@@ -296,17 +298,22 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
    * Closing after the app method created a Node that never came online offers to remove it; any
    * close while that offer is shown keeps the Node.
    */
+  // An action that waits for the dialog to close, such as opening the config file; it runs
+  // only once the dialog has closed through the usual flow below.
+  const afterClose = useRef<(() => void) | null>(null)
+  const finish = () => { const next = afterClose.current; afterClose.current = null; onClose(); next?.() }
   const requestClose = async () => {
     const candidate = appCreated && !appConnected && !unused ? created?.nodeId : undefined
-    if (!candidate) { onClose(); return }
+    if (!candidate) { finish(); return }
     if (closeCheck.current) return
     closeCheck.current = true
     try {
-      if (await nodeOnline(candidate)) { onClose(); return }
+      if (await nodeOnline(candidate)) { finish(); return }
     } catch { /* Offer removal; the user decides. */ } finally { closeCheck.current = false }
     if (mounted.current) { setUnused(candidate); setUnusedError('') }
   }
   closeRef.current = () => { void requestClose() }
+  const openConfig = listener?.configurable && onOpenConfig ? () => { afterClose.current = onOpenConfig; void requestClose() } : undefined
   const removeUnused = async () => {
     if (!unused) return
     setBusy(true); setUnusedError('')
@@ -316,23 +323,13 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error || t('nodeSetup.app.removeFailed'))
       await onNodesChanged()
-      if (mounted.current) onClose()
+      if (mounted.current) finish()
     } catch (failure) { if (mounted.current) setUnusedError(failure instanceof Error ? failure.message : t('nodeSetup.app.removeFailed')) }
     finally { requests.current.delete(controller); if (mounted.current) setBusy(false) }
   }
   useEffect(() => {
     if (unused) dialogRef.current?.querySelector<HTMLElement>('[data-node-app-unused] button')?.focus()
   }, [unused])
-  const approve = async (request: PendingRequest) => {
-    setApproving(request.id); setApprovalError(''); setApprovalNotice('')
-    try {
-      const payload = await post('approve', { pendingId: request.id })
-      if (mounted.current) setApprovalNotice(payload.deliveredLive ? t('nodeSetup.pending.approved', { node: payload.nodeId }) : t('nodeSetup.pending.approvedRestart', { node: payload.nodeId }))
-      await Promise.all([pending.refresh(), onNodesChanged()])
-    } catch (failure) {
-      if (mounted.current) { setApprovalError(failure instanceof Error ? failure.message : t('nodeSetup.error.approve')); await pending.refresh() }
-    } finally { if (mounted.current) setApproving(null) }
-  }
   const selectMethod = async (next: NodeSetupMethod) => {
     setMethodId(next.id); setCopied(false); setBrowserCopied(null); setError('')
     if (next.kind !== 'browser' || pairingToken || target) return
@@ -388,6 +385,8 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
       <label className="text-xs font-medium">{t('nodeSetup.reachableAddress')}<input aria-label={t('nodeSetup.reachableAddress')} disabled={busy || !!created} value={created ? created.baseUrl : baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setCopied(false) }} className={fieldClass} /></label>
       <label className="text-xs font-medium">{t('nodeSetup.nodeName')}<input aria-label={t('nodeSetup.nodeName')} disabled={busy || !!created} value={created ? created.nodeId : appNodeName} onChange={event => setAppName(event.target.value)} className={fieldClass} /></label>
     </div>
+    {/* The pairing code carries this address, and the code can be pasted on another computer. */}
+    <NodeAddressNotice address={created ? created.baseUrl : baseUrl} listener={listener} editable={!busy && !created} onUseAddress={next => { setBaseUrl(next); setCommands({}); setCopied(false) }} onOpenConfig={openConfig} />
     {existsNotice}
     {!created ? <div className="mt-3 flex items-center gap-2">
       <button type="button" data-node-app-connect disabled={busy || !baseUrl || !appNodeName || !!existingId} onClick={() => void connectApp()} className="inline-flex items-center gap-2 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"><Link className="h-4 w-4" />{t('nodeSetup.app.connectButton')}</button>
@@ -418,7 +417,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.app.unusedTitle')}</h3>
           <p className="text-sm">{t('nodeSetup.app.unused', { node: unused })}</p>
           {unusedError ? <p role="alert" className="text-sm text-fw-danger">{unusedError}</p> : null}
-          <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.keep')}</button><button type="button" disabled={busy} onClick={() => void removeUnused()} className="rounded-lg border border-fw-border px-3 py-2 text-sm text-fw-danger hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.remove')}</button></div>
+          <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={finish} className="rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.keep')}</button><button type="button" disabled={busy} onClick={() => void removeUnused()} className="rounded-lg border border-fw-border px-3 py-2 text-sm text-fw-danger hover:bg-fw-hover disabled:opacity-50">{t('nodeSetup.app.remove')}</button></div>
         </div> : replaceCandidate ? <div className="mt-4 space-y-3" data-node-replace-offer>
           <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.replace.title', { node: replaceCandidate.id })}</h3>
           <p className="text-sm">{t('nodeSetup.replace.body', { node: replaceCandidate.id })}</p>
@@ -446,6 +445,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           <div>
             <div className="flex items-center justify-between gap-2"><label htmlFor="browser-main-address" className="text-xs font-medium">{t('nodeSetup.mainAddress')}</label><button type="button" aria-label={t('nodeSetup.browser.copyAddress')} disabled={busy || !baseUrl} onClick={() => void copyBrowserDetail('address')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'address' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'address' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
             <input id="browser-main-address" aria-label={t('nodeSetup.browser.address')} disabled={busy} value={baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setBrowserCopied(null) }} className={fieldClass} />
+            <NodeAddressNotice address={baseUrl} listener={listener} editable={!busy} onUseAddress={next => { setBaseUrl(next); setCommands({}); setBrowserCopied(null) }} onOpenConfig={openConfig} />
           </div>
           <div>
             <div className="flex items-center justify-between gap-2"><label htmlFor="browser-pairing-token" className="text-xs font-medium">{t('nodeSetup.browser.token')}</label><button type="button" aria-label={t('nodeSetup.browser.copyToken')} disabled={!pairingToken} onClick={() => void copyBrowserDetail('token')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'token' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'token' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
@@ -469,6 +469,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')}<input aria-label={method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')} readOnly={method === 'android' && !!created} value={name} onChange={event => { setNodeId(event.target.value); setCommands({}); setCopied(false) }} disabled={busy || (direct && !!created && method !== 'android')} className={fieldClass} /></label>
           {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={directory} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '', macos: '', macosBackground: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
         </div>
+        <NodeAddressNotice address={address} listener={listener} editable={!busy && !(direct && created)} onUseAddress={next => { setBaseUrl(next); setCommands({}); setCopied(false) }} onOpenConfig={openConfig} />
         {existsNotice}
         {selected.options.includes('systemd') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
         {selected.options.includes('background') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={background} onChange={event => { setBackground(event.target.checked); setCopied(false) }} />{t('nodeSetup.background')}</label> : null}
@@ -485,14 +486,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
         <p className="mt-2 text-xs text-fw-text-muted">{method === 'android' ? t('nodeSetup.keepQrPrivate') : t('nodeSetup.keepCommandsPrivate')}</p>
         </> : error ? <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p> : null}
         </>}
-        {target ? null : <div className="mt-5 border-t border-fw-border pt-4"><div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-fw-text-strong">{pending.total ? t('nodeSetup.pending.titleCount', { count: pending.total }) : t('nodeSetup.pending.title')}</h3><button type="button" onClick={() => { setApprovalError(''); setApprovalNotice(''); void pending.refresh() }} aria-label={t('nodeSetup.pending.refresh')} className="rounded-lg p-2 hover:bg-fw-hover"><RefreshCw className="h-4 w-4" /></button></div>
-          <p className="mt-1 text-xs text-fw-text-muted">{t('nodeSetup.pending.hint')}</p>
-          {pending.error || approvalError ? <p role="alert" className="mt-2 text-sm text-fw-danger">{approvalError || pending.error}</p> : null}
-          {approvalNotice ? <p role="status" className="mt-2 text-sm text-fw-accent">{approvalNotice}</p> : null}
-          <div className="mt-3 space-y-2">{pending.items.map(request => <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fw-border p-3"><div className="min-w-0"><p className="text-sm font-medium">{request.requestedName || request.nodeType}</p><p className="text-xs text-fw-text-muted">{request.nodeType} · {request.connected ? t('nodeSetup.pending.connected') : t('nodeSetup.pending.offline')} · {formatDateTime(request.requestedAt)}</p><p className="break-all font-mono text-xs text-fw-text-muted">{request.id}</p></div><button type="button" disabled={!!approving} onClick={() => void approve(request)} className="rounded-lg bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text disabled:opacity-50">{approving === request.id ? t('nodeSetup.pending.approving') : t('nodeSetup.pending.approve')}</button></div>)}</div>
-          {!pending.items.length && !pending.total && !pending.error ? <p className="mt-3 text-sm text-fw-text-muted">{t('nodeSetup.pending.none')}</p> : null}
-          {pending.offset || pending.nextOffset !== null ? <div className="mt-3 flex items-center justify-between text-xs"><button type="button" disabled={!pending.offset} onClick={() => pending.setOffset(Math.max(0, pending.offset - 50))}>{t('nodeSetup.pending.previous')}</button><span>{t('nodeSetup.pending.count', { count: pending.total })}</span><button type="button" disabled={pending.nextOffset === null} onClick={() => pending.setOffset(pending.nextOffset || 0)}>{t('nodeSetup.pending.next')}</button></div> : null}
-        </div>}
+        {target ? null : <NodePendingList variant="dialog" pending={pending} onNodesChanged={onNodesChanged} />}
         </>}
       </section>
     </div>, document.body,

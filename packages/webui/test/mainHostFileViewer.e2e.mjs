@@ -11,9 +11,10 @@ import sharp from 'sharp'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { clipWebm, toneWav } from './mediaFixtures.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence directory for screenshots.
-const shots = process.env.FOXWARM_FILE_VIEWER_SHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const fixture = await createHostFixture('file-viewer', {
   onPage: page => page.evaluateOnNewDocument(light => {

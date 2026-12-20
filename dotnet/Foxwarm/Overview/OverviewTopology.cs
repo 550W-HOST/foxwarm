@@ -87,7 +87,7 @@ internal static class OverviewTopology
         CancellationToken token
     )
     {
-        var rules = new JsonObject { ["agentLayers"] = manager.AgentStore.RuleAgentCount() };
+        var rules = new JsonObject { ["agentLayers"] = manager.AgentCatalog.RuleAgentCount() };
         try
         {
             var policy = await manager.Authorization.LoadAsync(token).ConfigureAwait(false);

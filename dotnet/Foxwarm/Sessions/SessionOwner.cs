@@ -11,8 +11,9 @@ namespace Foxwarm.Sessions;
 internal sealed partial class SessionOwner
 {
     private readonly ConcurrentDictionary<long, Task> running = new();
-    private readonly ConcurrentDictionary<long, Channel<SessionRuntimeEvent>> listeners = new();
+    private readonly ConcurrentDictionary<long, SseSubscription> listeners = new();
     internal event Action<SessionRuntimeEvent>? Changed;
+    internal Action<SessionRuntimeEvent, JsonObject?>? ChangedProjection { get; set; }
     private long nextListener;
     private long nextRun;
     private int lastReportedFailureCount;
@@ -59,7 +60,7 @@ internal sealed partial class SessionOwner
     internal SessionAutoTitle.OwnerState AutoTitle { get; } = new();
     internal RecallWindowStore RecallWindows { get; } = new();
     internal Foxwarm.Tools.ToolApprovalWaiters ApprovalWaiters { get; } = new();
-    public SqliteArchiveMessageStore Archive { get; set; } = null!;
+    internal IArchiveSession Archive { get; set; } = null!;
     public LocalExecManager Executor { get; set; } = null!;
     internal ISessionAuthority AuthorityStore { get; set; } = null!;
     internal bool Processing => !running.IsEmpty;
@@ -67,12 +68,8 @@ internal sealed partial class SessionOwner
     internal void NotifyDeleted()
     {
         var value = new SessionRuntimeEvent(Id, SessionEventKind.Deleted, null);
-        foreach (var channel in listeners.Values)
-        {
-            channel.Writer.TryWrite(value);
-            channel.Writer.TryComplete();
-        }
-        listeners.Clear();
+        PublishToSubscribers(value);
+        CloseSubscribers();
     }
 
     public SessionEntry Entry => entry ??= Registry.GetRequired(Id);
@@ -167,6 +164,11 @@ internal sealed partial class SessionOwner
                 throw new SessionTurnShutdownException();
             return Task.CompletedTask;
         }
+        // Leave queued arrivals unregistered during a reversible drain. A
+        // finishing compact or Stop still needs the ordinary processor cleanup.
+        if (!retry && Entry.TurnsPaused && !Entry.HasUnobservedStop
+            && Registry.HasCompletedCompact?.Invoke(Entry) != true)
+            return Task.CompletedTask;
         using var admission = Entry.AdmitMutation();
         var index = Interlocked.Increment(ref nextRun);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -213,9 +215,8 @@ internal sealed partial class SessionOwner
             }
         }
         // A new foreground processor must not inherit the triggering tool's scopes.
-        Task task;
-        using (ExecutionContext.SuppressFlow())
-            task = ExecuteAsync();
+        Task task = null!;
+        MainLog.Detached(() => task = ExecuteAsync());
         running.TryAdd(index, task);
         ready.TrySetResult();
         return task;
@@ -233,25 +234,18 @@ internal sealed partial class SessionOwner
         await Compactor.DrainAsync();
     }
 
-    public (long Id, ChannelReader<SessionRuntimeEvent> Reader) Subscribe()
+    public (long Id, ChannelReader<SessionRuntimeEvent> Reader) Subscribe(int backlogBytes = 64 * 1024 * 1024, Action? dropped = null)
     {
-        var channel = Channel.CreateUnbounded<SessionRuntimeEvent>(
-            new UnboundedChannelOptions
-            {
-                SingleReader = true,
-                SingleWriter = false,
-                AllowSynchronousContinuations = false,
-            }
-        );
+        var listener = new SseSubscription(backlogBytes, dropped);
         var id = Interlocked.Increment(ref nextListener);
-        listeners[id] = channel;
-        return (id, channel.Reader);
+        listeners[id] = listener;
+        return (id, listener);
     }
 
     public void Unsubscribe(long id)
     {
         if (listeners.TryRemove(id, out var channel))
-            channel.Writer.TryComplete();
+            channel.Close();
     }
 
     public void CloseSubscribers()
@@ -260,14 +254,40 @@ internal sealed partial class SessionOwner
             Unsubscribe(id);
     }
 
+    internal bool HasSubscribers => !listeners.IsEmpty;
+
     public void Emit(SessionEventKind kind, JsonNode? data = null, SessionSnapshot? snapshot = null)
     {
         if (Entry.Retired)
             return;
         var value = new SessionRuntimeEvent(Id, kind, data?.DeepClone(), snapshot);
+        Publish(value, null);
+    }
+
+    private void Publish(SessionRuntimeEvent value, JsonObject? catalogRow)
+    {
+        Entry.Foreground.Update(value);
+        ChangedProjection?.Invoke(value, catalogRow);
         Changed?.Invoke(value);
-        foreach (var channel in listeners.Values)
-            channel.Writer.TryWrite(value);
+        PublishToSubscribers(value);
+    }
+
+    private void PublishToSubscribers(SessionRuntimeEvent value)
+    {
+        if (listeners.IsEmpty || value.Kind == SessionEventKind.RequestProgress) return;
+        // The SSE queue-append path sends individual messages. It never uses the
+        // history snapshot that the revisioned WebSocket projection needs inline.
+        var item = value with { Snapshot = null };
+        var bytes = 96 + System.Text.Encoding.UTF8.GetByteCount(item.SessionId)
+            + (item.Data is null ? 0 : System.Text.Encoding.UTF8.GetByteCount(item.Data.ToJsonText()));
+        foreach (var (id, listener) in listeners)
+            if (!listener.Offer(item, bytes)) Unsubscribe(id);
+    }
+
+    internal void PublishStateChanged(JsonObject row)
+    {
+        if (!Entry.Retired)
+            Publish(new(Id, SessionEventKind.StateChanged, null), row);
     }
 
     public void PublishStateChanged() => Emit(SessionEventKind.StateChanged);

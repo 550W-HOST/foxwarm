@@ -5,6 +5,13 @@ on:
     branches: [testing, main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      hosted_baseline:
+        description: 'Optional: full baseline commit for a compatible two-build hosted rollout'
+        type: string
+      hosted_candidate:
+        description: 'Full candidate commit for that rollout (required with hosted_baseline)'
+        type: string
 
 permissions:
   contents: read
@@ -229,9 +236,181 @@ jobs:
             ${{ runner.temp }}/foxwarm-test-artifacts/*/inventory.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/summary.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/logs/**/*.log
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/managed-results/**/Sequence_*.xml
             ${{ runner.temp }}/foxwarm-test-artifacts/*/screenshots/**/*
           if-no-files-found: ignore
           include-hidden-files: false
+          retention-days: 7
+
+  managed-hosted:
+    name: Managed .NET tests (hosted backends)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Managed comparisons execute frozen source from ancestor commits.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/webui/package-lock.json
+      - name: Set up .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.403'
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix packages/webui ci
+      - name: Build managed delivery
+        run: npm run build
+      - name: Stage the isolated decoder fixture for hosted image tests
+        timeout-minutes: 3
+        run: |
+          set -eu
+          dotnet publish dotnet/Foxwarm.ImageDecoder -c Release -r linux-x64 -o "$RUNNER_TEMP/decoder"
+          install -d dotnet/Foxwarm.Tests/bin/Debug/net10.0
+          install -m755 "$RUNNER_TEMP/decoder/Foxwarm.ImageDecoder" "$RUNNER_TEMP/decoder/libSkiaSharp.so" dotnet/Foxwarm.Tests/bin/Debug/net10.0/
+      # A cache hit only saves the download: the script fetches the pinned packages from the
+      # permanent archive whenever the prefix is missing.
+      - name: Restore hosted fixtures
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/hosted-fixtures
+          key: hosted-fixtures-${{ hashFiles('scripts/test/acquire-hosted-fixtures.sh') }}
+      - name: Prepare hosted fixtures
+        run: scripts/test/acquire-hosted-fixtures.sh "$RUNNER_TEMP/hosted-fixtures" >> "$GITHUB_ENV"
+      # Backend=postgres and Backend=s3 classes run once; Backend=neutral classes run on the file
+      # stores and again on the hosted stores (the runner's dotnet-hosted-neutral step).
+      - name: Run hosted-backend managed tests
+        env:
+          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
+        run: npm run test:managed -- '--filter=(Backend=postgres|Backend=s3|Backend=neutral)&FullyQualifiedName!~Foxwarm.Tests.Hosted.HostedRuntimesInProcessTests.'
+      # These tests sample the whole process across retirements; give them a fresh testhost.
+      - name: Measure in-process hosted runtime lifetimes
+        env:
+          FOXWARM_REPO_ROOT: ${{ github.workspace }}
+        run: >-
+          dotnet test dotnet/Foxwarm.Tests/Foxwarm.Tests.csproj --no-build
+          --filter 'FullyQualifiedName~Foxwarm.Tests.Hosted.HostedRuntimesInProcessTests.'
+          -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Upload failure diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnostics-managed-hosted
+          path: |
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/inventory.json
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/summary.json
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/logs/**/*.log
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/managed-results/**/Sequence_*.xml
+          if-no-files-found: ignore
+          include-hidden-files: false
+          retention-days: 7
+
+  hosted-changes:
+    name: Select hosted container checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Check the entire push, or the PR branch since its merge base. Run on
+          # dispatch, new branches or an unavailable base (e.g. a force push).
+          run=true
+          if [ -n "$PR_BASE" ]; then
+            range="$PR_BASE...$PR_HEAD"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$GITHUB_SHA"
+          fi
+          if [ -n "${range:-}" ] && git diff --quiet --no-renames "$range" -- \
+            dotnet/Foxwarm/Hosted deploy Dockerfile docker scripts/test/acquire-hosted-fixtures.sh; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  hosted-containers:
+    needs: [code-resources, hosted-changes]
+    if: needs.hosted-changes.outputs.run == 'true'
+    uses: ./.github/workflows/hosted-containers.yml
+    with:
+      revision: ${{ github.sha }}
+
+  hosted-mixed:
+    needs: code-resources
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.hosted_baseline != '' || inputs.hosted_candidate != '') }}
+    name: Compatible hosted Main builds under tenant traffic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASELINE: ${{ inputs.hosted_baseline }}
+      CANDIDATE: ${{ inputs.hosted_candidate }}
+      FOXWARM_HOSTED_IMAGE: foxwarm-hosted:baseline
+      FOXWARM_HOSTED_NEXT_IMAGE: foxwarm-hosted:candidate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - name: Download the Code workbench package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: code-resources
+          path: ${{ runner.temp }}/code
+      - name: Check for distinct product revisions
+        id: delta
+        run: |
+          set -eu
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASELINE" "$CANDIDATE"
+          git diff --name-status "$BASELINE" "$CANDIDATE" -- dotnet/Foxwarm Dockerfile > "$RUNNER_TEMP/hosted-product-delta.txt"
+          if [ -s "$RUNNER_TEMP/hosted-product-delta.txt" ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped mixed rollout: no Main or Dockerfile changes between these revisions.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build the exact compatible revisions
+        if: steps.delta.outputs.changed == 'true'
+        run: |
+          set -eu
+          build() {
+            git worktree add --detach "$RUNNER_TEMP/product" "$1"
+            docker build --target hosted --build-context "code=$RUNNER_TEMP/code" --label "org.opencontainers.image.revision=$1" -t "$2" "$RUNNER_TEMP/product"
+            git worktree remove "$RUNNER_TEMP/product"
+          }
+          build "$BASELINE" "$FOXWARM_HOSTED_IMAGE"
+          build "$CANDIDATE" "$FOXWARM_HOSTED_NEXT_IMAGE"
+      - name: Serve and forward tenant-specific histories across the rollout
+        if: steps.delta.outputs.changed == 'true'
+        run: node deploy/hosted/drills/run.mjs --env compose --drills mixed --report "$RUNNER_TEMP/hosted-mixed.json"
+      - name: Upload mixed-version evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hosted-mixed
+          path: |
+            ${{ runner.temp }}/hosted-product-delta.txt
+            ${{ runner.temp }}/hosted-mixed.json
           retention-days: 7
 
   chromium:
@@ -318,6 +497,48 @@ jobs:
           FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
         run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/2 --workers=2
+      # The hosted Code browser path needs the hosted fixtures beside the Chromium preparation
+      # above (Code assets installed beside the Main build); one shard runs it.
+      - name: Restore hosted fixtures
+        if: ${{ matrix.shard == 1 }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/hosted-fixtures
+          key: hosted-fixtures-${{ hashFiles('scripts/test/acquire-hosted-fixtures.sh') }}
+      - name: Prepare hosted fixtures
+        id: hosted-fixtures
+        if: ${{ matrix.shard == 1 }}
+        run: scripts/test/acquire-hosted-fixtures.sh "$RUNNER_TEMP/hosted-fixtures" >> "$GITHUB_OUTPUT"
+      - name: Run hosted Code browser fixture
+        if: ${{ matrix.shard == 1 }}
+        timeout-minutes: 10
+        env:
+          FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
+          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
+          FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
+          FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
+          FOXWARM_HOSTED_CODE_E2E_REQUIRED: '1'
+        run: node --test packages/webui/test/hostedCode.e2e.mjs
+      - name: Run hosted accounts browser fixture
+        if: ${{ matrix.shard == 1 }}
+        timeout-minutes: 10
+        env:
+          FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
+          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
+          FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
+          FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
+          FOXWARM_HOSTED_ACCOUNTS_E2E_REQUIRED: '1'
+        run: node --test packages/webui/test/hostedAccounts.e2e.mjs
+      - name: Run hosted terminal browser fixture
+        if: ${{ matrix.shard == 1 }}
+        timeout-minutes: 10
+        env:
+          FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
+          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
+          FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
+          FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
+          FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED: '1'
+        run: node --test packages/webui/test/hostedTerminal.e2e.mjs
       - name: Upload failure diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -8,31 +8,34 @@ internal sealed partial class SessionManager
 {
     private static readonly TimeSpan AutoTitleTimeout = TimeSpan.FromMinutes(2);
 
-    private static void AutoTitleTurnStarting(SessionOwner owner)
-    {
-        if (owner.AutoTitle.Settled)
-            return;
-        owner.AutoTitle.TurnStarting(owner.Entry.WithState(state => state.NextMessageSeq));
-    }
-
-    // Called from the foreground turn's completion callback. It decides synchronously
-    // from the committed snapshot and detaches the request; failures stay silent.
-    private void StartAutoTitle(SessionOwner owner)
+    // Called once queued input rows are committed to history, by a turn before its model
+    // request or by a stop. It decides synchronously from the committed snapshot and
+    // detaches the request; failures stay silent.
+    private void StartAutoTitle(SessionOwner owner, IReadOnlyList<JsonObject> appended)
     {
         var state = owner.AutoTitle;
-        // Off when unconfigured. Not settling keeps a still-unanswered Session eligible
-        // if the setting is enabled live before its first reply.
+        // Off when unconfigured. Not settling keeps a Session without input eligible if
+        // the setting is enabled live before its first message.
         if (state.Settled || models.ConfigurationOwner?.SessionAutoTitleEnabled != true)
             return;
         try
         {
-            if (SessionCatalog.Text(Catalog.Get(owner.Id)?["displayName"]) is { Length: > 0 })
+            var snapshot = owner.Entry.Snapshot();
+            var name = SessionCatalog.Text(Catalog.Get(owner.Id)?["displayName"]);
+            var provisional = SessionAutoTitle.ProvisionalName(snapshot.History, name)
+                ? name
+                : null;
+            if (name is { Length: > 0 } && (provisional is null || state.UserNamed))
             {
                 state.Settle();
                 return;
             }
-            var snapshot = owner.Entry.Snapshot();
-            var selection = SessionAutoTitle.Select(snapshot.History, state.TurnStartSeq);
+            var firstAppended = appended
+                .Select(row => SessionCatalog.Number(row["__meta"]?["seq"]))
+                .Min();
+            if (firstAppended is not { } since)
+                return;
+            var selection = SessionAutoTitle.Select(snapshot.History, (long)since);
             if (selection.Outcome == SessionAutoTitle.Outcome.Pending)
                 return;
             if (!state.Settle() || selection.Outcome != SessionAutoTitle.Outcome.Ready)
@@ -40,10 +43,11 @@ internal sealed partial class SessionManager
             if (!Accepting || IsDeletionClaimed(owner.Id) || owner.Entry.Retired)
                 return;
             var lifetime = TrackCreation();
-            using (ExecutionContext.SuppressFlow())
+            MainLog.Detached(() =>
                 state.Pending = Task.Run(() =>
-                    RunAutoTitleAsync(snapshot, selection.Exchange!, lifetime)
-                );
+                    RunAutoTitleAsync(snapshot, selection.Exchange!, provisional, lifetime)
+                )
+            );
         }
         catch (Exception error)
         {
@@ -54,6 +58,7 @@ internal sealed partial class SessionManager
     private async Task RunAutoTitleAsync(
         SessionSnapshot snapshot,
         SessionAutoTitle.Exchange exchange,
+        string? provisional,
         IDisposable lifetime
     )
     {
@@ -71,6 +76,7 @@ internal sealed partial class SessionManager
                 http,
                 clientOptions,
                 modelRouting,
+                Capabilities.Egress,
                 websockets: websockets,
                 journal: Journal,
                 diagnostics: diagnostics,
@@ -111,7 +117,10 @@ internal sealed partial class SessionManager
             // Resolve after the request: a move keeps an alias, deletion leaves nothing to label.
             if (SessionCatalog.Text(Catalog.Resolve(snapshot.Id)["sessionId"]) is not { } current)
                 return;
-            RenameIfUnnamed(current, title);
+            // A rename during the request makes even the prepared name the user's own.
+            if (provisional is not null && Find(current)?.AutoTitle.UserNamed == true)
+                return;
+            RenameIfUnnamed(current, title, provisional);
         }
         catch (Exception error)
         {

@@ -3,9 +3,20 @@
 // retries; SimpleCodeEditor falls back to a plain textarea meanwhile.
 type Runtime = typeof import('./runtime')
 type YamlSupport = typeof import('./yamlLanguageSupport')
+type Highlighter = typeof import('./highlight')
 
 let runtimePromise: Promise<Runtime> | null = null
 let yamlSupportPromise: Promise<YamlSupport> | null = null
+let highlighterPromise: Promise<Highlighter> | null = null
+
+/** Static highlighting for read-only code (Markdown code blocks). */
+export function loadCodeHighlighter(): Promise<Highlighter> {
+  highlighterPromise ??= import('./highlight').catch((error) => {
+    highlighterPromise = null
+    throw error
+  })
+  return highlighterPromise
+}
 
 export function loadCodeEditorRuntime(): Promise<Runtime> {
   runtimePromise ??= import('./runtime').catch((error) => {

@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "foxwarm.fullname" . }}-deployment
+  labels:
+    {{- include "foxwarm.labels" . | nindent 4 }}
+data:
+  # FOXWARM_DEPLOYMENT_CONFIG; read at start, so a change rolls the replicas (checksum annotation).
+  deployment.yaml: |
+    {{- include "foxwarm.deploymentConfig" . | nindent 4 }}
+  operator.yaml: |
+    {{- $operator := include "foxwarm.deploymentConfig" . | fromYaml -}}
+    {{- if eq (include "foxwarm.s3" .) "true" -}}
+    {{- $_ := set $operator.blobs.s3 "accessKeyIdFile" "/run/secrets/operator/s3-access-key-id" -}}
+    {{- $_ := set $operator.blobs.s3 "secretAccessKeyFile" "/run/secrets/operator/s3-secret-access-key" -}}
+    {{- end -}}
+    {{- toYaml $operator | nindent 4 }}

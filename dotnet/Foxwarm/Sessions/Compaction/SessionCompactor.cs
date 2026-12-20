@@ -39,6 +39,9 @@ internal sealed partial class SessionCompactor
         internal readonly double Keep = keep;
         internal readonly bool Background = background,
             Standalone = standalone;
+
+        // Exclusive outside a turn, shared with the source inside a turn; returned at settlement.
+        internal IDisposable? TurnSlot;
         internal readonly CancellationTokenSource Cancellation = new();
         internal readonly TaskCompletionSource PlanningSettled = new(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -146,8 +149,29 @@ internal sealed partial class SessionCompactor
             active = run;
             CancelIdleSchedule();
             lifetimes[run] = run.Completion.Task;
-            PublishRuntime(run);
-            return run;
+            try
+            {
+                PublishRuntime(run);
+                return run;
+            }
+            catch
+            {
+                // No pipeline (or standalone processor/slot) has taken this run yet.
+                active = null;
+                try
+                {
+                    hosted.ClearCompactRuntime(run.OperationId);
+                }
+                catch (Exception cleanup)
+                {
+                    Report(cleanup);
+                }
+                run.Cancellation.Dispose();
+                run.PipelineDone.TrySetResult();
+                run.Completion.TrySetResult();
+                lifetimes.TryRemove(run, out _);
+                throw;
+            }
         }
     }
 
@@ -199,9 +223,23 @@ internal sealed partial class SessionCompactor
         }
         finally
         {
-            hosted.ClearCompactRuntime(run.OperationId);
+            try
+            {
+                hosted.ClearCompactRuntime(run.OperationId);
+            }
+            catch (Exception error)
+            {
+                Report(error);
+            }
             if (run.PhaseLease is not null)
-                hosted.EndCompactPhase(run.PhaseLease);
+                try
+                {
+                    hosted.EndCompactPhase(run.PhaseLease);
+                }
+                catch (Exception error)
+                {
+                    Report(error);
+                }
             run.Cancellation.Dispose();
             run.Completion.TrySetResult();
             lifetimes.TryRemove(run, out _);
@@ -232,12 +270,22 @@ internal sealed partial class SessionCompactor
         return run.Committed ? (false, true) : (true, false);
     }
 
+    /// <param name="sourceTurn">
+    /// Started from a tool call of a running turn: the compaction runs under that turn's
+    /// busy-turn slot. Otherwise a standalone compaction takes its own slot before claiming busy.
+    /// </param>
     public Task<CompactAdmission> StartManualAsync(
         string? guidance = null,
-        double? keepPercent = null
-    ) => StartAsync(guidance, keepPercent, idle: false);
+        double? keepPercent = null,
+        SessionEntry? sourceTurn = null
+    ) => StartAsync(guidance, keepPercent, idle: false, sourceTurn);
 
-    private async Task<CompactAdmission> StartAsync(string? guidance, double? keepPercent, bool idle)
+    private async Task<CompactAdmission> StartAsync(
+        string? guidance,
+        double? keepPercent,
+        bool idle,
+        SessionEntry? sourceTurn = null
+    )
     {
         ExternalRuntimeState.RequireFoxwarm(hosted, "Foxwarm context compaction");
         if (hosted.Entry.HistoryMutation)
@@ -259,6 +307,8 @@ internal sealed partial class SessionCompactor
         lock (gate)
             run = hosted.Entry.WithState(state =>
             {
+                if (hosted.Entry.TurnsPaused)
+                    return null;
                 snapshot = state.Snapshot();
                 var idleDue = idle ? IdleCandidate(snapshot, catalog, LastIdleRequest(snapshot)) : null;
                 if (
@@ -298,27 +348,52 @@ internal sealed partial class SessionCompactor
         }
         run.OwnsProcessor = true;
         var claimed = false;
+        var handedOff = false;
         try
         {
-            claimed = await hosted.Registry.HostFor(hosted.Id).TryClaimBusyAsync();
+            // The tenant's busy-turn limit counts a standalone busy window like a turn: one
+            // started outside a turn waits for its own slot, before the busy claim; one started
+            // from a turn's tool call uses that turn's slot and never waits behind it.
+            if (hosted.Registry.TurnAdmission is { } admit)
+            {
+                try
+                {
+                    run.TurnSlot = sourceTurn?.BorrowTurnSlot();
+                    if (run.TurnSlot is null)
+                    {
+                        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(
+                            run.Cancellation.Token, hosted.Registry.AdmissionClosed);
+                        run.TurnSlot = await admit(waiting.Token);
+                    }
+                }
+                catch (OperationCanceledException) when (
+                    run.Cancellation.IsCancellationRequested || hosted.Registry.AdmissionClosed.IsCancellationRequested
+                )
+                {
+                    return new(false, false, false, true);
+                }
+            }
+            try
+            {
+                claimed = await hosted.Registry.HostFor(hosted.Id).TryClaimBusyAsync();
+            }
+            catch (AuthorityCommittedException)
+            {
+                // Busy was durably claimed even though the post-commit step failed.
+                claimed = true;
+                throw;
+            }
             if (!claimed)
                 return new(false, false, false, true);
             run.PhaseLease = hosted.BeginCompactPhase();
             _ = RunStandaloneAsync(run, guidance);
+            handedOff = true;
             return new(false, true, false, false);
         }
         finally
         {
-            if (!claimed)
-            {
-                entry.ReleaseProcessor();
-                entry.NotifyProcessorReleased();
-                run.PipelineDone.TrySetResult();
-                await FinishAsync(run);
-                // A Stop that found this claim but no turn: a turn processor finalizes it.
-                if (entry.HasUnobservedStop)
-                    _ = hosted.StartProcessing();
-            }
+            if (!handedOff)
+                await SettleStandaloneAsync(run, claimed);
         }
     }
 
@@ -337,6 +412,13 @@ internal sealed partial class SessionCompactor
         }
         finally
         {
+            await SettleStandaloneAsync(run, claimed: true);
+        }
+    }
+
+    private async Task SettleStandaloneAsync(CompactRun run, bool claimed)
+    {
+        if (claimed)
             try
             {
                 await hosted.Entry.SaveLane.ReleaseStandaloneCompactAsync();
@@ -345,17 +427,23 @@ internal sealed partial class SessionCompactor
             {
                 Report(error);
             }
-            hosted.Entry.ReleaseProcessor();
-            hosted.Entry.NotifyProcessorReleased();
-            run.PipelineDone.TrySetResult();
-            await FinishAsync(run);
+        hosted.Entry.ReleaseProcessor();
+        hosted.Entry.NotifyProcessorReleased();
+        run.TurnSlot?.Dispose();
+        run.PipelineDone.TrySetResult();
+        await FinishAsync(run);
+        try
+        {
             hosted.PublishStateChanged();
-            if (
-                !hosted.Entry.WithState(state => state.Busy || state.Stopping)
-                && hosted.Registry.HasRunnableWork(hosted.Entry)
-            )
-                _ = hosted.StartProcessing();
         }
+        catch (Exception error)
+        {
+            Report(error);
+        }
+        if (!hosted.Registry.Runner.Closing && !hosted.Entry.Retired &&
+            (hosted.Entry.HasUnobservedStop || (!hosted.Entry.WithState(state => state.Busy || state.Stopping)
+                && hosted.Registry.HasRunnableWork(hosted.Entry))))
+            hosted.Registry.Trigger(hosted.Id);
     }
 
     public async Task<bool> AutoAfterTurnAsync(ChatResult result)
@@ -844,7 +932,7 @@ internal sealed partial class SessionCompactor
         }
     }
 
-    private async Task<string?> RefreshCommitMemoryAsync(
+    private async Task<(string Snapshot, bool WebSearch)?> RefreshCommitMemoryAsync(
         SessionSnapshot live,
         CancellationToken token
     )
@@ -859,13 +947,16 @@ internal sealed partial class SessionCompactor
                 return null;
             modelId = model.Key;
         }
-        return await memory.BuildAsync(
+        var webSearch = memory.WebSearchFor(modelId);
+        var snapshot = await memory.BuildAsync(
             hosted.Agent,
             hosted.Id,
             modelId,
             token,
             AgentMemory.Selection(live.AuthorityEnvelope),
-            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope)
+            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope),
+            webSearch: webSearch
         );
+        return (snapshot, webSearch);
     }
 }

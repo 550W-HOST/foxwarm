@@ -30,7 +30,8 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
         string? filename,
         string? preview,
         string expires,
-        string? sessionId = null
+        // The Session route ID of a Session blob, or the Agent of an Agent-store file.
+        string? scope = null
     )
     {
         var input = new StringBuilder("[");
@@ -40,7 +41,7 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
                 "download-v1",
                 kind,
                 resource,
-                sessionId,
+                scope,
                 filename,
                 preview,
                 expires,
@@ -62,7 +63,7 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
         string kind,
         string resource,
         JsonObject input,
-        string? sessionId = null
+        string? scope = null
     )
     {
         var filename = Text(input, "filename");
@@ -78,10 +79,10 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
         values.Add(
             new(
                 "signature",
-                Convert.ToHexStringLower(Mac(kind, resource, filename, preview, expires, sessionId))
+                Convert.ToHexStringLower(Mac(kind, resource, filename, preview, expires, scope))
             )
         );
-        if (kind == "path")
+        if (kind is "path" or "agent-file")
             values.Add(new("path", resource));
         return (QueryString.Create(values).Value!, expiresAt);
     }
@@ -90,7 +91,7 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
         string kind,
         string resource,
         IQueryCollection query,
-        string? sessionId = null
+        string? scope = null
     )
     {
         var expires = Text(query, "expires");
@@ -116,7 +117,7 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
                 Text(query, "filename"),
                 Text(query, "preview"),
                 expires,
-                sessionId
+                scope
             ),
             Convert.FromHexString(signature)
         );
@@ -129,7 +130,7 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
         var kind = context.GetEndpoint()?.Metadata.GetMetadata<WebUiDownloadResource>()?.Kind;
         var resource = kind switch
         {
-            "path" => Text(context.Request.Query, "path"),
+            "path" or "agent-file" => Text(context.Request.Query, "path"),
             "blob" or "session-blob" => context.Request.RouteValues["blobId"] as string,
             _ => null,
         };
@@ -138,7 +139,12 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
                 kind == "session-blob" ? "blob" : kind!,
                 resource,
                 context.Request.Query,
-                kind == "session-blob" ? WebUIChannel.RouteIdentity(context.Request) : null
+                kind switch
+                {
+                    "session-blob" => WebUIChannel.RouteIdentity(context.Request),
+                    "agent-file" => context.Request.RouteValues["agentId"] as string,
+                    _ => null,
+                }
             );
     }
 

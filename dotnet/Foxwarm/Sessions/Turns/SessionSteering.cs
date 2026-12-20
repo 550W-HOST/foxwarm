@@ -74,6 +74,7 @@ public sealed partial class LocalSessionTurnHost
         NoteInitiator(rows);
         entry.WithState(state => state.RequestToken = new object());
         entry.InvokeQueuedCommitted(entry.Snapshot(), rows);
+        entry.Foreground.Inputs(batch.Items, ForegroundEventKind.Committed, rows);
     }
 }
 
@@ -144,6 +145,7 @@ public sealed partial class SessionSaveLane
                     item.SentToModel = true;
             });
             sent = batch;
+            entry.Foreground.Inputs(batch.Items, ForegroundEventKind.SentToModel);
             entry.InvokeQueuedCommitted(entry.Snapshot());
         });
         return sent;

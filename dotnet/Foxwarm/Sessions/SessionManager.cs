@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Foxwarm.Limits;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
@@ -19,7 +20,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Artifacts.ArtifactPreparer ArtifactPreparation { get; } = new();
     private readonly ResponsesClientOptions clientOptions;
     private readonly HostModels models;
-    internal readonly SessionCatalog Catalog;
+    internal readonly ISessionCatalogStore Catalog;
     private readonly AgentCatalog agents;
     private readonly AgentMemory memory;
     private readonly Skills skills;
@@ -28,8 +29,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal IEnumerable<string> ExecLogRoots() => agents.ExecLogRoots();
 
     private readonly SessionDeletionChannels deletionChannels;
-    private readonly CommittedArchiveIdentity archiveIdentities;
-    private readonly HttpClient http = ProviderHttpRequest.CreateClient();
+    private readonly HttpClient http;
     private readonly Foxwarm.McpClient mcp;
     private readonly Foxwarm.Secrets.InstanceSecrets? secrets;
     internal Foxwarm.Secrets.InstanceSecrets? Secrets => secrets;
@@ -47,7 +47,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Nodes.NodeBootstrap? Bootstrap { get; set; }
     private readonly ModelRouting modelRouting = new();
     private readonly ModelInteractionDiagnostics diagnostics;
-    internal LlmRequestJournalStore Journal { get; }
+    internal ILlmJournalStore Journal { get; }
 
     /// <summary>Installation-wide usage read from the journal's derived ledger.</summary>
     internal UsageOverview Usage { get; }
@@ -58,10 +58,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
     /// <summary>The live feed behind System › Overview, and its rolling counters.</summary>
     internal Foxwarm.Overview.OverviewFeed Overview { get; }
     internal Foxwarm.Vector.VectorService Vector { get; }
-    private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
+    private readonly IAsyncDisposable archiveWriter;
     internal TaskService Tasks { get; }
     internal Foxwarm.Proposals.ProposalService Proposals { get; }
-    internal AgentCatalog AgentStore => agents;
+    internal AgentCatalog AgentMetadata => agents;
     private readonly AnthropicThreadAvailability threadAvailability = new();
     private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
@@ -75,6 +75,35 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     internal string MemoryDirectory(string agent) => agents.MemoryDirectory(agent);
 
+    // The memory root of an existing Agent: its memory directory, or over an Agent store the
+    // store path `<agent>/memory`. Throws when the Agent does not exist.
+    internal string MemoryRoot(string agent) => agents.AuthorizationMemoryRoot(agent);
+
+    /// <summary>
+    /// Test-only seam: when set, builds the storage context of a manager constructed without
+    /// one (and without file-store test hooks), so existing tests can run against another
+    /// backend. Product code never sets it.
+    /// </summary>
+    internal static Func<string, Foxwarm.Storage.IStorageContext>? StorageForTests { get; set; }
+
+    /// <summary>The runtime's capability profile, fixed at construction.</summary>
+    internal RuntimeCapabilities Capabilities { get; }
+    internal RuntimeTimeZone Clock { get; }
+
+    /// <summary>The runtime's Node HTTP previews; null until its HTTP server starts them, and when no preview domain is configured.</summary>
+    internal Foxwarm.Previews.PreviewService? Previews { get; set; }
+
+    // The Agent store, when the Agents' files are in one: with a storage context that has one
+    // and no master Node. A runtime with a master Node keeps Agent folders on it, whatever its
+    // Session stores are.
+    internal IAgentStore? AgentStore => Capabilities.MasterNode ? null : Storage.AgentFiles;
+
+    internal Channels.WebUi.HostedUploadStaging? UploadStaging { get; }
+
+    internal AgentCatalog AgentCatalog => agents;
+
+    internal Task ChangeTimeZoneAsync(TimeZoneInfo zone) => timers.ChangeTimeZoneAsync(zone);
+
     public SessionManager(
         string root,
         string workspace,
@@ -85,29 +114,84 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Action<string, AtomicJsonWriteStage>? authorityStageHook = null,
         Func<string, int, CancellationToken, Task>? canonicalCommitBarrier = null,
         Foxwarm.Storage.IStorageContext? storage = null,
+        // The runtime's features; null is file mode's full profile.
+        RuntimeCapabilities? capabilities = null,
+        // The hosted tenant profile prompts are built for (AgentMemory); null in file mode.
+        string? memoryProfile = null,
         Foxwarm.Telemetry.FoxwarmTraces? traces = null
     )
     {
+        Capabilities = capabilities ?? RuntimeCapabilities.File;
+        Clock = new(Capabilities.Profile is null ? null : Capabilities.InitialTimeZone);
+        // The model client and Responses WebSockets are the tenant's: the egress guard is on
+        // their handlers, and no connection is shared with another runtime.
+        http = ProviderHttpRequest.CreateClient(Capabilities.Egress);
         Traces = traces;
         this.hostPaths = hostPaths;
-        websockets = new(clock: options.Clock, configuration: models.ConfigurationOwner);
+        websockets = new(clock: options.Clock, egress: Capabilities.Egress, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
         Storage =
             storage
+            ?? (
+                authorityStageHook is null && canonicalCommitBarrier is null
+                    ? StorageForTests?.Invoke(root)
+                    : null
+            )
             ?? new Foxwarm.Storage.FileStorageContext(
                 root,
                 new(authorityStageHook, canonicalCommitBarrier)
             );
-        Images = new(root);
-        Artifacts = new(Path.Combine(root, "state", "artifacts"), ArtifactPreparation);
-        ToolScript = new(root);
+        // The tenant's blob limit applies to new images and artifacts.
+        var blobQuota = Capabilities.Limits is { } blobLimits
+            ? new Foxwarm.Limits.BlobQuota(
+                blobLimits.BlobBytes,
+                Storage is Foxwarm.Limits.IBlobUsage usage ? usage.StoredBlobBytesAsync : null
+            )
+            : null;
+        BlobQuota = blobQuota;
+        if (Capabilities.Limits is not null)
+            hotCharges = new(ReferenceEqualityComparer.Instance);
+        limitedImageBlobs = blobQuota?.Apply(Storage.ImageBlobs);
+        Images = new(
+            root,
+            limitedImageBlobs ?? Storage.ImageBlobs,
+            Storage.ImageDecoder
+        );
+        Artifacts = new(
+            Path.Combine(root, "state", "artifacts"),
+            ArtifactPreparation,
+            blobQuota?.Apply(Storage.ArtifactBlobs) ?? Storage.ArtifactBlobs
+        );
+        ToolScript = new(Storage.ToolScriptRuns);
+        if (Capabilities.Limits is not null)
+        {
+            ToolScript.AdmitProcess = token => Admission!.ToolScripts.EnterAsync(token);
+            ToolScript.AdmitWorker = (nested, token) => nested
+                ? new ValueTask<IDisposable>(Admission!.Workers.TryEnter() ?? throw new InvalidOperationException("Too many ToolScript runs are active. Try again when one finishes."))
+                : Admission!.Workers.EnterAsync(token);
+        }
         this.root = Path.GetFullPath(root);
+        if (Capabilities.Limits is not null)
+            UploadStaging = new(this.root, ReceivedFileLimit);
         var runtimeFiles = Path.Combine(this.root, "state", "runtime-runs");
         if (Directory.Exists(runtimeFiles))
             Directory.Delete(runtimeFiles, recursive: true);
-        diagnostics = new(this.root);
+        // The wire diagnostics copy request and response bodies: off with the tenant's journal.
+        // A journal that always records needs no callback.
+        diagnostics = new(this.root)
+        {
+            Recording = Storage.Journal.RecordingPolicy,
+        };
         RecallTargets = new(this.root);
-        Nodes = new(this.root, pendingWrites);
+        Nodes = new(this.root, Storage.Documents, Storage.Credentials, pendingWrites)
+        {
+            MasterNode = Capabilities.MasterNode,
+        };
+        if (Capabilities.Limits is { } nodeLimits)
+        {
+            Nodes.Registry.MaxApprovedNodes = nodeLimits.ResidentNodes;
+            Nodes.AdmitCall = token => Admission!.NodeExecs.EnterAsync(token);
+        }
         Nodes.Registry.ConfigureLimits(() =>
             (
                 (int)(
@@ -125,27 +209,34 @@ internal sealed partial class SessionManager : IAsyncDisposable
         NodeProviders = new(
             Nodes,
             models.ConfigurationOwner?.AppConfiguration["nodeProviders"] as JsonObject,
-            pendingWrites
+            pendingWrites,
+            Capabilities.Providers,
+            Clock
         );
         Nodes.Changed += () => TopologyChanged?.Invoke();
         var workspaceRoot = Path.GetFullPath(workspace);
         toolWorkspace = workspaceRoot;
-        authorization = new ToolAuthorizationAuthority(this.root);
-        CommittedArchiveIdentity.ValidateStartupEvidence(
-            this.root,
-            allowPendingIdentityRecovery: true
-        );
+        // A configuration owner over a database brings its documents; otherwise they are this
+        // manager's files, as they have always been.
+        ConfigDocuments =
+            models.ConfigurationOwner?.Documents is { } configured
+            and not Foxwarm.Storage.FileConfigDocuments
+                ? configured
+                : new Foxwarm.Storage.FileConfigDocuments(this.root, hostPaths?.McpConfigPath);
+        authorization = new ToolAuthorizationAuthority(ConfigDocuments)
+        {
+            CeilingSource = models.ConfigurationOwner?.OperatorCeiling,
+        };
+        Storage.Identities.ValidateStartupEvidence(allowPendingIdentityRecovery: true);
         Directory.CreateDirectory(this.root);
-        deletionChannels = new(this.root);
-        archiveIdentities = new(this.root);
-        Catalog = new SessionCatalog(this.root);
+        deletionChannels = new(this.root, documents: Storage.Documents);
+        Catalog = Storage.Catalog;
         Tasks = new TaskService(
             this,
-            this.root,
-            id => ResolveTaskSessionId(id),
-            id => TaskSessionAliases(id),
-            id => TaskAnchorSeq(id),
-            id => Find(id)?.Agent
+            new TaskStore(Storage.Tasks, ResolveTaskSessionId, TaskSessionAliases),
+            id => Catalog.QueryAsync(() => ResolveTaskSessionId(id)),
+            TaskAnchorSeqAsync,
+            id => Catalog.QueryAsync(() => Find(id)?.Agent ?? CatalogMetadata(id)?.Agent)
         );
         Catalog.Changed += () => TopologyChanged?.Invoke();
         Catalog.BeforePresentationMutation = BeginCatalogMutation;
@@ -159,14 +250,15 @@ internal sealed partial class SessionManager : IAsyncDisposable
             )
         );
         TopologyChanged += Overview.TopologyChanged;
-        var recoveringMove = IdentityJournal.Read();
+        var recoveringMove = Storage.Identities.ReadPendingMove();
         agents = new AgentCatalog(
             this.root,
             workspaceRoot,
             recoveringMove is { OwnsAgent: true, Phase: "rolling-back" }
                 ? recoveringMove.OwnedAgent
                 : null,
-            canonicalLayout: hostPaths is not null,
+            // An Agent store has one layout: membership is its roots.
+            canonicalLayout: hostPaths is not null || AgentStore is not null,
             treeLimits: () =>
                 (
                     (int)(
@@ -180,16 +272,19 @@ internal sealed partial class SessionManager : IAsyncDisposable
                         ) ?? 128
                     )
                 ),
-            installDefaultNode: () => models.ConfigurationOwner?.AgentDefaultNode
+            installDefaultNode: () => models.ConfigurationOwner?.AgentDefaultNode,
+            documents: Storage.Documents,
+            store: AgentStore
         );
-        Proposals = new Foxwarm.Proposals.ProposalService(this, this.root);
+        Proposals = new Foxwarm.Proposals.ProposalService(this);
         skills = new Skills(
             agents,
             Path.GetFullPath(
                 skillsRoot
                     ?? hostPaths?.SkillsRoot
                     ?? Path.Combine(AppContext.BaseDirectory, "skills")
-            )
+            ),
+            Capabilities.MasterNode
         );
         memory = new AgentMemory(
             agents,
@@ -197,7 +292,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
             FrameworkPrompt.TemplatePath(hostPaths?.ResourceRoot ?? AppContext.BaseDirectory),
             models,
             skillAccess: CatalogSkillAccess,
-            simpleMode: () => WebUiMode.IsSimple(this.root)
+            files: AgentStore,
+            masterNode: Capabilities.MasterNode,
+            profile: memoryProfile,
+            operatorPrompt: Capabilities.OperatorPrompt,
+            simpleMode: () => WebUiMode.Read(ConfigDocuments) == WebUiMode.Simple
         );
         executor = new LocalExecManager(
             this.root,
@@ -212,7 +311,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     throw new InvalidOperationException(
                         "Exec completion owner is unavailable; retry after recovery."
                     );
-                var current = await RequiredAsync(sessionId);
+                using var currentUse = await ResolveExecCompletionOwnerAsync(sessionId);
+                var current = currentUse.Owner;
                 var eventPart = CompletionEvent(message);
                 try
                 {
@@ -244,8 +344,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
             ResolveExecLifetime,
             sessionId =>
                 SessionCatalog.Text(Catalog.Get(sessionId)?["agent"])
-                ?? throw new InvalidDataException("Exec Session membership is missing.")
+                ?? throw new InvalidDataException("Exec Session membership is missing."),
+            Storage.Documents
         );
+        executor.MainLocal = Capabilities.MasterNode;
         executor.ResolveProviderBackend = NodeProviders.ResolveExecBackend;
         executor.ResolveProviderStop = NodeProviders.ExecStopBackendAsync;
         executor.Untracked = session => Find(session)?.PublishStateChanged();
@@ -272,19 +374,21 @@ internal sealed partial class SessionManager : IAsyncDisposable
         definitions.Add(ArchiveRecallTool.Definition());
         foreach (var definition in ArchiveControlTools.Definitions())
             definitions.Add(definition?.DeepClone());
-        definitions.Add(ToolAuthorizationToolDefinition.Definition());
-        definitions.Add((JsonNode?)ToolAuthorizationToolDefinition.ExplainDefinition());
+        definitions.Add(ToolAuthorizationToolDefinition.Definition(Capabilities.MasterNode));
+        definitions.Add((JsonNode?)ToolAuthorizationToolDefinition.ExplainDefinition(Capabilities.MasterNode));
         foreach (var definition in SecretToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in FileDeliveryDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in ExecControlDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
+        foreach (var definition in Foxwarm.Previews.PreviewTools.Definitions())
+            definitions.Add(definition?.DeepClone());
         foreach (var definition in MainLocalToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in AgentToolDefinitions.Definitions())
         {
-            if (Storage is not Foxwarm.Storage.FileStorageContext && SessionWait.Text(definition?["name"]) is "export_agent" or "unfreeze_agent")
+            if (!Capabilities.FileAgentTools && SessionWait.Text(definition?["name"]) is "export_agent" or "unfreeze_agent")
                 continue;
             definitions.Add(definition?.DeepClone());
         }
@@ -308,17 +412,27 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in UnifiedToolDefinitions.All())
             definitions.Add(definition?.DeepClone());
         mcp = new Foxwarm.McpClient(
+            Capabilities.Egress,
             this.root,
             SessionWait.Text(models.ConfigurationOwner?.AppConfiguration["url"]),
-            hostPaths?.McpConfigPath
+            hostPaths?.McpConfigPath,
+            Storage.Documents,
+            ConfigDocuments
         );
+        mcp.Configuration.StdioAvailable = Capabilities.StdioMcp;
+        mcp.Configuration.MaxServers = Capabilities.Limits?.McpServers;
+        if (models.ConfigurationOwner is { } configurationOwner)
+            configurationOwner.Limits = Capabilities.Limits;
         tools = SessionToolExecutor.CreateRegistry(
             definitions,
             mcp,
-            owner => agents.AgentDirectory(owner.Agent),
+            // Over an Agent store there is no folder; the spool then never reaches master.
+            owner => agents.PhysicalFolders ? agents.AgentDirectory(owner.Agent) : "",
             Nodes,
-            NodeProviders
+            NodeProviders,
+            Capabilities
         );
+        tools.AcpProjects = AcpProjects;
         secrets = models.ConfigurationOwner?.Secrets;
         if (secrets is { } owned)
         {
@@ -339,18 +453,23 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
         clientOptions = options with { Tools = tools.ModelDefinitions() };
         this.models = models;
-        timers = Foxwarm.Timers.MainTimers.Reporting(this.root, DeliverTimerAsync);
+        timers = new(Storage.Documents, DeliverTimerAsync, Clock);
         timers.ReportedModel = model => this.models.Canonical(model);
         waitTimeouts = new SessionWaitTimeouts(this);
         waitLiveness = new WaitLiveness(this);
-        Journal = new LlmRequestJournalStore(this.root);
+        Journal = Storage.Journal;
         Usage = new UsageOverview(this, Journal);
-        archiveWriter = SqliteArchiveMessageStore.AcquireWriter(ArchiveDatabase);
+        archiveWriter = Storage.Archive.AcquireWriter();
         Activity = new ActivityIndex(this);
+        var vectorFactory = Storage as Foxwarm.Vector.IVectorOwnerFactory;
+        var app = models.ConfigurationOwner?.AppConfiguration;
         Vector = new(
             this.root,
-            Foxwarm.Vector.VectorConfiguration.Capture(models.ConfigurationOwner?.AppConfiguration),
-            admissionStop.Token
+            vectorFactory?.CaptureConfiguration(app)
+                ?? Foxwarm.Vector.VectorConfiguration.Capture(Storage.Archive is SqliteArchiveStore ? app : null),
+            admissionStop.Token,
+            vectorFactory,
+            Capabilities.Egress
         );
         if (secrets is { } embeddingSecrets)
             Vector.EmbeddingRedaction = text => embeddingSecrets.Redact(text, "embedding");
@@ -394,14 +513,13 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 .ToArray()
             : [];
 
-    internal long? TaskAnchorSeq(string id)
+    private async Task<long?> TaskAnchorSeqAsync(string canonical)
     {
-        var canonical = ResolveTaskSessionId(id);
-        if (canonical is null)
+        var row = await Catalog.QueryAsync(() => Catalog.Get(canonical));
+        if (row is null)
             return null;
-        var row = Catalog.Get(canonical);
-        var agent = SessionCatalog.Text(row?["agent"]) ?? "main";
-        if (Storage.Authority.ReadEnvelope(canonical, agent) is { } rootValue)
+        var agent = SessionCatalog.Text(row["agent"]) ?? "main";
+        if (await Storage.Authority.ReadEnvelopeAsync(canonical, agent) is { } rootValue)
         {
             if (rootValue["nextMessageSeq"] is JsonValue value)
             {
@@ -415,7 +533,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 }
             }
         }
-        var live = Find(canonical)?.Entry.Snapshot().NextMessageSeq;
+        var live = FindCanonical(canonical)?.Entry.Snapshot().NextMessageSeq;
         return live is { } next ? next - 1 : null;
     }
 
@@ -536,6 +654,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         {
             Usage.StartBackfill(admissionStop.Token);
             Activity.StartBackfill(admissionStop.Token);
+            if (!Capabilities.MasterNode && AgentStore is not null)
+                toolOutputSweep ??= Task.Run(() => RunToolOutputSweepAsync(admissionStop.Token));
         }
         phases?.Mark("backfillStart");
         var ids = Catalog
@@ -553,22 +673,46 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 $"Session catalog loaded: entries={catalogRows.Length}, requiredOwners={ids.Length}."
             );
         }
-        var mandatory = ids.Select(RecoverOwnerAsync).ToList();
-        await Task.WhenAll(mandatory);
+        // With the tenant's hot-owner limit, recovery loads now only what fits; the rest loads
+        // after the processors start, in order, as earlier owners finish and leave room.
+        var deferred = new List<string>();
+        if (Admission is null)
+            await Task.WhenAll(ids.Select(id => RecoverOwnerAsync(id, deferred)));
+        else
+            using (HotOwnerBudget.WithoutWaiting())
+                foreach (var id in ids)
+                    await RecoverOwnerAsync(id, deferred);
         phases?.Mark("ownerRecovery");
         // Before any Session starts processing or a timer fires.
         await MaterializeMigratedPlacementAsync();
         phases?.Mark("placement");
+        var lostWaits = new List<string>();
         foreach (var row in catalogRows)
         {
             var id = SessionCatalog.Text(row["id"])!;
             if (
                 SessionWait
                     .Strings(CatalogMetadata(id)?.Wait?["waitExecIds"])
-                    .Any(SessionSaveLane.LostAfterRestart)
-                && await GetExistingAsync(id) is { } owner
+                    .Any(value => IsAcpExec(value) || SessionSaveLane.LostAfterRestart(value))
             )
-                await owner.Entry.SaveLane.ClearLostBackgroundWaitsAsync();
+                lostWaits.Add(id);
+        }
+        foreach (var id in lostWaits)
+        {
+            OwnerUse? acquired;
+            try
+            {
+                acquired = await UseRecoveryOwnerAsync(id);
+            }
+            catch (TenantLimitException error) when (error.Limit == "hotOwnerBytes")
+            {
+                if (!deferred.Contains(id))
+                    deferred.Add(id);
+                continue;
+            }
+            using var use = acquired;
+            if (use is not null)
+                await RecoverBackgroundWaitsAsync(use.Owner);
         }
         phases?.Mark("lostWaits");
         if (startMainServices)
@@ -585,28 +729,125 @@ internal sealed partial class SessionManager : IAsyncDisposable
         phases?.Mark("waitTransitions");
         if (startMainServices)
             await StartMainServicesAsync(phases);
-        await executor.ReconcileNowAsync();
-        executor.StartReconciliation();
-        phases?.Mark("execReconcile");
+        if (deferred.Count == 0)
+            await executor.ReconcileNowAsync();
+        StartIdleRelease();
         foreach (var owner in sessions.Values)
         {
-            var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
-            if (
-                (
-                    !ExternalRuntimeState.IsExternal(envelope)
-                    || SessionWait.Text(envelope["externalRuntime"]?["status"]) == "complete"
-                ) && owner.Registry.HasRunnableWork(owner.Entry)
-            )
-                _ = owner.StartProcessing();
+            using var use = TryUseOwner(owner);
+            if (use is not null)
+                StartRecoveredProcessing(use.Owner);
         }
-        phases?.Mark("ownerProcessing");
+        // A completed exec owned by a deferred Session may itself need space. Deliver after
+        // activation, independently of the runnable-owner pass and its progress.
+        if (deferred.Count != 0)
+        {
+            deferredRecovery = RecoverDeferredAsync(deferred, lostWaits.ToHashSet(), startMainServices);
+            deferredRecovery = Task.WhenAll(deferredRecovery, executor.ReconcileNowAsync());
+        }
+        executor.StartReconciliation();
+        phases?.Mark("execReconcile");
     }
 
-    private async Task RecoverOwnerAsync(string id)
+    private async Task<OwnerUse> ResolveExecCompletionOwnerAsync(string sessionId)
+    {
+        // A notification cannot hold a shared cold load waiting for space while the recovery
+        // pass needs to get past this owner. Its durable exec record retries on reconciliation.
+        using var immediate = Admission is not null && !deferredRecovery.IsCompleted
+            ? HotOwnerBudget.WithoutWaiting() : null;
+        return await UseRequiredAsync(sessionId);
+    }
+
+    private Task deferredRecovery = Task.CompletedTask;
+
+    private void StartRecoveredProcessing(SessionOwner owner)
+    {
+        var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
+        if (
+            (
+                !ExternalRuntimeState.IsExternal(envelope)
+                || SessionWait.Text(envelope["externalRuntime"]?["status"]) == "complete"
+            ) && owner.Registry.HasRunnableWork(owner.Entry)
+        )
+            _ = owner.StartProcessing();
+    }
+
+    private async Task<OwnerUse?> UseRecoveryOwnerAsync(string id, CancellationToken token = default)
+    {
+        using var immediate = Admission is null ? null : HotOwnerBudget.WithoutWaiting();
+        return await UseExistingAsync(id, token);
+    }
+
+    // Try each outstanding owner once per pass. A smaller owner that fits behind a larger
+    // blocked owner can start immediately, without spinning on the blocked owner.
+    private async Task RecoverDeferredAsync(List<string> pending, HashSet<string> lostWaits, bool startMainServices)
+    {
+        var budget = Admission!.HotOwners;
+        while (pending.Count > 0 && accepting)
+        {
+            long smallest = long.MaxValue;
+            foreach (var id in pending.ToArray())
+            {
+                if (!accepting)
+                    return;
+                try
+                {
+                    OwnerUse? acquired;
+                    try
+                    {
+                        acquired = await UseRecoveryOwnerAsync(id, admissionStop.Token);
+                    }
+                    catch (TenantLimitException error) when (error.Limit == "hotOwnerBytes")
+                    {
+                        smallest = Math.Min(smallest, error.RequestedBytes);
+                        continue;
+                    }
+                    using var use = acquired;
+                    if (use is not null)
+                    {
+                        var owner = use.Owner;
+                        if (lostWaits.Contains(id))
+                            await RecoverBackgroundWaitsAsync(owner);
+                        if (startMainServices)
+                            await ReconcileTimerWaitsAsync(owner);
+                        StartRecoveredProcessing(owner);
+                    }
+                }
+                catch (Exception) when (!accepting || admissionStop.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception error)
+                {
+                    MainLog.Diagnostic("Session recovery failed: " + MainLog.SafeFailure(error), failure: true);
+                }
+                pending.Remove(id);
+            }
+            if (pending.Count > 0)
+                try
+                {
+                    await budget.WaitForCapacityAsync(
+                        smallest,
+                        () => pending.Any(sessions.ContainsKey),
+                        admissionStop.Token
+                    );
+                }
+                catch (OperationCanceledException) when (admissionStop.IsCancellationRequested)
+                {
+                    return;
+                }
+        }
+    }
+
+    private async Task RecoverOwnerAsync(string id, List<string> deferred)
     {
         try
         {
             await RequiredAsync(id);
+        }
+        catch (TenantLimitException error) when (error.Limit == "hotOwnerBytes")
+        {
+            deferred.Add(id);
         }
         catch (SessionAuthorityUnavailableException error)
         {
@@ -636,27 +877,54 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal event Action<SessionRuntimeEvent>? Changed;
     internal event Action? TopologyChanged;
 
+    // Binding checks from this runtime's topology subscribers share the notification order,
+    // including when an earlier subscriber is still completing a selected revocation.
+    private readonly object bindingGate = new();
+    private Task bindingChecks = Task.CompletedTask;
+
+    internal void QueueBindingCheck(Func<Task> check)
+    {
+        lock (bindingGate)
+            bindingChecks = bindingChecks.ContinueWith(_ => check(), CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+    }
+
+
+    // Identity changes must finish stale-binding checks before releasing their claims: a
+    // later move or recreation could otherwise hide that a previously bound lifetime ended.
+    private Task PendingBindingChecks()
+    {
+        lock (bindingGate)
+            return bindingChecks;
+    }
+
     internal void NotifyCreated(SessionOwner owner)
     {
-        owner.Changed += value =>
+        owner.ChangedProjection = (value, row) =>
         {
             if (!IsCurrentOwner(owner))
                 return;
             if (value.Kind is SessionEventKind.StateChanged or SessionEventKind.MessageCommitted)
             {
-                CaptureLocalProjection(owner);
+                row ??= Catalog.Get(owner.Id);
+                var meta = OverlayMainMetadata(owner.AuthorityMetadata(), row);
+                CaptureLocalProjection(owner, meta, row);
+                if (value.Kind == SessionEventKind.StateChanged)
+                {
+                    if (servicesReady && !IsDeletionClaimed(owner.Id))
+                    {
+                        if (owner.Entry.IdentityAvailable)
+                            waitTimeouts.Transition(owner.Id, meta.Wait ?? SessionCatalog.WaitProjection(row?["meta"]?["wait"]));
+                        waitLiveness.Transition(owner.Id, meta);
+                    }
+                    ObserveChannelTurn(owner, meta);
+                }
                 Overview.SessionChanged(owner.Id);
             }
-            if (
-                servicesReady
-                && !IsDeletionClaimed(owner.Id)
-                && value.Kind == SessionEventKind.StateChanged
-            )
-                WaitTransition(owner.Id);
-            ObserveChannelTurn(owner, value);
             Changed?.Invoke(value);
         };
-        CaptureLocalProjection(owner);
+        var row = Catalog.Get(owner.Id);
+        CaptureLocalProjection(owner, OverlayMainMetadata(owner.AuthorityMetadata(), row), row);
         if (servicesReady)
             _ = ReconcileTimerWaitsAsync(owner);
         TopologyChanged?.Invoke();
@@ -703,8 +971,18 @@ internal sealed partial class SessionManager : IAsyncDisposable
     {
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
         owner.Entry.InputAdmission = () => BeginTransferInput(owner);
+        owner.Entry.PauseTurns = () => turnsPaused;
+        owner.Entry.QueuedInputsAppended = rows =>
+        {
+            // Detached; never delays the turn's model request.
+            if (!ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
+                StartAutoTitle(owner, rows);
+        };
         owner.Entry.ExternalTurn = (host, token) =>
-            new AcpSessionDriver(this, owner, host).RunAsync(token);
+        {
+            RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);
+            return new AcpSessionDriver(this, owner, host).RunAsync(token);
+        };
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);
@@ -725,12 +1003,26 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     public string DataRoot => root;
 
+    // RuntimeCapabilities.ClaudeRuntime: without it no Session is created on, or runs a turn of,
+    // the external Claude Code runtime.
+    internal void RequireRuntimeAvailable(string runtime)
+    {
+        if (ExternalRuntimeState.IsExternalSelection(runtime) && !Capabilities.ClaudeRuntime)
+            throw new InvalidDataException($"The {ExternalRuntimeState.SelectionDisplayName(runtime)} runtime is not available on this server.");
+    }
+
+    // The tool authorization policy, MCP servers and WebUI settings of this runtime.
+    internal Foxwarm.Storage.IConfigDocumentStore ConfigDocuments { get; }
+
     internal RecallTargetLog RecallTargets { get; }
     public bool Accepting => accepting;
     public HostModels Models => models;
 
-    internal SqliteArchiveMessageStore ArchiveReader(string sessionId) =>
-        new(ArchiveDatabase, sessionId);
+    internal IArchiveSession ArchiveReader(string sessionId) =>
+        Storage.Archive.ForSession(sessionId);
+
+    private SessionOwner? FindCanonical(string id) =>
+        sessions.TryGetValue(id, out var owner) && !owner.Entry.Retired && !IsRetiring(id) ? owner : null;
 
     public SessionOwner? Find(string id)
     {
@@ -754,6 +1046,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         {
             ResolveAncestry = CatalogMetadata,
             MainMetadata = OverlayMainMetadata,
+            MasterNode = Capabilities.MasterNode,
         };
         hosted.RunningExecCount = () => RunningExecs(hosted).Length;
         hosted.Archive = store.Archive;
@@ -763,6 +1056,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             http,
             clientOptions,
             modelRouting,
+            Capabilities.Egress,
             websockets: websockets,
             images: Images,
             journal: Journal,
@@ -798,7 +1092,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             store,
             new RequestChatService(chat, hosted),
             new SessionToolExecutor(
-                new WorkspaceTools(agents.AgentDirectory(agent), pendingWrites, hosted.Id, agent),
+                AgentWorkspace(agent, pendingWrites, hosted.Id),
                 hosted,
                 this,
                 tools
@@ -807,6 +1101,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             parentSessionResolver: _ => hosted.Metadata().ParentSessionId
         )
         {
+            MasterNode = Capabilities.MasterNode,
+            Clock = Clock,
             Traces = Traces,
         };
         if (secrets is { } owner)
@@ -832,7 +1128,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         };
         registry.OnTurnStarting = async _ =>
         {
-            AutoTitleTurnStarting(hosted);
             StartChannelTurn(hosted);
             try
             {
@@ -845,8 +1140,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         {
             if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
                 return Task.CompletedTask;
-            // Detached; never delays continuation maintenance or the next turn.
-            StartAutoTitle(hosted);
             return hosted.Compactor.AutoAfterTurnAsync(result);
         };
         registry.OnProcessorFinalizing = async (_, error, interrupted, suspended) =>
@@ -859,6 +1152,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
             ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
                 : hosted.Compactor.BeforeContinuationAsync(result, consume, token);
+        if (Capabilities.Limits is not null)
+        {
+            registry.TurnAdmission = EnterTurnAsync;
+            registry.AdmissionClosed = admissionStop.Token;
+            registry.TurnAdmissionWaiting = hosted.PublishStateChanged;
+        }
         registry.OnSafePoint = _ =>
             ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
@@ -881,7 +1180,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
     // transparent to the parent's own report boundary and wakes an idle parent.
     private async Task DeliverChildReportMissingAsync(string childId, string parentId, string reply)
     {
-        var parent = await RequiredAsync(parentId);
+        using var parentUse = await UseRequiredAsync(parentId);
+        var parent = parentUse.Owner;
         var item = new QueueItem(
             QueueItemType.Background,
             [new JsonObject { ["system"] = SessionBoundary.ChildReportMissing(childId, reply) }]
@@ -920,6 +1220,23 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     private async Task ShutdownCoreAsync(MainPhaseTimeline? phases)
     {
+        try
+        {
+            await DrainForShutdownAsync(phases);
+        }
+        finally
+        {
+            // The terminal boundary every host reaches, also on composition rollback: the
+            // replica's budgets forget this runtime even when a final save failed. It accepts
+            // nothing more and offers no owners to release; its storage stays open.
+            DisposeAdmission();
+        }
+    }
+
+    private async Task DrainForShutdownAsync(MainPhaseTimeline? phases)
+    {
+        // Deferred recovery stops at BeginShutdown; it loads no owner after this.
+        await deferredRecovery;
         SessionOwner[] current;
         lock (lifecycle)
             current = sessions.Values.ToArray();
@@ -934,6 +1251,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 )
             )
         );
+        if (toolOutputSweep is not null)
+            await toolOutputSweep;
         phases?.Mark("turnDrain");
         await webhookDrain;
         phases?.Mark("webhooks");
@@ -991,6 +1310,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Proposals.CancelRuns();
         // Detached runs do not survive the process; end them before draining their owners.
         ToolScript.CancelDetached();
+        StopIdleRelease();
         SessionOwner[] current;
         lock (lifecycle)
         {
@@ -1016,6 +1336,19 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal async ValueTask DisposeAsync(MainPhaseTimeline? phases)
     {
         BeginShutdown();
+        try
+        {
+            await DisposeServicesAsync(phases);
+        }
+        finally
+        {
+            // Also when disposal starts here, without a shutdown first.
+            DisposeAdmission();
+        }
+    }
+
+    private async Task DisposeServicesAsync(MainPhaseTimeline? phases)
+    {
         // A failed drain is not permission to close dependencies beneath its owner.
         await ShutdownAsync(phases);
         await DrainPublicationsAsync();
@@ -1029,6 +1362,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         phases?.Mark("services");
         await mcp.DisposeAsync();
         await NodeProviders.DisposeAsync();
+        UploadStaging?.Dispose();
         Nodes.Dispose();
         await websockets.DisposeAsync();
         phases?.Mark("nodesAndTransports");
@@ -1047,4 +1381,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         http.Dispose();
         phases?.Mark("stores");
     }
+    // The wire diagnostics' recording callback; null when the journal always records.
+    internal Func<bool>? DiagnosticsRecordingForTest => diagnostics.Recording;
 }

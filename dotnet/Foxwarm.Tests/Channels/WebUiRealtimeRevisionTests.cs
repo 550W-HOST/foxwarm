@@ -138,4 +138,189 @@ public sealed class WebUiRealtimeRevisionTests
             await server.App.DisposeAsync();
         }
     }
+
+    [Fact]
+    public async Task StalledSocketIsDroppedAndReconnectGetsCurrentToolSnapshot()
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "current", null, null);
+        var runtime = new SessionRuntime(manager);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var slow = new ProbeSocket();
+        var paused = Signal();
+        slow.BeforeSend = async (frame, token) =>
+        {
+            if (SessionWait.Text(frame["type"]) == "session-state")
+            {
+                paused.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+            }
+        };
+        var running = new WebUiRealtime(runtime, backlogLimit: 8192).RunAsync(slow, deadline.Token);
+        slow.SetSessionUnion(1, [owner.Id]);
+        await paused.Task.WaitAsync(deadline.Token);
+        owner.BeginTool(new JsonObject { ["id"] = "retained", ["name"] = "read" });
+        owner.Emit(SessionEventKind.CommandReply, new JsonObject { ["text"] = new string('x', 8192) });
+        await running.WaitAsync(TimeSpan.FromSeconds(2));
+        using var fresh = new ProbeSocket();
+        var next = new WebUiRealtime(runtime).RunAsync(fresh, deadline.Token);
+        try
+        {
+            fresh.SetSessionUnion(1, [owner.Id]);
+            await Until(() => fresh.Frames.Any(frame => SessionWait.Text(frame["type"]) == "subscriptions-applied"), deadline.Token);
+            Assert.Contains(fresh.Frames, frame => SessionWait.Text(frame["event"]?["type"]) == "tool-call-snapshot" && frame.ToJsonString().Contains("retained"));
+        }
+        finally { deadline.Cancel(); await next; }
+    }
+
+    private static TaskCompletionSource Signal() =>
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static async Task Until(Func<bool> condition, CancellationToken token)
+    {
+        while (!condition())
+            await Task.Delay(5, token);
+    }
+
+    internal sealed class ProbeSocket : WebSocket
+    {
+        private readonly Channel<byte[]?> incoming = Channel.CreateUnbounded<byte[]?>();
+        internal bool AutoReplyToClose { get; init; } = true;
+        internal bool ReceiveCancelled { get; private set; }
+        internal TaskCompletionSource CloseOutputStarted { get; } = Signal();
+
+        internal void ReplyToClose() => incoming.Writer.TryWrite(null);
+
+        private WebSocketState state = WebSocketState.Open;
+        public ConcurrentQueue<JsonObject> Frames { get; } = new();
+        internal Func<JsonObject, CancellationToken, Task>? BeforeSend { get; set; }
+
+        internal void SetLogs(long revision, string? id) =>
+            incoming.Writer.TryWrite(
+                Encoding.UTF8.GetBytes(
+                    new JsonObject
+                    {
+                        ["type"] = "set-subscriptions",
+                        ["revision"] = revision,
+                        ["sessionListActive"] = false,
+                        ["sessionIds"] = new JsonArray(),
+                        ["sessionListIds"] = new JsonArray(),
+                        ["logs"] = id is null ? null : new JsonObject { ["id"] = id },
+                    }.ToJsonString()
+                )
+            );
+
+        public void SetSubscriptions(
+            long revision,
+            string? id,
+            string[]? list = null,
+            string? logsId = null
+        ) =>
+            incoming.Writer.TryWrite(
+                Encoding.UTF8.GetBytes(
+                    new JsonObject
+                    {
+                        ["type"] = "set-subscriptions",
+                        ["revision"] = revision,
+                        ["logs"] = logsId is null ? null : new JsonObject { ["id"] = logsId },
+                        ["sessionListActive"] = true,
+                        ["sessionIds"] = id is null ? new JsonArray() : new JsonArray(id),
+                        ["sessionListIds"] = new JsonArray(
+                            (list ?? (id is null ? [] : [id]))
+                                .Select(value => (JsonNode?)JsonValue.Create(value))
+                                .ToArray()
+                        ),
+                    }.ToJsonString()
+                )
+            );
+
+        public void SetSessionUnion(long revision, string[] ids) =>
+            incoming.Writer.TryWrite(
+                Encoding.UTF8.GetBytes(
+                    new JsonObject
+                    {
+                        ["type"] = "set-subscriptions",
+                        ["revision"] = revision,
+                        ["sessionListActive"] = false,
+                        ["sessionIds"] = new JsonArray(
+                            ids.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
+                        ),
+                        ["sessionListIds"] = new JsonArray(),
+                    }.ToJsonString()
+                )
+            );
+
+        public override WebSocketCloseStatus? CloseStatus =>
+            state == WebSocketState.Closed ? WebSocketCloseStatus.NormalClosure : null;
+        public override string? CloseStatusDescription => null;
+        public override WebSocketState State => state;
+        public override string? SubProtocol => null;
+
+        public override void Abort() => state = WebSocketState.Aborted;
+
+        public override void Dispose() => state = WebSocketState.Closed;
+
+        public override Task CloseAsync(
+            WebSocketCloseStatus status,
+            string? description,
+            CancellationToken token
+        )
+        {
+            state = WebSocketState.Closed;
+            return Task.CompletedTask;
+        }
+
+        public override Task CloseOutputAsync(
+            WebSocketCloseStatus status,
+            string? description,
+            CancellationToken token
+        )
+        {
+            state = WebSocketState.CloseSent;
+            CloseOutputStarted.TrySetResult();
+            if (AutoReplyToClose)
+                ReplyToClose();
+            return Task.CompletedTask;
+        }
+
+        public override async Task<WebSocketReceiveResult> ReceiveAsync(
+            ArraySegment<byte> buffer,
+            CancellationToken token
+        )
+        {
+            byte[]? bytes;
+            try
+            {
+                bytes = await incoming.Reader.ReadAsync(token);
+            }
+            catch (OperationCanceledException)
+            {
+                ReceiveCancelled = true;
+                throw;
+            }
+            if (bytes is null)
+            {
+                state = WebSocketState.Closed;
+                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true);
+            }
+            bytes.AsSpan().CopyTo(buffer.AsSpan());
+            return new WebSocketReceiveResult(bytes.Length, WebSocketMessageType.Text, true);
+        }
+
+        public override async Task SendAsync(
+            ArraySegment<byte> buffer,
+            WebSocketMessageType type,
+            bool end,
+            CancellationToken token
+        )
+        {
+            var frame = JsonNode.Parse(buffer.AsSpan())!.AsObject();
+            if (BeforeSend is { } before)
+                await before(frame, token);
+            Frames.Enqueue(frame);
+        }
+    }
 }

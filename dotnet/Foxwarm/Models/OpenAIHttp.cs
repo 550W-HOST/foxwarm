@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Text;
+using Foxwarm.Net;
 using System.Text.Json.Nodes;
 
 namespace Foxwarm.Models;
@@ -47,6 +47,7 @@ internal static class OpenAIHttp
             OnSseBlock = block => options.Diagnostics?.Block(block),
             OnOutputItemDone = output?.OnOutputItemDone,
             OnResponseCompleted = output?.OnResponseCompleted,
+            ReportPlatformUsage = options.ReportPlatformUsage,
             OnMeaningfulProgress = watchdog.Progress,
             OnImageGenerationActivity = watchdog.ExtendedActivity,
             OnSafetyBuffering = _ => watchdog.ExtendedActivity(),
@@ -97,12 +98,7 @@ internal static class OpenAIHttp
         CancellationToken cancellationToken
     )
     {
-        await using var stream = await content
-            .ReadAsStreamAsync(cancellationToken)
-            .ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        await stream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+        return await BoundedResponse.ReadTextAsync(content, BoundedResponse.ErrorBytes, "model", cancellationToken);
     }
 
     internal static bool HasMeaningfulAssistant(JsonObject? assistant) =>

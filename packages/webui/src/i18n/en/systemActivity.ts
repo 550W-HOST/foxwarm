@@ -75,7 +75,7 @@ export default {
   'systemActivity.kind.read': 'Reads',
   'systemActivity.kind.other': 'Other',
 
-  'systemActivity.outcomeFilter.any': 'Any result',
+  'systemActivity.outcomeFilter.any': 'All results',
   'systemActivity.outcomeFilter.problems': 'Not completed',
   'systemActivity.outcomeFilter.ok': 'Completed',
   'systemActivity.outcomeFilter.error': 'Failed',
@@ -84,7 +84,7 @@ export default {
   'systemActivity.outcomeFilter.approvalExpired': 'Approval expired',
   'systemActivity.outcomeFilter.cancelled': 'Cancelled',
 
-  'systemActivity.origin.any': 'Any source',
+  'systemActivity.origin.any': 'All sources',
   'systemActivity.origin.model': 'Session turns',
   'systemActivity.origin.timerScript': 'Timer scripts',
   'systemActivity.origin.webhookScript': 'Webhook scripts',
@@ -159,4 +159,5 @@ export default {
   'systemActivity.rule.global': 'Global rules',
   'systemActivity.rule.agent': 'Agent {agent} rules',
   'systemActivity.rule.defaultAction': 'Default action',
+  'systemActivity.rule.ceiling': 'Operator restriction',
 } as const

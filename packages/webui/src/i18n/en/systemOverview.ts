@@ -140,7 +140,7 @@ export default {
   'systemOverview.mcp.noneInUse': { one: '{count} server, not in use', other: '{count} servers, none in use' },
 
   'systemOverview.latest': 'Latest',
-  'systemOverview.latest.none': 'Nothing has finished recently.',
+  'systemOverview.latest.none': 'Nothing has finished yet.',
   'systemOverview.latest.answered': 'answered by {model} in {duration}',
   'systemOverview.latest.retrying': '{model} answered {status}, trying again',
   'systemOverview.latest.failed': '{model} failed: {status}',
@@ -160,7 +160,9 @@ export default {
   'systemOverview.counter.toolCalls': 'tool calls',
   'systemOverview.counter.providerErrors': 'provider errors',
   'systemOverview.counter.denied': 'denied',
-  'systemOverview.counter.secondary': '{asked} asked · {inputs} inputs · {messages} messages',
+  'systemOverview.counter.secondary': '{asked} asked · {inputs} · {messages}',
+  'systemOverview.counter.inputs': { one: '{value} input', other: '{value} inputs' },
+  'systemOverview.counter.messages': { one: '{value} message', other: '{value} messages' },
   'systemOverview.counter.openUsage': 'Show Usage',
   'systemOverview.counter.openActivity': 'Show Activity',
 } as const

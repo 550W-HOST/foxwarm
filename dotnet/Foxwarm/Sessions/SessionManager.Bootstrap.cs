@@ -9,9 +9,11 @@ internal sealed partial class SessionManager
     /// <param name="phases">Main's startup timeline, which receives one mark per step.</param>
     internal async Task LoadMainHostAsync(MainPhaseTimeline? phases)
     {
-        CommittedArchiveIdentity.ValidateStartupEvidence(root, allowPendingIdentityRecovery: true);
+        Storage.Identities.ValidateStartupEvidence(allowPendingIdentityRecovery: true);
         phases?.Mark("archiveIdentity");
-        await SqliteOnlyArchivesMigration.RunAsync(root, Journal);
+        // Upgrades file-mode data written by earlier versions.
+        if (Journal is LlmRequestJournalStore fileJournal)
+            await SqliteOnlyArchivesMigration.RunAsync(root, fileJournal);
         phases?.Mark("archiveMigration");
         await EnsureIdentityStartupAsync();
         phases?.Mark("identity");

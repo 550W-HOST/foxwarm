@@ -1,3 +1,4 @@
+import { isMember } from './memberAccess'
 import type { HistoryMode } from './continuousHistory'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
@@ -46,6 +47,7 @@ let installationDefaultsLoad: Promise<void> | null = null
 
 /** Loads the installation defaults once per page; a failed request keeps Ctrl/Cmd+Enter. */
 export function loadInstallationChatDefaults(): Promise<void> {
+  if (isMember()) return Promise.resolve()
   installationDefaultsLoad ??= fetch(`${API_BASE_PATH}/webui/settings`)
     .then(response => response.ok ? response.json() : null)
     .then((data) => {

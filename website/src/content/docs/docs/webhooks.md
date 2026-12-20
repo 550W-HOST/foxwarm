@@ -19,7 +19,7 @@ openssl rand -hex 32
 
 ## Add a webhook
 
-Each webhook is an identity in `state/config.yaml` with only the `webhook` surface. Save the change through **Setup → Config**; it applies without a restart.
+Each webhook is an identity in `state/config.yaml` with only the `webhook` surface. Save the change in **Management › Config file**; it applies without a restart.
 
 ```yaml
 access:
@@ -118,7 +118,7 @@ With `action: toolscript`, each delivery runs a [ToolScript](/docs/tools-skills-
 | `contentType` | The body's media type, such as `application/json`. |
 | `payload` | The body: the parsed value for JSON, otherwise the text. |
 
-Deliveries to one webhook are handled one at a time, in order; up to 32 can wait. Foxwarm answers `202` once a delivery is queued, so the sender does not learn whether the script succeeded. Check the result in **System → Webhooks**. Deliveries still waiting when Foxwarm stops are not run. A GitHub delivery whose script failed can be redelivered from GitHub to run it again.
+Deliveries to one webhook are handled one at a time, in order; up to 32 can wait. Foxwarm answers `202` once a delivery is queued, so the sender does not learn whether the script succeeded. Check the result in **Management › Webhooks**. Deliveries still waiting when Foxwarm stops are not run. A GitHub delivery whose script failed can be redelivered from GitHub to run it again.
 
 ## Connect GitHub
 
@@ -139,7 +139,7 @@ In **Notifications → Destinations → Webhooks**, create a webhook with the we
 
 ## Check deliveries
 
-**System → Webhooks** lists every webhook with its address, the Session it delivers to and what arrived recently: delivered, ignored and duplicate deliveries, rejected requests, script results with a link to each run, how many requests could not be verified, and how many deliveries were refused because too many were unread. It also warns when the target Session does not exist. To test a new GitHub webhook, save it in GitHub and look for its `ping`. The list covers deliveries since Foxwarm last started.
+**Management › Webhooks** (Full mode; the section appears once a webhook is configured) lists every webhook with its address, the Session it delivers to and what arrived recently: delivered, ignored and duplicate deliveries, rejected requests, script results with a link to each run, how many requests could not be verified, and how many deliveries were refused because too many were unread. It also warns when the target Session does not exist. To test a new GitHub webhook, save it in GitHub and look for its `ping`. The list covers deliveries since Foxwarm last started.
 
 ## Call it from your own tools
 

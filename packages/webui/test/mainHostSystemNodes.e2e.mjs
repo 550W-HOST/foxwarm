@@ -11,7 +11,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 
 const host = await createHostFixture('system-nodes')
 await writeFile(join(host.data, 'state/config.yaml'), `bot:\n  httpPort: ${host.port}\nagentDefaultNode: old-default\n`)
@@ -26,7 +26,7 @@ async function ok(method, path, body) {
 }
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const rowIds = () => page.$$eval('[data-system-node-id]', rows => rows.map(row => row.getAttribute('data-system-node-id')))
-const openSection = async id => { await page.click(`[data-system-tab="${id}"]`); await page.waitForSelector(`[data-system-section="${id}"]`) }
+const openSection = async id => { await chooseManagementSection(page, id); await page.waitForSelector(`[data-system-section="${id}"]`) }
 
 before(async () => {
   await host.start()

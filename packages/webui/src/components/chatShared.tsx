@@ -10,6 +10,7 @@ import {
   BellRing,
   Bot,
   Camera,
+  CircleX,
   ClipboardList,
   GitFork,
   Info,
@@ -45,6 +46,8 @@ export {
 
 export interface SlashCommandOption {
   name: string
+  // Identifies the description for translations (i18n/commandCopy.ts).
+  copyKey?: string
   description: string
   usage?: string | null
   requiresSession?: boolean
@@ -55,6 +58,7 @@ export interface SlashCommandOption {
 export interface SlashCommandAutocompleteNode {
   value: string
   kind?: 'literal' | 'placeholder'
+  copyKey?: string
   description?: string
   usage?: string | null
   insertValue?: string
@@ -153,6 +157,8 @@ export interface FunctionResponse {
     exec?: { nodeId?: string; cwd?: string; sessionCwd?: string; finalCwd?: string }
     /** The Session's Node and cwd once the call settled, as later file links resolve. */
     placementAfter?: { node?: string; cwd?: string }
+    /** Present only when the call moved the Session to another Node: its Node before the call. */
+    placementBefore?: { node?: string }
   }
   name: string
   response: any
@@ -981,10 +987,13 @@ export const ToolTag = ({ name, label = name, tone = 'neutral', className = '', 
   const reasoningTag = name === 'reasoning' && !toolCall
   const visibleLabel = reasoningTag ? label.match(/×\d+$/)?.[0] : label
   const resolvedIconName = iconName || name
-  const Icon = getToolIcon(resolvedIconName, iconName?.startsWith('system-') ? Bell : Wrench)
+  // Failed calls carry a failure mark, not only the red tone.
+  const failed = tone === 'error' && toolCall
+  const Icon = failed ? CircleX : getToolIcon(resolvedIconName, iconName?.startsWith('system-') ? Bell : Wrench)
+  const failedLabel = failed ? t('timeline.toolTag.failed', { label }) : undefined
 
   return (
-    <span role={reasoningTag ? 'img' : undefined} title={reasoningTag ? label : undefined} aria-label={reasoningTag ? label : undefined} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
+    <span role={reasoningTag || failed ? 'img' : undefined} title={reasoningTag ? label : failedLabel} aria-label={reasoningTag ? label : failedLabel} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
       <Icon size={12} aria-hidden={reasoningTag || undefined} />
       {visibleLabel && <span>{visibleLabel}</span>}
     </span>

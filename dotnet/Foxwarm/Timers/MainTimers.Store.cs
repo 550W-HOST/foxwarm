@@ -17,8 +17,9 @@ internal sealed class TimerCommittedException(string id, Exception error)
 
 internal sealed partial class MainTimers : IAsyncDisposable
 {
-    private readonly string path;
-    private readonly Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver;
+    private readonly Foxwarm.Storage.IStateDocument file;
+    private readonly Func<JsonObject, TimeZoneInfo, CancellationToken, Task<JsonObject?>> deliver;
+    private readonly RuntimeTimeZone clock;
     private readonly CancellationTokenSource scriptShutdown = new();
     private readonly object gate = new();
     private readonly SemaphoreSlim saveLane = new(1, 1);
@@ -47,28 +48,30 @@ internal sealed partial class MainTimers : IAsyncDisposable
     };
     private static readonly JsonDocumentOptions ReadOptions = new() { MaxDepth = int.MaxValue };
 
-    internal MainTimers(string root, Func<JsonObject, Task> deliver)
+    internal MainTimers(string root, Func<JsonObject, Task> deliver, RuntimeTimeZone? clock = null)
         : this(
-            async (row, _) =>
+            new Foxwarm.Storage.FileStateDocuments(root),
+            async (row, _, _) =>
             {
                 await deliver(row);
                 return null;
             },
-            root
+            clock ?? new()
         ) { }
 
-    private MainTimers(Func<JsonObject, CancellationToken, Task<JsonObject?>> reporting, string root)
+    internal MainTimers(
+        Foxwarm.Storage.IStateDocuments documents,
+        Func<JsonObject, TimeZoneInfo, CancellationToken, Task<JsonObject?>> reporting,
+        RuntimeTimeZone clock
+    )
     {
-        path = Path.Combine(root, "state", "timers.json");
+        file = documents.Open(
+            Foxwarm.Storage.StateDocumentName.Timers,
+            new(stage => WriteStage?.Invoke(stage))
+        );
         deliver = reporting;
+        this.clock = clock;
     }
-
-    /// <summary>Creates timers whose delivery reports a ToolScript run outcome
-    /// (<c>status</c>, <c>runId</c>, <c>error</c>) for the recent-run record.</summary>
-    internal static MainTimers Reporting(
-        string root,
-        Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver
-    ) => new(deliver, root);
 
     internal string? Unavailable => unavailable;
 
@@ -82,28 +85,9 @@ internal sealed partial class MainTimers : IAsyncDisposable
             loaded = true;
             try
             {
-                bool exists;
-                try
+                if (await file.ReadTextAsync() is { } text)
                 {
-                    _ = File.GetAttributes(path);
-                    exists = true;
-                }
-                catch (FileNotFoundException)
-                {
-                    RequireKnownAbsentParent();
-                    exists = false;
-                }
-                catch (DirectoryNotFoundException)
-                {
-                    RequireKnownAbsentParent();
-                    exists = false;
-                }
-                if (exists)
-                {
-                    var payload = JsonNode.Parse(
-                        await File.ReadAllTextAsync(path),
-                        documentOptions: ReadOptions
-                    );
+                    var payload = JsonNode.Parse(text, documentOptions: ReadOptions);
                     if (payload is not JsonObject root || root["timers"] is not JsonArray)
                         throw new InvalidDataException(
                             "Unrecognized timers root or timers container."
@@ -128,34 +112,6 @@ internal sealed partial class MainTimers : IAsyncDisposable
         {
             saveLane.Release();
         }
-    }
-
-    private void RequireKnownAbsentParent()
-    {
-        for (
-            var parent = Path.GetDirectoryName(path);
-            parent is not null;
-            parent = Path.GetDirectoryName(parent)
-        )
-        {
-            FileAttributes attributes;
-            try
-            {
-                attributes = File.GetAttributes(parent);
-            }
-            catch (FileNotFoundException)
-            {
-                continue;
-            }
-            catch (DirectoryNotFoundException)
-            {
-                continue;
-            }
-            if (!attributes.HasFlag(FileAttributes.Directory) || !Directory.Exists(parent))
-                throw new IOException("Timer store parent is unavailable.");
-            return;
-        }
-        throw new IOException("Timer store parent is unavailable.");
     }
 
     private void RequireAvailable()
@@ -207,17 +163,10 @@ internal sealed partial class MainTimers : IAsyncDisposable
             if (JsonNode.DeepEquals(next, document) && !forceReplacement)
                 return result?.DeepClone();
             AuthorityCommittedException? partial = null;
-            var root = Path.GetDirectoryName(Path.GetDirectoryName(path)!)!;
             try
             {
                 var payload = next.ToJsonString(JsonOptions);
-                await Task.Run(() =>
-                    new AtomicJsonFile(
-                        root,
-                        "state/timers.json",
-                        stage => WriteStage?.Invoke(stage)
-                    ).WriteTextPayload(payload, token)
-                );
+                await Task.Run(() => file.ReplaceText(payload, token));
             }
             catch (AuthorityCommittedException error)
             {
@@ -242,7 +191,24 @@ internal sealed partial class MainTimers : IAsyncDisposable
         }
     }
 
-    private void Publish(JsonObject next, string? replacement, TimerRecord? preserve)
+    internal async Task ChangeTimeZoneAsync(TimeZoneInfo zone)
+    {
+        await saveLane.WaitAsync();
+        try
+        {
+            if (loaded && unavailable is null)
+                Publish(document, null, null, zone);
+            else
+                clock.Publish(zone);
+            NotifyChanged();
+        }
+        finally
+        {
+            saveLane.Release();
+        }
+    }
+
+    private void Publish(JsonObject next, string? replacement, TimerRecord? preserve, TimeZoneInfo? newZone = null)
     {
         Dictionary<string, TimerRecord> previous;
         bool arm;
@@ -257,6 +223,8 @@ internal sealed partial class MainTimers : IAsyncDisposable
             .Where(row => Text(row["id"]) is { Length: > 0 })
             .GroupBy(row => Text(row["id"])!, StringComparer.Ordinal);
         var updated = new Dictionary<string, TimerRecord>(StringComparer.Ordinal);
+        var zone = newZone ?? clock.Zone;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         foreach (var group in groups)
         {
             var row = group.First();
@@ -266,6 +234,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
             else if (
                 group.Key != replacement
                 && previous.TryGetValue(group.Key, out var old)
+                && (newZone is null || !old.Cron)
                 && (ReferenceEquals(old, preserve) || JsonNode.DeepEquals(old.Row, row))
             )
             {
@@ -273,13 +242,17 @@ internal sealed partial class MainTimers : IAsyncDisposable
                 record.Row = row;
             }
             else
-                record = Classify(row);
+                record = Classify(row, schedulesWakeups, zone, now);
             updated.Add(group.Key, record);
         }
         TimerRecord[] removed,
             added;
         lock (gate)
         {
+            // Starting and accepting deliveries use the same lock. A stale cron clock
+            // loses its record identity here; an accepted delivery keeps its captured zone.
+            if (newZone is not null)
+                clock.Publish(newZone);
             removed = records
                 .Values.Where(old =>
                     !updated.TryGetValue(old.Id, out var item) || !ReferenceEquals(old, item)
@@ -341,6 +314,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
         internal CancellationTokenSource StopSource = new();
         internal Task? Clock;
         internal long? Next;
+        internal long? NominatedAt;
 
         internal void Stop() => StopSource.Cancel();
     }

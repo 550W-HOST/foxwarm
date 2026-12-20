@@ -48,12 +48,15 @@ internal sealed class QQBotMedia(
         string? Asr
     );
 
-    private sealed class MediaError(string message) : IOException(message);
+    private class MediaError(string message) : IOException(message);
+    private sealed class Oversized(long? length) : MediaError("media download exceeded the configured size limit")
+    {
+        internal long? Length { get; } = length;
+    }
 
     private static MediaError Invalid() => new("media metadata or bytes were invalid");
 
-    private static MediaError TooLarge() =>
-        new("media download exceeded the configured size limit");
+    private static Oversized TooLarge(long? length = null) => new(length);
 
     private static MediaError Storage() => new("media storage failed");
 
@@ -248,8 +251,8 @@ internal sealed class QQBotMedia(
                 }
                 if (!response.IsSuccessStatusCode)
                     throw new MediaError("media download failed");
-                if (response.Content.Headers.ContentLength > max)
-                    throw TooLarge();
+                if (response.Content.Headers.ContentLength is { } length && length > max)
+                    throw TooLarge(length);
                 // Match Source's separate bounded body phase after response headers.
                 timeout.CancelAfter(Timeout);
                 await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
@@ -274,7 +277,7 @@ internal sealed class QQBotMedia(
                     var bytes = new byte[65536];
                     long total = 0;
                     int count;
-                    while ((count = await input.ReadAsync(bytes, timeout.Token)) != 0)
+                    while ((count = await input.ReadAsync(bytes.AsMemory(0, (int)Math.Min(bytes.Length, max - total + 1)), timeout.Token)) != 0)
                     {
                         if (total + count > max)
                             throw TooLarge();
@@ -347,17 +350,20 @@ internal sealed class QQBotMedia(
             }
             var limit = attachment.Kind == "image" ? Math.Max(FileLimit, ImageLimit) : FileLimit;
             var remaining = TotalLimit - total;
-            var fetchLimit = Math.Min(limit, remaining);
+            var nativeLimit = Math.Min(limit, remaining);
+            var hostedLimit = sessions.ReceivedFileLimit;
+            var hostedBinds = sessions.Capabilities.Limits is not null && hostedLimit < nativeLimit;
+            var fetchLimit = hostedBinds ? hostedLimit : nativeLimit;
             var downloaded = false;
             string? directory = null;
             try
             {
                 if (attachment.Kind == "unsupported")
                     throw new MediaError("nested QQ media is deferred");
-                if (attachment.Size > limit)
+                if (attachment.Size > (hostedBinds ? hostedLimit : limit))
                 {
-                    totalReached |= attachment.Size > TotalLimit;
-                    throw TooLarge();
+                    totalReached |= !hostedBinds && attachment.Size > TotalLimit;
+                    throw TooLarge(attachment.Size);
                 }
                 if (totalReached || total >= TotalLimit)
                     throw TooLarge();
@@ -375,7 +381,9 @@ internal sealed class QQBotMedia(
                 var size = await DownloadAsync(url, spool, fetchLimit);
                 total += size;
                 downloaded = true;
-                var raster = size <= ImageLimit ? QQBotRaster.Probe(spool) : null;
+                var raster = size <= ImageLimit
+                    ? await sessions.Images.Decoder.IdentifyFileAsync(spool, CancellationToken.None)
+                    : null;
                 if (raster is null && size > FileLimit)
                     throw TooLarge();
                 IReadOnlyList<JsonObject> saved;
@@ -392,27 +400,35 @@ internal sealed class QQBotMedia(
                         CancellationToken.None
                     );
                 }
+                catch (Foxwarm.Images.ImageProcessingException)
+                {
+                    throw;
+                }
                 catch
                 {
                     throw Storage();
                 }
-                if (raster is null)
-                {
-                    var note =
-                        attachment.Kind == "image"
-                            ? $"\n[QQ image kept as a generic file; inline image limit is {SizeText(ImageLimit)} and no image bytes were sent inline]"
-                            : "";
-                    if (!string.IsNullOrEmpty(attachment.Asr))
-                        note += "\n[QQ voice ASR reference: " + attachment.Asr + "]";
-                    saved[0]["text"] = SessionWait.Text(saved[0]["text"]) + note;
-                }
                 parts.AddRange(saved);
+                if (raster is null && SessionWait.Text(saved[0]["channelMarkup"])?.StartsWith("<foxwarm-file", StringComparison.Ordinal) == true)
+                {
+                    if (attachment.Kind == "image")
+                        parts.Add(Part($"[QQ image kept as a generic file; inline image limit is {SizeText(ImageLimit)} and no image bytes were sent inline]"));
+                    if (!string.IsNullOrEmpty(attachment.Asr))
+                        parts.Add(Part("[QQ voice ASR reference: " + attachment.Asr + "]"));
+                }
+            }
+            catch (Oversized error) when (hostedBinds && !totalReached && !downloaded)
+            {
+                parts.AddRange(SessionManager.UnkeptStoredFile(attachment.Name, attachment.Mime, "", error.Length,
+                    SessionManager.OversizedReason(hostedLimit), hostedLimit));
             }
             catch (Exception error)
             {
-                var safe = error is MediaError ? error.Message : "media download failed";
+                var safe = error is MediaError or Foxwarm.Images.ImageProcessingException
+                    ? error.Message
+                    : "media download failed";
                 if (
-                    safe == "media download exceeded the configured size limit"
+                    error is Oversized
                     && !downloaded
                     && fetchLimit == remaining
                 )

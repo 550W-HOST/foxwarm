@@ -70,6 +70,7 @@ internal sealed partial class SessionToolExecutor(
             : resolved.Name == "artifact" && ToolRegistry.ArtifactFileSource(resolved.Args)
                 ? ArtifactFiles(resolved.ExecutionNode)
             : resolved.Name == "exec" ? ExecFiles
+            : resolved.AgentFolder ? AgentFolderFiles
             : Files;
         // This is the dispatch gate of the invocation's own call: only here may an ask outcome
         // become an approval request, for the call's inputs (stage A) and then for its whole
@@ -246,7 +247,7 @@ internal sealed partial class SessionToolExecutor(
                     (JsonNode?)
                         new JsonObject
                         {
-                            ["layer"] = layer.Layer is null ? "global" : "agent:" + layer.Layer,
+                            ["layer"] = OperatorCeiling.Label(layer.Layer),
                             ["id"] =
                                 SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction",
                             ["effect"] = AuthorizationDecision.Name(layer.Decision.Effect),
@@ -272,7 +273,7 @@ internal sealed partial class SessionToolExecutor(
             {
                 return declared;
             }
-        return declared ?? (ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null);
+        return declared ?? resolved.Project?.Binding.Cwd ?? (ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null);
     }
 
     private ToolApprovalOrigin ApprovalOrigin() =>
@@ -300,22 +301,35 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         object? lease = null;
+        JsonObject? scriptMarker = null;
         if (!Programmatic && !unattended)
         {
             var details = ToolRuntime(pending.Resolved);
             details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending" };
             lease = hosted.BeginTool(details, callActivity: false);
         }
+        // A nested call of the turn's foreground script: the script's call names the approval.
+        else if (!unattended && scriptScope.Value?.RootCallId is { } scriptCallId)
+            scriptMarker = hosted.MarkScriptApproval(scriptCallId, pending.Id);
         var started = ToolApprovalWaitMeter.Start();
         try
         {
-            return await sessions.AwaitToolApprovalAsync(hosted, pending, token);
+            if (pending.Resolved.Project is not { } project)
+                return await sessions.AwaitToolApprovalAsync(hosted, pending, token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, project.Token);
+            try { return await sessions.AwaitToolApprovalAsync(hosted, pending, linked.Token); }
+            catch (OperationCanceledException) when (project.Token.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                throw new InvalidDataException("Editor disconnected during approval. The call was not started.");
+            }
         }
         finally
         {
             ToolApprovalWaitMeter.Stop(started);
             if (lease is not null)
                 hosted.EndTool(lease, settlingBatch: InTurnBatch);
+            if (scriptMarker is not null)
+                hosted.ClearScriptApproval(scriptMarker);
         }
     }
 
@@ -370,6 +384,7 @@ internal sealed partial class SessionToolExecutor(
                 ? value with
                 {
                     Target = preparations[index]?.Target,
+                    Project = preparations[index]?.Project,
                     Resolution = waited ? null : value.Resolution,
                     PreparationTime = preparations[index]?.PreparationTime ?? TimeSpan.Zero,
                 }
@@ -384,7 +399,7 @@ internal sealed partial class SessionToolExecutor(
     // ToolScript run that detached from its turn.
     internal bool Attended => !unattended && !ScriptDetached;
     internal MainBrowserTools Browser => sessions.Browser;
-    private SessionManager Manager => sessions;
+    internal SessionManager Manager => sessions;
     private readonly AsyncLocal<TurnToolInvocation?> invocation = new();
 
     private sealed record ExecSnapshot(string Node, string? Cwd);
@@ -463,8 +478,18 @@ internal sealed partial class SessionToolExecutor(
             current.ExecPlacement = RemoteExecPlacement(resolved, null);
     }
 
-    /// <summary>The Session's current Node and cwd as later calls will use them.</summary>
-    internal (string Node, string? Cwd) SessionPlacement => sessions.ExecutionPlacement(hosted);
+    /// <summary>
+    /// The Session's current Node and cwd as later calls will use them, as presented: a
+    /// runtime without a master Node reports its unset default as no Node (null).
+    /// </summary>
+    internal (string? Node, string? Cwd) SessionPlacement
+    {
+        get
+        {
+            var (node, cwd) = sessions.ExecutionPlacement(hosted);
+            return (SessionManager.PresentedNode(node, sessions.Capabilities.MasterNode), cwd);
+        }
+    }
 
     internal bool ToolScriptExecution => invocation.Value?.ToolScriptSubCalls is not null;
     internal string CurrentCallId => invocation.Value?.CallId ?? "";
@@ -506,13 +531,14 @@ internal sealed partial class SessionToolExecutor(
                 "exec",
                 args,
                 execSnapshot.Value?.Node ?? sessions.CurrentNode(hosted),
-                token
+                token,
+                hosted
             );
             target = TargetRecord(resolved);
             try
             {
                 await AuthorizeAsync(resolved, token, target);
-                return new(null, Resolution: resolution, PreparationTime: Preparation());
+                return new(null, Resolution: resolution, PreparationTime: Preparation(), Project: resolved.Project);
             }
             catch (ToolApprovalRequiredException required)
             {
@@ -527,6 +553,7 @@ internal sealed partial class SessionToolExecutor(
                         ApprovalWorkingDirectory(resolved)
                     ),
                     Target: target,
+                    Project: resolved.Project,
                     PreparationTime: Preparation()
                 );
             }
@@ -646,6 +673,7 @@ internal sealed partial class SessionToolExecutor(
                 Command = command,
                 Started = started,
                 Prepared = approved?.PreparationTime ?? TimeSpan.Zero,
+                PreparedProject = approved?.Project,
             };
             invocation.Value = current;
             using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
@@ -988,8 +1016,11 @@ internal sealed partial class SessionToolExecutor(
                 name,
                 args,
                 ExecutionNode,
-                cancellationToken
+                cancellationToken,
+                hosted
             );
+            if (invocation.Value?.PreparedProject is { } project && !ReferenceEquals(project, resolved.Project))
+                throw new InvalidDataException("Editor workspace changed. The command was not started.");
             // A ToolScript ctl command runs as its concrete capability; it keeps the command
             // it came from for display and denial attribution.
             if (
@@ -1040,9 +1071,13 @@ internal sealed partial class SessionToolExecutor(
                         current.Cwd,
                         current.Node
                     );
+                    current.AgentFolderFiles = sessions.AgentFolderWorkspace(hosted);
                 }
-                if (invocation.Value?.Files is { } files)
+                // The invocation's file tools, the Agent folder's included, carry its controls.
+                foreach (var files in new[] { invocation.Value?.Files, invocation.Value?.AgentFolderFiles })
                 {
+                    if (files is null)
+                        continue;
                     files.Programmatic = Programmatic;
                     files.ScriptBudget = ScriptBudget;
                     files.ResolvedPaths = paths =>
@@ -1379,6 +1414,26 @@ internal sealed partial class SessionToolExecutor(
             )
         )!.AsObject();
 
+    // This Session's Agent-folder file tools (`node:@agent/<tool>`).
+    private WorkspaceTools AgentFolderFiles =>
+        invocation.Value?.AgentFolderFiles ?? sessions.AgentFolderWorkspace(hosted);
+
+    // Where a configuration candidate is read: the Session's files on master, the Agent's folder
+    // where there is no master.
+    internal WorkspaceTools? CandidateFiles => sessions.Capabilities.MasterNode ? Files : AgentFolderFiles;
+
+    internal async Task<JsonObject> ExecuteAgentFolderAsync(
+        string name,
+        JsonObject args,
+        CancellationToken token
+    ) =>
+        (
+            await AgentFolderFiles.ExecuteAsync(
+                new JsonObject { ["name"] = name, ["args"] = args.DeepClone() },
+                token
+            )
+        ).AsObject();
+
     // Keeps one committed delivery of the current call as UI-only evidence, in delivery order.
     // A call can cause several: an assignment notifies the new and previous owner.
     private void RecordDelivery(SessionDelivery delivery)
@@ -1548,10 +1603,15 @@ internal sealed partial class SessionToolExecutor(
         Foxwarm.McpClient mcp,
         Func<SessionOwner, string> path,
         Foxwarm.Nodes.NodeConnectionHub? nodes = null,
-        Foxwarm.Nodes.NodeProviderRegistry? providers = null
+        Foxwarm.Nodes.NodeProviderRegistry? providers = null,
+        RuntimeCapabilities? capabilities = null
     )
     {
-        var registry = new ToolRegistry(mcp, path, nodes, providers);
+        capabilities ??= RuntimeCapabilities.File;
+        var registry = new ToolRegistry(mcp, path, nodes, providers)
+        {
+            MasterNode = capabilities.MasterNode,
+        };
         var handlers = new Dictionary<
             string,
             Func<SessionToolExecutor, JsonObject, CancellationToken, Task<JsonObject>>
@@ -1634,7 +1694,8 @@ internal sealed partial class SessionToolExecutor(
                 args,
                 token,
                 owner.ExecutionNode,
-                owner.ExecutionCwd
+                owner.ExecutionCwd,
+                owner.invocation.Value?.Resolved?.Command
             );
         handlers["exec_list"] = (owner, args, token) =>
             owner.Manager.ListExecsToolAsync(owner.Hosted, args, token);
@@ -1683,7 +1744,7 @@ internal sealed partial class SessionToolExecutor(
         handlers["set_config"] = (owner, args, token) =>
             owner.Manager.InstallConfigAsync(
                 owner.Hosted,
-                owner.Files ?? throw new NotSupportedException("This executor has no file reader."),
+                owner.CandidateFiles ?? throw new NotSupportedException("This executor has no file reader."),
                 args,
                 token
             );
@@ -1722,7 +1783,8 @@ internal sealed partial class SessionToolExecutor(
                 owner.Hosted,
                 owner.Files ?? throw new NotSupportedException("This executor has no file reader."),
                 args,
-                token
+                token,
+                owner.CandidateFiles
             );
         handlers["node"] = (owner, args, token) =>
             owner.Manager.ExecuteNodeToolAsync(owner.Hosted, args, token, owner.Attended);
@@ -1737,6 +1799,9 @@ internal sealed partial class SessionToolExecutor(
         handlers["node_pair_approve"] = (owner, args, _) =>
             owner.Manager.NodePairApproveAsync(args, owner.Hosted);
         handlers["ctl"] = (owner, args, token) => owner.ExecuteCtlAsync(args, token);
+        foreach (var name in new[] { Foxwarm.Previews.PreviewTools.List, Foxwarm.Previews.PreviewTools.Preview })
+            handlers[name] = (owner, args, token) =>
+                Foxwarm.Previews.PreviewTools.ExecuteAsync(owner.Manager, name, "master", args, token);
         handlers["mcp_notifications"] = (owner, args, token) =>
             owner.Manager.ManageMcpNotificationsAsync(owner.Hosted, args, token);
         handlers["send_to_channel"] = (owner, args, token) =>
@@ -1762,10 +1827,13 @@ internal sealed partial class SessionToolExecutor(
         foreach (var definition in definitions.OfType<JsonObject>())
         {
             var name = SessionWait.Text(definition["name"])!;
-            var source = name is "read" or "write" or "edit" or "exec" ? "node" : "builtin";
+            var source = name is "read" or "write" or "edit" or "exec" || Foxwarm.Previews.PreviewTools.Owns(name) ? "node" : "builtin";
             registry.Register(definition, source, DefaultBuiltins.Contains(name), handlers[name]
             );
         }
+        // Main browser tools are master Node tools; without master there are none.
+        if (!capabilities.MasterNode)
+            return registry;
         var browser = new BrowserHost(BrowserHost.DefaultBundlePath());
         foreach (var definition in MainBrowserDefinitions.All(browser).OfType<JsonObject>())
             registry.RegisterBrowser(definition, () => browser.Describe().Available);
@@ -1785,7 +1853,8 @@ internal sealed record TurnToolPreparation(
     // The Node descriptors preparation resolved, for an execution that starts without waiting.
     ToolCallResolution? Resolution = null,
     // Working time of the preparation, which counts toward the call's recorded duration.
-    TimeSpan PreparationTime = default
+    TimeSpan PreparationTime = default,
+    AcpAttachment? Project = null
 );
 
 internal sealed record TurnToolExecution(
@@ -1829,6 +1898,7 @@ internal sealed class TurnToolInvocation(string callId)
     internal string? Cwd { get; set; }
     internal WorkspaceTools? Files { get; set; }
     internal WorkspaceTools? ExecFiles { get; set; }
+    internal WorkspaceTools? AgentFolderFiles { get; set; }
     internal SkillRunGrant? SkillGrant { get; set; }
     internal ToolScriptSourcePlacement? ScriptSource { get; set; }
     internal JsonObject? Timing { get; set; }
@@ -1837,6 +1907,7 @@ internal sealed class TurnToolInvocation(string callId)
     // exec adds the time its preparation took; approval waits inside the call are left out.
     internal long Started { get; init; } = System.Diagnostics.Stopwatch.GetTimestamp();
     internal TimeSpan Prepared { get; init; }
+    internal AcpAttachment? PreparedProject { get; init; }
     internal ToolApprovalWaitMeter ApprovalWait { get; } = new();
 
     // `durationMs` is the call's working time in whole milliseconds and `startedAt` is

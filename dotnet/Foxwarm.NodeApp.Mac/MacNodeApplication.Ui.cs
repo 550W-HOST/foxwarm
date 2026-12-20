@@ -40,9 +40,9 @@ internal sealed partial class MacNodeApplication
     {
         if (statusItem?.Button is not { } button)
             return;
-        var state = controller.State;
-        button.Image = MacStatusIcon.For(state.Icon, controller.Active);
-        button.AppearsDisabled = state.Icon == NodeAppIcon.Dimmed;
+        var icon = controller.Icon;
+        button.Image = MacStatusIcon.For(icon, controller.Active);
+        button.AppearsDisabled = icon == NodeAppIcon.Dimmed;
         var tooltip = controller.Tooltip;
         button.ToolTip = tooltip;
         ((NSView)button).AccessibilityLabel = tooltip;
@@ -79,10 +79,11 @@ internal sealed partial class MacNodeApplication
             default:
                 var command = item.Command;
                 var exec = item.Exec;
+                var connection = item.Connection;
                 // Runs after the menu's tracking loop has ended.
                 return new NSMenuItem(
                     item.Text,
-                    (_, _) => NSApplication.SharedApplication.BeginInvokeOnMainThread(() => _ = RunAsync(command, exec))
+                    (_, _) => NSApplication.SharedApplication.BeginInvokeOnMainThread(() => _ = RunAsync(command, exec, connection))
                 )
                 {
                     State = item.Checked ? NSCellStateValue.On : NSCellStateValue.Off,
@@ -183,66 +184,5 @@ internal sealed partial class MacNodeApplication
 
         [Export("menuNeedsUpdate:")]
         public void MenuNeedsUpdate(NSMenu menu) => owner.FillMenu(menu);
-    }
-}
-
-// Template images for the status item (design 3.1): the computer glyph, with a badge for
-// Paused and the attention states and a dot while a call or command runs. Dimmed is the same
-// glyph drawn disabled by the button.
-internal static class MacStatusIcon
-{
-    private const double Size = 18;
-    private static readonly Dictionary<(NodeAppIcon, bool), NSImage> Cache = [];
-
-    internal static NSImage For(NodeAppIcon icon, bool active)
-    {
-        if (Cache.TryGetValue((icon, active), out var cached))
-            return cached;
-        var badge = icon switch
-        {
-            NodeAppIcon.Paused => "pause.circle.fill",
-            NodeAppIcon.Attention => "exclamationmark.circle.fill",
-            _ => null,
-        };
-        var image = NSImage.ImageWithSize(
-            new CGSize(Size, Size),
-            false,
-            rect =>
-            {
-                Draw("desktopcomputer", new CGRect(0, 1, 17, 16), 14);
-                if (badge is not null)
-                {
-                    Clear(new CGRect(8.5, -0.5, 10, 10));
-                    Draw(badge, new CGRect(9, 0, 9, 9), 9);
-                }
-                if (active)
-                {
-                    Clear(new CGRect(12, 11, 7, 7));
-                    NSColor.Black.SetFill();
-                    NSBezierPath.FromOvalInRect(new CGRect(13, 12, 5, 5)).Fill();
-                }
-                return true;
-            }
-        );
-        image.Template = true;
-        image.AccessibilityDescription = "Foxwarm Node";
-        Cache[(icon, active)] = image;
-        return image;
-    }
-
-    private static void Draw(string symbol, CGRect rect, double points)
-    {
-        var configuration = NSImageSymbolConfiguration.Create((System.Runtime.InteropServices.NFloat)points, NSFontWeight.Regular);
-        NSImage.GetSystemSymbol(symbol, null)?.GetImage(configuration)?.Draw(rect);
-    }
-
-    // Clears the area behind a badge, so it stays legible on the glyph.
-    private static void Clear(CGRect rect)
-    {
-        var context = NSGraphicsContext.CurrentContext!;
-        var previous = context.CompositingOperation;
-        context.CompositingOperation = NSComposite.Clear;
-        NSBezierPath.FromOvalInRect(rect).Fill();
-        context.CompositingOperation = previous;
     }
 }

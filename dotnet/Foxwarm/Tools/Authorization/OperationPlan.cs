@@ -25,6 +25,9 @@ internal sealed record PlanContext(string CurrentNode)
 
     // The memory directory of an Agent, and the Agent of a Session; null when unknown.
     internal Func<string, string?>? MemoryDirectory { get; init; }
+
+    // Where Agent memory copies read and write: master, or the Agent store's endpoint.
+    internal string? MemoryNode { get; init; }
     internal Func<string, string?>? SessionAgent { get; init; }
 
     // The Node a new Session of an Agent starts on without an explicit or inherited Node (its
@@ -452,6 +455,9 @@ internal sealed partial record OperationPlan(
 
         private string? NodeTarget => facts?.NodeTargets is { Count: > 0 } nodes ? nodes[0] : null;
 
+        // Where a configuration candidate is read: master, or the Agent store's folder.
+        private string CandidateNode => context.MemoryNode ?? "master";
+
         private string? Action => SessionWait.Text(args["action"]);
 
         // A Session reference as handlers and target resolution trim it.
@@ -508,6 +514,9 @@ internal sealed partial record OperationPlan(
                             && SessionWait.Text(args["scope"]) != "current-session";
                 case "default-cwd-probe":
                     if (Action != "select")
+                        return false;
+                    // Clearing the selection without master selects no Node: no default cwd.
+                    if (facts?.NodeTargets is { Count: 0 })
                         return false;
                     if (NodeTarget is not { } node || context.DefaultCwdProbe is not { } probe)
                         return null;
@@ -732,6 +741,9 @@ internal sealed partial record OperationPlan(
                 case "memory-target":
                     value = MemoryRoot(SessionWait.Text(args["agentName"]));
                     return value is not null;
+                case "memory-node":
+                    value = context.MemoryNode;
+                    return value is not null;
                 case "agent-main-node":
                     // The new Agent's main Session: no initial Node, so its effective default.
                     value = SessionCreationDefaults.PlacedNode(
@@ -798,6 +810,11 @@ internal sealed partial record OperationPlan(
                         ? context.PairingNodeId?.Invoke(pendingId, SessionWait.Text(args["nodeId"]))
                         : null;
                     return value is not null;
+                // A selection's Node; a cleared selection without master has none, which is known.
+                case "select-node":
+                    value = NodeTarget;
+                    omit = value is null && facts?.NodeTargets is { Count: 0 };
+                    return value is not null || omit;
                 case "node-target":
                 case "node-target?":
                     value = NodeTarget;
@@ -1283,6 +1300,12 @@ internal sealed partial record OperationPlan(
                             )
                         );
                     break;
+                case (_, "skill-read"):
+                    if (args.ContainsKey("content"))
+                        yield return Planned(gap: "the existing shared skill is determined at run time");
+                    else if (Proposals.ProposalTools.SharedSkillRead(args) is { } load)
+                        yield return Planned(request: load);
+                    break;
                 case (_, "target-view"):
                     // review_session of another Session views it first; the caller's own needs
                     // no view (aliases resolve at run time).
@@ -1312,13 +1335,13 @@ internal sealed partial record OperationPlan(
                     break;
                 case (_, "candidate-read")
                     when resolved.Name == "set_config" && Text("filePath") is string candidate:
-                    yield return Planned(request: Read("set_config", candidate, "master"));
+                    yield return Planned(request: Read("set_config", candidate, CandidateNode));
                     break;
                 case (_, "policy-read") when context.PolicyPath is string policy:
                     yield return Planned(request: Read(invocation, policy, "master"));
                     break;
                 case (_, "candidate-read") when Text("policyFilePath") is string policyCandidate:
-                    yield return Planned(request: Read(invocation, policyCandidate, "master"));
+                    yield return Planned(request: Read(invocation, policyCandidate, CandidateNode));
                     break;
                 case (_, "file-read") when Text("filePath") is string secretFile:
                     yield return Planned(request: Read("read", secretFile, context.CurrentNode));
@@ -1348,6 +1371,9 @@ internal sealed partial record OperationPlan(
         }
 
         private static ResolvedTool Read(string invocation, string path, string node) =>
-            new(invocation, "node", "read", new JsonObject { ["filePath"] = path }, ExecutionNode: node);
+            new(invocation, "node", "read", new JsonObject { ["filePath"] = path }, ExecutionNode: node)
+            {
+                AgentFolder = node == AgentStorePaths.Endpoint,
+            };
     }
 }

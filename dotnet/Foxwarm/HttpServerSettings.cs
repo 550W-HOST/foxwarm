@@ -18,6 +18,27 @@ internal sealed record HttpServerSettings(
     bool HttpEnabled = true
 )
 {
+
+    /// <summary>
+    /// How long stopping the host waits for requests still in progress before it aborts them;
+    /// null keeps the host default (30 s).
+    /// </summary>
+    internal TimeSpan? ShutdownTimeout { get; init; }
+
+    /// <summary>
+    /// The server the host runs on instead of its own listener: a tenant runtime of a replica
+    /// that hosts several tenants receives its requests from the replica's front server.
+    /// </summary>
+    internal Microsoft.AspNetCore.Hosting.Server.IServer? Server { get; init; }
+
+    /// <summary>
+    /// Whether <c>POST /admin/shutdown</c> may stop the process. A tenant of a replica that
+    /// hosts several tenants doesn't own the process, and the route refuses.
+    /// </summary>
+    internal bool ShutdownAvailable { get; init; } = true;
+
+    internal IHttpAuthentication? Authentication { get; init; }
+
     internal static bool Enabled(ModelConfiguration? configuration) =>
         Feature(configuration, "enableWebUI");
 
@@ -33,46 +54,52 @@ internal sealed record HttpServerSettings(
 
     internal static async Task<HttpServerSettings> CaptureAsync(
         ModelConfiguration configuration,
-        string dataRoot
+        string dataRoot,
+        Foxwarm.Storage.IInstanceCredentials? credentials = null,
+        HttpAuthenticationFactory? createAuthentication = null
     )
     {
-        var value = configuration.AppConfiguration["bot"]?["httpPort"];
-        var port =
-            value is null ? 3001
-            : SessionWait.Number(value) is { } configured
-            && configured >= 1
-            && configured <= 65535
-            && configured == Math.Truncate(configured)
-                ? (int)configured
-            : throw new InvalidDataException("bot.httpPort must be a port number.");
+        var port = ListenPort(configuration.AppConfiguration["bot"]?["httpPort"]);
         var bindAddress = ListenAddress(configuration.AppConfiguration["bot"]?["httpHost"]);
         var configuredUrl = SessionWait.Text(configuration.AppConfiguration["url"]);
         var address = PublicWebAddress.Capture(port, configuredUrl, bindAddress);
-        var enabled = Enabled(configuration);
+        var webUiEnabled = Enabled(configuration);
         // bot.enableTrigger (default true) named the administrator POST /trigger route, removed in
         // 0.9.6. Existing configurations keep its listener meaning: it still starts HTTP for
         // /health, Nodes and the API when WebUI is off.
         var trigger = Feature(configuration, "enableTrigger");
         var http =
-            enabled
+            webUiEnabled
             || trigger
             || configuration.Access.Snapshot.Values.Any(identity =>
-                identity.Mcp || identity.Webhook is not null
+                identity.Mcp || identity.Webhook is not null || identity.Acp is not null
             );
-        var token = http ? await LoadOrCreateTokenAsync(dataRoot) : "";
-        if (http && string.IsNullOrWhiteSpace(token))
+        var authentication = http ? createAuthentication?.Invoke(webUiEnabled) : null;
+        var needsPlaintext = http && authentication?.Credential is null;
+        var token = needsPlaintext ? await LoadOrCreateTokenAsync(dataRoot, credentials) : "";
+        if (needsPlaintext && string.IsNullOrWhiteSpace(token))
             throw new InvalidDataException("HTTP access token must not be blank.");
         return new(
             port,
             token,
             bindAddress,
             address,
-            enabled,
+            webUiEnabled,
             HttpEnabled: http
-        );
+        ) { Authentication = authentication };
     }
 
     internal const string WildcardAddress = "0.0.0.0";
+
+    // bot.httpPort is the port Main listens on, default 3001.
+    internal static int ListenPort(JsonNode? value) =>
+        value is null ? 3001
+        : SessionWait.Number(value) is { } configured
+        && configured >= 1
+        && configured <= 65535
+        && configured == Math.Truncate(configured)
+            ? (int)configured
+        : throw new InvalidDataException("bot.httpPort must be a port number.");
 
     // bot.httpHost is the address Main listens on: an IPv4 or IPv6 literal, default the IPv4
     // wildcard. Host names, including localhost, are rejected so the listener is exactly one
@@ -107,9 +134,12 @@ internal sealed record HttpServerSettings(
 
     // Desktop deliberately ignores the server bind/port/public URL settings. Kestrel
     // owns the listener; its actual bound address is published after start.
-    internal static async Task<HttpServerSettings> CaptureDesktopAsync(string dataRoot)
+    internal static async Task<HttpServerSettings> CaptureDesktopAsync(
+        string dataRoot,
+        Foxwarm.Storage.IInstanceCredentials? credentials = null
+    )
     {
-        var token = await LoadOrCreateTokenAsync(dataRoot);
+        var token = await LoadOrCreateTokenAsync(dataRoot, credentials);
         if (string.IsNullOrWhiteSpace(token))
             throw new InvalidDataException("HTTP access token must not be blank.");
         var portPath = Path.Combine(dataRoot, "state", "desktop-port");
@@ -123,45 +153,37 @@ internal sealed record HttpServerSettings(
             port,
             token,
             "127.0.0.1",
-            new PublicWebAddress($"http://127.0.0.1:{port}", PathString.Empty, "/", false),
+            PublicWebAddress.Capture(port, bindAddress: "127.0.0.1"),
             true,
             true
         );
     }
 
-    internal static async Task<string?> ReadExistingTokenAsync(string dataRoot)
-    {
-        var path = Path.Combine(dataRoot, "state", "token");
-        try
-        {
-            return SessionGoal.Trim(
-                new UTF8Encoding(false, true).GetString(await File.ReadAllBytesAsync(path))
-            );
-        }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return null;
-        }
-    }
+    internal static Task<string?> ReadExistingTokenAsync(
+        string dataRoot,
+        Foxwarm.Storage.IInstanceCredentials? credentials = null
+    ) =>
+        Task.FromResult(
+            (credentials ?? new Foxwarm.Storage.FileInstanceCredentials(dataRoot)).Read(
+                Foxwarm.Storage.InstanceCredentialName.HttpToken
+            )
+                is { } text
+                ? SessionGoal.Trim(text)
+                : null
+        );
 
-    private static async Task<string> LoadOrCreateTokenAsync(string dataRoot)
-    {
-        if (await ReadExistingTokenAsync(dataRoot) is { } existing)
-            return existing;
-        var path = Path.Combine(dataRoot, "state", "token");
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew,
-            Access = FileAccess.Write,
-        };
-        if (!OperatingSystem.IsWindows())
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        await using var stream = new FileStream(path, options);
-        await stream.WriteAsync(Encoding.UTF8.GetBytes(token));
-        return token;
-    }
+    private static Task<string> LoadOrCreateTokenAsync(
+        string dataRoot,
+        Foxwarm.Storage.IInstanceCredentials? credentials
+    ) =>
+        Task.FromResult(
+            SessionGoal.Trim(
+                (credentials ?? new Foxwarm.Storage.FileInstanceCredentials(dataRoot)).ReadOrCreate(
+                    Foxwarm.Storage.InstanceCredentialName.HttpToken,
+                    () => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant()
+                )
+            )
+        );
 }
 
 internal sealed record PublicWebAddress(
@@ -173,6 +195,7 @@ internal sealed record PublicWebAddress(
 {
     public string Origin { get; internal set; } = Origin;
     internal string BaseUrl => Origin + CookiePath;
+    internal bool HasConfiguredOrigin { get; init; } = true;
 
     internal static PublicWebAddress Capture(
         int port,
@@ -187,7 +210,7 @@ internal sealed record PublicWebAddress(
                 PathString.Empty,
                 "/",
                 false
-            );
+            ) { HasConfiguredOrigin = false };
         if (
             input != input.Trim()
             || !Uri.TryCreate(input, UriKind.Absolute, out var uri)

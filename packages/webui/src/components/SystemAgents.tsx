@@ -1,7 +1,8 @@
 // System › Agents: the Agents as a creator tree, and an inspector with the Agent's Sessions,
-// prompt layers, rule layers and settings.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Bot, ChevronRight, ExternalLink, Lock, Plus, Save, Trash2 } from 'lucide-react'
+// prompt layers, skills, rule layers and settings.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Bot, ChevronRight, ExternalLink, Lock, Plus, Snowflake, Trash2 } from 'lucide-react'
+import { useUnfreezeAgent } from '../agentTransfers'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, agentSettingsDirty, agentSettingsDraft, type AgentSettingsDraft } from './AgentSettingsFields'
 import { agentDisplayName, type AgentSettingsChanges } from '../agentCreation'
 import type { WebUiNodeTarget } from '../nodeTargets'
@@ -14,6 +15,10 @@ import type { MessageKey } from '../i18n/core'
 import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
 import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHeading, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionStateText, sessionShortName } from './SystemSessions'
+import { SkillLayers } from './SystemAgentSkills'
+import AgentSharing from './AgentSharing'
+import SaveBar from './SaveBar'
+import { ConfirmDialog } from './ConfirmDialog'
 
 export type AgentRegistryEntry = {
   frozenForTransfer?: boolean
@@ -36,6 +41,7 @@ export type AgentRegistryEntry = {
   inheritable: boolean
   restricted: boolean
   isolationMigration: { migratedAt: number | null; automatic: boolean; node: string | null; failClosed?: string } | null
+  startingNode?: string | null
   defaultNode: string | null
   defaultCwd: string | null
   sessionCount: number
@@ -52,8 +58,8 @@ export type AgentRegistryChanges = AgentSettingsChanges | { rules: unknown[] | {
 
 export type AgentMemoryFile = { path: string; absolutePath: string; size: number; modifiedAt: number }
 
-export type AgentTab = 'overview' | 'prompt' | 'rules' | 'settings'
-const AGENT_TABS = [['overview', 'systemAgents.tab.overview'], ['prompt', 'systemAgents.tab.prompt'], ['rules', 'systemAgents.tab.rules'], ['settings', 'systemAgents.tab.settings']] as const satisfies ReadonlyArray<readonly [AgentTab, MessageKey]>
+export type AgentTab = 'overview' | 'prompt' | 'skills' | 'rules' | 'settings'
+const AGENT_TABS = [['overview', 'systemAgents.tab.overview'], ['prompt', 'systemAgents.tab.prompt'], ['skills', 'systemAgents.tab.skills'], ['rules', 'systemAgents.tab.rules'], ['settings', 'systemAgents.tab.settings']] as const satisfies ReadonlyArray<readonly [AgentTab, MessageKey]>
 
 /** Creator-tree order: each Agent after its creator; `main` first, then by name. */
 export function creatorTreeOrder(agents: AgentRegistryEntry[]) {
@@ -108,14 +114,14 @@ function AgentList({ agents, selectedId, onSelect, onCreateSession }: { agents: 
               {depth ? <span className="h-3 w-2.5 shrink-0 self-start border-b border-l border-fw-border-strong" aria-hidden /> : null}
               <span className={`h-2 w-2 shrink-0 rounded-full ${active ? 'bg-fw-accent' : 'bg-fw-border-strong'}`} aria-hidden />
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5"><span data-agent-name className="truncate text-[13px] font-semibold text-fw-text-strong" title={agent.description ? `${agent.id}\n${agent.description}` : agent.id}>{agentDisplayName(agent.id, agent)}</span><AgentRulesPill agent={agent} /></div>
-                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.frozenForTransfer ? t('systemAgents.row.frozenForTransfer') : '', agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
+                <div className="flex min-w-0 items-center gap-1.5"><span data-agent-name className="truncate text-[13px] font-semibold text-fw-text-strong" title={agent.description ? `${agent.id}\n${agent.description}` : agent.id}>{agentDisplayName(agent.id, agent)}</span><AgentRulesPill agent={agent} />{agent.frozenForTransfer ? <span data-agent-frozen className="contents">{pill(<><Snowflake className="h-2.5 w-2.5" aria-hidden />{t('systemAgents.pill.frozen')}</>, 'info', t('systemAgents.row.frozenForTransfer'))}</span> : null}</div>
+                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
               </div>
               <div className="shrink-0 text-right text-[11px] tabular-nums text-fw-text-muted">
                 {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}
                 <div>{agent.lastActivity ? formatRelativeTime(agent.lastActivity) : '—'}</div>
               </div>
-              {onCreateSession ? <button type="button" aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><Plus className="h-3.5 w-3.5" /></button> : null}
+              {onCreateSession ? <button type="button" data-agent-row-new-session={agent.id} disabled={!!agent.frozenForTransfer} aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={agent.frozenForTransfer ? t('agentCreation.frozen') : t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"><Plus className="h-3.5 w-3.5" /></button> : null}
             </div>
           </li>
         )
@@ -186,28 +192,48 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [confirm, setConfirm] = useState('')
   useEffect(() => { setDraft(agentSettingsDraft(agent)); setError(''); setDeleteOpen(false); setConfirm('') }, [agent.id, agent.displayName, agent.description, agent.inherit, agent.defaultNode, agent.defaultCwd])
+  const barRef = useRef<HTMLDivElement>(null)
+  // The sticky bar can wrap as the pane narrows or a save reports an error. Let focus and
+  // scrollIntoView reveal the whole field in both the split pane and the phone scroller.
+  useLayoutEffect(() => {
+    const bar = barRef.current!
+    const section = bar.closest<HTMLElement>('[data-system-section]')!
+    const measure = () => section.style.setProperty('--agent-settings-bar-height', `${bar.offsetHeight}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => {
+      observer.disconnect()
+      section.style.removeProperty('--agent-settings-bar-height')
+    }
+  }, [])
   const dirty = agentSettingsDirty(draft, agent)
   const run = async (action: () => Promise<void>) => { setSaving(true); setError(''); try { await action() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setSaving(false) } }
+  const closeDelete = () => { setDeleteOpen(false); setConfirm('') }
   return (
     <div data-agent-settings={agent.id}>
       <AgentSettingsFields value={draft} onChange={setDraft} agentId={agent.id} agents={agents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={saving}
         inheritanceChain={<div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-fw-text-muted">{agent.inheritanceChain.map((item, index) => <span key={item} className="inline-flex items-center gap-1"><span className={`rounded px-1.5 py-0.5 ${item === agent.id ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'bg-fw-neutral-surface dark:bg-fw-surface-raised'}`}>{item}</span>{index < agent.inheritanceChain.length - 1 ? <ChevronRight className="h-3 w-3" /> : null}</span>)}</div>} />
-      <div className="mt-4 flex justify-end gap-2">
-        <button type="button" data-agent-settings-reset disabled={!dirty || saving} onClick={() => setDraft(agentSettingsDraft(agent))} className="rounded-lg px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover disabled:opacity-40">{t('systemAgents.settings.reset')}</button>
-        <button type="button" data-agent-settings-save disabled={!dirty || saving} onClick={() => { void run(() => onSave(agent.id, agentSettingsChanges(draft))) }} className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-40"><Save className="h-3.5 w-3.5" />{saving ? t('systemAgents.saving') : t('systemAgents.settings.save')}</button>
+      <div ref={barRef} data-agent-settings-bar className="sticky bottom-0 z-10 mt-4">
+        <SaveBar dirty={dirty} saving={saving} surface="surface" saveLabel={t('systemAgents.settings.save')}
+          onCancel={() => { setDraft(agentSettingsDraft(agent)); setError('') }}
+          onSave={() => { void run(() => onSave(agent.id, agentSettingsChanges(draft))) }}
+          status={error ? <span role="alert" className="text-fw-danger">{error}</span> : undefined} />
       </div>
       <section className="mt-5 border-t border-fw-border-muted pt-4">
-        {agent.id === 'main' ? <p className="text-xs text-fw-text-muted">{t('systemAgents.settings.mainCannotDelete')}</p> : !deleteOpen ? (
-          <button type="button" data-agent-delete onClick={() => setDeleteOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-fw-danger hover:bg-fw-danger-surface"><Trash2 className="h-3.5 w-3.5" />{t('systemAgents.settings.delete')}</button>
-        ) : (
-          <div className="rounded-lg border border-fw-danger-border bg-fw-danger-surface/50 p-3 dark:bg-fw-danger-surface-strong/20">
-            <p className="text-xs leading-5 text-fw-danger">{rich('systemAgents.settings.deleteConfirm', { count: agent.sessionCount, agent: <strong>{agent.id}</strong> })}</p>
-            <input value={confirm} onChange={event => setConfirm(event.target.value)} aria-label={t('systemAgents.settings.agentName')} className="mt-2 w-full rounded-md border border-fw-danger-border bg-fw-surface px-2.5 py-1.5 font-mono text-xs outline-none dark:bg-fw-canvas" />
-            <div className="mt-2 flex gap-2"><button type="button" onClick={() => { setDeleteOpen(false); setConfirm('') }} className="flex-1 rounded-md border border-fw-border px-2 py-1.5 text-xs">{t('common.cancel')}</button><button type="button" disabled={confirm !== agent.id || saving} onClick={() => { void run(() => onDelete(agent.id)) }} className="flex-1 rounded-md bg-fw-danger px-2 py-1.5 text-xs font-medium text-fw-text-inverse disabled:opacity-40">{t('systemAgents.settings.deleteConfirmButton')}</button></div>
-          </div>
+        {agent.id === 'main' ? <p className="text-xs text-fw-text-muted">{t('systemAgents.settings.mainCannotDelete')}</p> : (
+          <button type="button" data-agent-delete onClick={() => setDeleteOpen(true)} className="fw-button fw-button-danger fw-button-compact"><Trash2 className="h-3.5 w-3.5" />{t('systemAgents.settings.delete')}</button>
         )}
       </section>
-      {error ? <div role="alert" className="mt-3 rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{error}</div> : null}
+      {deleteOpen ? (
+        <ConfirmDialog title={t('systemAgents.settings.deleteTitle')} confirmLabel={t('systemAgents.settings.deleteConfirmButton')} confirmDisabled={confirm !== agent.id}
+          body={<>
+            <p>{rich('systemAgents.settings.deleteConfirm', { count: agent.sessionCount, agent: <strong className="font-mono font-semibold text-fw-text-strong">{agent.id}</strong> })}</p>
+            <input data-autofocus data-agent-delete-name value={confirm} onChange={event => setConfirm(event.target.value)} aria-label={t('systemAgents.settings.agentName')} autoComplete="off" spellCheck={false}
+              className="mt-3 h-fw-control w-full rounded-fw-control border border-fw-border-strong bg-fw-surface px-2.5 font-mono text-fw-control text-fw-text-strong outline-none focus:border-fw-danger-border focus:ring-2 focus:ring-fw-danger/20" />
+          </>}
+          onConfirm={() => onDelete(agent.id)} onClose={closeDelete} />
+      ) : null}
     </div>
   )
 }
@@ -221,6 +247,7 @@ export type SystemAgentsProps = {
   sessions: Session[]
   nodes: WebUiNodeTarget[]
   installDefaultNode: string | null
+  agentFiles: boolean
   installationPrompt: InstallationPrompt
   selectedId: string | null
   onSelect: (agentId: string) => void
@@ -239,6 +266,24 @@ export type SystemAgentsProps = {
   onOpenSetupAuthorization?: () => void
   onSave: (agentId: string, changes: AgentRegistryChanges) => Promise<void>
   onDelete: (agentId: string) => Promise<void>
+}
+
+/** A frozen Agent's state in the inspector, with Unfreeze. */
+function FrozenNotice({ agent }: { agent: AgentRegistryEntry }) {
+  const { t } = useI18n()
+  const unfreeze = useUnfreezeAgent()
+  const name = agentDisplayName(agent.id, agent)
+  return (
+    <div data-agent-frozen-notice className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-fw-info-surface px-3 py-2 text-xs leading-5 text-fw-info dark:bg-fw-info-surface-strong/30">
+      <Snowflake className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 basis-48">{t('systemAgents.inspector.frozen')}</span>
+      <button type="button" data-agent-unfreeze disabled={unfreeze.busy === agent.id} aria-label={t('agentTransfers.unfreezeLabel', { agent: name })} onClick={() => void unfreeze.unfreeze(agent.id, name)}
+        className="shrink-0 rounded-md border border-fw-info-border bg-fw-surface px-2 py-1 font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
+        {unfreeze.busy === agent.id ? t('agentTransfers.unfreezing') : t('agentTransfers.unfreeze')}
+      </button>
+      {unfreeze.error ? <p role="alert" className="basis-full text-fw-danger">{unfreeze.error.message}</p> : null}
+    </div>
+  )
 }
 
 function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: SystemAgentsProps }) {
@@ -260,11 +305,15 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fw-text-muted">
               <span>{agent.inherit ? rich('systemAgents.inspector.memoryFrom', { agent: <span className="text-fw-text-strong">{agent.inherit}</span> }) : t('systemAgents.inspector.ownMemory')}</span>
               {agent.createdBy ? <span>{rich('systemAgents.inspector.createdBy', { agent: <span className="text-fw-text-strong">{agent.createdBy}</span> })}</span> : null}
-              <span>{rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
+              <span>{agent.startingNode === null ? t('composer.node.none') : rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.startingNode || agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
             </div>
           </div>
-          <button type="button" data-agent-new-session onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
+          <div className="flex flex-wrap justify-end gap-2">
+          <AgentSharing id={agent.id} />
+          <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} title={agent.frozenForTransfer ? t('agentCreation.frozen') : undefined} onClick={() => props.onCreateSession(agent.id)} className="fw-button fw-button-primary fw-button-compact shrink-0 whitespace-nowrap"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
+          </div>
         </div>
+        {agent.frozenForTransfer ? <FrozenNotice agent={agent} /> : null}
         {agent.isolationMigration?.failClosed ? <p data-agent-migration-blocked className="mt-3 rounded-lg bg-fw-warning-surface px-3 py-2 text-xs leading-5 text-fw-warning dark:bg-fw-warning-surface-strong/40">{t('systemAgents.inspector.blocked', { reason: agent.isolationMigration.failClosed })}</p>
           : agent.isolationMigration ? <p data-agent-migration className="mt-2 text-xs leading-5 text-fw-text-muted">{agent.isolationMigration.automatic ? t('systemAgents.inspector.migratedAtStartup') : t('systemAgents.inspector.migrated')}</p> : null}
         <div className="-mb-px mt-3 flex gap-4 overflow-x-auto text-xs" role="tablist" aria-label={t('systemAgents.inspector.details')}>
@@ -298,7 +347,8 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
               </p>
             </section>
           </div>
-        ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
+        ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} agentFiles={props.agentFiles} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
+          : tab === 'skills' ? <SkillLayers agentId={agent.id} onOpen={props.onOpenInCode} onShowAgent={showAgent} />
           : tab === 'rules' ? <RuleLayers agent={agent} agents={props.agents} onSave={rules => props.onSave(agent.id, { rules })} onShowAgent={showAgent} onOpenSetupAuthorization={props.onOpenSetupAuthorization} />
           : <AgentSettingsPanel agent={agent} agents={props.agents} nodes={props.nodes} installDefaultNode={props.installDefaultNode} onSave={props.onSave} onDelete={props.onDelete} />}
       </div>
@@ -316,7 +366,7 @@ export default function SystemAgents(props: SystemAgentsProps) {
     <SystemSplit split={split} name="agents" backLabel={t('system.section.agents')} detailWidth="minmax(380px,460px)"
       toolbar={<>
         <div className="flex items-center gap-2 px-1">{props.toolbar}</div>
-        {props.error ? <div role="alert" className="mt-2 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger">{props.error}</div> : null}
+        {props.error ? <div role="alert" className="mt-2 rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{props.error}</div> : null}
       </>}
       list={props.agents.length ? <AgentList agents={props.agents} selectedId={split.narrow ? null : props.selectedId} onSelect={select} onCreateSession={split.narrow ? undefined : props.onCreateSession} />
         : props.error ? null : <div className="rounded-xl border border-dashed border-fw-border-strong py-10 text-center text-sm text-fw-text-muted">{t('systemAgents.empty')}</div>}

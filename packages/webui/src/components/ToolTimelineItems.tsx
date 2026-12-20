@@ -1,5 +1,6 @@
 import { memo, useCallback, useContext, useMemo, useState } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
+import { isAgentFolderNode } from '../codeFileLinks'
 import type { ReactNode } from 'react'
 import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon, Music } from 'lucide-react'
 import {
@@ -36,7 +37,8 @@ import { formatToolArguments, formatToolArgumentValue, formatToolResponsePayload
 import ImageParts from './ImageParts'
 import AudioParts, { isAudioPart } from './AudioParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
-import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
+import { requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
+import { getSendFileDownload, type ToolDownload } from './sendFileDownload'
 import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
 import { withLeadingExecLink } from './execLinks'
@@ -229,32 +231,7 @@ const getToolInvocationDuration = (timing: FunctionResponse['executionTiming']):
   return timing.durationMs
 }
 
-const getSendFileDownload = (call: FunctionCall | undefined, resp: FunctionResponse): { url: string; fileName?: string } | null => {
-  if (resp.name !== 'send_file') {
-    return null
-  }
-
-  const response = resp.response
-  const fullPath = response && typeof response === 'object' && !Array.isArray(response)
-    ? (response as { fullPath?: unknown }).fullPath
-    : undefined
-
-  const resolvedPath = typeof fullPath === 'string' && fullPath.trim()
-    ? fullPath.trim()
-    : (typeof call?.args?.filePath === 'string' && call.args.filePath.trim() ? call.args.filePath.trim() : null)
-
-  if (!resolvedPath) {
-    return null
-  }
-
-  const fileName = resolvedPath.split(/[\\/]/).filter(Boolean).pop()
-  return {
-    url: buildPathDownloadUrl(resolvedPath),
-    fileName,
-  }
-}
-
-const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName }: { url: string; fileName?: string }) {
+const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName, agentFile }: ToolDownload) {
   useI18n()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -262,7 +239,7 @@ const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName }: {
     if (pending) return
     setPending(true); setError('')
     try {
-      triggerBrowserDownload(await requestPathDownloadUrl(url), fileName)
+      triggerBrowserDownload(await (agentFile ? requestAgentFileDownloadUrl(url) : requestPathDownloadUrl(url)), fileName)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('timeline.files.downloadUnavailable'))
     } finally {
@@ -372,10 +349,13 @@ const renderTextResult = (text: string, expanded: boolean): ReactNode => (
 export type { OpenCodeFileHandler } from './CodeFileLink'
 
 type DisplayResolvedPaths = NonNullable<FunctionResponse['__meta']>['resolvedPaths']
-const resolvedCodePath = (paths: DisplayResolvedPaths | undefined, raw: unknown, index = 0): ResolvedCodePath | undefined => {
+/** The file a path resolved to; null for a file in the Agent's folder (`@agent`), which is no Node's. */
+const resolvedCodePath = (paths: DisplayResolvedPaths | undefined, raw: unknown, index = 0): ResolvedCodePath | null | undefined => {
   if (typeof raw !== 'string') return undefined
   const match = paths?.[index]
-  if (!match || match.raw !== raw || typeof match.resolved !== 'string' || !normalizeCodePath(match.resolved)
+  if (!match || match.raw !== raw) return undefined
+  if (isAgentFolderNode(match.nodeId)) return null
+  if (typeof match.resolved !== 'string' || !normalizeCodePath(match.resolved)
     || typeof match.nodeId !== 'string') return undefined
   return { nodeId: match.nodeId, resolvedPath: match.resolved }
 }
@@ -388,7 +368,8 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
   filePath?: unknown
   lines?: { startLine?: number; endLine?: number }
   onOpenCodeFile?: OpenCodeFileHandler
-  target?: ResolvedCodePath
+  // null: an Agent-folder file, shown as a plain path.
+  target?: ResolvedCodePath | null
   prefix?: string
   collapsed?: boolean
 }) {
@@ -396,7 +377,7 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
   const pathFade = useThreadCardOverflowFade<HTMLSpanElement>('right', collapsed)
   const codeLinks = useCodeLinkMenu(onOpenCodeFile)
   const displayPath = typeof filePath === 'string' ? filePath : t('tools.pathUnavailable')
-  const canOpenCode = !collapsed && typeof filePath === 'string' && !!codeLinks.activate && (!!target || !!normalizeCodePath(filePath))
+  const canOpenCode = !collapsed && target !== null && typeof filePath === 'string' && !!codeLinks.activate && (!!target || !!normalizeCodePath(filePath))
   const layoutClass = collapsed
     ? 'foxwarm-tool-code-path-collapsed min-w-0 max-w-full truncate whitespace-nowrap'
     : 'min-w-0 max-w-full whitespace-normal break-words'
@@ -776,7 +757,7 @@ const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, ca
   if (download) {
     return (
       <div className="space-y-2">
-        <ToolDownloadButton url={download.url} fileName={download.fileName} />
+        <ToolDownloadButton url={download.url} fileName={download.fileName} agentFile={download.agentFile} />
         {primaryText ? renderTextResult(primaryText, expanded) : null}
       </div>
     )

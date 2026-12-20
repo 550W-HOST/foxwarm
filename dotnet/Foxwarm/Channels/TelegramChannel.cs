@@ -21,11 +21,12 @@ internal sealed class TelegramApiException(int code, string description, double?
 
 internal sealed class TelegramChannel : IManagedChannel
 {
-    private static readonly HttpClient DefaultHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly string id;
     private readonly SessionManager sessions;
+    private readonly PolledMedia mediaAttempts = new();
     private readonly MessageRouter router;
     private readonly HttpClient http;
+    private readonly Foxwarm.Net.EgressPolicy egress;
     private readonly TimeSpan apiTimeout;
     private readonly Uri api;
     private readonly Uri files;
@@ -33,10 +34,14 @@ internal sealed class TelegramChannel : IManagedChannel
     private readonly ChannelHealth health;
     private const string PollingPath = "Telegram polling";
     private const string SendingPath = "Telegram sending";
-    private readonly CancellationTokenSource stopping = new();
+    private readonly CancellationTokenSource stopping;
     private Task? polling;
     private string username = "";
     private long offset;
+    private readonly ChannelCursors? cursors;
+    private string account = "";
+
+    private readonly Func<IDisposable>? holdTransport;
 
     internal TelegramChannel(
         string id,
@@ -44,9 +49,16 @@ internal sealed class TelegramChannel : IManagedChannel
         SessionManager sessions,
         MessageRouter router,
         ChannelTransportDependencies? dependencies,
-        ChannelHealth health
+        ChannelHealth health,
+        // The runtime's shared client of this channel type (ManagedChannels).
+        HttpClient? shared = null,
+        // Keeps that client valid for the polling loop, its closing offset sync included.
+        Func<IDisposable>? holdTransport = null, ChannelCursors? cursors = null
     )
     {
+        this.holdTransport = holdTransport;
+        this.cursors = cursors;
+        stopping = CancellationTokenSource.CreateLinkedTokenSource(cursors?.StopPolling ?? default);
         this.id = id;
         this.sessions = sessions;
         this.router = router;
@@ -54,8 +66,10 @@ internal sealed class TelegramChannel : IManagedChannel
         var token = SessionWait.Text(config["botToken"])?.Trim();
         if (string.IsNullOrEmpty(token))
             throw new InvalidDataException("Telegram botToken is missing for channel " + id);
-        http = dependencies?.CreateHttp?.Invoke() ?? DefaultHttp;
-        if (!ReferenceEquals(http, DefaultHttp))
+        // Adapter tests may build an adapter without a runtime.
+        egress = sessions?.Capabilities.Egress ?? Foxwarm.Net.EgressPolicy.Unguarded;
+        http = dependencies?.CreateHttp?.Invoke() ?? (shared ??= ChannelHttpClients.Single(egress));
+        if (!ReferenceEquals(http, shared))
             http.Timeout = Timeout.InfiniteTimeSpan;
         apiTimeout = dependencies?.TelegramApiTimeout ?? TimeSpan.FromSeconds(500);
         api =
@@ -87,14 +101,13 @@ internal sealed class TelegramChannel : IManagedChannel
                 stopping.Token
             );
             stage = "Telegram identity lookup";
-            username =
-                SessionWait.Text(
-                    (await ApiAsync("getMe", new JsonObject(), stopping.Token))?["username"]
-                ) ?? "";
+            var me = await ApiAsync("getMe", new JsonObject(), stopping.Token);
+            username = SessionWait.Text(me?["username"]) ?? "";
+            account = "telegram:" + (me?["id"]?.ToString() ?? username);
             // Launch completion is transport initialization, not a completed first poll.
             stage = "Telegram webhook removal";
             await ApiAsync("deleteWebhook", new JsonObject(), stopping.Token);
-            polling = PollAsync();
+            polling = cursors?.PollAsync(id, PollAsync) ?? PollAsync();
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -120,9 +133,14 @@ internal sealed class TelegramChannel : IManagedChannel
 
     private async Task PollAsync()
     {
+        // Held from the first poll, so the closing sync is admitted on a valid transport even
+        // when the runtime disposes its clients before the loop ends.
+        using var transport = holdTransport?.Invoke();
         var skipSync = false;
         try
         {
+            if (cursors is not null)
+                offset = (await cursors.ReadAsync(id, account))?["offset"]?.GetValue<long>() ?? 0;
             while (!stopping.IsCancellationRequested)
             {
                 JsonArray updates;
@@ -148,8 +166,11 @@ internal sealed class TelegramChannel : IManagedChannel
                     break;
                 }
                 catch (Exception error)
-                    when (error is HttpRequestException or OperationCanceledException
-                        || error is TelegramApiException { Code: 429 or >= 500 }
+                    when (
+                        (
+                            error is HttpRequestException or OperationCanceledException
+                            || error is TelegramApiException { Code: 429 or >= 500 }
+                        ) && !ChannelFailure.Refused(error)
                     )
                 {
                     health.Fail(PollingPath, error);
@@ -164,13 +185,42 @@ internal sealed class TelegramChannel : IManagedChannel
                     skipSync = true;
                     throw;
                 }
+                catch (Exception error) when (ChannelFailure.Refused(error))
+                {
+                    // The closing sync would be refused as well.
+                    skipSync = true;
+                    throw;
+                }
                 health.Recover(PollingPath);
-                if (
-                    updates.LastOrDefault() is JsonObject last
-                    && SessionWait.Number(last["update_id"]) is { } updateId
-                )
-                    offset = checked((long)updateId + 1);
-                await Task.WhenAll(updates.OfType<JsonObject>().Select(HandleUpdateSafeAsync));
+                var handled = true;
+                foreach (var update in updates.OfType<JsonObject>())
+                {
+                    var next = SessionWait.Number(update["update_id"]) is { } updateId ? checked((long)updateId + 1) : offset;
+                    // After a quiet week the server may start a new, lower update-ID sequence.
+                    var gate = sessions?.ScheduledProducers;
+                    using var admission = gate?.TryEnterProducer();
+                    if (gate is not null && admission is null) return;
+                    try
+                    {
+                        var receipt = MessageReceipt(update);
+                        var key = receipt ?? update["update_id"]?.ToString() ?? "";
+                        await mediaAttempts.HandleAsync(key, () => HandleUpdateAsync(update, receipt), health);
+                        if (next != offset && cursors is not null)
+                            await cursors.SaveAsync(id, account, new JsonObject { ["offset"] = next });
+                        offset = next;
+                        mediaAttempts.Checkpointed();
+                    }
+                    catch (OperationCanceledException) when (stopping.IsCancellationRequested) { return; }
+                    catch (Exception error)
+                    {
+                        handled = false;
+                        if (error is ChannelMediaFetchFailure fetch) health.Log(fetch.InnerException!);
+                        else health.InputPaused("Telegram", error);
+                        await delay(TimeSpan.FromSeconds(2), stopping.Token);
+                        break; // Retry from the last durably handled update.
+                    }
+                }
+                if (handled) health.Recover("Telegram input");
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
@@ -197,21 +247,12 @@ internal sealed class TelegramChannel : IManagedChannel
         }
     }
 
-    private async Task HandleUpdateSafeAsync(JsonObject update)
-    {
-        try
-        {
-            await HandleUpdateAsync(update);
-        }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
-        catch (Exception error)
-        {
-            // One update that could not be handled is not a channel failure.
-            health.Log(error);
-        }
-    }
+    private string? MessageReceipt(JsonObject update) =>
+        update["message"] is JsonObject message && message["chat"]?["id"] is JsonValue chat
+        && message["message_id"] is JsonValue identity
+            ? ChannelCursors.Receipt("telegram", id, account, Identity(chat) + ":" + Identity(identity)) : null;
 
-    private async Task HandleUpdateAsync(JsonObject update)
+    private async Task HandleUpdateAsync(JsonObject update, string? receipt)
     {
         if (
             update["message"] is not JsonObject message
@@ -233,7 +274,7 @@ internal sealed class TelegramChannel : IManagedChannel
                 _ = ObserveAsync(SendAsync(chat, text, CancellationToken.None));
                 return Task.CompletedTask;
             }
-        );
+        ) { Polled = true, Receipt = receipt };
         var bot = SessionCatalog.Flag(from?["is_bot"]);
         if (SessionWait.Text(message["text"]) is { } text)
         {
@@ -256,12 +297,7 @@ internal sealed class TelegramChannel : IManagedChannel
                 )
                     return;
             }
-            _ = ObserveAsync(
-                router.HandleExternalMessageAsync(
-                    context,
-                    new([new JsonObject { ["text"] = text }])
-                )
-            );
+            await router.HandleExternalMessageAsync(context, new([new JsonObject { ["text"] = text }]));
             return;
         }
         var photo = (message["photo"] as JsonArray)?.LastOrDefault() as JsonObject;
@@ -279,18 +315,25 @@ internal sealed class TelegramChannel : IManagedChannel
         if (photo is null && document is null || photo is not null && bot)
             return;
         var media = photo ?? document!;
-        var fileId =
-            SessionWait.Text(media["file_id"])
-            ?? throw new InvalidDataException("Telegram media has no file_id.");
-        var file = await ApiAsync(
-            "getFile",
-            new JsonObject { ["file_id"] = fileId },
-            stopping.Token
-        );
-        var filePath =
-            SessionWait.Text(file?["file_path"])
-            ?? throw new InvalidDataException("Telegram file has no download path.");
-        var bytes = await http.GetByteArrayAsync(new Uri(files, filePath), stopping.Token);
+        if (SessionWait.Text(media["file_id"]) is not { Length: > 0 } fileId)
+        {
+            health.Log(new InvalidDataException("Telegram media has no file_id."));
+            return;
+        }
+        var deliveryToken = sessions.ScheduledProducers is null ? stopping.Token : cursors?.Closing ?? default;
+        var file = await PolledMedia.FetchAsync(
+            () => ApiAsync("getFile", new JsonObject { ["file_id"] = fileId }, deliveryToken), deliveryToken);
+        if (SessionWait.Text(file?["file_path"]) is not { Length: > 0 } filePath)
+        {
+            health.Log(new InvalidDataException("Telegram file has no download path."));
+            return;
+        }
+        async Task<byte[]> Download()
+        {
+            using var response = await http.GetAsync(new Uri(files, filePath), HttpCompletionOption.ResponseHeadersRead, deliveryToken);
+            response.EnsureSuccessStatusCode();
+            return await sessions.ReadChannelBodyAsync(response.Content, deliveryToken);
+        }
         var unique = SessionWait.Text(media["file_unique_id"]) ?? fileId;
         var name = photo is not null
             ? "telegram-photo-" + unique + ".jpg"
@@ -298,18 +341,11 @@ internal sealed class TelegramChannel : IManagedChannel
         var mime = photo is not null
             ? "image/jpeg"
             : SessionWait.Text(media["mime_type"]) ?? defaultMime;
-        // Deliberately preserve Source eager storage before Router authorization, using the adapter TYPE.
-        // Named instances therefore retain Source's type-keyed helper limitation in this phase.
-        var parts = await sessions.SaveInboundChannelFileAsync(
-            "telegram",
-            chat,
-            bytes,
-            name,
-            mime,
-            SessionWait.Text(message["caption"]) ?? "",
-            stopping.Token
+        var incoming = await sessions.ReceiveRemoteChannelFileAsync(
+            "telegram", chat, () => PolledMedia.FetchAsync(Download, deliveryToken),
+            name, mime, SessionWait.Text(message["caption"]) ?? "", deliveryToken
         );
-        _ = ObserveAsync(router.HandleExternalMessageAsync(context, new(parts)));
+        await router.HandleExternalMessageAsync(context, incoming);
     }
 
     private async Task ObserveAsync(Task task)

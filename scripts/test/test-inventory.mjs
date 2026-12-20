@@ -70,6 +70,7 @@ function classify(file) {
   if (/^packages\/vscode-web\/.*\/test\/.*\.test\.mjs$/.test(file)
     || /^packages\/vscode-web\/test\/.*\.test\.mjs$/.test(file)) return 'vscode-web'
   if (/^packages\/webui\/test\/.*\.test\.mjs$/.test(file)) return 'webui-unit'
+  if (['packages/webui/test/hostedCode.e2e.mjs', 'packages/webui/test/hostedAccounts.e2e.mjs', 'packages/webui/test/hostedTerminal.e2e.mjs'].includes(file)) return 'hosted-browser'
   if (/^packages\/webui\/test\/.*\.e2e\.mjs$/.test(file)) {
     return 'webui-browser'
   }
@@ -117,6 +118,7 @@ export const deferredGroups = {
   'managed': 'Compiled and executed by dotnet test through test:managed or test:unit.',
   'managed-delivery': 'Complete owned publish and original App proof through test:published.',
   'generated-test-artifact': 'Covered through its classified source test.',
+  'hosted-browser': 'Requires the hosted PostgreSQL and S3 fixtures besides the Chromium preparation; run by the first Chromium shard.',
   'website-owned': 'Owned by the website test workflow.',
   'manual-smoke': 'Stateful standalone smoke checks; run only with an explicitly assigned disposable environment.',
   'manual-hardware-smoke': 'Live-device smoke driver; requires explicitly assigned Android hardware and is never routine CI.',

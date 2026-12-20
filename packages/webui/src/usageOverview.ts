@@ -129,6 +129,24 @@ export function usageRange(period: UsagePeriod, now: Date = new Date(), custom?:
 }
 
 /**
+ * This week on a hosted tenant with platform models: the budget week, from its start to its reset,
+ * in daily buckets cut at local midnight, so the first and last days are partial. Usage's This week
+ * and the budget then cover the same time.
+ */
+export function budgetWeekRange(periodStart: string, periodEnd: string): UsageRange | null {
+  const start = Date.parse(periodStart), end = Date.parse(periodEnd)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
+  const midnights: Date[] = []
+  const first = new Date(start)
+  for (let day = 1; ; day++) {
+    const midnight = new Date(first.getFullYear(), first.getMonth(), first.getDate() + day)
+    if (midnight.getTime() >= end) break
+    midnights.push(midnight)
+  }
+  return { unit: 'day', boundaries: increasing([first, ...midnights, new Date(end)]) }
+}
+
+/**
  * Notes when recorded usage starts after the period's first day, so empty earlier days are not
  * read as idle. Records that begin within the first day need no note.
  */

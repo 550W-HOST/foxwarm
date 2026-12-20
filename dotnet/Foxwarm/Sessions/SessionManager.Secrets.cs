@@ -61,7 +61,7 @@ internal sealed partial class SessionManager
                 values[variable] =
                     instance.Store.Resolve(name)
                     ?? throw new InvalidDataException(
-                        $"Secret `{name}` has no value. Ask the user to set it in Setup."
+                        $"Secret `{name}` has no value. Ask the user to set it in Management Center › Secrets."
                     );
             }
             catch (SecretStoreLockedException error)
@@ -120,7 +120,7 @@ internal sealed partial class SessionManager
         foreach (var name in listed)
             if (instance.Store.Contains(name))
                 throw new InvalidOperationException(
-                    $"Secret `{name}` already exists. Choose another name, or ask the user to replace it in Setup."
+                    $"Secret `{name}` already exists. Choose another name, or ask the user to replace it in Management Center › Secrets."
                 );
     }
 
@@ -227,7 +227,7 @@ internal sealed partial class SessionManager
             throw new InvalidDataException("deleteFile applies only with filePath.");
         if (store.Contains(name))
             throw new InvalidOperationException(
-                $"Secret `{name}` already exists. Choose another name, or ask the user to replace it in Setup."
+                $"Secret `{name}` already exists. Choose another name, or ask the user to replace it in Management Center › Secrets."
             );
         var result = new JsonObject { ["name"] = name };
         if (sources[0] == "fromConfig")
@@ -367,6 +367,7 @@ internal sealed partial class SessionManager
         CancellationToken token
     )
     {
+        RequireMasterNode();
         var locations = SecretLiteralMove.Parse(args["fromConfig"]);
         var reference = SecretLiteralMove.Reference(name);
         // The moved value is one the caller does not see, filed under a name it chooses, and

@@ -114,8 +114,8 @@ public sealed class GeneratedImageReplayAdmissionTests
         var hosted = new SessionOwner("s", "main", config.Models) { Archive = store.Archive };
         var agents = new AgentCatalog(temp.Path, temp.Path);
         var defaults = new ResponsesClientOptions(uri, "m", "a/m", "synthetic", "", 1000);
-        using var http = ProviderHttpRequest.CreateClient();
-        var requests = new ModelRequestOwner(
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var requests = TestModelOwners.Create(
             http,
             defaults,
             new ModelRouting(),
@@ -210,7 +210,7 @@ public sealed class GeneratedImageReplayAdmissionTests
         }
 
         // Only the generated blob in this owned fixture is removed; history is not edited.
-        File.Delete(store.Images.ResolveBlob(part["inlineDataRef"]!["blobId"]!.GetValue<string>()));
+        File.Delete(store.Images.BlobFile(part["inlineDataRef"]!["blobId"]!.GetValue<string>()));
         await Turn("b");
         Placeholder();
         await Turn("c");

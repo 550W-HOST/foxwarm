@@ -3,6 +3,7 @@ import { useDndContext } from '@dnd-kit/core'
 import { useTheme } from '../theme'
 import { CODE_BRIDGE_CHANNEL, CODE_BRIDGE_VERSION, type CodeOpenRequest } from '../vscodeWeb'
 import { listenForCloseWindow } from '../workbenchShortcuts'
+import { t } from '../i18n'
 
 type PendingRequest = {
   request: CodeOpenRequest
@@ -36,7 +37,7 @@ export function createCodeFrame(src: string) {
       return new Promise((resolve, reject) => {
         const timer = window.setTimeout(() => {
           pending.delete(requestId)
-          reject(new Error('Code did not respond to the open request.'))
+          reject(new Error(t('workbench.code.noResponse')))
         }, 30_000)
         pending.set(requestId, { request, sent: false, resolve, reject, timer })
         flush()
@@ -59,7 +60,7 @@ export function createCodeFrame(src: string) {
         pending.delete(message.requestId)
         window.clearTimeout(entry.timer)
         if (message.ok === true) entry.resolve(message.result)
-        else entry.reject(new Error(typeof message.error === 'string' ? message.error : 'Code open request failed.'))
+        else entry.reject(new Error(typeof message.error === 'string' ? message.error : t('workbench.code.openFailed')))
       }
     },
     onLoad() {
@@ -101,14 +102,14 @@ export function useCodeFrames(open: (request: CodeOpenRequest) => void) {
   return frames
 }
 
-export default function VscodeWebFrameHost({ frame, nodeId }: { frame: CodeFrame; nodeId: string }) {
+export default function VscodeWebFrameHost({ frame, nodeId, title }: { frame: CodeFrame; nodeId?: string; title: string }) {
   const { active } = useDndContext()
   const { effectiveMode } = useTheme()
   return (
     <iframe
       ref={frame.iframeRef}
       src={frame.src}
-      title={`Code · ${nodeId}`}
+      title={title}
       allow="clipboard-read; clipboard-write"
       className="relative h-full w-full border-0 bg-fw-canvas"
       style={{ zIndex: 35, colorScheme: effectiveMode, pointerEvents: active ? 'none' : undefined }}

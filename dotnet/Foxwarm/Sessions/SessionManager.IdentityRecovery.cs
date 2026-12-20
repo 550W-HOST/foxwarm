@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Sessions;
 
@@ -14,7 +13,7 @@ internal sealed partial class SessionManager
         {
             if (identityStartupComplete)
                 return;
-            if (IdentityJournal.Read() is { } record)
+            if (Storage.Identities.ReadPendingMove() is { } record)
             {
                 var metadata = new SessionIdentityMetadata(root, Catalog);
                 metadata.Open();
@@ -35,20 +34,8 @@ internal sealed partial class SessionManager
                     throw new InvalidDataException(
                         "Finishing identity intent requires its existing durable target."
                     );
-                var resolved = record.OldId;
-                if (File.Exists(ArchiveDatabase))
-                {
-                    using var db = new SqliteConnection(
-                        new SqliteConnectionStringBuilder
-                        {
-                            DataSource = ArchiveDatabase,
-                            Mode = SqliteOpenMode.ReadOnly,
-                            Pooling = false,
-                        }.ToString()
-                    );
-                    db.Open();
-                    resolved = SqliteArchiveMessageStore.ResolveReadOnly(db, record.OldId);
-                }
+                var resolved =
+                    Storage.Archive.ResolveCommittedIdentity(record.OldId) ?? record.OldId;
                 if (backward && resolved != record.OldId)
                     throw new InvalidDataException(
                         "Rollback intent conflicts with committed identity authority."
@@ -104,12 +91,19 @@ internal sealed partial class SessionManager
                         record.OwnedAgentPreparation
                     );
                 // Direction is persisted before any reversal. The audit transaction never merges competing branches.
-                IdentityJournal.MoveArtifacts(from, to, record.Version, Storage.Authority.MoveIdentity);
-                SqliteArchiveIdentityMove.Rename(ArchiveDatabase, from, to);
+                Storage.Identities.MoveArtifacts(
+                    from,
+                    to,
+                    record.Version,
+                    Storage.Authority.MoveIdentity
+                );
+                Storage.Archive.RenameIdentity(from, to);
                 await Vector.RenameAsync(from, to);
                 if (raw.ContainsKey("id"))
                     raw["id"] = to;
                 raw["agent"] = agent;
+                if (!backward && record.OldAgent != record.TargetAgent)
+                    raw.Remove("acpBinding");
                 raw["aliases"] = new JsonArray(
                     aliases.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
                 );
@@ -117,7 +111,7 @@ internal sealed partial class SessionManager
                 metadata.Rewrite(from, to, agent, aliases, requireSource: source is not null);
                 deletionChannels.RewriteIdentity(from, to);
                 if (!backward)
-                    await archiveIdentities.CommitRenameAsync(record.OldId, record.NewId);
+                    await Storage.Identities.CommitRenameAsync(record.OldId, record.NewId);
                 if (record.OwnsAgent)
                 {
                     if (backward)
@@ -128,9 +122,9 @@ internal sealed partial class SessionManager
                             record.OwnedAgentPreparation
                         );
                 }
-                IdentityJournal.Clear();
+                Storage.Identities.ClearPendingMove();
             }
-            await archiveIdentities.InitializeAsync(Catalog);
+            await Storage.Identities.InitializeAsync(Catalog);
             identityStartupComplete = true;
         }
         finally
@@ -148,14 +142,14 @@ internal sealed partial class SessionManager
             return;
         if (
             selected?.Get(record.NewId) is not null
-            || File.Exists(Catalog.FilePath) && Catalog.Get(record.NewId) is not null
+            || Catalog.Exists && Catalog.Get(record.NewId) is not null
         )
             throw new InvalidDataException(
                 "Owned destination still has Main membership; preserve its directory until recovery completes."
             );
         if (
             selected?.HasOtherAgentLifetime(record.OwnedAgent, record.NewId) == true
-            || File.Exists(Catalog.FilePath)
+            || Catalog.Exists
                 && Catalog.List().Any(row => SessionCatalog.Text(row["agent"]) == record.OwnedAgent)
         )
             throw new InvalidDataException(

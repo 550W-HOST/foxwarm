@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import './SystemOverview.css'
 import { webUiRealtime, type WebUiRealtimeStatus } from '../realtime'
 import { useI18n } from '../i18n/react'
@@ -40,7 +40,7 @@ function policyText(t: Translate, rules: { available?: boolean; defaultAction?: 
 export interface SystemOverviewProps {
   phone?: boolean
   onOpenSession: (sessionId: string) => void
-  /** Shows the Session in System › Sessions when it is loaded there, otherwise opens it. */
+  /** Shows the Session in Management › Sessions when it is loaded there, otherwise opens it. */
   onInspectSession: (sessionId: string) => void
   onShowAgent: (agent: string) => void
   onShowNodes: () => void
@@ -48,18 +48,15 @@ export interface SystemOverviewProps {
   onShowActivity: (filters: ActivityFilters) => void
 }
 
-/** Whether the Overview is on screen: the page is visible and its workbench tab is shown. */
-function useHostVisible(ref: RefObject<HTMLElement | null>): boolean {
-  const [visible, setVisible] = useState(() => typeof document === 'undefined' || !document.hidden)
+/** Management unmounts Overview when hidden; a background browser page can keep it mounted. */
+function usePageVisible(): boolean {
+  const [visible, setVisible] = useState(() => !document.hidden)
   useEffect(() => {
-    const host = ref.current?.closest<HTMLElement>('[data-workbench-content-tab]') || null
-    const update = () => setVisible(!document.hidden && (!host || host.style.visibility !== 'hidden'))
-    update()
+    const update = () => setVisible(!document.hidden)
     document.addEventListener('visibilitychange', update)
-    const observer = host ? new MutationObserver(update) : null
-    if (host) observer!.observe(host, { attributes: true, attributeFilter: ['style'] })
-    return () => { document.removeEventListener('visibilitychange', update); observer?.disconnect() }
-  }, [ref])
+    update()
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
   return visible
 }
 
@@ -153,7 +150,6 @@ function Glyph({ mark, x, y }: { mark: 'ask'; x: number; y: number }) {
 
 export default function SystemOverview({ phone, onOpenSession, onInspectSession, onShowAgent, onShowNodes, onShowSection, onShowActivity }: SystemOverviewProps) {
   const { t } = useI18n()
-  const rootRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const wiresRef = useRef<SVGSVGElement>(null)
   const skyRef = useRef<SVGGElement>(null)
@@ -169,7 +165,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [geometry, setGeometry] = useState<OverviewGeometry | null>(null)
   const measured = useRef<{ structure: string; anchors: Map<string, AnchorBox>; count: number } | null>(null)
-  const visible = useHostVisible(rootRef)
+  const visible = usePageVisible()
   const reducedMotion = useReducedMotion()
   const mode: Mode = phone || (size.width > 0 && size.width < 760) ? 'list' : size.width > 0 && size.width < 1100 ? 'stacked' : 'wide'
 
@@ -300,7 +296,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
 
   const anchorPoint = (keys: string[], side: 'l' | 'r' | 't' | 'b') => geometry ? resolveAnchor(geometry.anchors, { keys, side }, geometry.mode) : null
 
-  return <div ref={rootRef} className="ov-root" data-mode={mode} data-system-overview data-overview-ready={store.ready || undefined}>
+  return <div className="ov-root" data-mode={mode} data-system-overview data-overview-ready={store.ready || undefined}>
     <div className="flex items-center justify-between gap-3">
       <span className="ov-status" data-status={status} role="status"><span className="ov-live-dot" />{statusLabel}</span>
     </div>
@@ -470,7 +466,11 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
           <button type="button" data-alert={(counters.providerErrors || 0) > 0} onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.providerErrors || 0)}</b><span>{t('systemOverview.counter.providerErrors')}</span></button>
           <button type="button" data-alert={(counters.denied || 0) > 0} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' })} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.denied || 0)}</b><span>{t('systemOverview.counter.denied')}</span></button>
         </div>
-        <div className="ov-secondary">{t('systemOverview.counter.secondary', { asked: formatCount(counters.asked || 0), inputs: formatCount(counters.inputs || 0), messages: formatCount(counters.messages || 0) })}</div>
+        <div className="ov-secondary">{t('systemOverview.counter.secondary', {
+          asked: formatCount(counters.asked || 0),
+          inputs: t('systemOverview.counter.inputs', { count: counters.inputs || 0, value: formatCount(counters.inputs || 0) }),
+          messages: t('systemOverview.counter.messages', { count: counters.messages || 0, value: formatCount(counters.messages || 0) }),
+        })}</div>
       </div>
     </div>
   </div>

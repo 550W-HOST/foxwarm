@@ -54,3 +54,32 @@ test('a sibling error keeps a terminal task batch incomplete', () => {
     true,
   );
 });
+
+// A Session the user just created as a child, or forked, starts with its opening rows only.
+const opening = (event: string) => ({ role: 'user', parts: [{ system: `<foxwarm-system kind="session-boundary" event="${event}" parentSessionId="p" currentSessionId="p_fork" currentNode="master" time="2026-12-19 15:58:42 +0800" seq="3" />` }] });
+const note = { role: 'user', parts: [{ system: 'This session was created by the user as a child of session `p`.' }] };
+const reply: ContinuationMessage = { role: 'model', parts: [{ text: 'Sure.' }] };
+
+test('a new child or fork with only its opening rows has no unfinished turn', () => {
+  assert.equal(isSessionTurnIncomplete([opening('user-child-created'), note]), false);
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, reply, opening('history-inherited'), note]), false);
+  assert.equal(isSessionTurnIncomplete([opening('new-child')]), false);
+  // A model-created child writes the marker and its note in one string.
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ system: `${opening('new-child').parts[0].system}\nYou are a child session (new, empty context).` }] }]), false);
+});
+
+test('a fork a tool call created still runs its inherited call', () => {
+  const call: ContinuationMessage = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'create_child_session', args: { fork: true, message: 'Please reply.' } } }] };
+  const result: ContinuationMessage = { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'c1', name: 'create_child_session', response: { output: 'You are the forked child.' } } }] };
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, call, result, opening('history-inherited'), note]), true);
+});
+
+test('input or an event after the opening rows is still waiting for a reply', () => {
+  const input = { role: 'user', parts: [{ system: '<foxwarm-message type="channel" channelType="webui" seq="4">\nhello\n</foxwarm-message>' }] };
+  const event = { role: 'user', parts: [{ system: '<foxwarm-system kind="event" type="exec-finished" hint="x" />' }] };
+  assert.equal(isSessionTurnIncomplete([opening('user-child-created'), note, input]), true);
+  assert.equal(isSessionTurnIncomplete([opening('history-inherited'), note, event]), true);
+  assert.equal(isSessionTurnIncomplete([opening('user-child-created'), note, { role: 'user', parts: [{ text: 'go' }] }]), true);
+  // Other boundary events are not an opening.
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ system: '<foxwarm-system kind="session-boundary" event="compact-started" />' }] }]), true);
+});

@@ -51,10 +51,10 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 [CustomMessages]
 english.AutostartTask=Start Foxwarm Node when I sign in to Windows
 english.StillRunning=Foxwarm Node is still running and could not be closed. Quit Foxwarm Node from its icon in the notification area, then try again.
-english.RemoveConnection=Also remove this computer's connection to Foxwarm?%n%nThis deletes the saved pairing, settings and logs. Files in the Agent folder (%1) are kept.
+english.RemoveConnection=Also remove this computer's connections to Foxwarm servers?%n%nThis deletes the saved pairings, settings and logs. Files in the Agent folders under %1 are kept.
 chinesesimplified.AutostartTask=登录 Windows 时启动 Foxwarm Node
 chinesesimplified.StillRunning=Foxwarm Node 仍在运行，无法关闭。请在通知区域图标的菜单中退出 Foxwarm Node，然后重试。
-chinesesimplified.RemoveConnection=同时移除这台电脑与 Foxwarm 的连接？%n%n这会删除保存的配对信息、设置和日志。Agent 文件夹（%1）中的文件会保留。
+chinesesimplified.RemoveConnection=同时移除这台电脑与 Foxwarm 服务器的所有连接？%n%n这会删除保存的配对信息、设置和日志。%1 下各 Agent 文件夹中的文件会保留。
 
 [Tasks]
 Name: "autostart"; Description: "{cm:AutostartTask}"

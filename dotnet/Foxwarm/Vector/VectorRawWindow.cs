@@ -212,7 +212,9 @@ internal static class VectorRawWindow
         string? chunk,
         JsonObject? filters = null,
         // The Session the records come from, so drill-down hints open it, not the caller's.
-        string? sessionId = null
+        string? sessionId = null,
+        // A message already chosen to center the window on; otherwise the best-scoring one.
+        long? anchorSeq = null
     )
     {
         if (records.Count == 0)
@@ -220,12 +222,17 @@ internal static class VectorRawWindow
         var scorer = new Scorer(query, chunk, filters);
         var scores = records.Select(scorer.Score).ToArray();
         var meaningful = scores.Any(Meaningful);
-        var anchor = scores.Aggregate(
-            (best, candidate) =>
-                (meaningful ? BetterMeaningful(candidate, best) : BetterFallback(candidate, best))
-                    ? candidate
-                    : best
-        );
+        var chosen = anchorSeq is { } fixedSeq
+            ? records.Select((record, index) => (record, index)).FirstOrDefault(entry => entry.record.Seq == fixedSeq)
+            : default;
+        var anchor = chosen.record is not null
+            ? scores[chosen.index]
+            : scores.Aggregate(
+                (best, candidate) =>
+                    (meaningful ? BetterMeaningful(candidate, best) : BetterFallback(candidate, best))
+                        ? candidate
+                        : best
+            );
         var groups = ToolGroups(records);
         var anchorGroup = groups.GetValueOrDefault(anchor.Index, (anchor.Index, anchor.Index));
         var start = anchorGroup.Item1;
@@ -329,12 +336,14 @@ internal static class VectorRawWindow
     }
 
     internal static VectorRawSelection Bounded(
-        SqliteArchiveMessageStore archive,
+        IArchiveSession archive,
         long first,
         long last,
         string query,
         string chunk,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        // Only these messages can anchor the window; without one the range selects nothing.
+        Func<ArchiveMessageRecord, bool>? anchorAllowed = null
     )
     {
         var scorer = new Scorer(query, chunk);
@@ -355,6 +364,8 @@ internal static class VectorRawWindow
             foreach (var record in page)
             {
                 var score = scorer.Score(record, count++);
+                if (anchorAllowed is not null && !anchorAllowed(record))
+                    continue;
                 if (
                     Meaningful(score)
                     && (meaningful is null || BetterMeaningful(score, meaningful.Value.Score))
@@ -375,7 +386,12 @@ internal static class VectorRawWindow
             .Reverse();
         var at = archive.ReadEffectiveMessagesPage(anchor, anchor, 1);
         var next = archive.ReadEffectiveMessagesPage(anchor + 1, last, 16);
-        var selected = Select(before.Concat(at).Concat(next).ToArray(), query, chunk);
+        var selected = Select(
+            before.Concat(at).Concat(next).ToArray(),
+            query,
+            chunk,
+            anchorSeq: anchor
+        );
         return selected with
         {
             OmittedCount = Math.Max(0, count - selected.Records.Count),

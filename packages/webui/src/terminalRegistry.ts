@@ -50,5 +50,5 @@ export async function requestTerminalKill(terminalId: string): Promise<void> {
   const response = await fetch(`${API_BASE_PATH}/terminals/${encodeURIComponent(terminalId)}`, { method: 'DELETE' })
   if (response.ok || response.status === 404) return
   const data = await response.json().catch(() => ({}))
-  throw new Error(typeof data.error === 'string' && data.error ? data.error : `Failed to kill terminal (${response.status})`)
+  throw new Error(typeof data.error === 'string' && data.error ? data.error : t('terminal.error.kill', { status: response.status }))
 }

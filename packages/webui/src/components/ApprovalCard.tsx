@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react'
 import {
   ApprovalDecisionError,
-  approvalArgsText,
+  approvalCommandAndArgs,
   approvalCheckLines,
   approvalPlainSummary,
   approvalOriginLabel,
@@ -30,14 +30,22 @@ function useNow(active: boolean, intervalMs = 15_000): number {
   return now
 }
 
-function ApprovalArguments({ record, sessionId }: { record: ToolApprovalRecord; sessionId: string }) {
+/**
+ * The request itself, shown without a click: a command tool's command as written, then the other
+ * arguments as exact JSON (collapsible), with a full load when they were too large to store.
+ * `part` splits them for the simple presentation: `request` is the command alone, or every
+ * argument of a tool without one; `rest` is the arguments beside a command, for its details.
+ */
+function ApprovalArguments({ record, sessionId, part = 'all' }: { record: ToolApprovalRecord; sessionId: string; part?: 'all' | 'request' | 'rest' }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const [full, setFull] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const text = full ?? approvalArgsText(record)
-  if (!text) return null
+  const shown = approvalCommandAndArgs(record)
+  const command = full === null && part !== 'rest' ? shown.command : null
+  const text = part === 'request' && shown.command ? '' : part === 'rest' && !shown.command ? '' : full ?? shown.args
+  if (!text && !command) return null
   const loadFull = async () => {
     setLoading(true)
     setError(null)
@@ -47,12 +55,13 @@ function ApprovalArguments({ record, sessionId }: { record: ToolApprovalRecord; 
   }
   return (
     <div className="mt-2 min-w-0">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="text-xs text-fw-text-muted hover:text-fw-text hover:underline">
-        {open ? t('approvals.args.hide') : t('approvals.args.show')}
-      </button>
-      {open && (
+      {command && <pre data-approval-command aria-label={t('approvals.command')} className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-fw-sm border border-fw-border bg-fw-surface-sunken px-2.5 py-2 font-mono text-fw-small text-fw-text-strong">{command}</pre>}
+      {text && part !== 'rest' && <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={`${command ? 'mt-1.5' : ''} text-fw-small text-fw-text-muted hover:text-fw-text hover:underline`}>
+        {command ? open ? t('approvals.args.hideOther') : t('approvals.args.showOther') : open ? t('approvals.args.hide') : t('approvals.args.show')}
+      </button>}
+      {text && open && (
         <>
-          <pre data-approval-args className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2 py-1.5 font-mono text-xs text-fw-text">{text}</pre>
+          <pre data-approval-args className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-fw-sm border border-fw-border-muted bg-fw-surface-sunken/50 px-2 py-1.5 font-mono text-fw-small text-fw-text">{text}</pre>
           {record.argsTruncated && full === null && (
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fw-text-muted">
               <span>{t('approvals.args.shortened')}</span>
@@ -125,8 +134,9 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {t('approvals.grantDetails', { grant: record.grantId, requester: record.requester?.session ?? record.requester?.externalId ?? '', runner: record.runAs ?? '' })}
         </div>
       )}
-      {record.summary && <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs text-fw-text">{record.summary}</div>}
+      {record.summary && <div data-approval-summary className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm text-fw-text-strong">{record.summary}</div>}
       {workingDirectory && <div data-approval-cwd className="mt-0.5 min-w-0 truncate font-mono text-xs text-fw-text-muted" title={workingDirectory}>{workingDirectory}</div>}
+      <ApprovalArguments record={record} sessionId={sessionId} part={simple ? 'rest' : 'all'} />
       {!!targets.length && (
         <ul className="mt-1.5 flex flex-col gap-0.5 text-xs text-fw-text-muted">
           {targets.map(target => <li key={target} className="min-w-0 truncate font-mono" title={target}>{target}</li>)}
@@ -148,13 +158,12 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {record.rules.map(rule => (
             <li key={`${rule.layer}:${rule.id}`} className="min-w-0 break-words">
               <span className="text-fw-text">{rule.id === 'defaultAction' ? t('approvals.rule.default') : t('approvals.rule.id', { id: rule.id })}</span>
-              {rule.layer !== 'global' && <span> · {rule.layer.startsWith('agent:') ? t('approvals.rule.agentLayer', { agent: rule.layer.slice('agent:'.length) }) : rule.layer}</span>}
+              {rule.layer !== 'global' && <span> · {rule.layer === 'ceiling' ? t('approvals.rule.ceiling') : rule.layer.startsWith('agent:') ? t('approvals.rule.agentLayer', { agent: rule.layer.slice('agent:'.length) }) : rule.layer}</span>}
               {rule.reason && <span> — {rule.reason}</span>}
             </li>
           ))}
         </ul>
       )}
-      <ApprovalArguments record={record} sessionId={sessionId} />
     </>
   )
   return (
@@ -166,6 +175,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
             <div data-approval-plain-summary className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm text-fw-text-strong">{plainSummary}</div>
             {timeLeft && <span data-approval-deadline className="shrink-0 text-xs text-fw-text-muted">{timeLeft}</span>}
           </div>
+          <ApprovalArguments record={record} sessionId={sessionId} part="request" />
           <button type="button" data-approval-details aria-expanded={detailsOpen} onClick={() => setDetailsOpen(value => !value)}
             className="mt-2 inline-flex items-center gap-1 text-xs text-fw-text-muted hover:text-fw-text hover:underline">
             <ChevronRight size={12} aria-hidden="true" className={detailsOpen ? 'rotate-90' : ''} />{t('approvals.plain.details')}
@@ -185,10 +195,10 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button type="button" data-approval-decision="reject" disabled={pending} onClick={() => void send('reject')}
-              className="rounded-md border border-fw-border px-2.5 py-1.5 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50">{t('approvals.reject')}</button>
+              className="foxwarm-touch-target rounded-md border border-fw-border px-2.5 py-1.5 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50">{t('approvals.reject')}</button>
             <span className="flex-1" />
             <button type="button" data-approval-decision="approve" disabled={pending} onClick={() => void send('approve')}
-              className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+              className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
               {pending ? t('approvals.sending') : t('approvals.approve')}
             </button>
           </div>

@@ -332,7 +332,7 @@ public sealed class ClearReasoningCommandTests
 
         Assert.Equal("No reasoning found in active history.", Assert.Single(replies));
         Assert.Equal(before.HistoryVersion, f.Owner.Entry.Snapshot().HistoryVersion);
-        Assert.Equal(1, f.Owner.History().Count);
+        Assert.Single(f.Owner.History());
     }
 
     [Fact]

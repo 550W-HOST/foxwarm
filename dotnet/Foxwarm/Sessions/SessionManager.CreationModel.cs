@@ -4,7 +4,7 @@ namespace Foxwarm.Sessions;
 
 /// <summary>
 /// The model and effort inputs of one tool-created Session after applying
-/// <c>forceModel</c> &gt; the source's future-child defaults &gt; <c>model</c> &gt; the source's
+/// <c>forceModel</c> &gt; Session and global child defaults &gt; <c>model</c> &gt; the source's
 /// own selection. <see cref="Force"/> and <see cref="Inherited"/> feed the existing
 /// <c>ValidateModelSettings</c>; the sources label each field for the creation result.
 /// </summary>
@@ -32,12 +32,13 @@ internal sealed partial class SessionManager
         bool ignoreSuggested = false
     )
     {
+        var catalog = models.Capture();
         string? suggestedModel = null;
         string? suggestedEffort = null;
         if (suggested?["modelId"] is JsonNode idNode)
         {
             var id = SessionWait.Text(idNode);
-            if (id is null || !models.Contains(id))
+            if (id is null || !catalog.Contains(id))
                 throw new InvalidDataException("Unknown configured model key in model.");
             suggestedModel = id;
         }
@@ -52,21 +53,25 @@ internal sealed partial class SessionManager
         var forcedEffort = SessionWait.Text(force?["effort"]);
         var childModel = SessionWait.Text(envelope["childModelDefault"]);
         var childEffort = SessionWait.Text(envelope["childEffortDefault"]);
+        var preferredModel = childModel ?? catalog.DefaultChildModel;
+        var preferredEffort = childEffort ?? catalog.DefaultChildEffort;
         var rawModel = SessionWait.Text(envelope["model"]);
         var rawEffort = SessionWait.Text(envelope["effort"]);
         // An effort chosen together with a model describes that model; it is not applied to
         // another model that a higher-precedence setting selected.
-        if (suggestedModel is not null && (forcedModel is not null || childModel is not null))
+        if (suggestedModel is not null && (forcedModel is not null || preferredModel is not null))
             suggestedEffort = null;
         var modelSource =
             forcedModel is not null ? "forceModel"
             : childModel is not null ? "child setting"
+            : preferredModel is not null ? "global child default"
             : suggestedModel is not null ? "model"
             : rawModel is not null ? "inherited"
             : null;
         var effortSource =
             forcedEffort is not null ? "forceModel"
             : childEffort is not null ? "child setting"
+            : preferredEffort is not null ? "global child default"
             : suggestedEffort is not null ? "model"
             : rawEffort is not null ? "inherited"
             : null;
@@ -78,7 +83,7 @@ internal sealed partial class SessionManager
         }
         return new CreationModelPlan(
             effective,
-            (childModel ?? suggestedModel ?? rawModel, childEffort ?? rawEffort),
+            (preferredModel ?? suggestedModel ?? rawModel, preferredEffort ?? rawEffort),
             modelSource,
             effortSource
         );

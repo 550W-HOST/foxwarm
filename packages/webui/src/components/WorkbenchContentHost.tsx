@@ -180,8 +180,8 @@ export function WorkbenchContentLayer({ children }: { children: ReactNode }) {
 }
 
 type ContentHostProps = Pick<WorkbenchPaneProps,
-  'paneId' | 'focused' | 'collapseDirection' | 'tabs' | 'dragEnabled' | 'hideTabStrip' | 'showPaneControls' | 'canClosePane' |
-  'onFocusPane' | 'onSetCollapsed' | 'onClosePane' | 'onCloseTab' | 'onKeepTab' | 'onMoveTabToNewWindow' |
+  'paneId' | 'focused' | 'collapseDirection' | 'tabs' | 'dragEnabled' | 'hideTabStrip' | 'showPaneControls' | 'multiPane' |
+  'onFocusPane' | 'onSetCollapsed' | 'getMergeTargets' | 'onMergePane' | 'onCloseTab' | 'onKeepTab' | 'onMoveTabToNewWindow' |
   'canMoveTabToNewWindow' | 'onCloseOtherTabs' | 'onCloseAllTabs'> & {
   tab: WorkbenchTab
   visible: boolean
@@ -189,6 +189,15 @@ type ContentHostProps = Pick<WorkbenchPaneProps,
   navigationPending?: {sessionId:string;title:string;showLoader:boolean} | null
   renderContent: () => ReactNode
 }
+
+export interface WorkbenchContentActivationValue {
+  /** A pointer press inside the tab's content, with its mouse button. */
+  notePress: (button: number) => void
+  /** A press or focus inside the tab's content: activates its pane like the host's own handlers. */
+  activate: (target: HTMLElement) => void
+}
+const WorkbenchContentActivation = createContext<WorkbenchContentActivationValue | null>(null)
+export const useWorkbenchContentActivation = () => useContext(WorkbenchContentActivation)
 
 function RenderedTabContent({ renderContent }: { renderContent: () => ReactNode }) {
   return <>{renderContent()}</>
@@ -215,10 +224,11 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
   }, [positions])
   const { openContextMenu, openMenuAtElement, menu } = useWorkbenchTabMenu(props)
   const header = visible && hideTabStrip && props.showPaneControls !== false && tabs.length === 1 ? {
-    tab, paneId, dragEnabled, canMovePane: props.canClosePane, onCloseTab, onKeepTab: props.onKeepTab, openContextMenu, openMenuAtElement,
+    tab, paneId, dragEnabled, canMovePane: props.multiPane, onCloseTab, onKeepTab: props.onKeepTab, openContextMenu, openMenuAtElement,
     paneControls: <WorkbenchPaneToolbar paneId={paneId} collapsed={false}
-      verticalRail={props.collapseDirection === 'row'} canClosePane={props.canClosePane}
-      onSetCollapsed={props.onSetCollapsed} onClosePane={props.onClosePane} />,
+      verticalRail={props.collapseDirection === 'row'} multiPane={props.multiPane} tabCount={tabs.length}
+      onSetCollapsed={props.onSetCollapsed} getMergeTargets={props.getMergeTargets} onMergePane={props.onMergePane}
+      onCloseAllTabs={props.onCloseAllTabs} />,
   } : null
 
   useLayoutEffect(() => {
@@ -240,15 +250,23 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
     setTimeout(() => { historyPress.current = false })
   }
   // The layer is outside the pane DOM; focus and pointer activation are explicit.
-  const activate = (event: SyntheticEvent) => {
+  const activateFrom = (target: HTMLElement) => {
     if (historyPress.current) return
-    const target = event.target as HTMLElement
     // Pane/Close/menu controls own their navigation and must not queue an
     // activation that can reopen a pane immediately after collapsing it.
     if (isWorkbenchPaneDragBlankTarget(target) || target.closest('[data-workbench-pane-controls], [data-workbench-tab-close], [role="menu"]')) return
     onFocusPane(paneId)
   }
-  return <div ref={elementRef} className="absolute bg-fw-canvas"
+  const activate = (event: SyntheticEvent) => activateFrom(event.target as HTMLElement)
+  // Content rendered here through a portal from elsewhere in the React tree (Management sections)
+  // doesn't reach these React handlers; it reports native presses and focus through this context.
+  const activationRef = useRef({ notePress, activateFrom })
+  activationRef.current = { notePress, activateFrom }
+  const activation = useMemo<WorkbenchContentActivationValue>(() => ({
+    notePress: button => activationRef.current.notePress({ button }),
+    activate: target => activationRef.current.activateFrom(target),
+  }), [])
+  return <WorkbenchContentActivation.Provider value={activation}><div ref={elementRef} className="absolute bg-fw-canvas"
     style={{ visibility: 'hidden', pointerEvents: 'none' }}
     data-workbench-content-tab={tab.id} data-workbench-content-pane={paneId}
     data-history-search-portal={tab.type === 'search' ? tab.id : undefined}
@@ -268,5 +286,5 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
       {props.navigationPending.showLoader && <div role="status" className="inline-flex max-w-[80%] items-center gap-2 rounded-lg border border-fw-border bg-fw-surface px-3 py-2 text-sm text-fw-text shadow-sm"><FoxSpinner size={20}/><span className="truncate">Opening {props.navigationPending.title}</span></div>}
     </div>}
     {menu}
-  </div>
+  </div></WorkbenchContentActivation.Provider>
 }

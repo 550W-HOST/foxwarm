@@ -11,7 +11,8 @@ internal sealed partial class ContextPreviewRenderer
         string sessionId,
         int total,
         int start,
-        IReadOnlyList<JsonObject> messages
+        IReadOnlyList<JsonObject> messages,
+        TimeZoneInfo? zone = null
     )
     {
         static string Short(string value)
@@ -77,7 +78,7 @@ internal sealed partial class ContextPreviewRenderer
                 && stamp <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
             )
             {
-                var date = DateTimeOffset.FromUnixTimeMilliseconds((long)stamp).LocalDateTime;
+                var date = RuntimeTimeZone.Local(DateTimeOffset.FromUnixTimeMilliseconds((long)stamp), zone);
                 var day = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 time =
                     " time "
@@ -86,7 +87,7 @@ internal sealed partial class ContextPreviewRenderer
                         CultureInfo.InvariantCulture
                     )
                     + " "
-                    + new DateTimeOffset(date)
+                    + date
                         .ToString("zzz", CultureInfo.InvariantCulture)
                         .Replace(":", "");
                 previousDay = day;

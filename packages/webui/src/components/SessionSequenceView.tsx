@@ -27,6 +27,7 @@ import {
 } from '../sessionSequence'
 import { useI18n } from '../i18n/react'
 import WaitReasonText from './WaitReasonText'
+import SegmentedControl from './SegmentedControl'
 
 const COLUMN_CONTENT_WIDTH = SEQUENCE_COLUMN_STRIDE - 12
 const WIDTH_ANIMATION_MS = 180
@@ -411,7 +412,6 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
   const totalWidth = rendered.reduce((sum, id) => sum + (widths[id] ?? 0), 0)
   const separatorWidth = Math.max(0, Math.min((viewport.width || 0) - 24, totalWidth - 12))
   const pinnedLabel = pinned ? names[pinned] || pinned.split('/').pop() : null
-  const pill = (active: boolean) => `rounded-md px-2.5 py-1 font-medium ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
   const status = loading === 'older' ? t('sequence.loadingEarlier')
     : !paging.hasMore ? (rows.length ? t('sequence.startOfHistory') : null)
     : !autoOlder ? null : ' '
@@ -422,12 +422,10 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
         <p className="text-xs text-fw-text-muted">{t('sequence.description')}</p>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {pinned ? (
-            <div className="inline-flex rounded-lg border border-fw-border bg-fw-surface p-0.5" role="group" aria-label={t('sequence.shown')}>
-              <button type="button" aria-pressed={!connectedOnly} onClick={() => setConnectedOnly(false)} className={pill(!connectedOnly)}>{t('sequence.all')}</button>
-              <button type="button" aria-pressed={connectedOnly} onClick={() => setConnectedOnly(true)} title={t('sequence.connectedTitle', { session: pinnedLabel || '' })} className={`max-w-[220px] truncate ${pill(connectedOnly)}`}>{t('sequence.connected', { session: pinnedLabel || '' })}</button>
-            </div>
+            <SegmentedControl label={t('sequence.shown')} size="compact" attribute="data-sequence-shown" value={connectedOnly ? 'connected' : 'all'} onChange={value => setConnectedOnly(value === 'connected')}
+              options={[{ value: 'all', label: t('sequence.all') }, { value: 'connected', label: t('sequence.connected', { session: pinnedLabel || '' }), title: t('sequence.connectedTitle', { session: pinnedLabel || '' }) }]} />
           ) : null}
-          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={reload} className="rounded-lg border border-fw-border bg-fw-surface p-1.5 text-fw-text-muted hover:bg-fw-hover"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={reload} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
       {error ? <div className="rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{error}</div> : null}

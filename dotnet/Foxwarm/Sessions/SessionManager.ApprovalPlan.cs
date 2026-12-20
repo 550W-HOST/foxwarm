@@ -119,7 +119,7 @@ internal sealed partial class SessionManager
         var checks = new List<ApprovalCheck>();
         if (primary.Effect == ToolAuthorizationEffect.Ask)
         {
-            var fingerprint = ApprovalFingerprint(owner, resolved, primary.Request);
+            var fingerprint = await ApprovalFingerprintAsync(owner, resolved, primary.Request);
             if (scope?.Covers(owner, fingerprint) != true)
                 checks.Add(new("primary", resolved, primary, fingerprint, true));
         }
@@ -213,7 +213,7 @@ internal sealed partial class SessionManager
             {
                 continue;
             }
-            var facts = ApprovalRequest(owner, assessment.Request);
+            var facts = await ApprovalRequestAsync(owner, assessment.Request);
             assessed.Add(
                 new(check, assessment, facts, ToolApprovalScope.Fingerprint(check.Request, facts))
             );
@@ -224,7 +224,7 @@ internal sealed partial class SessionManager
     // Stage A inputs: protected reads whose content decides facts of the call.
     private IReadOnlyList<PlannedCheck> InputChecks(ResolvedTool resolved, WorkspaceTools? files) =>
         CandidateInputPath(resolved, files) is { } path
-            ? [new("candidate-read", CandidateRead(path), files)]
+            ? [new("candidate-read", CandidateRead(path, files), files)]
             : [];
 
     // The set_config candidate of config or models, whose secret facts come from its content.
@@ -313,7 +313,7 @@ internal sealed partial class SessionManager
                 checks.Add(new(obligation.Id, request, files, DenyStops: false));
                 continue;
             }
-            checks.Add(new(obligation.Id, request, files, obligation.Optional));
+            checks.Add(new(obligation.Id, request, ObligationFiles(owner, request, files), obligation.Optional));
         }
         checks.AddRange(PromptFileChecks(owner, resolved));
         checks.AddRange(ConfigReadChecks(owner, resolved));
@@ -321,14 +321,28 @@ internal sealed partial class SessionManager
         return checks;
     }
 
-    // Deciding a proposal: the caller's own write of the target file or Task creation, built
+    // Each obligation is checked with the files of its own resource: an Agent-folder read with
+    // the folder's, a master read with the Session's, whatever the primary call uses.
+    private WorkspaceTools? ObligationFiles(SessionOwner owner, ResolvedTool request, WorkspaceTools? files) =>
+        request.AgentFolder ? AgentFolderWorkspace(owner)
+        : files?.AgentFolder is not null ? IdentityWorkspace(owner)
+        : files;
+    // Creating a shared resource needs the existing skill's load. Edits already carry
+    // a concrete load in the operation plan. Deciding: a file write or Task creation, built
     // from the stored proposal as ProposalTools.AuthorizeAsync builds them. A proposal that is
     // missing, outside the caller's family or already decided is left to the handler.
     private IEnumerable<PlannedCheck> ProposalChecks(SessionOwner owner, ResolvedTool resolved)
     {
+        if (resolved is not { Source: "builtin", Name: Foxwarm.Proposals.ProposalTools.Name })
+            return [];
+        var action = SessionWait.Text(resolved.Args["action"]);
+        if (action == "proposeSkill" && resolved.Args.ContainsKey("content") && !resolved.Args.ContainsKey("edits"))
+        {
+            var load = Foxwarm.Proposals.ProposalTools.SharedSkillRead(resolved.Args, SkillCatalog);
+            return load is null ? [] : [new PlannedCheck("skill-read", load, null)];
+        }
         if (
-            resolved is not { Source: "builtin", Name: Foxwarm.Proposals.ProposalTools.Name }
-            || SessionWait.Text(resolved.Args["action"]) is not ("accept" or "reject")
+            action is not ("accept" or "reject")
             || SessionWait.Text(resolved.Args["proposalId"])?.Trim() is not { Length: > 0 } id
             || Proposals.Store.Get(id) is not { } proposal
             || proposal.Status
@@ -345,7 +359,7 @@ internal sealed partial class SessionManager
         IReadOnlyList<(string Id, ResolvedTool Request)> requests;
         try
         {
-            requests = Foxwarm.Proposals.ProposalTools.Requests(this, proposal, handoff);
+            requests = Foxwarm.Proposals.ProposalTools.Requests(this, proposal, handoff, owner);
         }
         catch (InvalidDataException)
         {
@@ -391,26 +405,19 @@ internal sealed partial class SessionManager
         }
         if (selection is null)
             return [];
-        var files = new WorkspaceTools(AgentDirectory(owner.Agent));
         var checks = new List<PlannedCheck>();
         foreach (var reference in selection)
         {
-            string path;
+            (ResolvedTool Read, WorkspaceTools Files) read;
             try
             {
-                path = memory.ResolveSelectedPath(agent, reference);
+                read = PromptFileRead(owner.Agent, agent, reference);
             }
             catch (Exception error) when (error is ArgumentException or InvalidDataException)
             {
                 continue;
             }
-            checks.Add(
-                new(
-                    "prompt-file-read:" + reference,
-                    new("read", "node", "read", new JsonObject { ["filePath"] = path }),
-                    files
-                )
-            );
+            checks.Add(new("prompt-file-read:" + reference, read.Read, read.Files));
         }
         return checks;
     }
@@ -422,6 +429,8 @@ internal sealed partial class SessionManager
         if (
             resolved is not { Source: "builtin", Name: "add_secret" }
             || resolved.Args["fromConfig"] is null
+            // Without master the move is refused at resolution (ToolRegistry.ResolveAsync).
+            || !Capabilities.MasterNode
             || models.ConfigurationOwner is not { } configuration
         )
             return [];

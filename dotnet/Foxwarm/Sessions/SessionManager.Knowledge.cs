@@ -35,7 +35,8 @@ internal sealed partial class SessionManager
                 .ToArray();
             foreach (var id in selected)
             {
-                var owner = await RequiredAsync(id);
+                using var ownerUse = await UseRequiredAsync(id);
+                var owner = ownerUse.Owner;
                 if (Stale(owner, now))
                     continue; // Catalog recency selects candidates; validated JSON can prove an older current state.
                 await RefreshSnapshotAsync(owner);
@@ -146,7 +147,11 @@ internal sealed partial class SessionManager
             $"Skill: {info.Name}"
             + (string.IsNullOrEmpty(info.Description) ? "" : $"\nDescription: {info.Description}")
             + $"\nSource: {info.SourceLabel}\nPaths in this skill are relative to its directory. {ResourceCommands(source, info.Name, args)}"
-            + (CurrentNode(source) == "master" ? $"\nOn master, the skill directory is {info.Directory}." : "");
+            + (
+                Capabilities.MasterNode && CurrentNode(source) == "master"
+                    ? $"\nOn master, the skill directory is {info.Directory}."
+                    : ""
+            );
         if (info.Resources.Length > 0)
             output +=
                 "\n\nSkill resources (supporting files, not eagerly loaded):\n"

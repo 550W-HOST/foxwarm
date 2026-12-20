@@ -11,7 +11,7 @@ internal static class SecretToolDefinitions
                 {
                   "type": "function",
                   "name": "add_secret",
-                  "description": "Store a credential under a new secret name. Configuration can then refer to it as `${secret:NAME}`, and its value is hidden from tool output, Session history and model requests. Give exactly one source: `value`, `filePath` or `fromConfig`. An existing name can't be replaced here; the user replaces values in Setup. Stored values can't be read back.",
+                  "description": "Store a credential under a new secret name. Configuration can then refer to it as `${secret:NAME}`, and its value is hidden from tool output, Session history and model requests. Give exactly one source: `value`, `filePath` or `fromConfig`. An existing name can't be replaced here; the user replaces values in Management Center › Secrets. Stored values can't be read back.",
                   "parameters": {
                     "type": "object",
                     "additionalProperties": false,
@@ -22,7 +22,7 @@ internal static class SecretToolDefinitions
                       },
                       "description": {
                         "type": "string",
-                        "description": "Optional one-line description shown in Setup and `list_secrets`."
+                        "description": "Optional one-line description shown in Management Center › Secrets and `list_secrets`."
                       },
                       "value": {
                         "type": "string",

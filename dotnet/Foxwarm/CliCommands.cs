@@ -90,8 +90,9 @@ internal static class CliCommands
         var root = configuration.Paths.DataRoot;
         await using var journal = new LlmRequestJournalStore(root);
         await SqliteOnlyArchivesMigration.RunAsync(root, journal);
-        using var http = ProviderHttpRequest.CreateClient();
-        await using var websockets = new ResponsesWsTransport(configuration: configuration);
+        // The local `foxwarm model` command is file mode.
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        await using var websockets = new ResponsesWsTransport(Foxwarm.Net.EgressPolicy.Unguarded, configuration: configuration);
         var defaults = new ResponsesClientOptions(
             new Uri("http://localhost"),
             "",
@@ -108,6 +109,7 @@ internal static class CliCommands
             http,
             defaults,
             new ModelRouting(),
+            Foxwarm.Net.EgressPolicy.Unguarded,
             websockets: websockets,
             journal: journal,
             diagnostics: new ModelInteractionDiagnostics(root),

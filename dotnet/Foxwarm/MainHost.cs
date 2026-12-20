@@ -10,7 +10,7 @@ namespace Foxwarm;
 internal sealed class MainHost : IAsyncDisposable
 {
     private readonly SessionManager sessions;
-    private readonly TerminalRegistry terminals;
+    private readonly TerminalRegistry? terminals;
     private readonly McpInboundHttp? inboundMcp;
     private readonly IHost host;
     private readonly MainLog? log;
@@ -27,6 +27,7 @@ internal sealed class MainHost : IAsyncDisposable
         host.Services.GetRequiredService<IHostApplicationLifetime>();
     internal bool HttpEnabled => host is WebApplication;
     internal SessionManager Sessions => sessions;
+    internal MainLog? Log => log;
 
     /// <summary>Main-local Sessions with a running turn (the Desktop's stop confirmation).</summary>
     internal int RunningSessionCount() =>
@@ -47,6 +48,7 @@ internal sealed class MainHost : IAsyncDisposable
 
     private async Task StartCoreAsync()
     {
+        log?.UseFor();
         await host.StartAsync();
         if (sessions.ManagedChannels is { } channels)
         {
@@ -65,7 +67,7 @@ internal sealed class MainHost : IAsyncDisposable
 
     private MainHost(
         SessionManager sessions,
-        TerminalRegistry terminals,
+        TerminalRegistry? terminals,
         IHost host,
         McpInboundHttp? inboundMcp,
         MainLog? log,
@@ -122,6 +124,14 @@ internal sealed class MainHost : IAsyncDisposable
         HttpServerSettings http,
         string? distRoot = null,
         bool captureDiagnostics = false,
+        Foxwarm.Storage.IStorageContext? storage = null,
+        RuntimeCapabilities? capabilities = null,
+        // Hosted mode: log lines also go to stdout as JSON lines (MainLog).
+        bool jsonStdoutLog = false,
+        // Hosted mode: the tenant this runtime's log lines carry.
+        string? logTenant = null,
+        Foxwarm.Timers.RuntimeSchedule? schedule = null,
+        Func<Action<string>, Task<Nodes.TenantProviders>>? openProviders = null,
         MainPhaseTimeline? startup = null,
         Foxwarm.Nodes.INodeHostTools? hostTools = null
     ) =>
@@ -134,6 +144,12 @@ internal sealed class MainHost : IAsyncDisposable
             distRoot,
             configuration.Paths,
             captureDiagnostics: captureDiagnostics,
+            storage: storage,
+            capabilities: capabilities,
+            jsonStdoutLog: jsonStdoutLog,
+            logTenant: logTenant,
+            schedule: schedule,
+            openProviders: openProviders,
             startup: startup,
             hostTools: hostTools
         );
@@ -148,11 +164,20 @@ internal sealed class MainHost : IAsyncDisposable
         HostPaths? paths = null,
         Foxwarm.Channels.ChannelTransportDependencies? channelDependencies = null,
         bool captureDiagnostics = false,
+        // The runtime's stores; null builds today's file stores under dataRoot.
+        Foxwarm.Storage.IStorageContext? storage = null,
+        // The runtime's features; null is file mode's full profile.
+        RuntimeCapabilities? capabilities = null,
+        bool jsonStdoutLog = false,
+        string? logTenant = null,
+        Foxwarm.Timers.RuntimeSchedule? schedule = null,
+        Func<Action<string>, Task<Nodes.TenantProviders>>? openProviders = null,
         MainPhaseTimeline? startup = null,
         // Tools the embedding host adds to master: the Desktop app's desktop_* tools.
         Foxwarm.Nodes.INodeHostTools? hostTools = null
     )
     {
+        capabilities ??= RuntimeCapabilities.File;
         // An entry that started timing earlier (process start, lock) passes its timeline.
         var phases = captureDiagnostics ? startup ?? MainPhaseTimeline.StartNow() : null;
         if (http.HttpEnabled)
@@ -166,12 +191,25 @@ internal sealed class MainHost : IAsyncDisposable
             "",
             configuration.MaxOutput
         );
-        var log = captureDiagnostics ? new MainLog(configuration) : null;
+        // The process has one Console capture; this runtime's log is a sink of it, and work
+        // started from here records into this sink.
+        var log = captureDiagnostics ? new MainLog(configuration, jsonStdoutLog, logTenant)
+        {
+            TenantLogs = logTenant is null ? null : storage as Channels.WebUi.ITenantLogStorage,
+        } : null;
+        log?.UseFor();
         SessionManager sessions;
         FoxwarmTraces? traces = null;
         try
         {
-            traces = FoxwarmTraces.Open(configuration);
+            if (openProviders is not null)
+            {
+                // Driver qualification starts subprocesses. Their first stderr line needs the
+                // same tenant capture and secret matcher as subsequent driver calls.
+                _ = configuration.Secrets.Redactor;
+                capabilities = capabilities with { Providers = await openProviders(log is not null ? log.WriteErrorLine : Console.Error.WriteLine) };
+            }
+            traces = FoxwarmTraces.Open(configuration, capabilities.Egress);
             sessions = new SessionManager(
                 dataRoot,
                 workspaceRoot,
@@ -179,6 +217,9 @@ internal sealed class MainHost : IAsyncDisposable
                 configuration.Models,
                 paths?.SkillsRoot,
                 paths,
+                storage: storage,
+                capabilities: capabilities,
+                memoryProfile: configuration.PromptProfile,
                 traces: traces
             );
             if (hostTools is not null)
@@ -207,8 +248,14 @@ internal sealed class MainHost : IAsyncDisposable
         IHost? headless = null;
         try
         {
+            if (schedule is not null)
+                sessions.EnableScheduledProducers(schedule);
             await sessions.LoadMainHostAsync(phases);
-            terminals = new TerminalRegistry(dataRoot, CancellationToken.None);
+            if (capabilities.MainTerminals)
+            {
+                terminals = new TerminalRegistry(dataRoot, CancellationToken.None);
+                sessions.LocalTerminals = terminals;
+            }
             phases?.Mark("terminals");
             var runtime = new SessionRuntime(sessions);
             var router = new MessageRouter(runtime);
@@ -241,6 +288,10 @@ internal sealed class MainHost : IAsyncDisposable
                 http.WebUiEnabled,
                 http.BindAddress,
                 http.Desktop,
+                http.ShutdownTimeout,
+                http.Server,
+                http.ShutdownAvailable,
+                http.Authentication,
                 phases
             );
             if (server.WebUiEnabled)
@@ -266,21 +317,48 @@ internal sealed class MainHost : IAsyncDisposable
         {
             MainLog.Fatal("host composition", error);
             using var traceOwner = traces;
-            sessions.BeginShutdown();
+            // Every step runs even when an earlier one fails; a failed step leaves services that
+            // may still run, which the caller must know (a hosted owner then releases nothing).
+            List<Exception> failures = [];
+            if (schedule is not null)
+                await Step(schedule.Admission.AbortStartupAsync);
+            await Step(() =>
+            {
+                sessions.BeginShutdown();
+                return Task.CompletedTask;
+            });
             if (sessions.ManagedChannels is { } channels)
-                await channels.DisposeAsync();
-            await sessions.ShutdownAsync();
+                await Step(() => channels.DisposeAsync().AsTask());
+            await Step(sessions.ShutdownAsync);
             if (server is not null)
             {
-                await server.InboundMcp.DisposeAsync();
-                await server.App.DisposeAsync();
+                await Step(() => server.InboundMcp.DisposeAsync().AsTask());
+                await Step(() => server.App.DisposeAsync().AsTask());
             }
-            headless?.Dispose();
+            await Step(() =>
+            {
+                headless?.Dispose();
+                return Task.CompletedTask;
+            });
             if (terminals is not null)
-                await terminals.DisposeAsync();
-            await sessions.DisposeAsync();
+                await Step(() => terminals.DisposeAsync().AsTask());
+            await Step(() => sessions.DisposeAsync().AsTask());
             log?.Dispose();
+            if (failures.Count > 0)
+                throw new StartupCleanupFailedException(error, failures);
             throw;
+
+            async Task Step(Func<Task> step)
+            {
+                try
+                {
+                    await step();
+                }
+                catch (Exception failure)
+                {
+                    failures.Add(failure);
+                }
+            }
         }
     }
 
@@ -304,6 +382,20 @@ internal sealed class MainHost : IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
+        try
+        {
+            await StopServicesAsync();
+        }
+        finally
+        {
+            // Also when stopping ingress failed before Session shutdown was reached.
+            sessions.DisposeAdmission();
+        }
+    }
+
+    private async Task StopServicesAsync()
+    {
+        log?.UseFor();
         using var traceOwner = traces;
         var phases = BeginShutdownTiming(
             Lifetime.ApplicationStopping.IsCancellationRequested
@@ -311,6 +403,10 @@ internal sealed class MainHost : IAsyncDisposable
                 : "host disposal"
         );
         phases?.Mark("handoff");
+        // The generation gate has closed. Give already admitted polls a bounded chance to
+        // commit both input and cursor before closing the Session mutation fence.
+        if (sessions.ScheduledProducers is not null && sessions.ManagedChannels is { } polling)
+            await polling.SettleHostedPollersAsync();
         sessions.BeginShutdown();
         if (sessions.ManagedChannels is { } channels)
             await channels.StopIngressAsync();
@@ -325,7 +421,7 @@ internal sealed class MainHost : IAsyncDisposable
             // Any remainder when another caller had already started Session shutdown.
             phases?.Mark("sessionShutdown");
         }
-        catch (SessionTurnDrainException error)
+        catch (SessionTurnDrainException error) when (sessions.Capabilities.FailFastOnDrainTimeout)
         {
             // Cross-platform, Main-only crash-like exit. No dependency teardown
             // or process-tree kill beneath cancellation-ignoring accepted work.
@@ -335,7 +431,8 @@ internal sealed class MainHost : IAsyncDisposable
         if (sessions.ManagedChannels is { } managed)
             await managed.DisposeAsync();
         phases?.Mark("channels");
-        await terminals.DisposeAsync().ConfigureAwait(false);
+        if (terminals is not null)
+            await terminals.DisposeAsync().ConfigureAwait(false);
         phases?.Mark("terminals");
         await host.StopAsync().ConfigureAwait(false);
         phases?.Mark("httpStop");
@@ -356,4 +453,15 @@ internal sealed class MainHost : IAsyncDisposable
             Console.WriteLine("Main stopped.");
         log?.Dispose();
     }
+}
+
+/// <summary>
+/// A start that failed and whose cleanup failed too: services it started may still run. The
+/// inner exception is the start's failure. A caller that must know the start left nothing
+/// running (a hosted owner before it releases its lease) treats this as an unconfirmed stop.
+/// </summary>
+internal sealed class StartupCleanupFailedException(Exception failure, IReadOnlyList<Exception> cleanup)
+    : Exception(failure.Message, failure)
+{
+    internal IReadOnlyList<Exception> Cleanup { get; } = cleanup;
 }

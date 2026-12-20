@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Sessions;
 
-internal sealed partial class SessionCatalog : IDisposable
+internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRowView
 {
     private readonly object gate = new();
     private readonly string root;
@@ -12,7 +12,9 @@ internal sealed partial class SessionCatalog : IDisposable
     private long revision = 1;
     private readonly string instance = Guid.NewGuid().ToString("N");
     internal string FilePath => Path.Combine(root, "state", "catalog.sqlite");
-    internal string Revision
+
+    public bool Exists => File.Exists(FilePath);
+    public string Revision
     {
         get
         {
@@ -23,7 +25,7 @@ internal sealed partial class SessionCatalog : IDisposable
             }
         }
     }
-    internal event Action? Changed;
+    public event Action? Changed;
 
     // Test observation is scoped to this real SQL owner, not a substitute implementation.
     internal Action<string, int>? QueryObserved { get; set; }
@@ -31,7 +33,7 @@ internal sealed partial class SessionCatalog : IDisposable
 
     internal SessionCatalog(string root) => this.root = Path.GetFullPath(root);
 
-    internal void Initialize()
+    public void Initialize()
     {
         lock (gate)
             EnsureInitialized();
@@ -186,7 +188,7 @@ internal sealed partial class SessionCatalog : IDisposable
         }
     }
 
-    internal JsonObject? Get(string id)
+    public JsonObject? Get(string id)
     {
         if (Monitor.IsEntered(gate))
             return Rows($"SELECT {Columns} FROM session_catalog WHERE session_id=$p0", id)
@@ -196,7 +198,7 @@ internal sealed partial class SessionCatalog : IDisposable
             .FirstOrDefault();
     }
 
-    internal JsonObject[] GetMany(IEnumerable<string> requested)
+    public JsonObject[] GetMany(IEnumerable<string> requested)
     {
         var ids = requested.Distinct(StringComparer.Ordinal).ToArray();
         if (ids.Length > 200)
@@ -214,7 +216,7 @@ internal sealed partial class SessionCatalog : IDisposable
         }
     }
 
-    internal JsonObject[] List(int limit = int.MaxValue, int offset = 0)
+    public JsonObject[] List(int limit = int.MaxValue, int offset = 0)
     {
         lock (gate)
             return Rows(
@@ -226,7 +228,7 @@ internal sealed partial class SessionCatalog : IDisposable
     }
 
     /// <summary>Rows with open questions, most recent first, through the partial presence index.</summary>
-    internal JsonObject[] QuestionRows(int limit)
+    public JsonObject[] QuestionRows(int limit)
     {
         lock (gate)
             return Rows(
@@ -236,7 +238,7 @@ internal sealed partial class SessionCatalog : IDisposable
                 .ToArray();
     }
 
-    internal JsonObject Resolve(string requested)
+    public JsonObject Resolve(string requested)
     {
         if (Monitor.IsEntered(gate))
         {
@@ -273,7 +275,7 @@ internal sealed partial class SessionCatalog : IDisposable
             : new JsonObject { ["kind"] = "alias", ["sessionId"] = first };
     }
 
-    internal JsonObject? Presentation(string id)
+    public JsonObject? Presentation(string id)
     {
         lock (gate)
         {
@@ -292,7 +294,7 @@ internal sealed partial class SessionCatalog : IDisposable
         }
     }
 
-    internal string[] PathIds(string id)
+    public string[] PathIds(string id)
     {
         lock (gate)
         {
@@ -371,7 +373,7 @@ internal sealed partial class SessionCatalog : IDisposable
         NormalizeParents(db!, references);
     }
 
-    internal void PublishAuthority(JsonObject authority, bool allowInsert = false)
+    public void PublishAuthority(JsonObject authority, bool allowInsert = false)
     {
         var id = Text(authority["id"])!;
         BeforeAuthorityProjection?.Invoke(id);
@@ -436,7 +438,13 @@ internal sealed partial class SessionCatalog : IDisposable
             throw new AggregateException(notificationErrors);
     }
 
-    internal void Rename(string id, string? name)
+    public Task PublishFinalAuthoritiesAsync(JsonObject[] authorities)
+    {
+        PublishFinalAuthorities(authorities);
+        return Task.CompletedTask;
+    }
+
+    public void Rename(string id, string? name)
     {
         lock (gate)
         {
@@ -451,12 +459,12 @@ internal sealed partial class SessionCatalog : IDisposable
     }
 
     // Sets a label only while none is present; the check and write share the catalog gate.
-    internal bool RenameIfUnnamed(string id, string name)
+    public bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
         lock (gate)
         {
             var row = Get(id);
-            if (row is null || !string.IsNullOrEmpty(Text(row["displayName"])))
+            if (row is null || Text(row["displayName"]) is { Length: > 0 } current && current != provisional)
                 return false;
             row["displayName"] = name;
             UpsertLocked([row]);
@@ -466,7 +474,10 @@ internal sealed partial class SessionCatalog : IDisposable
     }
 
     // Fills the nullable excerpt column once on owner load without touching Session authority.
-    internal bool SetLastReplyExcerptIfNull(string id, string excerpt)
+    public Task<bool> SetLastReplyExcerptIfNullAsync(string id, string excerpt) =>
+        Task.FromResult(SetLastReplyExcerptIfNull(id, excerpt));
+
+    private bool SetLastReplyExcerptIfNull(string id, string excerpt)
     {
         if (string.IsNullOrEmpty(excerpt))
             return false;
@@ -537,6 +548,9 @@ internal sealed partial class SessionCatalog : IDisposable
             Text(row["displayName"]),
             Flag(row["archived"]) ? 1 : 0,
             Flag(row["pinned"]) ? 1 : 0,
+            // The retired manual order is never read. The column still mirrors the row's JSON,
+            // so an older Main, which sorts by the column and builds cursors from the JSON,
+            // keeps both in step: a rewritten row has neither.
             Number(row["sidebarOrder"]),
             Number(row["meta"]?["lastMessageTime"]) ?? 0,
             Number(row["meta"]?["messageCount"]) ?? 0,

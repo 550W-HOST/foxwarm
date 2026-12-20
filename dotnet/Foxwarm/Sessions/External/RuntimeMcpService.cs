@@ -127,7 +127,12 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
                             throw new InvalidOperationException("Unknown runtime MCP tool.");
                         var args = request.Params?.Arguments is { } supplied
                             ? JsonSerializer
-                                .SerializeToNode(supplied, McpJsonUtilities.DefaultOptions)!
+                                .SerializeToNode(
+                                    supplied,
+                                    McpJsonUtilities.DefaultOptions.GetTypeInfo<
+                                        IDictionary<string, JsonElement>
+                                    >()
+                                )!
                                 .AsObject()
                             : new JsonObject();
                         using var operation = CancellationTokenSource.CreateLinkedTokenSource(

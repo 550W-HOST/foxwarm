@@ -6,8 +6,22 @@ export function browserAuthPath() {
   return location.pathname.replace(/[^/]+$/, '') || '/'
 }
 
+/**
+ * Where sign-in continues: the preview entry route returns to itself with its query, so a visitor
+ * bounced from a preview reaches it; every other entry goes to the WebUI root.
+ */
+export function signedInDestination() {
+  return location.pathname.endsWith('/preview-enter') ? location.pathname + location.search : './'
+}
+
 export function writeBrowserAuthCookie(token: string) {
   document.cookie = `${cookieName}=${encodeURIComponent(token)}; path=${browserAuthPath()}; max-age=31536000; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`
+}
+
+/** Removes this deployment's sign-in from the browser: the cookie at the same path and the stored copy. */
+export function clearBrowserAuth() {
+  document.cookie = `${cookieName}=; path=${browserAuthPath()}; max-age=0; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`
+  try { localStorage.removeItem(cookieName) } catch { /* Storage is optional. */ }
 }
 
 export function existingBrowserAuthToken(): string | null {
@@ -38,10 +52,10 @@ export async function recoverBrowserCookie(signal: AbortSignal, canNavigate: () 
     const response = await fetch('./api/auth/session', { credentials: 'same-origin', cache: 'no-store', signal })
     if (!response.ok) return
     const payload = await response.json()
-    if (payload?.role !== 'admin' && payload?.role !== 'webui') return
+    if (payload?.role !== 'admin' && payload?.role !== 'webui' && payload?.role !== 'guest' && payload?.role !== 'member') return
     if (signal.aborted || !canNavigate()) return
     renewAuthenticatedBrowserCookie()
     sessionStorage.setItem(key, '1')
-    location.replace('./')
+    location.replace(signedInDestination())
   } catch { /* Offline/expired cookies leave the ordinary sign-in form usable. */ }
 }

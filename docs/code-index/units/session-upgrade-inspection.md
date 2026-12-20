@@ -8,7 +8,7 @@ Integration: [source output selection](./source-main-entry.md), [authority reade
 
 The approved upgrade goal is to inspect all catalog-bound Session authorities before selecting a replacement runtime, while ordinary startup remains demand-loaded. `scripts/build-source.js` runs the staged Core's internal `--inspect-upgrade` entry immediately before moving/selecting that output. Ordinary complete/backend-only builds and explicit `--promote` share this boundary; stage-only builds defer it until promotion. Source installers and restart controls reach it through those existing build commands. A blocking result leaves the previously selected payload and candidate staging in place. It does not restart the previous process after a restart control has already stopped it.
 
-This is a one-shot read path, not Main startup or a general migration service. Direct `dotnet build` and published-payload deployment do not select source `runtime/current` and are not implicitly routed through this source-promotion command.
+The inspection is silent when the catalog is empty and there are no issues. Warnings and blockers are reported even without any Sessions. This is a one-shot read path, not Main startup or a general migration service. Direct `dotnet build` and published-payload deployment do not select source `runtime/current` and are not implicitly routed through this source-promotion command.
 
 ## Selection policy
 

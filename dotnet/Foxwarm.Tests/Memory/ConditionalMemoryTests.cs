@@ -136,6 +136,44 @@ public class ConditionalMemoryTests
     }
 
     [Theory]
+    [InlineData(true, true, "on\nmaster preview\n")]
+    [InlineData(false, true, "on\n")]
+    [InlineData(true, false, "off\n")]
+    public void Node_previews_selects_the_configured_state_independently_of_master(
+        bool masterNode, bool nodePreviews, string expected
+    )
+    {
+        const string source = "<foxwarm-if node-previews=\"true\">\non\n</foxwarm-if>\n"
+            + "<foxwarm-if node-previews=\"false\">\noff\n</foxwarm-if>\n"
+            + "<foxwarm-if master-node=\"true\" node-previews=\"true\">\nmaster preview\n</foxwarm-if>\n";
+        Assert.Equal(expected, ConditionalMemory.FilterConditionalMemorySource(
+            source, "x", masterNode: masterNode, nodePreviews: nodePreviews
+        ));
+    }
+
+    [Theory]
+    [InlineData(true, "search\n")]
+    [InlineData(false, "no search\nfoxwarm without search\n")]
+    public void Web_search_selects_whether_the_model_searches(bool webSearch, string expected)
+    {
+        const string source = "<foxwarm-if web-search=\"true\">\nsearch\n</foxwarm-if>\n"
+            + "<foxwarm-if web-search=\"false\">\nno search\n</foxwarm-if>\n"
+            + "<foxwarm-if runtime=\"foxwarm\" web-search=\"false\">\nfoxwarm without search\n</foxwarm-if>\n"
+            + "<foxwarm-if runtime=\"claude-code\" web-search=\"false\">\nclaude without search\n</foxwarm-if>\n";
+        Assert.Equal(expected, ConditionalMemory.FilterConditionalMemorySource(source, "x", webSearch: webSearch));
+    }
+
+    [Fact]
+    public void Web_search_defaults_to_searching_when_the_caller_does_not_know()
+    {
+        const string source = "<foxwarm-if web-search=\"false\">\nno search\n</foxwarm-if>\n";
+        Assert.Equal("", ConditionalMemory.FilterConditionalMemorySource(source, "x"));
+    }
+
+    [Theory]
+    [InlineData("<foxwarm-if web-search=\"true\" web-search=\"false\">")]
+    [InlineData("<foxwarm-if node-previews=\"true\" node-previews=\"false\">")]
+    [InlineData("<foxwarm-if node-previews='true'>")]
     [InlineData("<foxwarm-if model-id=\"x\" model-id=\"x\">")]
     [InlineData("<foxwarm-if runtime=\"foxwarm\" extra=\"x\">")]
     [InlineData("<foxwarm-if modle-id=\"x\">")]

@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Foxwarm.Channels;
 using Foxwarm.Tools;
 
@@ -25,20 +24,19 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException("Attachment Session owner is no longer current.");
         if (new FileInfo(source).Length != size)
             throw new IOException("Inbound spool size changed.");
-        var segment = Regex.Replace(platform.Trim(), "[^a-zA-Z0-9._-]+", "_").TrimStart('.');
-        var name = ChannelFileNames.StorageName(
-            filename,
-            mime,
-            DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH-mm-ss-fffZ"),
-            Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4))
-        );
-        var path = Path.Combine(
-            AgentDirectory(owner.Agent),
-            ".temp",
-            "channel-files",
-            segment.Length == 0 ? "file" : segment,
-            name
-        );
+        if (Capabilities.Limits is not null && size > ReceivedFileLimit)
+            return UnkeptStoredFile(filename, mime, "", size, OversizedReason(ReceivedFileLimit));
+        if (!Capabilities.MasterNode)
+        {
+            if (image && size > 20 * 1024 * 1024)
+                throw new InvalidDataException("Image exceeds the inline limit.");
+            if (AgentStore is null)
+                return await UnkeptChannelFileAsync(image ? await File.ReadAllBytesAsync(source, token) : null, filename, mime, "", image, token, size);
+            return await SaveAdmittedChannelFileAsync(
+                platform, owner.Agent, await File.ReadAllBytesAsync(source, token), filename, mime, "", token, image
+            );
+        }
+        var path = Path.Combine(AgentDirectory(owner.Agent), ChannelFileRelativePath(platform, filename, mime));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (!await FileToolWrite.CopyPathAtomic(source, path, false, () => { }, token))
             throw new IOException("Inbound file already exists.");
@@ -54,12 +52,9 @@ internal sealed partial class SessionManager
         }
         var parts = new List<JsonObject>
         {
-            new()
-            {
-                ["text"] =
-                    audio?.Descriptor
-                    ?? ChannelFileNames.Descriptor(filename, path, mime, "master", image),
-            },
+            ExternalChannelMessage.Markup(
+                audio?.Descriptor ?? ChannelFileNames.Descriptor(filename, path, mime, "master", image)
+            ),
         };
         if (audio is { } heard)
             parts.Add(heard.Part);
@@ -68,24 +63,7 @@ internal sealed partial class SessionManager
             // Only a byte-probed raster under the safe inline cap reaches the blob owner.
             if (size > 20 * 1024 * 1024)
                 throw new InvalidDataException("Image exceeds the inline limit.");
-            var bytes = await File.ReadAllBytesAsync(source, token);
-            var imageId = "image_" + Guid.NewGuid();
-            var reference = await Images.PutAsync(bytes, mime, imageId, token);
-            parts.Add(
-                new JsonObject
-                {
-                    ["inlineDataRef"] = reference,
-                    ["imageMeta"] = new JsonObject
-                    {
-                        ["imageId"] = imageId,
-                        ["mimeType"] = mime,
-                        ["sizeBytes"] = bytes.Length,
-                        ["width"] = reference["width"]?.DeepClone(),
-                        ["height"] = reference["height"]?.DeepClone(),
-                        ["sha256"] = reference["sha256"]?.DeepClone(),
-                    },
-                }
-            );
+            parts.Add(await SavedChannelImagePartAsync(await File.ReadAllBytesAsync(source, token), mime, token));
         }
         return parts;
     }

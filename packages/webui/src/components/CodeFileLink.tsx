@@ -1,9 +1,11 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { API_BASE_PATH } from '../config'
+import { AGENT_FILES_WORKSPACE } from '../../../shared/src/codeFileTarget'
 import { computeLinkBases, decodeLinkBase, resolveFileLink, type CodeLinkBase } from '../codeFileLinks'
 import { makeVscodeWebUrl, normalizeCodePath, type CodeFileTarget } from '../vscodeWeb'
 import type { Message } from './chatShared'
 import type { FileLinkRenderer } from './markdownRenderer'
+import { nodeTargetAllowed, useMasterNodeOffered } from '../masterNode'
 
 export type CodeLines = { startLine?: number; endLine?: number }
 export type ResolvedCodePath = { nodeId: string; resolvedPath: string }
@@ -20,6 +22,10 @@ export const CODE_LINK_CLASS = 'foxwarm-code-link'
 /** Code URL for a file target; the native fallback for new-tab gestures on a Code link. */
 export function codeFileHref(target: CodeFileTarget): string {
   const folder = target.path.slice(0, target.path.lastIndexOf('/')) || '/'
+  if (target.nodeId === AGENT_FILES_WORKSPACE) {
+    const { nodeId, ...file } = target
+    return makeVscodeWebUrl(API_BASE_PATH, window.location.origin, { agentFiles: true, path: folder }, { openFile: { ...file, agentFiles: true } }).toString()
+  }
   return makeVscodeWebUrl(API_BASE_PATH, window.location.origin, { nodeId: target.nodeId, path: folder }, { openFile: target }).toString()
 }
 
@@ -67,10 +73,13 @@ export function handleRenderedCodeLinkClick(event: MouseEvent<HTMLElement>, onAc
   return true
 }
 
-/** Rendering of reply link destinations against the reply's link base. */
-export function codeFileLinkRenderer(base: CodeLinkBase | undefined): FileLinkRenderer {
+/**
+ * Rendering of reply link destinations against the reply's link base. A link to master stays
+ * plain text unless the runtime is known to offer master, also for history written before.
+ */
+export function codeFileLinkRenderer(base: CodeLinkBase | undefined, masterOffered: boolean | null = true): FileLinkRenderer {
   return (href) => {
-    const target = resolveFileLink(href, base)
+    const target = resolveFileLink(href, base, masterOffered)
     if (!target) return target
     return {
       href: codeFileHref(target),
@@ -97,6 +106,9 @@ export const CodeFileLink = memo(function CodeFileLink({ label, lines, target, o
   className?: string
   children: ReactNode
 }) {
+  // A path on master is plain text where the runtime doesn't offer master.
+  const masterOffered = useMasterNodeOffered()
+  if (target && !nodeTargetAllowed(target.nodeId, masterOffered)) return <span className={className}>{children}</span>
   const path = target ? normalizeCodePath(target.resolvedPath) : null
   const href = target && path ? codeFileHref({ kind: 'openFile', nodeId: target.nodeId, path, ...lines }) : undefined
   return (

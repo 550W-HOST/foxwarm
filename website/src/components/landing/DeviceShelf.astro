@@ -1,0 +1,28 @@
+---
+import DeviceArt, { type DeviceKind } from './DeviceArt.astro';
+import type { LandingStrings } from '../../i18n/landing.zh';
+interface Props { t: LandingStrings['devices'] }
+const { t } = Astro.props;
+const selected = t.items.map(({ id }) => `.shelf:has(#device-${id}:checked) [data-device="${id}"]{display:flex}`);
+---
+<div class="shelf">
+  <style is:inline set:html={selected.join('\n')} />
+  <fieldset>
+    <legend class="visually-hidden">{t.eyebrow}</legend>
+    {t.items.map(({ id, name }, index) => (
+      <label>
+        <input type="radio" name="device" id={`device-${id}`} checked={index === 0} />
+        <svg viewBox="-58 -50 116 100" aria-hidden="true"><DeviceArt kind={id as DeviceKind} /></svg>
+        <span>{name}</span>
+      </label>
+    ))}
+  </fieldset>
+  <div aria-live="polite">
+    {t.items.map(({ id, via, can, guide }) => (
+      <div data-device={id}>
+        <strong>{via}</strong><span>{can}</span>
+        <a href={guide ?? t.link.href} class="more">{t.link.label} →</a>
+      </div>
+    ))}
+  </div>
+</div>

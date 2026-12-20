@@ -1,16 +1,65 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Secrets;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
 internal sealed partial class HostModels
 {
+    internal sealed record Connection(
+        string Type,
+        string BaseUrl,
+        string Token,
+        KnownServiceRow? Service,
+        JsonObject Headers,
+        List<string> MissingSecrets
+    );
+
+    // Select each field before looking up secrets. A missing overridden credential must
+    // neither disable a sibling nor fall through to a different key.
+    private static Connection ResolveConnection(
+        JsonObject provider,
+        JsonObject? model,
+        string type,
+        KnownServiceRow? declaredService,
+        JsonObject llm,
+        KnownModels known,
+        Func<string, string?>? lookupSecret
+    )
+    {
+        var family = type == "anthropic" ? "anthropic" : "openai";
+        var url = model is null ? null : Text(model, "baseUrl")?.Trim();
+        var service = url is null ? declaredService : null;
+        url ??= service?.ResolveBaseUrl(type)
+            ?? Text(provider, "baseUrl")
+            ?? Text(llm, family + "BaseUrl")
+            ?? (family == "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1");
+        var token = (model is null ? null : Text(model, "apiKey"))
+            ?? Text(provider, "apiKey")
+            ?? Text(llm, family + "ApiKey")
+            ?? "";
+        var headers = Map(provider["extraHeaders"], "extraHeaders");
+        foreach (var pair in Map(model?["extraHeaders"], "extraHeaders"))
+            headers[pair.Key] = pair.Value?.DeepClone();
+        var missing = new List<string>();
+        if (lookupSecret is not null)
+        {
+            if (SecretReferences.Contains(token))
+                token = SecretReferences.Resolve(token, lookupSecret, missing);
+            foreach (var (name, value) in headers.ToArray())
+                if (SessionWait.Text(value) is { } text && SecretReferences.Contains(text))
+                    headers[name] = SecretReferences.Resolve(text, lookupSecret, missing);
+        }
+        return new(type, url, token, service ?? known.MatchServiceByBaseUrl(url), headers, missing);
+    }
+
     private static ConcreteHostModel Build(
         RawLeafSpec spec,
         KnownModelMatch match,
         KnownModels known,
         JsonObject defaults,
-        JsonObject llm
+        JsonObject llm,
+        Func<string, string?>? lookupSecret = null
     )
     {
         var providerKey = spec.ProviderKey;
@@ -22,6 +71,7 @@ internal sealed partial class HostModels
         var key = spec.Key;
 
         var config = (JsonObject)provider.DeepClone();
+        config.Remove("models");
         config["providerType"] = type;
         config["model"] = id;
         if (spec.UpstreamModelId is not null)
@@ -31,30 +81,26 @@ internal sealed partial class HostModels
         if (spec.SameModelAs is not null)
             config["sameModelAs"] = spec.SameModelAs;
 
-        var family =
-            type == "anthropic" ? "anthropic"
-            : type is "openai" or "openai-responses" or "openai-ws" or "openai-completions"
-                ? "openai"
-            : null;
-        var url =
-            spec.DeclaredService?.ResolveBaseUrl(type)
-            ?? Text(provider, "baseUrl")
-            ?? (family is null ? null : Text(llm, family + "BaseUrl"))
-            ?? (
-                family == "anthropic" ? "https://api.anthropic.com"
-                : family == "openai" ? "https://api.openai.com/v1"
-                : null
-            );
-        var token =
-            Text(provider, "apiKey")
-            ?? (family is null ? null : Text(llm, family + "ApiKey"))
-            ?? "";
-        config["baseUrl"] = url;
-        config["apiKey"] = token;
         if (model is not null)
+        {
             ValidateDefaults(model, "Model " + key);
-
-        var endpointService = spec.DeclaredService ?? known.MatchServiceByBaseUrl(url);
+            if (model.ContainsKey("baseUrl"))
+            {
+                AppConfigurationRules.HttpUrl(model["baseUrl"], $"Model {key}.baseUrl");
+                config.Remove("service");
+            }
+            if (model.ContainsKey("apiKeyFile"))
+                throw new InvalidDataException($"Model {key} requires apiKey instead of deployment-only apiKeyFile.");
+            if (model.ContainsKey("apiKey") && string.IsNullOrWhiteSpace(Text(model, "apiKey")))
+                throw new InvalidDataException($"Model {key}.apiKey must be a nonempty string.");
+        }
+        var connection = ResolveConnection(
+            provider, model, type, spec.DeclaredService, llm, known, lookupSecret
+        );
+        config["baseUrl"] = connection.BaseUrl;
+        config["apiKey"] = connection.Token;
+        config["extraHeaders"] = connection.Headers;
+        var endpointService = connection.Service;
         var builtin = match.Settings;
         var builtinSource = match.SettingsSource;
         var fields = new Dictionary<string, ResolvedFieldProvenance>(StringComparer.Ordinal);
@@ -162,7 +208,33 @@ internal sealed partial class HostModels
             FallbackSource: imgFmtPick.FallbackSource
         );
 
-        config["textRedaction"] = TextRedactionOptions.Resolve(defaults, provider, model);
+        // Request limits belong to the endpoint. A relay serving a known model can have
+        // a much smaller envelope than the model's first-party service.
+        if (type != "anthropic")
+        {
+            var (mib, count) = endpointService?.Id switch
+            {
+                "openai" => (128, 1500),
+                "google" => (12, 3600),
+                _ => (24, 600),
+            };
+            ResolveSetting("maxRequestImageBytes", mib * 1024 * 1024);
+            ResolveSetting("maxRequestImages", count);
+        }
+
+        var detector = TextRedactionOptions.Resolve(defaults, provider, model);
+        if (
+            lookupSecret is not null
+            && detector["enabled"]?.GetValue<bool>() == true
+            && Text(detector, "apiKey") is { } detectorKey
+            && SecretReferences.Contains(detectorKey)
+        )
+            detector["apiKey"] = SecretReferences.Resolve(
+                detectorKey,
+                lookupSecret,
+                connection.MissingSecrets
+            );
+        config["textRedaction"] = detector;
 
         // imageInput
         var builtinImageNode =
@@ -242,36 +314,25 @@ internal sealed partial class HostModels
             FallbackSource: asyncCompactPick.FallbackSource
         );
 
-        foreach (var scope in new[] { defaults, provider, model })
-            if (scope is not null)
-                ValidateIdleCompact(scope);
-        var idleMinPick = Pick(
-            (model?["idleCompactMinutes"]?.DeepClone(), "model"),
-            (provider["idleCompactMinutes"]?.DeepClone(), "provider"),
-            (defaults["idleCompactMinutes"]?.DeepClone(), "defaults"),
-            (JsonValue.Create(0), "standard")
-        );
-        config["idleCompactMinutes"] = idleMinPick.Value.DeepClone();
-        fields["idleCompactMinutes"] = new ResolvedFieldProvenance(
-            idleMinPick.Value,
-            idleMinPick.Source,
-            FallbackValue: idleMinPick.FallbackValue,
-            FallbackSource: idleMinPick.FallbackSource
-        );
-
-        var idlePctPick = Pick(
-            (model?["idleCompactMinContextPercent"]?.DeepClone(), "model"),
-            (provider["idleCompactMinContextPercent"]?.DeepClone(), "provider"),
-            (defaults["idleCompactMinContextPercent"]?.DeepClone(), "defaults"),
-            (JsonValue.Create(.5), "standard")
-        );
-        config["idleCompactMinContextPercent"] = idlePctPick.Value.DeepClone();
-        fields["idleCompactMinContextPercent"] = new ResolvedFieldProvenance(
-            idlePctPick.Value,
-            idlePctPick.Source,
-            FallbackValue: idlePctPick.FallbackValue,
-            FallbackSource: idlePctPick.FallbackSource
-        );
+        void ResolveSetting(string field, JsonNode standard)
+        {
+            var pick = Pick(
+                (model?[field], "model"),
+                (provider[field], "provider"),
+                (defaults[field], "defaults"),
+                (standard, "standard")
+            );
+            config[field] = pick.Value.DeepClone();
+            fields[field] = new ResolvedFieldProvenance(
+                pick.Value.DeepClone(),
+                pick.Source,
+                FallbackValue: pick.FallbackValue?.DeepClone(),
+                FallbackSource: pick.FallbackSource
+            );
+        }
+        ResolveSetting("idleCompactMinutes", 0);
+        ResolveSetting("idleCompactMinContextPercent", .5);
+        ResolveSetting("idleCompactSessions", new JsonArray("*"));
 
         var disallowEmptyPick = Pick(
             (model?["disallowEmptyResponse"]?.DeepClone(), "model"),
@@ -435,9 +496,10 @@ internal sealed partial class HostModels
         var pricingScopeName = model is not null ? "model" : "provider";
         var appliedBuiltinPrice = ModelUsageCost.ApplyListPrices(builtin?.Pricing, spec.ListPrices);
         var rawBuiltinPrice = builtin?.Pricing?.DeepClone();
+        var ignoredPricingFields = new List<string>();
         if (pricingScope.ContainsKey("pricing"))
         {
-            var userPrices = ModelUsageCost.ValidatePrices(pricingScope["pricing"]);
+            var userPrices = ModelUsageCost.ValidatePrices(pricingScope["pricing"], ignoredPricingFields);
             config["pricing"] = userPrices;
             fields["pricing"] = new ResolvedFieldProvenance(
                 userPrices.DeepClone(),
@@ -471,16 +533,15 @@ internal sealed partial class HostModels
             );
         }
 
-        var headers = Map(provider["extraHeaders"], "extraHeaders");
-        foreach (var pair in Map(model?["extraHeaders"], "extraHeaders"))
-            headers[pair.Key] = pair.Value?.DeepClone();
-        config["extraHeaders"] = headers;
         config["extraFields"] = Merge(
             Map(provider["extraFields"], "extraFields"),
             Map(model?["extraFields"], "extraFields")
         );
-        config["webSearch"] = Feature(provider, model, "webSearch", image: false);
-        config["imageGeneration"] = Feature(provider, model, "imageGeneration", image: true);
+        config["webSearch"] = Feature(provider, model, "webSearch", ignoredPricingFields);
+        config["imageGeneration"] = Feature(provider, model, "imageGeneration", ignoredPricingFields);
+        if (config["pricing"]?["imageGeneration"] is JsonObject tariff &&
+            SessionWait.Text(config["imageGeneration"]?["model"]) != SessionWait.Text(tariff["model"]))
+            throw new InvalidDataException($"{key}: pricing.imageGeneration.model must match imageGeneration.model.");
 
         var resolution = new ModelResolutionInfo(
             match,
@@ -488,15 +549,16 @@ internal sealed partial class HostModels
             spec.DeclaredService?.Id,
             fields,
             suggestions,
-            warnings
+            warnings,
+            ignoredPricingFields
         );
         return new ConcreteHostModel(
             key,
             providerKey,
             id,
             type,
-            url,
-            token,
+            connection.BaseUrl,
+            connection.Token,
             context,
             effortAllowed,
             effortDefault,
@@ -504,6 +566,7 @@ internal sealed partial class HostModels
             []
         )
         {
+            MissingSecrets = connection.MissingSecrets,
             DisplayName = match.Model?.Name,
             Resolution = resolution,
             WsSettings = wsSettings.Overlay(model, type),
@@ -697,8 +760,29 @@ internal sealed partial class HostModels
         return ((long)value).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    private static bool ValidIdleSelector(string? selector)
+    {
+        if (string.IsNullOrWhiteSpace(selector))
+            return false;
+        if (selector is "*" or "*/main")
+            return true;
+        if (selector.EndsWith("/*", StringComparison.Ordinal))
+            return SessionIdentity.IsValidAgent(selector[..^2]);
+        return !selector.Contains('*') && SessionIdentity.IsValid(selector);
+    }
+
     internal static void ValidateIdleCompact(JsonObject scope)
     {
+        if (scope.TryGetPropertyValue("idleCompactSessions", out var raw))
+        {
+            if (raw is not JsonArray selectors)
+                throw new InvalidDataException("idleCompactSessions must be an array of strings.");
+            foreach (var item in selectors)
+                if (!ValidIdleSelector(SessionWait.Text(item)))
+                    throw new InvalidDataException(
+                        "idleCompactSessions entries must be a Session ID, agent/*, */main or *."
+                    );
+        }
         foreach (var field in new[] { "idleCompactMinutes", "idleCompactMinContextPercent" })
         {
             if (!scope.ContainsKey(field))
@@ -733,16 +817,26 @@ internal sealed partial class HostModels
                             "contextLimit"
                             or "maxOutput"
                             or "providerImageOutputFormat"
+                            or "maxRequestImageBytes"
+                            or "maxRequestImages"
                             or "imageInput"
                             or "audioInput"
                             or "retryIntervalsMs"
                             or "textRedaction"
                             or "idleCompactMinutes"
                             or "idleCompactMinContextPercent"
+                            or "idleCompactSessions"
                         )
                     && !ResponsesWsSettings.Fields.Contains(field)
                 )
                     throw new InvalidDataException(label + " has unsupported field " + field + ".");
+        if (modelsScope)
+        {
+            ValidateIdleCompact(scope);
+            foreach (var name in new[] { "maxRequestImageBytes", "maxRequestImages" })
+                if (scope.ContainsKey(name))
+                    _ = Integer(scope[name], label + "." + name, 1);
+        }
         if (modelsScope && scope.ContainsKey("retryIntervalsMs"))
             _ = ReadRetryIntervals(scope);
         if (modelsScope && scope.ContainsKey("textRedaction"))
@@ -841,9 +935,11 @@ internal sealed partial class HostModels
         JsonObject provider,
         JsonObject? model,
         string property,
-        bool image
+        List<string> ignoredPricingFields
     )
     {
+        var image = property == "imageGeneration";
+
         JsonObject? Normalize(JsonObject? scope)
         {
             if (scope?.ContainsKey(property) != true)
@@ -916,7 +1012,7 @@ internal sealed partial class HostModels
                     result["outputCompression"] = compression;
                 }
                 if (raw.ContainsKey("pricing"))
-                    result["pricing"] = ModelUsageCost.ValidateImagePrices(raw["pricing"]);
+                    result["pricing"] = ModelUsageCost.ValidateImagePrices(raw["pricing"], ignoredPricingFields);
                 CheckImageConflict(result);
             }
             else
@@ -993,8 +1089,8 @@ internal sealed partial class HostModels
     {
         if (SessionWait.Text(result["api"]) != "images")
         {
-            // Only the Images API call has image-model tokens to price; elsewhere the
-            // conversation model's own pricing governs, so image pricing would be ignored.
+            // The Responses tool is priced by the conversation leaf's pricing.imageGeneration;
+            // this feature-local tariff belongs to the dedicated Images API backend.
             if (result.ContainsKey("pricing"))
                 throw new InvalidDataException(
                     "imageGeneration.pricing requires imageGeneration.api images."

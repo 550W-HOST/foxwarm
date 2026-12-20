@@ -109,6 +109,7 @@ public sealed partial class OperationDeclarationCoverageTests
     [
         "AuthorizeToolAsync",
         "AuthorizeNodeFileAsync",
+        "AuthorizeAgentFolderFileAsync",
         "AssessToolAsync",
         "AuthorizeAsync",
         "AuthorizeCreateSessionTargetAsync",

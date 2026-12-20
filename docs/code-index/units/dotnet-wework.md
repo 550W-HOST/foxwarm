@@ -82,3 +82,5 @@ or cross-route duplicate-delivery mechanism.
 These fixtures do not qualify real WeWork accounts, vendor permissions/entitlements, external callback reachability or live delivery. QQ, Main TUI and the final default Main/service cutover remain outside this adapter.
 
 `WeWorkSocketTests`, `WeWorkBoundedSocketTests` and `WeWorkCallbackTests` exercise synthetic local transport peers. Live vendor entitlements and externally reachable callbacks require separate qualification.
+
+Webhook, callback reply and media upload POSTs use headers-only completion. Non-success status needs no body; successful JSON acknowledgements allow 8 MiB, far above IDs and callback status fields.

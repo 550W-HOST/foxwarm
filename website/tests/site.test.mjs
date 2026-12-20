@@ -10,8 +10,8 @@ const origin = 'https://foxwarm.net';
 const read = file => readFile(path.join(dist, file), 'utf8');
 const docs = ['quick-start', 'how-it-works', 'installing', 'model-setup', 'model-options',
   'history-search', 'agents-sessions-memory', 'tools-skills-mcp', 'mcp-inbound', 'nodes',
-  'channels', 'delegation', 'timers', 'webhooks', 'webui', 'access-control', 'typescript-migration',
-  'data-upgrades-backups', 'faq'];
+  'node-previews', 'zed', 'channels', 'delegation', 'timers', 'webhooks', 'webui', 'access-control',
+  'typescript-migration', 'data-upgrades-backups', 'agent-transfers', 'faq', 'cloud'];
 
 async function* htmlFiles(dir = '') {
   for (const entry of await readdir(path.join(dist, dir), { withFileTypes: true })) {

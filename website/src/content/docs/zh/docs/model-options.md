@@ -3,7 +3,7 @@ title: 模型选项与路由
 description: 配置多个服务商，按会话切换模型，设置推理强度和上下文上限，用别名和故障切换路由，以及开启托管搜索和图像生成。
 ---
 
-所有模型配置都在 `state/models.yaml` 里，可以在 **Setup → Models** 中编辑。编辑器会校验 YAML，并在输入时提示字段名。保存后从下一次请求开始生效，不需要重启；正在进行的请求会用它开始时的设置完成。
+所有模型配置都在 `state/models.yaml` 里，可以在**管理 › 模型**中编辑（简洁模式下是菜单里的**模型设置**），它的 **YAML** 标签页显示文件本身。编辑器会校验 YAML，并在输入时提示字段名。保存后从下一次请求开始生效，不需要重启；正在进行的请求会用它开始时的设置完成。
 
 先按[配置第一个模型](/zh/docs/model-setup/)接通一个服务商，这一页介绍之后还能加什么。示例里的模型名都是占位符，请换成你的端点提供的 ID。
 
@@ -111,21 +111,52 @@ effort:
 | `contextLimit` | 模型的上下文窗口（token 数），自动压缩按它的比例触发。默认 200,000。 |
 | `maxOutput` | 请求的输出 token 上限。默认 32,768。 |
 | `upstreamModelId` | 实际发给端点的模型名，用于它和你在 Foxwarm 里使用的 ID 不同的情况（仅限模型对象）。 |
-| `pricing` | `{ cached, input, output }`，单位为每百万 token 的美元价格。设置后，Foxwarm 会在每条回复的 token 用量旁保存估算费用（仅限模型对象）。 |
+| `pricing` | `{ cached, input, output }`，单位为每百万 token 的美元价格。设置后，Foxwarm 会在每条回复的 token 用量旁保存估算费用（仅限模型对象）。可选字段用于缓存写入（`cacheWrite`、`cacheWrite12h`）、按次计费的托管搜索（`webSearchPerCall`）、图像生成（`imageGeneration`）以及长提示词的更高价格档位（`longContext`）。不认识的价格字段会被忽略并给出警告；0.12 之前的版本会拒绝这些可选字段。 |
 | `extraFields`、`extraHeaders` | 端点需要的额外请求体字段或 HTTP 头。 |
 | `providerImageOutputFormat` | Foxwarm 发送前优化图片时使用的格式：`webp`（默认）或 `jpeg`。 |
+| `maxRequestImageBytes` | 单次请求的图片预算，按 base64 编码后的字节数计算。请给文本、音频和工具定义留出空间。 |
+| `maxRequestImages` | 单次请求中输入图片的张数上限，按去重后的数量计算。 |
 | `imageInput` | 纯文本模型设为 `false`。图片仍保存在会话中，但发给该模型的请求只带一句“未发送图片”的简短说明；切回支持图片的模型后会重新发送。默认 `true`。 |
 | `audioInput` | 支持音频输入的模型设为 `true`（仅 OpenAI Responses 提供方）。此后音频片段（wav、mp3、m4a、webm、ogg；单段最长 20 分钟，每次请求合计最长 20 分钟）会以音频发送；其他模型只收到一句“未发送音频”的简短说明。默认 `false`。 |
 
-要统一修改所有模型，使用根级的 `defaults`。例如，下面设置了上下文窗口和输出上限：
+要统一修改所有模型，使用根级的 `defaults`。注意不要和 `default` 混淆，后者选择默认模型。例如，下面设置了上下文窗口、输出上限和图片格式：
 
 ```yaml
+default: gateway/fast-model
 defaults:
   contextLimit: 200000
   maxOutput: 32768
+  providerImageOutputFormat: webp
 ```
 
-优先级从高到低：模型自己的值、服务商的值、`defaults`。
+每一项取第一个设置了它的地方：模型自己、所属服务商、`defaults`、`state/config.yaml` 里旧的 `llm` 设置、Foxwarm 对常见模型的内置信息，最后是通用默认值（上下文 200,000 token、输出 32,768 token、`webp`）。上下文和输出上限必须是正整数；上下文上限请按端点实际接受的长度设置。服务商的 `extraFields` 仍可能覆盖请求的输出 token 数。`providerImageOutputFormat` 只影响 Foxwarm 发送前优化的图片，不改变原始图片和图像生成设置；使用 `jpeg` 时，带透明通道的图片仍以 PNG 发送。
+
+会话通过 Responses（含 WebSocket）或 Chat Completions 发请求时，可以分别设置这两个图片上限。每项都用正整数，按模型、服务商、`defaults` 的顺序取值。默认值取决于实际端点：OpenAI 为 128 MiB、1,500 张，Google 为 12 MiB、3,600 张，其他端点为 24 MiB、600 张。超过任一上限时，Foxwarm 会把请求中一批较旧的图片换成标签，原图仍保存在会话里。编辑生成的图片时会优先回传原图，这部分可能超出字节预算。
+
+压缩相关设置仍在 `state/config.yaml` 的 `llm` 下，见[长对话与历史检索](/zh/docs/history-search/#压缩)。
+
+## 单个模型的连接
+
+模型可以不用所属服务商的地址或密钥，改用自己的。这样即使其中几个模型由另一个端点提供，也能把相关的模型放在同一个服务商下：
+
+```yaml
+providers:
+  gateway:
+    providerType: openai-responses
+    baseUrl: https://api.example.com/v1
+    apiKey: ${secret:gateway-key}
+    models:
+      - fast-model
+      - id: big-model
+        baseUrl: https://big.example.com/v1
+        apiKey: ${secret:big-model-key}
+```
+
+- 模型对象上的 `baseUrl` 和 `apiKey` 只对这个模型生效。可以只设其中一项，没有设的那项沿用服务商的。API 类型、价格等其他设置仍照常来自服务商。
+- `baseUrl` 必须是 `http://` 或 `https://` 地址，不含凭据、查询参数或片段。`apiKey` 通常写成密钥引用，例如 `${secret:NAME}`。
+- 只设 `baseUrl` 时，发往这个地址的请求会带上服务商的密钥和请求头。模型上没有“不使用密钥”的设置；不需要密钥的端点请单独建一个服务商。
+
+在**管理 › 模型**中点一个模型打开它的设置。**连接**一行显示“与 Provider 相同”或这个模型自己的地址。点**为此模型设置**后填写 **API 地址**和 **API 密钥**，再点**确定**。之后这一行提供**测试**（检查连接）、**修改**和**恢复**（改回服务商的连接）。只设了与服务商不同的地址时，这一行会提醒你发往该地址的请求会使用服务商的密钥。和其他修改一样，最后点**保存模型**才会保存。用 YAML 合并键（`<<`）写的模型只能在 YAML 视图里修改。
 
 ## 别名、固定分流与故障切换
 
@@ -164,6 +195,8 @@ imageGeneration:
 
 其他图像选项有 `action`、`model`、`size`、`quality` 和 `outputCompression`（0–100，用于 JPEG 或 WebP）。具体支持哪些值由端点决定。
 
+如果会话模型不支持网页搜索，内置的 `web-search` 技能可以请另一个模型代搜，返回带来源链接的回答。在 `models.yaml` 的 `providers` 下添加别名，例如 `web-search: gateway/fast-model`，并确保目标模型支持网页搜索且已开启 `webSearch: true`。
+
 搜索结果和引用来源会显示在时间线里。生成的图片重新加载会话后仍然保留；要继续编辑同一张图，请保持同一个模型，因为换了模型就拿不到原来的生成结果。压缩时不会使用托管工具。模型级设置会覆盖服务商设置，设为 `false` 即关闭。
 
 ## 兼容性设置
@@ -174,4 +207,4 @@ imageGeneration:
 - **`disallowEmptyResponse: true`**：默认情况下，没有文字也没有工具调用的完整回复会正常结束这一轮。如果某个端点偶尔会错误地返回空回复，开启它让 Foxwarm 重试。
 - **`sameModelAs` / `sameProviderAs`**：告诉 Foxwarm 两个配置项其实是同一个模型，比如通过两个网关访问同一模型。这样在它们之间切换时，会保留思考过程等服务商特有的历史；否则换模型时这部分会被丢弃。
 
-压缩阈值不在这里设置，见[长对话与历史检索](/zh/docs/history-search/#compaction)（英文）。
+压缩阈值不在这里设置，见[长对话与历史检索](/zh/docs/history-search/#压缩)。

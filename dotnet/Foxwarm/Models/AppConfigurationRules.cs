@@ -22,6 +22,7 @@ internal static class AppConfigurationRules
         );
         if (app.ContainsKey("url"))
             HttpUrl(app["url"], "app config `url`");
+        _ = Previews.PreviewDomain.Read(app);
         Channels(app["channels"], app.ContainsKey("channels"));
         Llm(app["llm"]);
         Tree(app["agentTree"], app.ContainsKey("agentTree"), "agentTree");
@@ -193,6 +194,7 @@ internal static class AppConfigurationRules
                 "args",
                 "timeoutSeconds",
                 "parentNode",
+                "tenancy",
             ]);
             var unknown = provider
                 .Select(pair => pair.Key)
@@ -201,6 +203,8 @@ internal static class AppConfigurationRules
                 throw new InvalidDataException(
                     $"app config `nodeProviders.{id}` has unsupported field `{unknown}`."
                 );
+            if (provider.ContainsKey("tenancy") && Text(provider["tenancy"]) != "per-tenant")
+                throw new InvalidDataException($"app config `nodeProviders.{id}.tenancy` must be `per-tenant`.");
             if (provider.ContainsKey("parentNode"))
             {
                 var parent = Text(provider["parentNode"]);
@@ -327,7 +331,7 @@ internal static class AppConfigurationRules
             );
     }
 
-    private static void Boolean(JsonNode? value, string label, bool present)
+    internal static void Boolean(JsonNode? value, string label, bool present)
     {
         if (!present)
             return;
@@ -348,7 +352,7 @@ internal static class AppConfigurationRules
             throw new InvalidDataException(label + " must be an exact non-empty string.");
     }
 
-    private static void HttpUrl(JsonNode? value, string label)
+    internal static void HttpUrl(JsonNode? value, string label)
     {
         var text = Text(value)?.Trim();
         if (

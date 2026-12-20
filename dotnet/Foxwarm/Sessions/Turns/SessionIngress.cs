@@ -12,6 +12,33 @@ public sealed class SessionIngress
 
     public SessionIngress(SessionRegistry registry) => this.registry = registry;
 
+    /// <summary>Submit normalized user text parts to this owner. Recheck access immediately before strict admission.</summary>
+    internal ForegroundTicket SubmitForeground(
+        string sessionId,
+        IReadOnlyList<JsonObject> parts,
+        Action beforeAdmission,
+        CancellationToken attachment
+    )
+    {
+        var entry = registry.GetRequired(sessionId);
+        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (parts.Count == 0 || parts.Any(part => part.Count != 1 || SessionWait.Text(part["text"]) is null))
+            throw new InvalidDataException("Foreground input requires text parts.");
+        var text = string.Join("\n", parts.Select(part => part["text"]!.GetValue<string>()));
+        if (MessageRouter.IsKnownCommand(text, allowMention: true))
+            throw new InvalidDataException("Foreground input cannot run Session commands.");
+        var item = new QueueItem(
+            QueueItemType.User,
+            SessionBoundary.ChannelInput(
+                [new JsonObject { ["text"] = SessionBoundary.NeutralizeFraming(text) }],
+                "acp",
+                entry.State.Clock.Zone
+            ),
+            OpenFields: new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }
+        );
+        return entry.Foreground.Submit(registry, item, beforeAdmission, attachment);
+    }
+
     public Task EnqueueAsync(
         string sessionId,
         QueueItem item,
@@ -45,6 +72,9 @@ public sealed class SessionIngress
             (entry, admitted) =>
                 entry.SaveLane.AdmitAsync(admitted, SaveKind.Strict, beforeAdmission)
         );
+
+    internal Task EnqueuePolledInputAsync(string sessionId, QueueItem item, string? receipt, Action beforeAdmission) =>
+        EnqueueCoreAsync(sessionId, item, (entry, admitted) => entry.SaveLane.AdmitPolledInputAsync(admitted, receipt, beforeAdmission));
 
     internal Task EnqueueTimerAsync(string sessionId, QueueItem item) =>
         EnqueueCoreAsync(

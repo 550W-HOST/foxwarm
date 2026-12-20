@@ -333,6 +333,30 @@
       "text": "--- return ---\n- output: |-\n    1\n    2\n    --- [foxwarm: 3 lines (line range 3-5) omitted because this file is too long] ---\n    6\n    7\n    ---\n    Exit code: 0\n    Output was shortened for inline display.\n  truncated: false\n- output: |-\n    xxxx...[foxwarm: line too long (12 chars at line 1)]...xxxx\n    end\n    ---\n    Exit code: 0\n  truncated: false\n---\nstatus: completed\nrunId: tsr_short"
     },
     {
+      "name": "a complete LF display repeats a CRLF log without placeholders",
+      "value": {
+        "status": "completed",
+        "result": {
+          "output": "aaaaaaaaaa\naaaaaaaaaa\n---\nExit code: 0",
+          "content": "aaaaaaaaaa\r\naaaaaaaaaa\r\n",
+          "truncated": false
+        }
+      },
+      "text": "--- return ---\noutput: |-\n  aaaaaaaaaa\n  aaaaaaaaaa\n  ---\n  Exit code: 0\ntruncated: false\n---\nstatus: completed"
+    },
+    {
+      "name": "an LF display excerpt matches the head and tail of a CRLF log",
+      "value": {
+        "status": "completed",
+        "result": {
+          "output": "1\n2\n--- [foxwarm: 1 lines (line range 3-3) omitted because this file is too long] ---\n4\n5\n---\nExit code: 0",
+          "content": "1\r\n2\r\n3\r\n4\r\n5\r\n",
+          "truncated": false
+        }
+      },
+      "text": "--- return ---\noutput: |-\n  1\n  2\n  --- [foxwarm: 1 lines (line range 3-3) omitted because this file is too long] ---\n  4\n  5\n  ---\n  Exit code: 0\ntruncated: false\n---\nstatus: completed"
+    },
+    {
       "name": "placeholders that do not shorten content keep it",
       "value": {
         "status": "completed",

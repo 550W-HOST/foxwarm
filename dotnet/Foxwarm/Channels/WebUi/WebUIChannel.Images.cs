@@ -9,8 +9,8 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
-    private const long UploadLimit = WebUiUploadedFiles.Limit;
-    private static string UploadRoot => WebUiUploadedFiles.StagingRoot;
+    // Multipart boundaries, part headers and small form fields around the one file.
+    internal const long UploadOverheadBytes = 1024 * 1024;
 
     private static string AttachmentMime(string? declared, string filename) =>
         WebUiUploadedFiles.Mime(declared, filename);
@@ -22,18 +22,27 @@ internal sealed partial class WebUIChannel
             "/api/upload",
             async (HttpContext context) =>
             {
+                var uploads = new WebUiUploadedFiles(sessions);
+                var uploadLimit = uploads.UploadLimit;
+                var bodyLimit = Math.Min(uploadLimit, long.MaxValue - UploadOverheadBytes) + UploadOverheadBytes;
                 if (
                     context.Features.Get<IHttpMaxRequestBodySizeFeature>() is
                     { IsReadOnly: false } limit
                 )
-                    // Source limits each file, not the complete multipart body.
-                    limit.MaxRequestBodySize = null;
-                if (context.Request.ContentLength > UploadLimit)
+                    // Source limits each file, not the complete multipart body. A hosted tenant's
+                    // request is limited as it streams too: its file plus bounded multipart
+                    // overhead, whatever length it declares.
+                    limit.MaxRequestBodySize = sessions.Capabilities.Limits is null
+                        ? null
+                        : bodyLimit;
+                // The declared length includes the multipart framing; the file itself is held to
+                // the exact limit below.
+                if (context.Request.ContentLength > bodyLimit)
                     return Results.Json(
                         new JsonObject
                         {
-                            ["error"] = "Upload too large",
-                            ["maxBytes"] = UploadLimit,
+                            ["error"] = uploads.TooLarge,
+                            ["maxBytes"] = uploadLimit,
                         },
                         statusCode: 413
                     );
@@ -57,12 +66,19 @@ internal sealed partial class WebUIChannel
                     return Results.BadRequest(
                         new JsonObject { ["error"] = "A multipart file is required." }
                     );
+                static IResult Full() => Results.Json(new JsonObject
+                {
+                    ["error"] = "Too many files are waiting to be sent. Send or remove some attachments, then try again.",
+                }, statusCode: 429);
+                var staging = sessions.UploadStaging;
+                if (staging is not null && !staging.ReserveMultipart(context.Response))
+                    return Full();
                 try
                 {
                     var form = await context.Request.ReadFormAsync(
                         new FormOptions
                         {
-                            MultipartBodyLengthLimit = UploadLimit,
+                            MultipartBodyLengthLimit = uploadLimit,
                             ValueLengthLimit = 1024 * 1024,
                         },
                         context.RequestAborted
@@ -73,18 +89,21 @@ internal sealed partial class WebUIChannel
                         );
                     var file = form.Files[0];
                     var mimeType = AttachmentMime(file.ContentType, file.FileName);
-                    if (file.Length > UploadLimit)
+                    if (file.Length > uploadLimit)
                         return Results.Json(
-                            new JsonObject { ["error"] = "File exceeds the 1 GiB upload limit." },
+                            new JsonObject { ["error"] = uploads.TooLarge },
                             statusCode: 413
                         );
-                    Directory.CreateDirectory(UploadRoot);
+                    Directory.CreateDirectory(uploads.Root);
                     var original = Path.GetFileName(file.FileName.Replace('\\', '/'));
                     var extension = Path.GetExtension(original);
                     var path = Path.Combine(
-                        UploadRoot,
+                        uploads.Root,
                         Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) + extension
                     );
+                    if (staging is not null && !staging.Reserve(path, file.Length))
+                        return Full();
+                    var created = false;
                     try
                     {
                         await using (
@@ -98,15 +117,22 @@ internal sealed partial class WebUIChannel
                             )
                         )
                         {
+                            created = true;
                             await file.CopyToAsync(output, context.RequestAborted);
                             await output.FlushAsync(context.RequestAborted);
                         }
                         scoped?.Require(uploadSession);
                         scoped?.RegisterUpload(uploadSession, path);
+                        staging?.Published(path, scoped is null ? null : scoped.ConsumeUpload);
                     }
                     catch
                     {
-                        File.Delete(path);
+                        void Cleanup()
+                        {
+                            if (created) uploads.DeleteStaged(path);
+                        }
+                        if (staging is null) Cleanup();
+                        else staging.CancelWrite(path, created, Cleanup);
                         throw;
                     }
                     return Results.Ok(
@@ -124,13 +150,14 @@ internal sealed partial class WebUIChannel
                 {
                     if (
                         error is InvalidDataException
-                        && error.Message.Contains(
-                            "Multipart body length limit",
-                            StringComparison.Ordinal
-                        )
+                            && error.Message.Contains(
+                                "Multipart body length limit",
+                                StringComparison.Ordinal
+                            )
+                        || error is BadHttpRequestException { StatusCode: 413 }
                     )
                         return Results.Json(
-                            new JsonObject { ["error"] = "File exceeds the 1 GiB upload limit." },
+                            new JsonObject { ["error"] = uploads.TooLarge },
                             statusCode: 413
                         );
                     return Results.BadRequest(
@@ -149,8 +176,7 @@ internal sealed partial class WebUIChannel
             {
                 try
                 {
-                    var path = sessions.Images.ResolveBlob(blobId);
-                    if (!File.Exists(path))
+                    if (!sessions.Images.Exists(blobId))
                         return Results.NotFound(
                             new JsonObject { ["error"] = "Image is unavailable." }
                         );
@@ -181,8 +207,7 @@ internal sealed partial class WebUIChannel
     {
         try
         {
-            var path = sessions.Images.ResolveBlob(blobId);
-            if (!File.Exists(path))
+            if (!sessions.Images.Exists(blobId))
                 return Results.NotFound(new JsonObject { ["error"] = "Image is unavailable." });
             var reference = new JsonObject { ["blobId"] = blobId, ["sha256"] = blobId[..64] };
             var bytes = await sessions.Images.ReadAsync(reference, context.RequestAborted);

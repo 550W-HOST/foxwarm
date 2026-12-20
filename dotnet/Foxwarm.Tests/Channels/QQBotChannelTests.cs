@@ -107,7 +107,7 @@ public sealed class QQBotChannelTests
         );
         await Until(() => guest.Entry.Snapshot().Queue.Count == 2);
         Assert.Single(peer.Calls, call => call.Path == "/asset");
-        Assert.Contains("foxwarm-file", Queued(guest));
+        Assert.Contains("<foxwarm-file", Queued(guest));
         Assert.Contains("guest", Queued(guest));
         Assert.False(
             Directory.Exists(

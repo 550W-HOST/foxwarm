@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 
 namespace Foxwarm.CliNode;
 
@@ -10,6 +11,7 @@ internal sealed partial class NodeClient
             pty,
             connection,
             value => connection.Send(value),
+            connection.Tunnels,
             refusal
         );
 }
@@ -25,6 +27,7 @@ internal static class NodeServiceDispatch
         NodePtyService? pty,
         object owner,
         Func<JsonObject, Task> send,
+        NodePortTunnel? tunnels = null,
         Exception? refusal = null
     )
     {
@@ -47,7 +50,14 @@ internal static class NodeServiceDispatch
             // A refused frame answers with its error before any effect.
             if (refusal is not null)
                 throw refusal;
-            if (service == "vscode-pty" && pty is not null)
+            if (service == PortTunnelProtocol.Service && tunnels is not null)
+            {
+                if (command)
+                    tunnels.Command(operation, frame["args"] as JsonObject ?? new());
+                else
+                    await Reply(await tunnels.Request(operation, frame["args"] as JsonObject ?? new()));
+            }
+            else if (service == "vscode-pty" && pty is not null)
                 await pty.Dispatch(operation, frame["args"] as JsonObject ?? new(), owner, Reply);
             else
                 await Reply(

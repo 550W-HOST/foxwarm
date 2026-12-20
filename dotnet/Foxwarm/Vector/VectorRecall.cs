@@ -73,9 +73,9 @@ internal static class VectorRecall
         return copy;
     }
 
-    private static JsonObject BlockSource(ArchiveBlockRecord block)
+    private static JsonObject BlockSource(ArchiveBlockRecord block, TimeZoneInfo? zone)
     {
-        var message = block.ToMessage();
+        var message = block.ToMessage(zone);
         message["__meta"]!["contextArchiveItem"] = new JsonObject
         {
             ["kind"] = "block",
@@ -86,7 +86,7 @@ internal static class VectorRecall
 
     internal static async Task<StructuredVectorRecall> SearchAsync(
         VectorService vector,
-        Func<string, SqliteArchiveMessageStore> archiveReader,
+        Func<string, IArchiveSession> archiveReader,
         string query,
         int limit,
         VectorSearchOptions options,
@@ -99,7 +99,9 @@ internal static class VectorRecall
         Func<string, bool>? sourceAllowed = null,
         bool filterSources = false,
         RecallNavigation? navigation = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        Func<ArchiveMessageRecord, bool>? readable = null,
+        TimeZoneInfo? zone = null
     )
     {
         if (Trim(query).Length == 0)
@@ -150,6 +152,7 @@ internal static class VectorRecall
             {
                 var lexical = ArchiveLexicalRecall.Search(
                     archiveReader(resolvedSessionId),
+                    archiveReader,
                     query,
                     candidateLimit,
                     options
@@ -180,13 +183,15 @@ internal static class VectorRecall
             sourceAllowed,
             filterSources,
             navigation: navigation,
-            cancellationToken: cancellationToken
+            cancellationToken: cancellationToken,
+            readable: readable,
+            zone: zone
         );
         return selected with { SearchLabel = labelText };
     }
 
     internal static StructuredVectorRecall Reload(
-        Func<string, SqliteArchiveMessageStore> archiveReader,
+        Func<string, IArchiveSession> archiveReader,
         IReadOnlyList<JsonObject> hits,
         string query,
         int limit,
@@ -199,7 +204,12 @@ internal static class VectorRecall
         bool filterSources = false,
         bool strict = false,
         RecallNavigation? navigation = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        // Bounded only: a message source is anchored on a message this accepts, and a source
+        // without one, including one that can't be read any more, is skipped before it counts
+        // toward the limit or a rank.
+        Func<ArchiveMessageRecord, bool>? readable = null,
+        TimeZoneInfo? zone = null
     )
     {
         var renderer = new ContextPreviewRenderer(filters ?? new(), 1000);
@@ -263,7 +273,7 @@ internal static class VectorRecall
                 )
                 {
                     var block = ArchiveContextReader.HydrateBlock(archive, stored);
-                    var own = ArchiveContextReader.BlockItem(block, readId);
+                    var own = ArchiveContextReader.BlockItem(block, readId, zone);
                     if (excluding && navigation!.IsActiveBlock(block.SessionId, block.Id))
                     {
                         // Only a block the filters would keep counts as left out.
@@ -324,7 +334,7 @@ internal static class VectorRecall
                         ["anchorSeq"] = block.RawStartSeq,
                         ["blockId"] = block.Id,
                         ["placement"] = placement?.Full,
-                        ["messages"] = new JsonArray(BlockSource(block)),
+                        ["messages"] = new JsonArray(BlockSource(block, zone)),
                         ["matchedFacts"] = new JsonArray(
                             facts
                                 .Select(fact =>
@@ -420,7 +430,8 @@ internal static class VectorRecall
                             rawRange.Last,
                             query,
                             Text(hit["chunk_text"]),
-                            cancellationToken
+                            cancellationToken,
+                            readable
                         )
                     : hit["selected_seqs"] is JsonArray && records.Count > 0
                         ? new VectorRawSelection(records, records[0].Seq, records[^1].Seq, 0, [])
@@ -433,6 +444,8 @@ internal static class VectorRecall
                     );
                 if (activeCount > 0)
                     window = window with { OmittedCount = window.OmittedCount + activeCount };
+                if (readable is not null && window.Records.Count == 0)
+                    dropped = !leftOut;
                 if (window.Records.Count > 0)
                 {
                     var messageItems = window
@@ -516,6 +529,9 @@ internal static class VectorRecall
                     throw new InvalidDataException(
                         "A recalled source is no longer available; start a new search."
                     );
+                // Nothing readable to show or open.
+                if (readable is not null)
+                    continue;
                 try
                 {
                     var warning = new JsonObject

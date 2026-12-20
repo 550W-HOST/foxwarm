@@ -109,6 +109,7 @@ internal sealed partial record OperationPlan
             "prospective-session" => ["agentName", "parentSessionId"],
             "creation-runtime" => ["runtime"],
             "node-target" or "node-target?" => ["nodeId", "parentNode", "providerId"],
+            "select-node" => ["nodeId", "none"],
             "provider-node" => ["nodeId", "providerId"],
             "target-session" or "timer-owner" => ["sessionId"],
             "agent-or-caller" => ["agentName"],
@@ -182,6 +183,8 @@ internal sealed partial record OperationPlan
             case "memory-target":
             case "move-memory-target":
                 return ("Agent memory directory", ["MemoryDirectory"]);
+            case "memory-node":
+                return ("AgentCatalog.MemoryCopyNode (master, or the Agent store)", ["MemoryNode"]);
             case "agent-main-node":
                 // InstallDefaultNode may be null: no installation default.
                 return ("SessionCreationDefaults (new Agent effective default)", []);
@@ -228,6 +231,7 @@ internal sealed partial record OperationPlan
                 return null;
             case "node-target":
             case "node-target?":
+            case "select-node":
             case "provider-node":
             {
                 var source = declaration.Source;

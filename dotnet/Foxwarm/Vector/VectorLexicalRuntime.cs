@@ -220,7 +220,7 @@ internal sealed partial class VectorLexicalRuntime : IAsyncDisposable
         }
     }
 
-    private static JsonObject RawDocument(ArchiveMessageRecord row, string text) =>
+    internal static JsonObject RawDocument(ArchiveMessageRecord row, string text) =>
         new()
         {
             ["session_id"] = row.SessionId,

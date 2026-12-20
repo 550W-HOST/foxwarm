@@ -1,7 +1,5 @@
-using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Foxwarm.Tools;
-using SkiaSharp;
 
 namespace Foxwarm.Sessions;
 
@@ -38,6 +36,9 @@ internal sealed partial class SessionManager
             ToolRegistry.Text(args, "node"),
             selectedNode ?? CurrentNode(owner)
         );
+        // The Agent folder endpoint is copy's alone.
+        if (node == AgentStorePaths.Endpoint)
+            Foxwarm.Nodes.NodeProviderRegistry.ValidateId(node);
         var raw = SessionGoal.Trim(ToolRegistry.Text(args, "filePath") ?? "");
         if (raw.Length == 0)
             throw new InvalidDataException("send_file requires filePath.");
@@ -67,40 +68,45 @@ internal sealed partial class SessionManager
                     .ToArray();
         if (destinations.Length == 0)
             throw new InvalidDataException($"Session `{target}` has no attached channels.");
-        string path;
-        string name;
-        string? mimeType = null;
-        if (node == "master")
+        string? stagingToRemove = null;
+        // The Agent-store copy for the WebUI, removed again if the call doesn't return its receipt.
+        SentFileCopy? sentCopy = null;
+        try
         {
-            path = files.Paths.FilePath(raw);
-            if (!WorkspaceTools.RegularFile(path))
-                throw new InvalidDataException("Not a regular file: " + raw);
-            name = Path.GetFileName(path);
-        }
-        else
-        {
-            await using var file = await OpenNodeReadAsync(
-                owner,
-                node,
-                raw,
-                files,
-                token,
-                sessionCwd
-            );
-            mimeType = file.MimeType;
-            name = Foxwarm.Nodes.NodeConnectionHub.RemoteFileName(file.Name);
-            if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
-                throw new InvalidDataException("Node file name is invalid.");
-            var directory = Path.Combine(
-                AgentDirectory(owner.Agent),
-                ".temp",
-                "file-delivery",
-                Guid.NewGuid().ToString("N")
-            );
-            Directory.CreateDirectory(directory);
-            path = Path.Combine(directory, name);
-            try
+            string path;
+            string name;
+            string? mimeType = null;
+            if (node == "master")
             {
+                RequireMasterNode();
+                path = files.Paths.FilePath(raw);
+                if (!WorkspaceTools.RegularFile(path))
+                    throw new InvalidDataException("Not a regular file: " + raw);
+                name = Path.GetFileName(path);
+            }
+            else
+            {
+                await using var file = await OpenNodeReadAsync(
+                    owner,
+                    node,
+                    raw,
+                    files,
+                    token,
+                    sessionCwd
+                );
+                mimeType = file.MimeType;
+                name = Foxwarm.Nodes.NodeConnectionHub.RemoteFileName(file.Name);
+                if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
+                    throw new InvalidDataException("Node file name is invalid.");
+                var directory = Path.Combine(
+                    Capabilities.MasterNode ? AgentDirectory(owner.Agent) : root,
+                    ".temp",
+                    "file-delivery",
+                    Guid.NewGuid().ToString("N")
+                );
+                Directory.CreateDirectory(directory);
+                stagingToRemove = directory;
+                path = Path.Combine(directory, name);
                 await using (
                     var staging = new FileStream(
                         path,
@@ -124,125 +130,160 @@ internal sealed partial class SessionManager
                     IdentityWorkspace(owner),
                     token
                 );
+                // A master download receipt keeps its file after dispatch.
+                if (Capabilities.MasterNode)
+                    stagingToRemove = null;
             }
-            catch
+            var mime = string.IsNullOrEmpty(mimeType) ? FileDeliveryArtifact.Mime(name) : mimeType;
+            JsonObject? artifact = Capabilities.MasterNode
+                ? FileDeliveryArtifact.Create(
+                    target is null ? "channel" : "session",
+                    target ?? direct,
+                    name,
+                    new FileInfo(path).Length,
+                    path,
+                    node,
+                    mime
+                )
+                : null;
+            var delivered = new List<string>();
+            var skipped = new JsonArray();
+            var failed = new JsonArray();
+            foreach (var destination in destinations)
             {
-                Directory.Delete(directory, recursive: true);
-                throw;
-            }
-        }
-        var artifact = FileDeliveryArtifact.Create(
-            target is null ? "channel" : "session",
-            target ?? direct,
-            name,
-            new FileInfo(path).Length,
-            path,
-            node,
-            mimeType
-        );
-        var delivered = new List<string>();
-        var skipped = new JsonArray();
-        var failed = new JsonArray();
-        foreach (var destination in destinations)
-        {
-            token.ThrowIfCancellationRequested();
-            var colon = destination.IndexOf(':');
-            if (colon <= 0 || colon == destination.Length - 1)
-                throw new InvalidDataException(
-                    "Invalid channelTargetId format. Use <channel-instance-id>:<conversation-id>."
-                );
-            if (
-                direct.Length == 0
-                && SessionCatalog.Text(bindings[destination]?["mode"]) == "send-only"
-            )
-            {
-                skipped.Add(DeliveryOutcome(destination, "send-only"));
-                continue;
-            }
-            try
-            {
-                owner.Entry.RequireIdentityAuthority();
-                if (!IsCurrentOwner(owner))
-                    throw new InvalidOperationException(
-                        "File source Session is no longer current."
+                token.ThrowIfCancellationRequested();
+                var colon = destination.IndexOf(':');
+                if (colon <= 0 || colon == destination.Length - 1)
+                    throw new InvalidDataException(
+                        "Invalid channelTargetId format. Use <channel-instance-id>:<conversation-id>."
                     );
-                var conversation = destination[(colon + 1)..];
-                if (destination[..colon] == "webui")
+                if (
+                    direct.Length == 0
+                    && SessionCatalog.Text(bindings[destination]?["mode"]) == "send-only"
+                )
                 {
-                    var bound = SessionCatalog.Text(bindings[destination]?["sessionId"]);
-                    _ = FileSession(bound ?? conversation);
-                    var handler =
-                        Volatile.Read(ref webUiFileDelivery)
-                        ?? throw new InvalidOperationException(
-                            "WebUI file delivery is unavailable."
-                        );
-                    handler(conversation, path, caption.Length > 0 ? caption : null);
+                    skipped.Add(DeliveryOutcome(destination, "send-only"));
+                    continue;
                 }
-                else
+                try
                 {
-                    var channel =
-                        ChannelRegistry.Get(destination[..colon])
-                        ?? throw new InvalidOperationException(
-                            "Channel instance is unavailable: " + destination[..colon]
+                    owner.Entry.RequireIdentityAuthority();
+                    if (!IsCurrentOwner(owner))
+                        throw new InvalidOperationException(
+                            "File source Session is no longer current."
                         );
-                    if (channel.SendFile is null)
+                    var conversation = destination[(colon + 1)..];
+                    if (destination[..colon] == "webui")
                     {
-                        if (direct.Length > 0)
-                            throw new InvalidOperationException(
-                                "Channel does not support file delivery."
+                        var bound = SessionCatalog.Text(bindings[destination]?["sessionId"]);
+                        var receiving = FileSession(bound ?? conversation);
+                        var handler =
+                            Volatile.Read(ref webUiFileDelivery)
+                            ?? throw new InvalidOperationException(
+                                "WebUI file delivery is unavailable."
                             );
-                        skipped.Add(DeliveryOutcome(destination, "no file support"));
-                        continue;
+                        // Without master the card is downloaded later from the receiving Agent's
+                        // store, so the WebUI gets a durable copy there (receipt version 2).
+                        if (!Capabilities.MasterNode && sentCopy is null)
+                        {
+                            sentCopy = await StoreSentFileAsync(
+                                receiving == owner.Id ? owner.Agent : SessionAgent(receiving),
+                                path,
+                                name,
+                                mime,
+                                token
+                            );
+                            artifact = FileDeliveryArtifact.CreateStored(
+                                target is null ? "channel" : "session",
+                                target ?? direct,
+                                name,
+                                sentCopy.Size,
+                                sentCopy.Agent,
+                                sentCopy.Path,
+                                node,
+                                mime
+                            );
+                        }
+                        handler(conversation, path, caption.Length > 0 ? caption : null);
                     }
-                    var mime = SessionWait.Text(artifact["mimeType"]);
-                    await channel.SendFile(
-                        conversation,
-                        new Foxwarm.Channels.ChannelFile(
-                            path,
-                            name,
-                            mime,
-                            mime?.StartsWith("image/", StringComparison.Ordinal) == true
-                        ),
-                        caption.Length > 0 ? caption : null,
-                        token
-                    );
+                    else
+                    {
+                        var channel =
+                            ChannelRegistry.Get(destination[..colon])
+                            ?? throw new InvalidOperationException(
+                                "Channel instance is unavailable: " + destination[..colon]
+                            );
+                        if (channel.SendFile is null)
+                        {
+                            if (direct.Length > 0)
+                                throw new InvalidOperationException(
+                                    "Channel does not support file delivery."
+                                );
+                            skipped.Add(DeliveryOutcome(destination, "no file support"));
+                            continue;
+                        }
+                        await channel.SendFile(
+                            conversation,
+                            new Foxwarm.Channels.ChannelFile(
+                                path,
+                                name,
+                                mime,
+                                mime.StartsWith("image/", StringComparison.Ordinal)
+                            ),
+                            caption.Length > 0 ? caption : null,
+                            token
+                        );
+                    }
+                    delivered.Add(destination);
                 }
-                delivered.Add(destination);
+                catch (Exception error)
+                    when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    if (direct.Length > 0)
+                        throw;
+                    failed.Add(DeliveryOutcome(destination, error.Message));
+                }
             }
-            catch (Exception error)
-                when (error is not OperationCanceledException || !token.IsCancellationRequested)
+            if (delivered.Count == 0)
             {
-                if (direct.Length > 0)
-                    throw;
-                failed.Add(DeliveryOutcome(destination, error.Message));
+                var lines = new List<string>
+                {
+                    $"File `{name}` is ready for session `{target ?? direct}`.",
+                    "Delivered: 0",
+                };
+                if (skipped.Count > 0)
+                    lines.Add("Skipped: " + DeliveryOutcomeText(skipped));
+                if (failed.Count > 0)
+                    lines.Add("Failed: " + DeliveryOutcomeText(failed));
+                throw new InvalidOperationException(string.Join("\n", lines));
             }
-        }
-        if (delivered.Count == 0)
-        {
-            var lines = new List<string>
+            var result = new JsonObject();
+            if (artifact is not null)
             {
-                $"File `{name}` is ready for session `{target ?? direct}`.",
-                "Delivered: 0",
-            };
-            if (skipped.Count > 0)
-                lines.Add("Skipped: " + DeliveryOutcomeText(skipped));
-            if (failed.Count > 0)
-                lines.Add("Failed: " + DeliveryOutcomeText(failed));
-            throw new InvalidOperationException(string.Join("\n", lines));
-        }
-        var result = new JsonObject
-        {
-            ["fullPath"] = path,
-            ["fileDelivery"] = artifact,
-            ["delivered"] = new JsonArray(
+                if (Capabilities.MasterNode)
+                    result["fullPath"] = path;
+                result["fileDelivery"] = artifact;
+            }
+            result["delivered"] = new JsonArray(
                 delivered.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
-            ),
-        };
-        if (skipped.Count > 0)
-            result["skipped"] = skipped;
-        if (failed.Count > 0)
-            result["failed"] = failed;
-        return result;
+            );
+            if (skipped.Count > 0)
+                result["skipped"] = skipped;
+            if (failed.Count > 0)
+                result["failed"] = failed;
+            sentCopy = null;
+            return result;
+        }
+        catch when (sentCopy is not null)
+        {
+            await RemoveSentFileAsync(sentCopy);
+            throw;
+        }
+        finally
+        {
+            if (stagingToRemove is not null)
+                Directory.Delete(stagingToRemove, recursive: true);
+        }
     }
 
     private static JsonObject DeliveryOutcome(string channelTargetId, string reason) =>
@@ -423,120 +464,32 @@ internal sealed partial class SessionManager
                 ?? match["inlineData"] as JsonObject
                 ?? new JsonObject()
         );
-        int sourceWidth;
-        int sourceHeight;
-        using var source = mime is "image/heic" or "image/heif"
-            ? DecodeHeifSource(bytes, out sourceWidth, out sourceHeight)
-            : DecodeRasterSource(bytes, mime, out sourceWidth, out sourceHeight);
+        var cropped = await Images.Decoder.CropAsync(bytes, mime, x, y, width, height, token);
+        var outputBytes = cropped.Bytes;
+        var outputMime = cropped.MimeType;
+        var output =
+            mime == "image/gif"
+                ? $"[Cropped first frame from {id} as PNG; animation is not preserved]"
+                : $"[Cropped image from {id}]";
+        return new JsonObject
         {
-            if ((long)x + width > sourceWidth || (long)y + height > sourceHeight)
-                throw new InvalidDataException(
-                    $"Crop rectangle ({x}, {y}, {width}, {height}) exceeds source image bounds {sourceWidth}x{sourceHeight}."
-                );
-            using var cropped = new SKBitmap(
-                new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul)
-            );
-            if (!source.ExtractSubset(cropped, new SKRectI(x, y, x + width, y + height)))
-                throw new InvalidDataException("Image crop failed.");
-            var format = mime switch
+            ["output"] = output,
+            ["sourceImageId"] = id,
+            ["crop"] = new JsonObject
             {
-                "image/jpeg" => SKEncodedImageFormat.Jpeg,
-                "image/webp" => SKEncodedImageFormat.Webp,
-                _ => SKEncodedImageFormat.Png,
-            };
-            using var image = SKImage.FromBitmap(cropped);
-            using var encoded =
-                image.Encode(format, 90)
-                ?? throw new InvalidDataException("Image crop encoding failed.");
-            var outputBytes = encoded.ToArray();
-            var outputMime =
-                format == SKEncodedImageFormat.Jpeg ? "image/jpeg"
-                : format == SKEncodedImageFormat.Webp ? "image/webp"
-                : "image/png";
-            var output =
-                mime == "image/gif"
-                    ? $"[Cropped first frame from {id} as PNG; animation is not preserved]"
-                    : $"[Cropped image from {id}]";
-            return new JsonObject
+                ["x"] = x,
+                ["y"] = y,
+                ["width"] = width,
+                ["height"] = height,
+            },
+            ["mimeType"] = outputMime,
+            ["sizeBytes"] = outputBytes.Length,
+            ["inlineData"] = new JsonObject
             {
-                ["output"] = output,
-                ["sourceImageId"] = id,
-                ["crop"] = new JsonObject
-                {
-                    ["x"] = x,
-                    ["y"] = y,
-                    ["width"] = width,
-                    ["height"] = height,
-                },
                 ["mimeType"] = outputMime,
-                ["sizeBytes"] = outputBytes.Length,
-                ["inlineData"] = new JsonObject
-                {
-                    ["mimeType"] = outputMime,
-                    ["data"] = Convert.ToBase64String(outputBytes),
-                },
-            };
-        }
-    }
-
-    private static SKBitmap DecodeHeifSource(byte[] bytes, out int width, out int height)
-    {
-        var decoded = Foxwarm.Images.HeifDecoder.DecodeImage(bytes);
-        width = decoded.Width;
-        height = decoded.Height;
-        var source = new SKBitmap(
-            new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul)
-        );
-        try
-        {
-            if (source.GetPixels() == IntPtr.Zero)
-                throw new InvalidDataException("HEIF pixel allocation failed.");
-            Marshal.Copy(decoded.Rgba, 0, source.GetPixels(), decoded.Rgba.Length);
-            return source;
-        }
-        catch
-        {
-            source.Dispose();
-            throw;
-        }
-    }
-
-    private static SKBitmap DecodeRasterSource(
-        byte[] bytes,
-        string mime,
-        out int width,
-        out int height
-    )
-    {
-        if (!Foxwarm.Images.RasterCodec.IsSafeRaster(mime))
-            throw new InvalidDataException(
-                "image_crop supports PNG, JPEG, WebP, and HEIF images on this host."
-            );
-        var probe = Foxwarm.Images.RasterCodec.Inspect(bytes, mime);
-        width = probe.Width;
-        height = probe.Height;
-        using var data = SKData.CreateCopy(bytes);
-        using var codec =
-            SKCodec.Create(data) ?? throw new InvalidDataException("Image raster is invalid.");
-        var source = new SKBitmap(
-            new SKImageInfo(
-                codec.Info.Width,
-                codec.Info.Height,
-                SKColorType.Rgba8888,
-                SKAlphaType.Unpremul
-            )
-        );
-        try
-        {
-            if (codec.GetPixels(source.Info, source.GetPixels()) != SKCodecResult.Success)
-                throw new InvalidDataException("Image pixel decoding failed.");
-            return source;
-        }
-        catch
-        {
-            source.Dispose();
-            throw;
-        }
+                ["data"] = Convert.ToBase64String(outputBytes),
+            },
+        };
     }
 
     // Whether a stored image or audio blob is referenced in the Session's own history (live

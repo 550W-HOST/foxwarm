@@ -28,6 +28,7 @@ internal sealed partial class SessionCompactor
                 "Compaction snapshot changed incompatibly before authority commit."
             );
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var zone = live.Clock.Zone;
         var nextBlockId =
             plan.Operations.Count > 0
                 ? SessionBlockCounter.Resolve(live.History, live.AuthorityEnvelope, archiveMaximum)
@@ -92,7 +93,7 @@ internal sealed partial class SessionCompactor
                 history,
                 candidates.InContext
             );
-            history.Add(HistoryMessage.FromJson(record.ToMessage()));
+            history.Add(HistoryMessage.FromJson(record.ToMessage(zone)));
             var sources = candidates
                 .Items.Skip(op.CandidateStart)
                 .Take(op.CandidateEnd - op.CandidateStart + 1)
@@ -171,7 +172,8 @@ internal sealed partial class SessionCompactor
                     ["system"] = CompletionMarker(
                         live,
                         CompactedSkillNames(consumed),
-                        now
+                        now,
+                        zone
                     ),
                 }
             ),
@@ -376,7 +378,8 @@ internal sealed partial class SessionCompactor
     private static string CompletionMarker(
         SessionState state,
         IReadOnlyList<string> skills,
-        long now
+        long now,
+        TimeZoneInfo zone
     )
     {
         static string Attribute(string value) => LocalSessionTurnHost.EscapeFoxwarmAttribute(value);
@@ -391,6 +394,6 @@ internal sealed partial class SessionCompactor
                             + ". If you still need them, run `ctl skill load <name>` again."
                     )
                     + "\"";
-        return $"<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" parentSessionId=\"{Attribute(string.IsNullOrEmpty(parent) ? "(none)" : parent)}\" currentSessionId=\"{Attribute(state.Id)}\"{SessionBoundary.Placement(state)} time=\"{ArchiveBlockRecord.LocalTimestamp(now)}\"{hint} />";
+        return $"<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" parentSessionId=\"{Attribute(string.IsNullOrEmpty(parent) ? "(none)" : parent)}\" currentSessionId=\"{Attribute(state.Id)}\"{SessionBoundary.Placement(state)} time=\"{ArchiveBlockRecord.LocalTimestamp(now, zone)}\"{hint} />";
     }
 }

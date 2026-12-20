@@ -1,3 +1,4 @@
+import { workAgents, personalKey } from './memberAccess'
 import { API_BASE_PATH } from './config'
 import { getSessionRuntimeStateName, type SessionRuntimeState } from './sessionRuntimeState'
 import type { SessionQuestionsProjection, QuestionRecord } from './sessionQuestions'
@@ -13,6 +14,7 @@ export type ProgressState = 'running' | 'waiting' | 'done' | 'failed' | 'stopped
 export interface SubtreeTask { taskId: string; title: string; status: 'open' | 'active' | 'completed' | 'cancelled' | string }
 
 export interface SubtreeSession {
+  agent?: string
   id: string
   parentSessionId?: string | null
   displayName?: string | null
@@ -47,7 +49,29 @@ export interface TopicSubtree {
   requests: SubtreeRequests[]
 }
 
-export interface TopicSummary { id: string; displayName?: string | null; lastMessageTime?: number }
+export interface TopicSummary {
+  agent?: string
+  id: string
+  displayName?: string | null
+  lastMessageTime?: number
+  messageCount?: number
+  latestMessageSeq?: number
+  busy?: boolean
+  queueLength?: number
+  runtime?: string
+}
+
+/**
+ * A topic New topic can open instead of starting another: a Foxwarm-runtime Session that has
+ * never had a message and has nothing on the way, so it is the same as a new one. (A cleared
+ * Session keeps its sequence; an external-runtime one would hand the next message to that
+ * runtime.) Hiding empty topics from the menu is the server's `empty=hide` filter.
+ */
+export const isReusableTopic = (topic: TopicSummary) =>
+  topic.runtime !== 'acp' && topic.latestMessageSeq === 0 && !topic.busy && !(topic.queueLength ?? 0)
+
+/** The newest reusable topic among the empty ones. */
+export const reusableTopic = (topics: readonly TopicSummary[]): string | null => topics.find(isReusableTopic)?.id ?? null
 
 /**
  * A background Session's card state. Failures come first, then anything that waits on the user,
@@ -152,8 +176,17 @@ export async function fetchTopicSubtree(sessionId: string, signal?: AbortSignal,
   return parseTopicSubtree(await response.json())
 }
 
-export async function fetchTopics(limit = 20, signal?: AbortSignal): Promise<TopicSummary[]> {
-  const response = await fetch(`${API_BASE_PATH}/session-list/topics?limit=${limit}`, { signal })
+/**
+ * Topics, most recent first. `hide` leaves out empty topics (no messages, not busy, nothing
+ * queued) before the limit applies, keeping `current`; `only` returns just the empty ones.
+ */
+export type TopicFilter = { empty: 'hide'; current?: string | null } | { empty: 'only' }
+
+export async function fetchTopics(limit = 20, signal?: AbortSignal, filter?: TopicFilter): Promise<TopicSummary[]> {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (filter) query.set('empty', filter.empty)
+  if (filter?.empty === 'hide' && filter.current) query.set('current', filter.current)
+  const response = await fetch(`${API_BASE_PATH}/session-list/topics?${query}`, { signal })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const data = await response.json().catch(() => ({}))
   return Array.isArray(data?.sessions) ? data.sessions.filter((row: unknown): row is TopicSummary => !!row && typeof (row as TopicSummary).id === 'string') : []
@@ -161,13 +194,13 @@ export async function fetchTopics(limit = 20, signal?: AbortSignal): Promise<Top
 
 /** A new topic: a new top-level Session of the default Agent. */
 export async function createTopic(): Promise<string> {
-  const response = await fetch(`${API_BASE_PATH}/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+  const response = await fetch(`${API_BASE_PATH}/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId: workAgents()[0] }) })
   const data = await response.json().catch(() => ({}))
   if (!response.ok || typeof data?.sessionId !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${response.status}`)
   return data.sessionId
 }
 
-export const SIMPLE_TOPIC_STORAGE_KEY = 'foxwarm_simple_topic_v1'
+export const SIMPLE_TOPIC_STORAGE_KEY = personalKey('foxwarm_simple_topic_v1')
 
 export function loadStoredTopic(): string | null {
   try { return localStorage.getItem(SIMPLE_TOPIC_STORAGE_KEY) } catch { return null }
@@ -181,4 +214,25 @@ export function storeTopic(sessionId: string) {
 export function chooseTopic(topics: readonly TopicSummary[], remembered: string | null): string | null {
   if (remembered && topics.some(topic => topic.id === remembered)) return remembered
   return topics[0]?.id ?? null
+}
+
+export type TopicDayGroup = 'today' | 'yesterday' | 'earlier'
+
+/**
+ * The sidebar's topics by the local calendar day of their last activity: today, yesterday and
+ * earlier, each kept in the given (newest first) order. The open topic counts as today's while
+ * it has no activity yet.
+ */
+export function groupTopics<T extends { id: string; lastMessageTime?: number }>(topics: readonly T[], now = Date.now(), openTopicId: string | null = null): Array<{ group: TopicDayGroup; topics: T[] }> {
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  const today = start.getTime()
+  start.setDate(start.getDate() - 1)
+  const yesterday = start.getTime()
+  const groups: Record<TopicDayGroup, T[]> = { today: [], yesterday: [], earlier: [] }
+  for (const topic of topics) {
+    const at = topic.lastMessageTime ?? (topic.id === openTopicId ? now : 0)
+    groups[at >= today ? 'today' : at >= yesterday ? 'yesterday' : 'earlier'].push(topic)
+  }
+  return (['today', 'yesterday', 'earlier'] as const).filter(group => groups[group].length).map(group => ({ group, topics: groups[group] }))
 }

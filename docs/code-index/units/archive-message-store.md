@@ -4,12 +4,13 @@ Files: `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveMessageStore.cs`, `dotnet/F
 
 ## Purpose
 
-Owns immutable raw Archive message rows and the bounded local/effective readers used by prompt reconstruction, history inspection, Sidebar counts, and lexical/vector preparation.
+File implementation of `IArchiveSession` ([storage context](./storage-context.md#archive)). Owns immutable raw Archive message rows and the bounded local/effective readers used by prompt reconstruction, history inspection, Sidebar counts, and lexical/vector preparation.
 
 ## Stable methods and callers
 
 - `Initialize` validates the source-compatible SQLite schema and enables WAL, `synchronous=FULL`, foreign keys, and bounded busy timeout.
 - `WriteMessages` validates canonical message shape, inserts exact `(session, seq)` rows transactionally, treats identical replay as a no-op, and rejects conflicting payloads.
+- Current-write admission of messages and blocks (`ArchiveRowAdmission`) is shared with the [hosted Archive](./hosted-archive.md), so both admit exactly the same rows.
 - `RollbackInsertedMessages` removes only rows whose stored payload exactly matches the inserted set; pre-existing replay rows are never compensation targets.
 - Each committed write also indexes its `tool` rows into the derived [activity index](./activity-index.md) under its own savepoint; an index failure never fails the Archive rows, and compensation removes their index rows.
 - `ReadMessages`, `ReadMessagesRange`, `ReadMessageBySeq`, `ReadEffectiveMessagesRange`, and page/topology helpers serve local or lineage-bounded read paths. Effective reads apply cumulative branch caps without copying or mutating parent rows.
@@ -50,4 +51,4 @@ Message-level `providerMeta` accepts independent optional `providerSpecificField
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Storage/CliArchiveCompatibilityTests.cs` keeps settled catalog alias write bindings across the SQLite-only Archive migration without catalog bootstrap. `dotnet/Foxwarm.Tests/Storage/PersistencePrimitiveTests.cs`; `ArchiveOpaqueFieldsTests.cs`; `ArchiveLineageTests.cs`; `CommittedArchiveBoundaryTests.cs`; `dotnet/Foxwarm.Tests/Sessions/SessionCatalogPublicationTests.cs`.
+`dotnet/Foxwarm.Tests/Storage/CliArchiveCompatibilityTests.cs` keeps settled catalog alias write bindings across the SQLite-only Archive migration without catalog bootstrap. `dotnet/Foxwarm.Tests/Storage/PersistencePrimitiveTests.cs`; `ArchiveOpaqueFieldsTests.cs`; `ArchiveStoreContractTests.cs`; `CommittedArchiveBoundaryTests.cs`; `dotnet/Foxwarm.Tests/Sessions/SessionCatalogPublicationTests.cs`.

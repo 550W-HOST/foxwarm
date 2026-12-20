@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Tests.Models;
 
+// Ledger-table removal is file-only; the ledger contract cases are in LlmJournalContractTests.
 public sealed class LlmUsageLedgerTests : IDisposable
 {
     private readonly string root = Path.Combine(
@@ -18,8 +19,6 @@ public sealed class LlmUsageLedgerTests : IDisposable
         if (Directory.Exists(root))
             Directory.Delete(root, recursive: true);
     }
-
-    private static readonly long[] Everything = [0, long.MaxValue];
 
     private static JsonObject Usage(long cached, long input, long output, double? cost)
     {
@@ -80,20 +79,6 @@ public sealed class LlmUsageLedgerTests : IDisposable
             usage
         );
 
-    // What a version without the ledger leaves behind: the result row only.
-    private static Task LegacySuccessAsync(
-        LlmRequestJournalStore store,
-        string id,
-        JsonObject? usage
-    ) =>
-        store.AppendAttemptResultAsync(
-            id,
-            1,
-            "success",
-            new JsonObject { ["text"] = "ok", ["usage"] = usage },
-            null
-        );
-
     private static long Count(string root, string sql = "SELECT count(*) FROM llm_usage")
     {
         using var connection = new SqliteConnection(
@@ -110,95 +95,51 @@ public sealed class LlmUsageLedgerTests : IDisposable
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
-    private static string Metadata(string root, string key) =>
-        Count(root, $"SELECT CAST(value AS INTEGER) FROM llm_journal_metadata WHERE key='{key}'").ToString();
-
-    private static long MaxResult(string root) =>
-        Count(root, "SELECT max(rowid) FROM llm_journal_attempt_results");
-
-    [Fact]
-    public async Task Redaction_and_usage_sessions_come_from_separate_persisted_ledgers()
+    private static void Execute(string root, string sql)
     {
-        await using (var store = new LlmRequestJournalStore(root))
-        {
-            var plain = await StartAsync(store, "plain", "normal-turn", "p/m");
-            await store.AppendChatResultAsync(plain, 1, Result(Usage(0, 2, 3, null)));
-            var masked = await StartAsync(store, "masked", "normal-turn", "p/m");
-            var record = new LlmRedactionRecord(
-                "masked", "normal-turn", "p/m", "p", "openai-responses", null, null,
-                1, 0, new JsonObject { ["PERSON"] = 1 }, new JsonObject(),
-                1, 1, 0, 1, 5, false
-            );
-            await store.AppendChatResultAsync(masked, 1, Result(Usage(0, 2, 3, null)), redaction: record);
-        }
-
-        await using var reopened = new LlmRequestJournalStore(root);
-        Assert.Equal(new[] { "masked", "plain" }, reopened.UsageSessions(0, long.MaxValue).Order());
-        Assert.Equal("masked", Assert.Single(reopened.RedactionSessions(0, long.MaxValue)));
-        var cell = Assert.Single(reopened.QueryRedaction(Everything, "provider_key", bySession: true));
-        Assert.Equal(("p", "masked", 1L), (cell.Key, cell.SessionId, cell.Attempts));
-        Assert.Equal(1, cell.Labels["PERSON"]);
+        using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(root, "state", "llm-request-journal.sqlite"),
+                Pooling = false,
+            }.ToString()
+        );
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     [Fact]
-    public async Task Backfill_rebuilds_history_newest_first_resumes_and_catches_up_after_a_downgrade()
+    public async Task A_removed_or_emptied_ledger_is_rebuilt_and_never_fails_a_result()
     {
-        var ids = new List<string>();
-        await using (var store = new LlmRequestJournalStore(root))
+        await using var store = new LlmRequestJournalStore(root);
+        var failures = 0;
+        store.UsageLedgerFailed += () => failures++;
+        for (var index = 0; index < 3; index++)
         {
-            for (var index = 0; index < 5; index++)
-            {
-                var id = await StartAsync(store, index % 2 == 0 ? "even" : null, "btw", "p/m");
-                await LegacySuccessAsync(store, id, Usage(1, 2, 3, index == 4 ? null : 0.5));
-                ids.Add(id);
-            }
-            var failed = await StartAsync(store, "even", "btw", "p/m");
-            await store.AppendAttemptResultAsync(failed, 1, "abort", null, new JsonObject());
-            // A legacy result without usage still counts as a request with unknown usage.
-            var odd = await StartAsync(store, "odd", "btw", "x/y");
-            await store.AppendAttemptResultAsync(odd, 1, "success", new JsonObject { ["text"] = "legacy" }, null);
-            Assert.Equal(0, Count(root));
-            Assert.False(store.UsageCoverage().Complete);
-
-            using var stop = new CancellationTokenSource();
-            var batches = 0;
-            store.UsageRecorded += () =>
-            {
-                if (++batches == 1)
-                    stop.Cancel();
-            };
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                store.BackfillUsageAsync(stop.Token, batchSize: 2)
-            );
-            // The newest batch (the usage-less result and the newest legacy one) committed first.
-            Assert.Equal(2, Count(root));
-            Assert.Equal(1, Count(root, "SELECT count(*) FROM llm_usage WHERE model_key='x/y' AND input_tokens IS NULL AND cost IS NULL"));
-            Assert.False(store.UsageCoverage().Complete);
+            var id = await StartAsync(store, "s", "normal-turn", "p/m");
+            await store.AppendChatResultAsync(id, 1, Result(Usage(0, 1, 1, 0.1)));
         }
+        await store.BackfillUsageAsync(CancellationToken.None);
+        Assert.True(store.UsageCoverage().Complete);
 
-        await using (var store = new LlmRequestJournalStore(root))
-        {
-            await store.BackfillUsageAsync(CancellationToken.None, batchSize: 2);
-            Assert.Equal(6, Count(root));
-            Assert.True(store.UsageCoverage().Complete);
-            var total = Assert.Single(store.QueryUsage(Everything, null));
-            Assert.Equal((6L, 5L, 10L, 15L, 4L), (total.Requests, total.CachedTokens, total.InputTokens, total.OutputTokens, total.PricedRequests));
-            Assert.Equal(2, total.Cost, 10);
-            Assert.Equal(3, Count(root, "SELECT count(*) FROM llm_usage WHERE session_id='even'"));
-            Assert.Equal(1, Count(root, "SELECT count(*) FROM llm_usage WHERE provider_key='x'"));
+        Execute(root, "DROP TABLE llm_usage");
+        Assert.Null(store.UsageCoverage().Earliest);
+        Assert.False(store.UsageCoverage().Complete);
+        var during = await StartAsync(store, "s", "normal-turn", "p/m");
+        await store.AppendChatResultAsync(during, 1, Result(Usage(0, 1, 1, 0.1)));
+        Assert.Equal(1, failures);
+        Assert.Equal(4, Count(root, "SELECT count(*) FROM llm_journal_attempt_results WHERE outcome='success'"));
 
-            // A version without the ledger writes more results; the next start covers them.
-            var late = await StartAsync(store, "even", "btw", "p/m");
-            await LegacySuccessAsync(store, late, Usage(0, 1, 0, 0.1));
-            var live = await StartAsync(store, "even", "btw", "p/m");
-            await store.AppendChatResultAsync(live, 1, Result(Usage(0, 1, 0, 0.1)));
-            Assert.Equal(7, Count(root));
-            await store.BackfillUsageAsync(CancellationToken.None);
-            Assert.Equal(8, Count(root));
-            Assert.Equal(MaxResult(root).ToString(), Metadata(root, "usage-ledger-high"));
-            // Reruns are idempotent.
-            await store.BackfillUsageAsync(CancellationToken.None);
-            Assert.Equal(8, Count(root));
-        }
+        await store.BackfillUsageAsync(CancellationToken.None);
+        Assert.Equal(4, Count(root));
+        Assert.True(store.UsageCoverage().Complete);
+        Assert.NotNull(store.UsageCoverage().Earliest);
+
+        Execute(root, "DELETE FROM llm_usage");
+        await store.BackfillUsageAsync(CancellationToken.None);
+        Assert.Equal(4, Count(root));
+        Assert.True(store.UsageCoverage().Complete);
     }
 }

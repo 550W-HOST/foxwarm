@@ -83,6 +83,7 @@ internal static partial class OperationDeclarations
             "builtin:proposals#handoff-task"
         ),
         Site("Proposals/ProposalTools.cs", "ReviewAsync", 1, Tool, "builtin:review_session#target-view"),
+        Site("Proposals/ProposalTools.cs", "ProposeSkillAsync", 1, Tool, "builtin:proposals#skill-read"),
         Site(
             Staging,
             "RequireCreationTargetAsync",
@@ -263,9 +264,11 @@ internal static partial class OperationDeclarations
             "builtin:continue_script#model-request",
             "builtin:run_skill#model-request"
         ),
-        Site(Output, "SaveToolOutputAsync", 1, File, "*#output-spill"),
-        Site(Output, "SaveToolOutputAsync", 2, File, "*#output-spill"),
+        Site(Output, "SaveToolOutputAsync", 1, "AuthorizeAgentFolderFileAsync", "*#output-spill"),
+        Site(Output, "SaveToolOutputAsync", 2, "AuthorizeAgentFolderFileAsync", "*#output-spill"),
         Site(Output, "SaveToolOutputAsync", 3, File, "*#output-spill"),
+        Site(Output, "SaveToolOutputAsync", 4, File, "*#output-spill"),
+        Site(Output, "SaveToolOutputAsync", 5, File, "*#output-spill"),
         Site(
             Script,
             "ExecuteToolScriptAsync",
@@ -329,7 +332,13 @@ internal static partial class OperationDeclarations
         Site("McpInboundSessions.cs", "ReadAsync", 2, Require, "builtin:view_session#primary"),
         Site("McpInboundSessions.cs", "SendAsync", 1, RequireAsync, "builtin:send_to_session#primary"),
         Site("McpInboundSessions.cs", "SendAsync", 2, Require, "builtin:send_to_session#primary"),
+        // The stateless file download: the external Node read of the file, evaluated against
+        // the ceiling and global layers at each check (before the request, at the send gate and
+        // before publishing bytes).
+        Site("McpNodeFileDownload.cs", "Register", 1, Evaluate, "node:*#primary"),
     ];
+
+    private const string Evaluate = "ToolAuthorizationEvaluation.Evaluate";
 
 
     // The only direct callers of the evaluator.
@@ -373,6 +382,7 @@ internal static partial class OperationDeclarations
             "EvaluateCreationTarget",
             "the decision-only form of the creation-target evaluation"
         ),
+        ("Sessions/SessionManager.NodeFiles.cs", "AuthorizeAgentFolderFileAsync", "Agent folder file wrapper"),
         ("Sessions/SessionManager.NodeFiles.cs", "AuthorizeNodeFileAsync", "Node file wrapper"),
     ];
 

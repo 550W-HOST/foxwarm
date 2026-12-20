@@ -16,6 +16,8 @@ Browser upgrade follows normal host authentication. Only configured upstream Aut
 
 Callers and adjacent boundaries: WebUIChannel setup/audio routes.
 
+The proxy queues at most 128 eight-KiB browser fragments (1 MiB), including while the service WebSocket connects. A full queue backpressures the browser during the handshake and after connection, with cancellation and a five-second no-progress deadline so a blocked writer cannot keep a disconnected browser alive. A whole recording is not subject to the queue allowance.
+
 ## Tests
 
 `AsrRoutesTests` uses real host routes and a loopback peer for the multipart final request (inclusive byte limit, supported metadata, secret-free projection) and fragmented PCM/start/ready/partial/stop/final WebSocket flow under a deployment prefix.

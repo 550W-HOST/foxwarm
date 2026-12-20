@@ -42,7 +42,7 @@ function launchFields(method: string): string[] {
 /** The commands a method's own launcher would use on a new machine. */
 function defaultInstallDir(method: NodeSetupMethod, defaults: Record<string, string>): string {
   if (method.kind === 'windows') return 'C:\\foxwarm-node'
-  if (method.kind === 'bareMetal') return defaults[method.command] || (method.command === 'macos' ? '~/foxwarm-node' : '/opt/foxwarm-node')
+  if (method.kind === 'bareMetal') return defaults[method.command] || '~/foxwarm-node'
   return ''
 }
 

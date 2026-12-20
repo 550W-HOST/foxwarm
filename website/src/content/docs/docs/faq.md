@@ -41,9 +41,9 @@ Yes. The WebUI works in mobile browsers; if your server is not reachable from th
 
 Do not share your sign-in token; it is a full administrator credential. Give them an identity that can only open selected Sessions, see [Scoped WebUI access](/docs/access-control/#scoped-webui-access), or add them to a Channel's allow list.
 
-### Why does Setup keep opening?
+### Why does Connect a model keep opening?
 
-The data directory Foxwarm is using has no `state/models.yaml` yet. Save a model configuration in [Setup → Models](/docs/model-setup/). If you expected an existing configuration, check that Foxwarm is pointed at the right data directory before creating a new one.
+The data directory Foxwarm is using has no `state/models.yaml` yet. Save a model configuration in [first-run setup](/docs/model-setup/). If you expected an existing configuration, check that Foxwarm is pointed at the right data directory before creating a new one.
 
 ## Models
 
@@ -53,7 +53,7 @@ Saving checks the configuration but does not call the provider. Check the provid
 
 ### Can different Sessions use different models?
 
-Yes. Each Session has its own model and reasoning effort. Change them from the menus next to the message box or with `/model`. Child Sessions can use a different model from their parent.
+Yes. Each Session has its own model and reasoning effort. In Full mode, change them from the menu next to the message box or with `/model`. Simple mode has no per-conversation picker; **Model settings** in its menu changes the default model. Child Sessions can use a different model from their parent.
 
 ## Conversations and agents
 
@@ -105,9 +105,9 @@ QQ Bot groups need an @mention by default; set `requireMention: false` to handle
 
 ## Running an instance
 
-### I saved Config. Do I need to restart?
+### I saved the config file. Do I need to restart?
 
-Saving **Setup → Config** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers, semantic search and the inbound MCP listener, need a restart. Model changes in **Setup → Models** never need one.
+Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers, semantic search and the inbound MCP listener, need a restart. Model changes in **Management › Models** never need one.
 
 With Docker, changing the port also means updating the port mapping (and, with Compose, the healthcheck). See [Docker](/docs/installing/#docker).
 

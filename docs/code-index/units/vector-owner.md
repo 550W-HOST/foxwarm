@@ -20,10 +20,11 @@ Post-commit facts remain best-effort publication. If shutdown cancels a pending 
 
 Exits reject pending requests for that connection generation; stale connection completion cannot fail a replacement's calls. Restart uses 250 ms to 5 s backoff, and no replacement starts before the previous child confirms exit. Shutdown stops restart/admission, drains accepted requests, closes transport, then uses the existing bounded wait/TERM/KILL phases. Unconfirmed exit retains ownership and reports an error. Parent disconnect has bounded child cleanup, not durable cross-Main fencing.
 
-Console and optional Desktop dispatch the private child branch before ordinary Main composition. Desktop dispatch precedes WinForms initialization and its single-instance guard; the same Desktop apphost can own its child without depending on a separately shipped console runtimeconfig. The child starts no HTTP listener, UI, Agent lifecycle or Session owner.
+Console and optional Desktop dispatch the private child branch before ordinary Main composition. `ChildStart` uses the [shared `ExecNative.SelfStart` launcher](./dotnet-node-primitives.md) to re-enter the current executable, adding the managed entry path only for a .NET host. Desktop dispatch precedes UI initialization and its single-instance guard; the same Desktop apphost can own its child without depending on a separately shipped console runtimeconfig. The child starts no HTTP listener, UI, Agent lifecycle or Session owner.
 
 ## Main caller map
 
+- `VectorWire.Json` binds the [generated Main metadata](./dotnet-serialization.md) to a copy of the Web options. Both ends use the same camel-case DTOs and text encoder for configuration, search options and results, and Archive blocks.
 - `SessionManager.LoadOwnersAsync` starts Vector after committed identity recovery; shutdown settles Session work and accepted indexing hooks before disposing Vector.
 - `PersistentSessionAuthorityStore` notifies only after active authority publication, including a post-rename durability error. Precommit Archive staging/compensation does not notify. Notification is best effort and cannot change the commit result. Compaction supplies the Archive writer's owned inserted block values, not borrowed mutable proposal objects.
 - `OnArchiveCommitted` computes bounded hints and schedules raw/block work, then indexes committed memory facts asynchronously. It does not replace the save lane, Archive writer, journal or projection owner.

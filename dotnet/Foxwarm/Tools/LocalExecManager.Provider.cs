@@ -9,7 +9,7 @@ internal sealed partial class LocalExecManager
         (
             ResolveProviderBackend
             ?? throw new InvalidOperationException("Execution provider is unavailable.")
-        )(record.ProviderId!, record.NodeId);
+        )(record.ProviderId!, record.NodeId, record.Destination);
 
     private async Task<ExecRecord> StartProviderAsync(
         string session,
@@ -42,7 +42,8 @@ internal sealed partial class LocalExecManager
             false,
             receipt.Pid,
             ProviderId: backend.ProviderId,
-            Reference: receipt.Reference
+            Reference: receipt.Reference,
+            Destination: backend.Destination
         );
     }
 

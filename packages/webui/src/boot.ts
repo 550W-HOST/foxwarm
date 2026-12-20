@@ -4,6 +4,7 @@ import { readThemeRegistry, readThemeSelection } from './theme/storage'
 import { parseFoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { parseFoxwarmPopupTarget } from './popupWebUi'
 import { bootText } from './i18n/bootText'
+import { isCloudSpace } from './cloudSpace'
 
 // Bundled directly into index.html, before any external module can fail.
 // Reuse the real manifest registry/validator and preference compatibility path.
@@ -28,6 +29,9 @@ document.querySelector('meta[name="theme-color"]')?.setAttribute('content', colo
 
 const leaf = !!(parseFoxwarmPopupTarget(location.search) || parseFoxwarmEmbeddedTarget(location.search))
 root.toggleAttribute('data-foxwarm-boot-leaf', leaf)
+// A Cloud space says what is starting under the fox; the line has its place from the first paint.
+const cloudSpace = isCloudSpace()
+root.toggleAttribute('data-foxwarm-boot-cloud', cloudSpace)
 // From readiness the screen is gone within 300ms: an unfinished draw-in is
 // fast-forwarded to its final frame, then the screen fades and is removed.
 const FINISH_DRAW_MS = 140
@@ -149,7 +153,8 @@ function markReady() {
     finishSplash()
     return
   }
-  const { drawing, duration } = finishDrawing(screen)
+  // Only the fox is fast-forwarded; a status line still waiting to fade in leaves with the screen.
+  const { drawing, duration } = finishDrawing(screen.querySelector('svg') ?? screen)
   screen.style.transitionDuration = `${FADE_MS}ms`
   // Both timers count from readiness, so a late leave timer does not also delay removal.
   leaveTimer = window.setTimeout(() => {
@@ -160,7 +165,7 @@ function markReady() {
 }
 
 /** Speed up unfinished draw-in animations so they end within FINISH_DRAW_MS. */
-function finishDrawing(screen: HTMLElement): { drawing: Animation[], duration: number } {
+function finishDrawing(screen: Element): { drawing: Animation[], duration: number } {
   if (!screen.getAnimations) return { drawing: [], duration: 0 }
   // Draw-in strokes and the nose fade are finite; the dozing loops are infinite.
   const drawing = screen.getAnimations({ subtree: true }).filter(animation => {
@@ -215,9 +220,16 @@ window.addEventListener('vite:preloadError', event => {
   reportResourceFailure((event as Event & { payload: unknown }).payload)
   // Preserve Vite's throw/console diagnostics. No automatic reload or data reset.
 })
+// Parsing ends before the deferred app modules run, so the line is filled as the screen appears.
+document.addEventListener('readystatechange', () => {
+  const status = cloudSpace && document.getElementById('foxwarm-boot-status')
+  if (!status || status.textContent) return
+  status.textContent = bootText('boot.openingSpace')
+  status.closest('[aria-label]')?.setAttribute('aria-label', status.textContent)
+})
 document.addEventListener('DOMContentLoaded', () => {
   const splash = document.getElementById('foxwarm-boot')
-  if (splash?.hasAttribute('aria-label')) splash.setAttribute('aria-label', bootText('boot.loading'))
+  if (splash?.hasAttribute('aria-label')) splash.setAttribute('aria-label', bootText(cloudSpace ? 'boot.openingSpace' : 'boot.loading'))
   showFailure()
 }, { once: true })
 window.foxwarmBoot = { ready: markReady, fail, update: updateBuild }

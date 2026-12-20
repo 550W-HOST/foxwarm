@@ -30,6 +30,7 @@ export async function renderBootHtml(html: string): Promise<string> {
       <g class="fw-fox-body">${path('back', 130)}${path('haunch', 450, 'fw-fox-mid')}${path('tailTop', 310)}${path('tailTip', 525, 'fw-fox-thin')}</g>
       <g class="fw-fox-head">${path('head', 0)}${path('chest', 410, 'fw-fox-mid')}${path('eyeLeft', 575, 'fw-fox-mid')}${path('eyeRight', 600, 'fw-fox-mid')}<ellipse cx="51" cy="64.5" rx="4.6" ry="3.4" transform="rotate(-20 51 64.5)" class="fw-fox-nose"/></g>
     </svg>
+    <p id="foxwarm-boot-status" class="fw-fox-delayed-in"></p>
     <div id="foxwarm-boot-recovery" hidden>
       <h1 id="foxwarm-boot-title">Foxwarm couldn’t load</h1>
       <p id="foxwarm-boot-description">Reload to try again.</p>

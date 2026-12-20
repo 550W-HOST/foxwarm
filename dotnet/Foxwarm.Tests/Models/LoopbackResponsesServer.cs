@@ -36,12 +36,20 @@ internal sealed class LoopbackResponsesServer : IAsyncDisposable
     {
         try
         {
-            using var client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
-            Interlocked.Increment(ref requestCount);
-            await using var stream = client.GetStream();
-            var captured = await ReadRequestAsync(stream).ConfigureAwait(false);
-            request.TrySetResult(captured);
-            await respond(stream, captured).ConfigureAwait(false);
+            while (true)
+            {
+                using var client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                await using var stream = client.GetStream();
+                var captured = await ReadRequestAsync(stream).ConfigureAwait(false);
+                if (
+                    await AutomaticTitleRequests.AnswerAsync(stream, captured).ConfigureAwait(false)
+                )
+                    continue;
+                Interlocked.Increment(ref requestCount);
+                request.TrySetResult(captured);
+                await respond(stream, captured).ConfigureAwait(false);
+                return;
+            }
         }
         catch (Exception error)
         {
@@ -182,11 +190,18 @@ internal sealed class ScriptedResponsesSequenceServer : IAsyncDisposable
             try
             {
                 using var client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
-                Interlocked.Increment(ref requestCount);
                 await using var stream = client.GetStream();
                 var captured = await LoopbackResponsesServer
                     .ReadRequestAsync(stream)
                     .ConfigureAwait(false);
+                if (
+                    await AutomaticTitleRequests.AnswerAsync(stream, captured).ConfigureAwait(false)
+                )
+                {
+                    index--;
+                    continue;
+                }
+                Interlocked.Increment(ref requestCount);
                 requests[index].TrySetResult(captured);
                 await respond(index, stream, captured).ConfigureAwait(false);
             }
@@ -206,5 +221,103 @@ internal sealed class ScriptedResponsesSequenceServer : IAsyncDisposable
             await serverTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         }
         catch (Exception) when (serverTask.IsFaulted || serverTask.IsCanceled) { }
+    }
+}
+
+/// <summary>
+/// Accepts any number of requests at once, each on its own task, so tests don't depend on the
+/// order in which independent requests (a turn and a background request) arrive.
+/// </summary>
+internal sealed class ConcurrentResponsesServer : IAsyncDisposable
+{
+    private readonly TcpListener listener;
+    private readonly Func<CapturedHttpRequest, NetworkStream, Task> respond;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<CapturedHttpRequest> requests =
+        new();
+    private readonly System.Collections.Concurrent.ConcurrentBag<Task> handlers = [];
+    private readonly Task serverTask;
+
+    public ConcurrentResponsesServer(Func<CapturedHttpRequest, NetworkStream, Task> respond)
+    {
+        this.respond = respond;
+        listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        BaseUri = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/v1");
+        serverTask = RunAsync();
+    }
+
+    public Uri BaseUri { get; }
+    public IReadOnlyCollection<CapturedHttpRequest> Requests => requests;
+    public int RequestCount => requests.Count;
+
+    private async Task RunAsync()
+    {
+        while (true)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+            }
+            catch (Exception) when (!listener.Server.IsBound)
+            {
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            catch (SocketException)
+            {
+                return;
+            }
+            handlers.Add(HandleAsync(client));
+        }
+    }
+
+    private async Task HandleAsync(TcpClient client)
+    {
+        using var _ = client;
+        await using var stream = client.GetStream();
+        var captured = await LoopbackResponsesServer.ReadRequestAsync(stream).ConfigureAwait(false);
+        requests.Enqueue(captured);
+        await respond(captured, stream).ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        listener.Stop();
+        try
+        {
+            await Task.WhenAll([serverTask, .. handlers])
+                .WaitAsync(TimeSpan.FromSeconds(5))
+                .ConfigureAwait(false);
+        }
+        catch (Exception) { }
+    }
+}
+
+/// <summary>
+/// Automatic Session titles (on in hosted tenants and new installations) start a background model
+/// request as soon as a first message is committed, racing the turn's own request. The scripted
+/// servers answer those aside, without a script step, so scripts describe only the turns.
+/// Tests about titles use <see cref="ConcurrentResponsesServer"/>.
+/// </summary>
+internal static class AutomaticTitleRequests
+{
+    // From SessionAutoTitle.Instructions; plain words survive the request's JSON escaping.
+    internal const string Marker = "short titles for conversations";
+
+    internal static async Task<bool> AnswerAsync(NetworkStream stream, CapturedHttpRequest request)
+    {
+        if (!request.Body.Contains(Marker, StringComparison.Ordinal))
+            return false;
+        const string body =
+            "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\","
+            + "\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Scripted title\"}]}]}}\n\n";
+        await LoopbackResponsesServer
+            .WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(body))
+            .ConfigureAwait(false);
+        return true;
     }
 }

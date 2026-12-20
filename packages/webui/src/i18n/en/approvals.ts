@@ -32,6 +32,9 @@ export default {
   'approvals.args.gone': 'The full arguments are no longer available.',
   'approvals.args.hide': 'Hide arguments',
   'approvals.args.show': 'Show arguments',
+  'approvals.args.hideOther': 'Hide other arguments',
+  'approvals.args.showOther': 'Show other arguments',
+  'approvals.command': 'Command',
   'approvals.args.shortened': 'Shortened for display.',
   'approvals.args.showAll': 'Show all',
   'approvals.decisionFailedStatus': 'The decision could not be sent ({status})',
@@ -57,4 +60,5 @@ export default {
   'approvals.plain.note': 'Note (optional)',
   'approvals.sending': 'Sending…',
   'approvals.review': 'Review',
+  'approvals.rule.ceiling': 'operator restriction',
 } as const

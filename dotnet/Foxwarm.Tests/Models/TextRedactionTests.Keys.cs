@@ -33,7 +33,7 @@ public sealed partial class TextRedactionTests
                 byPlaceholder[placeholder] = candidate;
         }
         await using var detector = await TextDetectionPeer.StartAsync(first, second!);
-        using var http = ProviderHttpRequest.CreateClient();
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
         var options = new TextRedactionOptions(detector.Endpoint, null, .5, 30000);
         var scope = redactor.Begin(http, options, default);
         var redacted = await scope.RedactAsync("to " + first);

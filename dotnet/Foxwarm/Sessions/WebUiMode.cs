@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Storage;
 
 namespace Foxwarm.Sessions;
 
@@ -27,17 +28,15 @@ internal static class WebUiMode
         SessionWait.Text(value) is Simple or Full ? SessionWait.Text(value) : null;
 
     /// <summary>The installation's current mode, read from its WebUI settings.</summary>
-    internal static string Read(string dataRoot)
+    internal static string Read(IConfigDocumentStore documents)
     {
         try
         {
-            var path = SettingsPath(dataRoot);
-            if (File.Exists(path) && JsonNode.Parse(File.ReadAllText(path)) is JsonObject settings)
+            if (documents.Read(ConfigDocumentName.WebUi) is { } bytes && JsonNode.Parse(ConfigDocumentText.Decode(bytes)) is JsonObject settings)
                 return Parse(settings["mode"]) ?? Full;
         }
         catch (Exception error) when (error is IOException or System.Text.Json.JsonException) { }
         return Full;
     }
 
-    internal static bool IsSimple(string dataRoot) => Read(dataRoot) == Simple;
 }

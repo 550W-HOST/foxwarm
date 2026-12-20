@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Storage;
 
 namespace Foxwarm.Tools;
 
@@ -133,17 +134,13 @@ internal sealed class ToolApprovalOutcomeException(
     }
 }
 
-internal sealed class ToolAuthorizationAuthority(
-    string dataRoot,
-    Func<long>? clock = null,
-    Func<CancellationToken, Task>? retryDelay = null
-)
+internal sealed class ToolAuthorizationAuthority
 {
-    private readonly string path = Path.Combine(
-        Path.GetFullPath(dataRoot),
-        "state",
-        "tool-authorization.yaml"
-    );
+    private readonly PolicyLoadWarnings loadWarnings = new();
+
+    private readonly IConfigDocumentStore documents;
+    private readonly Func<long>? clock;
+    private readonly Func<CancellationToken, Task>? retryDelay;
     private readonly object cacheGate = new();
     private ToolAuthorizationPolicy? cached;
     private ToolAuthorizationPolicy? compiledPolicy;
@@ -151,213 +148,286 @@ internal sealed class ToolAuthorizationAuthority(
     private string? failedRevision;
     private string? failedMessage;
     private long loadedAt;
+    // The operator ceiling as last read; ceilingRead tells "no ceiling applies" from "not read".
+    private ToolAuthorizationPolicy? ceiling;
+    private bool ceilingRead;
+    // Advanced under cacheGate by every invalidation. A value read from the store is published
+    // only when no invalidation happened since its read began; otherwise it is read again, so
+    // a read that started before an invalidation never republishes what it replaced.
+    private long revision;
+
+    // The policy file <data root>/state/tool-authorization.yaml.
+    internal ToolAuthorizationAuthority(
+        string dataRoot,
+        Func<long>? clock = null,
+        Func<CancellationToken, Task>? retryDelay = null
+    )
+        : this(new FileConfigDocuments(dataRoot), clock, retryDelay) { }
+
+    internal ToolAuthorizationAuthority(
+        IConfigDocumentStore documents,
+        Func<long>? clock = null,
+        Func<CancellationToken, Task>? retryDelay = null
+    )
+    {
+        this.documents = documents;
+        this.clock = clock;
+        this.retryDelay = retryDelay;
+    }
+
     private long Now => clock?.Invoke() ?? Environment.TickCount64;
     internal Action<string>? InstallBoundary { get; set; }
-    internal string PolicyPath => path;
 
+    // Where the operator ceiling comes from, set when the runtime is built; null (file mode)
+    // means there is none.
+    internal IOperatorCeilingSource? CeilingSource { get; set; }
+
+    // The policy file Agent tools must not read; null when the policy isn't a file.
+    internal string? PolicyPath => documents.PhysicalPath(ConfigDocumentName.ToolAuthorization);
+
+    internal string PolicyLocator => documents.Locator(ConfigDocumentName.ToolAuthorization);
+
+    // A hand-edited file is read again after 10 s; a policy that changes only through
+    // installation stays cached until the installation invalidates it.
     private ToolAuthorizationPolicy? Hit()
     {
         var now = Now;
         lock (cacheGate)
-            return cached is not null && now - loadedAt < 10_000 ? cached : null;
-    }
-
-    private ToolAuthorizationPolicy? CompiledHit(string revision)
-    {
-        lock (cacheGate)
-            return compiledPolicy is not null && compiledRevision == revision
-                ? compiledPolicy
+            return cached is not null && (!documents.DirectEdits || now - loadedAt < 10_000)
+                ? cached
                 : null;
     }
 
-    private string? DeterministicFailureHit(string revision)
+    private void StorePolicy(ToolAuthorizationPolicy value)
     {
-        lock (cacheGate)
-            return failedRevision == revision ? failedMessage : null;
+        cached = value;
+        loadedAt = Now;
     }
 
-    private void RecordDeterministicFailure(string revision, string message)
+    private void StoreCeiling(ToolAuthorizationPolicy? value)
+    {
+        ceiling = value;
+        ceilingRead = true;
+    }
+
+    private long Revision()
+    {
+        lock (cacheGate)
+            return revision;
+    }
+
+    // Stores and returns a value read since `seen`, unless an invalidation came between.
+    private bool Publish<T>(long seen, T value, Action<T> store)
     {
         lock (cacheGate)
         {
-            failedRevision = revision;
-            failedMessage = message;
+            if (revision != seen)
+                return false;
+            store(value);
+            return true;
         }
     }
 
-    private ToolAuthorizationPolicy Cache(ToolAuthorizationPolicy value, string revision)
+    // A fresh read published under the current revision. Two failed reads in a row throw
+    // ToolAuthorizationUnavailableException; a read overtaken by an invalidation is repeated
+    // and doesn't count as a failure.
+    private T ReadFresh<T>(Func<T> read, Action<T> store)
     {
-        var now = Now;
-        lock (cacheGate)
+        var failed = false;
+        while (true)
         {
-            cached = value;
-            compiledPolicy = value;
-            compiledRevision = revision;
-            failedRevision = null;
-            failedMessage = null;
-            loadedAt = now;
-            return value;
+            var seen = Revision();
+            T value;
+            try
+            {
+                value = read();
+            }
+            catch
+            {
+                if (failed)
+                    throw new ToolAuthorizationUnavailableException();
+                failed = true;
+                continue;
+            }
+            if (Publish(seen, value, store))
+                return value;
         }
     }
 
+    // A new revision has its own in-flight reads: a stalled previous one cannot
+    // block the replacement. Individual callers cancel their wait, not their neighbours'.
+    private sealed class RevisionRead<T>
+    {
+        internal long Revision;
+        internal TaskCompletionSource<T>? Pending;
+    }
+    private readonly RevisionRead<ToolAuthorizationPolicy> policyRead = new();
+    private readonly RevisionRead<ToolAuthorizationPolicy?> ceilingLoad = new();
+
+    private async Task<T> ReadSharedAsync<T>(RevisionRead<T> state, Func<(bool, T)> hit,
+        Func<Task<T>> read, Action<T> store, CancellationToken token)
+    {
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            TaskCompletionSource<T> pending;
+            long seen;
+            bool start;
+            lock (cacheGate)
+            {
+                var (found, value) = hit();
+                if (found) return value;
+                seen = revision;
+                start = state.Pending is null || state.Revision != seen;
+                if (start)
+                {
+                    state.Revision = seen;
+                    state.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+                pending = state.Pending!;
+            }
+            if (start) _ = CompleteAsync(pending, seen);
+            try
+            {
+                var result = await pending.Task.WaitAsync(token).ConfigureAwait(false);
+                lock (cacheGate) if (revision == seen) return result;
+            }
+            catch (ToolAuthorizationUnavailableException) when (Revision() != seen) { }
+        }
+        async Task CompleteAsync(TaskCompletionSource<T> pending, long seen)
+        {
+            try
+            {
+                T value;
+                try { value = await read().ConfigureAwait(false); }
+                catch
+                {
+                    if (Revision() != seen) throw new ToolAuthorizationUnavailableException();
+                    if (retryDelay is null) await Task.Delay(100).ConfigureAwait(false);
+                    else await retryDelay(CancellationToken.None).ConfigureAwait(false);
+                    value = await read().ConfigureAwait(false);
+                }
+                Publish(seen, value, store);
+                pending.TrySetResult(value);
+            }
+            catch
+            {
+                pending.TrySetException(new ToolAuthorizationUnavailableException());
+                _ = pending.Task.Exception;
+            }
+            finally
+            {
+                lock (cacheGate) if (state.Pending == pending) state.Pending = null;
+            }
+        }
+    }
+
+    // Drops the cached policy and ceiling. An installation calls it, and so does a change of the
+    // operator ceiling (OperatorCeilingChanged), so the next check reads both again.
     internal void Invalidate()
     {
         lock (cacheGate)
         {
-            cached = null;
+            revision++;
             compiledPolicy = null;
-            compiledRevision = null;
-            failedRevision = null;
-            failedMessage = null;
+            compiledRevision = failedRevision = failedMessage = null;
+            cached = null;
+            ceiling = null;
+            ceilingRead = false;
         }
+    }
+
+    // The operator changed a ceiling document (NOTIFY foxwarm_operator): later checks read the
+    // new ceiling, as they read a newly installed tenant policy.
+    internal void OperatorCeilingChanged() => Invalidate();
+
+    private bool CeilingHit(out ToolAuthorizationPolicy? value)
+    {
+        lock (cacheGate)
+        {
+            value = ceiling;
+            return ceilingRead;
+        }
+    }
+
+    private ToolAuthorizationPolicy? ReadCeiling() =>
+        CeilingSource!.Read() is { } document ? OperatorCeiling.Parse(document.Text) : null;
+
+    // The operator ceiling layer, or null when none applies. It is read and cached like the
+    // policy, and fails closed the same way: two failed reads in a row throw
+    // ToolAuthorizationUnavailableException, and every check then denies.
+    internal ToolAuthorizationPolicy? LoadCeiling()
+    {
+        if (CeilingSource is null)
+            return null;
+        if (CeilingHit(out var value))
+            return value;
+        return ReadFresh(ReadCeiling, StoreCeiling);
+    }
+
+    internal async Task<ToolAuthorizationPolicy?> LoadCeilingAsync(CancellationToken cancellationToken = default)
+    {
+        if (CeilingSource is null)
+            return null;
+        return await ReadSharedAsync(ceilingLoad, () => (CeilingHit(out var found), found),
+            async () => await CeilingSource.ReadAsync(CancellationToken.None).ConfigureAwait(false) is { } document
+                ? OperatorCeiling.Parse(document.Text) : null, StoreCeiling, cancellationToken);
+    }
+
+    // The layers that precede the Agent layers, in evaluation order: the ceiling when one
+    // applies, then the global policy.
+    internal ToolAuthorizationPolicy[] GlobalLayers(ToolAuthorizationPolicy global) =>
+        LoadCeiling() is { } value ? [value, global] : [global];
+
+    // An absent policy is the compatibility policy; anything that can't be read as one bounded
+    // value throws, and two failures in a row deny (ToolAuthorizationUnavailableException).
+    private ToolAuthorizationPolicy Read() => ParseStoredAsync(
+        documents.ReadBounded(ConfigDocumentName.ToolAuthorization, ToolAuthorizationPolicy.MaxBytes)
+    ).GetAwaiter().GetResult();
+
+    internal ToolAuthorizationPolicy? CachedForBytes(byte[] bytes)
+    {
+        var digest = Revision(bytes);
+        lock (cacheGate)
+            return compiledRevision == digest ? compiledPolicy : null;
     }
 
     internal async Task<ToolAuthorizationPolicy> ParseOrCachedAsync(
-        byte[] bytes,
-        string revision,
-        CancellationToken cancellationToken = default
-    )
+        byte[] bytes, string digest, CancellationToken token = default)
     {
-        if (CompiledHit(revision) is { } existing)
-            return existing;
-        if (DeterministicFailureHit(revision) is { } failure)
-            throw new InvalidDataException(failure);
-        return await ToolAuthorizationYaml
-            .ParseAsync(bytes, cancellationToken)
-            .ConfigureAwait(false);
+        lock (cacheGate)
+        {
+            if (compiledRevision == digest && compiledPolicy is not null)
+                return compiledPolicy;
+            if (failedRevision == digest)
+                throw new InvalidDataException(failedMessage);
+        }
+        return await ToolAuthorizationYaml.ParseAsync(bytes, token).ConfigureAwait(false);
     }
 
-    internal ToolAuthorizationPolicy? CachedForBytes(byte[] bytes) =>
-        CompiledHit(Revision(bytes));
-
-    private byte[]? ReadRawBytes()
+    private async Task<ToolAuthorizationPolicy> ParseStoredAsync(byte[]? bytes)
     {
+        if (bytes is null)
+            return ToolAuthorizationPolicy.Compatibility();
+        var digest = Revision(bytes);
         try
         {
-            if (!WorkspaceTools.PolicyFileKind(path, out var missing))
+            var policy = await ParseOrCachedAsync(bytes, digest).ConfigureAwait(false);
+            lock (cacheGate)
             {
-                if (missing)
-                    return null;
-                throw new InvalidDataException("Policy must be a readable regular file.");
+                compiledRevision = digest;
+                compiledPolicy = policy;
             }
-            using var stream = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete
-            );
-            if (stream.Length > ToolAuthorizationPolicy.MaxBytes)
-                throw new InvalidDataException("Tool policy exceeds its byte limit.");
-            using var output = new MemoryStream();
-            var buffer = new byte[8192];
-            int count;
-            while ((count = stream.Read(buffer)) > 0)
-            {
-                if (output.Length + count > ToolAuthorizationPolicy.MaxBytes)
-                    throw new InvalidDataException("Tool policy exceeds its byte limit.");
-                output.Write(buffer, 0, count);
-            }
-            return output.ToArray();
-        }
-        catch (Exception error)
-            when ((error is FileNotFoundException or DirectoryNotFoundException)
-                && !WorkspaceTools.PolicyFileKind(path, out var absent)
-                && absent
-            )
-        {
-            return null;
-        }
-    }
-
-    private async Task<byte[]?> ReadRawBytesAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (!WorkspaceTools.PolicyFileKind(path, out var missing))
-            {
-                if (missing)
-                    return null;
-                throw new InvalidDataException("Policy must be a readable regular file.");
-            }
-            await using var stream = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete,
-                8192,
-                FileOptions.Asynchronous
-            );
-            if (stream.Length > ToolAuthorizationPolicy.MaxBytes)
-                throw new InvalidDataException("Tool policy exceeds its byte limit.");
-            using var output = new MemoryStream();
-            var buffer = new byte[8192];
-            int count;
-            while ((count = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-            {
-                if (output.Length + count > ToolAuthorizationPolicy.MaxBytes)
-                    throw new InvalidDataException("Tool policy exceeds its byte limit.");
-                output.Write(buffer, 0, count);
-            }
-            return output.ToArray();
-        }
-        catch (Exception error)
-            when ((error is FileNotFoundException or DirectoryNotFoundException)
-                && !WorkspaceTools.PolicyFileKind(path, out var absent)
-                && absent
-            )
-        {
-            return null;
-        }
-    }
-
-    private (ToolAuthorizationPolicy Policy, string Revision) Read()
-    {
-        var bytes = ReadRawBytes();
-        var revision = Revision(bytes);
-        if (CompiledHit(revision) is { } existing)
-            return (existing, revision);
-        if (DeterministicFailureHit(revision) is { } failure)
-            throw new InvalidDataException(failure);
-        try
-        {
-            var policy = bytes is null
-                ? ToolAuthorizationPolicy.Compatibility()
-                : ToolAuthorizationYaml.Parse(bytes);
-            if (bytes is not null)
-                ToolAuthorizationPolicy.Report("policy", policy);
-            return (policy, revision);
+            loadWarnings.Report("policy", policy);
+            return policy;
         }
         catch (InvalidDataException error) when (!PolicyScriptRunner.IsTransient(error))
         {
-            RecordDeterministicFailure(revision, error.Message);
-            throw;
-        }
-    }
-
-    private async Task<(ToolAuthorizationPolicy Policy, string Revision)> ReadAsync(
-        CancellationToken cancellationToken
-    )
-    {
-        var bytes = await ReadRawBytesAsync(cancellationToken).ConfigureAwait(false);
-        var revision = Revision(bytes);
-        if (CompiledHit(revision) is { } existing)
-            return (existing, revision);
-        if (DeterministicFailureHit(revision) is { } failure)
-            throw new InvalidDataException(failure);
-        try
-        {
-            var policy = bytes is null
-                ? ToolAuthorizationPolicy.Compatibility()
-                : await ToolAuthorizationYaml
-                    .ParseAsync(bytes, cancellationToken)
-                    .ConfigureAwait(false);
-            if (bytes is not null)
-                ToolAuthorizationPolicy.Report("policy", policy);
-            return (policy, revision);
-        }
-        catch (InvalidDataException error) when (!PolicyScriptRunner.IsTransient(error))
-        {
-            RecordDeterministicFailure(revision, error.Message);
+            lock (cacheGate)
+            {
+                failedRevision = digest;
+                failedMessage = error.Message;
+            }
             throw;
         }
     }
@@ -367,23 +437,7 @@ internal sealed class ToolAuthorizationAuthority(
         var value = Hit();
         if (value is not null)
             return value;
-        try
-        {
-            var (policy, revision) = Read();
-            return Cache(policy, revision);
-        }
-        catch
-        {
-            try
-            {
-                var (policy, revision) = Read();
-                return Cache(policy, revision);
-            }
-            catch
-            {
-                throw new ToolAuthorizationUnavailableException();
-            }
-        }
+        return ReadFresh(Read, StorePolicy);
     }
 
     internal async Task<ToolAuthorizationPolicy> LoadAsync(
@@ -391,39 +445,12 @@ internal sealed class ToolAuthorizationAuthority(
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var value = Hit();
-        if (value is not null)
-            return value;
-        try
-        {
-            var (policy, revision) = await ReadAsync(cancellationToken).ConfigureAwait(false);
-            return Cache(policy, revision);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            if (retryDelay is null)
-                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
-            else
-                await retryDelay(cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                var (policy, revision) = await ReadAsync(cancellationToken).ConfigureAwait(false);
-                return Cache(policy, revision);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-                throw new ToolAuthorizationUnavailableException();
-            }
-        }
+        // Every caller evaluates the ceiling beside the policy; it is read here off the
+        // synchronous evaluation path.
+        await LoadCeilingAsync(cancellationToken);
+        return await ReadSharedAsync(policyRead, () => { var found = Hit(); return (found is not null, found!); },
+            async () => await ParseStoredAsync(await documents.ReadBoundedAsync(ConfigDocumentName.ToolAuthorization,
+                ToolAuthorizationPolicy.MaxBytes, CancellationToken.None).ConfigureAwait(false)), StorePolicy, cancellationToken);
     }
 
     // The revision of an absent policy file. A present file's revision is the SHA-256 of its
@@ -438,50 +465,33 @@ internal sealed class ToolAuthorizationAuthority(
 
     // The active policy file as stored (null when absent) with its revision, for editors that
     // replace the complete policy. It is not parsed: an invalid file is still returned.
-    internal async Task<(byte[]? Bytes, string Revision)> ReadActiveFileAsync(
+    internal async Task<(byte[]? Bytes, string Revision)> ReadActiveDocumentAsync(
         CancellationToken token = default
     )
     {
-        if (!WorkspaceTools.PolicyFileKind(path, out var missing))
-        {
-            if (missing)
-                return (null, AbsentRevision);
-            throw new InvalidDataException("Policy must be a readable regular file.");
-        }
-        try
-        {
-            var bytes = await File.ReadAllBytesAsync(path, token);
-            return (bytes, Revision(bytes));
-        }
-        catch (Exception error)
-            when ((error is FileNotFoundException or DirectoryNotFoundException)
-                && !WorkspaceTools.PolicyFileKind(path, out var absent)
-                && absent
-            )
-        {
-            return (null, AbsentRevision);
-        }
+        // Editors may repair an invalid (even oversized) policy but still require a regular file.
+        var bytes = await documents.ReadBoundedAsync(ConfigDocumentName.ToolAuthorization, int.MaxValue, token);
+        return (bytes, Revision(bytes));
     }
 
     internal async Task InstallAsync(byte[] bytes, CancellationToken token)
     {
-        var policy = await ToolAuthorizationYaml.ParseAsync(bytes, token).ConfigureAwait(false);
-        var revision = Revision(bytes);
-        var file = new AtomicJsonFile(
-            Path.GetDirectoryName(path)!,
-            Path.GetFileName(path),
-            stage =>
-            {
-                if (stage == AtomicJsonWriteStage.BeforeTempWrite)
-                    InstallBoundary?.Invoke("captured");
-                else if (stage == AtomicJsonWriteStage.BeforeRename)
-                    InstallBoundary?.Invoke("before-rename");
-            },
-            privateFile: true
-        );
+        var digest = Revision(bytes);
+        var policy = await ParseOrCachedAsync(bytes, digest, token).ConfigureAwait(false);
         try
         {
-            await file.WriteStreamPayloadAsync(stream => stream.Write(bytes), null, token);
+            await documents.ReplaceAsync(
+                ConfigDocumentName.ToolAuthorization,
+                bytes,
+                token,
+                stage =>
+                {
+                    if (stage == AtomicJsonWriteStage.BeforeTempWrite)
+                        InstallBoundary?.Invoke("captured");
+                    else if (stage == AtomicJsonWriteStage.BeforeRename)
+                        InstallBoundary?.Invoke("before-rename");
+                }
+            );
         }
         catch (AuthorityCommittedException error)
         {
@@ -491,8 +501,17 @@ internal sealed class ToolAuthorizationAuthority(
                 error.InnerException!
             );
         }
-        ToolAuthorizationPolicy.Report("policy", policy);
-        Cache(policy, revision);
+        loadWarnings.Report("policy", policy);
+        lock (cacheGate)
+        {
+            Invalidate();
+            compiledPolicy = policy;
+            compiledRevision = digest;
+            // Tenant checks reread their installed document after invalidation. Matching
+            // bytes can reuse the expansion without starting a second worker.
+            if (documents.DirectEdits)
+                StorePolicy(policy);
+        }
     }
 }
 
@@ -514,15 +533,24 @@ public sealed partial class WorkspaceTools
                 ?? throw new InvalidDataException("apply_patch requires input.");
             return WorkspacePatch
                 .Parse(input)
-                .Select(operation => new AuthorizationPath(
-                    "apply_patch",
-                    operation.Path,
-                    AuthorizationPaths.CanonicalPotential(ResolvePatchPath(operation.Path, true))
-                ))
+                .Select(operation =>
+                    AgentFolder is { } scope
+                        ? scope.Fact("apply_patch", operation.Path, ResolvePatchPath(operation.Path, true))
+                        : new AuthorizationPath(
+                            "apply_patch",
+                            operation.Path,
+                            AuthorizationPaths.CanonicalPotential(ResolvePatchPath(operation.Path, true))
+                        )
+                )
                 .ToArray();
         }
         if (name is "send_file" or "run_script" or "start_toolscript_run" && raw is not null)
             raw = SessionGoal.Trim(raw);
+        // An Agent-folder path, the empty one included, names a folder entry (the root for "").
+        if (AgentFolder is { } folder && raw is not null)
+            return name is "read" or "write" or "edit" or "set_config"
+                ? [folder.Fact("filePath", raw, folder.Resolve(raw))]
+                : throw new InvalidDataException("No Agent-folder path resolver for this capability.");
         if (raw is null || raw.Length == 0)
             return [];
         var resolved = name switch
@@ -545,12 +573,24 @@ public sealed partial class WorkspaceTools
         ];
     }
 
+    // A candidate in the Agent folder: the same checks, over one committed version of the file,
+    // read at once; that one buffer is the candidate.
+    private async Task<byte[]> CaptureStoredCandidateAsync(string path, bool policy, CancellationToken token)
+    {
+        if (targetFiles is not AgentStoreFileOperations folder)
+            throw new InvalidDataException("Configuration candidate must be a regular file.");
+        return await folder.ReadCandidateAsync(path, policy ? ToolAuthorizationPolicy.MaxBytes : null, token)
+            ?? throw new InvalidDataException("Configuration candidate exceeds its byte limit.");
+    }
+
     internal async Task<byte[]> CaptureConfigCandidateAsync(
         string raw,
         bool policy,
         CancellationToken token
     )
     {
+        if (AgentFolder is { } folder)
+            return await CaptureStoredCandidateAsync(folder.Resolve(raw), policy, token);
         var path = ResolveReadWrite(raw, true);
         if (!RegularFile(path))
             throw new InvalidDataException("Configuration candidate must be a regular file.");

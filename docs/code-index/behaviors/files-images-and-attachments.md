@@ -2,6 +2,8 @@
 
 For developers and Agents changing attachment ingress, model image input, file delivery, or file-backed published content and previews. Selecting a browser File, uploading bytes, saving a file, storing an image in history, showing a thumbnail, sending visual input to a model, and delivering a downloadable file are separate effects. Success at one boundary does not prove the others occurred.
 
+Product atlas journeys that show this behavior: [J03 conversation](../units/product-atlas.md#j03-conversation), [J14 files-code](../units/product-atlas.md#j14-files-code).
+
 ## From draft to retained input
 
 | Stage | Owned state and observable consequence |
@@ -43,6 +45,8 @@ The canonical image preserves original bytes and MIME, including supported HEIC/
 
 Optimization runs after concrete-model history compatibility selection and before request-local deduplication. Ordinary inputs may be proportionally downscaled without cropping/enlarging and encoded once in the effective provider-safe format. GIF contributes its first frame; HEIC/HEIF is decoded for provider input, not rewritten in canonical storage. Maintained-host ordinary image labels retain original dimensions and also show the transmitted dimensions when they differ, including duplicate occurrences; `image_crop` coordinates and dimensions refer to the original image. Identical final image bytes/MIME are sent only at the first occurrence actually serialized in that request; later occurrences retain association and an explanatory placeholder. This is not global deletion or a claim that different models share the same image input. Exact thresholds, formats, and cache policy remain in [image preparation](../threads/image-blob-lifecycle.md#d-image-provider-request-optimization) and [deduplication](../threads/image-blob-lifecycle.md#d-image-provider-request-dedup).
 
+For Responses and Chat Completions, [Session request image budgets](../threads/image-blob-lifecycle.md#d-image-request-budget) replace older images in batches with labels. An omitted label carries no pixels. A later read or crop can supply a new image. History and WebUI previews still refer to the originals.
+
 ### Oversized ordinary images are files, not reduced visual input
 
 A source **strictly larger than 32 MiB** or **strictly above `64 * 1024 * 1024` pixels** is not sent as ordinary vision input. The byte gate precedes metadata probing; dimensions are checked before pixel decode/reencoding. Invalid or unsupported metadata is not itself evidence of oversize and retains the existing preparation error behavior.
@@ -62,6 +66,7 @@ A completed provider-hosted generated image enters the same canonical blob lifec
 - A compatible Responses destination may replay verified original bytes as the native generated-image call for later editing. The maintained host uses the captured [native-history compatibility projection](../units/model-configuration.md#native-history-compatibility); without declarations, this is exact concrete identity. Native replay bypasses ordinary-vision optimization.
 - An incompatible model/protocol receives an honest bounded no-image-content note and local-ID save/crop guidance, not a fabricated native call or silently substituted visual input. That placeholder path does not require the original image bytes; eligibility must be decided before loading bytes needed only for native replay. The maintained host applies that admission before hydration.
 - Missing or corrupt required original bytes fail locally rather than silently regenerating an image or treating an edit request as if the image were present.
+- A [compaction planner recovering from a request body rejection](../threads/image-blob-lifecycle.md#d-image-request-budget) verifies compatible originals but sends only their placeholders for the remainder of that plan.
 - Using the image later as an ordinary tool image is ordinary vision input, with that path's optimization and oversize policy; native provenance is not copied into the tool image.
 
 After a normal assistant append succeeds, successfully generated images are automatically delivered best-effort through eligible normal Channel attachments with file capability, even when the response has no text or continues with tools. Send-only and unsupported attachments are skipped. Delivery failure does not roll back history or rerun generation; there is no persisted delivery outbox or older-history replay sweep. This post-commit delivery is distinct from a model deciding to call `send_file`; destination selection follows [Channels and replies](./channels-and-replies.md#where-should-the-agents-ordinary-reply-go). See [generated image replay and delivery](../threads/image-blob-lifecycle.md#d-image-generated-output-replay) and [tool image references](../units/images.md#d-tool-result-image-reference).
@@ -74,13 +79,14 @@ Draft and timeline attachments use a grid plus compact FILE references at author
 
 `send_file` explicitly prepares and delivers an existing file. Its optional Node selects the source, not the destination Channel's filesystem. Remote source bytes are prepared in Main's delivery cache; the receipt records source provenance and the actual Main download resource. Changing Session Node later must not reroute that download. Destination Session and exact Channel target are mutually exclusive; omission uses the caller Session. File preparation alone is not successful delivery, though WebUI's supported download fallback can supply the deliverable without a Channel-native file send.
 
-Successful deliveries addressed to the current Session or its exact WebUI target appear in a reply-file grid outside process disclosure. Ordinary file writes, failures, model-authored links, and deliveries elsewhere do not qualify. Delivery IDs deduplicate replay, not filenames. The UI reconstructs from loaded receipts without adding messages or fetching all history; this is not an immutable file store, so a later missing source/cache file can make a download unavailable. See [file delivery](../units/shared-file-delivery.md) and [reply-file qualification](../threads/webui-attachment-presentation.md#d-reply-file-deliveries).
+Successful deliveries addressed to the current Session or its exact WebUI target appear in a reply-file grid outside process disclosure. Ordinary file writes, failures, model-authored links, and deliveries elsewhere do not qualify. Delivery IDs deduplicate replay, not filenames. The UI reconstructs from loaded receipts without adding messages or fetching all history; this is not an immutable file store, so a later missing source/cache file can make a download unavailable. Without master the delivered file is a copy in the receiving Agent's store, kept until deleted through `@agent`. See [file delivery](../units/shared-file-delivery.md) and [reply-file qualification](../threads/webui-attachment-presentation.md#d-reply-file-deliveries).
 
 ### Resource-bound browser downloads
 
 | Resource/action | Authorization boundary |
 | --- | --- |
 | Filesystem signature issuance / unsigned download | Administrator-only; path must be absolute and name a file. A scoped identity cannot mint arbitrary-path grants. |
+| Agent-store file issuance / unsigned download (no master) | Administrator-only; the Agent name and store path must name a file. A scoped identity can't read or mint grants for Agent files. |
 | Global blob signature issuance | Administrator-only. Global blob reads accept administrator authority or a valid resource signature. |
 | Session blob signature issuance / unsigned read | Administrator Session access, or scoped WebUI Session access with a committed active reference or sequence-proven effective Archive reference. A scoped caller's knowledge of a blob ID alone is insufficient. |
 | Native browser download from a signed URL | A short-lived resource grant for GET/HEAD, not a new login, general API token, or right to mint further grants. |

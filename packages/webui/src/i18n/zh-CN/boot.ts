@@ -3,6 +3,7 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'boot.loading': '正在加载 Foxwarm',
+  'boot.openingSpace': '正在打开你的空间…',
   'boot.failedTitle': 'Foxwarm 无法加载',
   'boot.updateTitle': '有新版本可用',
   'boot.partialTitle': '部分功能无法加载',

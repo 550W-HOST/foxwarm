@@ -49,11 +49,13 @@ public sealed record ResponsesClientOptions(
     internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
     internal string? ProviderPromptCacheKey { get; init; }
     internal Func<JsonNode, Task>? AttemptPrepared { get; init; }
+    internal Action<JsonObject>? ReportPlatformUsage { get; init; }
     internal bool TraceWireResult { get; init; }
     internal JsonObject? WebSearch { get; init; }
     internal JsonObject? ImageGeneration { get; init; }
     internal bool ImageGenerationOnly { get; init; }
     internal Foxwarm.Images.ImageBlobStore? Images { get; init; }
+    internal RequestSizeDiagnostics.WireSize? WireSize { get; init; }
     public Uri ResponsesUri =>
         new($"{BaseUri.ToString().TrimEnd('/')}/responses", UriKind.Absolute);
 }
@@ -194,6 +196,7 @@ public static partial class ResponsesRequestSerializer
                 if (
                     role == "assistant"
                     && outputItem is not null
+                    && !ProviderImageParts.IsBudgetOmitted(part)
                     && (compatibility ?? ModelHistoryCompatibility.Exact).Matches(
                         sourceModelId,
                         concreteModelId
@@ -645,7 +648,7 @@ public static class ResponsesCanonicalConverter
             ["modelId"] = concreteModelId,
             ["llmRequestTiming"] = BuildTiming(completedAt, durationMs),
         };
-        if (BuildUsage(response["usage"] as JsonObject) is { } usage)
+        if (ResponseUsage(response) is { } usage)
             meta["usage"] = usage;
         return new JsonObject
         {
@@ -653,6 +656,34 @@ public static class ResponsesCanonicalConverter
             ["parts"] = parts,
             ["__meta"] = meta,
         };
+    }
+
+    internal static JsonObject? ResponseUsage(JsonObject response)
+    {
+        var usage = BuildUsage(response["usage"] as JsonObject);
+        if (response["tool_usage"] is not JsonObject tools) return usage;
+
+        // Hosted tool usage is separate from the conversation model's tokens. A failed
+        // response can report it even without reporting base model usage.
+        usage ??= new JsonObject { ["inputTokens"] = 0, ["cachedTokens"] = 0, ["outputTokens"] = 0 };
+        if (Number(tools["web_search"]?["num_requests"]) is { } calls) usage["webSearchRequests"] = calls;
+        if (tools["image_gen"] is JsonObject image)
+        {
+            var counts = new JsonObject();
+            void Copy(JsonNode? field, string name)
+            {
+                if (Number(field) is { } count) counts[name] = count;
+            }
+            Copy(image["input_tokens_details"]?["text_tokens"], "textInput");
+            Copy(image["input_tokens_details"]?["image_tokens"], "imageInput");
+            Copy(image["cached_tokens"], "cachedInput");
+            Copy(image["cached_tokens_details"]?["cached_text_tokens"], "cachedTextInput");
+            Copy(image["cached_tokens_details"]?["cached_image_tokens"], "cachedImageInput");
+            Copy(image["output_tokens_details"]?["image_tokens"] ?? image["output_tokens"], "imageOutput");
+            Copy(image["output_tokens_details"]?["text_tokens"], "textOutput");
+            usage["imageGenerationTokens"] = counts;
+        }
+        return usage;
     }
 
     internal static JsonObject? BuildUsage(JsonObject? usage)
@@ -669,6 +700,15 @@ public static class ResponsesCanonicalConverter
         };
         if (Number(usage["output_tokens_details"]?["reasoning_tokens"]) is { } reasoning)
             result["reasoningTokens"] = reasoning;
+        if (usage["input_tokens_details"] is JsonObject details)
+        {
+            if (Number(details["cache_write_tokens"]) is { } total) result["cacheWriteTokens"] = total;
+            if (details["cache_write_tokens_details"] is JsonObject writes)
+            {
+                if (Number(writes["ttl_30m_tokens"]) is { } shortTtl) result["cacheWrite30mTokens"] = shortTtl;
+                if (Number(writes["ttl_12h_tokens"]) is { } longTtl) result["cacheWrite12hTokens"] = longTtl;
+            }
+        }
         return result;
     }
 

@@ -2,7 +2,7 @@ import { t } from '../i18n/core'
 import { getMessageStableKey } from '../chatViewportState'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
 import { getPartWebSearchAction, getPartWebSearchOutputItem } from '../webSearchAction'
-import { parseFoxwarmMetadataLine, type FunctionCall, type FunctionResponse, type Message } from './chatShared'
+import { getLlmErrorMessageDetails, parseFoxwarmMetadataLine, type FunctionCall, type FunctionResponse, type Message } from './chatShared'
 import { ctlAsUnified } from '../ctlCall'
 
 const argsObject = (value: unknown): Record<string, any> | undefined => {
@@ -24,8 +24,33 @@ const target = (original: FunctionCall) => {
   }
 }
 
-/** One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment. */
-export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages) {
+/**
+ * The Node an Activity's own tool calls moved the Session to, or null. Main records
+ * `__meta.placementBefore` only on a top-level call after which the Session is on another Node
+ * (`placementAfter`): a Node selection in any form, including one inside a ToolScript. A repeated
+ * or failed selection records nothing. Moving away and back within the Activity is no move; a
+ * move to no Node (a runtime without master) isn't shown.
+ */
+export function activityNodeSwitch(messages: readonly Message[]): string | null {
+  let first = true
+  let from: string | undefined
+  let to: string | undefined
+  for (const message of messages) {
+    for (const part of message.parts) {
+      const meta = part.functionResponse?.__meta
+      if (!meta?.placementBefore) continue
+      if (first) { from = meta.placementBefore.node; first = false }
+      to = meta.placementAfter?.node
+    }
+  }
+  return to && to !== from ? to : null
+}
+
+/**
+ * One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment.
+ * `plain` (Simple mode) counts calls as steps and leaves out child Sessions and messages, which that mode doesn't show.
+ */
+export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages, plain = false) {
   const calls = new Map<string, FunctionCall>()
   const countedCalls = new Set<string>()
   const countedCallObjects = new WeakSet<FunctionCall>()
@@ -61,6 +86,7 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
   }
 
   return (activity: readonly Message[]): string => {
+    let requestFailed = false
     let called = 0
     let created = 0
     let sent = 0
@@ -76,6 +102,7 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
     }
     for (const message of activity) {
       if (!isCommittedHistoryMessage(message) || message.__meta?.queuedPreview) continue
+      if (message.__meta?.retry?.final === true && getLlmErrorMessageDetails(message)) requestFailed = true
       if (message.role === 'user') {
         const communication = message.parts.some(part => {
           const tag = parseFoxwarmMetadataLine(part.system || part.text || '')
@@ -138,7 +165,9 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
       }
     }
     const facts: string[] = []
-    if (called) facts.push(t('timeline.activity.calls', { count: called }))
+    if (requestFailed) facts.push(t('runtimeStatus.failed'))
+    if (called) facts.push(t(plain ? 'timeline.activity.steps' : 'timeline.activity.calls', { count: called }))
+    if (plain) return facts.join(' · ') || t('timeline.activity.label')
     if (created) facts.push(t('timeline.activity.childSessions', { count: created }))
     if (sent) facts.push(t('timeline.activity.sent', { count: sent }))
     if (received) facts.push(t('timeline.activity.received', { count: received }))

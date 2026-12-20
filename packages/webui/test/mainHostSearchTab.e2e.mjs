@@ -5,13 +5,14 @@
 // searches the same way with compact hits; the Sessions page's search button leads to it. Simple
 // mode finds topics by name and searches the conversations of every topic. Message search
 // results and `B#` windows come from the page-level stand-in in globalSearchHelpers.mjs (the
-// routes have backend tests). Screenshots go to GLOBAL_SEARCH_SCREENSHOT_DIR when it is set.
+// routes have backend tests). Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHostFixture } from './mainHostFixture.mjs'
+import { createHostFixture, until } from './mainHostFixture.mjs'
 import { INPUT, chatOpen, closed, delay, openPalette, revealed, seedSessions, shot as capture, standIn, typeQuery, zhDark } from './globalSearchHelpers.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.GLOBAL_SEARCH_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const shot = (page, name) => capture(page, shots, name)
 const VIEW = '[data-history-search-view]'
 const visibleView = `${VIEW}:not([hidden])`
@@ -145,9 +146,19 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await typeQuery(page, 'B#1')
     await page.waitForSelector('[data-global-search-row="reference"]')
     assert.match(await page.$eval('[data-global-search-row="reference"]', row => row.textContent), /B#1 in Long conversation/)
+    // Revealing a row in the visible preview must not stage another navigation:
+    // a late bootstrap could overwrite the next hash before hashchange is delivered.
+    const bootstraps = []
+    const recordBootstrap = request => {
+      const url = new URL(request.url())
+      if (url.pathname === `/api/sessions/${encodeURIComponent(long)}/history` && url.searchParams.has('tail')) bootstraps.push(url.href)
+    }
+    page.on('request', recordBootstrap)
     await page.keyboard.press('Enter')
     await closed(page)
     await revealed(page, long, 'ORIGINAL-120:')
+    page.off('request', recordBootstrap)
+    assert.deepEqual(bootstraps, [])
 
     // A History tab saved before keeps opening, now as Search.
     await page.evaluate(() => { location.hash = '#tab/history%3Atab_legacy' })
@@ -347,7 +358,7 @@ test('Simple mode finds topics by name and searches the conversations of every t
     // The header button opens the topic search: no IDs, Agents or references.
     await page.click('[data-simple-search]')
     await page.waitForSelector(`${INPUT}[data-global-search-variant="simple"]`)
-    assert.equal(await page.$eval(INPUT, input => input.placeholder), 'Search topics and conversations')
+    assert.equal(await page.$eval(INPUT, input => input.placeholder), 'Search topics, conversations and settings')
     await page.keyboard.type('invoice')
     // Topics by name: the archived digest and the child Session under release aren't topics.
     await page.waitForSelector('[data-global-search-group="sessions"] [data-global-search-row="session"]')
@@ -402,6 +413,40 @@ test('Simple mode finds topics by name and searches the conversations of every t
     // The conversation stays at its latest messages.
     await page.waitForFunction(() => !document.querySelector('[data-simple-app] [data-chat-scroll-button="bottom"]'), { timeout: 5000 })
     await shot(page, 'simple-mode-message-gone-light-en')
+    assert.deepEqual(errors, [])
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('with message search down a submit sends nothing; once it is back the same tab searches', async () => {
+  const fixture = await createHostFixture('search-recovers', { onPage: page => page.evaluateOnNewDocument(standIn) })
+  const errors = []
+  try {
+    await seedSessions(fixture)
+    const page = await fixture.openApp()
+    page.on('pageerror', error => errors.push(error.message))
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.waitForSelector('[data-global-search-field]')
+    await page.evaluate(() => { window.__searchState = 'unavailable'; window.__fullResults = [] })
+
+    // Alt+Enter submits in the new tab while search is down: no request, a localized line.
+    await openPalette(page)
+    await typeQuery(page, 'invoice')
+    await page.keyboard.down('Alt'); await page.keyboard.press('Enter'); await page.keyboard.up('Alt')
+    await closed(page)
+    await page.waitForFunction(view => [...document.querySelectorAll(view)].some(element => element.textContent.includes('Message search is unavailable right now. Try again later.')), { timeout: 10_000 }, VIEW)
+    assert.deepEqual(await page.evaluate(() => window.__historySearches), [])
+
+    // Search is back: Enter in the same tab searches.
+    await page.evaluate(() => { window.__searchState = 'ready' })
+    await typeInSearch(page, 'invoice rounding')
+    await page.keyboard.press('Enter')
+    await until(async () => (await page.evaluate(() => window.__historySearches.length)) === 1, 'the search after search came back', 10_000)
+    assert.match(await lastUrl(page, '__historySearches'), /query=invoice(\+|%20)rounding/)
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()

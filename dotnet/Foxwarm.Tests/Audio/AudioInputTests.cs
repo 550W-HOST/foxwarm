@@ -8,6 +8,7 @@ using Foxwarm.Tools;
 namespace Foxwarm.Tests;
 
 // Audio through the real ingress, persistence, hydration and serializers, against fake providers.
+[Trait("Backend", "neutral")]
 public sealed class AudioInputTests
 {
     private const string Model = "gpt-6.3-astra";
@@ -176,13 +177,13 @@ public sealed class AudioInputTests
         Assert.Equal("audio/ogg", clip["audioRef"]!["mimeType"]!.GetValue<string>());
         Assert.Equal(voice, await f.Manager.Images.ReadAudioAsync(clip["audioRef"]!.AsObject()));
         Assert.Contains(
-            "foxwarm-audio name=\"telegram-voice-v1.ogg\"",
+            "<foxwarm-audio name=\"telegram-voice-v1.ogg\"",
             string.Join("", queued[0].Parts!.Select(part => SessionWait.Text(part["text"])))
         );
         // Video is saved and named as an ordinary file; nothing of it is heard.
         Assert.DoesNotContain(queued[1].Parts!, part => part["audioRef"] is not null);
         Assert.Contains(
-            "foxwarm-file name=\"telegram-video-note-n1.mp4\"",
+            "<foxwarm-file name=\"telegram-video-note-n1.mp4\"",
             string.Join(
                 "",
                 queued[1].Parts!.Select(part => SessionWait.Text(part["text"] ?? part["system"]))
@@ -196,6 +197,7 @@ public sealed class AudioInputTests
             .SelectMany(item => Blocks(item["content"]))
             .ToArray();
         var audio = Array.FindIndex(blocks, block => Type(block) == "input_audio");
+        Assert.Contains(blocks, block => SessionWait.Text(block["text"])?.Contains("<foxwarm-audio name=\"telegram-voice-v1.ogg\"") == true);
         Assert.True(audio > 0, body.ToJsonString());
         Assert.Equal(
             "data:audio/ogg;base64," + Convert.ToBase64String(voice),
@@ -590,13 +592,11 @@ public sealed class AudioInputTests
         Assert.Equal(2, clips.Length);
         Assert.Equal("budget", clips[0]["audioRef"]!["omitted"]!.GetValue<string>());
         Assert.Null(clips[1]["audioRef"]!["omitted"]);
-        var authority = await File.ReadAllTextAsync(
-            Path.Combine(temp.Path, "data", "state", "sessions", owner.Id + ".json")
-        );
+        var authority = (await manager.Storage.Authority.ReadRawAsync(owner.Id))!.Document!;
         Assert.Single(
             System.Text.RegularExpressions.Regex.Matches(
-                authority,
-                "\"omitted\"\\s*:\\s*\"budget\""
+                authority.ToJsonString(),
+                "\"omitted\":\"budget\""
             )
         );
         // Archive keeps the clip as it arrived.

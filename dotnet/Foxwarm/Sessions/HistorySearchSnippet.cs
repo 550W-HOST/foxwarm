@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Vector;
 
 namespace Foxwarm.Sessions;
@@ -8,8 +9,8 @@ namespace Foxwarm.Sessions;
 /// <summary>
 /// A short plain-text excerpt of a History search hit, for result lists that don't render the
 /// message (global search), and who wrote it: a person, the assistant or another source. One
-/// rule for every hit: the words people and the assistant wrote (no reasoning, tool calls or
-/// tool output, no framing tags), whitespace collapsed, starting a little before the first
+/// rule for every hit: the words people and the assistant wrote (no reasoning, tool calls,
+/// tool output or event reports, no framing tags), whitespace collapsed, starting a little before the first
 /// query token, at most <see cref="Length"/> text elements including ellipses. A message with
 /// no such words has an empty snippet.
 /// </summary>
@@ -44,11 +45,39 @@ internal static class HistorySearchSnippet
     /// </summary>
     internal static JsonObject ForIndexedText(string text, string query)
     {
-        var words = text.Split('\n')
-            .Where(line =>
-                !line.StartsWith("[call:", StringComparison.Ordinal)
-                && !line.StartsWith("[tool:", StringComparison.Ordinal)
-            );
+        var words = new List<string>();
+        var inEvent = false;
+        foreach (var line in text.Split('\n'))
+        {
+            // The index writes a message as `[role] first line`, its later lines as `> line`.
+            var content = line;
+            var role = IndexedRole.Match(content);
+            if (role.Success)
+            {
+                inEvent = false;
+                content = content[role.Length..];
+            }
+            else if (content.StartsWith("> ", StringComparison.Ordinal))
+                content = content[2..];
+            if (content.StartsWith("[system] ", StringComparison.Ordinal))
+                content = content["[system] ".Length..];
+            if (Event(content))
+            {
+                inEvent = !content.Contains("</foxwarm-system>", StringComparison.Ordinal);
+                continue;
+            }
+            if (inEvent)
+            {
+                inEvent = !content.Contains("</foxwarm-system>", StringComparison.Ordinal);
+                continue;
+            }
+            if (
+                content.StartsWith("[call:", StringComparison.Ordinal)
+                || content.StartsWith("[tool:", StringComparison.Ordinal)
+            )
+                continue;
+            words.Add(line);
+        }
         return new()
         {
             ["text"] = Around(Collapse(string.Join(' ', words)), query),
@@ -56,13 +85,34 @@ internal static class HistorySearchSnippet
         };
     }
 
-    internal static string Speaker(JsonObject message)
+    private static readonly Regex IndexedRole = new(
+        "^\\[[a-z]+\\] ",
+        RegexOptions.CultureInvariant
+    );
+
+    // An event report's opening: a finished command, script or transfer, a wait ending.
+    private static bool Event(string text) =>
+        SessionSequenceProjection.ParseWrapper(text) is { Tag: "foxwarm-system" } wrapper
+        && wrapper.Attributes.GetValueOrDefault("kind") == "event";
+
+    /// <summary>
+    /// Whether a message has words a person or the assistant wrote, so a snippet of it reads
+    /// as conversation: not a tool call or result, an event report or other framing.
+    /// </summary>
+    internal static bool Readable(JsonObject message, long seq) =>
+        message["__meta"]?["contextBlock"] is not JsonObject
+        && Speaker(message, seq) is "user" or "assistant"
+        && Words(message).Length > 0;
+
+    internal static string Speaker(JsonObject message) =>
+        Speaker(message, (long)(SessionWait.Number(message["__meta"]?["seq"]) ?? 0));
+
+    private static string Speaker(JsonObject message, long seq)
     {
         if (SessionWait.Text(message["role"]) == "model")
             return "assistant";
         if (SessionWait.Text(message["role"]) != "user")
             return "other";
-        var seq = (long)(SessionWait.Number(message["__meta"]?["seq"]) ?? 0);
         return
             TurnInitiator.FromInput(seq, message)?.Kind is "administrator" or "identity" or "user"
             ? "user"
@@ -82,11 +132,27 @@ internal static class HistorySearchSnippet
             )
                 continue;
             var value = SessionWait.Text(part["text"]);
+            // Older history kept a whole event wrapper as the text of an input message.
+            if (
+                value is not null
+                && SessionWait.Text(message["role"]) == "user"
+                && value.TrimEnd().EndsWith("</foxwarm-system>", StringComparison.Ordinal)
+                && Event(value)
+            )
+                continue;
             if (SessionWait.Text(part["system"]) is { } system)
                 value =
-                    SessionSequenceProjection.ParseWrapper(system) is { } wrapper ? wrapper.Body
-                    : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal) ? null
-                    : system;
+                    // An event (a finished command, script or transfer, a wait ending) reports
+                    // output nobody wrote.
+                    SessionSequenceProjection.ParseWrapper(system)
+                        is { } wrapper
+                        ? wrapper.Tag == "foxwarm-system"
+                        && wrapper.Attributes.GetValueOrDefault("kind") == "event"
+                            ? null
+                            : wrapper.Body
+                        : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal)
+                            ? null
+                            : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
             text.Append(' ').Append(value);

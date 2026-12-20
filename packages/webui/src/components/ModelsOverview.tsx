@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   Code2,
   KeyRound,
   Loader2,
+  Plug,
   Plus,
   Settings2,
   Trash2,
@@ -18,7 +19,7 @@ import {
   extractHostDisplay,
   formatPricingCompact,
   formatTokenCount,
-  maskApiKey,
+  hasConnectionOverride,
   type EffectiveEffort,
   type EffectiveModelLeaf,
   type EffectivePreview,
@@ -29,14 +30,27 @@ import {
   type PricingNote,
   type RedundantSetting,
 } from '../setupModels'
-import { modelFieldClass, modelInlineFieldClass, ModelDialog, ServiceAvatar, useModelFormatters } from './modelUiHelpers'
-import Select, { type SelectOption } from './Select'
+import { ModelFamilyMark, ServiceMark } from './BrandMarks'
+import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
 type ConnectionState =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'ok'; detail?: string }
+  /** Connected, but the service's model list leaves out some of this provider's models. */
+  | { kind: 'notListed'; detail: string }
   | { kind: 'error'; message: string }
+
+/**
+ * A provider's last check, bound to the connection it checked (`connection`, see `connectionOf`)
+ * and to its request, so a changed connection shows Not checked and a superseded response is
+ * dropped. A listing keeps the listed IDs, compared with the provider's current models when shown.
+ */
+type ConnectionCheck = {
+  connection: string
+  request: number
+  result: { kind: 'checking' } | { kind: 'listed'; ids: string[] } | { kind: 'tested' } | { kind: 'error'; message: string }
+}
 
 interface ModelsOverviewProps {
   outline: ModelsYamlOutline
@@ -53,20 +67,17 @@ interface ModelsOverviewProps {
   onOpenProviderSettings: (providerKey: string) => void
   onSelectModel: (leafKey: string) => void
   onRemoveModel: (providerKey: string, modelId: string) => void
-  onChangeDefaultModel: (modelKey: string) => void
-  onChangeAdvisorModel: (modelKey: string | null) => void
-  onSetAlias: (aliasKey: string, targetKey: string) => void
-  onRemoveAlias: (aliasKey: string) => void
+  /** The shared default model and aliases card, placed after the providers. */
+  keysCard: ReactNode
   onApplyCleanup: (items: readonly RedundantSetting[]) => Promise<boolean>
   onRemovePricingNote: (note: PricingNote) => void
+  /** Platform models have allowance left this week, so the tenant's own providers are optional. */
+  platformModels?: boolean
 }
 
-// Bare one-model provider keys and values outside the current preview remain selectable.
-function withCurrent(options: SelectOption[], value: string) {
-  return value && !options.some((option) => option.value === value) ? [{ value, label: value }, ...options] : options
-}
 
-const VALID_ALIAS_NAME = /^[A-Za-z0-9._-]+$/
+/** Pane width below which a provider's models show as cards. */
+const MODEL_TABLE_MIN_WIDTH = 620
 
 export default function ModelsOverview({
   outline,
@@ -83,24 +94,31 @@ export default function ModelsOverview({
   onOpenProviderSettings,
   onSelectModel,
   onRemoveModel,
-  onChangeDefaultModel,
-  onChangeAdvisorModel,
-  onSetAlias,
-  onRemoveAlias,
+  keysCard,
   onApplyCleanup,
   onRemovePricingNote,
+  platformModels = false,
 }: ModelsOverviewProps) {
   const { t } = useI18n()
   const { protocolLabel, formatEffortRange, formatInputModalities, sourceLabel } = useModelFormatters()
 
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
-  const [connStatus, setConnStatus] = useState<Record<string, ConnectionState>>({})
+  const [connChecks, setConnChecks] = useState<Record<string, ConnectionCheck>>({})
+  const checkRequest = useRef(0)
+  // Below this width the model table becomes a card list, so nothing scrolls sideways.
+  const root = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const element = root.current
+    if (!element) return
+    setWidth(element.getBoundingClientRect().width)
+    const observer = new ResizeObserver((entries) => { const next = entries[0].contentRect.width; if (next > 0) setWidth(next) })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [outline.ok])
+  const narrow = width > 0 && width < MODEL_TABLE_MIN_WIDTH
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [selectedRedundant, setSelectedRedundant] = useState<Record<string, boolean>>({})
-  const [addingAlias, setAddingAlias] = useState(false)
-  const [newAliasName, setNewAliasName] = useState('')
-  const [newAliasTarget, setNewAliasTarget] = useState('')
-  const [aliasError, setAliasError] = useState<string | null>(null)
 
   const servicesById = useMemo(() => new Map(services.map((s) => [s.id, s])), [services])
 
@@ -113,40 +131,6 @@ export default function ModelsOverview({
     }
     return map
   }, [effective])
-
-  // Keep equal model IDs from different providers distinguishable in the flat Select list.
-  const concreteOptions = useMemo(() => {
-    if (!outline.ok) return []
-    return outline.providerOrder.flatMap((key) => {
-      const leaves = leavesByProvider.get(key)
-      if (leaves?.length) {
-        return leaves.map((leaf) => ({
-          value: leaf.key,
-          label: leaf.displayName && leaf.displayName !== leaf.modelId
-            ? `${leaf.key} · ${leaf.displayName}` : leaf.key,
-        }))
-      }
-      return outline.providers[key].modelIds.map((id) => ({ value: `${key}/${id}`, label: `${key}/${id}` }))
-    })
-  }, [leavesByProvider, outline])
-
-  // Only the default picker accepts aliases and virtual routes.
-  const defaultOptions = useMemo(() => {
-    const options = [...concreteOptions]
-    if (!outline.ok) return options
-    if (outline.advisorTarget) options.push({ value: 'advisor', label: `advisor → ${outline.advisorTarget}` })
-    for (const alias of outline.aliases) {
-      options.push({ value: alias.key, label: `${alias.key} → ${alias.target}` })
-    }
-    for (const route of outline.otherEntries) {
-      if (route.kind !== 'virtual') continue
-      const kind = route.virtualType === 'session-hash' ? t('setup.models.sessionHashRoute') : t('setup.models.failoverRoute')
-      options.push({ value: route.key, label: `${route.key} (${kind})` })
-    }
-    return withCurrent(options, outline.defaultModel)
-  }, [concreteOptions, outline, t])
-
-  const firstOptionValue = concreteOptions[0]?.value ?? ''
 
   if (!outline.ok) {
     return (
@@ -180,18 +164,50 @@ export default function ModelsOverview({
     setExpandedProviders((prev) => ({ ...prev, [pKey]: !current }))
   }
 
-  const runTestConnection = async (pKey: string) => {
+  // The connection a check reaches, as one comparable string: the resolved endpoint, the key and
+  // headers as written, and for a service that can't list models, the model the test request uses.
+  const connectionOf = (pKey: string) => {
     const raw = outline.providers[pKey]
     const eff = effective?.providers[pKey]
-    // Require a fresh /effective preview so Test never mixes an older resolved endpoint with newer raw YAML.
-    if (!raw || !effectiveCurrent || !eff || eff.kind !== 'concrete') return
-    setConnStatus((prev) => ({ ...prev, [pKey]: { kind: 'checking' } }))
-    try {
-      const svcId = eff.serviceDeclared
-      const svc = svcId ? servicesById.get(svcId) : eff.service ? servicesById.get(eff.service) : null
-      const resolvedType = eff.providerType
-      const canList = svc ? svc.listModels : true
+    if (!raw || !eff || eff.kind !== 'concrete') return null
+    const svcId = eff.serviceDeclared
+    const svc = svcId ? servicesById.get(svcId) : eff.service ? servicesById.get(eff.service) : null
+    const canList = svc ? svc.listModels : true
+    const key = JSON.stringify([svcId ?? null, eff.service ?? null, eff.providerType ?? null, eff.baseUrl ?? null,
+      raw.apiKey ?? null, raw.extraHeaders ?? null, canList ? null : raw.modelIds[0] ?? null])
+    return { raw, eff, svcId, canList, key }
+  }
 
+  // Listing checks the endpoint and key, not each model. Name the provider's current models the
+  // list leaves out (a typo, or a model this key can't use); models with their own connection are
+  // reached elsewhere and have their own Test.
+  const connectionState = (pKey: string): ConnectionState => {
+    const check = connChecks[pKey]
+    if (!check || check.connection !== connectionOf(pKey)?.key) return { kind: 'idle' }
+    const result = check.result
+    if (result.kind === 'checking' || result.kind === 'error') return result
+    if (result.kind === 'tested') return { kind: 'ok', detail: t('setup.models.testSucceeded') }
+    const listed = new Set(result.ids)
+    const missing = [...new Set((leavesByProvider.get(pKey) ?? [])
+      .filter((leaf) => !hasConnectionOverride(outline.modelConnections[leaf.key]))
+      .map((leaf) => leaf.upstreamModelId || leaf.modelId))]
+      .filter((id) => !listed.has(id))
+    return missing.length > 0
+      ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: t('setup.models.modelsCount', { count: result.ids.length }), models: missing.join(', ') }) }
+      : { kind: 'ok', detail: t('setup.models.add.connectedListed', { count: result.ids.length }) }
+  }
+
+  const runTestConnection = async (pKey: string) => {
+    const target = connectionOf(pKey)
+    // Require a fresh /effective preview so Test never mixes an older resolved endpoint with newer raw YAML.
+    if (!target || !effectiveCurrent) return
+    const { raw, eff, svcId, canList } = target
+    const request = ++checkRequest.current
+    const settle = (result: ConnectionCheck['result']) =>
+      setConnChecks((prev) => (prev[pKey]?.request === request ? { ...prev, [pKey]: { ...prev[pKey], result } } : prev))
+    setConnChecks((prev) => ({ ...prev, [pKey]: { connection: target.key, request, result: { kind: 'checking' } } }))
+    try {
+      const resolvedType = eff.providerType
       if (canList) {
         const body: Record<string, unknown> = { providerKey: pKey }
         if (svcId) {
@@ -211,12 +227,12 @@ export default function ModelsOverview({
           body: JSON.stringify(body),
         })
         const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || `Connection failed (${res.status})`)
-        const count = Array.isArray(data.models) ? data.models.length : 0
-        setConnStatus((prev) => ({
-          ...prev,
-          [pKey]: { kind: 'ok', detail: t('setup.models.add.connectedListed', { count }) },
-        }))
+        if (!res.ok) throw new Error(data.error || t('setup.error.connection', { status: res.status }))
+        const listed: unknown[] = Array.isArray(data.models) ? data.models : []
+        const ids = listed
+          .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))
+          .filter((id): id is string => typeof id === 'string')
+        settle({ kind: 'listed', ids })
       } else {
         const firstModel = raw.modelIds[0]
         if (!firstModel) throw new Error(t('setup.models.noModelsInProvider'))
@@ -242,18 +258,12 @@ export default function ModelsOverview({
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok || data.success === false) {
-          throw new Error(data.error || `Connection failed (${res.status})`)
+          throw new Error(data.error || t('setup.error.connection', { status: res.status }))
         }
-        setConnStatus((prev) => ({
-          ...prev,
-          [pKey]: { kind: 'ok', detail: t('setup.models.testSucceeded') },
-        }))
+        settle({ kind: 'tested' })
       }
     } catch (err) {
-      setConnStatus((prev) => ({
-        ...prev,
-        [pKey]: { kind: 'error', message: err instanceof Error ? err.message : String(err) },
-      }))
+      settle({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -290,26 +300,6 @@ export default function ModelsOverview({
     (item) => isRedundantEditable(item) && selectedRedundant[redundantId(item)] !== false
   )
 
-  const handleAddAliasSubmit = () => {
-    const name = newAliasName.trim()
-    if (!name || !VALID_ALIAS_NAME.test(name)) {
-      setAliasError(t('setup.models.aliasInvalid'))
-      return
-    }
-    const usedNames = new Set([...outline.allEntryKeys, 'advisor'])
-    if (usedNames.has(name)) {
-      setAliasError(t('setup.models.aliasDuplicate'))
-      return
-    }
-    const target = newAliasTarget || firstOptionValue
-    if (!target) return
-    onSetAlias(name, target)
-    setNewAliasName('')
-    setNewAliasTarget('')
-    setAliasError(null)
-    setAddingAlias(false)
-  }
-
   const cellClass = (source: string | undefined) => {
     if (source === 'model' || source === 'provider' || source === 'defaults' || source === 'app') {
       return 'font-medium text-fw-text-strong'
@@ -330,13 +320,135 @@ export default function ModelsOverview({
     </span>
   )
 
+  // One model's name, details and values, shared by the table and the narrow card list.
+  const modelView = (pKey: string, leaf: EffectiveModelLeaf, count: number) => {
+    const ctx = leaf.fields.contextLimit
+    const out = leaf.fields.maxOutput
+    const effAllowed = leaf.fields['effort.allowed']
+    const effDefault = leaf.fields['effort.default']
+    const effLegacy = leaf.fields.effort
+    const effortAllowedList = Array.isArray(effAllowed?.value)
+      ? (effAllowed.value as string[])
+      : (effLegacy?.value as EffectiveEffort | undefined)?.allowed
+    const effortSource = isFileSet(effAllowed?.source)
+      ? effAllowed?.source
+      : isFileSet(effDefault?.source)
+        ? effDefault?.source
+        : effAllowed?.source ?? effLegacy?.source
+    const img = leaf.fields.imageInput
+    const aud = leaf.fields.audioInput
+    const price = leaf.fields.pricing
+    const priceVal = price?.value as EffectivePricing | null | undefined
+    const isDefault = leaf.key === effective?.defaultKey
+    const inputSource = isFileSet(img?.source)
+      ? img?.source
+      : isFileSet(aud?.source)
+        ? aud?.source
+        : img?.source ?? 'standard'
+    const conn = outline.modelConnections[leaf.key]
+    const ownConnection = hasConnectionOverride(conn)
+    const connectionProblem =
+      ownConnection && ((leaf.missingSecrets?.length ?? 0) > 0 || leaf.keyPlaceholder === true)
+    const hasCustomAliasId = leaf.upstreamModelId && leaf.upstreamModelId !== leaf.modelId
+    const primaryLabel = hasCustomAliasId ? leaf.modelId : leaf.displayName || leaf.modelId
+    const showAsMatch =
+      leaf.match.step !== 'none' &&
+      (hasCustomAliasId || (leaf.match.step !== 'exact' && leaf.match.name && leaf.match.name !== primaryLabel)) &&
+      Boolean(leaf.match.name)
+
+    const name = (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="relative font-medium text-fw-text-strong">
+          {/* Beside the first line of the name, however the name and badges wrap. */}
+          <ModelFamilyMark
+            modelId={leaf.upstreamModelId || leaf.modelId}
+            className="absolute -left-6 top-0"
+          />
+          {primaryLabel}
+        </span>
+        {isDefault && (
+          <span className="whitespace-nowrap rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
+            {t('setup.models.badge.default')}
+          </span>
+        )}
+        {leaf.match.step === 'none' && (
+          <span className="whitespace-nowrap rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
+            {t('setup.models.badge.noInfo')}
+          </span>
+        )}
+        {leaf.webSearch && <WebSearchBadge />}
+        {leaf.match.step === 'family' && leaf.match.name && (
+          <span className="whitespace-nowrap rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
+            {t('setup.models.badge.family', { family: leaf.match.name })}
+          </span>
+        )}
+      </div>
+    )
+    const detail = (
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-fw-text-muted">
+        <span>
+          <span className="font-mono">{leaf.upstreamModelId}</span>
+          {showAsMatch && (
+            <span> · {t('setup.models.asModel', { name: leaf.match.name! })}</span>
+          )}
+        </span>
+        {ownConnection && (
+          <span
+            data-model-connection={leaf.key}
+            title={t('setup.models.ownConnection')}
+            className={`inline-flex max-w-[16rem] items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+              connectionProblem
+                ? 'border-fw-warning-border bg-fw-warning-surface text-fw-warning'
+                : 'border-fw-border bg-fw-surface-sunken text-fw-text'
+            }`}
+          >
+            {connectionProblem ? (
+              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+            ) : conn?.baseUrl ? (
+              <Plug className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
+            ) : (
+              <KeyRound className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
+            )}
+            <span className="truncate">
+              {conn?.baseUrl
+                ? extractHostDisplay((effectiveCurrent && leaf.baseUrl) || conn.baseUrl)
+                : t('setup.models.ownKey')}
+            </span>
+          </span>
+        )}
+      </div>
+    )
+    const values = [
+      { key: 'context', label: t('setup.models.col.context'), value: renderCellValue(formatTokenCount(ctx?.value as number), ctx?.source) },
+      { key: 'output', label: t('setup.models.col.output'), value: renderCellValue(formatTokenCount(out?.value as number), out?.source) },
+      { key: 'effort', label: t('setup.models.col.effort'), value: renderCellValue(formatEffortRange(effortAllowedList), effortSource) },
+      { key: 'input', label: t('setup.models.col.input'), value: renderCellValue(formatInputModalities(Boolean(img?.value), Boolean(aud?.value)), inputSource) },
+      { key: 'price', label: t('setup.models.col.price'), value: renderCellValue(formatPricingCompact(priceVal), price?.source) },
+    ]
+    const remove = count > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
+      <button
+        type="button"
+        aria-label={t('setup.models.removeModel')}
+        title={t('setup.models.removeModel')}
+        onClick={(e) => {
+          e.stopPropagation()
+          onRemoveModel(pKey, leaf.modelId)
+        }}
+        className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    )
+    return { name, detail, values, remove }
+  }
+
   const redundantCount = effective?.redundant.length ?? 0
   const pricingNotesCount = effective?.pricingNotes?.length ?? 0
   const defaultsShadowingCount = effective?.defaultsShadowing.length ?? 0
   const showReviewBanner = effectiveCurrent && (redundantCount > 0 || pricingNotesCount > 0 || defaultsShadowingCount > 0)
 
   return (
-    <div data-models-overview className="mt-4 space-y-4">
+    <div ref={root} data-models-overview className="mt-4 space-y-4">
       {/* Effective preview error banner (e.g. validation error while editing) */}
       {effectiveError && (
         <div
@@ -416,8 +528,8 @@ export default function ModelsOverview({
         </div>
 
         {providerKeys.length === 0 ? (
-          <div className="px-4 py-8 text-center text-sm text-fw-text-muted">
-            <p>{t('setup.models.noProviders')}</p>
+          <div data-providers-empty className="px-4 py-8 text-center text-sm text-fw-text-muted">
+            <p>{t(platformModels ? 'platformModels.ownEmpty' : 'setup.models.noProviders')}</p>
             {outline.providersEditability.editable ? (
               <button
                 type="button"
@@ -453,8 +565,7 @@ export default function ModelsOverview({
               const leaves = leavesByProvider.get(pKey) ?? []
               const modelCount = leaves.length || raw.modelIds.length
               const expanded = isExpanded(pKey, idx)
-              const maskedKey = maskApiKey(raw.apiKey)
-              const status = connStatus[pKey] ?? { kind: 'idle' }
+              const status = connectionState(pKey)
               const missingSecrets = concrete?.missingSecrets ?? []
 
               const metaParts: string[] = []
@@ -472,8 +583,9 @@ export default function ModelsOverview({
                     onClick={() => toggleExpanded(pKey, expanded)}
                     className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition hover:bg-fw-hover/60"
                   >
-                    <ServiceAvatar serviceId={svcId} label={displayTitle} size="md" />
-                    <div className="min-w-0 flex-1">
+                    <ServiceMark serviceId={svcId} />
+                    {/* The title keeps a minimum width so the key and status wrap before it is truncated. */}
+                    <div className="min-w-0 grow basis-40">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-semibold text-fw-text-strong">{displayTitle}</span>
                         {svc && displayTitle !== svc.name && (
@@ -485,36 +597,10 @@ export default function ModelsOverview({
                       <div className="truncate text-xs text-fw-text-muted">{metaParts.join(' · ')}</div>
                     </div>
 
-                    {/* Key chip */}
-                    {missingSecrets.length > 0 ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-danger-border bg-fw-danger-surface px-2.5 py-0.5 text-xs text-fw-danger">
-                        <AlertTriangle className="h-3 w-3" />
-                        {t('setup.models.missingSecret', { names: missingSecrets.join(', ') })}
-                      </span>
-                    ) : maskedKey.kind === 'secret' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text">
-                        <KeyRound className="h-3 w-3 text-fw-text-muted" />
-                        {t('setup.models.secretKey', { name: maskedKey.text })}
-                      </span>
-                    ) : maskedKey.kind === 'placeholder' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-warning-border bg-fw-warning-surface px-2.5 py-0.5 text-xs text-fw-warning">
-                        <KeyRound className="h-3 w-3" />
-                        {t('setup.models.placeholderKey')}
-                      </span>
-                    ) : maskedKey.kind === 'key' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 font-mono text-xs text-fw-text">
-                        <KeyRound className="h-3 w-3 text-fw-text-muted" />
-                        {maskedKey.text}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface-sunken px-2.5 py-0.5 text-xs text-fw-text-muted">
-                        <KeyRound className="h-3 w-3" />
-                        {t('setup.models.noKey')}
-                      </span>
-                    )}
+                    <ApiKeyChip apiKey={raw.apiKey} missingSecrets={missingSecrets} />
 
                     {/* Connection status */}
-                    <span className="inline-flex min-w-24 items-center justify-end gap-1.5 text-xs text-fw-text-muted">
+                    <span className="ml-auto inline-flex min-w-24 items-center justify-end gap-1.5 text-xs text-fw-text-muted">
                       {status.kind === 'checking' && (
                         <>
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -525,6 +611,12 @@ export default function ModelsOverview({
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-success" />
                           <span className="text-fw-success">{t('setup.models.statusConnected')}</span>
+                        </>
+                      )}
+                      {status.kind === 'notListed' && (
+                        <>
+                          <span className="h-2 w-2 rounded-full bg-fw-warning" />
+                          <span className="text-fw-warning">{t('setup.models.statusNotListed')}</span>
                         </>
                       )}
                       {status.kind === 'error' && (
@@ -558,15 +650,42 @@ export default function ModelsOverview({
                           {status.detail}
                         </div>
                       )}
+                      {status.kind === 'notListed' && (
+                        <div data-provider-not-listed={pKey} className="mb-2 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-1.5 text-xs text-fw-warning">
+                          {status.detail}
+                        </div>
+                      )}
 
                       {leaves.length === 0 ? (
                         <div className="rounded-lg border border-fw-border bg-fw-surface px-4 py-4 text-xs text-fw-text-muted">
                           {t('setup.models.noModelsInProvider')}
                         </div>
+                      ) : narrow ? (
+                        <ul data-model-cards className="divide-y divide-fw-border overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface text-fw-control">
+                          {leaves.map((leaf) => {
+                            const view = modelView(pKey, leaf, leaves.length)
+                            return (
+                              <li key={leaf.key} data-model-row={leaf.key} onClick={() => onSelectModel(leaf.key)}
+                                className="flex cursor-pointer items-start gap-1 py-2.5 pl-9 pr-2 transition hover:bg-fw-hover/70">
+                                <div className="min-w-0 flex-1">
+                                  {view.name}{view.detail}
+                                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-fw-small">
+                                    {view.values.map((cell) => (
+                                      <span key={cell.key} className="inline-flex items-center gap-1 whitespace-nowrap">
+                                        {cell.key !== 'input' && <span className="text-fw-text-muted">{cell.label}</span>}{cell.value}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                                {view.remove}
+                              </li>
+                            )
+                          })}
+                        </ul>
                       ) : (
-                        <div className="overflow-x-auto rounded-lg border border-fw-border bg-fw-surface">
-                          <table className="w-full border-collapse text-left text-xs">
-                            <thead>
+                        <div className="overflow-x-auto rounded-fw-md border border-fw-border bg-fw-surface">
+                          <table className="w-full border-collapse text-left text-fw-control">
+                            <thead className="whitespace-nowrap">
                               <tr className="border-b border-fw-border bg-fw-surface-sunken/70 text-fw-text-muted">
                                 <th className="px-3 py-2 font-medium">{t('setup.models.col.model')}</th>
                                 <th className="px-3 py-2 font-medium">{t('setup.models.col.context')}</th>
@@ -579,36 +698,7 @@ export default function ModelsOverview({
                             </thead>
                             <tbody className="divide-y divide-fw-border">
                               {leaves.map((leaf) => {
-                                const ctx = leaf.fields.contextLimit
-                                const out = leaf.fields.maxOutput
-                                const effAllowed = leaf.fields['effort.allowed']
-                                const effDefault = leaf.fields['effort.default']
-                                const effLegacy = leaf.fields.effort
-                                const effortAllowedList = Array.isArray(effAllowed?.value)
-                                  ? (effAllowed.value as string[])
-                                  : (effLegacy?.value as EffectiveEffort | undefined)?.allowed
-                                const effortSource = isFileSet(effAllowed?.source)
-                                  ? effAllowed?.source
-                                  : isFileSet(effDefault?.source)
-                                    ? effDefault?.source
-                                    : effAllowed?.source ?? effLegacy?.source
-                                const img = leaf.fields.imageInput
-                                const aud = leaf.fields.audioInput
-                                const price = leaf.fields.pricing
-                                const priceVal = price?.value as EffectivePricing | null | undefined
-                                const isDefault = leaf.key === effective?.defaultKey
-                                const inputSource = isFileSet(img?.source)
-                                  ? img?.source
-                                  : isFileSet(aud?.source)
-                                    ? aud?.source
-                                    : img?.source ?? 'standard'
-                                const hasCustomAliasId = leaf.upstreamModelId && leaf.upstreamModelId !== leaf.modelId
-                                const primaryLabel = hasCustomAliasId ? leaf.modelId : leaf.displayName || leaf.modelId
-                                const showAsMatch =
-                                  leaf.match.step !== 'none' &&
-                                  (hasCustomAliasId || (leaf.match.step !== 'exact' && leaf.match.name && leaf.match.name !== primaryLabel)) &&
-                                  Boolean(leaf.match.name)
-
+                                const view = modelView(pKey, leaf, leaves.length)
                                 return (
                                   <tr
                                     key={leaf.key}
@@ -616,68 +706,11 @@ export default function ModelsOverview({
                                     onClick={() => onSelectModel(leaf.key)}
                                     className="cursor-pointer transition hover:bg-fw-hover/70"
                                   >
-                                    <td className="px-3 py-2.5">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="font-medium text-fw-text-strong">
-                                          {primaryLabel}
-                                        </span>
-                                        {isDefault && (
-                                          <span className="rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
-                                            {t('setup.models.badge.default')}
-                                          </span>
-                                        )}
-                                        {leaf.match.step === 'none' && (
-                                          <span className="rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
-                                            {t('setup.models.badge.noInfo')}
-                                          </span>
-                                        )}
-                                        {leaf.match.step === 'family' && leaf.match.name && (
-                                          <span className="rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
-                                            {t('setup.models.badge.family', { family: leaf.match.name })}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="mt-0.5 text-[11px] text-fw-text-muted">
-                                        <span className="font-mono">{leaf.upstreamModelId}</span>
-                                        {showAsMatch && (
-                                          <span> · {t('setup.models.asModel', { name: leaf.match.name! })}</span>
-                                        )}
-                                      </div>
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatTokenCount(ctx?.value as number), ctx?.source)}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatTokenCount(out?.value as number), out?.source)}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatEffortRange(effortAllowedList), effortSource)}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(
-                                        formatInputModalities(Boolean(img?.value), Boolean(aud?.value)),
-                                        inputSource
-                                      )}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatPricingCompact(priceVal), price?.source)}
-                                    </td>
-                                    <td className="px-2 py-2.5 text-right">
-                                      {leaves.length > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
-                                        <button
-                                          type="button"
-                                          aria-label={t('setup.models.removeModel')}
-                                          title={t('setup.models.removeModel')}
-                                          onClick={(e) => {
-                                            e.stopPropagation()
-                                            onRemoveModel(pKey, leaf.modelId)
-                                          }}
-                                          className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
-                                        >
-                                          <Trash2 className="h-3.5 w-3.5" />
-                                        </button>
-                                      )}
-                                    </td>
+                                    <td className="min-w-[13rem] py-2.5 pl-9 pr-3">{view.name}{view.detail}</td>
+                                    {view.values.map((cell) => (
+                                      <td key={cell.key} className="whitespace-nowrap px-3 py-2.5">{cell.value}</td>
+                                    ))}
+                                    <td className="px-2 py-2.5 text-right">{view.remove}</td>
                                   </tr>
                                 )
                               })}
@@ -752,157 +785,7 @@ export default function ModelsOverview({
         )}
       </div>
 
-      {/* Default model, Advisor & Aliases */}
-      {providerKeys.length > 0 && (
-        <div className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">
-          <div className="border-b border-fw-border px-4 py-3">
-            <h3 className="text-sm font-semibold text-fw-text-strong">{t('setup.models.keysTitle')}</h3>
-          </div>
-          <div className="space-y-4 p-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <label className="block">
-                <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.defaultModel')}</span>
-                <Select
-                  data-overview-default-model
-                  disabled={!outline.defaultEditability.editable}
-                  value={outline.defaultModel}
-                  onChange={onChangeDefaultModel}
-                  className={`${modelFieldClass} mt-1 w-full`}
-                  options={defaultOptions}
-                />
-                <span className="mt-1 block text-xs text-fw-text-muted">{t('setup.models.defaultHint')}</span>
-              </label>
-
-              <label className="block">
-                <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.advisor')}</span>
-                <Select
-                  data-overview-advisor-model
-                  disabled={outline.advisorConflict || !outline.advisorEditability.editable}
-                  value={outline.advisorTarget}
-                  onChange={(value) => onChangeAdvisorModel(value || null)}
-                  className={`${modelFieldClass} mt-1 w-full`}
-                  options={[
-                    { value: '', label: t('setup.models.advisorUnset') },
-                    ...withCurrent(concreteOptions, outline.advisorTarget),
-                  ]}
-                />
-                <span className={`mt-1 block text-xs ${outline.advisorConflict ? 'text-fw-warning' : 'text-fw-text-muted'}`}>
-                  {outline.advisorConflict ? t('setup.models.advisorConflict') : t('setup.models.advisorHint')}
-                </span>
-              </label>
-            </div>
-
-            {/* Aliases */}
-            <div className="border-t border-fw-border pt-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-medium text-fw-text-strong">{t('setup.models.aliases')}</div>
-                  <div className="text-xs text-fw-text-muted">{t('setup.models.aliasesHint')}</div>
-                </div>
-                {!addingAlias && outline.providersEditability.editable && (
-                  <button
-                    type="button"
-                    data-add-alias-btn
-                    onClick={() => {
-                      setAddingAlias(true)
-                      setNewAliasTarget(firstOptionValue)
-                      setAliasError(null)
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    {t('setup.models.addAlias')}
-                  </button>
-                )}
-              </div>
-
-              {outline.aliases.length > 0 && (
-                <div className="mt-2.5 space-y-2">
-                  {outline.aliases.map((alias) => {
-                    const aliasCanEdit = outline.aliasEditability[alias.key]?.editable !== false
-                    return (
-                    <div
-                      key={alias.key}
-                      data-alias-row={alias.key}
-                      className="flex flex-wrap items-center gap-2 rounded-lg border border-fw-border bg-fw-surface-sunken/40 px-3 py-2"
-                    >
-                      <span className="w-24 max-w-[30%] break-all font-mono text-xs font-medium text-fw-text-strong">
-                        {alias.key}
-                      </span>
-                      <span className="text-xs text-fw-text-muted">→</span>
-                      <Select
-                        aria-label={alias.key}
-                        disabled={!aliasCanEdit}
-                        value={alias.target}
-                        onChange={(value) => onSetAlias(alias.key, value)}
-                        className={`${modelInlineFieldClass} flex-1`}
-                        options={withCurrent(concreteOptions, alias.target)}
-                      />
-                      {aliasCanEdit && (
-                        <button
-                          type="button"
-                          aria-label={t('setup.models.removeAlias')}
-                          onClick={() => onRemoveAlias(alias.key)}
-                          className="inline-flex size-[30px] items-center justify-center rounded text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  )})}
-                </div>
-              )}
-
-              {addingAlias && (
-                <div className="mt-2.5 space-y-2 rounded-lg border border-fw-accent-border bg-fw-surface-sunken/50 p-3">
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    <input
-                      type="text"
-                      data-new-alias-name
-                      value={newAliasName}
-                      onChange={(e) => {
-                        setNewAliasName(e.target.value)
-                        setAliasError(null)
-                      }}
-                      placeholder={t('setup.models.aliasNamePlaceholder')}
-                      className={`${modelInlineFieldClass} grow basis-36 font-mono`}
-                    />
-                    <Select
-                      data-new-alias-target
-                      aria-label={t('setup.models.addAlias')}
-                      value={newAliasTarget || firstOptionValue}
-                      onChange={setNewAliasTarget}
-                      className={`${modelInlineFieldClass} grow basis-52`}
-                      options={concreteOptions}
-                    />
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        data-save-alias-btn
-                        onClick={handleAddAliasSubmit}
-                        className="h-[30px] rounded-md bg-fw-accent px-3 text-xs font-medium text-fw-accent-text"
-                      >
-                        {t('setup.models.add.addButton')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddingAlias(false)
-                          setAliasError(null)
-                        }}
-                        className="rounded-md border border-fw-border px-2.5 py-1.5 text-xs text-fw-text hover:bg-fw-hover"
-                      >
-                        {t('setup.models.sheet.cancel')}
-                      </button>
-                    </div>
-                  </div>
-                  {aliasError && <div className="text-xs text-fw-danger">{aliasError}</div>}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {keysCard}
 
       {/* Also in this file */}
       {outline.otherEntries.length > 0 && (

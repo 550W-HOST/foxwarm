@@ -17,8 +17,12 @@ internal sealed partial class MessageRouter
         ExternalChannelMessage message
     )
     {
+        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (!runtime.Manager.Accepting)
+        {
+            if (source.Polled) throw new OperationCanceledException();
             return;
+        }
         var text = message.Text;
         if (await TryExternalCommandAsync(source, text, whoamiOnly: true))
             return;
@@ -30,7 +34,7 @@ internal sealed partial class MessageRouter
             {
                 owner = await runtime.Manager.ProvisionChannelGuestAsync(source);
             }
-            catch (Exception error)
+            catch (Exception error) when (!source.Polled || error is InvalidDataException { InnerException: GuestPolicyDenied })
             {
                 Console.Error.WriteLine("Channel guest provisioning failed: " + error.Message);
             }
@@ -49,9 +53,14 @@ internal sealed partial class MessageRouter
         catch (Exception error)
         {
             await source.Reply(error.Message);
+            if (source.Polled) throw;
             return;
         }
-        IReadOnlyList<JsonObject> parts = message.Parts;
+        // Selection (including guest provisioning) is finished. Pin that identity before media
+        // materialization; after that first effect, neither selection nor delivery is replayed.
+        using var ownerUse = runtime.Manager.TryUseOwner(owner) ?? await runtime.Manager.UseRequiredAsync(owner.Id);
+        owner = ownerUse.Owner;
+        IReadOnlyList<JsonObject> parts = message.BindReceivedFiles is { } bind ? await bind(owner) : message.Parts;
         if (authorizedAtIngress && message.MaterializeParts is { } materialize)
             try
             {
@@ -63,11 +72,11 @@ internal sealed partial class MessageRouter
             }
         if (message.IngressMetadataParts is { } metadata)
             parts = metadata.Concat(parts).ToArray();
-        runtime.Manager.RecordLastChannel(owner, source);
+        await runtime.Manager.RecordLastChannelAsync(owner, source);
         var sendOnly = runtime.Manager.IsChannelSendOnly(source.Target);
         var item = new QueueItem(
             QueueItemType.User,
-            SessionBoundary.ExternalChannelInput(parts, source, sendOnly),
+            SessionBoundary.ExternalChannelInput(parts, source, sendOnly, runtime.Manager.Clock.Zone),
             Source: new QueueSource(
                 source.Type,
                 source.Conversation,
@@ -77,14 +86,14 @@ internal sealed partial class MessageRouter
                 source.Username,
                 source.Sender
             ),
-            OpenFields: new JsonObject { ["userInput"] = true }
+            OpenFields: new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }
         );
         // Ordinary channel input uses the existing best-effort queue lane; external identity is not Session authority.
         try
         {
             await runtime.SubmitChannelAsync(
                 owner,
-                item,
+                item, source.Polled, source.Receipt,
                 source.BeforeQueueAdmission is { } beforeAdmission
                     ? () => beforeAdmission(owner.Id)
                     : null

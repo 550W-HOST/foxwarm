@@ -6,9 +6,11 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { chooseSelectOption, chooseModelOption } from './selectDriver.mjs'
+import { catalog } from './i18nCatalog.mjs'
+import YAML from 'yaml'
 
 async function startLoopbackListServer(handlerOrPayload) {
   const requests = []
@@ -53,6 +55,7 @@ test('Overview edits surgically keeping comments, longContext, undeclared provid
 default: official/${sampleModel.id}
 defaults:
   idleCompactMinutes: 45
+  idleCompactSessions: ["*/main"]
 providers:
   # Official provider comment
   official:
@@ -63,11 +66,14 @@ providers:
     models:
       - id: ${sampleModel.id} # inline model comment
         contextLimit: ${sampleModel.settings.contextLimit}
+        idleCompactSessions: ["*/main"]
         xCustomField: keep-unknown-field
         pricing:
           input: 5
           cached: 1
           output: 25
+          cacheWrite: 7
+          webSearchPerCall: 0.01
           longContext:
             above: 200000
             input: 10
@@ -77,6 +83,7 @@ providers:
   undeclared:
     baseUrl: https://undeclared.example/v1
     apiKey: synthetic-undeclared-key-123456
+    idleCompactSessions: []
     models:
       - undeclared-model
   advisor: official/${sampleModel.id}
@@ -89,15 +96,33 @@ providers:
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-models-overview]', { visible: true })
 
     // Effective values & cleanup banner appear once /effective resolves.
     await page.waitForSelector('[data-cleanup-banner]')
+    // File mode has no platform catalog: no platform/own switch, and Overview/YAML stay in the header.
+    assert.equal(await page.$('[data-models-source]'), null)
+    assert.equal(await page.$('[data-platform-models]'), null)
+    assert.ok(await page.$('[data-models-view="yaml"]'))
     await page.waitForSelector(`[data-model-row="official/${sampleModel.id}"]`)
     await page.waitForSelector('[data-model-row="official/custom-unlisted-preview"]')
     await page.waitForSelector('[data-also-in-file]')
+
+    // Provider marks follow the connection's built-in service; model marks follow the model ID prefix.
+    const marks = await page.evaluate((modelId) => {
+      const mark = (selector, name) => document.querySelector(selector)?.getAttribute(name)
+      return {
+        official: mark('[data-provider-row="official"] [data-service-mark]', 'data-service-mark'),
+        undeclared: mark('[data-provider-row="undeclared"] [data-service-mark]', 'data-service-mark'),
+        known: mark(`[data-model-row="official/${modelId}"] [data-model-mark]`, 'data-model-mark'),
+        unlisted: mark('[data-model-row="official/custom-unlisted-preview"] [data-model-mark]', 'data-model-mark'),
+      }
+    }, sampleModel.id)
+    assert.ok(marks.official && marks.official !== 'generic', `built-in service mark: ${marks.official}`)
+    assert.equal(marks.undeclared, 'generic', 'a custom endpoint shows the neutral server mark')
+    assert.ok(marks.known && marks.known !== 'generic', `known model family mark: ${marks.known}`)
+    assert.equal(marks.unlisted, 'generic', 'an unrecognized model ID shows the neutral mark')
 
     // Open Model Sheet for known model, edit pricing base rate, verify longContext is preserved.
     await page.click(`[data-model-row="official/${sampleModel.id}"]`)
@@ -178,10 +203,14 @@ providers:
     assert(savedYaml.includes('xCustomField: keep-unknown-field'), 'unknown model field preserved')
     assert(savedYaml.includes('longContext:'), 'pricing.longContext preserved on disk')
     assert(savedYaml.includes('above: 200000'), 'pricing.longContext.above preserved on disk')
+    assert(savedYaml.includes('cacheWrite: 7') && savedYaml.includes('webSearchPerCall: 0.01'))
     assert(!savedYaml.includes(`contextLimit: ${sampleModel.settings.contextLimit}`), 'redundant contextLimit removed')
+    assert(savedYaml.includes('  idleCompactSessions: ["*/main"]'), 'default Session list retained')
+    assert(!savedYaml.includes('        idleCompactSessions:'), 'redundant model Session list removed')
     assert(savedYaml.includes('quick:'), 'new alias saved')
     const undeclaredSection = savedYaml.slice(savedYaml.indexOf('undeclared:'), savedYaml.indexOf('advisor:'))
     assert(undeclaredSection.includes('contextLimit: 250000'), 'provider contextLimit saved')
+    assert(undeclaredSection.includes('idleCompactSessions: []'), 'explicit opt-out preserved')
     assert(!undeclaredSection.includes('providerType:'), 'undeclared providerType stayed undeclared')
   } catch (error) {
     await fixture.retainDiagnostics()
@@ -222,8 +251,7 @@ models:
     const openModels = async () => {
       await waitForWebUiReady(page)
       await page.evaluate(() => { location.hash = 'setup' })
-      await page.waitForSelector('#setup-tab-models', { visible: true })
-      await page.click('#setup-tab-models')
+      await chooseManagementSection(page, 'models')
       await page.waitForSelector('[data-provider-add-models="relay"]:enabled')
     }
     const row = '[data-model-row="relay/shared-id"]'
@@ -267,11 +295,13 @@ models:
     await page.waitForSelector('[data-model-row="relay/added"]')
     await page.click('[data-model-row="relay/remove-me"] button[aria-label="Remove model"]')
     await page.waitForSelector('[data-model-row="relay/remove-me"]', { hidden: true })
-    const options = await readSelectOptions(page, '[data-overview-advisor-model]')
-    const matches = options.filter((o) => o.value.endsWith('/shared-id'))
-    assert.equal(matches.length, 2)
-    assert.notEqual(matches[0].label, matches[1].label)
-    await chooseSelectOption(page, '[data-overview-advisor-model]', 'relay/added')
+    await page.click('[data-overview-advisor-model]')
+    const popup = '[data-model-selector-popup]'
+    await page.waitForSelector(`${popup} [data-model-option-key="relay/added"]`)
+    assert.deepEqual(await page.$$eval(`${popup} [data-model-option-key$="/shared-id"]`, rows =>
+      rows.map(row => row.closest('[data-model-option-group]').dataset.modelOptionGroup)), ['relay', 'other'])
+    assert.equal(await page.$(`${popup} [data-model-option-key="primary"], ${popup} [data-model-effort-footer]`), null)
+    await chooseModelOption(page, '[data-overview-advisor-model]', 'relay/added')
     await page.click('[data-models-view="yaml"]')
     await page.waitForFunction(() => document.querySelector('[aria-label="Models YAML editor"]')?.textContent.includes('contextLimit: 350000'))
     await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save models').click())
@@ -313,8 +343,7 @@ test('Stale preview hides/blocks cleanup when /effective fails after an edit', a
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-cleanup-banner]', { visible: true })
 
     // Fail subsequent /effective requests, then edit contextLimit in Model Sheet.
@@ -406,8 +435,7 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-add-provider-btn]', { visible: true })
 
     // 1. Trigger slow /list, then immediately hit Back and paste fastLoopback instead.
@@ -445,7 +473,8 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
     const initiallyDisabled = await page.$eval('[data-add-confirm]', (b) => b.disabled)
     assert.equal(initiallyDisabled, true, 'no non-recommended models preselected')
 
-    // Tick a model, then change API key: selection and default must be cleared immediately.
+    // Tick a listed model, then change API key: the listing goes, and with it the tick on a model
+    // only that listing offered.
     await page.click('[data-add-model-row="custom-chat-model"] input[type="checkbox"]')
     assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), false)
     await page.type('[data-add-api-key]', 'x')
@@ -494,6 +523,134 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
   } finally {
     if (slowLoopback) await slowLoopback.close()
     if (fastLoopback) await fastLoopback.close()
+    await fixture.cleanup()
+  }
+})
+
+test('Typing a key keeps the built-in picks; Add models ticks only the user’s choices and flags IDs the service does not list', async () => {
+  const fixture = await createHostFixture('setup-models-add-selection')
+  const listed = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']
+  const loopback = await startLoopbackListServer(listed.map((id) => ({ id, object: 'model' })))
+  try {
+    await writeFile(fixture.modelPath, `default: custom/gpt-6-luna\nproviders:\n  custom:\n    providerType: openai-responses\n    baseUrl: ${loopback.baseUrl}\n    apiKey: synthetic-key\n    models: [gpt-6-luna, gpt-6.1-terra]\n`)
+    await fixture.start()
+    const setup = await catalog('setup')
+    const openai = (await fixture.api('GET', '/api/setup/models/services')).body.services.find((s) => s.id === 'openai')
+    assert(openai?.recommendedModels.length > 0, 'the catalog recommends OpenAI models')
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const ticked = () => page.$$eval('[data-add-provider-dialog] [data-add-model-row] input:checked:not(:disabled)', (inputs) => inputs.map((input) => input.closest('[data-add-model-row]').dataset.addModelRow).sort())
+
+    // A built-in service starts with its recommended models ticked; typing the key keeps them.
+    await page.waitForSelector('[data-add-provider-btn]', { visible: true })
+    await page.click('[data-add-provider-btn]')
+    await page.click('[data-service-tile="openai"]')
+    await page.waitForSelector('[data-add-api-key]')
+    const picks = await ticked()
+    assert.deepEqual(picks, [...openai.recommendedModels].sort())
+    await page.type('[data-add-api-key]', 'x')
+    assert.deepEqual(await ticked(), picks, 'a key keystroke keeps the built-in picks')
+    assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), false)
+    // Advanced names only what it holds, and points a compatible service at its own address to Other service.
+    assert((await page.$eval('[data-add-advanced]', (b) => b.textContent)).endsWith(setup.text('setup.models.add.advancedSub')))
+    await page.click('[data-add-advanced]')
+    assert.equal(await page.$eval('[data-add-custom-url-hint]', (p) => p.textContent), setup.text('setup.models.add.customUrlHint', {
+      back: setup.text('setup.models.add.back'), other: setup.text('setup.models.otherService'), group: setup.text('setup.models.add.groupLocal'),
+    }))
+    await page.click('[data-add-provider-dialog] [aria-label="' + setup.text('setup.models.sheet.cancel') + '"]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+
+    // Add models lists the service but ticks nothing the user left out of the provider.
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
+    await page.click('[data-provider-add-models="custom"]')
+    await page.waitForSelector('[data-add-model-row="gpt-6.2-sol"]')
+    assert.deepEqual(await ticked(), [])
+    assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), true)
+
+    // A mistyped ID: the filter says how to add it, and once added it is the only tick, not
+    // Recommended, and marked as missing from the service's list.
+    await page.type('[data-add-model-filter]', 'gpt-6-luna-typo')
+    await page.waitForSelector('[data-add-model-no-match]')
+    await page.keyboard.press('Enter')
+    const row = await page.waitForSelector('[data-add-model-row="gpt-6-luna-typo"]')
+    assert.deepEqual(await ticked(), ['gpt-6-luna-typo'])
+    assert(await row.$('[data-add-model-not-listed]'))
+    assert(!(await row.evaluate((r) => r.textContent)).includes(setup.text('setup.models.badge.recommended')))
+    await page.click('[data-add-confirm]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+
+    // Test connection names the provider's model the listing leaves out.
+    await until(() => page.$eval('[data-provider-test="custom"]', (b) => !b.disabled), 'Test enabled')
+    await page.click('[data-provider-test="custom"]')
+    const notListed = await page.waitForSelector('[data-provider-not-listed="custom"]')
+    assert.equal(await notListed.evaluate((n) => n.textContent), setup.text('setup.models.notListedDetail', { count: 1, listed: setup.text('setup.models.modelsCount', { count: listed.length }), models: 'gpt-6-luna-typo' }))
+
+    // The result follows the provider's current models: removing the typo clears the warning.
+    await page.click(`[data-model-row="custom/gpt-6-luna-typo"] button[aria-label="${setup.text('setup.models.removeModel')}"]`)
+    await page.waitForSelector('[data-model-row="custom/gpt-6-luna-typo"]', { hidden: true })
+    await page.waitForSelector('[data-provider-not-listed="custom"]', { hidden: true })
+    assert((await page.$eval('[data-provider-row="custom"]', (r) => r.textContent)).includes(setup.text('setup.models.add.connectedListed', { count: listed.length })))
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await loopback.close()
+    await fixture.cleanup()
+  }
+})
+
+test('Add models keeps one candidate set across a slow or failed listing, and declared limits are saved', async () => {
+  const fixture = await createHostFixture('setup-models-add-relist')
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  let mode = 'hold'
+  const loopback = await startLoopbackListServer(async (req, res) => {
+    if (mode === 'fail') { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{"error":"not found"}'); return }
+    if (mode === 'hold') await held
+    return [{ id: 'base', object: 'model' }, { id: 'gpt-6.3-astra', object: 'model', context_length: 12345 }]
+  })
+  try {
+    await writeFile(fixture.modelPath, `default: custom/base\nproviders:\n  custom:\n    providerType: openai-responses\n    baseUrl: ${loopback.baseUrl}\n    apiKey: synthetic-key\n    models: [base]\n`)
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const ticked = () => page.$$eval('[data-add-provider-dialog] [data-add-model-row] input:checked:not(:disabled)', (inputs) => inputs.map((input) => input.closest('[data-add-model-row]').dataset.addModelRow).sort())
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
+    await page.click('[data-provider-add-models="custom"]')
+    await page.waitForSelector('[data-add-provider-dialog] [data-add-model-filter]')
+
+    // An ID typed while the listing runs stays ticked when the listing arrives.
+    await page.type('[data-add-model-filter]', 'manual')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-add-model-row="manual"]')
+    assert.deepEqual(await ticked(), ['manual'])
+    release()
+    await page.waitForSelector('[data-add-model-row="gpt-6.3-astra"]')
+    assert.deepEqual(await ticked(), ['manual'])
+
+    // A failed refresh keeps the last listing: the ticked model stays visible, and is saved with its declared limit.
+    await page.click('[data-add-model-row="gpt-6.3-astra"] input[type="checkbox"]')
+    mode = 'fail'
+    await page.click('[data-add-refresh-models]')
+    await until(() => page.$eval('[data-add-refresh-models]', (b) => !b.disabled), 'refresh finished')
+    assert(await page.$('[data-add-model-row="gpt-6.3-astra"]'), 'the listed model stays after a failed refresh')
+    assert.deepEqual(await ticked(), ['gpt-6.3-astra', 'manual'])
+    await page.click('[data-add-confirm]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models')?.click())
+    await until(async () => (await readFile(fixture.modelPath, 'utf8')).includes('manual'), 'models saved')
+    const saved = YAML.parse(await readFile(fixture.modelPath, 'utf8'))
+    assert.deepEqual(saved.providers.custom.models, ['base', 'manual', { id: 'gpt-6.3-astra', contextLimit: 12345 }])
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    release()
+    await loopback.close()
     await fixture.cleanup()
   }
 })
@@ -573,6 +730,87 @@ test('First run masks pasted key, preserves draft across YAML round trip and ign
   }
 })
 
+test('A direct official endpoint without service: shows its resolved mark in Provider settings and saves no service', async () => {
+  const fixture = await createHostFixture('setup-models-direct-mark')
+  try {
+    await fixture.start()
+    const services = (await fixture.api('GET', '/api/setup/models/services')).body.services
+    const openai = services.find((s) => s.id === 'openai')
+    assert(openai, 'built-in openai service exists')
+    const directYaml = `default: direct/gpt-direct-test
+providers:
+  direct:
+    providerType: ${openai.providerType}
+    baseUrl: ${openai.baseUrl}
+    apiKey: synthetic-direct-key-123456
+    models:
+      - gpt-direct-test
+`
+    await writeFile(fixture.modelPath, directYaml)
+    const seedRes = await fixture.api('POST', '/api/setup/models', { yaml: directYaml })
+    assert.equal(seedRes.status, 200)
+
+    const page = await fixture.openApp()
+    await waitForWebUiReady(page)
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-provider-row="direct"] [data-service-mark="openai"]')
+    // A lone provider starts expanded.
+    if ((await page.$eval('[data-provider-row="direct"] > button', (b) => b.getAttribute('aria-expanded'))) !== 'true') {
+      await page.click('[data-provider-row="direct"] > button')
+    }
+    await page.waitForSelector('[data-provider-settings="direct"]', { visible: true })
+
+    const dialog = '[data-provider-settings-dialog="direct"]'
+    const setUrl = (value) => page.$eval(`${dialog} input[type="url"]`, (input, next) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }, value)
+    const cancel = async () => {
+      await page.$eval(`${dialog} button[aria-label="Cancel"]`, (b) => b.click())
+      await until(async () => !(await page.$(dialog)), 'provider dialog closed')
+    }
+
+    // The dialog keeps the source form (no service, editable URL) and shows the mark Overview shows.
+    await page.click('[data-provider-settings="direct"]')
+    await page.waitForSelector(`${dialog} [data-service-mark="openai"]`, { visible: true })
+    assert(await page.$(`${dialog} input[type="url"]`), 'the URL field stays for an undeclared service')
+    await setUrl('https://relay.example.net/v1')
+    await page.waitForSelector(`${dialog} [data-service-mark="generic"]`)
+    await setUrl(openai.baseUrl)
+    await page.waitForSelector(`${dialog} [data-service-mark="openai"]`)
+    await cancel()
+
+    // Applying an unrelated change writes no service and keeps the explicit connection.
+    await page.click('[data-provider-settings="direct"]')
+    await page.waitForSelector(`${dialog} [data-service-mark="openai"]`, { visible: true })
+    await page.$eval(`${dialog} input[type="number"]`, (input) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '250000')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.$eval(`${dialog} button[type="submit"]`, (b) => b.click())
+    await until(async () => !(await page.$(dialog)), 'provider dialog applied')
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models')
+      btn?.click()
+    })
+    await until(async () => {
+      const fb = await page.$('[data-save-feedback="models"]')
+      return fb && (await fb.evaluate((n) => n.textContent || '')).includes('Models saved')
+    }, 'models saved feedback shown')
+
+    const saved = await readFile(fixture.modelPath, 'utf8')
+    assert(saved.includes('contextLimit: 250000'), 'the edited field is saved')
+    assert.equal(saved.replace(/^ *contextLimit: 250000\n/m, ''), directYaml, 'nothing else changes, and no service is declared')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('Overview Test honors legacy llm.openaiApiKey/BaseUrl, and shared field anchors / providers:*t lock edits to YAML', async () => {
   const fixture = await createHostFixture('setup-models-legacy-and-anchors')
   let loopback = null
@@ -614,8 +852,7 @@ providers:
     await waitForWebUiReady(page)
     await page.setViewport({ width: 1360, height: 860 })
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-provider-row="legacy-url"]', { visible: true })
 
     // 1. Expand legacy-url and run Test connection: must use resolved llm.openaiBaseUrl + explicitKey.
@@ -679,8 +916,7 @@ providers: *t
     await page.reload({ waitUntil: 'networkidle0' })
     await waitForWebUiReady(page)
     await page.evaluate(() => { location.hash = 'setup' })
-    await page.waitForSelector('#setup-tab-models', { visible: true })
-    await page.click('#setup-tab-models')
+    await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-providers-shared-yaml]', { visible: true })
     assert.equal(await page.$('[data-add-provider-btn]'), null, 'Add provider hidden when providers: *t')
   } catch (error) {

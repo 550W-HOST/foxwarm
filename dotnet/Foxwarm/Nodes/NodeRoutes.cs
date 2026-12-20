@@ -9,7 +9,9 @@ internal static class NodeRoutes
     internal static void Register(
         WebApplication app,
         SessionManager sessions,
-        PublicWebAddress address
+        PublicWebAddress address,
+        bool usePublicTemplateUrl = false,
+        NodeListener? listener = null
     )
     {
         var hub = sessions.Nodes;
@@ -25,9 +27,13 @@ internal static class NodeRoutes
                                 token
                             )
                         ),
+                        ["masterNode"] = sessions.Capabilities.MasterNode,
                         ["agentDefaultNode"] = sessions.Models
                             .ConfigurationOwner
                             ?.AgentDefaultNode,
+                        // Node previews are configured: master and Nodes offering
+                        // `port-tunnel` have ports to preview.
+                        ["previews"] = sessions.Previews is not null,
                     }
                 )
         );
@@ -37,7 +43,8 @@ internal static class NodeRoutes
         var bootstrap = sessions.Bootstrap = new NodeBootstrap(
             hub,
             address,
-            hasConfiguredUrl: !string.IsNullOrEmpty(configuredBaseUrl)
+            hasConfiguredUrl: !string.IsNullOrEmpty(configuredBaseUrl),
+            usePublicTemplateUrl: usePublicTemplateUrl
         );
         bootstrap.Register(app);
         app.Map("/node_ws", hub.HandleAsync);
@@ -110,6 +117,8 @@ internal static class NodeRoutes
                         : null
                 );
                 result["appDownloads"] = NodeBootstrap.AppDownloads();
+                if (listener is not null)
+                    result["listener"] = listener.ToJson(configuredBaseUrl);
                 return Task.FromResult(result);
             }
         );

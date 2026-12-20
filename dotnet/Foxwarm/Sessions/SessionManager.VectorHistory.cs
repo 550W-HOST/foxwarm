@@ -24,7 +24,8 @@ internal sealed partial class SessionManager
         string? sessionId,
         bool compact = false,
         CancellationToken cancellationToken = default,
-        bool topics = false
+        bool topics = false,
+        Func<string, bool>? workAgent = null
     )
     {
         var exact = !string.IsNullOrEmpty(sessionId);
@@ -34,10 +35,17 @@ internal sealed partial class SessionManager
         VectorSearchOptions options;
         if (exact)
             options = new(LineageSessions: lineage);
-        else if (topics)
+        else if (topics || workAgent is not null)
         {
-            topicOf = TopicMembers();
-            var members = topicOf;
+            Dictionary<string, SessionSearchRow> members;
+            if (topics)
+            {
+                members = await TopicMembersAsync(workAgent);
+                topicOf = members;
+            }
+            else
+                members = (await SearchRowsAsync()).Where(row => workAgent!(row.Agent)
+                    && (string.IsNullOrEmpty(agent) || agent == row.Agent)).ToDictionary(row => row.Id);
             // Every ID their content was indexed under: the current ones and the earlier ones.
             var indexed = members
                 .Keys.Concat(
@@ -82,7 +90,13 @@ internal sealed partial class SessionManager
                 : "current-agent",
             resolved,
             bounded: true,
-            cancellationToken: cancellationToken
+            cancellationToken: cancellationToken,
+            // Simple mode shows and opens what people and the assistant wrote: a hit anchors on
+            // such a message in its range, and a range without one isn't listed.
+            readable: topics
+                ? record => HistorySearchSnippet.Readable(record.Message, record.Seq)
+                : null,
+            zone: Clock.Zone
         );
         var sources = search.Sources.OfType<JsonObject>().ToArray();
         if (topicOf is not null)
@@ -176,9 +190,9 @@ internal sealed partial class SessionManager
 
     // Simple mode's topics and everything under them, in any Agent: Session ID → its topic. A
     // topic is a top-level, unarchived Session of the default Agent.
-    private Dictionary<string, SessionSearchRow> TopicMembers()
+    private async Task<Dictionary<string, SessionSearchRow>> TopicMembersAsync(Func<string, bool>? workAgent)
     {
-        var rows = SearchRows().ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var rows = (await SearchRowsAsync()).Where(row => workAgent is null || workAgent(row.Agent)).ToDictionary(row => row.Id, StringComparer.Ordinal);
         var known = new Dictionary<string, SessionSearchRow?>(StringComparer.Ordinal);
         foreach (var start in rows.Keys)
         {
@@ -197,9 +211,9 @@ internal sealed partial class SessionManager
                 if (!rows.TryGetValue(id, out var row) || !onPath.Add(id))
                     break;
                 path.Add(id);
-                if (row.ParentSessionId is null)
+                if (row.ParentSessionId is null || workAgent is not null && !rows.ContainsKey(row.ParentSessionId))
                 {
-                    topic = row.Agent == WebUiMode.DefaultAgent && !row.Archived ? row : null;
+                    topic = (workAgent is not null || row.Agent == WebUiMode.DefaultAgent) && !row.Archived ? row : null;
                     break;
                 }
                 id = row.ParentSessionId;

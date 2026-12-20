@@ -145,7 +145,7 @@ access:
             - docs/*           # every Session of the docs Agent
 ```
 
-Alex signs in with that token and sees only those Sessions: chat, history and tool results, without Setup, Code, Terminal or slash commands. Save the change through **Setup → Config** to apply it without a restart.
+Alex signs in with that token and sees only those Sessions: chat, history and tool results, without the Management Center, Code, Terminal or slash commands. Save the change in **Management › Config file** to apply it without a restart.
 
 The Sessions still run with their own Agent's rules. If Alex should not see something, do not let that Session's tools return it.
 
@@ -156,3 +156,7 @@ Programs and other Foxwarm instances can call in through the inbound MCP endpoin
 ## Webhooks
 
 GitHub, Cloudflare and monitoring tools can notify one Session through a webhook identity (`surfaces.webhook`). A delivery is data for that Session and grants the sender no tools. See [Webhooks](/docs/webhooks/).
+
+## Editors
+
+Zed connects with an editor identity (`surfaces.acp`) that may start Sessions in the Agents it lists. While connected, the editor's computer is a Node that only those Sessions and their descendants can use, under the Agent's tool rules. See [Use Foxwarm in Zed](/docs/zed/#permissions).

@@ -70,10 +70,8 @@ public sealed partial class RequestPrefixTests
             new EffortChangeRecord("synthetic/wire", "high", "low"),
             EffortChangeRecord.Read(record)
         );
-        var persisted = await File.ReadAllTextAsync(
-            Path.Combine(temp.Path, "data/state/sessions/effort.json")
-        );
-        Assert.Equal(1, persisted.Split("\"effortChange\"").Length - 1);
+        var persisted = (await manager.Storage.Authority.ReadRawAsync(owner.Id))!.Document!;
+        Assert.Equal(1, persisted.ToJsonString().Split("\"effortChange\"").Length - 1);
         // Each response records the effort in force where it was produced, not the cache-stable
         // top level (`high` on every request below); the BTW notice is not a response.
         Assert.Equal(["high", "low", "low"], ResponseEfforts(owner));

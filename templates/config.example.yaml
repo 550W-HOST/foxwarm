@@ -1,6 +1,6 @@
-# Foxwarm application settings. Edit in Setup -> Config.
+# Foxwarm application settings. Edit in Management Center -> Config file.
 
-# Name new Sessions automatically after their first reply.
+# Name new Sessions automatically from their first message.
 sessionAutoTitle: true
 
 llm:

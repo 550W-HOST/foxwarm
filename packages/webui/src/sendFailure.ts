@@ -1,0 +1,33 @@
+import { AttachmentUploadError, MessageSendError } from './attachmentSend'
+import { t } from './i18n/core'
+
+/**
+ * Why a message the composer submitted was not accepted. The composer keeps the draft and shows
+ * this until a later send is accepted, the draft is emptied, or the message turns out to have
+ * arrived after all (`clientMessageId` reappears in history). A lost connection's notice also
+ * goes when the Session's connection comes back.
+ */
+export type SendFailure =
+  | { kind: 'network'; detail?: string; clientMessageId?: string }
+  | { kind: 'rejected'; status: number; detail?: string }
+  | { kind: 'upload'; fileName: string; detail?: string }
+  /** The page reloaded while the send was in flight, and its message isn't in the loaded history. */
+  | { kind: 'unconfirmed'; clientMessageId: string; detail?: undefined }
+
+export type SendResult = { accepted: true } | { accepted: false; failure?: SendFailure }
+
+/** Fetch rejects with a TypeError when no response arrived: offline, DNS, a dropped connection. */
+export function classifySendError(error: unknown, clientMessageId?: string): SendFailure {
+  if (error instanceof AttachmentUploadError) return { kind: 'upload', fileName: error.fileName, ...(error.detail ? { detail: error.detail } : {}) }
+  if (error instanceof MessageSendError) return { kind: 'rejected', status: error.status, ...(error.detail ? { detail: error.detail } : {}) }
+  const detail = error instanceof Error ? error.message : undefined
+  return { kind: 'network', ...(detail ? { detail } : {}), ...(clientMessageId ? { clientMessageId } : {}) }
+}
+
+/** The composer's one-line explanation, in the interface language. Server text stays in `detail`. */
+export function sendFailureText(failure: SendFailure): string {
+  if (failure.kind === 'upload') return t('composer.sendFailed.upload', { name: failure.fileName })
+  if (failure.kind === 'rejected') return t('composer.sendFailed.rejected', { status: failure.status })
+  if (failure.kind === 'unconfirmed') return t('composer.sendFailed.unconfirmed')
+  return t('composer.sendFailed.network')
+}

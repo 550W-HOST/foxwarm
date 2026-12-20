@@ -25,6 +25,7 @@ export function nodeLaunchDefaultPath(nodeId: string, context: NodeLaunchContext
  * the first directory load has settled (`directoryLoaded`), then as unavailable.
  */
 export function orderNodeLaunchTargets(nodes: readonly WebUiNodeTarget[], currentNodeId: string | null | undefined, directoryLoaded = true): WebUiNodeTarget[] {
+  if (currentNodeId === null) return [...nodes]
   const current = normalizeNodeId(currentNodeId || 'master')
   const all = preserveSelectedNodeTarget(nodes, current, !directoryLoaded)
   const first = all.find(node => node.id === current)

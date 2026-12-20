@@ -69,6 +69,7 @@ public sealed partial class ToolAuthorizationEffectsTests
         );
         // An unavailable policy rejects them.
         var policyPath = manager.Authorization.PolicyPath;
+        Assert.NotNull(policyPath);
         await File.WriteAllTextAsync(policyPath, "version: 1\nrules: [{op: no.such, action: deny}]\n");
         manager.Authorization.Invalidate();
         Assert.Equal(
@@ -125,14 +126,21 @@ public sealed partial class ToolAuthorizationEffectsTests
         Assert.Equal(3, ApprovalCount(owner));
     }
 
+    private static async Task<SessionOwner> CreateOperationCallerAsync(SessionManager manager)
+    {
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "opaque", null, null);
+        await manager.CreateNamedAsync("main", "direct", null, null, parentSessionId: owner.Id);
+        return owner;
+    }
+
     [Fact]
+    [Trait("Backend", "neutral")]
     public async Task Op_rule_for_another_agent_still_resolves_session_targets_for_the_caller()
     {
         using var temp = new TempDirectory();
-        await Seed(temp.Path);
         await using var manager = Manager(temp.Path);
-        await manager.LoadAsync();
-        var owner = await manager.RequiredAsync("opaque");
+        var owner = await CreateOperationCallerAsync(manager);
         // A global operation rule limited to another Agent's caller identity. The caller here
         // has no local rules and matches no rule, yet the operation plan's targetSession must be
         // established for the default to apply.
@@ -164,16 +172,15 @@ public sealed partial class ToolAuthorizationEffectsTests
     }
 
     [Fact]
+    [Trait("Backend", "neutral")]
     public async Task Op_rule_deny_matching_the_caller_and_a_ghost_target_remain_effective()
     {
         using var temp = new TempDirectory();
-        await Seed(temp.Path);
         await using var manager = Manager(temp.Path);
-        await manager.LoadAsync();
-        var owner = await manager.RequiredAsync("opaque");
+        var owner = await CreateOperationCallerAsync(manager);
         await Policy(
             manager,
-            "version: 1\nrules:\n- {id: deny-send, agent: alpha, session: opaque, op: session.send, targetSession: {id: direct}, action: deny}\n"
+            "version: 1\nrules:\n- {id: deny-send, agent: main, session: opaque, op: session.send, targetSession: {id: direct}, action: deny}\n"
         );
         var denied = await manager.AssessToolAsync(
             owner,

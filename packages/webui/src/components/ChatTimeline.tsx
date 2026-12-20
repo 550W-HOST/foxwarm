@@ -1,9 +1,10 @@
+import { accountLoginId } from '../accountLogin'
 import { getPartWebSearchAnnotations } from './webSearchCitations'
 import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
-import { formatUserMessageSource, getUserMessageSource } from './userMessageSource'
+import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
 import CompactionDetails, { compactionSummary } from './CompactionDetails'
 import SystemEventCard from './SystemEventCard'
@@ -13,12 +14,16 @@ import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
+import { useChildView, usePlainPresentation } from '../plainPresentation'
+import { isRuntimeStateInactiveName } from '../sessionRuntimeState'
+import PlainActivitySteps from './PlainActivitySteps'
+import { plainActivitySteps } from './plainActivity'
 import { t } from '../i18n/core'
 import { formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
-import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash } from 'lucide-react'
+import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server } from 'lucide-react'
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
   IconToggleButton,
@@ -418,7 +423,7 @@ const InlineMetaPart = memo(function InlineMetaPart({ systemText, isUser, showUs
 })
 
 type AttachmentCorrelation = {
-  ref: string
+  ref?: string
   kind: 'image' | 'file' | 'audio'
   name: string
   mimeType: string
@@ -494,6 +499,10 @@ function isOmittedAttachmentPreview(part: Message['parts'][number]): boolean {
 
 export function findAttachmentCorrelations(parts: Message['parts']): Map<string, AttachmentCorrelation> {
   const correlations = new Map<string, AttachmentCorrelation>()
+  // A channel file has a server-authored descriptor but no composer FILE reference.
+  // Only structured external envelopes qualify; pasted and escaped examples stay literal.
+  const channelType = structuredChannelEnvelope(parts)?.channelType
+  const channel = !!channelType && channelType !== 'webui'
   const activeRefs = new Set<string>()
   for (const part of parts) {
     for (const segment of parsePastedTextSegments(getPartDisplayText(part))) {
@@ -509,20 +518,25 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
         const descriptorText = line.trim()
         const parsed = parseFoxwarmMetadataLine(descriptorText)
         if (!parsed || parsed.closing || (parsed.tagName !== 'foxwarm-image' && parsed.tagName !== 'foxwarm-file' && parsed.tagName !== 'foxwarm-audio')) continue
-        const generated = splitGeneratedAttachmentName(parsed.attrs.name || '')
-        if (!generated || !activeRefs.has(generated.ref) || correlations.has(generated.ref)) continue
+        const generated = channel ? null : splitGeneratedAttachmentName(parsed.attrs.name || '')
+        if (channel) {
+          if (!parsed.attrs.path || !parsed.attrs.node) continue
+        } else if (!generated || !activeRefs.has(generated.ref) || correlations.has(generated.ref)) continue
+        const ref = generated?.ref
+        const key = ref ?? `channel:${correlations.size}`
+        const name = generated?.originalName ?? parsed.attrs.name
         if (parsed.tagName === 'foxwarm-audio') {
           const audioPart = parts[partIndex + attachmentOffset]?.audioRef ? parts[partIndex + attachmentOffset] : undefined
           if (audioPart) attachmentOffset++
-          correlations.set(generated.ref, { ref: generated.ref, kind: 'audio', name: generated.originalName, mimeType: parsed.attrs.mime || audioPart?.audioRef?.mimeType || '', descriptorText, ...(audioPart ? { audioPart } : {}) })
+          correlations.set(key, { ref, kind: 'audio', name, mimeType: parsed.attrs.mime || audioPart?.audioRef?.mimeType || '', descriptorText, ...(audioPart ? { audioPart } : {}) })
           continue
         }
-        const imagePart = parts[partIndex + attachmentOffset]
+        const imagePart = channel && parsed.tagName === 'foxwarm-file' ? undefined : parts[partIndex + attachmentOffset]
         if (imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart))) attachmentOffset++
-        correlations.set(generated.ref, {
-          ref: generated.ref,
+        correlations.set(key, {
+          ref,
           kind: parsed.tagName === 'foxwarm-image' ? 'image' : 'file',
-          name: generated.originalName,
+          name,
           mimeType: parsed.attrs.mime || imagePart?.inlineDataRef?.mimeType || imagePart?.inlineData?.mimeType || '',
           descriptorText,
           ...(imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart)) ? { imagePart } : {}),
@@ -534,17 +548,22 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
 }
 
 export function stripGeneratedDescriptorLines(text: string, correlations: Map<string, AttachmentCorrelation>): string {
-  const descriptors = new Set([...correlations.values()].map(item => item.descriptorText))
+  const descriptors = new Map([...correlations.values()].map(item => [item.descriptorText, item]))
   return parsePastedTextSegments(text).map(segment => segment.kind === 'pasted-text'
     ? `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`
-    : segment.text.split('\n').filter(line => !descriptors.has(line.trim())).join('\n')).join('')
+    : segment.text.split('\n').filter((line, index, lines) => {
+      if (descriptors.has(line.trim())) return false
+      // A channel caption and its descriptor are separated by one empty line.
+      const next = line === '' && lines[index + 1] ? descriptors.get(lines[index + 1].trim()) : undefined
+      return !next || !!next.ref
+    }).join('\n')).join('')
 }
 
 function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; audioParts: Message['parts']; pending: boolean }) {
   useI18n()
   // Numbers follow the attachment order; audio attachments play in their own cards below.
   const files = [
-    ...[...correlations.values()].map(item => ({ ...item, key: item.ref })),
+    ...[...correlations].map(([key, item]) => ({ ...item, key })),
     ...imageParts.map((imagePart, index) => ({ key: `image-${index}`, ref: undefined, kind: 'image' as const, name: t('timeline.attachments.image', { number: index + 1 }), mimeType: '', imagePart })),
   ].map((file, index) => ({ ...file, number: index + 1 }))
   const tiles = files.filter(file => file.kind !== 'audio' || !file.audioPart)
@@ -565,7 +584,7 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
     {audio.map((part, index) => {
       const correlation = [...correlations.values()].find(item => item.audioPart === part)
       return <div key={`${part.audioRef?.blobId || ''}-${index}`} data-attachment-ref={correlation?.ref}>
-        <AudioCard part={part} number={audioNumbers.get(part)} name={correlation?.name} />
+        <AudioCard part={part} number={correlation?.ref ? audioNumbers.get(part) : undefined} name={correlation?.name} />
       </div>
     })}
   </div>}
@@ -573,18 +592,20 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
 }
 
 const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
+  useI18n()
   const text = stripGeneratedDescriptorLines(conversationText?.text ?? getPartDisplayText(part), correlations)
   const literalText = conversationText?.literalText ?? false
   const wrapper = conversationText?.wrapper
-  const segments = useMemo<Array<PastedTextSegment | {kind: 'attachment'; ref: string}>>(() => {
-    const output: Array<PastedTextSegment | {kind: 'attachment'; ref: string}> = []
+  const segments = useMemo(() => {
+    const output: Array<PastedTextSegment | { kind: 'attachment'; ref: string; name: string; number: number }> = []
     for (const segment of parsePastedTextSegments(text)) {
       if (segment.kind === 'pasted-text') { output.push(segment); continue }
       let cursor = 0
       for (const match of segment.text.matchAll(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g)) {
         const index = match.index || 0
         if (index > cursor) output.push({ kind: 'text', text: segment.text.slice(cursor, index) })
-        if (correlations.has(match[1])) output.push({kind: 'attachment', ref: match[1]})
+        const attachment = correlations.get(match[1])
+        if (attachment?.ref) output.push({ kind: 'attachment', ref: attachment.ref, name: attachment.name, number: [...correlations.keys()].indexOf(attachment.ref) + 1 })
         else output.push({ kind: 'text', text: match[0] })
         cursor = index + match[0].length
       }
@@ -610,8 +631,8 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
       <div className={`${shouldCollapse ? 'overflow-hidden' : ''} ${inlineFlow ? 'contents' : ''}`} style={shouldCollapse ? { maxHeight: 'calc(1.5em * 4)' } : {}}>
         <pre data-search-surface="user" data-search-part-index={searchPartIndex} className={`foxwarm-user-message-text foxwarm-user-line-layout max-w-full whitespace-pre-wrap break-words font-sans ${inlineFlow ? 'inline' : ''}`} style={{ lineHeight: 0 }}>
           {segments.map((segment, segmentIndex) => segment.kind === 'attachment'
-            ? <button key={`attachment-${segmentIndex}`} type="button" className="foxwarm-inline-file-ref" data-search-exclude aria-label={`Attachment ${[...correlations.keys()].indexOf(segment.ref) + 1}: ${correlations.get(segment.ref)?.name}`} data-attachment-ref-marker={segment.ref}
-                title={correlations.get(segment.ref)?.name}
+            ? <button key={`attachment-${segmentIndex}`} type="button" className="foxwarm-inline-file-ref" data-search-exclude aria-label={t('timeline.attachments.reference', { number: segment.number, name: segment.name })} data-attachment-ref-marker={segment.ref}
+                title={segment.name}
                 onClick={event => {
                   const tile = event.currentTarget.closest('[data-search-row]')?.querySelector<HTMLElement>(`[data-attachment-ref="${segment.ref}"]`)
                   const player = tile?.querySelector<HTMLAudioElement>('audio')
@@ -619,7 +640,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                   if (player) { player.scrollIntoView({block: 'nearest', inline: 'nearest'}); player.focus() }
                   else if (open) open.click()
                   else tile?.scrollIntoView({block: 'nearest', inline: 'nearest'})
-                }}>FILE {[...correlations.keys()].indexOf(segment.ref) + 1}</button>
+                }}>{t('composer.attachment.chip', { number: segment.number })}</button>
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (
@@ -934,6 +955,7 @@ interface MessageRowProps {
   hideMetrics: boolean
   isMobile: boolean
   showUserMessageMetadata: boolean
+  showWebUiAuthor: boolean
   sessionId: string
   nestedDepth: number
   onOpenCodeFile?: OpenCodeFileHandler
@@ -944,6 +966,8 @@ interface MessageRowProps {
   groupFirst?: boolean
   surface?: 'all' | 'ordinary' | 'grouped'
   searchTarget?: SessionSearchMatch | null
+  /** The Session is working, so the open Activity's calls without a result are still running. */
+  activityLive?: boolean
 }
 
 const MessageRow = memo(function MessageRow({
@@ -951,6 +975,7 @@ const MessageRow = memo(function MessageRow({
   isMobile,
   hideMetrics,
   showUserMessageMetadata,
+  showWebUiAuthor,
   sessionId,
   nestedDepth,
   onOpenCodeFile,
@@ -982,7 +1007,7 @@ const MessageRow = memo(function MessageRow({
     scrollbarAnchorKey,
   } = row
   const llmError = useMemo(() => getLlmErrorMessageDetails(msg), [msg])
-  const sessionNotice = useMemo(() => getSessionNotice(msg), [msg])
+  const sessionNotice = useMemo(() => getSessionNotice(msg), [msg, locale])
   const sentVersionAvailable = useSentVersionAvailable()
   const toolDisclosure = {
     hideCollapsedContent: conversationDetails,
@@ -1028,7 +1053,7 @@ const MessageRow = memo(function MessageRow({
   // Audio a channel or older ingress attached without a generated attachment name.
   const userAudioParts = useMemo(() => msg.role === 'user' ? msg.parts.filter(part => part.audioRef && !associatedImageParts.has(part)) : [], [associatedImageParts, msg.parts, msg.role])
   const textLikeParts = useMemo(() => visibleModelParts.filter(item => !item.reasoningRun && !(msg.__meta?.queuedPreview && associatedImageParts.has(item.part) && isOmittedAttachmentPreview(item.part))).map(item => item.part), [visibleModelParts, associatedImageParts, msg.__meta?.queuedPreview])
-  const hasInlineAttachmentFlow = msg.role === 'user' && attachmentCorrelations.size > 0
+  const hasInlineAttachmentFlow = msg.role === 'user' && [...attachmentCorrelations.values()].some(item => item.ref)
   const inlineUserWrapperBoundaries = useMemo(
     () => hasInlineAttachmentFlow ? getInlineUserWrapperBoundaries(textLikeParts) : null,
     [hasInlineAttachmentFlow, textLikeParts],
@@ -1059,6 +1084,15 @@ const MessageRow = memo(function MessageRow({
       .replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (tag, ref: string) => attachmentCorrelations.has(ref) ? 'FILE' : tag)
       .split('\n').some(line => !!line.trim() && (row.literalUserText && !!part.text || showUserMessageMetadata || !parseFoxwarmMetadataLine(line.trim()))))
   })
+  const userSource = useMemo(() => {
+    if (msg.role !== 'user') return null
+    const source = getUserMessageSource(msg, showWebUiAuthor)
+    return source && (source.kind === 'channel' || showWebUiAuthor) ? formatUserMessageSource(source) : null
+  }, [msg, locale, showWebUiAuthor])
+  const sender = msg.__meta?.sender
+  const mine = msg.__meta?.author?.mine ?? (sender?.kind === 'administrator' && (sender.accountId ?? null) === accountLoginId())
+  const otherAuthor = !!userSource && showWebUiAuthor && !mine
+  const hasUserAttachments = attachmentCorrelations.size > 0 || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
   if (surface === 'grouped' && msg.role === 'model' && groupedParts.length === 0 && !msg.parts.some(part => part.functionCall || part.functionResponse)) return null
@@ -1088,17 +1122,12 @@ const MessageRow = memo(function MessageRow({
   // A user bubble's actions sit beside it, like the assistant card's hover actions (none on phones).
   const userReference = msg.role === 'user' && !hideMetrics ? getMessageReference(sessionId, msg) : null
   const userSentVersion = sentVersionAvailable && !msg.__meta?.queuedPreview
-  const userSource = useMemo(() => {
-    if (msg.role !== 'user') return null
-    const source = getUserMessageSource(msg)
-    return source ? formatUserMessageSource(source) : null
-  }, [msg, locale])
 
   return (
     <div
       data-search-row={messageKey}
       data-chat-history-start-key={nestedDepth === 0 ? getMessageViewportAnchorKey(msg) || undefined : undefined}
-      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
+      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
       data-chat-message-anchor-key={suppressAnchor ? undefined : anchorKey}
       data-context-scrollbar-anchor-key={suppressAnchor ? undefined : scrollbarAnchorKey}
       // Conversation shows this row's reasoning badge only while the Activity right before it is open (index.css).
@@ -1107,7 +1136,7 @@ const MessageRow = memo(function MessageRow({
       <div
         className={`min-w-0 ${surface !== 'all' ? 'w-full' : widthClass} ${
           !systemLikeMessage && msg.role === 'user'
-            ? 'flex flex-col items-end'
+            ? otherAuthor ? 'flex flex-col items-start' : 'flex flex-col items-end'
             : ''
         }`}
       >
@@ -1115,27 +1144,39 @@ const MessageRow = memo(function MessageRow({
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
+          {userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 flex max-w-full items-center justify-end gap-1.5 text-right text-fw-small leading-4 text-fw-text-muted">
+            {userSource.avatarUrl && <img src={userSource.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4 shrink-0 rounded-full object-cover" onError={event => { event.currentTarget.hidden = true }} />}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{userSource.text}</span>
+          </div>}
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && userSource && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 text-right text-[11px] leading-4 text-fw-text-subtle">{userSource.text}</div>}
-          {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
-            {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">
+          {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
+            {userReference || userSentVersion ? <div data-search-exclude className={`foxwarm-user-action-buttons absolute bottom-0 ${otherAuthor ? 'left-full ml-1.5' : 'right-full mr-1.5'} flex gap-0.5 opacity-0 transition-opacity`}>
               {userReference && <MessageReferenceButton reference={userReference} />}
               {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
             </div> : null}
-            {textLikeParts.map((part, partIdx) => part.system && isQuestionAnswerMarker(part.system) ? null : isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system)) ? (
-              <QuestionAnswerBubble key={`user-part-${partIdx}`} answer={msg.__meta!.questionAnswer} />
-            ) : (
-              <div key={`user-part-${partIdx}`} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
-                {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
-                {part.system
-                  && !hasInlineAttachmentFlow
-                  && !isWrappedDirectChannelText(part.system)
-                  ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
-                  : <CollapsibleUserText part={part} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
-                {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
-              </div>
-            ))}
+            {textLikeParts.map((part, partIdx) => {
+              const context = qqGroupContextText(msg.parts, part.text)
+              const key = `user-part-${partIdx}`
+              if (context !== null) return (
+                <blockquote key={key} data-search-surface="user" data-search-part-index={msg.parts.indexOf(part)} className="mb-1 whitespace-pre-wrap break-words border-l-2 border-current pl-2 text-sm opacity-75">{context}</blockquote>
+              )
+              if (part.system && isQuestionAnswerMarker(part.system)) return null
+              if (isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system))) {
+                return <QuestionAnswerBubble key={key} answer={msg.__meta!.questionAnswer} />
+              }
+              return (
+                <div key={key} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
+                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
+                  {part.system
+                    && !hasInlineAttachmentFlow
+                    && !isWrappedDirectChannelText(part.system)
+                    ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
+                    : <CollapsibleUserText part={part} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
+                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
+                </div>
+              )
+            })}
           </div>}
           {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
           </>
@@ -1184,7 +1225,7 @@ const MessageRow = memo(function MessageRow({
   prev.expandedTools.get(prev.row.key) === next.expandedTools.get(next.row.key) &&
   prev.onToolToggle === next.onToolToggle &&
   prev.isMobile === next.isMobile &&
-  (prev.row.msg.role !== 'user' || prev.row.systemLikeMessage || prev.showUserMessageMetadata === next.showUserMessageMetadata) &&
+  (prev.row.msg.role !== 'user' || prev.row.systemLikeMessage || (prev.showUserMessageMetadata === next.showUserMessageMetadata && prev.showWebUiAuthor === next.showWebUiAuthor)) &&
   prev.conversationDetails === next.conversationDetails &&
   prev.neutralToolSuccess === next.neutralToolSuccess &&
   prev.groupFirst === next.groupFirst &&
@@ -1297,7 +1338,7 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
   </div>
 })
 
-const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expanded, onToggle, rowProps }: {
+const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expanded: requested, onToggle, rowProps }: {
   row: TimelineRowView
   identityKey: string
   expanded: boolean
@@ -1305,33 +1346,47 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   rowProps: Omit<MessageRowProps, 'row'>
 }) {
   useI18n()
+  const plain = usePlainPresentation()
+  const childView = useChildView()
+  const activity = row.activity!
+  const live = !!rowProps.activityLive && !activity.closedAt
+  const plainSteps = useMemo(() => plain ? plainActivitySteps(activity.messages, live) : null, [plain, activity.messages, live])
+  // Simple mode opens an Activity only onto plain steps; without any, its line and preview are all there is.
+  const expandable = !activity.runtimeOnly && plainSteps?.length !== 0
+  const expanded = requested && expandable
+  // Simple mode doesn't name Nodes.
+  const switchedNode = plain ? null : activity.switchedNode
   const { ref, prepare } = useThreadCardHeightTransition(expanded)
   const detailsId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
-  const activity = row.activity!
   const preview = activity.preview
   const showPreview = preview && !expanded
   const previewIndex = preview ? activity.messages.indexOf(preview.message) : -1
   const previewKey = previewIndex >= 0 ? getMessageStableKey(preview!.message, previewIndex) : undefined
   const previewSearch = previewKey && rowProps.searchTarget?.rowKey === row.key
     ? { ...rowProps.searchTarget, rowKey: previewKey } : null
+  // A background-work view leaves out an Activity with neither steps nor text (its start notice).
+  if (childView && rowProps.nestedDepth === 0 && plainSteps?.length === 0 && !preview) return null
   return (
     <div ref={ref} data-timeline-activity data-activity-expanded={expanded}
       data-chat-message-anchor-key={row.anchorKey} data-context-scrollbar-anchor-key={row.scrollbarAnchorKey}
       data-chat-history-start-key={rowProps.nestedDepth === 0 ? getMessageViewportAnchorKey(row.msg) || undefined : undefined}
       data-chat-history-end-key={getMessageViewportAnchorKey(activity.sources?.at(-1) || activity.messages.at(-1) || row.msg)}
       className={`min-w-0 ${row.widthClass} ${row.marginClass}`}>
-      <ConversationUsage badge={activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
-        {activity.runtimeOnly ? <div className="px-2 py-1 text-left text-xs text-fw-text-muted">{activity.summary}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
+      <ConversationUsage badge={plain ? null : activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
+        {!expandable ? <div className="px-2 py-1 text-left text-xs text-fw-text-muted">{activity.summary}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
+          className={`flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring ${switchedNode ? 'flex-wrap gap-y-0.5' : ''}`}
           onClick={() => { prepare(); onToggle(identityKey, !expanded) }}>
           <ChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} /><span>{activity.summary}</span>
+          {switchedNode ? <span data-activity-node-switch={switchedNode} className="inline-flex min-w-0 items-center gap-1 font-medium text-fw-accent"><Server size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 break-words">{t('timeline.activity.nodeSwitched', { node: switchedNode })}</span></span> : null}
         </button>}
       </ConversationUsage>
-      {expanded && !activity.runtimeOnly && <div id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
-        {rowProps.renderNestedMessages(activity.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', previewSearch)}
+      {expanded && <div id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
+        {plainSteps
+          ? <PlainActivitySteps steps={plainSteps} />
+          : rowProps.renderNestedMessages(activity.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', previewSearch)}
       </div>}
-      {expanded && !activity.runtimeOnly && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label={t('timeline.activity.collapse')}
+      {expanded && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label={t('timeline.activity.collapse')}
         className="mt-1 inline-flex items-center gap-2 rounded px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
         onClick={() => { prepare(); onToggle(identityKey,false); requestAnimationFrame(() => toggleRef.current?.focus({preventScroll:true})) }}>
         <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
@@ -1347,7 +1402,7 @@ const TimelineTimeSeparator = memo(function TimelineTimeSeparator({ marker }: { 
   useI18n()
   const { text, title } = formatTimelineTimeMarker(marker)
   return (
-    <div data-timeline-time-separator className="my-3 w-full text-center text-[11px] text-fw-text-subtle">
+    <div data-timeline-time-separator className="my-3 w-full text-center text-[11px] text-fw-text-muted">
       <time dateTime={new Date(marker.timestamp).toISOString()} title={title} className="tabular-nums">{text}</time>
     </div>
   )
@@ -1443,6 +1498,19 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
 
 const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState }: ChatTimelineProps) {
   const { locale } = useI18n()
+  const plainActivity = usePlainPresentation()
+  const childView = useChildView()
+  const communicationPeer = nestedDepth === 0 ? childView?.parentSessionId ?? null : null
+  const childMode = nestedDepth === 0 && !!childView
+  const activitiesOpen = childMode && !!childView?.activitiesExpanded
+  // Activities whose disclosure the user flipped from the default (open in a running child view).
+  const [flippedActivities, setFlippedActivities] = useState<Set<string>>(new Set())
+  const toggleActivity = useCallback((key: string, expanded: boolean) => setFlippedActivities(prev => {
+    const next = new Set(prev)
+    if (expanded !== activitiesOpen) next.add(key); else next.delete(key)
+    return next
+  }), [activitiesOpen])
+  useEffect(() => { setFlippedActivities(new Set()) }, [activitiesOpen])
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
@@ -1450,6 +1518,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const activityMembersRef = useRef(new Map<object | string, string>())
   const [clockTick, setClockTick] = useState(0)
   const hasLinkBases = useHasCodeLinkBases()
+  const loadedHistory = historyMessages ?? messages
+  const showWebUiAuthor = useMemo(() => hasMultipleAuthors(loadedHistory), [loadedHistory])
   // File links resolve against the complete loaded history, plus any visible draft rows.
   const linkBaseMessages = useMemo(() => {
     if (!historyMessages) return messages
@@ -1471,7 +1541,9 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       showCommentary={showCommentary}
       activityDetails={overrideView !== undefined}
       searchTarget={nestedSearchTarget}
-      showUsageBadge={overrideView ? false : nextNestedDepth > 0 ? false : showUsageBadge}
+      // Expanded CTX-BLOCK archive messages follow the same usage-badge preference and rules as
+      // active history. Activity detail transcripts stay badge-free.
+      showUsageBadge={overrideView ? false : showUsageBadge}
       showTimeDividers={false}
       showUserMessageMetadata={showUserMessageMetadata}
       onOpenCodeFile={onOpenCodeFile}
@@ -1481,7 +1553,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   ), [timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, timelineView, showInterAgentMessages, showCommentary, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1496,7 +1568,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
     rowsCacheRef.current = result.cache
     return result.rows
-  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
+  }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
   // A loaded predecessor can change the projected first row without changing the process being read.
@@ -1667,7 +1739,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
   })
 
-  const rowProps = { hideMetrics, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget }
+  const activityLive = !!runtimeState && !isRuntimeStateInactiveName(runtimeState.state)
+  const rowProps = { hideMetrics, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
 
   const timeline = (
     <div className="foxwarm-chat-timeline min-w-0 max-w-full">
@@ -1676,7 +1749,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       {groupedRows.flatMap((item, index) => index < windowStart || index > windowEnd ? [] : [
         ...(item.rows[0].timeMarker ? [<TimelineTimeSeparator key={`${item.key}-time`} marker={item.rows[0].timeMarker} />] : []),
         item.rows[0].activity
-          ? <TimelineActivity key={activityKeys.get(item.key) || item.key} identityKey={activityKeys.get(item.key) || item.key} row={item.rows[0]} rowProps={rowProps} expanded={expandedToolGroups.has(activityKeys.get(item.key) || item.key)} onToggle={handleGroupToggle} />
+          ? <TimelineActivity key={activityKeys.get(item.key) || item.key} identityKey={activityKeys.get(item.key) || item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(activityKeys.get(item.key) || item.key) : expandedToolGroups.has(activityKeys.get(item.key) || item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
           : item.group
           ? <TimelineGroup key={item.key} group={item.group} rows={item.rows} rowProps={rowProps} onToggle={handleGroupToggle} />
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,

@@ -1,5 +1,6 @@
 import { t } from '../i18n/core'
-import { projectSessionCommunications, receivedSessionCommunication, type SessionCommunication } from './sessionCommunications'
+import { projectSessionCommunications, type SessionCommunication } from './sessionCommunications'
+import { getConversationInputKind } from './conversationInput'
 import { getSessionNotice } from '../sessionNotices'
 import type { TimelineView } from '../chatPreferences'
 import {
@@ -22,7 +23,7 @@ import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeM
 import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
-import { buildConversationActivitySummary } from './conversationActivity'
+import { activityNodeSwitch, buildConversationActivitySummary } from './conversationActivity'
 import { applyConversationTiming, readConversationWorkInterval, getConversationActivityStart, getConversationLiveRequestStart, type ConversationTimingContext } from './conversationTiming'
 import { isCompactCompletionMaintenanceMessage } from '../../../shared/src/sessionContinuation'
 import { isStreamingAssistantDraftMeta } from '../../../shared/src/webuiToolRendering'
@@ -96,6 +97,8 @@ export interface ConversationActivityView {
   readonly missingRequests?: number
   readonly pendingRequests?: number
   readonly summary: string
+  /** The Node this Activity's own Node selections moved the Session to (`activityNodeSwitch`). */
+  readonly switchedNode?: string | null
   readonly dynamic?: boolean
   readonly runtimeOnly?: boolean
 }
@@ -153,7 +156,11 @@ export interface TimelineRowsInput {
   readonly reasoningPresentation?: ReasoningPresentation
   readonly isRunningTool?: boolean
   readonly showInterAgentMessages?: boolean
+  /** With inter-Session messages hidden, still show those exchanged with this Session (a child view's parent). */
+  readonly communicationPeer?: string | null
   readonly showCommentary?: boolean
+  /** Simple mode: Activity summaries count steps and leave out communication facts. */
+  readonly plainActivity?: boolean
   readonly timelineView: TimelineView
   readonly showUsageBadge: boolean
   readonly showTimeDividers: boolean
@@ -271,35 +278,6 @@ const isHeavySystemLikeMessage = (message: Message): boolean => {
         : part.text.split('\n').some(isHeavySystemTextLine)
     ))
   )
-}
-
-/** Structured ingress wins; legacy recognition is restricted to whole standalone wrappers. */
-const getConversationInputKind = (message: Message): 'activity' | 'user' | 'legacy-user' => {
-  if (receivedSessionCommunication(message)) return 'legacy-user'
-  if (message.__meta?.queuedPreview && message.__meta.queueType !== 'user') return 'activity'
-  let direct = !!message.__meta?.clientMessageId || message.__meta?.queueType === 'user'
-  for (const part of message.parts) {
-    if (!part.system) continue
-    const tag = parseFoxwarmMetadataLine(part.system)
-    if (tag?.tagName === 'foxwarm-message' && !tag.closing) {
-      if (tag.attrs.type !== 'channel') return 'activity'
-      direct = true
-    } else if (!isLightweightStructuredSystem(part.system)) return 'activity'
-    if (part.system.startsWith('The following message is a direct user message via channel;')) direct = true
-  }
-  if (direct) return 'user'
-  const textParts = message.parts.filter(part => part.text?.trim())
-  if (textParts.length === 0) return message.parts.some(part => part.inlineData || part.inlineDataRef || part.inlineDataUnavailable) ? 'user' : 'activity'
-  if (textParts.length !== 1) return 'user'
-  const text = textParts[0].text!.trim()
-  // Pasted blocks and inline/fenced/quoted examples are ordinary user content.
-  if (parsePastedTextSegments(text).some(segment => segment.kind === 'pasted-text')) return 'user'
-  const opening = text.match(/^(<foxwarm-(?:system|message)\b[^>]*>)(?:\r?\n|$)/i)?.[1]
-  const tag = opening ? parseFoxwarmMetadataLine(opening) : null
-  if (tag && !tag.closing && (text === opening || text.endsWith(`</${tag.tagName}>`))) {
-    return tag.tagName === 'foxwarm-message' && tag.attrs.type === 'channel' ? 'legacy-user' : 'activity'
-  }
-  return /^\[SYSTEM:[\s\S]*\]$/.test(text) && isHeavySystemTextLine(text.split('\n')[0]) ? 'activity' : 'user'
 }
 
 /** Select a retry/error from complete active history, never a viewport or nested slice. */
@@ -735,7 +713,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     messages: input.messages.filter(message => !preview(message)),
     ...(input.historyMessages ? { historyMessages: input.historyMessages.filter(message => !preview(message)) } : {}),
   }
-  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
+  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, communicationPeer = null, showCommentary = true, plainActivity = false, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
   const grouped = timelineView === 'grouped'
   const reasoningPresentation = input.reasoningPresentation || deriveReasoningPresentation(messages, message => (
     !!getContextBlockMetaFromMessage(message) || message.role === 'user' && !isGroupableSystemMessage(message)
@@ -828,15 +806,16 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     const authoritativeHistory = input.currentHistoryMessages ?? historyMessages
     const historyTailLlmError = authoritativeHistory ? getHistoryTailLlmError(authoritativeHistory) : undefined
     const requests = conversationRequests(historyMessages || messages, messages)
-    const summaryForActivity = buildConversationActivitySummary(messages, historyMessages)
+    const summaryForActivity = buildConversationActivitySummary(messages, historyMessages, plainActivity)
     const communications = projectSessionCommunications([...new Set([...(historyMessages || messages), ...messages])])
+    const shownDeliveries = (list: readonly SessionCommunication[] | undefined) => !list ? [] : showInterAgentMessages ? list : communicationPeer ? list.filter(item => item.peerSessionId === communicationPeer) : []
     // Retry cards use the active-history tail rule, not the general event escape hatch.
     const isStandaloneNotice = (msg: Message): boolean => !!getSessionNotice(msg) && !getLlmErrorMessageDetails(msg)
     // Explicit phase wins; otherwise only this loaded logical request's actual tools justify folding.
     const visibleText = (msg: Message, part: Message['parts'][number]) => hasConversationText(part)
       && (showCommentary || (part.phase ? part.phase !== 'commentary' : !requests.get(msg)?.tools))
     const boundary = (msg: Message, partIndex?: number): 'visible' | 'context' | undefined => {
-      if (communications.has(msg)) return showInterAgentMessages ? 'visible' : undefined
+      if (communications.has(msg)) return shownDeliveries(communications.get(msg)).length ? 'visible' : undefined
       if (isStandaloneNotice(msg)) return 'visible'
       if (getContextBlockMetaFromMessage(msg)) return 'context'
       if (msg.role === 'user' && getConversationInputKind(msg) !== 'activity') return 'visible'
@@ -852,6 +831,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     const flushActivity = (hasReply = false, closedAt?: Message) => {
       if (activityStart < 0) return
       const summary = summaryForActivity(activityMessages)
+      const switchedNode = activityNodeSwitch(activityMessages)
       const sources = [...activitySources]
       const old = previous?.rows.get(activityKey)?.activity
       // Reuse unchanged fragments as well as rows; a clock tick must not remount their disclosures.
@@ -871,10 +851,10 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         if (request && !requestOwners.has(request)) requestOwners.set(request, activityKey)
       }
       // A reused Activity keeps the usage totals added under the badge preference; drop them once it is off.
-      const activity = old && (showUsageBadge || !('usage' in old)) && old.summary === summary && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
+      const activity = old && (showUsageBadge || !('usage' in old)) && old.summary === summary && (old.switchedNode ?? null) === switchedNode && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
         && old.messages.length === activityMessages.length && old.messages.every((msg, i) => msg === activityMessages[i])
         && old.sources?.length === sources.length && old.sources.every((msg, i) => msg === sources[i])
-        ? old : { messages: activityMessages, sources, preview, summary, closedAt }
+        ? old : { messages: activityMessages, sources, preview, summary, switchedNode, closedAt }
       emitRow(activityStart, null, false, null, { key: activityKey, activity })
       activityStart = -1
       activityMessages = []
@@ -912,7 +892,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       }
       const deliveries = communications.get(msg)
       if (deliveries?.[0]?.direction === 'received') {
-        if (!showInterAgentMessages) { addActivity(index, msg); return }
+        if (!shownDeliveries(deliveries).length) { addActivity(index, msg); return }
         flushActivity()
         emitRow(index, null, false, null, { key: messageKeys[index], communication: deliveries[0] })
         return
@@ -922,9 +902,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         // A background run's finish event carries what the run delivered after its hand-off.
         if (inputKind === 'activity' && deliveries?.length) {
           addActivity(index, msg)
-          if (showInterAgentMessages) {
+          if (shownDeliveries(deliveries).length) {
             flushActivity()
-            for (const communication of deliveries) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
+            for (const communication of shownDeliveries(deliveries)) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
           }
         } else if (inputKind === 'activity') addActivity(index, msg)
         else {
@@ -935,9 +915,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       }
       if (msg.role === 'tool' || getLlmErrorMessageDetails(msg)) {
         addActivity(index, msg)
-        if (showInterAgentMessages && deliveries?.length) {
+        if (shownDeliveries(deliveries).length) {
           flushActivity()
-          for (const communication of deliveries) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
+          for (const communication of shownDeliveries(deliveries)) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
         }
         if (msg.__meta?.retry?.final === true) flushActivity()
         return
@@ -1013,7 +993,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         }
         const usage = callCount ? { usage: total, callCount, attribution } : null
         const old = previous?.rows.get(row.key)?.activity
-        const activity = old && old.messages === row.activity.messages && old.summary === row.activity.summary
+        const activity = old && old.messages === row.activity.messages && old.summary === row.activity.summary && old.switchedNode === row.activity.switchedNode
           && old.pendingRequests === pendingRequests && old.missingRequests === missingRequests && sameUsageBadge(old.usage || null, usage) ? old : { ...row.activity, usage, pendingRequests, missingRequests }
         rows[index] = { ...row, activity }
       }

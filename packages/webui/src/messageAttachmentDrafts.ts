@@ -4,6 +4,9 @@ export interface MessageAttachmentDraft {
 }
 
 const attachmentDrafts = new Map<string, Map<string, File>>()
+// The highest ref number handed out per Session in this page. Refs are never reused: undo can
+// bring back a removed chip, and its ref must still mean the file it was made for.
+const allocatedRefNumbers = new Map<string, number>()
 
 function getOwner(sessionId: string): Map<string, File> {
   let owner = attachmentDrafts.get(sessionId)
@@ -16,12 +19,23 @@ function getOwner(sessionId: string): Map<string, File> {
 
 export function createMessageAttachmentDrafts(sessionId: string, files: readonly File[], reservedRefs: readonly string[] = []): MessageAttachmentDraft[] {
   const owner = getOwner(sessionId)
-  let nextNumber = Math.max(0, ...[...owner.keys(), ...reservedRefs].map(ref => Number(/^attachment(\d+)$/.exec(ref)?.[1] || 0))) + 1
-  return files.map(file => {
+  let nextNumber = Math.max(allocatedRefNumbers.get(sessionId) ?? 0, ...[...owner.keys(), ...reservedRefs].map(ref => Number(/^attachment(\d+)$/.exec(ref)?.[1] || 0))) + 1
+  const drafts = files.map(file => {
     const ref = `attachment${nextNumber++}`
     owner.set(ref, file)
     return { ref, file }
   })
+  allocatedRefNumbers.set(sessionId, nextNumber - 1)
+  return drafts
+}
+
+/**
+ * Marks refs of a draft loaded from storage as taken. An editor's undo history lasts only for the
+ * page, so the refs it can bring back were either loaded or handed out in this page.
+ */
+export function noteMessageAttachmentRefs(sessionId: string, refs: readonly string[]): void {
+  const highest = Math.max(0, ...refs.map(ref => Number(/^attachment(\d+)$/.exec(ref)?.[1] || 0)))
+  if (highest > (allocatedRefNumbers.get(sessionId) ?? 0)) allocatedRefNumbers.set(sessionId, highest)
 }
 
 export function getMessageAttachmentFile(sessionId: string, ref: string): File | undefined {

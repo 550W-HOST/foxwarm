@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
 import NodeTargetSelect from './NodeTargetSelect'
 import { getNodeTargetAvailability, preserveSelectedNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
@@ -9,6 +9,8 @@ import { useI18n } from '../i18n/react'
 interface CodeLaunchButtonProps {
   path: string
   nodeId: string
+  /** Without a master Node there is no default target: Code opens only a chosen, available Node. */
+  nodeRequired?: boolean
   nodeTargets: readonly WebUiNodeTarget[]
   nodeTargetsError?: string
   openInNewWindow: boolean
@@ -23,6 +25,7 @@ interface CodeLaunchButtonProps {
 export default function CodeLaunchButton({
   path,
   nodeId,
+  nodeRequired = false,
   nodeTargets,
   nodeTargetsError,
   openInNewWindow,
@@ -38,11 +41,18 @@ export default function CodeLaunchButton({
   const [pathError, setPathError] = useState('')
   const copy = newWindowCopy(useAppWindow())
 
+  // Without a default target, a suggestion that is no longer listed (master before the runtime's
+  // roots answered) gives way to the current one even while the options are open.
+  useEffect(() => {
+    if (nodeRequired && !nodeTargets.some(node => node.id === draftNodeId)) setDraftNodeId(nodeId)
+  }, [draftNodeId, nodeId, nodeRequired, nodeTargets])
+
   const selectedTarget = preserveSelectedNodeTarget(nodeTargets, draftNodeId).find(node => node.id === draftNodeId)
   const selectedAvailability = selectedTarget ? getNodeTargetAvailability(selectedTarget, 'vscode-fs') : { available: false, reason: t('nodes.reason.unavailable') }
 
+  const noNodes = nodeRequired && nodeTargets.length === 0
   const submit = () => {
-    if (!selectedAvailability.available) return
+    if (noNodes || !selectedAvailability.available) return
     const normalized = normalizeCodePath(draftPath)
     if (!normalized) {
       setPathError(t('nodes.pathInvalid'))
@@ -67,14 +77,14 @@ export default function CodeLaunchButton({
       <div className="mt-3 space-y-3">
         <div>
           <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('chat.codeLaunch.node')}</label>
-          <NodeTargetSelect
+          {noNodes ? <div className="text-sm text-fw-text-muted">{t('chat.codeLaunch.noNodes')}</div> : <NodeTargetSelect
             value={draftNodeId}
             nodes={nodeTargets}
             requiredService="vscode-fs"
             onChange={handleNodeChange}
-          />
+          />}
           {nodeTargetsError && <div className="mt-1 text-xs text-fw-danger dark:text-fw-danger">{nodeTargetsError}</div>}
-          {!selectedAvailability.available && !nodeTargetsError && (
+          {!noNodes && !selectedAvailability.available && !nodeTargetsError && (
             <div className="mt-1 text-xs text-fw-warning dark:text-fw-warning">{t('chat.codeLaunch.selectedUnavailable', { reason: selectedAvailability.reason || '' })}</div>
           )}
         </div>

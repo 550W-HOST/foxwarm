@@ -70,11 +70,7 @@ internal static class ResponsesRequestPlan
             body["reasoning"] = reasoning.DeepClone();
         }
         // Inspect the final declarations, after extraFields and effort precedence.
-        if (
-            (body["tools"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Any(tool => SessionWait.Text(tool["type"]) is "web_search" or "web_search_preview")
-        )
+        if (HasSearchTool(body))
         {
             var include = body["include"] as JsonArray ?? new JsonArray();
             if (!include.Any(value => SessionWait.Text(value) == HostedSearchSources.Include))
@@ -83,6 +79,11 @@ internal static class ResponsesRequestPlan
         }
         return body;
     }
+
+    internal static bool HasSearchTool(JsonObject body) =>
+        (body["tools"] as JsonArray)
+            ?.OfType<JsonObject>()
+            .Any(tool => SessionWait.Text(tool["type"]) is "web_search" or "web_search_preview") == true;
 
     internal static JsonObject? ImageTool(JsonObject? configuration)
     {

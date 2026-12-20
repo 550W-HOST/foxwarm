@@ -46,8 +46,69 @@ internal sealed record ModelResolutionInfo(
     string? DeclaredServiceId,
     IReadOnlyDictionary<string, ResolvedFieldProvenance> Fields,
     IReadOnlyList<ModelSuggestion> Suggestions,
-    IReadOnlyList<string> Warnings
+    IReadOnlyList<string> Warnings,
+    IReadOnlyList<string> IgnoredPricingFields
 );
+
+// Both the live chooser and unsaved Setup drafts expose the same connection-safe options.
+internal static class ModelOptions
+{
+    internal static JsonArray Present(HostModels config) =>
+        new JsonArray(
+            config
+                .Options.Select(model =>
+                {
+                    var option =
+                        new JsonObject
+                        {
+                            ["key"] = model.Key,
+                            ["label"] = model.Key,
+                            ["displayName"] = model.DisplayName,
+                            ["isDefault"] = model.Key == config.DefaultKey,
+                            ["contextLimit"] = model.ContextLimit,
+                            ["imageInput"] = model.ImageInput,
+                            ["audioInput"] = model.AudioInput,
+                            ["providerKey"] = model.ProviderKey,
+                            ["modelId"] = model.ModelId,
+                            ["providerType"] = model.ProviderType,
+                            ["isVirtual"] = model.IsVirtual,
+                            ["targets"] = new JsonArray(
+                                model
+                                    .Targets.Select(value => (JsonNode?)JsonValue.Create(value))
+                                    .ToArray()
+                            ),
+                            ["allowedEfforts"] = new JsonArray(
+                                model
+                                    .AllowedEfforts.Select(v => (JsonNode?)JsonValue.Create(v))
+                                    .ToArray()
+                            ),
+                            ["defaultEffort"] = model.DefaultEffort,
+                            ["asyncCompact"] = !ModelRoutingFingerprint.False(
+                                model.Configuration["asyncCompact"]
+                            ),
+                            ["failureThreshold"] =
+                                model.IsVirtual && model.ProviderType == "failover"
+                                    ? model.Configuration["failureThreshold"]?.DeepClone()
+                                    : null,
+                            ["cooldownMs"] =
+                                model.IsVirtual && model.ProviderType == "failover"
+                                    ? model.Configuration["cooldownMs"]?.DeepClone()
+                                    : null,
+                        };
+                    // Platform connections belong to the operator. Aliases inherit their
+                    // target's resolution but are not connections of their own.
+                    if (!model.IsPlatform && !model.IsVirtual && model.ProviderType != "alias")
+                    {
+                        if (model.Resolution?.EndpointService is { } service)
+                            option["service"] = service.Id;
+                        if (model.UpstreamModelId != model.ModelId)
+                            option["upstreamModelId"] = model.UpstreamModelId;
+                    }
+                    return (JsonNode?)option;
+                })
+                .ToArray()
+        );
+}
 
 internal static class ModelEffectivePreview
 {
@@ -74,18 +135,20 @@ internal static class ModelEffectivePreview
         MessageEffort.Option,
         "historyReasoningField",
         "providerImageOutputFormat",
+        "maxRequestImageBytes",
+        "maxRequestImages",
         "asyncCompact",
         "disallowEmptyResponse",
         "idleCompactMinutes",
         "idleCompactMinContextPercent",
+        "idleCompactSessions",
     ];
 
     internal static JsonObject Build(
         JsonObject rawRoot,
         HostModels catalog,
         KnownModels? knownModels = null,
-        JsonObject? resolvedRoot = null,
-        JsonObject? resolvedApp = null,
+        JsonObject? app = null,
         bool includeRedundant = true
     )
     {
@@ -114,10 +177,7 @@ internal static class ModelEffectivePreview
             }
             if (rawEntry is not JsonObject providerObj)
                 continue;
-            var resolvedProviderLeaves = concreteLeaves
-                .Values.Where(leaf => leaf.ProviderKey == providerKey)
-                .ToArray();
-            if (resolvedProviderLeaves.Length == 0 && catalog.Contains(providerKey))
+            if (!catalog.ProviderConnections.TryGetValue(providerKey, out var connection))
             {
                 var virt = catalog.Resolve(providerKey);
                 providersJson[providerKey] = new JsonObject
@@ -130,31 +190,24 @@ internal static class ModelEffectivePreview
                 };
                 continue;
             }
-            var sample = resolvedProviderLeaves.FirstOrDefault();
-            if (sample is null)
-                continue;
-            var info = sample.Resolution;
-            var missing = catalog.MissingSecrets.TryGetValue(providerKey, out var missingList)
-                ? missingList
-                : [];
-            var endpointService = info?.EndpointService;
+            var endpointService = connection.Service;
             providersJson[providerKey] = new JsonObject
             {
                 ["kind"] = "concrete",
                 ["service"] = endpointService?.Id,
-                ["serviceDeclared"] = info?.DeclaredServiceId,
-                ["providerType"] = sample.ProviderType,
-                ["baseUrl"] = SanitizeDisplayUrl(sample.BaseUrl),
+                ["serviceDeclared"] = HostModels.Text(providerObj, "service")?.Trim(),
+                ["providerType"] = connection.Type,
+                ["baseUrl"] = SanitizeDisplayUrl(connection.BaseUrl),
                 ["supports"] = new JsonArray(
                     (endpointService?.Supports ?? [])
                         .Select(s => (JsonNode?)JsonValue.Create(s))
                         .ToArray()
                 ),
-                ["requiresKey"] = known.RequiresKeyForBaseUrl(sample.BaseUrl),
-                ["hasKey"] = sample.Token.Trim().Length > 0,
-                ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(sample.Token),
+                ["requiresKey"] = known.RequiresKeyForBaseUrl(connection.BaseUrl),
+                ["hasKey"] = connection.Token.Trim().Length > 0,
+                ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(connection.Token),
                 ["missingSecrets"] = new JsonArray(
-                    missing.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
+                    connection.MissingSecrets.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
                 ),
             };
 
@@ -162,7 +215,7 @@ internal static class ModelEffectivePreview
             if (members.Length == 0)
             {
                 if (concreteLeaves.TryGetValue(providerKey, out var leaf))
-                    modelsJson.Add(LeafJson(leaf));
+                    modelsJson.Add(LeafJson(leaf, known));
             }
             else
             {
@@ -174,7 +227,7 @@ internal static class ModelEffectivePreview
                         : HostModels.Text(item, "id")?.Trim() ?? "";
                     var key = providerKey + "/" + id;
                     if (concreteLeaves.TryGetValue(key, out var leaf))
-                        modelsJson.Add(LeafJson(leaf));
+                        modelsJson.Add(LeafJson(leaf, known));
                 }
             }
         }
@@ -198,8 +251,8 @@ internal static class ModelEffectivePreview
 
         var (redundant, pricingNotes) = includeRedundant
             ? CollectSafeRedundant(
-                resolvedRoot ?? rawRoot,
-                resolvedApp ?? new JsonObject(),
+                rawRoot,
+                app ?? new JsonObject(),
                 concreteLeaves,
                 known
             )
@@ -209,6 +262,7 @@ internal static class ModelEffectivePreview
         {
             ["asOf"] = known.AsOf,
             ["defaultKey"] = catalog.DefaultKey,
+            ["options"] = ModelOptions.Present(catalog),
             ["providers"] = providersJson,
             ["models"] = modelsJson,
             ["redundant"] = redundant,
@@ -233,7 +287,7 @@ internal static class ModelEffectivePreview
         return null;
     }
 
-    private static JsonObject LeafJson(ConcreteHostModel leaf)
+    private static JsonObject LeafJson(ConcreteHostModel leaf, KnownModels known)
     {
         var info = leaf.Resolution;
         var fieldsJson = new JsonObject();
@@ -246,7 +300,19 @@ internal static class ModelEffectivePreview
             ["providerKey"] = leaf.ProviderKey,
             ["modelId"] = leaf.ModelId,
             ["upstreamModelId"] = leaf.UpstreamModelId,
+            ["baseUrl"] = SanitizeDisplayUrl(leaf.BaseUrl),
+            ["service"] = info?.EndpointService?.Id,
+            ["requiresKey"] = known.RequiresKeyForBaseUrl(leaf.BaseUrl),
+            ["hasKey"] = leaf.Token.Trim().Length > 0,
+            ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(leaf.Token),
+            ["missingSecrets"] = new JsonArray(
+                leaf.MissingSecrets.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
+            ),
             ["displayName"] = leaf.DisplayName,
+            // Whether the model searches the web itself (hosted web search), which Models shows.
+            ["webSearch"] = leaf.Configuration["webSearch"]?["enabled"] is JsonValue search
+                && search.TryGetValue<bool>(out var searching)
+                && searching,
             ["match"] = (info?.Match ?? KnownModelMatch.None).ToJson(),
             ["fields"] = fieldsJson,
             ["suggestions"] = new JsonArray(
@@ -497,6 +563,10 @@ internal static class ModelEffectivePreview
         JsonArray pricingNotes
     )
     {
+        // A newer reader may use the fields omitted from this effective tariff.
+        if (field == "pricing" && getCurrent().Resolution?.IgnoredPricingFields.Any(
+            path => path.StartsWith("pricing.", StringComparison.Ordinal)) == true)
+            return;
         if (!TryRemove(targetObject, targetKey, subKey, out var original))
             return;
 
@@ -668,7 +738,7 @@ internal static class ModelEffectivePreview
     private static Dictionary<string, ConcreteHostModel> ConcreteLeafMap(HostModels catalog) =>
         catalog
             .Entries.Select(pair => pair.Value)
-            .Where(model => !model.IsVirtual)
+            .Where(model => !model.IsVirtual && !model.IsPlatform)
             .DistinctBy(model => model.Key)
             .ToDictionary(model => model.Key, StringComparer.Ordinal);
 
@@ -682,6 +752,8 @@ internal static class ModelEffectivePreview
             Math.Abs(left.ContextLimit - right.ContextLimit) > 1e-12
             || Math.Abs(left.MaxOutput - right.MaxOutput) > 1e-12
             || left.ProviderImageOutputFormat != right.ProviderImageOutputFormat
+            || left.MaxRequestImageBytes != right.MaxRequestImageBytes
+            || left.MaxRequestImages != right.MaxRequestImages
             || left.ImageInput != right.ImageInput
             || left.AudioInput != right.AudioInput
             || left.DefaultEffort != right.DefaultEffort
@@ -697,6 +769,7 @@ internal static class ModelEffectivePreview
                 "disallowEmptyResponse",
                 "idleCompactMinutes",
                 "idleCompactMinContextPercent",
+                "idleCompactSessions",
             }
         )
             if (!JsonEqual(left.Configuration[field], right.Configuration[field]))

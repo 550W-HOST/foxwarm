@@ -7,8 +7,9 @@ import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.CHAT_HEADER_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const SUBTITLE = id => `[data-chat-session-id="${id}"] [data-session-header-subtitle]`
 
@@ -82,6 +83,43 @@ test('the Chat header links a child to its parent and offers its Node actions', 
     assert.equal(await page.$(`${SUBTITLE('header-parent')} [data-session-header-parent]`), null)
     assert.ok(await page.$(`${SUBTITLE('header-parent')} [data-session-header-node="master"]`))
     await shot(page, 'top-level-light')
+
+    // The view switch shows the three Timeline views as icons: each is named by its label, with a
+    // tooltip line on what it shows, and a press switches at once.
+    const viewSwitch = '[data-chat-session-id="header-parent"] [role="group"][aria-label="Timeline view"]:has([data-timeline-view-switch])'
+    const views = () => page.$$eval(`${viewSwitch} button`, elements => elements.map(element => [element.dataset.timelineViewSwitch, element.getAttribute('aria-label'), element.title, element.getAttribute('aria-pressed')]))
+    assert.deepEqual(await views(), [
+      ['conversation', 'Conversation', 'Conversation\nMessages, with work folded into one line', 'true'],
+      ['grouped', 'Grouped', 'Grouped\nTool calls grouped between messages', 'false'],
+      ['detailed', 'Detailed', 'Detailed\nEvery message and tool call', 'false'],
+    ])
+    await page.click(`${viewSwitch} [data-timeline-view-switch="grouped"]`)
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${viewSwitch} [data-timeline-view-switch="grouped"]`)
+    assert.deepEqual((await views()).map(view => view[3]), ['false', 'true', 'false'])
+    assert.equal(await page.$('[role="menu"]'), null)
+    await page.click(`${viewSwitch} [data-timeline-view-switch="conversation"]`)
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${viewSwitch} [data-timeline-view-switch="conversation"]`)
+
+    // From the width at which Find drops its label, the header drops the switch and the Session options
+    // panel shows the views instead. Resizing moves the entry at once, with the panel still open.
+    const menuViews = '[data-session-ui-settings-menu] [data-session-ui-timeline-view]'
+    const findLabel = '[data-chat-session-id="header-parent"] .foxwarm-chat-sm-label'
+    const visible = selector => page.$eval(selector, element => element.checkVisibility())
+    await page.click('[data-chat-session-id="header-parent"] button[aria-label="Open session options"]')
+    await page.waitForSelector('[data-session-ui-settings-menu]', { visible: true })
+    assert.deepEqual([await visible(viewSwitch), await visible(findLabel), await visible(menuViews)], [true, true, false])
+    await page.setViewport({ width: 800, height: 700 })
+    await page.waitForFunction(selector => !document.querySelector(selector).checkVisibility(), {}, viewSwitch)
+    assert.deepEqual([await visible(findLabel), await visible(menuViews)], [false, true])
+    assert.equal(await page.$eval(`${menuViews} [role="group"]`, element => element.getAttribute('aria-label')), 'Timeline view')
+    await page.click(`${menuViews} [data-timeline-view="grouped"]`)
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${menuViews} [data-timeline-view="grouped"]`)
+    await page.setViewport({ width: 1280, height: 800 })
+    await page.waitForFunction(selector => document.querySelector(selector).checkVisibility(), {}, viewSwitch)
+    assert.deepEqual([await visible(findLabel), await visible(menuViews), await visible('[data-session-ui-settings-menu]')], [true, false, true])
+    assert.deepEqual((await views()).map(view => view[3]), ['false', 'true', 'false'])
+    await page.keyboard.press('Escape')
+    await page.click(`${viewSwitch} [data-timeline-view-switch="conversation"]`)
 
     if (shots) {
       await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
@@ -171,6 +209,12 @@ test('the header follows Node changes after load, works from the keyboard and in
     client = spawn(process.execPath, [resolve('packages/cli-node/dist/client.js'), '--host', fixture.origin, '--id', node, '--auth-token', credentials.authToken, '--credentials-file', join(home, 'credentials.json'), '--no-local-trigger'], { cwd: home, stdio: 'ignore', env: { ...process.env, FOXWARM_AGENTS_DIR: join(home, 'agents') } })
     const listed = async () => (await fixture.api('GET', '/api/nodes')).body.nodes?.find(value => value.id === node)
     const online = await until(async () => { const value = await listed(); return value?.online && value }, 'CLI Node online', 30000)
+    // Management reads the new directory before any launcher or Chat has refreshed it.
+    await page.evaluate(() => { location.hash = '#nodes' })
+    await page.waitForSelector(`[data-system-node-id="${node}"]`, { visible: true })
+    const footerNodes = '[data-workbench-status-bar] button[aria-label^="Nodes:"]'
+    assert.equal(await page.$eval(footerNodes, button => button.lastElementChild.textContent), '2/2')
+    await openSession(page, 'header-parent_child')
     const switched = await fixture.api('POST', '/api/sessions/header-parent_child/node', { nodeId: node })
     assert.equal(switched.status, 200, JSON.stringify(switched.body))
     const nodeLabel = `${SUBTITLE('header-parent_child')} [data-session-header-node="${node}"]`
@@ -207,6 +251,45 @@ test('the header follows Node changes after load, works from the keyboard and in
     throw error
   } finally {
     if (client) { client.kill('SIGKILL'); await once(client, 'exit').catch(() => {}) }
+    await fixture.cleanup()
+  }
+})
+
+test('the Session options panel scrolls inside a Chat shortened by the terminal panel', async () => {
+  const fixture = await createHostFixture('chat-header-menu-room')
+  try {
+    await writeFile(fixture.modelPath, MODELS)
+    await fixture.start()
+    await createFamily(fixture)
+    const page = await fixture.openApp()
+    // A narrow Chat (the timeline view row is in the panel) above the terminal panel.
+    await page.setViewport({ width: 800, height: 600 })
+    await openSession(page, 'header-parent')
+    const chat = '.foxwarm-chat-root[data-chat-session-id="header-parent"]'
+    const chatBottom = () => page.$eval(chat, element => element.getBoundingClientRect().bottom)
+    const fullBottom = await chatBottom()
+    await page.click('[data-workbench-status-bar] [data-status-terminal-panel]')
+    await page.waitForFunction((selector, before) => document.querySelector(selector).getBoundingClientRect().bottom < before - 100, {}, chat, fullBottom)
+    await sleep(300)
+    await page.click(`${chat} button[aria-label="Open session options"]`)
+    const menu = '[data-session-ui-settings-menu]'
+    await page.waitForSelector(`${menu} [data-session-ui-timeline-view]`, { visible: true })
+    await page.waitForFunction(selector => getComputedStyle(document.querySelector(selector)).visibility === 'visible', {}, menu)
+    // The panel ends above the Chat's bottom edge and scrolls the rest.
+    const geometry = await page.$eval(menu, (element, selector) => ({ bottom: element.getBoundingClientRect().bottom, chatBottom: document.querySelector(selector).getBoundingClientRect().bottom, overflow: element.scrollHeight - element.clientHeight }), chat)
+    assert.ok(geometry.bottom <= geometry.chatBottom, JSON.stringify(geometry))
+    assert.ok(geometry.overflow > 0, JSON.stringify(geometry))
+    // Scrolled to the end, its last row is the element at its own center, and a press there reaches it.
+    await page.$eval(menu, element => { element.scrollTop = element.scrollHeight })
+    await sleep(100)
+    const point = await page.$eval(`${menu} [data-session-ui-advanced] summary`, element => { const rect = element.getBoundingClientRect(); return { x: rect.left + Math.min(40, rect.width / 2), y: rect.top + rect.height / 2 } })
+    assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-session-ui-advanced] summary'), point), true, JSON.stringify(point))
+    await page.mouse.click(point.x, point.y)
+    await page.waitForFunction(selector => document.querySelector(selector)?.open, {}, `${menu} [data-session-ui-advanced]`)
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
     await fixture.cleanup()
   }
 })

@@ -1,11 +1,11 @@
 import { SystemSplit, useSystemSplit } from './SystemSplit'
 import {
   SYSTEM_INSPECTOR_HEADING_CLASS, SYSTEM_INSPECTOR_SECTION_CLASS, SystemInspectorField, SystemOutcomeBadge,
-  useLiveSystemRows, useSystemRelativeTime,
+  useSystemRelativeTime,
 } from './SystemShared'
-import { useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Code2, Copy, ExternalLink, MessageSquare, Webhook } from 'lucide-react'
-import { API_BASE_PATH } from '../config'
+import { ManagementWebhooks, webhookRequest } from '../management/offered'
 import { formatTimerTime } from '../systemTimers'
 import {
   WEBHOOK_OUTCOME_LABELS, isLocalWebhookUrl, orderWebhooks, webhookActionLabel, webhookDeliveryTitle, webhookNeedsAttention,
@@ -15,20 +15,6 @@ import FileViewerDialog from './FileViewerDialog'
 import { copyTextToClipboard } from './chatShared'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
-
-async function webhookRequest<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_PATH}${path}`)
-  const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(payload.error || t('systemWebhooks.error.request', { status: response.status }))
-  return payload as T
-}
-
-const loadWebhooks = () => webhookRequest<{ webhooks: WebhookRow[] }>('/webhooks').then(payload => payload.webhooks || [])
-
-export function useWebhookList() {
-  const { rows: webhooks, loaded, error, reload } = useLiveSystemRows(loadWebhooks, 'webhooks-changed')
-  return { webhooks, loaded, error, reload }
-}
 
 // Deliveries are always in the past; the minute clock can lag a fresh one.
 const formatPast = (at: number, now: number) => formatTimerTime(at, Math.max(now, at + 1))
@@ -46,7 +32,7 @@ function WebhookRowCard({ webhook, selected, now, onSelect }: { webhook: Webhook
   const last = webhook.deliveries[0]
   return (
     <button type="button" onClick={onSelect} data-system-webhook-id={webhook.id} data-system-webhook-selected={selected || undefined}
-      className={`w-full rounded-xl border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${selected ? 'border-fw-accent-border bg-fw-accent-section' : 'border-fw-border bg-fw-surface hover:bg-fw-hover'}`}>
+      className={`w-full rounded-xl border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border bg-fw-surface hover:bg-fw-hover'}`}>
       <div className="flex min-w-0 items-center gap-2">
         <ActionIcon webhook={webhook} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong">{webhook.id}</span>
@@ -192,7 +178,7 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
   onOpenSession: (sessionId: string) => void
 }) {
   const { rich } = useI18n()
-  const { webhooks, loaded, error, reload } = useWebhookList()
+  const { rows: webhooks, loaded, error, reload } = useContext(ManagementWebhooks)!
   const split = useSystemSplit(phone)
   const now = useSystemRelativeTime()
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -210,10 +196,13 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
           <div className="flex flex-wrap items-center justify-between gap-3 px-1">
             <p className="text-xs text-fw-text-muted">{t('systemWebhooks.intro')}</p>
             <div className="text-xs text-fw-text-muted" data-system-summary="webhooks">
-              {rich('systemWebhooks.summary', { webhooks: <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong>, attention: <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> })}
+              {rich('systemWebhooks.summary', {
+                webhooks: rich('systemWebhooks.summary.webhooks', { count: webhooks.length, value: <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong> }),
+                attention: rich('systemWebhooks.summary.attention', { count: attention, value: <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> }),
+              })}
             </div>
           </div>
-          {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
+          {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
         </div>}
         list={<div className="space-y-2" data-system-webhook-list>
           {ordered.map(webhook => <WebhookRowCard key={webhook.id} webhook={webhook} selected={!split.narrow && webhook.id === selectedId} now={now} onSelect={() => { setSelectedId(webhook.id); split.open() }} />)}

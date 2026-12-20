@@ -34,7 +34,7 @@ async function waitText(text, target = page) {
   await target.waitForFunction(value => document.querySelector('[data-logs-text]')?.textContent.includes(value), { timeout: 10000 }, text)
 }
 async function openMenu(target = page) {
-  await target.click('button[aria-label="Open UI settings"]')
+  await target.locator('button[aria-label="Open settings"]').click()
   await target.waitForSelector('[data-global-ui-settings-menu]', { visible: true })
 }
 async function waitLoaded(target = page) {
@@ -65,7 +65,6 @@ before(async () => {
   await page.setViewport({ width: 1440, height: 900 })
   await page.goto(`${baseUrl}/#token=${encodeURIComponent(token)}`, { waitUntil: 'networkidle2' })
   await waitForWebUiReady(page)
-  await page.waitForSelector('button[aria-label="Open UI settings"]')
 })
 
 after(async () => {
@@ -92,7 +91,7 @@ test('Logs menu, bounded history/live, approximate time jump, restoration, popup
   await page.click('button[aria-label="Collapse sidebar"]')
   await openMenu()
   await button('Open logs')
-  assert.equal(await page.$$eval('[data-workbench-tab-handle="system:logs"]', elements => elements.length), 1)
+  assert.equal(await page.$$eval('[data-workbench-tab-handle="system:agents"]', elements => elements.length), 1)
   await page.click('button[aria-label="Expand sidebar"]')
   const snapshot = await page.$eval('[data-logs-text]', element => ({ text: element.textContent, start: Number(element.dataset.startOffset), end: Number(element.dataset.endOffset) }))
   assert.ok(snapshot.start > 0)
@@ -106,8 +105,7 @@ test('Logs menu, bounded history/live, approximate time jump, restoration, popup
   const lineCount = snapshot.text.split('\n').length - (snapshot.text.endsWith('\n') ? 1 : 0)
   assert.equal(count.text, `${lineCount} lines shown`)
   assert.equal(count.inToolbar, true)
-  // The sole-tab header keeps line count beside the pane controls. Validate
-  // that trailing group, not a multi-tab strip's count-only right edge.
+  // The Logs toolbar keeps the line count on the right below the Management header.
   assert.ok(toolbar.right - count.right < 16 && count.top - toolbar.top < 24)
   assert.equal(await page.$eval('[data-logs-text]', element => element.nextElementSibling), null, 'there is no footer below the log text')
   assert.equal(await page.$('[data-logs-view] [role="status"]'), null)
@@ -158,18 +156,19 @@ test('Logs menu, bounded history/live, approximate time jump, restoration, popup
   await page.reload({ waitUntil: 'networkidle2' })
   await waitForWebUiReady(page)
   await waitText('synthetic while browsing')
-  assert.equal(decodeURIComponent(await page.evaluate(() => location.hash)), '#tab/system:logs')
-  assert.ok(await page.$('[data-workbench-tab-handle="system:logs"]'))
+  assert.equal(decodeURIComponent(await page.evaluate(() => location.hash)), '#tab/system:agents')
+  assert.ok(await page.$('[data-workbench-tab-handle="system:agents"]'))
 
   const popupPromise = new Promise(resolve => page.once('popup', resolve))
-  await page.click('[data-workbench-tab-handle="system:logs"]', { button: 'right' })
+  await page.click('[data-workbench-tab-handle="system:agents"]', { button: 'right' })
   await page.waitForSelector('[role="menu"]')
+  page.once('dialog', dialog => dialog.accept())
   await button('Move to new window')
   const popup = await popupPromise
-  await popup.waitForSelector('[data-foxwarm-popup-root="logs"]')
+  await popup.waitForSelector('[data-foxwarm-popup-root="manage"] [data-management-section="logs"]')
   await waitText('synthetic while browsing', popup)
   assert.equal(await popup.$('[data-pane-id]'), null, 'popup is a leaf, not another workbench')
-  assert.equal(await page.$('[data-workbench-tab-handle="system:logs"]'), null)
+  assert.equal(await page.$('[data-workbench-tab-handle="system:agents"]'), null)
   await fs.appendFile(logPath, 'synthetic popup live\n')
   await waitText('synthetic popup live', popup)
   await popup.close()
@@ -190,15 +189,24 @@ test('Logs menu, bounded history/live, approximate time jump, restoration, popup
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle2' })
   await waitForWebUiReady(page)
-  await page.locator('#mobile-tab-setup').click()
+  await page.locator('#mobile-tab-manage').click()
+  await page.locator('[data-management-nav="appearance"]').click()
   await page.locator('[data-theme-color-mode="dark"]').click()
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true)
   await page.locator('#mobile-tab-sessions').click()
   await page.locator('button[aria-label="Workspace tools"]').click()
-  await page.waitForSelector('[role="menu"]', { visible: true })
-  const bounds = await page.$eval('[role="menu"]', element => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right }))
-  assert.ok(bounds.left >= 7 && bounds.right <= 383)
-  await page.locator('[role="menuitem"]::-p-text(Logs)').click()
+  const menu = await page.waitForSelector('[role="menu"][data-context-menu-sheet]', { visible: true })
+  const bounds = await menu.evaluate(element => {
+    const { left, right } = element.getBoundingClientRect()
+    return { left, right, width: window.innerWidth }
+  })
+  assert.equal(bounds.left, 0)
+  assert.equal(bounds.right, bounds.width)
+  assert.equal(await page.$('[role="menuitem"]::-p-text(Logs)'), null)
+  await page.keyboard.press('Escape')
+  await page.locator('#mobile-tab-manage').click()
+  await page.locator('[aria-label="Back to Management"]').click()
+  await page.locator('[data-management-nav="logs"]').click()
   await waitText('synthetic popup live')
   const character = Buffer.from('🦊')
   await fs.appendFile(logPath, Buffer.concat([Buffer.from('synthetic partial '), character.subarray(0, 2)]))

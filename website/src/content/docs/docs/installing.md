@@ -54,7 +54,7 @@ Scan this code on an Android 11 or later phone, or open [foxwarm.net/android](ht
 
 <a href="https://foxwarm.net/android"><img src="/android-download.svg" width="240" height="240" alt="QR code to download Foxwarm Android Node" /></a>
 
-In the WebUI, open **System → Nodes → New nodes → Android**, create a credential, and scan the pairing QR code in step 2 with the app. Follow the app’s prompts to enable accessibility and connect.
+In the WebUI, switch to Full mode, open **Nodes → New nodes** at the top of the sidebar and choose **Android**. Create a credential, and scan the pairing QR code in step 2 with the app. Follow the app’s prompts to enable accessibility and connect.
 
 Before installing, verify the signature with the Android SDK’s `apksigner verify --print-certs foxwarm-android-node.apk`. The signer certificate SHA-256 fingerprint is:
 
@@ -78,9 +78,9 @@ Download [Foxwarm Node for Windows](https://foxwarm.net/node/windows). The app i
 
 Setup installs Foxwarm Node for your Windows account, without administrator rights, into `%LOCALAPPDATA%\Programs\Foxwarm Node`, and adds it to the Start menu and to **Settings → Apps**. **Start Foxwarm Node when I sign in to Windows** is selected by default. Once installed, the app starts without these questions.
 
-To connect this computer, open **System → Nodes → New nodes** in the WebUI, choose **Windows** and **Foxwarm Node app**, check the name and choose **Connect**. When Edge asks whether to open Foxwarm Node, choose **Open**; Edge selects **Cancel** by default. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. Agents on that server can then run commands and read and change files on this computer without asking. To connect another computer, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that computer.
+To connect this computer, open **Nodes → New nodes** in the WebUI (Full mode), choose **Windows** and **Foxwarm Node app**, check the name and choose **Connect**. When Edge asks whether to open Foxwarm Node, choose **Open**; Edge selects **Cancel** by default. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. Agents on that server can then run commands and read and change files on this computer without asking. To connect another computer, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that computer. One computer can connect to up to five Foxwarm servers, as a Node on each: connect from another server's **New nodes** the same way. A pairing code from a server that is already connected replaces that connection.
 
-Foxwarm Node keeps Agent files in `%USERPROFILE%\Foxwarm\agents`, and its connection, settings and logs in `%LOCALAPPDATA%\Foxwarm\Node`. Its menu shows the connection and running commands, and can pause the connection or stop commands. When it shows **Update available**, choose it to download the new setup and run it; the update keeps the connection. To uninstall, select Foxwarm Node in **Settings → Apps**. Uninstall asks whether to remove this computer's connection too, and keeps the files in the Agent folder.
+Foxwarm Node keeps Agent files in `%USERPROFILE%\Foxwarm\agents` (for further servers, `%USERPROFILE%\Foxwarm\<server>\agents`), and its connections, settings and logs in `%LOCALAPPDATA%\Foxwarm\Node`. Its menu shows each connection and its running commands, and can pause a connection, pause all of them or stop commands; with several servers, each has its own submenu. When it shows **Update available**, choose it to download the new setup and run it; the update keeps the connections. To uninstall, select Foxwarm Node in **Settings → Apps**. Uninstall asks whether to remove this computer's connections too, and keeps the files in the Agent folders.
 
 <a id="node-app-macos"></a>
 
@@ -96,11 +96,11 @@ Download [Foxwarm Node for macOS](https://foxwarm.net/node/macos), open the ZIP 
 
 If you prefer Terminal, remove the quarantine from the app you decided to trust instead: `xattr -dr com.apple.quarantine "/Applications/Foxwarm Node.app"`.
 
-To connect this Mac, open **System → Nodes → New nodes** in the WebUI, choose **macOS** and **Foxwarm Node app**, check the name and choose **Connect**. When Safari asks **Do you want to allow this website to open “Foxwarm Node”?**, choose **Allow**; **Always Allow** skips this question for that server next time. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. To connect another Mac, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that Mac.
+To connect this Mac, open **Nodes → New nodes** in the WebUI (Full mode), choose **macOS** and **Foxwarm Node app**, check the name and choose **Connect**. When Safari asks **Do you want to allow this website to open “Foxwarm Node”?**, choose **Allow**; **Always Allow** skips this question for that server next time. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. To connect another Mac, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that Mac. One Mac can connect to up to five Foxwarm servers, as a Node on each: connect from another server's **New nodes** the same way. A pairing code from a server that is already connected replaces that connection; with several servers, each has its own submenu.
 
-macOS asks before a command or file operation from Foxwarm Node uses your Documents, Desktop or Downloads folder or a removable or network volume, or before a command controls another app; the Agent waits until you answer. Agent files are in `~/Foxwarm/agents`, outside those folders. To let Agents use protected folders without asking, turn on Foxwarm Node in **System Settings → Privacy & Security → Full Disk Access**. Because the app isn't signed, macOS may ask again after an update.
+macOS asks before a command or file operation from Foxwarm Node uses your Documents, Desktop or Downloads folder or a removable or network volume, or before a command controls another app; the Agent waits until you answer. Agent files are in `~/Foxwarm/agents` (for further servers, `~/Foxwarm/<server>/agents`), outside those folders. To let Agents use protected folders without asking, turn on Foxwarm Node in **System Settings → Privacy & Security → Full Disk Access**. Because the app isn't signed, macOS may ask again after an update.
 
-Foxwarm Node keeps its connection and settings in `~/Library/Application Support/Foxwarm/Node` and its logs in `~/Library/Logs/Foxwarm Node`. When its menu shows **Update available**, choose it to download the new version, quit Foxwarm Node, replace the app in Applications and open it again; macOS asks as on the first start. To uninstall, choose **More → Uninstall Foxwarm Node…** in its menu. It asks whether to remove this Mac's connection too, keeps the files in the Agent folder and moves the app to the Trash. If you deleted the app yourself, also delete `~/Library/LaunchAgents/net.foxwarm.node.plist` and the two folders above.
+Foxwarm Node keeps its connections and settings in `~/Library/Application Support/Foxwarm/Node` and its logs in `~/Library/Logs/Foxwarm Node`. When its menu shows **Update available**, choose it to download the new version, quit Foxwarm Node, replace the app in Applications and open it again; macOS asks as on the first start. To uninstall, choose **More → Uninstall Foxwarm Node…** in its menu. It asks whether to remove this Mac's connections too, keeps the files in the Agent folders and moves the app to the Trash. If you deleted the app yourself, also delete `~/Library/LaunchAgents/net.foxwarm.node.plist` and the two folders above.
 
 ## Requirements
 
@@ -154,7 +154,7 @@ The installer downloads the native package, checks your data with it while the o
 
 ## macOS (Apple Silicon)
 
-Requires **macOS 15 or later**, following the [.NET 10 support policy](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md). Intel Macs are not supported. The [macOS desktop app](#macos-desktop-app) is a separate download.
+Requires **macOS 15 or later**. Intel Macs are not supported. The [macOS desktop app](#macos-desktop-app) is a separate download.
 
 ```bash
 curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
@@ -242,7 +242,19 @@ Without a `bot.httpHost` setting, Foxwarm listens on all network addresses (`0.0
 
 `httpHost` takes an IPv4 or IPv6 address of this computer, such as `127.0.0.1`, `::1` or one of its LAN addresses. Host names, including `localhost`, are not accepted. The desktop app ignores both settings.
 
-On a new installation, Foxwarm opens **Setup → Models**. Follow [Set up your first model](/docs/model-setup/) to connect a provider.
+### Behind a reverse proxy
+
+When a reverse proxy or tunnel serves Foxwarm under another address, set that public address as `url` in `state/config.yaml`:
+
+```yaml
+url: https://foxwarm.example.com/
+```
+
+Alternatively, have the proxy pass the original `Host` header, or send it as `X-Forwarded-Host`. Without either, Foxwarm can't tell that a request comes from its own page: the WebUI loads, but actions that change something, such as saving settings, fail with `403`. Keep any path prefix in `url`, for example `https://example.com/foxwarm/`.
+
+The WebUI can't be embedded in a frame on another site; it only allows frames from its own address.
+
+On a new installation, Foxwarm opens **Connect a model**. Follow [Set up your first model](/docs/model-setup/) to connect a provider.
 
 ## Start, stop, update and inspect
 
@@ -258,6 +270,7 @@ The installer places `foxwarmctl` in the program directory:
 | Update to the latest release | `./foxwarm/foxwarmctl update` | `.\foxwarm\foxwarmctl.cmd update` |
 | Watch the console | `./foxwarm/foxwarmctl attach` | logs under `state\logs` |
 | Run in the foreground | `./foxwarm/foxwarmctl run` | `.\foxwarm\foxwarmctl.cmd run` |
+| Show the installed release | `./foxwarm/foxwarmctl version` | `.\foxwarm\foxwarmctl.cmd version` |
 
 On Linux and macOS, start uses the tmux session `foxwarm` when tmux is available (`FOXWARM_TMUX_SESSION` changes the name); detach with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>. Without tmux, Foxwarm starts as a detached background process and keeps running when the terminal or SSH connection closes. `attach` then shows the paths of `state/logs/foxwarm.stdout.log` and `foxwarm.stderr.log` in the data directory. `status` reports the PID and launch mode. Both modes keep a `foxwarm.pid` file in the program directory; stale PID files are ignored. Stop waits up to 60 seconds for running work to finish, then ends the process.
 
@@ -303,7 +316,7 @@ If you change `bot.httpPort`, update the port mapping and healthcheck as well. L
 
 ## Running from source
 
-For development, run a source checkout instead of a release. It needs Git, Node.js 20.19+ (20.x) or 22.12+ with npm, a .NET SDK for `net10.0`, Python 3, and on Linux tmux, make, GCC/G++ and libc/libutil development files:
+For development, run a source checkout instead of a release. The [development guide](https://github.com/550W-HOST/foxwarm/blob/main/docs/development.md) lists the build tools it needs:
 
 ```bash
 git clone https://github.com/550W-HOST/foxwarm.git foxwarm

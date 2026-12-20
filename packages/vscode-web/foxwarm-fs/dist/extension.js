@@ -53,7 +53,21 @@ function isCoreNodeId(value) {
   return typeof value === "string" && value.length <= MAX_CORE_NODE_ID_LENGTH && (/^[A-Za-z0-9._:-]{1,128}$/.test(value) || /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value));
 }
 
+// ../../shared/src/codeFileTarget.ts
+var AGENT_FILES_WORKSPACE = "@agent";
+var AGENT_FILES_AUTHORITY = "agent-files";
+var AGENT_FILES_DOCUMENT = "agent-files.code-workspace";
+function codeWorkspaceKey(owner) {
+  return owner.agentFiles ? AGENT_FILES_WORKSPACE : owner.nodeId;
+}
+function codeFileUri(target) {
+  if (!target.path.startsWith("/") || !target.agentFiles && !isCoreNodeId(target.nodeId)) throw new Error("Invalid Code file target.");
+  const authority = target.agentFiles ? AGENT_FILES_AUTHORITY : `node+${encodeURIComponent(target.nodeId)}`;
+  return `foxwarm://${authority}${target.path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 // ../../shared/src/codeWorkspace.ts
+var CODE_WORKSPACE_AUTHORITY = "workspace";
 function codeWorkspaceNode(path) {
   const name = path.split("/").pop() || "";
   if (!name.startsWith("node-") || !name.endsWith(".code-workspace")) return void 0;
@@ -63,6 +77,18 @@ function codeWorkspaceNode(path) {
   } catch {
     return void 0;
   }
+}
+function codeWorkspaceDocumentName(uri) {
+  if (uri.scheme !== "foxwarm" || uri.authority !== CODE_WORKSPACE_AUTHORITY) return void 0;
+  const segments = uri.path.split("/").filter(Boolean);
+  if (segments.length !== 1) return void 0;
+  let name;
+  try {
+    name = decodeURIComponent(segments[0]);
+  } catch {
+    return void 0;
+  }
+  return name === AGENT_FILES_DOCUMENT || codeWorkspaceNode(name) ? name : void 0;
 }
 
 // src/extension.ts
@@ -114,6 +140,10 @@ function parseFoxwarmUri(uri) {
     realPath
   };
 }
+function fileTarget(uri) {
+  if (uri.scheme === "foxwarm" && uri.authority === AGENT_FILES_AUTHORITY) return { agentFiles: true, realPath: uri.path };
+  return parseFoxwarmUri(uri);
+}
 function buildFoxwarmNodeUriString(nodeId, realPath) {
   if (!isCoreNodeId(nodeId)) {
     throw new Error("nodeId must be a valid Core Node ID.");
@@ -127,11 +157,11 @@ function buildFoxwarmNodeUriString(nodeId, realPath) {
 }
 
 // src/openRequest.ts
-function normalizeFoxwarmAbsolutePath(value) {
+function normalizeFoxwarmAbsolutePath(value, preserveSpacing = false) {
   if (typeof value !== "string") {
     throw new Error("Foxwarm path must be a string.");
   }
-  const trimmed = value.trim();
+  const trimmed = preserveSpacing ? value : value.trim();
   if (!trimmed.startsWith("/") || trimmed.includes("\0")) {
     throw new Error("Foxwarm path must be an absolute POSIX path.");
   }
@@ -158,13 +188,13 @@ function normalizeFoxwarmOpenRequest(value) {
     throw new Error("Invalid Foxwarm open request.");
   }
   const request = value;
-  if (typeof request.nodeId !== "string" || !isCoreNodeId(request.nodeId)) {
+  if (request.agentFiles === true ? request.nodeId !== void 0 : !isCoreNodeId(request.nodeId)) {
     throw new Error("Foxwarm node id is invalid.");
   }
-  const nodeId = request.nodeId;
-  const path = normalizeFoxwarmAbsolutePath(request.path);
+  const owner = request.agentFiles === true ? { agentFiles: true } : { nodeId: request.nodeId };
+  const path = normalizeFoxwarmAbsolutePath(request.path, owner.agentFiles);
   if (request.kind === "addFolder") {
-    return { kind: "addFolder", nodeId, path };
+    return { kind: "addFolder", ...owner, path };
   }
   if (request.kind === "openFile") {
     const startLine = normalizeLine(request.startLine, "startLine");
@@ -178,9 +208,9 @@ function normalizeFoxwarmOpenRequest(value) {
     }
     return {
       kind: "openFile",
-      nodeId,
+      ...owner,
       path,
-      ...request.cwd !== void 0 ? { cwd: normalizeFoxwarmAbsolutePath(request.cwd) } : {},
+      ...request.cwd !== void 0 ? { cwd: normalizeFoxwarmAbsolutePath(request.cwd, owner.agentFiles) } : {},
       ...startLine !== void 0 ? { startLine } : {},
       ...startColumn !== void 0 ? { startColumn } : {},
       ...endLine !== void 0 ? { endLine } : {}
@@ -227,6 +257,7 @@ function normalizeWorkspaceRootsResponse(value) {
     throw new Error("Unsupported Foxwarm workspace roots response.");
   }
   const roots = response.roots;
+  if (Object.keys(roots).length === 0) return null;
   const app = normalizeRoot(roots.app, "app");
   const data = normalizeRoot(roots.data, "data");
   if (app.path === data.path) {
@@ -246,6 +277,7 @@ function normalizeConfigFilesResponse(value) {
     throw new Error("Invalid Foxwarm workspace roots response.");
   }
   const response = value;
+  if (response.version === 1 && response.configFiles === null) return null;
   if (response.version !== 1 || !response.configFiles || typeof response.configFiles !== "object" || Array.isArray(response.configFiles)) {
     throw new Error("Unsupported Foxwarm config files response.");
   }
@@ -283,6 +315,20 @@ function queryString(params) {
     }
   }
   return search.toString();
+}
+async function fetchRead(url) {
+  let remainingSeconds = 5;
+  for (; ; ) {
+    const response = await fetch(url, { credentials: "include" });
+    if (response.status !== 429) return response;
+    const retryAfter = response.headers.get("Retry-After");
+    if (!retryAfter || !/^\d+$/.test(retryAfter)) return response;
+    const seconds = Number(retryAfter);
+    if (seconds < 1 || seconds > remainingSeconds) return response;
+    remainingSeconds -= seconds;
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1e3));
+  }
 }
 function mapFileSystemError(uri, status, code, message) {
   const detail = message ? `${message}
@@ -325,7 +371,12 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
   async stat(uri) {
     return this.fetchJson(uri, "stat");
   }
+  // A persisted workspace without a master Node is stat, read and written, nothing else.
+  static refuseWorkspace(uri) {
+    if (codeWorkspaceDocumentName(uri)) throw vscode.FileSystemError.NoPermissions(uri);
+  }
   async readDirectory(uri) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(uri);
     const payload = await this.fetchJson(uri, "read-directory");
     return payload.entries.map((entry) => [entry.name, entry.type]);
   }
@@ -343,20 +394,24 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     this.fireSoon({ type: vscode.FileChangeType.Changed, uri });
   }
   async createDirectory(uri) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(uri);
     await this.postJson(uri, "create-directory", {});
     this.fireSoon({ type: vscode.FileChangeType.Created, uri });
   }
   async delete(uri, options) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(uri);
     await this.postJson(uri, "delete", { recursive: options.recursive });
     this.fireSoon({ type: vscode.FileChangeType.Deleted, uri });
   }
   async rename(oldUri, newUri, options) {
-    const oldTarget = parseFoxwarmUri(oldUri);
-    const newTarget = parseFoxwarmUri(newUri);
-    if (oldTarget.nodeId !== newTarget.nodeId || oldTarget.namespace !== newTarget.namespace) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(oldUri);
+    _FoxwarmFileSystemProvider.refuseWorkspace(newUri);
+    const oldTarget = fileTarget(oldUri);
+    const newTarget = fileTarget(newUri);
+    if (codeWorkspaceKey(oldTarget) !== codeWorkspaceKey(newTarget)) {
       throw vscode.FileSystemError.NoPermissions(newUri);
     }
-    const response = await fetch(`${this.apiBase}/rename`, {
+    const response = await fetch(`${this.apiBase}/rename${oldTarget.agentFiles ? `?${queryString({ agentFiles: oldTarget.realPath })}` : ""}`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -383,7 +438,7 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     return normalizeConfigFilesResponse(await this.getWorkspaceMetadata());
   }
   async getWorkspaceMetadata() {
-    const response = await fetch(`${this.apiBase}/workspace-roots`, { credentials: "include" });
+    const response = await fetchRead(`${this.apiBase}/workspace-roots`);
     if (!response.ok) {
       let message = `Foxwarm workspace root request failed (${response.status}).`;
       try {
@@ -407,12 +462,14 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     });
   }
   async fetch(uri, operation, init) {
-    const target = parseFoxwarmUri(uri);
-    const query = queryString({ nodeId: target.nodeId, path: target.realPath, ...init?.query });
-    const response = await fetch(`${this.apiBase}/${operation}?${query}`, {
-      ...init,
-      credentials: "include"
-    });
+    const workspace2 = codeWorkspaceDocumentName(uri);
+    const location = workspace2 ? { codeWorkspace: workspace2 } : (() => {
+      const target = fileTarget(uri);
+      return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
+    })();
+    const query = queryString({ ...location, ...init?.query });
+    const url = `${this.apiBase}/${operation}?${query}`;
+    const response = init ? await fetch(url, { ...init, credentials: "include" }) : await fetchRead(url);
     await this.ensureOk(uri, response);
     return response;
   }
@@ -1106,33 +1163,54 @@ var modelDefaultProperties = {
   contextLimit: { ...positiveInteger, description: "Context limit in tokens. Known models default to built-in values." },
   idleCompactMinutes: { type: "number", minimum: 0, description: "Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults." },
   idleCompactMinContextPercent: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults." },
+  idleCompactSessions: {
+    type: "array",
+    items: { type: "string", pattern: "^(?:\\*(?:/main)?|[a-zA-Z0-9_-]+/\\*|(?=\\s*\\S)(?:[a-zA-Z0-9_-]+/)?[^/*\\u0000]+)$" },
+    description: 'Allow idle compaction for any matching Session ID. Use exact IDs, "agent/*" for one Agent, "*/main" for every main Session, or "*" for all. The main Agent uses bare IDs. Each list replaces the inherited list (model, provider, defaults). Default: all Sessions. Use [] for none.'
+  },
   maxOutput: { ...positiveInteger, description: "Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value." },
   providerImageOutputFormat: { enum: ["webp", "jpeg"], description: "Format used for optimized input images: webp, or jpeg with PNG for transparent images." },
+  maxRequestImageBytes: { type: "integer", minimum: 1, maximum: 2147483647, description: "Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority." },
+  maxRequestImages: { type: "integer", minimum: 1, maximum: 2147483647, description: "Maximum number of distinct input images from Session history in a Responses or Chat Completions request." },
   imageInput: { type: "boolean", default: true, description: "Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead." },
   audioInput: { type: "boolean", default: false, description: "Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio." }
 };
-var longContextPricing = {
-  type: "object",
-  required: ["above", "cached", "input", "output"],
-  additionalProperties: false,
-  description: "Optional long-context rates applied to the whole request when total input tokens (including cached) exceed above.",
-  properties: {
-    above: { ...positiveInteger, description: "Input token threshold above which long-context rates apply." },
-    cached: { type: "number", minimum: 0, description: "USD per million cached input tokens above the threshold." },
-    input: { type: "number", minimum: 0, description: "USD per million uncached input tokens above the threshold." },
-    output: { type: "number", minimum: 0, description: "USD per million output tokens above the threshold." }
-  }
+var tokenRates = {
+  cached: { type: "number", minimum: 0, description: "USD per million cached input tokens." },
+  input: { type: "number", minimum: 0, description: "USD per million uncached input tokens." },
+  output: { type: "number", minimum: 0, description: "USD per million output tokens, including reasoning." },
+  cacheWrite: { type: "number", minimum: 0, description: "USD per million 30-minute cache-write tokens. Defaults to the input rate." },
+  cacheWrite12h: { type: "number", minimum: 0, description: "USD per million 12-hour cache-write tokens. Defaults to the input rate." }
 };
 var pricing = {
   type: "object",
   required: ["cached", "input", "output"],
   additionalProperties: false,
-  description: "Estimated USD prices per million tokens. Known models default to built-in list prices unless disabled by provider listPrices. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.",
+  description: "Estimated USD rates. Token rates, including cache writes and image generation, are per million tokens. Web search is per billable call. Set cached, input and output on each model or on a concrete provider with no models. Known models default to built-in list prices unless disabled by provider listPrices. Price changes apply to new requests.",
   properties: {
-    cached: { type: "number", minimum: 0, description: "USD per million cached input tokens." },
-    input: { type: "number", minimum: 0, description: "USD per million uncached input tokens." },
-    output: { type: "number", minimum: 0, description: "USD per million output tokens, including reasoning." },
-    longContext: longContextPricing
+    ...tokenRates,
+    webSearchPerCall: { type: "number", minimum: 0, description: "USD per billable web search request." },
+    imageGeneration: {
+      type: "object",
+      additionalProperties: false,
+      required: ["model", "textInput", "cachedTextInput", "imageInput", "cachedImageInput", "imageOutput"],
+      description: "Responses image tool prices in USD per million tokens, for the named imageGeneration.model.",
+      properties: {
+        model: { type: "string", minLength: 1 },
+        textInput: { type: "number", minimum: 0 },
+        cachedTextInput: { type: "number", minimum: 0 },
+        imageInput: { type: "number", minimum: 0 },
+        cachedImageInput: { type: "number", minimum: 0 },
+        imageOutput: { type: "number", minimum: 0 }
+      }
+    },
+    longContext: {
+      type: "object",
+      additionalProperties: false,
+      required: ["cached", "input", "output"],
+      oneOf: [{ required: ["above"] }, { required: ["aboveInputTokens"] }],
+      properties: { above: positiveInteger, aboveInputTokens: { type: "integer", minimum: 1, description: "Apply these rates to the whole request when total reported input exceeds this threshold." }, ...tokenRates }
+    }
   }
 };
 var listPrices = {
@@ -1174,10 +1252,12 @@ var modelItem = {
     {
       type: "object",
       required: ["id"],
-      not: { anyOf: ["sameProviderAs", "service", "listPrices"].map((field) => ({ required: [field] })) },
+      not: { anyOf: ["sameProviderAs", "service", "listPrices", "apiKeyFile"].map((field) => ({ required: [field] })) },
       additionalProperties: true,
       properties: {
         id: { type: "string", minLength: 1, description: "Internal model identifier used for selection and history attribution." },
+        baseUrl: { type: "string", pattern: "^https?://", description: "Override the API base URL for this model. The provider protocol, key and headers still apply unless the key or headers are overridden." },
+        apiKey: { type: "string", pattern: "\\S", description: "Override the provider credential for this model. Accepts a ${secret:NAME} reference." },
         upstreamModelId: { type: "string", pattern: "\\S", description: "Optional model identifier sent to the upstream provider. Omitted uses id; internal selection and history keep id." },
         knownAs: { type: "string", pattern: "\\S", description: "Optional built-in model ID to borrow default limits, capabilities and list prices from." },
         sameModelAs: { type: "string", pattern: "\\S", description: "Compatible native history model: a whole local model ID or provider/model key. Takes precedence over sameProviderAs; keeps model settings and attribution separate." },
@@ -1273,7 +1353,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1281,7 +1361,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1322,6 +1402,9 @@ var MODELS_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     default: { type: "string", minLength: 1, description: "Default concrete or virtual model key." },
+    defaultEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for sessions without an override. Unsupported levels use the model default." },
+    defaultChildModel: { type: "string", minLength: 1, description: "Model key for new child sessions when the parent has no child model override." },
+    defaultChildEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for new child sessions when the parent has no child effort override." },
     defaults: {
       type: "object",
       additionalProperties: false,
@@ -1491,6 +1574,12 @@ var APP_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     url: { type: "string", pattern: "^https?://", description: "Public HTTP(S) base URL used in Node setup instructions. May include a deployment path; requires restart." },
+    previewDomain: {
+      type: "string",
+      maxLength: 189,
+      pattern: "^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
+      description: "DNS suffix for Node HTTP previews. Use a separate domain with wildcard DNS and a wildcard certificate for HTTPS. Omit to disable previews. Requires restart."
+    },
     access: {
       type: "object",
       additionalProperties: false,
@@ -1509,7 +1598,7 @@ var APP_CONFIG_SCHEMA = {
                 type: "object",
                 additionalProperties: false,
                 minProperties: 1,
-                if: { required: ["webhook"] },
+                if: { anyOf: [{ required: ["webhook"] }, { required: ["acp"] }] },
                 then: { maxProperties: 1 },
                 properties: {
                   webui: {
@@ -1521,6 +1610,17 @@ var APP_CONFIG_SCHEMA = {
                     }
                   },
                   mcp: { type: "object", additionalProperties: false, maxProperties: 0 },
+                  acp: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["grantId", "agents"],
+                    properties: {
+                      grantId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" },
+                      agents: { type: "array", minItems: 1, maxItems: 256, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" } },
+                      modelSelection: { const: false },
+                      usage: { const: false }
+                    }
+                  },
                   webhook: {
                     type: "object",
                     additionalProperties: false,
@@ -1569,7 +1669,7 @@ var APP_CONFIG_SCHEMA = {
           }
         }
       },
-      description: "Shared WebUI, inbound MCP and webhook identities. Declare each surface explicitly; a webhook identity declares only the webhook surface. Saved identities apply while the HTTP server is running."
+      description: "Declare each access surface explicitly. ACP and webhook identities each require a dedicated token and cannot be combined with other surfaces. Saved identities apply while the HTTP server is running."
     },
     agentTree: {
       type: "object",
@@ -1695,11 +1795,11 @@ var APP_CONFIG_SCHEMA = {
     sessionAutoTitle: {
       type: "boolean",
       default: false,
-      description: "Name an unnamed Session automatically after its first reply, using one short background model request. Defaults to false; new installations enable it during first-run Setup. Applies when saved in Setup."
+      description: "Name an unnamed Session automatically from its first message as soon as it is sent, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center."
     },
     agentDefaultNode: {
       type: "string",
-      description: "Default Node for new Sessions of Agents that have no defaultNode of their own. Placement only; it grants no access. Applies when saved in Setup."
+      description: "Default Node for new Sessions of Agents that have no defaultNode of their own. Placement only; it grants no access. Applies when saved in the Management Center."
     },
     vectorMaintenance: {
       oneOf: [
@@ -1824,20 +1924,22 @@ async function registerFoxwarmConfigSchemas(files, extensions2 = vscode2.extensi
 }
 
 // src/extension.ts
-function getCurrentNodeId() {
+function currentOwner() {
   const workspaceFile = vscode3.workspace.workspaceFile;
   if (workspaceFile?.scheme === "foxwarm") {
-    const nodeId = codeWorkspaceNode(parseFoxwarmUri(workspaceFile).realPath);
-    if (nodeId) return nodeId;
+    const document = codeWorkspaceDocumentName(workspaceFile);
+    if (document === AGENT_FILES_DOCUMENT) return { agentFiles: true };
+    const nodeId = codeWorkspaceNode(document ?? parseFoxwarmUri(workspaceFile).realPath);
+    if (nodeId) return { nodeId };
   }
   const folder = vscode3.workspace.workspaceFolders?.[0];
   if (!folder) {
-    return "master";
+    return { nodeId: "master" };
   }
   try {
-    return parseFoxwarmUri(folder.uri).nodeId;
+    return fileTarget(folder.uri);
   } catch {
-    return "master";
+    return { nodeId: "master" };
   }
 }
 function getCurrentPath() {
@@ -1846,7 +1948,7 @@ function getCurrentPath() {
     return "/";
   }
   try {
-    return parseFoxwarmUri(folder.uri).realPath;
+    return fileTarget(folder.uri).realPath;
   } catch {
     return "/";
   }
@@ -1872,18 +1974,18 @@ function containsPath(root, path) {
 async function addFoxwarmFolder(request, name) {
   const normalized = normalizeFoxwarmOpenRequest(request);
   if (normalized.kind !== "addFolder") throw new Error("Expected an addFolder request.");
-  const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(normalized.nodeId, normalized.path));
+  const uri = vscode3.Uri.parse(codeFileUri(normalized));
   const folders = await loadedWorkspaceFolders();
   const targetOf = (folder) => {
     try {
-      return parseFoxwarmUri(folder.uri);
+      return fileTarget(folder.uri);
     } catch {
       return void 0;
     }
   };
   const covering = folders.find((folder) => {
     const target = targetOf(folder);
-    return target?.nodeId === normalized.nodeId && containsPath(target.realPath, normalized.path);
+    return target && codeWorkspaceKey(target) === codeWorkspaceKey(normalized) && containsPath(target.realPath, normalized.path);
   });
   const relabel = covering && name && targetOf(covering)?.realPath === normalized.path && covering.name !== name;
   if (covering && !relabel) {
@@ -1892,10 +1994,10 @@ async function addFoxwarmFolder(request, name) {
   }
   const retained = folders.filter((folder) => {
     const target = targetOf(folder);
-    return target?.nodeId !== normalized.nodeId || !containsPath(normalized.path, target.realPath);
+    return !target || codeWorkspaceKey(target) !== codeWorkspaceKey(normalized) || !containsPath(normalized.path, target.realPath);
   }).map((folder) => ({ uri: folder.uri, name: folder.name }));
   const insertAt = folders.findIndex((folder) => !retained.some((item) => item.uri === folder.uri));
-  retained.splice(insertAt < 0 ? retained.length : insertAt, 0, { uri, name: name || normalized.path.split("/").filter(Boolean).pop() || "/" });
+  retained.splice(insertAt < 0 ? retained.length : insertAt, 0, { uri, name: name || normalized.path.split("/").filter(Boolean).pop() || (normalized.agentFiles ? "agents" : "/") });
   let listener;
   let timer;
   const changed = new Promise((resolve, reject) => {
@@ -1924,49 +2026,52 @@ async function revealWorkspaceRoot(uri) {
 }
 async function openManagedWorkspaceRoot(kind, provider) {
   await loadedWorkspaceFolders();
-  const target = (await provider.getWorkspaceRoots())[kind];
+  const roots = await provider.getWorkspaceRoots();
+  if (!roots) throw new Error("This Foxwarm deployment has no app or data folder.");
+  const target = roots[kind];
   const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(target.nodeId, target.path));
   const stat = await vscode3.workspace.fs.stat(uri);
   if ((stat.type & vscode3.FileType.Directory) === 0) {
     throw new Error(`${target.name} is not a directory: ${target.path}`);
   }
-  if (getCurrentNodeId() !== "master") {
+  if (currentOwner().nodeId !== "master") {
     await vscode3.commands.executeCommand("foxwarm.routeCodeRequest", { kind: "openManagedRoot", nodeId: "master", path: target.path, root: kind });
     return { status: "added", uri: uri.toString(true) };
   }
   return addFoxwarmFolder({ kind: "addFolder", nodeId: "master", path: target.path }, target.name);
 }
 async function openFoxwarmFolder() {
+  const owner = currentOwner();
   const value = await vscode3.window.showInputBox({
     title: "Open Foxwarm Folder",
-    prompt: "Absolute path on the current Foxwarm node.",
+    prompt: owner.agentFiles ? void 0 : "Absolute path on the current Foxwarm node.",
     value: getCurrentPath(),
     validateInput: (input) => input.startsWith("/") ? void 0 : "Use an absolute path, for example /app."
   });
   if (!value) {
     return;
   }
-  await addFoxwarmFolder({ kind: "addFolder", nodeId: getCurrentNodeId(), path: value });
+  await addFoxwarmFolder({ kind: "addFolder", ...owner, path: value });
 }
 async function addExplorerFolderToWorkspace(uri) {
-  const target = parseFoxwarmUri(uri);
+  const target = fileTarget(uri);
   const stat = await vscode3.workspace.fs.stat(uri);
   if ((stat.type & vscode3.FileType.Directory) === 0) throw new Error(`${target.realPath} is not a directory.`);
-  await addFoxwarmFolder({ kind: "addFolder", nodeId: target.nodeId, path: target.realPath });
+  await addFoxwarmFolder({ kind: "addFolder", ...target, path: target.realPath });
 }
 async function revealFoxwarmDirectory(request) {
-  const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(request.nodeId, request.path));
+  const uri = vscode3.Uri.parse(codeFileUri(request));
   const covered = (await loadedWorkspaceFolders()).some((folder) => {
     try {
-      const root = parseFoxwarmUri(folder.uri);
-      return root.nodeId === request.nodeId && containsPath(root.realPath, request.path);
+      const root = fileTarget(folder.uri);
+      return codeWorkspaceKey(root) === codeWorkspaceKey(request) && containsPath(root.realPath, request.path);
     } catch {
       return false;
     }
   });
   if (!covered) {
     const path = request.cwd && containsPath(request.cwd, request.path) ? request.cwd : request.path;
-    await addFoxwarmFolder({ kind: "addFolder", nodeId: request.nodeId, path });
+    await addFoxwarmFolder({ ...request, kind: "addFolder", path });
   }
   await revealWorkspaceRoot(uri);
   return { status: "revealed", uri: uri.toString(true) };
@@ -1974,20 +2079,20 @@ async function revealFoxwarmDirectory(request) {
 async function openFoxwarmFile(request, provider) {
   const normalized = normalizeFoxwarmOpenRequest(request);
   if (normalized.kind !== "openFile") throw new Error("Expected an openFile request.");
-  const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(normalized.nodeId, normalized.path));
+  const uri = vscode3.Uri.parse(codeFileUri(normalized));
   const stat = await vscode3.workspace.fs.stat(uri);
   if ((stat.type & vscode3.FileType.Directory) !== 0) return revealFoxwarmDirectory(normalized);
   const covered = vscode3.workspace.workspaceFolders?.some((folder) => {
     try {
-      const root = parseFoxwarmUri(folder.uri);
-      return root.nodeId === normalized.nodeId && containsPath(root.realPath, normalized.path);
+      const root = fileTarget(folder.uri);
+      return codeWorkspaceKey(root) === codeWorkspaceKey(normalized) && containsPath(root.realPath, normalized.path);
     } catch {
       return false;
     }
   });
   if (!covered) {
     const path = normalized.cwd && containsPath(normalized.cwd, normalized.path) ? normalized.cwd : normalized.path.slice(0, normalized.path.lastIndexOf("/")) || "/";
-    await addFoxwarmFolder({ kind: "addFolder", nodeId: normalized.nodeId, path });
+    await addFoxwarmFolder({ ...normalized, kind: "addFolder", path });
   }
   const existing = vscode3.workspace.textDocuments.find((document2) => document2.uri.toString(true) === uri.toString(true));
   if (!existing?.isDirty) provider.notifyExternalChange(uri);
@@ -2037,7 +2142,10 @@ function activate(context) {
     vscode3.commands.registerCommand("foxwarm-fs.addFolderToWorkspace", addExplorerFolderToWorkspace),
     vscode3.commands.registerCommand("foxwarm-fs.handleOpenRequest", (request) => handleOpenRequest(request, provider))
   );
-  void provider.getConfigFiles().then((files) => registerFoxwarmConfigSchemas(files)).catch((error) => console.warn(`Foxwarm config schema support could not start: ${error instanceof Error ? error.message : String(error)}`));
+  void provider.getWorkspaceRoots().then((roots) => {
+    if (!roots) void vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
+  }).catch(() => void 0);
+  void provider.getConfigFiles().then((files) => files && registerFoxwarmConfigSchemas(files)).catch((error) => console.warn(`Foxwarm config schema support could not start: ${error instanceof Error ? error.message : String(error)}`));
   console.log("Foxwarm filesystem provider registered for foxwarm://node+<nodeId>/<absolute-path>.");
 }
 function deactivate() {

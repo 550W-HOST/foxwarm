@@ -81,6 +81,24 @@ public sealed partial class LlmFailureStateTests
         );
     }
 
+    [Fact]
+    public async Task Compaction_failure_keeps_its_title_alongside_the_platform_refusal()
+    {
+        using var fixture = new Provider(_ => Failure());
+        var retry = new ModelRetryEvent(
+            1, 6, "platform-budget", "Budget exhausted.", "shared/chat", null,
+            Final: true,
+            Platform: new("platform_budget_exhausted", "2026-12-21T17:05:00Z")
+        );
+        var error = new ModelRequestException(retry.Reason, retry, ModelRequestScope.CompactPlan);
+        await fixture.Owner.PresentFailureAsync(error, true, "compaction", "plan");
+
+        var saved = (await fixture.Store.LoadAsync("s"))!;
+        var meta = Assert.Single(saved.History).ToJson()["__meta"]!;
+        Assert.Equal("Compaction failed", (string?)meta["sessionNotice"]!["title"]);
+        Assert.Equal("platform_budget_exhausted", (string?)meta["retry"]!["code"]);
+    }
+
     private sealed class Peer(Provider fixture) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
@@ -123,7 +141,7 @@ public sealed partial class LlmFailureStateTests
             Models = HostModels.ForTest(options);
             Owner = new SessionOwner("s", "main", Models) { Archive = Store.Archive };
             http = new HttpClient(new Peer(this));
-            Requests = new ModelRequestOwner(
+            Requests = TestModelOwners.Create(
                 http,
                 options,
                 new ModelRouting(),

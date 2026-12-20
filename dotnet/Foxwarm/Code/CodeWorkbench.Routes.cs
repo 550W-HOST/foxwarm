@@ -1,4 +1,5 @@
 using System.Net;
+using Foxwarm.Sessions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http.Features;
@@ -11,22 +12,56 @@ internal sealed partial class CodeWorkbench
     // the only installation where the npm preparation commands work.
     private bool SourceCheckout => Path.Exists(Path.Combine(applicationRoot, ".git"));
 
-    private string SourceOptionsHtml() =>
-        SourceCheckout
+    private string SourceOptionsHtml()
+    {
+        var assetsPath = $"<span class=\"path\">{WebUtility.HtmlEncode(Assets)}</span>";
+        return SourceCheckout
             ? $$"""
                 <section class="option">
-                  <strong>Build the MIT-licensed Code - OSS workbench from source</strong>
+                  <strong>{{Localized(
+                "Build the MIT-licensed Code - OSS workbench from source",
+                "从源码构建 MIT 许可的 Code - OSS 工作台"
+            )}}</strong>
                   <code>npm run build:code</code>
                 </section>
                 <section class="option">
-                  <strong>Download Microsoft's prebuilt workbench for development or licensed internal use</strong>
+                  <strong>{{Localized(
+                "Download Microsoft's prebuilt workbench for development or licensed internal use",
+                "下载 Microsoft 预构建的工作台，用于开发或获得许可的内部使用"
+            )}}</strong>
                   <code>npm run download:code</code>
                 </section>
-                <p class="hint">The npm commands require a source checkout. Code assets are stored in <span class="path">{{WebUtility.HtmlEncode(
-                Assets
-            )}}</span>.</p>
+                <p class="hint">{{Localized(
+                $"The npm commands require a source checkout. Code assets are stored in {assetsPath}.",
+                $"npm 命令需要源码检出。Code 资源保存在 {assetsPath}。"
+            )}}</p>
                 """
             : "";
+    }
+
+    // This page is served before the WebUI bundle could run, so it carries both languages and a
+    // small script shows one by the WebUI's rule: the stored choice, otherwise the browser
+    // language. Both texts are HTML.
+    private static string Localized(string english, string chinese) =>
+        $"<span lang=\"en\">{english}</span><span lang=\"zh-CN\">{chinese}</span>";
+
+    private const string LocaleScript = """
+        (() => {
+          const root = document.documentElement
+          const pick = () => {
+            let choice = null
+            try { choice = localStorage.getItem('foxwarm_locale_v1') } catch {}
+            const languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']
+            const locale = choice === 'en' || choice === 'zh-CN' ? choice : /^zh(?:-|_|$)/i.test((languages[0] || '').trim()) ? 'zh-CN' : 'en'
+            root.lang = locale
+            root.dataset.locale = locale
+            document.title = locale === 'zh-CN' ? root.dataset.titleZh : root.dataset.titleEn
+          }
+          pick()
+          addEventListener('storage', pick)
+          addEventListener('languagechange', pick)
+        })()
+        """;
 
     private string UnavailableHtml(HttpContext context)
     {
@@ -34,6 +69,7 @@ internal sealed partial class CodeWorkbench
         var htmlAttrs = cookieColor is not null
             ? $" data-theme=\"{(cookieDark ? "dark" : "light")}\" style=\"--fw-bg:{cookieColor}\""
             : "";
+        htmlAttrs += " data-title-en=\"Code is not installed · Foxwarm\" data-title-zh=\"Code 未安装 · Foxwarm\"";
         return $$"""
             <!doctype html>
             <html lang="en"{{htmlAttrs}}>
@@ -41,7 +77,9 @@ internal sealed partial class CodeWorkbench
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
               <title>Code is not installed · Foxwarm</title>
+              <script>{{LocaleScript}}</script>
               <style>
+                :root[data-locale="zh-CN"] [lang="en"], :root:not([data-locale="zh-CN"]) [lang="zh-CN"] { display: none; }
                 :root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
                 :root[data-theme="light"] { color-scheme: light; }
                 :root[data-theme="dark"] { color-scheme: dark; }
@@ -74,14 +112,39 @@ internal sealed partial class CodeWorkbench
             </head>
             <body>
               <main>
-                <p class="eyebrow">Optional component</p>
-                <h1>Code is not installed</h1>
-                <p>This Foxwarm installation does not currently include the optional browser workbench assets.{{(SourceCheckout ? " Choose one preparation method, then reload this page." : "")}}</p>
+                <p class="eyebrow">{{Localized("Optional component", "可选组件")}}</p>
+                <h1>{{Localized("Code is not installed", "Code 未安装")}}</h1>
+            {{(nodes.MasterNode ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
+              </main>
+            </body>
+            </html>
+            """;
+    }
+
+    // Only someone who runs the Main server can install the component. Without a master Node the
+    // runtime is a hosted deployment whose operator does that, so the page shows no commands.
+    private static readonly string MissingInDeploymentHtml =
+        $"    <p>{Localized("The Code component isn't installed in this deployment.", "这个部署没有安装 Code 组件。")}</p>";
+
+    private string InstallOptionsHtml()
+    {
+        var version = WebUtility.HtmlEncode(ProductVersion.Value);
+        return $$"""
+                <p>{{Localized(
+                "This Foxwarm server doesn't have the Code component yet."
+                    + (SourceCheckout ? " Choose one preparation method, then reload this page." : ""),
+                "这个 Foxwarm 还没有安装 Code 组件。"
+                    + (SourceCheckout ? "选择一种准备方式，完成后重新加载此页面。" : "")
+            )}}</p>
                 <section class="option">
-                  <strong>Download Code OSS for Foxwarm {{WebUtility.HtmlEncode(
-                ProductVersion.Value
+                  <strong>{{Localized(
+                $"Download Code OSS for Foxwarm {version}",
+                $"下载适用于 Foxwarm {version} 的 Code OSS"
             )}}</strong>
-                  <p>Run on the computer running Foxwarm, then reload this page.</p>
+                  <p>{{Localized(
+                "Run on the computer running Foxwarm, then reload this page.",
+                "在运行 Foxwarm 的电脑上执行，然后重新加载此页面。"
+            )}}</p>
                   <details><summary>Linux / macOS</summary><code>{{WebUtility.HtmlEncode(
                 InstallCommand(Assets, false)
             )}}</code></details>
@@ -90,9 +153,6 @@ internal sealed partial class CodeWorkbench
             )}}</code></details>
                 </section>
             {{SourceOptionsHtml()}}
-              </main>
-            </body>
-            </html>
             """;
     }
 
@@ -144,7 +204,13 @@ internal sealed partial class CodeWorkbench
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
         catch (Exception error) when (!context.Response.HasStarted)
         {
-            var mapped = (CodeServiceException)CodeServiceException.FileError(error);
+            var mapped = error switch
+            {
+                AgentFileConflictException => new CodeServiceException("FileExists", error.Message),
+                AgentStoreQuotaException => new CodeServiceException("PayloadTooLarge", error.Message),
+                AgentFilePathException or AgentFilePathTooLongException => new CodeServiceException("InvalidPath", error.Message),
+                _ => (CodeServiceException)CodeServiceException.FileError(error),
+            };
             context.Response.StatusCode = mapped.Status;
             await context.Response.WriteAsJsonAsync(
                 new JsonObject
@@ -162,6 +228,7 @@ internal sealed partial class CodeWorkbench
 
     private static string Target(HttpContext context, JsonObject? body = null)
     {
+        RefuseWorkspaceOperation(context);
         return CodeFileService.PathValue(
             context.Request.Query["path"].FirstOrDefault() ?? Text(body, "path")
         );
@@ -169,6 +236,7 @@ internal sealed partial class CodeWorkbench
 
     private static string GitTarget(HttpContext context)
     {
+        RefuseWorkspaceOperation(context);
         return CodeFileService.PathValue(context.Request.Query["workspace"].FirstOrDefault());
     }
 
@@ -183,16 +251,115 @@ internal sealed partial class CodeWorkbench
         JsonObject args,
         Func<JsonObject> local,
         JsonObject? body = null
-    ) =>
-        NodeId(context, body) == "master"
+    )
+    {
+        RefuseWorkspaceOperation(context);
+        var nodeId = NodeId(context, body);
+        RequireNode(nodeId);
+        return nodeId == "master"
             ? Task.FromResult(local())
             : nodes.RequestServiceAsync(
-                NodeId(context, body),
+                nodeId,
                 "vscode-fs",
                 operation,
                 args,
                 context.RequestAborted
             );
+    }
+
+    private CodeAgentFiles? AgentTarget(HttpContext context)
+    {
+        if (!context.Request.Query.TryGetValue("agentFiles", out var paths)) return null;
+        if (context.Request.Query.ContainsKey(WorkspaceQuery) || context.Request.Query.ContainsKey("nodeId"))
+            throw new CodeServiceException("InvalidPath", "Choose one Code filesystem.");
+        if (agentStore is null) throw new CodeServiceException("UnsupportedOperation", "No Agent store is available.");
+        return CodeAgentFiles.Resolve(agentStore, paths.Count == 1 ? paths[0] : null);
+    }
+
+    // A persisted workspace document, separate from both Agent files and Node paths.
+    private const string WorkspaceQuery = "codeWorkspace";
+
+    private static void RefuseWorkspaceOperation(HttpContext context)
+    {
+        if (context.Request.Query.ContainsKey(WorkspaceQuery))
+            throw new CodeServiceException(
+                "NoPermissions",
+                "Code workspaces can only be read and written."
+            );
+    }
+
+    private (CodeWorkspaceDocument Document, string NodeId)? WorkspaceTarget(HttpContext context)
+    {
+        if (!context.Request.Query.TryGetValue(WorkspaceQuery, out var names))
+            return null;
+        if (workspaces is null)
+            throw new CodeServiceException(
+                "UnsupportedOperation",
+                "Code workspaces are files on master in this installation."
+            );
+        var nodeId =
+            names.Count == 1 ? CodeWorkspaceDocument.KeyOf(names[0]) : null;
+        if (nodeId is null)
+            throw new CodeServiceException("FileNotFound", "Code workspace not found.");
+        RequireNode(nodeId);
+        return (workspaces, nodeId);
+    }
+
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
+
+    private async Task<JsonObject> WriteWorkspaceAsync(
+        HttpContext context,
+        CodeWorkspaceDocument document,
+        string nodeId,
+        bool create,
+        bool overwrite
+    )
+    {
+        if (context.Request.ContentLength > CodeWorkspaceDocument.MaxEntryBytes)
+            throw new CodeServiceException(
+                "PayloadTooLarge",
+                "The Code workspace exceeds its size limit."
+            );
+        var bytes = await CodeFileService.ReadBoundedAsync(
+            context.Request.Body,
+            CodeWorkspaceDocument.MaxEntryBytes,
+            context.RequestAborted
+        );
+        string text;
+        try
+        {
+            text = StrictUtf8.GetString(bytes);
+        }
+        catch (System.Text.DecoderFallbackException error)
+        {
+            throw new CodeServiceException(
+                "InvalidPath",
+                "A Code workspace must be UTF-8 text.",
+                inner: error
+            );
+        }
+        var entry = document.Update(
+            nodeId,
+            current =>
+                current is not null && !overwrite
+                    ? throw new CodeServiceException("FileExists", "Code workspace exists.")
+                : current is null && !create
+                    ? throw new CodeServiceException("FileNotFound", "Code workspace not found.")
+                : text
+        )!;
+        return new() { ["success"] = true, ["stat"] = CodeWorkspaceDocument.Stat(entry) };
+    }
+
+    // The read route of a workspace entry; null when the request names a Node path instead.
+    internal byte[]? ReadWorkspace(HttpContext context)
+    {
+        if (WorkspaceTarget(context) is not var (document, nodeId))
+            return null;
+        var entry =
+            document.Read(nodeId)
+            ?? throw new CodeServiceException("FileNotFound", "Code workspace not found.");
+        return System.Text.Encoding.UTF8.GetBytes(entry.Text);
+    }
 
     private async Task<JsonObject> Git(
         HttpContext context,
@@ -202,6 +369,7 @@ internal sealed partial class CodeWorkbench
     )
     {
         var nodeId = NodeId(context);
+        RequireNode(nodeId);
         var result = await nodes.RequestServiceAsync(
             nodeId,
             "vscode-git",
@@ -247,12 +415,31 @@ internal sealed partial class CodeWorkbench
 
     internal static Task DownloadAsync(
         HttpContext context,
-        Foxwarm.Nodes.NodeProviderRegistry nodes
+        Foxwarm.Nodes.NodeProviderRegistry nodes,
+        CodeWorkbench? code = null
     ) =>
         Guard(
             context,
             async () =>
             {
+                if (code?.AgentTarget(context) is { } file)
+                {
+                    await ServeFileAsync(context, context.Request.Query["agentFiles"].ToString(), await file.ReadAsync(context.RequestAborted));
+                    return;
+                }
+                if (code?.ReadWorkspace(context) is { } workspace)
+                {
+                    context.Response.ContentType = "application/octet-stream";
+                    context.Response.Headers.CacheControl = "no-store";
+                    await context.Response.Body.WriteAsync(workspace, context.RequestAborted);
+                    return;
+                }
+                RefuseWorkspaceOperation(context);
+                if (NodeId(context) == "master" && !nodes.MasterNode)
+                    throw new CodeServiceException(
+                        "UnsupportedNode",
+                        RuntimeCapabilities.MasterUnavailable().Message
+                    );
                 var bytes =
                     NodeId(context) == "master"
                         ? await CodeFileService.ReadFileAsync(
@@ -269,16 +456,19 @@ internal sealed partial class CodeWorkbench
                             ),
                             CodeFileService.MaxFileBytes
                         );
-                context.Response.Headers.CacheControl = "no-store";
-                var type =
-                    context.Request.Query["inline"].FirstOrDefault() == "1"
-                        ? RawView(context.Response, Target(context), bytes)
-                        : "application/octet-stream";
-                // Byte ranges of the content already read, within the size limit: media players
-                // seek with them, and WebKit requires them for video.
-                await Results.Bytes(bytes, type, enableRangeProcessing: true).ExecuteAsync(context);
+                await ServeFileAsync(context, Target(context), bytes);
             }
         );
+
+    private static Task ServeFileAsync(HttpContext context, string path, byte[] bytes)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var type = context.Request.Query["inline"].FirstOrDefault() == "1"
+            ? RawView(context.Response, path, bytes)
+            : "application/octet-stream";
+        // Media players seek with byte ranges, and WebKit requires them for video.
+        return Results.Bytes(bytes, type, enableRangeProcessing: true).ExecuteAsync(context);
+    }
 
     // The WebUI's "open in a new browser tab": the file as the browser renders it. Everything but
     // PDF (whose viewer refuses a sandboxed document) is a sandboxed document with an opaque
@@ -373,7 +563,15 @@ internal sealed partial class CodeWorkbench
                     async () =>
                         await Json(
                             context,
-                            await Fs(
+                            AgentTarget(context) is { } file ? file.Stat() : WorkspaceTarget(context) is var (document, nodeId)
+                                ? CodeWorkspaceDocument.Stat(
+                                    document.Read(nodeId)
+                                        ?? throw new CodeServiceException(
+                                            "FileNotFound",
+                                            "Code workspace not found."
+                                        )
+                                )
+                                : await Fs(
                                 context,
                                 "stat",
                                 new JsonObject { ["path"] = Target(context) },
@@ -390,7 +588,7 @@ internal sealed partial class CodeWorkbench
                     async () =>
                         await Json(
                             context,
-                            await Fs(
+                            AgentTarget(context) is { } file ? file.List() : await Fs(
                                 context,
                                 "read-directory",
                                 new JsonObject { ["path"] = Target(context) },
@@ -406,7 +604,33 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        var create = CodeFileService.Bool(
+                            JsonValue.Create(context.Request.Query["create"].FirstOrDefault())
+                        );
+                        var overwrite = CodeFileService.Bool(
+                            JsonValue.Create(context.Request.Query["overwrite"].FirstOrDefault())
+                        );
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.WriteAsync(context, create, overwrite));
+                            return;
+                        }
+                        if (WorkspaceTarget(context) is var (document, nodeId))
+                        {
+                            await Json(
+                                context,
+                                await WriteWorkspaceAsync(
+                                    context,
+                                    document,
+                                    nodeId,
+                                    create,
+                                    overwrite
+                                )
+                            );
+                            return;
+                        }
                         var path = Target(context);
+                        RequireNode(NodeId(context));
                         if (context.Request.ContentLength > CodeFileService.MaxFileBytes)
                             throw new CodeServiceException(
                                 "PayloadTooLarge",
@@ -417,12 +641,6 @@ internal sealed partial class CodeWorkbench
                             { IsReadOnly: false } size
                         )
                             size.MaxRequestBodySize = CodeFileService.MaxFileBytes + 1;
-                        var create = CodeFileService.Bool(
-                            JsonValue.Create(context.Request.Query["create"].FirstOrDefault())
-                        );
-                        var overwrite = CodeFileService.Bool(
-                            JsonValue.Create(context.Request.Query["overwrite"].FirstOrDefault())
-                        );
                         JsonObject result;
                         if (NodeId(context) == "master")
                             result = await CodeFileService.WriteFileAsync(
@@ -465,6 +683,11 @@ internal sealed partial class CodeWorkbench
                     async () =>
                     {
                         var body = await Body(context);
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.MutateAsync("create-directory", body, context.RequestAborted));
+                            return;
+                        }
                         var path = Target(context, body);
                         await Json(
                             context,
@@ -487,6 +710,11 @@ internal sealed partial class CodeWorkbench
                     async () =>
                     {
                         var body = await Body(context);
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.MutateAsync("delete", body, context.RequestAborted));
+                            return;
+                        }
                         var path = Target(context, body);
                         var recursive = CodeFileService.Bool(body["recursive"]);
                         await Json(
@@ -510,6 +738,11 @@ internal sealed partial class CodeWorkbench
                     async () =>
                     {
                         var body = await Body(context);
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.MutateAsync("rename", body, context.RequestAborted));
+                            return;
+                        }
                         var oldPath = CodeFileService.PathValue(Text(body, "oldPath"));
                         var newPath = CodeFileService.PathValue(Text(body, "newPath"));
                         var overwrite = CodeFileService.Bool(body["overwrite"]);
@@ -538,6 +771,7 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        RequireNode(NodeId(context));
                         await Json(
                             context,
                             NodeId(context) == "master"
@@ -561,6 +795,7 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        RequireNode(NodeId(context));
                         context.Response.Headers.CacheControl = "no-store";
                         await Json(
                             context,
@@ -591,6 +826,7 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        RequireNode(NodeId(context));
                         var bytes =
                             NodeId(context) == "master"
                                 ? await CodeGitService.ContentAsync(
@@ -673,7 +909,7 @@ internal sealed partial class CodeWorkbench
                             workbench: true
                         )
                 )
-        );
+        ).DisableRateLimiting();
         foreach (
             var name in (
                 hasPty
@@ -703,7 +939,7 @@ internal sealed partial class CodeWorkbench
                                 context.Request.RouteValues["path"]?.ToString()
                             )
                     )
-            );
+            ).DisableRateLimiting();
         }
         app.MapGet(
             "/vscode-web/" + capabilityRoute + "/{**path}",
@@ -736,7 +972,7 @@ internal sealed partial class CodeWorkbench
                             await CodeAssets.ServeAsync(context, file);
                     }
                 )
-        );
+        ).DisableRateLimiting();
     }
 
     private async Task Static(

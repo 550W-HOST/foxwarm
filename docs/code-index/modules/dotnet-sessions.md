@@ -9,9 +9,12 @@ This module documents current .NET source behavior. Cross-module contracts belon
 ## Units
 
 - [Single-Agent file-mode export and transfer freeze](../units/agent-export.md)
+- [Portable Agent package reader, writer and offline conversion](../units/agent-transfer.md)
+- [WebUI Agent export jobs and source selection](../units/agent-transfer-export.md)
 
 - [External Session runtime and Claude Code](../units/session-claude-runtime.md)
 - [ACP Session runtime](../units/session-acp-runtime.md)
+- [ACP Agent entry for editors](../units/acp-agent.md) — self-hosted project Sessions, owner tickets and replay.
 - [Shared SQLite writer mechanics](../units/dotnet-sqlite-writers.md)
 - [Session value types, messages, identity, and presentation](../units/session-domain.md)
 - [Session manager bootstrap, admission, and catalog publication](../units/session-manager-bootstrap.md)
@@ -23,7 +26,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Automatic Session titles](../units/session-auto-title.md)
 - [Memory and skill proposals](../units/proposals.md)
 - [Read-only Session upgrade inspection](../units/session-upgrade-inspection.md)
-- [Storage context and Session authority backend](../units/storage-context.md)
+- [Storage context and store interfaces](../units/storage-context.md)
 - [Persistent Session authority store](../units/session-authority-store.md)
 - [Session authority JSON and atomic file writes](../units/session-authority-json.md)
 - [Session catalog schema, bootstrap, and migration](../units/session-catalog-schema.md)

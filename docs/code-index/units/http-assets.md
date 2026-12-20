@@ -18,7 +18,7 @@ Skills, templates, native libraries, ToolScript, the JS client/shared closure an
 
 The format is owned here because consumers need HTTP streams, not Node require/filesystem transparency. `writePack` sorts the namespace deterministically, rejects symlinks and duplicate keys, spools data and writes the small index ahead of it. Text, JSON, XML, WebAssembly and SVG of at least 1 KiB are candidates. Brotli quality 9 is a build-time choice; a result must save at least 5% plus 64 bytes. Runtime-adapted index/manifest/workbench/pre HTML resources use the same original-byte reader before their existing transformations.
 
-`node scripts/asset-pack.mjs build OUTPUT [--code]` creates application resources. `inspect PACK` prints its index. `extract PACK EMPTY_DIRECTORY` restores original bytes and verifies their hashes; an empty destination avoids following pre-existing extraction links. `codeSources` supplies the optional distribution to the release producer.
+`node scripts/asset-pack.mjs build OUTPUT [--code]` creates application resources. MSBuild passes [FoxwarmHosted](./hosted-database.md#d-hosted-build-switch) to exclude `operator/` and `accounts/` from a non-hosted application pack even when the WebUI was prebuilt for development. `inspect PACK` prints its index. `extract PACK EMPTY_DIRECTORY` restores original bytes and verifies their hashes; an empty destination avoids following pre-existing extraction links. `codeSources` supplies the optional distribution to the release producer.
 
 ## Serving and installation
 
@@ -34,7 +34,7 @@ Each response holds its own shared-delete file handle and bounded positional str
 
 `ContentHashed` recognizes bundler names, `<name>-<hash>.<ext>` with an eight-character hash: Vite/Rolldown base64url and esbuild base32. The hash must contain an uppercase letter or a digit, which keeps hyphenated words (`addon-progress.js`, `kebab-vertical.svg`) out; a rare hash without one only loses the long lifetime. Applied to:
 
-- WebUI `/assets/*` (every Vite output there is hashed).
+- WebUI `/assets/*` (Vite hashes its output). The tenant listener opts the rate-limit-exempt GET/HEAD endpoint into the same policy. The hosted startup test checks the built entry, a Code extension chunk and the uncached HTML with its startup preload.
 - Code static and extension routes: only bundler chunks and fonts (for example the Markdown preview's esbuild output) match. Code OSS paths are unversioned and keep ETag/Last-Modified revalidation; the patched workbench script stays `no-store`.
 
 Unchanged: the WebUI HTML and the Code workbench HTML (`no-store`), `login.html` (`no-store`), the cookie-adapted `manifest.json` (`private, no-store`), the unhashed icons (`private, no-cache`), the capability-protected webview pre route (`no-store`), and the sign-in page answered to unauthenticated asset requests (`no-store`).

@@ -11,6 +11,36 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
+    // HTTP/2 uploads can have neither Content-Length nor Transfer-Encoding. Kestrel's
+    // feature knows whether the stream can carry DATA after its headers.
+    private static bool MayHaveBody(HttpRequest request) =>
+        request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody
+        ?? (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0);
+
+    private Task<SessionOwner> CreateMemberSessionAsync(WebUiRequest member, string agent, string? parent)
+    {
+        void Check()
+        {
+            member.RequireAgent(agent);
+            if (parent is not null) member.RequireWork(parent);
+        }
+        Check();
+        return parent is null
+            ? sessions.CreateNamedAsync(agent, null, null, null, beforeCreation: Check)
+            : sessions.CreateUserChildAsync(agent, null, parent, beforeCreation: Check);
+    }
+
+    private static async Task<JsonObject?> ReadOptionalObjectAsync(HttpRequest request, string invalid)
+    {
+        if (!MayHaveBody(request)) return null;
+        using var input = new MemoryStream();
+        await request.Body.CopyToAsync(input, request.HttpContext.RequestAborted);
+        if (input.Length == 0) return null;
+        input.Position = 0;
+        return await JsonNode.ParseAsync(input, cancellationToken: request.HttpContext.RequestAborted) as JsonObject
+            ?? throw new InvalidDataException(invalid);
+    }
+
     private void RegisterAgentRoutes(WebApplication app)
     {
         app.MapGet(
@@ -63,6 +93,22 @@ internal sealed partial class WebUIChannel
                 );
             }
         );
+        app.MapGet("/api/agents/{agentId}/sharing", async (string agentId) =>
+        {
+            var agent = (await sessions.SharingAgentsAsync()).OfType<JsonObject>().FirstOrDefault(item => SessionWait.Text(item["id"]) == agentId);
+            if (agent is null) return Results.NotFound();
+            var identities = new JsonArray();
+            foreach (var (id, identity) in sessions.Models.ConfigurationOwner?.Access.Snapshot ?? System.Collections.Immutable.ImmutableDictionary<string, AccessIdentity>.Empty)
+            {
+                if (!identity.WebUi) continue;
+                var work = identity.Agents?.Contains(agentId) == true;
+                var chat = identity.Sessions.Any(binding => AccessConfiguration.ScopeAgent(binding) is { } group
+                    ? group == agentId : SessionWait.Text(runtime.Catalog.Resolve(binding)["sessionId"]) is { } target
+                        && SessionWait.Text(runtime.Catalog.Get(target)?["agent"]) == agentId);
+                if (work || chat) identities.Add(new JsonObject { ["id"] = id, ["work"] = work });
+            }
+            return Results.Ok(new JsonObject { ["agent"] = agent.DeepClone(), ["identities"] = identities });
+        });
         app.MapGet(
             "/api/agents",
             () =>
@@ -153,17 +199,6 @@ internal sealed partial class WebUIChannel
                         displayName: body["displayName"]?.GetValue<string>(),
                         description: body["description"]?.GetValue<string>()
                     );
-                    if (created.MainSessionId is not null)
-                        runtime.ChangePresentation(catalog =>
-                            catalog.Move(
-                                created.MainSessionId,
-                                new JsonObject
-                                {
-                                    ["parentSessionId"] = null,
-                                    ["position"] = "first",
-                                }
-                            )
-                        );
                     return Results.Json(
                         new JsonObject
                         {
@@ -185,6 +220,10 @@ internal sealed partial class WebUIChannel
                         },
                         statusCode: 409
                     );
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
                 }
                 catch (Exception error)
                     when (error
@@ -305,12 +344,8 @@ internal sealed partial class WebUIChannel
                 {
                     // Optional body: { acknowledgeDescendants: boolean }.
                     var acknowledge = false;
-                    if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0)
+                    if (await ReadOptionalObjectAsync(request, "Migration options need an object.") is { } body)
                     {
-                        var body =
-                            await JsonNode.ParseAsync(request.Body, cancellationToken: token)
-                                as JsonObject
-                            ?? throw new InvalidDataException("Migration options need an object.");
                         if (body.Any(item => item.Key != "acknowledgeDescendants"))
                             throw new InvalidDataException(
                                 "Only acknowledgeDescendants is accepted."
@@ -328,7 +363,7 @@ internal sealed partial class WebUIChannel
                     );
                 }
                 catch (Exception error)
-                    when (error is InvalidDataException or IOException or InvalidOperationException)
+                    when (error is InvalidDataException or IOException or InvalidOperationException or JsonException)
                 {
                     return Results.BadRequest(new JsonObject { ["error"] = error.Message });
                 }
@@ -340,6 +375,41 @@ internal sealed partial class WebUIChannel
                 sessions.Agents().Contains(agentId)
                     ? Results.Ok(await sessions.FrameworkPromptViewAsync(token))
                     : Results.NotFound(new JsonObject { ["error"] = "Agent not found." })
+        );
+        app.MapGet(
+            "/api/agents/{agentId}/skills",
+            async (string agentId) =>
+            {
+                if (!sessions.Agents().Contains(agentId))
+                    return Results.NotFound(new JsonObject { ["error"] = "Agent not found." });
+                try
+                {
+                    return Results.Ok(await sessions.AgentSkillsAsync(agentId));
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+                }
+            }
+        );
+        app.MapGet(
+            "/api/agents/{agentId}/skills/global",
+            async (string agentId, string? name) =>
+            {
+                if (!sessions.Agents().Contains(agentId))
+                    return Results.NotFound(new JsonObject { ["error"] = "Agent not found." });
+                try
+                {
+                    if (name is not null && await sessions.SkillCatalog.GlobalManifestAsync(name) is { } text)
+                        return Results.Ok(new JsonObject { ["text"] = text });
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                    or InvalidDataException or YamlDotNet.Core.YamlException)
+                {
+                    // The source may have disappeared since discovery. Keep the host path private.
+                }
+                return Results.NotFound(new JsonObject { ["error"] = "Global skill not found." });
+            }
         );
         app.MapGet(
             "/api/agents/{agentId}/memory",
@@ -506,17 +576,17 @@ internal sealed partial class WebUIChannel
                                     sessions.AgentChain(agentId)
                                 ),
                                 ["createdBy"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["createdBy"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["createdBy"]?.DeepClone()
                                 ),
                                 ["rules"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["rules"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["rules"]?.DeepClone()
                                         ?? new JsonArray()
                                 ),
                                 ["defaultNode"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["defaultNode"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["defaultNode"]?.DeepClone()
                                 ),
                                 ["defaultCwd"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["defaultCwd"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["defaultCwd"]?.DeepClone()
                                 ),
                                 ["inheritable"] = sessions.AgentInheritable(agentId),
                             },
@@ -537,58 +607,45 @@ internal sealed partial class WebUIChannel
         );
         app.MapGet(
             "/api/sessions",
-            (HttpContext context) =>
+            async (HttpContext context) =>
             {
                 var scoped = WebUiAccess.Request(context);
-                var rows = runtime.ListSessions();
-                scoped?.Require();
-                return Results.Ok(
-                    new JsonObject
+                var rows = await runtime.ListSessionsAsync();
+                if (scoped is not null)
+                    rows = await runtime.Catalog.QueryAsync(() =>
                     {
-                        ["sessions"] = JsonData.WebNode(
-                            scoped is null
-                                ? rows
-                                : rows.Where(row => scoped.Allows(SessionCatalog.Text(row["id"])!))
+                        scoped.Require();
+                        return rows.Where(row => scoped.Allows(SessionCatalog.Text(row["id"])!))
                                     .Select(row => new JsonObject
                                     {
                                         ["id"] = row["id"]?.DeepClone(),
                                         ["displayName"] = row["displayName"]?.DeepClone(),
                                         ["busy"] = row["busy"]?.DeepClone(),
                                     })
-                                    .ToArray()
-                        ),
-                    }
-                );
+                                    .ToArray();
+                    });
+                return Results.Ok(new JsonObject { ["sessions"] = JsonData.WebNode(rows) });
             }
         );
         app.MapPost(
             "/api/sessions",
             async (HttpRequest request) =>
             {
+                string? parentId = null;
                 try
                 {
-                    JsonObject? body = null;
-                    if (
-                        request.ContentLength is > 0
-                        || request.Headers.ContainsKey("Transfer-Encoding")
-                    )
-                    {
-                        // A zero-byte chunked JSON stream is the same as a bodyless request.
-                        using var input = new MemoryStream();
-                        await request.Body.CopyToAsync(input);
-                        if (input.Length > 0)
-                        {
-                            input.Position = 0;
-                            body =
-                                await JsonNode.ParseAsync(input) as JsonObject
-                                ?? throw new InvalidDataException(
-                                    "Session creation must be an object."
-                                );
-                        }
-                    }
+                    var body = await ReadOptionalObjectAsync(request, "Session creation must be an object.");
                     SessionOwner hosted;
-                    string? parentId = null;
-                    if (body is null || body.Count == 0)
+                    if (WebUiAccess.Request(request) is { } member)
+                    {
+                        var agent = SessionWait.Text(body?["agentId"]) ?? "main";
+                        if (SessionWait.Text(body?["parentSessionId"]) is { } requestedParent)
+                            parentId = member.Bind(requestedParent);
+                        if (body?.Any(item => item.Key is not ("agentId" or "parentSessionId") || SessionWait.Text(item.Value) is null) == true)
+                            return Results.StatusCode(403);
+                        hosted = await CreateMemberSessionAsync(member, agent, parentId);
+                    }
+                    else if (body is null || body.Count == 0)
                         hosted = await sessions.CreateAsync();
                     else
                     {
@@ -630,7 +687,7 @@ internal sealed partial class WebUIChannel
                         var requestedParent = body["parentSessionId"]?.GetValue<string>()?.Trim();
                         if (!string.IsNullOrEmpty(requestedParent))
                         {
-                            var resolution = runtime.Catalog.Resolve(requestedParent);
+                            var resolution = await runtime.Catalog.QueryAsync(() => runtime.Catalog.Resolve(requestedParent));
                             parentId = SessionCatalog.Text(resolution["sessionId"]);
                             if (SessionCatalog.Text(resolution["kind"]) == "ambiguous")
                                 throw new InvalidDataException("Parent Session ID is ambiguous.");
@@ -659,29 +716,13 @@ internal sealed partial class WebUIChannel
                                 runtime: runtimeSelection
                             );
                     }
-                    runtime.ChangePresentation(catalog =>
-                        catalog.Move(
-                            hosted.Id,
-                            new JsonObject
-                            {
-                                ["parentSessionId"] = parentId,
-                                ["position"] = "first",
-                            }
-                        )
-                    );
-                    return Results.Ok(
-                        JsonData.WebNode(
-                            parentId is null
-                                ? new JsonObject { ["success"] = true, ["sessionId"] = hosted.Id }
-                                : new JsonObject
-                                {
-                                    ["success"] = true,
-                                    ["sessionId"] = hosted.Id,
-                                    ["parentSessionId"] = parentId,
-                                }
-                        )
-                    );
+                    return Created(hosted.Id);
                 }
+                catch (CommittedSessionCreationException error) when (error.SessionId is { } id && error.InnerException is Foxwarm.Limits.TenantLimitException { Limit: "hotOwnerBytes" })
+                {
+                    return Created(id);
+                }
+                catch (WebUiAccessException) { throw; }
                 catch (CommittedSessionCreationException error)
                 {
                     return CommittedCreationConflict(error);
@@ -690,6 +731,10 @@ internal sealed partial class WebUIChannel
                     when (error.Message.Contains("already reserved", StringComparison.Ordinal))
                 {
                     return Results.Conflict(new JsonObject { ["error"] = error.Message });
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
                 }
                 catch (Exception error)
                     when (error
@@ -703,6 +748,21 @@ internal sealed partial class WebUIChannel
                 catch (Exception error)
                 {
                     return Results.Problem(error.Message, statusCode: 500);
+                }
+                IResult Created(string id)
+                {
+                    return Results.Ok(
+                        JsonData.WebNode(
+                            parentId is null
+                                ? new JsonObject { ["success"] = true, ["sessionId"] = id }
+                                : new JsonObject
+                                {
+                                    ["success"] = true,
+                                    ["sessionId"] = id,
+                                    ["parentSessionId"] = parentId,
+                                }
+                        )
+                    );
                 }
             }
         );
@@ -722,6 +782,13 @@ internal sealed partial class WebUIChannel
                     var body =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Child creation must be an object.");
+                    if (WebUiAccess.Request(request) is { } member)
+                    {
+                        if (body.Any(item => item.Key != "agentName" || SessionWait.Text(item.Value) is null))
+                            return Results.StatusCode(403);
+                        var created = await CreateMemberSessionAsync(member, SessionWait.Text(body["agentName"]) ?? parent.Agent, parent.Id);
+                        return Results.Ok(new { success = true, sessionId = created.Id, parentSessionId = parent.Id, delivered = false });
+                    }
                     if (
                         body.Any(item =>
                             item.Key
@@ -743,6 +810,10 @@ internal sealed partial class WebUIChannel
                         || body.ContainsKey("forceModel") && body["forceModel"] is not JsonObject
                     )
                         throw new InvalidDataException("Invalid child creation fields.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Parent Session not found" });
+                    parent = use.Owner;
                     var (child, delivered) = await sessions.CreateChildAsync(
                         parent,
                         suffix,
@@ -766,9 +837,14 @@ internal sealed partial class WebUIChannel
                         }
                     );
                 }
+                catch (WebUiAccessException) { throw; }
                 catch (CommittedSessionCreationException error)
                 {
                     return CommittedCreationConflict(error);
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
                 }
                 catch (Exception error)
                     when (error
@@ -785,7 +861,8 @@ internal sealed partial class WebUIChannel
             "/api/sessions/{id}/refresh-memory",
             async (string id, HttpRequest request) =>
             {
-                var session = await FindRouteAsync(request, id);
+                using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                var session = use?.Owner;
                 if (session is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 if (!sessions.Accepting)

@@ -25,9 +25,28 @@ internal sealed class ManagedChannels(
     ChannelTransportDependencies? dependencies = null
 ) : IAsyncDisposable
 {
-    internal WeixinApi Weixin { get; } = new(dependencies);
+    // The runtime's shared channel clients, one per channel type.
+    private readonly ChannelHttpClients http = new(sessions.Capabilities.Egress);
 
-    private static bool Implemented(string type) =>
+    private readonly ChannelCursors cursors = new(sessions.Storage.Documents);
+
+    internal Task DrainPollsAsync() => cursors.DrainedAsync();
+
+    internal Task<bool> SettleHostedPollersAsync() => cursors.SettleHostedAsync();
+
+    private readonly object weixinGate = new();
+    private WeixinApi? weixin;
+
+    internal WeixinApi Weixin
+    {
+        get
+        {
+            lock (weixinGate)
+                return weixin ??= new(dependencies, () => http.For("weixin"));
+        }
+    }
+
+    internal static bool Implemented(string type) =>
         type is "telegram" or "matrix" or "weixin" or "wework" or "qqbot";
 
     private readonly Dictionary<string, IManagedChannel> running = new(StringComparer.Ordinal);
@@ -40,7 +59,7 @@ internal sealed class ManagedChannels(
     private readonly HashSet<string> initialStarts = new(StringComparer.Ordinal);
 
     // Start/stop/reload failures: kept until the channel next starts successfully.
-    private readonly Dictionary<string, string> errors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Text, IReadOnlyList<string>? Missing)> errors = new(StringComparer.Ordinal);
 
     // Runtime failures of a running channel, one entry per failing path (latest last): an adapter
     // adds one with Fail and removes it with Recover once the same path succeeds again.
@@ -64,9 +83,18 @@ internal sealed class ManagedChannels(
         configuration.CurrentChannels()[id] as JsonObject
         ?? throw new ChannelRequestException("Channel is not configured: " + id);
 
-    internal JsonArray Statuses(bool webUiRunning = false)
+    internal bool HasLiveTransport
     {
-        var entries = configuration.CurrentChannels();
+        get { lock (gate) return running.Count != 0 || starting.Count != 0 || initialStarts.Count != 0; }
+    }
+
+    internal bool ConfiguredPoller => configuration.CurrentChannels().Any(entry =>
+        entry.Value is JsonObject settings && Eligible(entry.Key, settings) && Type(entry.Key, settings) is "telegram" or "matrix" or "weixin");
+
+    internal JsonArray Statuses(bool webUiRunning = false) => Statuses(configuration.CurrentChannels(), webUiRunning);
+
+    internal JsonArray Statuses(JsonObject entries, bool webUiRunning)
+    {
         var ids = entries
             .Select(pair => pair.Key)
             .Concat(sessions.ChannelRegistry.Ids())
@@ -81,6 +109,7 @@ internal sealed class ManagedChannels(
                 var type = registered?.Type ?? Type(id, config);
                 var implemented = Implemented(type) && id is not ("webui" or "tui");
                 var enabled = config["enabled"]?.GetValue<bool>() != false;
+                var failure = errors.GetValueOrDefault(id);
                 var configured =
                     registered is not null || ModelConfiguration.IsConfigured(type, config);
                 result.Add(
@@ -103,8 +132,9 @@ internal sealed class ManagedChannels(
                                     ? "Registered transport"
                                     : "Adapter is not implemented on this server."
                         ),
+                        ["missingSecrets"] = JsonData.WebNode(failure.Missing),
                         ["lastError"] =
-                            errors.GetValueOrDefault(id)
+                            failure.Text
                             ?? (
                                 runtimeErrors.GetValueOrDefault(id) is { Count: > 0 } runtime
                                     ? runtime[^1].Text
@@ -196,6 +226,9 @@ internal sealed class ManagedChannels(
                     if (closed)
                         return false;
                     RecordError(id, error, "start");
+                    // The egress policy refused the endpoint: another attempt can't help.
+                    if (ChannelFailure.Refused(error))
+                        return false;
                     if (attempt == attempts)
                         break;
                     try
@@ -335,11 +368,41 @@ internal sealed class ManagedChannels(
         var health = Health(id);
         IManagedChannel channel = Type(id, config) switch
         {
-            "telegram" => new TelegramChannel(id, config, sessions, router, dependencies, health),
-            "matrix" => new MatrixChannel(id, config, sessions, router, dependencies, health),
+            "telegram" => new TelegramChannel(
+                id,
+                config,
+                sessions,
+                router,
+                dependencies,
+                health,
+                http.For("telegram"),
+                http.Hold, cursors
+            ),
+            "matrix" => new MatrixChannel(
+                id,
+                config,
+                sessions,
+                router,
+                dependencies,
+                health,
+                http.For("matrix"), cursors
+            ),
             "qqbot" => new QQBotChannel(id, config, sessions, router, dependencies, health),
-            "wework" => new WeWorkChannel(id, config, sessions, router, dependencies, health),
-            "weixin" => new WeixinChannel(id, config, router, Weixin, health),
+            // Hosted mode never opens a WeWork callback listener, even from a stored document
+            // that predates the installation check.
+            "wework" when configuration.Profile is not null
+                && Models.AppConfigurationSplit.WeWorkCallbackListener(id, config) =>
+                throw new ChannelRequestException(Models.AppConfigurationSplit.WeWorkCallbackUnavailable),
+            "wework" => new WeWorkChannel(
+                id,
+                config,
+                sessions,
+                router,
+                dependencies,
+                health,
+                http.For("wework")
+            ),
+            "weixin" => new WeixinChannel(id, config, router, Weixin, health, cursors, sessions.ScheduledProducers),
             _ => throw new ChannelRequestException(
                 "Adapter is not implemented on this server: " + id
             ),
@@ -489,7 +552,7 @@ internal sealed class ManagedChannels(
     {
         var text = ChannelFailure.Describe(error, "Channel " + stage);
         lock (gate)
-            errors[id] = text;
+            errors[id] = (text, (error as Foxwarm.Secrets.SecretUnavailableException)?.Names);
         Console.Error.WriteLine("Channel " + id + ": " + text + Detail(error));
     }
 
@@ -508,10 +571,12 @@ internal sealed class ManagedChannels(
 
     private void FailRuntime(string id, ChannelHealth health, string path, Exception error)
     {
-        var text =
-            error is ChannelFailure
-                ? ChannelFailure.Describe(error)
-                : ChannelFailure.Sentence(path, error);
+        var text = error switch
+        {
+            ChannelFailure => ChannelFailure.Describe(error),
+            ChannelInputPaused => error.Message,
+            _ => ChannelFailure.Sentence(path, error),
+        };
         lock (gate)
         {
             if (!reporting.TryGetValue(id, out var current) || current != health)
@@ -580,11 +645,13 @@ internal sealed class ManagedChannels(
     public async ValueTask DisposeAsync()
     {
         await StopIngressAsync();
+        await cursors.CloseAsync();
         string[] ids;
         lock (gate)
             ids = running.Keys.ToArray();
         foreach (var id in ids)
             await StopCoreAsync(id);
         sessions.ChannelProgress.Reset();
+        http.Dispose();
     }
 }

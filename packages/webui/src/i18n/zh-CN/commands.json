@@ -1,0 +1,1056 @@
+{
+  "help": {
+    "en": "Show commands, a noun's commands or one command's arguments.",
+    "zh": "显示全部命令、某一类命令，或某条命令的参数。"
+  },
+  "nouns": {
+    "session": {
+      "en": "Show, list, create and manage Sessions and this conversation's Session.",
+      "zh": "查看、列出、创建和管理会话，包括当前会话。"
+    },
+    "history": {
+      "en": "Search archived conversations.",
+      "zh": "搜索已归档的对话。"
+    },
+    "agent": {
+      "en": "List, create, delete Agents and set their inheritance.",
+      "zh": "列出、创建、删除 Agent，并设置它们的继承关系。"
+    },
+    "node": {
+      "en": "List Nodes, pair new Nodes and manage their credentials.",
+      "zh": "列出节点、配对新节点并管理节点凭据。"
+    },
+    "skill": {
+      "en": "List skills and show their instructions.",
+      "zh": "列出技能并查看技能说明。"
+    },
+    "channel": {
+      "en": "Attach this conversation to a Session and manage channels.",
+      "zh": "把本对话关联到会话，并管理渠道。"
+    },
+    "timer": {
+      "en": "Schedule, list, pause and delete timers for this conversation's Session.",
+      "zh": "为当前会话安排、列出、暂停和删除定时器。"
+    },
+    "exec": {
+      "en": "List and stop this Session's background commands.",
+      "zh": "列出并停止当前会话的后台命令。"
+    },
+    "proposals": {
+      "en": "Review, accept and reject proposed memory and skill changes.",
+      "zh": "审阅、接受和拒绝记忆与技能的修改提案。"
+    }
+  },
+  "commands": {
+    "agent create": {
+      "summary": {
+        "en": "Create an Agent with its own workspace and memory.",
+        "zh": "创建一个拥有独立工作区和记忆的 Agent。"
+      },
+      "params": {
+        "agentName": {
+          "en": "New Agent name, using letters, numbers, hyphens, or underscores.",
+          "zh": "新 Agent 的名称，只能用字母、数字、连字符或下划线。"
+        },
+        "createMainSession": {
+          "en": "Also create the Agent's main Session. Defaults to true.",
+          "zh": "同时创建该 Agent 的 main 会话。默认为 true。"
+        },
+        "displayName": {
+          "en": "Name shown for the Agent in lists and the WebUI, on one line. Defaults to the Agent name.",
+          "zh": "Agent 在列表和 WebUI 中显示的名称，只能一行。默认为 Agent 名称。"
+        },
+        "description": {
+          "en": "What the Agent is for. Agent lists show it, so say which work belongs in this Agent's Sessions.",
+          "zh": "这个 Agent 的用途。Agent 列表会显示它，请写明哪些工作应在这个 Agent 的会话里进行。"
+        }
+      }
+    },
+    "agent delete": {
+      "summary": {
+        "en": "Delete an Agent folder and its Sessions; archived history is kept.",
+        "zh": "删除 Agent 文件夹及其会话；已归档的历史会保留。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Agent to delete.",
+          "zh": "要删除的 Agent。"
+        },
+        "confirm": {
+          "en": "Delete now.",
+          "zh": "立即删除。"
+        }
+      }
+    },
+    "agent inherit": {
+      "summary": {
+        "en": "Set or clear an Agent's shared-memory inheritance.",
+        "zh": "设置或清除 Agent 的共享记忆继承。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Agent to update.",
+          "zh": "要修改的 Agent。"
+        },
+        "inheritAgentName": {
+          "en": "Agent to inherit from. Omit to clear inheritance.",
+          "zh": "要继承的 Agent。省略则清除继承。"
+        }
+      }
+    },
+    "agent list": {
+      "summary": {
+        "en": "List Agents with their Session counts, inheritance and rules.",
+        "zh": "列出 Agent，以及它们的会话数、继承关系和规则。"
+      }
+    },
+    "agent update": {
+      "summary": {
+        "en": "Change an Agent's display name or description.",
+        "zh": "修改 Agent 的显示名称或说明。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Agent to update.",
+          "zh": "要修改的 Agent。"
+        },
+        "displayName": {
+          "en": "New display name, on one line.",
+          "zh": "新的显示名称，只能一行。"
+        },
+        "description": {
+          "en": "New description.",
+          "zh": "新的说明。"
+        }
+      }
+    },
+    "channel attach": {
+      "summary": {
+        "en": "Attach this conversation to a Session.",
+        "zh": "把本对话关联到一个会话。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Existing Session ID.",
+          "zh": "已有的会话 ID。"
+        }
+      }
+    },
+    "channel auth": {
+      "summary": {
+        "en": "Show authorization diagnostics for this conversation.",
+        "zh": "显示本对话的授权诊断信息。"
+      }
+    },
+    "channel dangerously-allow-all-users": {
+      "summary": {
+        "en": "Show or set whether everyone in this conversation may send messages.",
+        "zh": "查看或设置是否允许本对话中的所有人发送消息。"
+      },
+      "params": {
+        "value": {
+          "en": "yes or no. Omit to show the current setting.",
+          "zh": "yes 或 no。省略则显示当前设置。"
+        }
+      }
+    },
+    "channel info": {
+      "summary": {
+        "en": "Show this conversation's channel identifiers and attachment state.",
+        "zh": "显示本对话的渠道标识和关联状态。"
+      }
+    },
+    "channel mode": {
+      "summary": {
+        "en": "Show or set the mode of this conversation.",
+        "zh": "查看或设置本对话的模式。"
+      },
+      "params": {
+        "mode": {
+          "en": "normal or send-only. Omit to show the current mode.",
+          "zh": "normal 或 send-only。省略则显示当前模式。"
+        }
+      }
+    },
+    "channel restart": {
+      "summary": {
+        "en": "Restart a managed channel.",
+        "zh": "重启一个托管渠道。"
+      },
+      "params": {
+        "channel": {
+          "en": "Channel ID.",
+          "zh": "渠道 ID。"
+        }
+      }
+    },
+    "channel start": {
+      "summary": {
+        "en": "Start a managed channel without restarting Foxwarm.",
+        "zh": "启动一个托管渠道，无需重启 Foxwarm。"
+      },
+      "params": {
+        "channel": {
+          "en": "Channel ID.",
+          "zh": "渠道 ID。"
+        }
+      }
+    },
+    "channel status": {
+      "summary": {
+        "en": "Show the runtime status of channels.",
+        "zh": "显示渠道的运行状态。"
+      },
+      "params": {
+        "channel": {
+          "en": "Channel ID or type to show. Omit for every channel.",
+          "zh": "要显示的渠道 ID 或类型。省略则显示所有渠道。"
+        }
+      }
+    },
+    "channel stop": {
+      "summary": {
+        "en": "Stop a managed channel.",
+        "zh": "停止一个托管渠道。"
+      },
+      "params": {
+        "channel": {
+          "en": "Channel ID.",
+          "zh": "渠道 ID。"
+        }
+      }
+    },
+    "channel weixin-login": {
+      "summary": {
+        "en": "Start a Weixin QR login.",
+        "zh": "开始微信扫码登录。"
+      }
+    },
+    "channel weixin-status": {
+      "summary": {
+        "en": "Show the Weixin channel status.",
+        "zh": "显示微信渠道的状态。"
+      }
+    },
+    "channel weixin-wait": {
+      "summary": {
+        "en": "Wait for a Weixin QR login to finish.",
+        "zh": "等待微信扫码登录完成。"
+      },
+      "params": {
+        "sessionKey": {
+          "en": "Login key shown by `/channel weixin-login`.",
+          "zh": "`/channel weixin-login` 显示的登录 key。"
+        }
+      }
+    },
+    "channel whoami": {
+      "summary": {
+        "en": "Show your user ID and this conversation's channel target ID.",
+        "zh": "显示你的用户 ID 和本对话的渠道目标 ID。"
+      }
+    },
+    "exec list": {
+      "summary": {
+        "en": "List this Session's commands still running in the background.",
+        "zh": "列出当前会话仍在后台运行的命令。"
+      }
+    },
+    "exec stop": {
+      "summary": {
+        "en": "Stop a background command of this Session.",
+        "zh": "停止当前会话的一个后台命令。"
+      },
+      "params": {
+        "execId": {
+          "en": "execId returned by exec.",
+          "zh": "exec 返回的 execId。"
+        }
+      }
+    },
+    "history search": {
+      "summary": {
+        "en": "Search archived messages by meaning.",
+        "zh": "按语义搜索已归档的消息。"
+      },
+      "params": {
+        "query": {
+          "en": "What to search for: the rest of the text, with quotes kept.",
+          "zh": "要搜索的内容：其余全部文本，保留引号。"
+        },
+        "sessionId": {
+          "en": "Search only the Session with this ID.",
+          "zh": "只搜索这个 ID 的会话。"
+        },
+        "agentName": {
+          "en": "Search only this Agent; defaults to the Agent of this conversation's Session.",
+          "zh": "只搜索这个 Agent；默认为当前会话所属的 Agent。"
+        },
+        "limit": {
+          "en": "Maximum matches. Defaults to 5.",
+          "zh": "最多返回的结果数。默认为 5。"
+        }
+      }
+    },
+    "node approve": {
+      "summary": {
+        "en": "Approve a pending Node pairing request.",
+        "zh": "批准一个待处理的节点配对请求。"
+      },
+      "params": {
+        "pendingId": {
+          "en": "Pending request ID from `node pending`.",
+          "zh": "`node pending` 列出的待处理请求 ID。"
+        },
+        "nodeId": {
+          "en": "Node ID to assign. Defaults to the requested name.",
+          "zh": "要分配的节点 ID。默认为请求中的名称。"
+        }
+      }
+    },
+    "node bootstrap-info": {
+      "summary": {
+        "en": "Show Node setup instructions and bootstrap commands.",
+        "zh": "显示节点的设置说明和引导命令。"
+      }
+    },
+    "node inspect": {
+      "summary": {
+        "en": "Show a Node's details.",
+        "zh": "显示节点的详细信息。"
+      },
+      "params": {
+        "nodeId": {
+          "en": "Node to inspect.",
+          "zh": "要查看的节点。"
+        }
+      }
+    },
+    "node list": {
+      "summary": {
+        "en": "List approved Nodes, pending pairing requests and the current Node.",
+        "zh": "列出已批准的节点、待处理的配对请求和当前节点。"
+      },
+      "params": {
+        "query": {
+          "en": "Keeps Nodes whose ID, label, type, kind or Provider contains this text, ignoring case.",
+          "zh": "只保留 ID、标签、类型、种类或 Provider 包含这段文字的节点，不区分大小写。"
+        },
+        "availability": {
+          "en": "Keeps Nodes with this availability: ready, offline, unavailable, error.",
+          "zh": "只保留处于这种可用状态的节点：ready、offline、unavailable、error。"
+        }
+      }
+    },
+    "node pending": {
+      "summary": {
+        "en": "List Node pairing requests awaiting approval.",
+        "zh": "列出等待批准的节点配对请求。"
+      }
+    },
+    "node reject": {
+      "summary": {
+        "en": "Reject a pending Node pairing request.",
+        "zh": "拒绝一个待处理的节点配对请求。"
+      },
+      "params": {
+        "pendingId": {
+          "en": "Pending request ID from `/node pending`.",
+          "zh": "`/node pending` 列出的待处理请求 ID。"
+        }
+      }
+    },
+    "node remove": {
+      "summary": {
+        "en": "Revoke an approved Node's credentials and disconnect it.",
+        "zh": "吊销已批准节点的凭据并断开它。"
+      },
+      "params": {
+        "nodeId": {
+          "en": "Approved Node ID to remove.",
+          "zh": "要移除的已批准节点 ID。"
+        }
+      }
+    },
+    "node rename": {
+      "summary": {
+        "en": "Rename an approved Node, keeping its credential and metadata.",
+        "zh": "重命名已批准的节点，保留其凭据和元数据。"
+      },
+      "params": {
+        "nodeId": {
+          "en": "Current Node ID.",
+          "zh": "当前节点 ID。"
+        },
+        "newNodeId": {
+          "en": "New Node ID.",
+          "zh": "新的节点 ID。"
+        }
+      }
+    },
+    "node select": {
+      "summary": {
+        "en": "Select the Node of this conversation's Session.",
+        "zh": "选择当前会话所用的节点。"
+      },
+      "params": {
+        "nodeId": {
+          "en": "Node to select.",
+          "zh": "要选择的节点。"
+        }
+      }
+    },
+    "node token": {
+      "summary": {
+        "en": "Reserve a Node ID and show its credential.",
+        "zh": "预留一个节点 ID 并显示它的凭据。"
+      },
+      "params": {
+        "nodeId": {
+          "en": "New Node ID to reserve. Existing IDs are rejected; this does not rotate an existing credential.",
+          "zh": "要预留的新节点 ID。已有的 ID 会被拒绝；这个命令不会轮换已有凭据。"
+        }
+      }
+    },
+    "proposals accept": {
+      "summary": {
+        "en": "Accept a proposal.",
+        "zh": "接受一个提案。"
+      },
+      "params": {
+        "proposalId": {
+          "en": "Proposal ID from `/proposals list`.",
+          "zh": "`/proposals list` 列出的提案 ID。"
+        },
+        "rebase": {
+          "en": "Apply even though the file changed since the proposal was made, when every edit still applies.",
+          "zh": "即使文件在提案之后有改动，只要每处修改仍能应用，也照样应用。"
+        },
+        "sessionId": {
+          "en": "For a note: the Session to hand it to. Defaults to the main Session of the note's Agent.",
+          "zh": "对于笔记：要交给的会话。默认为笔记所属 Agent 的 main 会话。"
+        },
+        "note": {
+          "en": "Optional note: the rest of the text.",
+          "zh": "可选的备注：其余全部文本。"
+        }
+      }
+    },
+    "proposals facts": {
+      "summary": {
+        "en": "Run fact promotion for an Agent family now.",
+        "zh": "立即为一个 Agent 家族运行事实提升。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Agent whose family to read. Defaults to the Agent of this conversation's Session, or main.",
+          "zh": "要读取其家族的 Agent。默认为当前会话所属的 Agent，否则为 main。"
+        }
+      }
+    },
+    "proposals list": {
+      "summary": {
+        "en": "List proposals for an Agent.",
+        "zh": "列出某个 Agent 的提案。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main.",
+          "zh": "使用哪个 Agent 的提案。默认为当前会话所属的 Agent，否则为 main。"
+        },
+        "status": {
+          "en": "Proposals with this status. Defaults to open.",
+          "zh": "列出这种状态的提案。默认为 open。"
+        }
+      }
+    },
+    "proposals reject": {
+      "summary": {
+        "en": "Reject a proposal; later reviews won't propose it again.",
+        "zh": "拒绝一个提案；之后的复盘不会再提出它。"
+      },
+      "params": {
+        "proposalId": {
+          "en": "Proposal ID from `/proposals list`.",
+          "zh": "`/proposals list` 列出的提案 ID。"
+        },
+        "note": {
+          "en": "Optional reason: the rest of the text.",
+          "zh": "可选的理由：其余全部文本。"
+        }
+      }
+    },
+    "proposals settings": {
+      "summary": {
+        "en": "Show or change an Agent's review settings.",
+        "zh": "查看或修改 Agent 的复盘设置。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main.",
+          "zh": "使用哪个 Agent 的提案。默认为当前会话所属的 Agent，否则为 main。"
+        },
+        "review": {
+          "en": "Allow /review and /proposals facts for the Agent.",
+          "zh": "允许对该 Agent 使用 /review 和 /proposals facts。"
+        },
+        "facts": {
+          "en": "Run fact promotion weekly. Needs --review on.",
+          "zh": "每周运行一次事实提升。需要开启 --review。"
+        }
+      }
+    },
+    "proposals show": {
+      "summary": {
+        "en": "Show a proposal with its diff and evidence.",
+        "zh": "显示一个提案及其 diff 和依据。"
+      },
+      "params": {
+        "proposalId": {
+          "en": "Proposal ID from `/proposals list`.",
+          "zh": "`/proposals list` 列出的提案 ID。"
+        }
+      }
+    },
+    "session archive": {
+      "summary": {
+        "en": "Archive a Session.",
+        "zh": "归档一个会话。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to archive. Defaults to this conversation's Session.",
+          "zh": "要归档的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session btw": {
+      "summary": {
+        "en": "Ask a side question without running tools or changing the conversation.",
+        "zh": "顺带问一个问题，不运行工具，也不改变对话。"
+      },
+      "params": {
+        "message": {
+          "en": "Question: the rest of the text, with quotes kept.",
+          "zh": "问题：其余全部文本，保留引号。"
+        }
+      }
+    },
+    "session child-model": {
+      "summary": {
+        "en": "Show or change the default model and effort for new child Sessions.",
+        "zh": "查看或修改新子会话的默认模型和推理强度。"
+      },
+      "params": {
+        "model": {
+          "en": "Model key, or a unique part of it, for future child Sessions; default follows this conversation's Session model again.",
+          "zh": "以后子会话使用的模型 key，或其中能唯一匹配的一部分；default 表示重新跟随当前会话所用的模型。"
+        },
+        "sessionId": {
+          "en": "Session whose defaults to inspect or change. Defaults to this conversation's Session.",
+          "zh": "要查看或修改其默认值的会话。默认为当前会话。"
+        },
+        "effort": {
+          "en": "Effort setting; use default or unset to clear the override.",
+          "zh": "推理强度；用 default 或 unset 清除覆盖。"
+        },
+        "clear": {
+          "en": "Clear only the model override. Do not combine with --model.",
+          "zh": "只清除模型覆盖。不要与 --model 同时使用。"
+        }
+      }
+    },
+    "session clear": {
+      "summary": {
+        "en": "Clear the active history of this conversation's Session.",
+        "zh": "清空当前会话的活动历史。"
+      }
+    },
+    "session clear-parent": {
+      "summary": {
+        "en": "Remove a Session's parent.",
+        "zh": "移除会话的父会话。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to change. Defaults to this conversation's Session.",
+          "zh": "要修改的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session clear-reasoning": {
+      "summary": {
+        "en": "Remove all reasoning from the active history; archived history is kept.",
+        "zh": "从活动历史中移除全部推理内容；已归档的历史会保留。"
+      }
+    },
+    "session compact": {
+      "summary": {
+        "en": "Compact the history of this conversation's Session, or shorten its old tool results.",
+        "zh": "压缩当前会话的历史，或缩短其中较早的工具结果。"
+      },
+      "params": {
+        "keepPercent": {
+          "en": "Recent history to keep, as a percentage such as 20 or 50.",
+          "zh": "保留的近期历史比例，例如 20 或 50。"
+        },
+        "tools": {
+          "en": "Shorten oversized historical tool results instead of compacting.",
+          "zh": "缩短历史中过大的工具结果，而不是压缩。"
+        }
+      }
+    },
+    "session compact-threshold": {
+      "summary": {
+        "en": "Show or change the automatic compaction threshold.",
+        "zh": "查看或修改自动压缩的阈值。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to inspect or change. Defaults to this conversation's Session.",
+          "zh": "要查看或修改的会话。默认为当前会话。"
+        },
+        "value": {
+          "en": "Token threshold such as 120000 or 120k, or clear to inherit the default. Omit to show the current setting.",
+          "zh": "token 阈值，例如 120000 或 120k；用 clear 恢复为继承默认值。省略则显示当前设置。"
+        }
+      }
+    },
+    "session continue": {
+      "summary": {
+        "en": "Continue an interrupted turn without adding a message.",
+        "zh": "继续被中断的回合，不添加新消息。"
+      }
+    },
+    "session create": {
+      "summary": {
+        "en": "Create a Session under an existing Agent and attach this conversation to it.",
+        "zh": "在已有的 Agent 下创建会话，并把本对话关联到它。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Existing Agent that will own the Session.",
+          "zh": "新会话所属的已有 Agent。"
+        },
+        "sessionName": {
+          "en": "Session name without the Agent prefix. Use only ASCII letters, digits, underscores, and hyphens.",
+          "zh": "不带 Agent 前缀的会话名称。只能用 ASCII 字母、数字、下划线和连字符。"
+        },
+        "displayName": {
+          "en": "Display name for the new Session.",
+          "zh": "新会话的显示名称。"
+        },
+        "parentSessionId": {
+          "en": "Existing Session to record as the new Session's parent.",
+          "zh": "记为新会话父会话的已有会话。"
+        },
+        "node": {
+          "en": "Node for the new Session. Defaults to the Agent's default Node.",
+          "zh": "新会话使用的节点。默认为该 Agent 的默认节点。"
+        },
+        "systemPromptFiles": {
+          "en": "Memory source file for the new prompt snapshot; repeat for several.",
+          "zh": "新提示词快照的记忆源文件；可重复指定多个。"
+        },
+        "model": {
+          "en": "Model for the new Session, by key or a unique part of it.",
+          "zh": "新会话的模型，用 key 或其中能唯一匹配的一部分。"
+        },
+        "effort": {
+          "en": "Effort for the new Session.",
+          "zh": "新会话的推理强度。"
+        }
+      }
+    },
+    "session delete": {
+      "summary": {
+        "en": "Delete a Session's live record, keeping its archived history.",
+        "zh": "删除会话的活动记录，保留其已归档的历史。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to delete, identified by its ID or an unambiguous alias.",
+          "zh": "要删除的会话，用 ID 或不会混淆的别名指定。"
+        }
+      }
+    },
+    "session delete-messages": {
+      "summary": {
+        "en": "Delete messages from the active history; archived history is kept.",
+        "zh": "从活动历史中删除消息；已归档的历史会保留。"
+      },
+      "params": {
+        "count": {
+          "en": "Positive deletes the oldest messages, negative the newest.",
+          "zh": "正数删除最早的消息，负数删除最新的消息。"
+        }
+      }
+    },
+    "session dequeue": {
+      "summary": {
+        "en": "Run queued messages now, stopping the current run first if needed.",
+        "zh": "立即运行排队中的消息，必要时先停止当前运行。"
+      }
+    },
+    "session fork": {
+      "summary": {
+        "en": "Fork this conversation's Session, optionally sending the fork a first message.",
+        "zh": "分叉当前会话，可选地给分叉发送第一条消息。"
+      },
+      "params": {
+        "suffix": {
+          "en": "Name of the fork, appended to this conversation's Session ID. Defaults to fork, numbered if taken.",
+          "zh": "分叉的名称，接在当前会话 ID 后面。默认为 fork，已被占用时自动编号。"
+        },
+        "message": {
+          "en": "First message for the fork: the rest of the text, with quotes kept.",
+          "zh": "发给分叉的第一条消息：其余全部文本，保留引号。"
+        },
+        "attach": {
+          "en": "Attach this conversation to the fork.",
+          "zh": "把本对话关联到分叉。"
+        }
+      }
+    },
+    "session index": {
+      "summary": {
+        "en": "Index the archive of this conversation's Session for semantic search now.",
+        "zh": "立即为当前会话的归档建立语义搜索索引。"
+      }
+    },
+    "session list": {
+      "summary": {
+        "en": "List Sessions, most recently active first.",
+        "zh": "列出会话，最近活动的排在前面。"
+      },
+      "params": {
+        "query": {
+          "en": "Keeps Sessions whose ID, alias, display name, Agent, Node, working directory or model contains this text, ignoring case. Applied before --start and --count.",
+          "zh": "只保留 ID、别名、显示名称、Agent、节点、工作目录或模型包含这段文字的会话，不区分大小写。在 --start 和 --count 之前应用。"
+        },
+        "start": {
+          "en": "Zero-based offset, ordered by most recent activity. Defaults to 0.",
+          "zh": "从 0 开始的偏移量，按最近活动排序。默认为 0。"
+        },
+        "count": {
+          "en": "Number of Sessions to return. Defaults to 20.",
+          "zh": "返回的会话数。默认为 20。"
+        },
+        "scope": {
+          "en": "all (default), or current-agent for the Agents of this conversation's Session.",
+          "zh": "all（默认），或 current-agent，只列出当前会话所属的 Agent。"
+        }
+      }
+    },
+    "session messages": {
+      "summary": {
+        "en": "Preview messages of the active history.",
+        "zh": "预览活动历史中的消息。"
+      },
+      "params": {
+        "count": {
+          "en": "Positive shows the oldest messages, negative the newest; with <end>, the first index of a range.",
+          "zh": "正数显示最早的消息，负数显示最新的消息；与 <end> 一起使用时，是范围的起始索引。"
+        },
+        "end": {
+          "en": "Exclusive end index of a range.",
+          "zh": "范围的结束索引（不含）。"
+        }
+      }
+    },
+    "session model": {
+      "summary": {
+        "en": "Show or switch the model and effort of this conversation's Session.",
+        "zh": "查看或切换当前会话所用的模型和推理强度。"
+      },
+      "params": {
+        "model": {
+          "en": "Model key or a unique part of it; default returns to the default model. Omit to show the current model.",
+          "zh": "模型 key 或其中能唯一匹配的一部分；default 恢复为默认模型。省略则显示当前模型。"
+        },
+        "effort": {
+          "en": "Effort level; default or unset clears it.",
+          "zh": "推理强度；用 default 或 unset 清除。"
+        }
+      }
+    },
+    "session move": {
+      "summary": {
+        "en": "Rename a Session or move it to another Agent.",
+        "zh": "重命名会话，或把它移到另一个 Agent。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to move. Defaults to this conversation's Session.",
+          "zh": "要移动的会话。默认为当前会话。"
+        },
+        "newSessionId": {
+          "en": "New Session name without an Agent prefix or /. Required unless --create-agent is set, when it defaults to main.",
+          "zh": "新的会话名称，不带 Agent 前缀或 /。除非设置了 --create-agent（此时默认为 main），否则必填。"
+        },
+        "createAgent": {
+          "en": "Create the destination Agent. Defaults to false.",
+          "zh": "创建目标 Agent。默认为 false。"
+        },
+        "newAgentName": {
+          "en": "Destination Agent. Required with --create-agent or when moving to another Agent; omit to rename within the source Agent.",
+          "zh": "目标 Agent。使用 --create-agent 或移到另一个 Agent 时必填；省略则在原 Agent 内重命名。"
+        },
+        "createAgentInheritMemory": {
+          "en": "Copy the source Agent's memory when creating the destination Agent. Defaults to false.",
+          "zh": "创建目标 Agent 时复制原 Agent 的记忆。默认为 false。"
+        },
+        "parentSessionId": {
+          "en": "Existing parent Session to assign after the move. Omit to keep the current parent.",
+          "zh": "移动后要设置的已有父会话。省略则保留当前父会话。"
+        }
+      }
+    },
+    "session new": {
+      "summary": {
+        "en": "Create an ad-hoc Session and attach this conversation to it.",
+        "zh": "创建一个临时会话，并把本对话关联到它。"
+      }
+    },
+    "session refresh-snapshot": {
+      "summary": {
+        "en": "Rebuild a Session's prompt snapshot now.",
+        "zh": "立即重建会话的提示词快照。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to refresh. Defaults to this conversation's Session.",
+          "zh": "要刷新的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session rename": {
+      "summary": {
+        "en": "Set or clear a Session's display name.",
+        "zh": "设置或清除会话的显示名称。"
+      },
+      "params": {
+        "name": {
+          "en": "New display name; quote it when it contains spaces. An empty string clears it.",
+          "zh": "新的显示名称；含空格时加引号。空字符串表示清除。"
+        },
+        "sessionId": {
+          "en": "Session to rename. Defaults to this conversation's Session.",
+          "zh": "要重命名的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session review": {
+      "summary": {
+        "en": "Review this Session's recent work for lasting memory and skill lessons.",
+        "zh": "复盘当前会话最近的工作，提炼值得长期保留的记忆和技能经验。"
+      },
+      "params": {
+        "range": {
+          "en": "Messages to review: msg#<first>-<last>, msg#<seq> or B#<id>.",
+          "zh": "要复盘的消息：msg#<first>-<last>、msg#<seq> 或 B#<id>。"
+        },
+        "sessionId": {
+          "en": "Session to review. Defaults to this conversation's Session.",
+          "zh": "要复盘的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session set-parent": {
+      "summary": {
+        "en": "Change a Session's parent.",
+        "zh": "修改会话的父会话。"
+      },
+      "params": {
+        "parentSessionId": {
+          "en": "Existing Session ID to use as the parent.",
+          "zh": "用作父会话的已有会话 ID。"
+        },
+        "sessionId": {
+          "en": "Session to change. Defaults to this conversation's Session.",
+          "zh": "要修改的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session status": {
+      "summary": {
+        "en": "Show a Session's model, context usage, Node, working directory and recent children.",
+        "zh": "显示会话的模型、上下文用量、节点、工作目录和最近的子会话。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to inspect. Defaults to this conversation's Session.",
+          "zh": "要查看的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session stop": {
+      "summary": {
+        "en": "Stop the current run of this conversation's Session, or cancel its compaction.",
+        "zh": "停止当前会话正在进行的运行，或取消它的压缩。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to stop. Defaults to this conversation's Session.",
+          "zh": "要停止的会话。默认为当前会话。"
+        },
+        "compaction": {
+          "en": "Cancel active or pending compaction instead of stopping the run.",
+          "zh": "取消进行中或待执行的压缩，而不是停止运行。"
+        },
+        "review": {
+          "en": "Cancel a running review instead of stopping the run.",
+          "zh": "取消正在进行的复盘，而不是停止运行。"
+        }
+      }
+    },
+    "session unarchive": {
+      "summary": {
+        "en": "Unarchive a Session.",
+        "zh": "取消归档一个会话。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Session to unarchive. Defaults to this conversation's Session.",
+          "zh": "要取消归档的会话。默认为当前会话。"
+        }
+      }
+    },
+    "session verbose": {
+      "summary": {
+        "en": "Show or set whether tool calls are shown in this conversation.",
+        "zh": "查看或设置本对话中是否显示工具调用。"
+      },
+      "params": {
+        "state": {
+          "en": "on or off. Omit to show the current setting.",
+          "zh": "on 或 off。省略则显示当前设置。"
+        }
+      }
+    },
+    "skill list": {
+      "summary": {
+        "en": "List available skills.",
+        "zh": "列出可用的技能。"
+      },
+      "params": {
+        "agentName": {
+          "en": "Agent whose skills to list. Defaults to the Agent of this conversation's Session, or main.",
+          "zh": "要列出其技能的 Agent。默认为当前会话所属的 Agent，否则为 main。"
+        }
+      }
+    },
+    "skill load": {
+      "summary": {
+        "en": "Show a skill's instructions and resource list.",
+        "zh": "显示技能的说明和资源列表。"
+      },
+      "params": {
+        "skillName": {
+          "en": "Skill to read.",
+          "zh": "要读取的技能。"
+        },
+        "agentName": {
+          "en": "Agent whose skills to use. Defaults to the Agent of this conversation's Session, or main.",
+          "zh": "使用哪个 Agent 的技能。默认为当前会话所属的 Agent，否则为 main。"
+        }
+      }
+    },
+    "timer create": {
+      "summary": {
+        "en": "Schedule a message for this conversation's Session.",
+        "zh": "为当前会话安排一条定时消息。"
+      },
+      "params": {
+        "at": {
+          "en": "One-time trigger time as an ISO date-time string or Unix epoch milliseconds.",
+          "zh": "一次性触发的时间，用 ISO 日期时间字符串或 Unix 毫秒时间戳。"
+        },
+        "afterSeconds": {
+          "en": "Seconds from now until a one-time trigger.",
+          "zh": "从现在起到一次性触发的秒数。"
+        },
+        "cron": {
+          "en": "Cron schedule for recurring triggers.",
+          "zh": "重复触发的 cron 计划。"
+        },
+        "message": {
+          "en": "Message delivered on each trigger: the rest of the text, with quotes kept.",
+          "zh": "每次触发时发送的消息：其余全部文本，保留引号。"
+        },
+        "newSession": {
+          "en": "Deliver each message trigger to a newly created Session instead of the owner Session.",
+          "zh": "每次触发时把消息发到新建的会话，而不是所属会话。"
+        },
+        "sessionPrefix": {
+          "en": "Name prefix for newly created Sessions. Defaults to timer; applies to message timers when --new-session is true.",
+          "zh": "新建会话的名称前缀。默认为 timer；用于 --new-session 为 true 的消息定时器。"
+        },
+        "agentName": {
+          "en": "Agent for new Sessions. Defaults to the Agent of this conversation's Session; applies with --new-session.",
+          "zh": "新建会话所属的 Agent。默认为当前会话所属的 Agent；与 --new-session 一起使用。"
+        }
+      }
+    },
+    "timer delete": {
+      "summary": {
+        "en": "Delete a timer.",
+        "zh": "删除一个定时器。"
+      },
+      "params": {
+        "timerId": {
+          "en": "Timer to delete.",
+          "zh": "要删除的定时器。"
+        },
+        "sessionId": {
+          "en": "Owner Session ID. Defaults to this conversation's Session.",
+          "zh": "所属会话的 ID。默认为当前会话。"
+        }
+      }
+    },
+    "timer list": {
+      "summary": {
+        "en": "List timers owned by a Session.",
+        "zh": "列出某个会话的定时器。"
+      },
+      "params": {
+        "sessionId": {
+          "en": "Owner Session ID. Defaults to this conversation's Session.",
+          "zh": "所属会话的 ID。默认为当前会话。"
+        }
+      }
+    },
+    "timer pause": {
+      "summary": {
+        "en": "Pause a timer, keeping its schedule.",
+        "zh": "暂停一个定时器，保留它的计划。"
+      },
+      "params": {
+        "timerId": {
+          "en": "Timer to pause.",
+          "zh": "要暂停的定时器。"
+        },
+        "sessionId": {
+          "en": "Owner Session ID. Defaults to this conversation's Session.",
+          "zh": "所属会话的 ID。默认为当前会话。"
+        }
+      }
+    },
+    "timer resume": {
+      "summary": {
+        "en": "Resume a paused timer from its next scheduled time.",
+        "zh": "从下一个计划时间起恢复已暂停的定时器。"
+      },
+      "params": {
+        "timerId": {
+          "en": "Timer to resume.",
+          "zh": "要恢复的定时器。"
+        },
+        "sessionId": {
+          "en": "Owner Session ID. Defaults to this conversation's Session.",
+          "zh": "所属会话的 ID。默认为当前会话。"
+        }
+      }
+    }
+  }
+}

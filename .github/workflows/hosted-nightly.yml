@@ -1,0 +1,33 @@
+name: Nightly hosted containers
+
+# Scheduled runs load this workflow from the default branch. Pin both builds
+# to a single testing commit, even if testing advances during qualification.
+on:
+  schedule:
+    - cron: '37 18 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.checkout.outputs.commit }}
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/testing
+          persist-credentials: false
+  code-resources:
+    needs: source
+    uses: ./.github/workflows/code-resources.yml
+    with:
+      revision: ${{ needs.source.outputs.revision }}
+  hosted-containers:
+    needs: [source, code-resources]
+    uses: ./.github/workflows/hosted-containers.yml
+    with:
+      revision: ${{ needs.source.outputs.revision }}

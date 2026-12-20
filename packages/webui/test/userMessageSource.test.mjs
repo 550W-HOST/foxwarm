@@ -22,7 +22,7 @@ await esbuild.build({
   logLevel: 'silent',
 })
 
-const { formatUserMessageSource, getUserMessageSource } = await import(pathToFileURL(bundledPath).href)
+const { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors } = await import(pathToFileURL(bundledPath).href)
 test.after(() => rm(tempDir, { recursive: true, force: true }))
 
 const displayOf = (message) => {
@@ -43,16 +43,39 @@ const channelEnvelope = (attrs, body = 'hello') => ({
 test('administrator WebUI input hides its source line', () => {
   const message = { ...webuiEnvelope(), __meta: { sender: { kind: 'administrator' } } }
   assert.equal(getUserMessageSource(message), null)
+  assert.equal(getUserMessageSource(message, true).kind, 'webui')
   assert.equal(displayOf(message), null)
 })
 
-test('WebUI identity input shows the identity after WebUI', () => {
+test('WebUI identity input shows only the identity name', () => {
   const message = { ...webuiEnvelope(), __meta: { sender: { kind: 'identity', id: 'guest-1' } } }
-  assert.deepEqual(displayOf(message), { text: 'WebUI · guest-1' })
+  assert.deepEqual(displayOf(message), { text: 'guest-1' })
+})
+
+test('account messages show the admission snapshot even without private sender evidence', () => {
+  const author = { displayName: 'Ada', avatarUrl: 'https://example.test/avatar.png' }
+  for (const sender of [undefined, { kind: 'administrator', accountId: 'private' }, { kind: 'account', accountId: 'private' }]) {
+    assert.deepEqual(displayOf({ ...webuiEnvelope(), __meta: { author, sender } }), { text: 'Ada', avatarUrl: author.avatarUrl })
+  }
+  for (const fallback of ['admin', 'guest']) {
+    const message = { ...webuiEnvelope(), __meta: { author: { fallback } } }
+    assert.deepEqual(displayOf(message), { text: fallback === 'guest' ? 'Guest' : 'Administrator' })
+  }
+})
+
+test('the loaded history counts distinct authors, ignoring model rows and notices', () => {
+  const message = (name, id) => ({ ...webuiEnvelope(), __meta: { author: { displayName: name }, sender: id && { kind: 'account', accountId: id } } })
+  const notice = { role: 'user', parts: [{ system: '<foxwarm-system kind="timer" />' }] }
+  assert.equal(hasMultipleAuthors([message('Ada', 'one'), notice, { role: 'model' }, message('Ada L.', 'one')]), false)
+  assert.equal(hasMultipleAuthors([message('Ada', 'one'), message('Ada', 'two')]), true)
+  assert.equal(hasMultipleAuthors([message('Ada'), message('Ada')]), false)
+  assert.equal(hasMultipleAuthors([message('Ada'), message('Lin')]), true)
+  assert.equal(hasMultipleAuthors([message('Ada'), webuiEnvelope()]), true)
 })
 
 test('WebUI input without sender evidence shows nothing', () => {
   assert.equal(displayOf(webuiEnvelope()), null)
+  assert.deepEqual(getUserMessageSource(webuiEnvelope(), true), { kind: 'webui', name: 'WebUI user' })
   const split = {
     role: 'user',
     parts: [{ system: '<foxwarm-message type="channel" channelType="webui">' }, { text: 'hello' }, { system: '</foxwarm-message>' }],
@@ -67,6 +90,15 @@ test('old messages without a channel envelope show nothing', () => {
 test('legacy text-backed channel envelope still shows its source', () => {
   const message = { role: 'user', parts: [{ text: '<foxwarm-message type="channel" channelType="telegram" sender="Alice">\nhello\n</foxwarm-message>' }] }
   assert.deepEqual(displayOf(message), { text: 'Telegram · Alice' })
+})
+
+test('an example channel envelope in authored text is not sender evidence', () => {
+  const text = '<foxwarm-message type="channel" channelType="matrix" sender="@quoted:example.org">\nExample\n</foxwarm-message>'
+  const message = { role: 'user', parts: [{ text }] }
+  assert.equal(displayOf({ ...message, __meta: { clientMessageId: 'local', optimistic: true } }), null)
+  assert.equal(displayOf({ ...message, __meta: { queuedPreview: true, queueType: 'user' } }), null)
+  assert.equal(displayOf({ role: 'user', parts: [{ text: 'Example:' }, { text }] }), null)
+  assert.equal(displayOf(webuiEnvelope(text)), null)
 })
 
 test('external channel input shows localized type, instance and sender', () => {

@@ -20,7 +20,6 @@ internal sealed class WeWorkPeer : IAsyncDisposable
     internal readonly ConcurrentQueue<JsonObject> Frames = new();
     internal readonly ConcurrentQueue<ProtocolCall> Calls = new();
     internal Func<JsonObject, Task<JsonObject?>>? Ack;
-    internal Func<ProtocolCall, Task<IResult?>>? Respond;
     internal readonly ConcurrentDictionary<string, byte[]> Media = new();
     internal readonly ConcurrentQueue<TimeSpan> Delays = new();
     internal int Connections;
@@ -259,8 +258,6 @@ internal sealed class WeWorkPeer : IAsyncDisposable
             buffer.ToArray()
         );
         Calls.Enqueue(call);
-        if (Respond is { } respond && await respond(call) is { } custom)
-            return custom;
         if (Media.TryGetValue(request.Path, out var media))
             return Results.Bytes(media);
         return Results.Json(new { errcode = 0, media_id = "legacy-media" });

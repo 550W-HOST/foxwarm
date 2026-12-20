@@ -10,6 +10,25 @@ internal sealed partial class WebUIChannel
 {
     private void RegisterTerminalRoutes(WebApplication app)
     {
+        var terminalRouter = this.terminalRouter;
+        if (terminalRouter is null)
+        {
+            // Without the Code workbench (RuntimeCapabilities.CodeWorkbench) the list is the only
+            // route, so the WebUI's registry poll reads an empty, unsupported registry.
+            app.MapGet(
+                "/api/terminals",
+                () =>
+                    Results.Ok(
+                        new JsonObject
+                        {
+                            ["terminals"] = new JsonArray(),
+                            ["supported"] = false,
+                            ["owner"] = "master",
+                        }
+                    )
+            );
+            return;
+        }
         app.MapGet(
             "/api/terminals",
             async (HttpRequest request) =>
@@ -138,8 +157,9 @@ internal sealed partial class WebUIChannel
                 }
             }
         );
-        app.MapGet(
+        app.MapMethods(
             "/api/terminals/stream",
+            [HttpMethods.Get, HttpMethods.Connect],
             async (HttpContext context) =>
             {
                 if (!context.WebSockets.IsWebSocketRequest)

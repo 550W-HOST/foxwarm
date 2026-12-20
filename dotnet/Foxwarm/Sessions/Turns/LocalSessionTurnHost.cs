@@ -96,6 +96,7 @@ public sealed partial class LocalSessionTurnHost
             return false;
         foreach (var item in items)
             SessionIngress.EnsureSupportedForRunner(item);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Selected);
         var appended = await entry
             .SaveLane.CommitCanonicalAppendWithResultAsync(
                 state => PrepareQueuedAppend(state, items, finalizing: false, clock),
@@ -104,6 +105,9 @@ public sealed partial class LocalSessionTurnHost
             .ConfigureAwait(false);
         NoteInitiator(appended);
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
+        if (appended.Count > 0)
+            entry.QueuedInputsAppended?.Invoke(appended);
         return appended.Count > 0;
     }
 
@@ -185,7 +189,7 @@ public sealed partial class LocalSessionTurnHost
                             result.ConfirmedSteeringParent
                             && !registered.Token.IsCancellationRequested
                             && entry.WithState(state =>
-                                !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
+                                !entry.TurnsPaused && !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
                             )
                         )
                         {
@@ -257,7 +261,7 @@ public sealed partial class LocalSessionTurnHost
                         if (
                             Closing
                             || !entry.WithState(state =>
-                                !state.Stopping
+                                !entry.TurnsPaused && !state.Stopping
                                 && !state.Meta.ContainsKey("runQueuedAfterStop")
                                 && state.Queue.Any(SessionTurnRunner.Deliverable)
                             )
@@ -323,7 +327,7 @@ public sealed partial class LocalSessionTurnHost
                     )
                         firstResponse["previousLlmRequest"] = new JsonObject
                         {
-                            ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt),
+                            ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt, entry.State.Clock.Zone),
                             ["durationMs"] = duration,
                         };
                     StampInitiator(toolParts);
@@ -470,7 +474,8 @@ public sealed partial class LocalSessionTurnHost
     internal async Task<IReadOnlyList<JsonObject>> AppendHistoryMessageStrictAsync(
         JsonObject? message,
         JsonObject? usage = null,
-        JsonObject? externalRuntime = null
+        JsonObject? externalRuntime = null,
+        JsonObject? acpControls = null
     )
     {
         if (message is not null && store is ISessionAuthority persistent)
@@ -485,7 +490,8 @@ public sealed partial class LocalSessionTurnHost
                     finalizing: false,
                     clock,
                     usage,
-                    externalRuntime
+                    externalRuntime,
+                    acpControls
                 )
             )
             .ConfigureAwait(false);
@@ -691,6 +697,8 @@ public sealed partial class LocalSessionTurnHost
 
     public async Task FinalizeStoppedAsync()
     {
+        if (entry.Foreground.ScopedStop)
+            await entry.SaveLane.ClearWaitAsync().ConfigureAwait(false);
         await SafePointAsync().ConfigureAwait(false);
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var items = entry.WithState(state =>
@@ -713,6 +721,9 @@ public sealed partial class LocalSessionTurnHost
         if (entry.TurnStopped is { } stopped)
             await stopped();
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
+        if (appended.Count > 0)
+            entry.QueuedInputsAppended?.Invoke(appended);
     }
 
     private static CanonicalAppendPreparation PrepareQueuedAppend(
@@ -766,7 +777,7 @@ public sealed partial class LocalSessionTurnHost
     )
     {
         var rawMessages = new List<JsonObject>();
-        var historyEmpty = state.History.Count == 0;
+        var historyEmpty = state.History.Count == 0 && !state.AuthorityEnvelope.ContainsKey(AcpHistory.Key);
         var committedAnyInput = false;
         updateLastMessageTime = false;
         foreach (var item in selectedItems)
@@ -825,6 +836,8 @@ public sealed partial class LocalSessionTurnHost
                 if (message["__meta"] is not JsonObject meta)
                     message["__meta"] = meta = new JsonObject();
                 meta["sender"] = sender.DeepClone();
+                if (item.OpenFields["author"] is JsonObject author)
+                    meta["author"] = author.DeepClone();
             }
             rawMessages.Add(DeferredQueueInput.Message(item, message, state.RequestToken));
             committedAnyInput = true;
@@ -840,7 +853,8 @@ public sealed partial class LocalSessionTurnHost
         bool finalizing,
         Func<long> clock,
         JsonObject? usage = null,
-        JsonObject? externalRuntime = null
+        JsonObject? externalRuntime = null,
+        JsonObject? acpControls = null
     )
     {
         var capturedNextSeq = state.NextMessageSeq;
@@ -893,6 +907,19 @@ public sealed partial class LocalSessionTurnHost
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
+        // The external checkpoint has a closed version-2 schema. Keep the optional menus
+        // beside it, staged and published by exactly the same save.
+        if (acpControls is not null)
+        {
+            if (acpControls["configOptions"] is null && acpControls["appliedSelection"] is null)
+                stagedEnvelope.Remove("acpControls");
+            else
+            {
+                var controls = (JsonObject)acpControls.DeepClone();
+                controls["promptCacheKey"] = stagedEnvelope["promptCacheKey"]?.DeepClone();
+                stagedEnvelope["acpControls"] = controls;
+            }
+        }
         if (ExternalRuntimeState.IsExternal(stagedEnvelope))
         {
             var latestUser =
@@ -972,6 +999,16 @@ public sealed partial class LocalSessionTurnHost
                         "Selected queue items disappeared before publish."
                     );
                 live.Queue.RemoveAll(item => selected.Contains(item));
+                // Save the exact committed position even if the store reports a post-commit error.
+                var inputSeq = capturedNextSeq;
+                foreach (var item in selectedItems)
+                {
+                    if (item.ForegroundInput is { } input)
+                        input.Seq = inputSeq;
+                    if (item.Type != QueueItemType.CompactCommit
+                        && (item.Message is not null || item.Parts is { Count: > 0 }))
+                        inputSeq++;
+                }
                 foreach (var (index, marked) in budgetMarks)
                     live.History.Replace(index, marked);
                 live.History.AddRange(appended);
@@ -984,6 +1021,13 @@ public sealed partial class LocalSessionTurnHost
                     live.AuthorityEnvelope["externalRuntime"] = stagedEnvelope[
                         "externalRuntime"
                     ]!.DeepClone();
+                if (acpControls is not null)
+                {
+                    if (stagedEnvelope["acpControls"] is { } controls)
+                        live.AuthorityEnvelope["acpControls"] = controls.DeepClone();
+                    else
+                        live.AuthorityEnvelope.Remove("acpControls");
+                }
                 if (usage is not null)
                     live.AuthorityEnvelope["stats"] = stagedEnvelope["stats"]!.DeepClone();
                 if (stagedEnvelope["childHandoffState"] is null)

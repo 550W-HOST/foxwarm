@@ -6,6 +6,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed partial class RequestPrefixTests
 {
     [Theory]
@@ -27,33 +28,7 @@ public sealed partial class RequestPrefixTests
         JsonObject Response(string body, int index)
         {
             captures.Add(JsonNode.Parse(body)!.AsObject());
-            JsonObject? plan = null;
-            if (index == 1)
-            {
-                var candidates = Regex.Matches(
-                    body.Replace("\\n", "\n"),
-                    "^- M#(\\d+)(?:-#(\\d+))?\\s",
-                    RegexOptions.Multiline
-                );
-                Assert.NotEmpty(candidates);
-                var last = candidates[^1];
-                plan = new JsonObject
-                {
-                    ["replaceAsBlocks"] = new JsonArray(
-                        new JsonObject
-                        {
-                            ["level"] = 1,
-                            ["sourceKind"] = "message",
-                            ["sourceStart"] = long.Parse(candidates[0].Groups[1].Value),
-                            ["sourceEnd"] = long.Parse(
-                                last.Groups[2].Success ? last.Groups[2].Value : last.Groups[1].Value
-                            ),
-                            ["summary"] = "Completed synthetic source work.",
-                        }
-                    ),
-                };
-            }
-            return ResponseBody(plan);
+            return ResponseBody(index == 1 ? SummarizeCandidates(body) : null);
         }
         await using var peer = websocket
             ? null
@@ -235,6 +210,51 @@ public sealed partial class RequestPrefixTests
         );
     }
 
+    [Fact]
+    public async Task Switching_endpoints_within_a_provider_keeps_WebSocket_continuations_on_their_own_leaf()
+    {
+        using var temp = new TempDirectory();
+        await using var first = await WsPeer.StartAsync();
+        await using var second = await WsPeer.StartAsync();
+        await using var manager = await CreateManager(temp.Path, first.Uri, websocket: true);
+        await manager.Models.ConfigurationOwner!.SaveAsync(new JsonObject
+        {
+            ["yaml"] = $$"""
+                default: synthetic/wire
+                providers:
+                  synthetic:
+                    providerType: openai-ws
+                    baseUrl: '{{first.Uri}}'
+                    apiKey: first-key
+                    models:
+                      - wire
+                      - id: second
+                        upstreamModelId: wire
+                        baseUrl: '{{second.Uri}}'
+                        apiKey: second-key
+                """,
+        });
+        var owner = await manager.CreateNamedAsync("main", "switch", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await Turn(owner);
+        await Turn(owner);
+        await owner.UpdateSettingsAsync(new JsonObject { ["model"] = "synthetic/second" }, false);
+        await Turn(owner);
+        await Turn(owner);
+
+        Assert.Equal("Bearer first-key", Assert.Single(first.Headers)["Authorization"]);
+        Assert.Equal("Bearer second-key", Assert.Single(second.Headers)["Authorization"]);
+        foreach (var peer in new[] { first, second })
+        {
+            Assert.Equal(2, peer.Requests.Count);
+            Assert.Equal("wire", (string?)peer.Requests[0]["model"]);
+            Assert.Null(peer.Requests[0]["previous_response_id"]);
+            Assert.Equal("response-1", (string?)peer.Requests[1]["previous_response_id"]);
+        }
+        Assert.Equal((string?)first.Requests[0]["prompt_cache_key"], (string?)second.Requests[0]["prompt_cache_key"]);
+        Assert.True(second.Requests[0]["input"]!.AsArray().Count > first.Requests[0]["input"]!.AsArray().Count);
+    }
+
     private static async Task<SessionManager> CreateManager(
         string root,
         Uri uri,
@@ -247,7 +267,8 @@ public sealed partial class RequestPrefixTests
         bool routedSeparateImages = false,
         bool steering = false,
         TimeProvider? clock = null,
-        JsonObject? redaction = null
+        JsonObject? redaction = null,
+        RuntimeCapabilities? capabilities = null
     )
     {
         var data = Path.Combine(root, "data");
@@ -342,7 +363,7 @@ public sealed partial class RequestPrefixTests
         {
             Clock = clock,
         };
-        var manager = new SessionManager(data, work, options, models, Path.Combine(root, "skills"));
+        var manager = new SessionManager(data, work, options, models, Path.Combine(root, "skills"), capabilities: capabilities);
         await manager.LoadMainHostAsync();
         return manager;
     }
@@ -376,6 +397,81 @@ public sealed partial class RequestPrefixTests
         + "\n\n";
 
     private static string Reply(JsonObject? plan) => Event(ResponseBody(plan));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_planner_can_commit_after_a_body_limit_without_losing_the_image_or_tail(bool background)
+    {
+        using var temp = new TempDirectory();
+        const int limit = 160 * 1024;
+        await using var peer = new ScriptedResponsesSequenceServer(2, async (_, stream, request) =>
+        {
+            var tooLarge = Encoding.UTF8.GetByteCount(request.Body) > limit;
+            await LoopbackResponsesServer.WriteResponseAsync(
+                stream,
+                tooLarge ? 413 : 200,
+                tooLarge ? "application/json" : "text/event-stream",
+                Encoding.UTF8.GetBytes(tooLarge ? "{}" : Reply(SummarizeCandidates(request.Body)))
+            );
+        });
+        await using var manager = await CreateManager(temp.Path, peer.BaseUri, background: background);
+        var owner = await manager.CreateNamedAsync("main", "pictures", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        var random = new Random(13);
+        using var bitmap = new SkiaSharp.SKBitmap(640, 480);
+        bitmap.Pixels = Enumerable.Range(0, bitmap.Width * bitmap.Height)
+            .Select(_ => new SkiaSharp.SKColor((uint)random.Next(1 << 24) | 0xff000000)).ToArray();
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        var original = await manager.Images.PutAsync(png.ToArray(), "image/png", "source-picture");
+        var first = Text("older material");
+        first["parts"]!.AsArray().Add(new JsonObject { ["inlineDataRef"] = original });
+        await Append(owner, first);
+        for (var i = 0; i < 6; i++)
+            await Append(owner, Text(new string((char)('a' + i), 2500)));
+        await Append(owner, Text("latest-kept-text"));
+        owner.Registry.TriggerOverride = _ => owner.StartProcessing();
+        Assert.True((await owner.Compactor.StartManualAsync(keepPercent: .5)).Started);
+        await owner.Compactor.DrainAsync().WaitAsync(TimeSpan.FromSeconds(25));
+        Assert.Equal(2, peer.RequestCount);
+        var full = (await peer.RequestAt(0)).Body;
+        var recovered = (await peer.RequestAt(1)).Body;
+        Assert.Contains(";base64,", full);
+        Assert.Contains("latest-kept-text", full);
+        Assert.DoesNotContain(";base64,", recovered);
+        Assert.DoesNotContain("latest-kept-text", recovered);
+        Assert.Contains("omitted=budget", recovered);
+        Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
+        Assert.Contains(owner.History(), row => row.ToJsonString().Contains("latest-kept-text"));
+        Assert.Equal(png.ToArray(), await manager.Images.ReadAsync(original));
+    }
+
+    private static JsonObject SummarizeCandidates(string body)
+    {
+        var candidates = Regex.Matches(
+            body.Replace("\\n", "\n"),
+            "^- M#(\\d+)(?:-#(\\d+))?\\s",
+            RegexOptions.Multiline
+        );
+        Assert.NotEmpty(candidates);
+        var last = candidates[^1];
+        return new JsonObject
+        {
+            ["replaceAsBlocks"] = new JsonArray(
+                new JsonObject
+                {
+                    ["level"] = 1,
+                    ["sourceKind"] = "message",
+                    ["sourceStart"] = long.Parse(candidates[0].Groups[1].Value),
+                    ["sourceEnd"] = long.Parse(
+                        last.Groups[2].Success ? last.Groups[2].Value : last.Groups[1].Value
+                    ),
+                    ["summary"] = "Completed synthetic source work.",
+                }
+            ),
+        };
+    }
 
     private static JsonObject ResponseBody(JsonObject? plan)
     {

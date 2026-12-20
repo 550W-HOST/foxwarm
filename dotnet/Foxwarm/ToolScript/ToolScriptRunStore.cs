@@ -6,52 +6,73 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.ToolScript;
 
-internal sealed class ToolScriptRunStore(string root)
+/// <summary>
+/// Durable ToolScript run records, one per run ID, with a per-run lane that serializes their
+/// read-modify-write. Records are whole JSON documents read and written under the run's data
+/// budget. The file implementation is <see cref="ToolScriptRunStore"/>.
+/// </summary>
+internal interface IToolScriptRunStore
+{
+    /// <summary>Waits for the run's lane; disposing the result releases it.</summary>
+    Task<IDisposable> AcquireAsync(string id, CancellationToken token);
+
+    bool Exists(string id);
+
+    /// <summary>The run's record, or null when none exists.</summary>
+    Task<JsonObject?> ReadAsync(string id, CancellationToken token);
+
+    /// <summary>
+    /// The owner's newest records by update time, at most <paramref name="limit"/>, optionally
+    /// with one status. Unreadable records are skipped; a record over the data budget fails.
+    /// </summary>
+    Task<IReadOnlyList<JsonObject>> ListAsync(
+        string owner,
+        int limit,
+        string? status,
+        long asOf,
+        CancellationToken token,
+        SkillRunRequester? requester = null
+    );
+
+    /// <summary>Replaces the record named by its <c>runId</c> atomically.</summary>
+    Task WriteAsync(
+        JsonObject record,
+        CancellationToken token,
+        ToolScriptDataBudget? activity = null
+    );
+}
+
+/// <summary>File-mode run records: <c>state/toolscript-runs/&lt;runId&gt;.json</c>.</summary>
+internal sealed class ToolScriptRunStore(string root) : IToolScriptRunStore
 {
     private readonly string directory = Path.Combine(
         Path.GetFullPath(root),
         "state",
         "toolscript-runs"
     );
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> lanes = new(
-        StringComparer.Ordinal
-    );
+    private readonly ToolScriptRunLanes lanes = new();
     internal Func<string, AtomicJsonWriteStage, Task>? StageForTests { get; set; }
 
-    internal async Task<IDisposable> AcquireAsync(string id, CancellationToken token)
-    {
-        PathFor(id);
-        var lane = lanes.GetOrAdd(id, _ => new(1, 1));
-        await lane.WaitAsync(token);
-        return new Lane(lane);
-    }
-
-    private sealed class Lane(SemaphoreSlim lane) : IDisposable
-    {
-        public void Dispose() => lane.Release();
-    }
+    public Task<IDisposable> AcquireAsync(string id, CancellationToken token) =>
+        lanes.AcquireAsync(id, token);
 
     internal const string GrantRunPrefix = "tsr_grant_";
 
     // Older readers cannot safely distinguish a granted snapshot from a runner-owned run.
-    private static string RecordName(string id) =>
-        (id.StartsWith(GrantRunPrefix, StringComparison.Ordinal) ? "grants/" : "") + id + ".json";
+    internal static string RecordKey(string id) =>
+        id.StartsWith(GrantRunPrefix, StringComparison.Ordinal) ? "grants/" + id : id;
+
+    internal static string RecordName(string id) => RecordKey(id) + ".json";
 
     internal string PathFor(string id)
     {
-        if (
-            string.IsNullOrWhiteSpace(id)
-            || id.Contains('/')
-            || id.Contains('\\')
-            || id.Contains('\0')
-        )
-            throw new InvalidDataException("Invalid ToolScript runId.");
+        ToolScriptRunLanes.ValidateId(id);
         return Path.Combine(directory, RecordName(id));
     }
 
-    internal bool Exists(string id) => File.Exists(PathFor(id));
+    public bool Exists(string id) => File.Exists(PathFor(id));
 
-    internal async Task<JsonObject?> ReadAsync(string id, CancellationToken token)
+    public async Task<JsonObject?> ReadAsync(string id, CancellationToken token)
     {
         var path = PathFor(id);
         try
@@ -68,7 +89,7 @@ internal sealed class ToolScriptRunStore(string root)
         }
     }
 
-    internal async Task<IReadOnlyList<JsonObject>> ListAsync(
+    public async Task<IReadOnlyList<JsonObject>> ListAsync(
         string owner,
         int limit,
         string? status,
@@ -121,7 +142,7 @@ internal sealed class ToolScriptRunStore(string root)
         return records;
     }
 
-    internal async Task WriteAsync(
+    public async Task WriteAsync(
         JsonObject record,
         CancellationToken token,
         ToolScriptDataBudget? activity = null
@@ -178,5 +199,30 @@ internal sealed class ToolScriptRunStore(string root)
             throw new NotSupportedException(
                 "This Main server cannot continue or cancel a managed ToolScript run. The run, snapshot and lease references were retained."
             );
+    }
+}
+
+/// <summary>The process-local lane shared by the run stores.</summary>
+internal sealed class ToolScriptRunLanes
+{
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> lanes = new(StringComparer.Ordinal);
+
+    internal async Task<IDisposable> AcquireAsync(string id, CancellationToken token)
+    {
+        ValidateId(id);
+        var lane = lanes.GetOrAdd(id, _ => new(1, 1));
+        await lane.WaitAsync(token);
+        return new Lane(lane);
+    }
+
+    private sealed class Lane(SemaphoreSlim lane) : IDisposable
+    {
+        public void Dispose() => lane.Release();
+    }
+
+    internal static void ValidateId(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Contains('/') || id.Contains('\\') || id.Contains('\0'))
+            throw new InvalidDataException("Invalid ToolScript runId.");
     }
 }

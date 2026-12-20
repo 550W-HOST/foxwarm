@@ -242,35 +242,50 @@ const modelDefaultProperties = {
   contextLimit: { ...positiveInteger, description: 'Context limit in tokens. Known models default to built-in values.' },
   idleCompactMinutes: { type: 'number', minimum: 0, description: 'Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults.' },
   idleCompactMinContextPercent: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults.' },
+  idleCompactSessions: {
+    type: 'array',
+    items: { type: 'string', pattern: '^(?:\\*(?:/main)?|[a-zA-Z0-9_-]+/\\*|(?=\\s*\\S)(?:[a-zA-Z0-9_-]+/)?[^/*\\u0000]+)$' },
+    description: 'Allow idle compaction for any matching Session ID. Use exact IDs, "agent/*" for one Agent, "*/main" for every main Session, or "*" for all. The main Agent uses bare IDs. Each list replaces the inherited list (model, provider, defaults). Default: all Sessions. Use [] for none.',
+  },
   maxOutput: { ...positiveInteger, description: 'Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value.' },
   providerImageOutputFormat: { enum: ['webp', 'jpeg'], description: 'Format used for optimized input images: webp, or jpeg with PNG for transparent images.' },
+  maxRequestImageBytes: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority.' },
+  maxRequestImages: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Maximum number of distinct input images from Session history in a Responses or Chat Completions request.' },
   imageInput: { type: 'boolean', default: true, description: 'Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead.' },
   audioInput: { type: 'boolean', default: false, description: 'Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio.' },
 }
 
-const longContextPricing = {
-  type: 'object',
-  required: ['above', 'cached', 'input', 'output'],
-  additionalProperties: false,
-  description: 'Optional long-context rates applied to the whole request when total input tokens (including cached) exceed above.',
-  properties: {
-    above: { ...positiveInteger, description: 'Input token threshold above which long-context rates apply.' },
-    cached: { type: 'number', minimum: 0, description: 'USD per million cached input tokens above the threshold.' },
-    input: { type: 'number', minimum: 0, description: 'USD per million uncached input tokens above the threshold.' },
-    output: { type: 'number', minimum: 0, description: 'USD per million output tokens above the threshold.' },
-  },
+const tokenRates = {
+  cached: { type: 'number', minimum: 0, description: 'USD per million cached input tokens.' },
+  input: { type: 'number', minimum: 0, description: 'USD per million uncached input tokens.' },
+  output: { type: 'number', minimum: 0, description: 'USD per million output tokens, including reasoning.' },
+  cacheWrite: { type: 'number', minimum: 0, description: 'USD per million 30-minute cache-write tokens. Defaults to the input rate.' },
+  cacheWrite12h: { type: 'number', minimum: 0, description: 'USD per million 12-hour cache-write tokens. Defaults to the input rate.' },
 }
 
 const pricing = {
   type: 'object',
   required: ['cached', 'input', 'output'],
   additionalProperties: false,
-  description: 'Estimated USD prices per million tokens. Known models default to built-in list prices unless disabled by provider listPrices. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.',
+  description: 'Estimated USD rates. Token rates, including cache writes and image generation, are per million tokens. Web search is per billable call. Set cached, input and output on each model or on a concrete provider with no models. Known models default to built-in list prices unless disabled by provider listPrices. Price changes apply to new requests.',
   properties: {
-    cached: { type: 'number', minimum: 0, description: 'USD per million cached input tokens.' },
-    input: { type: 'number', minimum: 0, description: 'USD per million uncached input tokens.' },
-    output: { type: 'number', minimum: 0, description: 'USD per million output tokens, including reasoning.' },
-    longContext: longContextPricing,
+    ...tokenRates,
+    webSearchPerCall: { type: 'number', minimum: 0, description: 'USD per billable web search request.' },
+    imageGeneration: {
+      type: 'object', additionalProperties: false,
+      required: ['model', 'textInput', 'cachedTextInput', 'imageInput', 'cachedImageInput', 'imageOutput'],
+      description: 'Responses image tool prices in USD per million tokens, for the named imageGeneration.model.',
+      properties: {
+        model: { type: 'string', minLength: 1 }, textInput: { type: 'number', minimum: 0 },
+        cachedTextInput: { type: 'number', minimum: 0 }, imageInput: { type: 'number', minimum: 0 },
+        cachedImageInput: { type: 'number', minimum: 0 }, imageOutput: { type: 'number', minimum: 0 },
+      },
+    },
+    longContext: {
+      type: 'object', additionalProperties: false, required: ['cached', 'input', 'output'],
+      oneOf: [{ required: ['above'] }, { required: ['aboveInputTokens'] }],
+      properties: { above: positiveInteger, aboveInputTokens: { type: 'integer', minimum: 1, description: 'Apply these rates to the whole request when total reported input exceeds this threshold.' }, ...tokenRates },
+    },
   },
 }
 
@@ -315,10 +330,12 @@ const modelItem = {
     {
       type: 'object',
       required: ['id'],
-      not: { anyOf: ['sameProviderAs', 'service', 'listPrices'].map((field) => ({ required: [field] })) },
+      not: { anyOf: ['sameProviderAs', 'service', 'listPrices', 'apiKeyFile'].map((field) => ({ required: [field] })) },
       additionalProperties: true,
       properties: {
         id: { type: 'string', minLength: 1, description: 'Internal model identifier used for selection and history attribution.' },
+        baseUrl: { type: 'string', pattern: '^https?://', description: 'Override the API base URL for this model. The provider protocol, key and headers still apply unless the key or headers are overridden.' },
+        apiKey: { type: 'string', pattern: '\\S', description: 'Override the provider credential for this model. Accepts a ${secret:NAME} reference.' },
         upstreamModelId: { type: 'string', pattern: '\\S', description: 'Optional model identifier sent to the upstream provider. Omitted uses id; internal selection and history keep id.' },
         knownAs: { type: 'string', pattern: '\\S', description: 'Optional built-in model ID to borrow default limits, capabilities and list prices from.' },
         sameModelAs: { type: 'string', pattern: '\\S', description: 'Compatible native history model: a whole local model ID or provider/model key. Takes precedence over sameProviderAs; keeps model settings and attribution separate.' },
@@ -418,7 +435,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -426,7 +443,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -469,6 +486,9 @@ export const MODELS_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     default: { type: 'string', minLength: 1, description: 'Default concrete or virtual model key.' },
+    defaultEffort: { enum: modelEffortConfig.properties.default.enum, description: 'Reasoning effort for sessions without an override. Unsupported levels use the model default.' },
+    defaultChildModel: { type: 'string', minLength: 1, description: 'Model key for new child sessions when the parent has no child model override.' },
+    defaultChildEffort: { enum: modelEffortConfig.properties.default.enum, description: 'Reasoning effort for new child sessions when the parent has no child effort override.' },
     defaults: {
       type: 'object',
       additionalProperties: false,
@@ -647,6 +667,11 @@ export const APP_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     url: { type: 'string', pattern: '^https?://', description: 'Public HTTP(S) base URL used in Node setup instructions. May include a deployment path; requires restart.' },
+    previewDomain: {
+      type: 'string', maxLength: 189,
+      pattern: '^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$',
+      description: 'DNS suffix for Node HTTP previews. Use a separate domain with wildcard DNS and a wildcard certificate for HTTPS. Omit to disable previews. Requires restart.',
+    },
     access: {
       type: 'object',
       additionalProperties: false,
@@ -665,7 +690,7 @@ export const APP_CONFIG_SCHEMA = {
                 type: 'object',
                 additionalProperties: false,
                 minProperties: 1,
-                if: { required: ['webhook'] },
+                if: { anyOf: [{ required: ['webhook'] }, { required: ['acp'] }] },
                 then: { maxProperties: 1 },
                 properties: {
                   webui: {
@@ -677,6 +702,17 @@ export const APP_CONFIG_SCHEMA = {
                     },
                   },
                   mcp: { type: 'object', additionalProperties: false, maxProperties: 0 },
+                  acp: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['grantId', 'agents'],
+                    properties: {
+                      grantId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' },
+                      agents: { type: 'array', minItems: 1, maxItems: 256, uniqueItems: true, items: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' } },
+                      modelSelection: { const: false },
+                      usage: { const: false },
+                    },
+                  },
                   webhook: {
                     type: 'object',
                     additionalProperties: false,
@@ -725,7 +761,7 @@ export const APP_CONFIG_SCHEMA = {
           },
         },
       },
-      description: 'Shared WebUI, inbound MCP and webhook identities. Declare each surface explicitly; a webhook identity declares only the webhook surface. Saved identities apply while the HTTP server is running.',
+      description: 'Declare each access surface explicitly. ACP and webhook identities each require a dedicated token and cannot be combined with other surfaces. Saved identities apply while the HTTP server is running.',
     },
     agentTree: {
       type: 'object', additionalProperties: false,
@@ -844,11 +880,11 @@ export const APP_CONFIG_SCHEMA = {
     sessionAutoTitle: {
       type: 'boolean',
       default: false,
-      description: 'Name an unnamed Session automatically after its first reply, using one short background model request. Defaults to false; new installations enable it during first-run Setup. Applies when saved in Setup.',
+      description: 'Name an unnamed Session automatically from its first message as soon as it is sent, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center.',
     },
     agentDefaultNode: {
       type: 'string',
-      description: 'Default Node for new Sessions of Agents that have no defaultNode of their own. Placement only; it grants no access. Applies when saved in Setup.',
+      description: 'Default Node for new Sessions of Agents that have no defaultNode of their own. Placement only; it grants no access. Applies when saved in the Management Center.',
     },
     vectorMaintenance: {
       oneOf: [

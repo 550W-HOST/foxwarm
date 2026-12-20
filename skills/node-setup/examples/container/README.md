@@ -46,7 +46,7 @@ Each profile accepts:
 | `user` | Optional `uid:gid` or user name; defaults to the image's user. Prefer a non-root user. |
 | `workdir` | Optional absolute working directory, default `/workspace`. It becomes the Node's default directory. |
 | `cpus`, `memory`, `pids` | Optional limits passed as `--cpus`, `--memory` and `--pids-limit`. Rootless engines need cgroup v2 controller delegation for these; omit a limit the host cannot enforce. |
-| `runtime` | Optional OCI runtime such as `runsc` (gVisor) or `kata`, if installed. |
+| `runtime` | Optional OCI runtime such as `runsc` (gVisor) or `kata`, if installed. Register `runsc` with `"runtimeArgs": ["--overlay2=none"]` in Docker's `daemon.json`: its default rootfs overlay discards file changes when the container stops, so a Node started again with `ensure` would come back with an empty workspace. |
 | `services` | Optional `true` to offer Code and Terminal; the image must provide `foxwarm-node` on `PATH`. |
 
 Unknown fields are rejected, including `network`.
@@ -96,7 +96,7 @@ Node IDs use letters, digits, dots, underscores and hyphens. `create` generates 
 - **Everything inside is untrusted.** Command output, logs and status files are written inside the container, so its workload can forge them. Verify deliverables, for example by checking a Git bundle and rerunning tests, before relying on them.
 - **No network does not mean no data.** Files you copy into a container are visible to anything running there.
 - **Model-hosted tools bypass the container.** Web search or image generation built into a model come from the model configuration, not from the Node, so give restricted Agents a model without them.
-- **Disk use is not limited** by the adapter. Container writable layers grow until `destroy`; set storage quotas in the engine if needed.
+- **Disk use is not limited** by the adapter. Container writable layers grow until `destroy`; set storage quotas in the engine if needed. With Docker, the classic `overlay2` storage driver on an xfs filesystem mounted with `pquota` accepts `"storage-opts": ["overlay2.size=20G"]` in `daemon.json` as a per-container limit; the containerd image store, Docker's default since version 29, doesn't support it.
 
 ## Code and Terminal
 

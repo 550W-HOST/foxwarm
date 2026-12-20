@@ -47,23 +47,21 @@ peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
 await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} } }))
 await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${peer.address().port}`, models: ['wire'], contextLimit: 100000, asyncCompact: false } } }))
 await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
-const menu = '[data-session-ui-settings-menu]'
-async function detailed(page) {
-  if (!await page.$(menu)) await page.$eval('[aria-label="Open session options"]', button => button.click())
-  await page.waitForSelector(menu)
-  await page.$eval(menu, root => {
-    const button = [...root.querySelectorAll('button')].find(button => button.textContent.trim() === 'Detailed')
-    if (!button) throw new Error('Missing Detailed view')
-    button.click()
-  })
-  if (await page.$(menu)) await page.keyboard.press('Escape')
-}
-async function open(page, id, route) {
-  const loaded = page.waitForResponse(response => response.url().includes(route + '/history'))
-  await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
-  await loaded
-  await page.waitForSelector('[aria-label="Open session options"]')
-  await detailed(page)
+// The Chat header's view switch shows each Timeline view as a button; a narrow Chat (this page's
+// default viewport) shows the same buttons in its Session options panel instead.
+async function detailed(page, id) {
+  const root = `.foxwarm-chat-root[data-chat-session-id="${id}"]`
+  const menuButton = await page.waitForSelector(`${root} button[aria-label="Open session options"]`, { visible: true })
+  const header = await page.$(`${root} [data-timeline-view-switch="detailed"]`)
+  if (await header?.evaluate(button => button.checkVisibility())) {
+    if (await header.evaluate(button => button.getAttribute('aria-pressed')) !== 'true') await header.evaluate(button => button.click())
+    return
+  }
+  await menuButton.evaluate(button => button.click())
+  const option = await page.waitForSelector('[data-session-ui-timeline-view] [data-timeline-view="detailed"]', { visible: true })
+  if (await option.evaluate(button => button.getAttribute('aria-pressed')) !== 'true') await option.evaluate(button => button.click())
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-session-ui-settings-menu]'))
 }
 const timeline = page => page.evaluate(() => ({
   reasoning: [...document.querySelectorAll('[data-model-thread-card="reasoning"]')].map(node => node.textContent.slice(0, 80)),
@@ -85,7 +83,8 @@ try {
   const id = created.body.sessionId, route = '/api/sessions/' + encodeURIComponent(id)
   const page = await host.openApp()
   page.on('pageerror', error => errors.push(error.message))
-  await open(page, id, route)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+  await detailed(page, id)
   await page.evaluate(() => window.foxwarmTest.sendMessage('draw it'))
   // The completed reasoning and commentary items are canonical before the response ends.
   const committed = async () => (await host.api('GET', route + '/history')).body.messages.find(row => row.__meta?.llmSegment?.complete === false)
@@ -98,9 +97,10 @@ try {
   // A late subscriber receives the committed row and only the uncommitted suffix of the owner snapshot.
   const late = await page.browser().newPage()
   late.on('pageerror', error => errors.push(error.message))
+  // The URL already opens this Chat. Check the restored subscriber directly:
+  // activating a visible preview again issues no second history request.
   await late.goto(page.url(), { waitUntil: 'networkidle0' })
-  await late.waitForFunction(() => window.foxwarmTest)
-  await open(late, id, route)
+  await detailed(late, id)
   await settled(late, 0)
   release()
   await until(async () => !(await host.api('GET', route + '/history')).body.session.busy, 'final completion')

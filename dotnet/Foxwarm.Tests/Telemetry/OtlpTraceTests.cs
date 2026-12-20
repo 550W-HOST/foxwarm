@@ -446,7 +446,7 @@ public sealed class OtlpTraceTests
         );
         var config = new ModelConfiguration(temp.Path);
         using var secrets = config.Secrets;
-        using (var traces = Foxwarm.Telemetry.FoxwarmTraces.Open(config))
+        using (var traces = Foxwarm.Telemetry.FoxwarmTraces.Open(config, Foxwarm.Net.EgressPolicy.Unguarded))
         {
             await using var f = await MainToolScriptTests.Fixture.Create(traces: traces);
             await f.Manager.CreateAgentAsync("runner", createMainSession: false);
@@ -515,7 +515,7 @@ public sealed class OtlpTraceTests
         var configuration = new ModelConfiguration(temp.Path);
         using var secrets = configuration.Secrets;
         using var traces = Assert.IsType<Foxwarm.Telemetry.FoxwarmTraces>(
-            Foxwarm.Telemetry.FoxwarmTraces.Open(configuration)
+            Foxwarm.Telemetry.FoxwarmTraces.Open(configuration, Foxwarm.Net.EgressPolicy.Unguarded)
         );
         var catalog = HostModels.ForTest(
             new ResponsesClientOptions(
@@ -620,7 +620,7 @@ public sealed class OtlpTraceTests
         );
         var config = new ModelConfiguration(temp.Path);
         using var secrets = config.Secrets;
-        using var traces = Foxwarm.Telemetry.FoxwarmTraces.Open(config)!;
+        using var traces = Foxwarm.Telemetry.FoxwarmTraces.Open(config, Foxwarm.Net.EgressPolicy.Unguarded)!;
         using var tool = traces.StartTool("s", new JsonObject { ["name"] = "read" });
         var result = new Foxwarm.Tools.TurnToolExecution(
             new JsonObject { ["output"] = new string('a', 4 * 1024 * 1024) }

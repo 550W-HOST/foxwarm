@@ -1,28 +1,32 @@
-import { formatUsdCostCompact } from '../usageCost'
-import { isExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import { isMember } from '../memberAccess'
+import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Hourglass, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
+import { ArrowUp, BellOff, ChevronUp, Hourglass, Mic, Paperclip, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
-  clearMessageAttachmentDraft,
   createMessageAttachmentDrafts,
   getMessageAttachmentFile,
+  noteMessageAttachmentRefs,
+  removeMessageAttachmentDraft,
   setMessageAttachmentFile,
 } from '../messageAttachmentDrafts'
+import { sendFailureText, type SendResult } from '../sendFailure'
+import { isKnownCommand } from '../commandIngress'
+import { beginSubmission, finishSubmission, getSessionSendState, newClientMessageId, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
 import {
   applySlashCommandSuggestion,
   getSlashCommandCompletion,
   type SlashCommandOption,
   type SlashCommandSuggestion,
 } from './chatShared'
-import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
-import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
-import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineComposerEditor'
+import { ModelSelector, type ModelOption, type ModelDefaults } from './ModelPicker'
+import type { ChildPolicyChainEntry } from './childModelState'
+import InlineComposerEditor, { type DraftEdit, type InlineComposerEditorHandle } from './InlineComposerEditor'
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
 import { shouldShowImageInputHint } from '../imageInputSupport'
@@ -30,60 +34,52 @@ import { shouldShowAudioInputHint } from '../audioInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import FrozenAgentLine from './FrozenAgentLine'
+import { useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
-  clearComposerDraft,
   getPlainComposerDraftText,
   loadComposerDraft,
   makePlainComposerDraft,
   persistComposerDraft,
+  prependSubmittedDraft,
+  removeSubmittedDraft,
   serializeComposerDraft,
   type ComposerDraft,
   type ComposerAttachmentSegment,
 } from '../composerDraft'
-import { listenForFocusIntoFrame } from './menuPositioning'
 import { useI18n } from '../i18n/react'
-import { t } from '../i18n/core'
-
-export type ModelOption = {
-  key: string
-  label: string
-  isDefault?: boolean
-  contextLimit?: number | null
-  providerKey?: string | null
-  modelId?: string | null
-  providerType?: string | null
-  isVirtual?: boolean
-  targets?: string[]
-  allowedEfforts?: string[]
-  defaultEffort?: string | null
-  imageInput?: boolean
-  audioInput?: boolean
-}
+import { loadCommandCopy, localizeCommands, type CommandCopy } from '../i18n/commandCopy'
 
 interface ChatComposerProps {
   compactModelSelector?: boolean
+  /** The chat is narrow enough that the Node button shows master by its icon only. */
+  compactNodePicker?: boolean
   sessionId: string
   sessionRuntime?: SessionRuntimeKind
   /** Product label of an external runtime, for example Claude Code. */
   externalRuntimeLabel?: string | null
-  externalCostEstimate?: number
+  externalRuntime?: ExternalRuntime
+  onChangeAcpSelection?: ChangeAcpSelection
   webUiIdentityMode?: boolean
   /** Simple mode: no model, Node or delivery choices, and plain copy. */
   simple?: boolean
-  currentNode?: string
+  currentNode?: string | null
   onChangeNode?: (nodeId: string, signal: AbortSignal) => Promise<void>
   sessionMissing: boolean
+  /** The Agent that owns the Session now (it can differ from an old link's ID after a move); null until known. */
+  ownerAgent?: string | null
   loading: boolean
   stopPending?: boolean
   sessionRunning?: boolean
   onStop?: () => void
   asrAvailable: boolean
   modelOptions: ModelOption[]
+  modelDefaults?: ModelDefaults
   currentModelKey?: string
   sessionModel?: string | null
   defaultModelKey?: string
   childModelDefault?: string | null
-  childModelPolicySource?: 'explicit' | 'follow-parent'
+  childModelPolicySource?: 'explicit' | 'global' | 'follow-parent'
   childPolicyChain?: ChildPolicyChainEntry[]
   effectiveChildModelKey?: string
   effort?: string | null
@@ -109,7 +105,7 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
-  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => Promise<boolean>
+  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }) => Promise<SendResult>
   /** Offers the delivery choices (without waking, when idle) beside Send. */
   sendDeliveryChoices?: boolean
   onCreateStreamingTranscriber: (options: {
@@ -126,649 +122,27 @@ interface ChatComposerProps {
   }>
 }
 
-const EFFORT_NAMES = {
-  none: 'composer.effort.name.none', minimal: 'composer.effort.name.minimal', low: 'composer.effort.name.low', medium: 'composer.effort.name.medium',
-  high: 'composer.effort.name.high', xhigh: 'composer.effort.name.xhigh', max: 'composer.effort.name.max', default: 'composer.effort.name.default',
-} as const
-const EFFORT_VALUES = {
-  none: 'composer.effort.value.none', minimal: 'composer.effort.value.minimal', low: 'composer.effort.value.low', medium: 'composer.effort.value.medium',
-  high: 'composer.effort.value.high', xhigh: 'composer.effort.value.xhigh', max: 'composer.effort.value.max',
-} as const
-const EFFORT_SHORT = {
-  none: 'composer.effort.short.none', low: 'composer.effort.short.low', medium: 'composer.effort.short.medium',
-  high: 'composer.effort.short.high', xhigh: 'composer.effort.short.xhigh', max: 'composer.effort.short.max',
-} as const
-const known = <Keys extends Record<string, string>>(keys: Keys, value: string): value is Extract<keyof Keys, string> => Object.hasOwn(keys, value)
-
-/** An effort level as a label (`High`); a level this build doesn't know shows capitalized. */
-function formatEffortLabel(value: string): string {
-  if (known(EFFORT_NAMES, value)) return t(EFFORT_NAMES[value])
-  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value
-}
-
-/** An effort level inside a sentence (`high`); unknown levels show as stored. */
-function formatEffortValue(value: string): string {
-  return known(EFFORT_VALUES, value) ? t(EFFORT_VALUES[value]) : value
-}
-
-function EffortRangeControl({
-  scopeLabel, values, value, effectiveValue, automaticValue, staleLabel, busy, descriptionId, onCommit,
-}: {
-  scopeLabel: string
-  values: string[]
-  value: string | null
-  effectiveValue: string | null
-  automaticValue: string | null
-  staleLabel: string | null
-  busy: boolean
-  descriptionId: string
-  onCommit: (value: string | null) => Promise<void>
-}) {
-  const { t } = useI18n()
-  const [draft, setDraft] = useState<{ value: string | null } | null>(null)
-  const [saving, setSaving] = useState(false)
-  const pendingRef = useRef(false)
-  const draggingRef = useRef(false)
-  const selectedValue = draft ? draft.value : value
-  const isFollowing = selectedValue === null
-  const resolvedValue = draft
-    ? (draft.value ?? automaticValue)
-    : effectiveValue
-  const isStale = !draft && !!staleLabel
-  const resolvedIndex = resolvedValue ? values.indexOf(resolvedValue) : -1
-  const safeIndex = Math.max(0, resolvedIndex)
-  const progress = values.length <= 1 ? 0 : safeIndex / (values.length - 1) * 100
-  const child = scopeLabel === 'Child'
-  const shortValue = resolvedValue && known(EFFORT_SHORT, resolvedValue) ? t(EFFORT_SHORT[resolvedValue]) : t('composer.effort.short.auto')
-  const policyLabel = child ? t('composer.effort.followSession') : t('composer.effort.useModelDefault')
-  const levelText = resolvedValue ? formatEffortValue(resolvedValue) : t('composer.effort.perLeafDefault')
-  const valueText = isStale ? staleLabel || '' : isFollowing ? t('composer.effort.following', { policy: policyLabel, value: levelText }) : levelText
-  const description = child ? t('composer.effort.descriptionChild', { value: valueText }) : t('composer.effort.descriptionCurrent', { value: valueText })
-  const PolicyIcon = scopeLabel === 'Child' ? Link2 : SlidersHorizontal
-  const tone = `var(--foxwarm-color-${({ max: 'danger', xhigh: 'special', high: 'warning', medium: 'success', low: 'info', none: 'neutral' } as Record<string, string>)[resolvedValue || ''] || 'accent'})`
-
-  const commit = async (nextValue: string | null) => {
-    if (pendingRef.current || busy) return
-    if (nextValue === value) { setDraft(null); return }
-    pendingRef.current = true
-    setDraft({ value: nextValue })
-    setSaving(true)
-    try {
-      await onCommit(nextValue)
-    } catch {
-      // The parent exposes the server error; restore its last confirmed state.
-    } finally {
-      pendingRef.current = false
-      setSaving(false)
-      setDraft(null)
-    }
-  }
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      <button
-        type="button"
-        disabled={busy || saving || (isFollowing && resolvedIndex < 0)}
-        aria-pressed={isFollowing}
-        onClick={() => void commit(isFollowing ? resolvedValue : null)}
-        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${isFollowing ? 'text-fw-accent' : 'text-fw-text-muted opacity-40'}`}
-        title={policyLabel}
-        aria-label={child ? t('composer.effort.policyChild', { policy: policyLabel }) : t('composer.effort.policyCurrent', { policy: policyLabel })}
-      >
-        <PolicyIcon aria-hidden="true" className="h-3.5 w-3.5" />
-      </button>
-      <div
-        className="foxwarm-effort-slider-wrap relative min-w-0 flex-1"
-        style={{
-          '--foxwarm-effort-progress': `${progress}%`,
-          '--foxwarm-effort-color': tone,
-        } as React.CSSProperties}
-      >
-        <span className="foxwarm-effort-slider-track" aria-hidden="true">
-          <span className="foxwarm-effort-slider-fill" />
-        </span>
-        <input
-          type="range"
-          aria-label={child ? t('composer.effort.labelChild') : t('composer.effort.labelCurrent')}
-          aria-describedby={descriptionId}
-          aria-valuetext={description}
-          data-unresolved={resolvedIndex < 0 ? "true" : undefined}
-          min={0}
-          max={Math.max(0, values.length - 1)}
-          step={1}
-          disabled={busy || saving || values.length === 0}
-          value={safeIndex}
-          onPointerDown={(event) => {
-            draggingRef.current = true
-            event.currentTarget.setPointerCapture(event.pointerId)
-          }}
-          onInput={(event) => setDraft({ value: values[Number(event.currentTarget.value)] })}
-          onPointerUp={(event) => {
-            draggingRef.current = false
-            void commit(values[Number(event.currentTarget.value)])
-          }}
-          onPointerCancel={() => {
-            draggingRef.current = false
-            setDraft(null)
-          }}
-          onKeyUp={(event) => {
-            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
-              void commit(values[Number(event.currentTarget.value)])
-            }
-          }}
-          className="foxwarm-model-effort-slider"
-          title={description}
-        />
-      </div>
-      <span
-        className={`w-[5ch] shrink-0 text-right text-[11px] font-medium ${isStale ? 'text-fw-danger' : 'text-fw-text-strong'}`}
-        title={description}
-        data-model-effort-value="true"
-      >
-        {shortValue}
-      </span>
-      <span id={descriptionId} className="sr-only">{description}</span>
-    </div>
-  )
-}
-
-type ModelSelectorScope = 'current' | 'child'
-
-function ModelSelector({
-  compact,
-  options,
-  currentModelKey,
-  sessionModel,
-  defaultModelKey,
-  childModelDefault,
-  childModelPolicySource,
-  childPolicyChain,
-  effectiveChildModelKey,
-  effort,
-  effectiveEffort,
-  effortAllowed = [],
-  effortDefault,
-  childEffortDefault,
-  effectiveChildEffort,
-  childEffortAllowed = [],
-  childModelEffortDefault,
-  busy,
-  refreshing,
-  error,
-  onChangeModel,
-  onChangeChildModel,
-  onChangeEffort,
-  onChangeChildEffort,
-  onRefreshModels,
-  onOpenModelSettings,
-}: {
-  compact?: boolean
-  options: ModelOption[]
-  currentModelKey?: string
-  sessionModel?: string | null
-  defaultModelKey?: string
-  childModelDefault?: string | null
-  childModelPolicySource?: 'explicit' | 'follow-parent'
-  childPolicyChain?: ChildPolicyChainEntry[]
-  effectiveChildModelKey?: string
-  effort?: string | null
-  effectiveEffort?: string
-  effortAllowed?: string[]
-  effortDefault?: string | null
-  childEffortDefault?: string | null
-  effectiveChildEffort?: string
-  childEffortAllowed?: string[]
-  childModelEffortDefault?: string | null
-  busy: boolean
-  refreshing: boolean
-  error?: string | null
-  onChangeModel: (model: string | null) => Promise<void>
-  onChangeChildModel: (model: string | null) => Promise<void>
-  onChangeEffort: (effort: string | null) => Promise<void>
-  onChangeChildEffort: (effort: string | null) => Promise<void>
-  onRefreshModels: () => void
-  onOpenModelSettings: () => void
-}) {
-  const { t } = useI18n()
-  const [open, setOpen] = useState(false)
-  const [activeScope, setActiveScope] = useState<ModelSelectorScope>('current')
-  const [childColumnRequested, setChildColumnRequested] = useState(false)
-  const [filterQuery, setFilterQuery] = useState('')
-  const [childFilterQuery, setChildFilterQuery] = useState('')
-  const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-  const rootRef = useRef<HTMLDivElement | null>(null)
-  const buttonRef = useRef<HTMLButtonElement | null>(null)
-  const popupRef = useRef<HTMLDivElement | null>(null)
-  const filterInputRef = useRef<HTMLInputElement | null>(null)
-  const childFilterInputRef = useRef<HTMLInputElement | null>(null)
-  const centeredListsRef = useRef<Partial<Record<ModelSelectorScope, HTMLElement>>>({})
-  const effortDescriptionId = useId()
-  const filterComposingRef = useRef(false)
-  const wasOpenRef = useRef(false)
-  const currentIsDefault = !sessionModel
-  const childFollows = !childModelDefault
-  // A child effort override is a configured child policy even while the model follows this session.
-  const childConfigured = !childFollows || !!childEffortDefault
-  const childColumnVisible = childConfigured || childColumnRequested
-  const filteredOptions = useMemo(
-    () => filterModelOptions(options, filterQuery, defaultModelKey),
-    [defaultModelKey, filterQuery, options],
-  )
-  const childFilteredOptions = useMemo(() => filterModelOptions(options, childFilterQuery, defaultModelKey), [options, childFilterQuery, defaultModelKey])
-  const currentCapability = options.find(option => option.key === (currentModelKey || defaultModelKey))
-  const childCapability = options.find(option => option.key === effectiveChildModelKey)
-  const currentAllowedEfforts = currentCapability?.allowedEfforts || effortAllowed
-  const currentConfiguredDefault = currentCapability ? currentCapability.defaultEffort : effortDefault
-  const childAllowedEfforts = childCapability?.allowedEfforts || childEffortAllowed
-  const childConfiguredDefault = childCapability ? childCapability.defaultEffort : childModelEffortDefault
-  const currentStaleEffort = effort && !currentAllowedEfforts.includes(effort) ? effort : null
-  const childStaleEffort = childEffortDefault && !childAllowedEfforts.includes(childEffortDefault) ? childEffortDefault : null
-  const currentFallbackLabel = effectiveEffort === 'default'
-    ? t('composer.effort.perLeafDefault')
-    : (effectiveEffort || currentConfiguredDefault || t('composer.effort.perLeafDefault'))
-  const childFallbackLabel = effectiveChildEffort === 'default'
-    ? t('composer.effort.perLeafDefault')
-    : (effectiveChildEffort || childConfiguredDefault || t('composer.effort.perLeafDefault'))
-  const currentStaleFullLabel = currentStaleEffort
-    ? t('composer.effort.staleCurrent', { effort: formatEffortValue(currentStaleEffort), fallback: formatEffortValue(currentFallbackLabel) })
-    : null
-  const childModelState = buildChildModelComposerState({
-    childModelDefault,
-    effectiveChildModelKey,
-    childModelPolicySource,
-    childPolicyChain,
-    childEffortDefault,
-    effectiveChildEffort,
-    childAllowedEfforts,
-    childStaleEffort,
-    childFallbackLabel,
-  })
-  const childStaleFullLabel = childModelState.staleEffortLabel
-
-  const currentDisplayName = resolveModelTriggerDisplayName(currentModelKey || defaultModelKey, options) || t('composer.model.fallback')
-  const currentKeyFull = currentModelKey || defaultModelKey || t('composer.model.fallback')
-  const triggerEffort = formatEffortLabel(effectiveEffort || effort || 'default')
-  const currentDefaultTargetName = resolveModelTriggerDisplayName(defaultModelKey || currentModelKey, options) || t('composer.model.fallback')
-  const childResolvedTargetName = resolveModelTriggerDisplayName(
-    childModelDefault || effectiveChildModelKey || currentModelKey || defaultModelKey,
-    options,
-  ) || t('composer.model.fallback')
-  const updatePopupPosition = useCallback(() => {
-    const rect = buttonRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const width = Math.min(!childColumnVisible || compact ? 360 : 720, Math.max(0, window.innerWidth - 16))
-    const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8))
-    const preferredMaxHeight = Math.min((compact ?? window.innerWidth <= 640) ? 560 : 400, Math.max(220, window.innerHeight - 24))
-    const spaceAbove = Math.max(0, rect.top - 12)
-    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 12)
-    const openAbove = spaceAbove >= 180 || spaceAbove >= spaceBelow
-    const maxHeight = Math.max(180, Math.min(preferredMaxHeight, openAbove ? spaceAbove : spaceBelow || preferredMaxHeight))
-    if (openAbove) {
-      setPopupStyle({
-        position: 'fixed',
-        left,
-        bottom: Math.max(8, window.innerHeight - rect.top + 8),
-        width,
-        maxHeight,
-      })
-    } else {
-      setPopupStyle({
-        position: 'fixed',
-        left,
-        top: Math.min(window.innerHeight - maxHeight - 8, rect.bottom + 8),
-        width,
-        maxHeight,
-      })
-    }
-  }, [childColumnVisible, compact])
-
-  const toggleOpen = useCallback(() => {
-    if (open) {
-      setOpen(false)
-      return
-    }
-    setFilterQuery('')
-    setChildFilterQuery('')
-    filterComposingRef.current = false
-    setActiveScope('current')
-    setChildColumnRequested(false)
-    updatePopupPosition()
-    setOpen(true)
-  }, [open, updatePopupPosition])
-
-  useLayoutEffect(() => {
-    if (open) updatePopupPosition()
-  }, [open, updatePopupPosition])
-
-  useLayoutEffect(() => {
-    if (!open) {
-      centeredListsRef.current = {}
-      return
-    }
-    for (const scope of ['current', 'child'] as const) {
-      const list = popupRef.current?.querySelector<HTMLElement>(`[data-model-column="${scope}"] [data-model-selector-scroll]`)
-      if (!list) {
-        delete centeredListsRef.current[scope]
-        continue
-      }
-      if (centeredListsRef.current[scope] === list) continue
-      const selected = list.querySelector<HTMLElement>('[data-model-option-selected="true"]')
-      // Wait for the initial options, but do not retry a missing selection on later refreshes.
-      if (!selected && options.length === 0) continue
-      centeredListsRef.current[scope] = list
-      if (selected) {
-        const rowRect = selected.getBoundingClientRect()
-        const listRect = list.getBoundingClientRect()
-        list.scrollTop += rowRect.top + rowRect.height / 2 - (listRect.top + list.clientTop + list.clientHeight / 2)
-      }
-    }
-  })
-
-  useEffect(() => {
-    if (!open) return
-
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node
-      if (
-        rootRef.current?.contains(target)
-        || buttonRef.current?.contains(target)
-        || (target instanceof Element && target.closest('[data-model-selector-popup="true"]'))
-      ) {
-        return
-      }
-      setOpen(false)
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setOpen(false)
-      }
-    }
-    const handleReposition = () => updatePopupPosition()
-
-    document.addEventListener('mousedown', handlePointerDown, true)
-    document.addEventListener('keydown', handleKeyDown)
-    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
-    window.addEventListener('resize', handleReposition)
-    window.addEventListener('scroll', handleReposition, true)
-    const anchorContainer = rootRef.current?.closest('.foxwarm-chat-root') || rootRef.current
-    const observer = new ResizeObserver(handleReposition)
-    if (anchorContainer) observer.observe(anchorContainer)
-    return () => {
-      observer.disconnect()
-      stopFrameFocus()
-      document.removeEventListener('mousedown', handlePointerDown, true)
-      document.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('resize', handleReposition)
-      window.removeEventListener('scroll', handleReposition, true)
-    }
-  }, [open, updatePopupPosition])
-
-  useEffect(() => {
-    let focusFrame = 0
-    if (open) {
-      focusFrame = requestAnimationFrame(() => {
-        ;(activeScope === 'child' && childColumnVisible ? childFilterInputRef : filterInputRef).current?.focus({ preventScroll: true })
-      })
-    } else if (!open && wasOpenRef.current) {
-      buttonRef.current?.focus({ preventScroll: true })
-    }
-    wasOpenRef.current = open
-    return () => {
-      if (focusFrame) cancelAnimationFrame(focusFrame)
-    }
-  }, [open, activeScope, childColumnVisible])
-
-  const applyCurrentModel = useCallback((model: string | null) => {
-    if (busy) return
-    void onChangeModel(model).catch(() => {})
-  }, [busy, onChangeModel])
-
-  const applyChildModel = useCallback((model: string | null) => {
-    if (busy) return
-    void onChangeChildModel(model).catch(() => {})
-  }, [busy, onChangeChildModel])
-
-  const handleFilterKeyDown = (event: React.KeyboardEvent<HTMLInputElement>, scope: ModelSelectorScope) => {
-    const matchingOptions = scope === 'current' ? filteredOptions : childFilteredOptions
-    if (event.key !== 'Enter') return
-    if (filterComposingRef.current || event.nativeEvent.isComposing) return
-    if (busy || matchingOptions.length !== 1) return
-    event.preventDefault()
-    const key = matchingOptions[0].key
-    if (scope === 'child') applyChildModel(key)
-    else applyCurrentModel(key)
-    setOpen(false)
-  }
-
-  const renderOptionRow = (params: {
-    optionKey: string | null
-    label: string
-    selected: boolean
-    title: string
-    resolvedTarget?: string | null
-    childMode?: 'follow'
-    onSelect: () => void
-  }) => (
-    <button
-      key={params.optionKey || '__default__'}
-      type="button"
-      disabled={busy}
-      onClick={params.onSelect}
-      title={params.title}
-      aria-pressed={params.selected}
-      data-model-option-row="true"
-      data-model-child-mode={params.childMode}
-      data-model-option-key={params.optionKey || '__default__'}
-      data-model-option-selected={params.selected ? 'true' : 'false'}
-      className={`flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors focus-visible:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-60 ${params.selected ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30 dark:text-fw-accent' : 'text-fw-text-strong hover:bg-fw-hover dark:hover:bg-fw-hover'}`}
-    >
-      <span className="min-w-0 flex-1 truncate">{params.label}</span>
-      {params.resolvedTarget && (
-        <span className="max-w-[45%] shrink-0 truncate text-[11px] text-fw-text-muted" data-model-option-target="true" title={params.resolvedTarget}>{params.resolvedTarget}</span>
-      )}
-      <Check aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 ${params.selected ? 'text-fw-accent' : 'text-transparent'}`} />
-    </button>
-  )
-
-  const renderModelGroups = (selectedKey: string | null, onSelect: (key: string) => void, matchingOptions: ModelOption[]) => {
-    const optionGroups = groupModelOptionsByProvider(matchingOptions)
-    return (
-    optionGroups.length === 0
-      ? <div className="px-3 py-3 text-xs text-fw-text-muted">{t('composer.model.noMatches')}</div>
-      : optionGroups.map(group => (
-        <div key={group.provider || '__unscoped__'} data-model-option-group={group.provider || ''}>
-          {group.provider && (
-            <div className="px-3 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">{group.provider}</div>
-          )}
-          {group.options.map(option => renderOptionRow({
-            optionKey: option.key,
-            label: resolveModelDisplayName(option.key, [option]),
-            selected: selectedKey === option.key,
-            title: option.key,
-            resolvedTarget: formatVirtualModelDetail(option),
-            onSelect: () => onSelect(option.key),
-          }))}
-        </div>
-      ))
-  )
-
-  }
-
-  const renderEffortControl = (scope: ModelSelectorScope) => {
-    const isCurrent = scope === 'current'
-    const scopeLabel = isCurrent ? 'Current' : 'Child'
-    const staleFullLabel = isCurrent ? currentStaleFullLabel : childStaleFullLabel
-    const allowedEfforts = isCurrent ? currentAllowedEfforts : childAllowedEfforts
-    const value = isCurrent ? (effort || '') : (childEffortDefault || '')
-    const onChange = isCurrent ? onChangeEffort : onChangeChildEffort
-    const descriptionId = `${effortDescriptionId}-${isCurrent ? 'current' : 'child'}`
-    const effective = isCurrent ? currentFallbackLabel : childFallbackLabel
-    const autoValue = isCurrent ? currentConfiguredDefault
-      : (effort && allowedEfforts.includes(effort) ? effort : childConfiguredDefault)
-    return (
-      <EffortRangeControl
-        key={`${scopeLabel}:${isCurrent ? currentModelKey : effectiveChildModelKey}`}
-        scopeLabel={scopeLabel}
-        values={allowedEfforts}
-        value={value || null}
-        effectiveValue={allowedEfforts.includes(effective) ? effective : null}
-        automaticValue={autoValue && allowedEfforts.includes(autoValue) ? autoValue : null}
-        staleLabel={staleFullLabel}
-        busy={busy}
-        descriptionId={descriptionId}
-        onCommit={onChange}
-      />
-    )
-  }
-
-  return (
-    <div ref={rootRef} data-chat-layout={compact === undefined ? undefined : "true"} className="foxwarm-model-selector-root relative flex min-w-0 max-w-[30rem] shrink" title={error || undefined}>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={toggleOpen}
-        className="foxwarm-model-selector-trigger inline-flex h-8 min-w-0 max-w-full shrink items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring dark:hover:bg-fw-hover"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-      >
-        <span className="min-w-0 truncate font-medium text-fw-text-strong" title={currentKeyFull} data-model-trigger-name="true">{currentDisplayName}</span>
-        <span className="h-3.5 w-px shrink-0 bg-fw-border" aria-hidden="true" />
-        <span className="shrink-0 text-fw-text-muted" data-model-trigger-effort="true">{triggerEffort}</span>
-        {error && <span className="shrink-0 text-fw-danger" aria-hidden="true">!</span>}
-        {childConfigured && (
-          <span title={childEffortDefault
-            ? t('composer.model.childrenTitleEffort', { model: childModelDefault || t('composer.effort.followSession'), effort: formatEffortLabel(childEffortDefault) })
-            : t('composer.model.childrenTitle', { model: childModelDefault || t('composer.effort.followSession') })} data-model-trigger-child="true" className="foxwarm-model-child-trigger inline-flex min-w-0 items-center gap-1 text-xs text-fw-text-muted">
-            <GitBranch aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{childResolvedTargetName}{childEffortDefault ? ` · ${formatEffortLabel(childEffortDefault)}` : ''}</span>
-          </span>
-        )}
-        <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-
-      {open && createPortal(
-        <div
-          ref={popupRef}
-          className="foxwarm-model-selector-popup z-[1000] flex flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:border-fw-border dark:bg-fw-canvas"
-          style={{ ...popupStyle, height: popupStyle.maxHeight }}
-          role="dialog"
-          aria-modal="false"
-          aria-label={t('composer.model.selection')}
-          data-model-selector-popup="true"
-          data-model-layout={compact === undefined ? undefined : compact ? "compact" : "wide"}
-          data-model-saving={busy ? "true" : undefined}
-        >
-          <div className="foxwarm-model-columns min-h-0 flex-1" data-model-columns={childColumnVisible ? '2' : '1'}>
-            {(['current', ...(childColumnVisible ? ['child'] : [])] as ModelSelectorScope[]).map(scope => {
-              const isCurrent = scope === 'current'
-              const staleLabel = isCurrent ? currentStaleFullLabel : childStaleFullLabel
-              return (
-                <section key={scope} className="foxwarm-model-column flex min-h-0 min-w-0 flex-col" data-model-column={scope} aria-label={isCurrent ? t('composer.model.currentSession') : t('composer.model.children')}>
-                  <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-fw-border bg-fw-surface-sunken px-3">
-                    <span className="text-xs font-semibold text-fw-text-strong">{isCurrent ? t('composer.model.currentSession') : t('composer.model.children')}</span>
-                    {isCurrent && !childColumnVisible && (
-                      <button type="button" data-model-child-mode="specific" onClick={() => {
-                        setActiveScope('child')
-                        setChildColumnRequested(true)
-                      }} className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-fw-text-muted hover:bg-fw-hover">
-                        <GitBranch className="h-3 w-3" aria-hidden="true" />{t('composer.model.childDefaults')}
-                      </button>
-                    )}
-                  </div>
-                  <div className="shrink-0 border-b border-fw-border px-2 py-1.5" data-model-selector-search="true">
-                    <input
-                      ref={isCurrent ? filterInputRef : childFilterInputRef}
-                      type="search"
-                      value={isCurrent ? filterQuery : childFilterQuery}
-                      onChange={event => (isCurrent ? setFilterQuery : setChildFilterQuery)(event.target.value)}
-                      onKeyDown={event => handleFilterKeyDown(event, scope)}
-                      onCompositionStart={() => { filterComposingRef.current = true }}
-                      onCompositionEnd={() => { filterComposingRef.current = false }}
-                      aria-label={isCurrent ? t('composer.model.filter') : t('composer.model.filterChild')}
-                      placeholder={t('composer.model.filter')}
-                      className="foxwarm-model-filter-input h-7 w-full min-w-0 rounded-md border border-fw-border bg-fw-surface px-2 text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring"
-                    />
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto" data-model-selector-scroll="true">
-                    {isCurrent && renderOptionRow({
-                      optionKey: null,
-                      label: t('composer.model.useGlobalDefault'),
-                      selected: currentIsDefault,
-                      title: t('composer.model.globalDefault', { model: currentDefaultTargetName }),
-                      resolvedTarget: currentDefaultTargetName,
-                      onSelect: () => applyCurrentModel(null),
-                    })}
-                    {!isCurrent && renderOptionRow({
-                      optionKey: null,
-                      label: t('composer.effort.followSession'),
-                      selected: childFollows,
-                      title: t('composer.model.followSession', { model: currentDisplayName }),
-                      resolvedTarget: currentDisplayName,
-                      childMode: 'follow',
-                      onSelect: () => { if (!childFollows) applyChildModel(null) },
-                    })}
-                    {renderModelGroups(isCurrent ? (sessionModel || null) : (childModelDefault || null), isCurrent ? applyCurrentModel : applyChildModel, isCurrent ? filteredOptions : childFilteredOptions)}
-                  </div>
-                  <div className="shrink-0 border-t border-fw-border px-3 py-2" data-model-effort-footer="true">
-                    {renderEffortControl(scope)}
-                    {staleLabel && <span className="sr-only">{staleLabel}</span>}
-                  </div>
-                </section>
-              )
-            })}
-          </div>
-          {error && <div className="border-t border-fw-danger-border px-3 py-2 text-xs text-fw-danger dark:border-fw-danger-border/50 dark:text-fw-danger">{error}</div>}
-          <div
-            className="flex shrink-0 items-center gap-1.5 border-t border-fw-border px-2 py-1.5 dark:border-fw-border"
-            data-model-actions="true"
-          >
-            <button
-              type="button"
-              onClick={() => void onRefreshModels()}
-              disabled={refreshing}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-60 dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              aria-label={t('composer.model.refresh')}
-              title={t('composer.model.refresh')}
-            >
-              <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false)
-                onOpenModelSettings()
-              }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              aria-label={t('composer.model.configure')}
-              title={t('composer.model.configure')}
-            >
-              <Settings aria-hidden="true" className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>,
-        document.body,
-      )}
-    </div>
-  )
-}
-
 const ChatComposer = memo(function ChatComposer({
   sessionRuntime,
   externalRuntimeLabel,
-  externalCostEstimate,
+  externalRuntime,
+  onChangeAcpSelection,
   compactModelSelector,
+  compactNodePicker,
   sessionId,
   webUiIdentityMode = false,
   simple = false,
   currentNode,
   onChangeNode,
   sessionMissing,
+  ownerAgent,
   loading,
   stopPending = false,
   sessionRunning = false,
   onStop,
   asrAvailable,
   modelOptions,
+  modelDefaults,
   currentModelKey,
   sessionModel,
   defaultModelKey,
@@ -802,7 +176,18 @@ const ChatComposer = memo(function ChatComposer({
   onCreateStreamingTranscriber,
 }: ChatComposerProps) {
   const { t } = useI18n()
-  const loadedDraft = useMemo(() => loadComposerDraft(sessionId), [sessionId])
+  // The server refuses messages to a Session whose Agent is frozen for a transfer.
+  const agent = ownerAgent ?? null
+  const agentFrozen = useAgentFrozen(sessionMissing ? null : agent)
+  // Simple mode's paused notice reads again on its own.
+  useFrozenRecheck(agentFrozen && !simple)
+  const unavailable = sessionMissing || agentFrozen
+  const loadedDraft = useMemo(() => {
+    const draft = loadComposerDraft(sessionId)
+    // Chips of the saved draft can come back by undo after they are removed: their refs stay taken.
+    noteMessageAttachmentRefs(sessionId, draft.segments.flatMap(segment => segment.type === 'attachment' ? [segment.ref] : []))
+    return draft
+  }, [sessionId])
   const [draftState, setDraftState] = useState<{ sessionId: string; draft: ComposerDraft }>(() => ({ sessionId, draft: loadedDraft }))
   const draft = draftState.sessionId === sessionId ? draftState.draft : loadedDraft
   const [draftPersistenceError, setDraftPersistenceError] = useState<string | null>(null)
@@ -813,13 +198,25 @@ const ChatComposer = memo(function ChatComposer({
   const [transcribingAudio, setTranscribingAudio] = useState(false)
   const [recordingLocked, setRecordingLocked] = useState(false)
   const [transcribeError, setTranscribeError] = useState<string | null>(null)
-  const [availableCommands, setAvailableCommands] = useState<SlashCommandOption[]>([])
+  const [serverCommands, setAvailableCommands] = useState<SlashCommandOption[]>([])
+  const { locale } = useI18n()
+  const [commandCopy, setCommandCopy] = useState<{ locale: string, copy: CommandCopy } | null>(null)
+  useEffect(() => {
+    let current = true
+    void loadCommandCopy(locale)?.then(copy => { if (current) setCommandCopy({ locale, copy }) })
+    return () => { current = false }
+  }, [locale])
+  const availableCommands = useMemo(
+    () => localizeCommands(serverCommands, commandCopy?.locale === locale ? commandCopy.copy : null),
+    [serverCommands, commandCopy, locale],
+  )
   const [commandsLoading, setCommandsLoading] = useState(false)
   const [commandsError, setCommandsError] = useState<string | null>(null)
   const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(0)
   const [dismissedSlashQuery, setDismissedSlashQuery] = useState<string | null>(null)
 
   const editorRef = useRef<InlineComposerEditorHandle>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const commandKeyDownRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -877,7 +274,7 @@ const ChatComposer = memo(function ChatComposer({
       const current = editorRef.current?.flushForSubmit() || draftRef.current
       const saved = persistDraftSafely(sessionId, current)
       // Text persistence cannot recover file bytes or an active capture/send.
-      if (!saved || recordingLockRef.current || submitInFlightRef.current
+      if (!saved || recordingLockRef.current
         || current.segments.some(segment => segment.type === 'attachment')) event.preventDefault()
     }
     window.addEventListener(BEFORE_UPDATE_RELOAD, beforeReload)
@@ -886,6 +283,7 @@ const ChatComposer = memo(function ChatComposer({
 
   const commitDraft = useCallback((nextDraft: ComposerDraft, targetSessionId = sessionId) => {
     persistDraftSafely(targetSessionId, nextDraft)
+    noteDraftChange(targetSessionId, nextDraft)
     if (activeSessionIdRef.current !== targetSessionId) return
     draftRef.current = nextDraft
     setDraftState({ sessionId: targetSessionId, draft: nextDraft })
@@ -921,7 +319,7 @@ const ChatComposer = memo(function ChatComposer({
       }
     }
 
-    if (!webUiIdentityMode) void fetchCommands()
+    if (!webUiIdentityMode && !isMember()) void fetchCommands()
     else { setAvailableCommands([]); setCommandsLoading(false); setCommandsError(null) }
 
     return () => {
@@ -1042,7 +440,7 @@ const ChatComposer = memo(function ChatComposer({
   }, [onHeightChange])
 
   const slashCompletion = useMemo(
-    () => webUiIdentityMode || plainInput === null ? null : getSlashCommandCompletion(plainInput, availableCommands),
+    () => webUiIdentityMode || isMember() || plainInput === null ? null : getSlashCommandCompletion(plainInput, availableCommands),
     [availableCommands, webUiIdentityMode, plainInput],
   )
   const slashCommandSuggestions = slashCompletion?.suggestions || []
@@ -1096,19 +494,63 @@ const ChatComposer = memo(function ChatComposer({
   const [pendingCompositionText, setPendingCompositionText] = useState(false)
   const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0
 
+  // Reattaching the same name, type and size leaves the draft unchanged, so the file store's
+  // own change count keeps availability current.
+  const [attachmentFileRevision, setAttachmentFileRevision] = useState(0)
+  const reattachFile = useCallback((ref: string, file: File) => {
+    setMessageAttachmentFile(sessionId, ref, file)
+    setAttachmentFileRevision(revision => revision + 1)
+  }, [sessionId])
   const availableAttachments = useMemo(() => attachmentSegments.flatMap(segment => {
     const file = getMessageAttachmentFile(sessionId, segment.ref)
     return file ? [{ ref: segment.ref, file }] : []
-  }), [attachmentSegments, sessionId])
+  }), [attachmentSegments, sessionId, attachmentFileRevision])
   const hasMissingAttachments = availableAttachments.length !== attachmentSegments.length
   const showImageInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
   const showAudioInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowAudioInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
+  // A Session's sends live outside this instance (composerSubmissions): a send in flight keeps Send
+  // disabled across remounts, and its answer edits whichever composer shows the Session then.
+  const sendState = useSessionSendState(sessionId)
+  const visibleSendFailure = sendState.failure
+
+  // The mounted composer of a Session takes failed sends back and drops ones that arrived after
+  // all ([D-webui-send-failure]); without one, the store edits the saved draft.
+  const editWhenIdle = useCallback((targetSessionId: string, edit: DraftEdit, onDone: (draft: ComposerDraft) => void, fallback: () => void) => {
+    const editor = editorRef.current
+    if (!editor || activeSessionIdRef.current !== targetSessionId) { fallback(); return }
+    editor.editWhenIdle(edit, draft => {
+      if (draft === 'detached') { fallback(); return }
+      if (!draft) return
+      onDone(draft)
+      commitDraft(draft, targetSessionId)
+      if (activeSessionIdRef.current === targetSessionId) setDismissedSlashQuery(null)
+    })
+  }, [commitDraft])
+  useEffect(() => registerLiveComposer(sessionId, {
+    restore: (content, done) => editWhenIdle(sessionId, current => {
+      const { draft, offset } = prependSubmittedDraft(content.draft, current)
+      return { draft, caretShift: offset }
+    }, () => { restoreSubmittedFiles(sessionId, content); done() }, () => { restoreToStoredDraft(sessionId, content); done() }),
+    removeConfirmed: content => {
+      let remainder: ComposerDraft | null = null
+      editWhenIdle(sessionId, current => {
+        remainder = removeSubmittedDraft(current, content.draft)
+        return remainder && { draft: remainder, caretShift: serializeComposerDraft(remainder).length - serializeComposerDraft(current).length }
+      }, draft => releaseConfirmedFiles(sessionId, content, draft), () => {
+        const stored = removeSubmittedDraft(loadComposerDraft(sessionId), content.draft)
+        if (!stored) return
+        releaseConfirmedFiles(sessionId, content, stored)
+        persistDraftSafely(sessionId, stored)
+      })
+    },
+  }), [editWhenIdle, persistDraftSafely, sessionId])
+
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
-    if (sessionMissing || loading || recordingLockRef.current || submitInFlightRef.current) return
+    if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current || getSessionSendState(sessionId).sending) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
     if (!submittedInput.trim() && attachmentSegments.length === 0) return
@@ -1118,38 +560,32 @@ const ChatComposer = memo(function ChatComposer({
     }
 
     const targetSessionId = sessionId
+    const attachments = availableAttachments
+    // Known commands carry no client ID; other sends are saved with theirs while in flight.
+    const clientMessageId = isKnownCommand(submittedInput.trim()) ? undefined : newClientMessageId()
+    const submission = beginSubmission(targetSessionId, { draft: submittedDraft, files: attachments }, clientMessageId)
+    if (!submission) return
+    // The submitted content leaves the draft now; a failure puts it back.
+    const focused = !!rootRef.current?.contains(document.activeElement)
+    for (const { ref } of attachments) removeMessageAttachmentDraft(targetSessionId, ref)
+    const empty = makePlainComposerDraft()
+    editorRef.current?.replaceDraft(empty, focused)
+    commitDraft(empty, targetSessionId)
+    setDismissedSlashQuery(null)
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
     const focusRequest = origin && rootRef.current?.contains(origin) ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
     submitInFlightRef.current = true
-    let accepted = false
+    let result: SendResult = { accepted: false }
     try {
-      accepted = await onSend({ text: submittedInput.trim(), attachments: availableAttachments, ...(delivery === 'now' ? {} : { delivery }) })
+      result = await onSend({ text: submittedInput.trim(), attachments, ...(clientMessageId ? { clientMessageId } : {}), ...(delivery === 'now' ? {} : { delivery }) })
     } finally {
       submitInFlightRef.current = false
-      if (!accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null
+      if (!result.accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null
+      finishSubmission(targetSessionId, submission, result)
     }
-    if (!accepted) return
-    if (focusRequest) focusRequest.accepted = true
-
-    clearMessageAttachmentDraft(targetSessionId)
-    if (activeSessionIdRef.current === targetSessionId) {
-      const emptyDraft = makePlainComposerDraft()
-      draftRef.current = emptyDraft
-      setDraftState({ sessionId: targetSessionId, draft: emptyDraft })
-      editorRef.current?.replaceDraft(emptyDraft)
-      setDismissedSlashQuery(null)
-    }
-    try {
-      clearComposerDraft(targetSessionId)
-      if (activeSessionIdRef.current === targetSessionId) setDraftPersistenceError(null)
-    } catch (error) {
-      console.error('Failed to clear composer draft:', error)
-      if (activeSessionIdRef.current === targetSessionId) {
-        setDraftPersistenceError(t('composer.draft.clearFailed'))
-      }
-    }
-  }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, sessionMissing])
+    if (result.accepted && focusRequest) focusRequest.accepted = true
+  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, onSend, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
@@ -1230,30 +666,41 @@ const ChatComposer = memo(function ChatComposer({
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(true)
-  }, [])
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(false)
-  }, [])
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(false)
-
-    if (recordingLockRef.current) return
-
-    const files = Array.from(e.dataTransfer.files)
-    if (files.length > 0) {
-      editorRef.current?.insertAttachments(files, { x: e.clientX, y: e.clientY })
+  // Files dropped anywhere on this Chat attach to its draft: on the composer at the drop point,
+  // elsewhere at the caret. This one listener handles every drop on the Chat, so a drop adds
+  // each file once.
+  useEffect(() => {
+    const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
+    if (!chat || unavailable) return
+    let timer = 0
+    const files = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
+    const over = (event: DragEvent) => {
+      if (!files(event) || recordingLockRef.current) return
+      event.preventDefault()
+      event.dataTransfer!.dropEffect = 'copy'
+      setIsDragging(true)
+      // Dragover repeats while the pointer stays over the Chat; its end clears the hint.
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setIsDragging(false), 200)
     }
-  }, [])
+    const drop = (event: DragEvent) => {
+      if (!files(event)) return
+      event.preventDefault()
+      window.clearTimeout(timer)
+      setIsDragging(false)
+      const dropped = Array.from(event.dataTransfer?.files || [])
+      if (recordingLockRef.current || dropped.length === 0) return
+      const onComposer = event.target instanceof Node && !!rootRef.current?.querySelector('.foxwarm-chat-composer-inner')?.contains(event.target)
+      editorRef.current?.insertAttachments(dropped, onComposer ? { x: event.clientX, y: event.clientY } : undefined)
+    }
+    chat.addEventListener('dragover', over)
+    chat.addEventListener('drop', drop)
+    return () => {
+      window.clearTimeout(timer)
+      chat.removeEventListener('dragover', over)
+      chat.removeEventListener('drop', drop)
+    }
+  }, [unavailable])
 
   const pushAsrDebug = useCallback((message: string) => {
     const timestamp = new Date().toLocaleTimeString([], { hour12: false })
@@ -1388,7 +835,7 @@ const ChatComposer = memo(function ChatComposer({
       return
     }
 
-    if (loading || sessionMissing || !editorRef.current?.beginTranscription()) return
+    if (loading || unavailable || !editorRef.current?.beginTranscription()) return
     const generation = ++recordingGenerationRef.current
     const controller = new AbortController()
     recordingAbortRef.current = controller
@@ -1521,7 +968,7 @@ const ChatComposer = memo(function ChatComposer({
       setTranscribingAudio(false)
       if (activeSessionIdRef.current === sessionId) unlockRecording()
     }
-  }, [analyzeAudioChunk, cleanupRecording, floatChunkToPcm16Buffer, flushPendingStreamingChunks, isRecordingAudio, loading, onCreateStreamingTranscriber, pushAsrDebug, sessionId, sessionMissing, transcribingAudio, unlockRecording])
+  }, [analyzeAudioChunk, cleanupRecording, floatChunkToPcm16Buffer, flushPendingStreamingChunks, isRecordingAudio, loading, onCreateStreamingTranscriber, pushAsrDebug, sessionId, transcribingAudio, unavailable, unlockRecording])
 
   return (
     <div
@@ -1539,9 +986,6 @@ const ChatComposer = memo(function ChatComposer({
 
       <div
         className="foxwarm-chat-composer-inner foxwarm-chat-column pointer-events-auto"
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
       >
         {transcribeError && (
           <div role="alert" className="mb-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning dark:border-fw-warning-border/80 dark:bg-fw-warning-surface-strong/20 dark:text-fw-warning">
@@ -1553,8 +997,23 @@ const ChatComposer = memo(function ChatComposer({
             {t('composer.sessionMissing')}
           </div>
         )}
+        {agentFrozen && !simple && (
+          <FrozenAgentLine data-composer-frozen agent={agent!} label={agent!} canUnfreeze={!webUiIdentityMode && !isMember()}
+            className="mb-3 rounded-lg border border-fw-info-border bg-fw-info-surface px-3 py-2" />
+        )}
 
         {aboveInput}
+        {visibleSendFailure && (
+          <div role="alert" data-composer-send-failure={visibleSendFailure.kind} className="mb-3 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/20">
+            {sendFailureText(visibleSendFailure)}
+            {visibleSendFailure.kind !== 'network' && visibleSendFailure.detail && (
+              <details className="mt-1 text-xs text-fw-text-muted">
+                <summary className="w-fit cursor-pointer hover:text-fw-text-strong">{t('timeline.notice.details')}</summary>
+                <p className="mt-1 whitespace-pre-wrap break-words">{visibleSendFailure.detail}</p>
+              </details>
+            )}
+          </div>
+        )}
         <div className="foxwarm-chat-composer-form-anchor relative">
           {showSlashCommandMenu && (
             <div className="absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex max-h-[min(20rem,calc(100vh-1rem))] flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-canvas" data-slash-command-overlay="true">
@@ -1619,13 +1078,17 @@ const ChatComposer = memo(function ChatComposer({
 
           <form
             onSubmit={handleSubmit}
+            aria-busy={sendState.sending || undefined}
             className={`foxwarm-chat-composer-form rounded-[30px] border border-fw-border/90 bg-fw-surface-sunken/75 shadow-[var(--foxwarm-panel-shadow)] backdrop-blur-[5px] transition focus-within:border-fw-border-strong focus-within:bg-fw-surface/92 dark:border-fw-border/90 dark:bg-fw-surface/70 dark:focus-within:border-fw-border-strong dark:focus-within:bg-fw-surface/92 ${
               isDragging ? 'border-fw-accent-border dark:border-fw-accent-border' : ''
             }`}
           >
         <input
+          ref={fileInputRef}
+          data-composer-file-input
           type="file"
-          id="file-upload"
+          tabIndex={-1}
+          aria-hidden="true"
           multiple
           onChange={(e) => {
             if (!recordingLockRef.current && e.target.files) {
@@ -1638,7 +1101,7 @@ const ChatComposer = memo(function ChatComposer({
         <ComposerAttachmentGrid key={sessionId}
           attachments={attachmentSegments}
           resolveFile={ref => getMessageAttachmentFile(sessionId, ref)}
-          disabled={loading || sessionMissing || recordingLocked}
+          disabled={unavailable || recordingLocked}
           onOpen={ref => editorRef.current?.openAttachment(ref)}
           onRemove={ref => editorRef.current?.removeAttachment(ref)}
         />
@@ -1646,11 +1109,15 @@ const ChatComposer = memo(function ChatComposer({
           ref={editorRef}
           draftId={sessionId}
           value={draft}
-          disabled={loading || sessionMissing || recordingLocked}
+          // Editing continues while a send is in flight; only Send waits for it, and the
+          // accepted send takes just its own content out of the draft.
+          disabled={unavailable || recordingLocked}
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
+            // Simple mode's paused notice already says why, without naming Agents.
+            : agentFrozen ? simple ? '' : t('composer.placeholder.frozen')
             : answersQuestion ? t('composer.placeholder.answer')
-            : mobileUi ? '' : t(webUiIdentityMode || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
+            : mobileUi ? '' : t(webUiIdentityMode || isMember() || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
             commitDraft(nextDraft)
             setDismissedSlashQuery(null)
@@ -1664,7 +1131,7 @@ const ChatComposer = memo(function ChatComposer({
             size: file.size,
           }))}
           resolveAttachmentFile={(ref) => getMessageAttachmentFile(sessionId, ref)}
-          onReattachFile={(ref, file) => setMessageAttachmentFile(sessionId, ref, file)}
+          onReattachFile={reattachFile}
           onCompositionPresenceChange={setPendingCompositionText}
           onCommandKeyDown={handleCommandKeyDownBridge}
         />
@@ -1673,22 +1140,23 @@ const ChatComposer = memo(function ChatComposer({
         {showAudioInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-audio-input-hint="true">{t('composer.audioUnsupported')}</div>}
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
-            <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto pb-0.5">
-              <label
-                htmlFor="file-upload"
-                onClick={(event) => { if (recordingLockRef.current) event.preventDefault() }}
-                className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse ${recordingLocked ? 'pointer-events-none opacity-50' : ''}`}
+            <div className="flex min-w-0 shrink-0 items-center gap-1 pb-0.5">
+              <button
+                type="button"
+                onClick={() => { if (!recordingLockRef.current) fileInputRef.current?.click() }}
+                disabled={recordingLocked}
+                className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
                 title={t('composer.attachFiles')}
                 aria-label={t('composer.attachFiles')}
               >
-                <Plus size={18} />
-              </label>
+                <Plus size={18} aria-hidden="true" />
+              </button>
               {asrAvailable && (
                 <button
                   type="button"
                   onClick={() => void handleRecordToggle()}
                   disabled={transcribingAudio}
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
+                  className={`foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
                   title={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                   aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                 >
@@ -1696,10 +1164,17 @@ const ChatComposer = memo(function ChatComposer({
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name: externalRuntimeLabel || '' })}>{externalRuntimeLabel} · {currentModelKey || t('composer.externalRuntime.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.externalRuntime.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
+            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <AcpModelPicker
+              key={sessionId}
+              name={externalRuntimeLabel || 'ACP'}
+              runtime={externalRuntime}
+              disabled={unavailable}
+              onChange={onChangeAcpSelection}
+            />}
             {!webUiIdentityMode && !simple && !isExternalRuntime(sessionRuntime) && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}
+              defaults={modelDefaults}
               currentModelKey={currentModelKey}
               sessionModel={sessionModel}
               defaultModelKey={defaultModelKey}
@@ -1730,14 +1205,15 @@ const ChatComposer = memo(function ChatComposer({
               sessionId={sessionId}
               currentNode={currentNode}
               disabled={sessionMissing}
+              compact={compactNodePicker}
               onChangeNode={onChangeNode}
             />}
           </div>
           {sendDeliveryChoices && !showStop && <button
             type="button"
-            disabled={sessionMissing || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            disabled={unavailable || recordingLocked || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
-            className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="foxwarm-composer-send-options foxwarm-touch-target foxwarm-touch-target-28 -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
             aria-expanded={!!sendMenuAnchor}
             aria-label={t('composer.delivery.options')}
@@ -1760,8 +1236,8 @@ const ChatComposer = memo(function ChatComposer({
               if (serializeComposerDraft(current).trim() || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
-            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
-            className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
+            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
+            className="foxwarm-composer-send-button foxwarm-touch-target foxwarm-touch-target-40 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()
               setSendMenuAnchor(event.currentTarget)

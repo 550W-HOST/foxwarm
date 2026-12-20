@@ -42,9 +42,9 @@ public sealed class ImagePipelineTests
         Assert.NotEqual(first["imageId"]!.ToString(), second["imageId"]!.ToString());
         Assert.Equal(bytes, await blobs.ReadAsync(first));
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), first["sha256"]!.ToString());
-        Assert.Throws<ImageInputException>(() => blobs.ResolveBlob("../other"));
+        Assert.Throws<ImageInputException>(() => blobs.BlobFile("../other"));
         await File.WriteAllBytesAsync(
-            blobs.ResolveBlob(first["blobId"]!.ToString()),
+            blobs.BlobFile(first["blobId"]!.ToString()),
             "wrong"u8.ToArray()
         );
         await Assert.ThrowsAsync<ImageInputException>(() => blobs.ReadAsync(first));

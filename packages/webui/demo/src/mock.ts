@@ -124,17 +124,17 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return { ...page, messages, firstSeq: messages.length ? seqOf(messages[0]) : undefined, lastSeq: messages.length ? seqOf(messages[messages.length - 1]) : undefined, hasMore: false }
   }
 
-  // The recording holds the default (tree) Sidebar; the Time and Flat modes are computed from
-  // its rows the way the server orders them. Phones open the Flat mode by default.
+  // The recording holds the Time (tree) Sidebar; the Flat mode is computed from its rows the
+  // way the server orders them. Phones open the Flat mode by default.
   const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
-  const listKey = (row: Json, activity: boolean) => [
+  const listKey = (row: Json) => [
     row.pinned ? 0 : 1,
     row.archived ? 1 : 0,
-    -(activity ? Math.max(row.lastMessageTime || 0, row.subtreeActivityTime || 0) : row.lastMessageTime || 0),
+    -(row.lastMessageTime || 0),
   ]
-  const byListKey = (activity: boolean) => (a: Json, b: Json) => {
-    const left = listKey(a, activity)
-    const right = listKey(b, activity)
+  const byListKey = (a: Json, b: Json) => {
+    const left = listKey(a)
+    const right = listKey(b)
     for (let index = 0; index < left.length; index++) if (left[index] !== right[index]) return left[index] - right[index]
     return compareIds(a.id, b.id)
   }
@@ -142,7 +142,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     const mode = params.get('mode')
     if (mode !== 'time' && mode !== 'flat-time') return null
     const recordedParams = new URLSearchParams(params)
-    recordedParams.set('mode', 'default')
+    recordedParams.set('mode', 'time')
     const sidebar = getIndex.get('/session-list/sidebar')
     let recorded = sidebar?.get(sortedQuery(recordedParams))
     if (!recorded) {
@@ -150,14 +150,10 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       recorded = sidebar?.get(sortedQuery(recordedParams))
     }
     if (!recorded || recorded.status !== 200) return null
+    if (mode === 'time') return recorded.body
     const limit = Number(params.get('limit')) || 50
-    if (mode === 'time') {
-      const sessions = [...recorded.body.sessions].sort(byListKey(true)).slice(0, limit)
-      const children = recorded.body.children.map((group: Json) => ({ ...group, sessions: [...group.sessions].sort(byListKey(true)) }))
-      return { ...recorded.body, mode, sessions, children }
-    }
     // Flat lists every Session at the top level by its own last message time.
-    const sessions = snapshot.sessions.map(id => snapshot.rows[id]).filter(Boolean).sort(byListKey(false)).slice(0, limit)
+    const sessions = snapshot.sessions.map(id => snapshot.rows[id]).filter(Boolean).sort(byListKey).slice(0, limit)
     return { ...recorded.body, mode, scope: 'flat', sessions, children: [], nextCursor: null }
   }
 
@@ -213,6 +209,8 @@ export function createDemoServer(snapshot: DemoSnapshot) {
   function answerGet(url: URL): Response {
     const path = url.pathname.slice(apiBase.length)
     if (path === '/auth/session') return json({ role: 'admin' })
+    if (path === '/auth/methods') return json({ providers: [] })
+    if (path === '/platform-usage') return json({}, 404)
     const recorded = getIndex.get(path)?.get(sortedQuery(url.searchParams))
     if (recorded) return json(recorded.body, recorded.status)
 
@@ -282,6 +280,8 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     if (path === '/history/search') return json({ error: 'History search is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     // Recorded usage depends on the visitor's current day, so the demo leaves the status bar Total out.
     if (path === '/usage') return json({ error: 'Usage is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
+    // The App probes Code's roots at startup; without an answer it keeps the master target, as file mode has.
+    if (path === '/vscode-web/fs/workspace-roots') return json({ error: 'Code is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     console.warn('[Foxwarm demo] No recorded answer for', `${path}${url.search}`)
     return json({ error: 'Not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 404)
   }

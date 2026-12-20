@@ -12,10 +12,11 @@ namespace Foxwarm.CliNode;
 internal sealed class NodeStdioHost(Stream input, Stream output)
 {
     internal const int FrameLimit = 72 * 1024 * 1024;
-    private static readonly string[] ServiceNames = ["vscode-fs", "vscode-git", "vscode-pty"];
+    private static readonly string[] ServiceNames = ["vscode-fs", "vscode-git", "vscode-pty", PortTunnelProtocol.Service];
     private readonly SemaphoreSlim writeGate = new(1, 1);
     private readonly object owner = new();
     private NodePtyService? pty;
+    private NodePortTunnel? tunnels;
 
     internal static async Task<int> Run(CancellationToken stop)
     {
@@ -64,6 +65,9 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
         {
             if (pty is not null)
                 pty.Connect(owner, detail => Send(Event("vscode-pty", detail)));
+            var served = Services();
+            if (served.ContainsKey(PortTunnelProtocol.Service))
+                tunnels = new NodePortTunnel(Send);
             await Send(new JsonObject { ["type"] = "node_stdio_ready", ["services"] = Services() });
             var reader = new NdjsonLineReader(input, FrameLimit);
             while (!stop.IsCancellationRequested)
@@ -79,10 +83,17 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
                     || type is not ("node_service_request" or "node_service_command")
                     || service is null
                     || !ServiceNames.Contains(service)
+                    || service == PortTunnelProtocol.Service && tunnels is null
                 )
                 {
                     Console.Error.WriteLine("Unsupported frame on the stdio service channel.");
                     return 2;
+                }
+                // Stream frames keep their arrival order; handling one only queues work.
+                if (type == "node_service_command" && service == PortTunnelProtocol.Service)
+                {
+                    tunnels!.Command(NodeServiceDispatch.Text(frame, "operation") ?? "", frame["args"] as JsonObject ?? new());
+                    continue;
                 }
                 // Terminal commands for one Node run in arrival order; everything else is concurrent.
                 var previous = service == "vscode-pty" ? previousPty : Task.CompletedTask;
@@ -93,7 +104,7 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
                         await previous;
                     }
                     catch (Exception) { }
-                    await NodeServiceDispatch.Dispatch(frame, pty, owner, Send);
+                    await NodeServiceDispatch.Dispatch(frame, pty, owner, Send, tunnels);
                 });
                 if (service == "vscode-pty")
                     previousPty = task;
@@ -119,6 +130,8 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
         finally
         {
             pty?.Disconnect(owner);
+            if (tunnels is not null)
+                await tunnels.DisposeAsync();
             Task[] pending;
             lock (dispatches)
                 pending = dispatches.ToArray();

@@ -9,6 +9,19 @@ namespace Foxwarm.Tests;
 public sealed partial class ProviderFileConsumerTests
 {
     [Fact]
+    public async Task Copy_reports_a_provider_conflict_without_writing()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        await f.Seed("target", [1]);
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "source"), "new");
+        var result = await f.Call("ctl", new() { ["command"] = $"node copy master source {f.Node} target" });
+        Assert.Contains("--overwrite", result.FailureMessage());
+        Assert.DoesNotContain(await f.Requests(), call => SessionWait.Text(call["request"]?["operation"]) == "write");
+    }
+
+    [Fact]
     public async Task Complete_source_reads_use_captured_target_cwd_not_display_previews_or_Main_path_joining()
     {
         if (!OperatingSystem.IsLinux())

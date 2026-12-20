@@ -24,6 +24,10 @@ internal sealed record ConcreteHostModel(
         HostModels.PositiveSetting(Configuration["maxOutput"], 32768, "maxOutput");
     internal string ProviderImageOutputFormat =>
         HostModels.Text(Configuration, "providerImageOutputFormat") ?? "webp";
+    internal int MaxRequestImageBytes =>
+        HostModels.Positive(Configuration["maxRequestImageBytes"], 24 * 1024 * 1024, "maxRequestImageBytes");
+    internal int MaxRequestImages =>
+        HostModels.Positive(Configuration["maxRequestImages"], 600, "maxRequestImages");
     internal bool ImageInput => !ModelRoutingFingerprint.False(Configuration["imageInput"]);
 
     // Unlike images, audio is opt-in: a wrong true is a hard provider rejection.
@@ -37,6 +41,37 @@ internal sealed record ConcreteHostModel(
     internal string? DisplayName { get; init; }
     internal ModelResolutionInfo? Resolution { get; init; }
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
+    internal bool IsPlatform { get; init; }
+    internal IReadOnlyList<string> MissingSecrets { get; init; } = [];
+
+    internal void RequireSecrets()
+    {
+        if (MissingSecrets.Count > 0)
+            throw new ModelPreparationException(
+                Foxwarm.Secrets.SecretUnavailableException.For("Model " + Key, MissingSecrets).Message
+            );
+    }
+
+    internal bool AllowsIdleCompaction(string sessionId)
+    {
+        if (Configuration["idleCompactSessions"] is not JsonArray selectors)
+            return true;
+        var agent = SessionIdentity.Agent(sessionId);
+        var agentSelector = agent + "/*";
+        foreach (var item in selectors)
+        {
+            var selector = SessionWait.Text(item);
+            if (
+                selector == "*"
+                || selector == sessionId
+                || selector == agentSelector
+                || selector == "*/main" && sessionId == SessionIdentity.Build(agent, "main")
+            )
+                return true;
+        }
+        return false;
+    }
+
     internal Uri BaseUri =>
         new(
             BaseUrl ?? throw new InvalidDataException("Selected model has no base URL."),
@@ -68,6 +103,8 @@ internal sealed partial class HostModels
         "contextLimit",
         "maxOutput",
         "providerImageOutputFormat",
+        "maxRequestImageBytes",
+        "maxRequestImages",
         "imageInput",
         "audioInput",
         "textRedaction",
@@ -77,6 +114,7 @@ internal sealed partial class HostModels
         "asyncCompact",
         "idleCompactMinutes",
         "idleCompactMinContextPercent",
+        "idleCompactSessions",
         "disallowEmptyResponse",
         "keepReasoningOnError",
         MessageEffort.Option,
@@ -90,6 +128,7 @@ internal sealed partial class HostModels
     private readonly string defaultKey = "";
     private readonly ModelConfiguration? owner;
     internal ModelConfiguration? ConfigurationOwner => owner;
+    internal PlatformBudget? PlatformBudget { get; set; }
     internal TextRedactionKnownLabels KnownLabels { get; private init; } =
         TextRedactionKnownLabels.Default;
     private IReadOnlyList<int> defaultRetryIntervals = DefaultRetryIntervalsMs;
@@ -98,23 +137,10 @@ internal sealed partial class HostModels
     internal double CompactThresholdFraction { get; private init; } = .85;
     internal double MemoryWarningThresholdFraction { get; private init; } = .15;
 
-    // Secret names referenced by a provider (or its legacy llm fallback key) that had no
-    // stored value when this catalog was resolved. Requests to those providers fail closed.
-    internal IReadOnlyDictionary<string, IReadOnlyList<string>> MissingSecrets { get; set; } =
-        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-
-    internal void RequireSecrets(ConcreteHostModel leaf)
-    {
-        if (MissingSecrets.TryGetValue(leaf.ProviderKey, out var names) && names.Count > 0)
-            throw new ModelPreparationException(
-                Foxwarm
-                    .Secrets.SecretUnavailableException.For(
-                        "Model provider " + leaf.ProviderKey,
-                        names
-                    )
-                    .Message
-            );
-    }
+    // Setup probes the provider default separately from its models. Platform connections
+    // are never copied into this tenant-facing lookup.
+    internal IReadOnlyDictionary<string, Connection> ProviderConnections { get; private init; } =
+        new Dictionary<string, Connection>(StringComparer.Ordinal);
 
     internal HostModels(ModelConfiguration owner)
     {
@@ -136,6 +162,8 @@ internal sealed partial class HostModels
 
     internal HostModels Capture() => owner?.Capture() ?? this;
 
+    internal Task<HostModels> CaptureAsync() => owner?.CaptureAsync() ?? Task.FromResult(this);
+
     internal IReadOnlyList<int> GetRetryIntervals(string key)
     {
         if (owner is not null)
@@ -146,6 +174,16 @@ internal sealed partial class HostModels
     }
 
     public string DefaultKey => owner is null ? defaultKey : Capture().DefaultKey;
+
+    // Session preferences belong to a captured catalog, never to a provider or route.
+    internal string? DefaultEffort { get; private init; }
+    internal string? DefaultChildModel { get; private init; }
+    internal string? DefaultChildEffort { get; private init; }
+
+    internal string? EffectiveEffort(ConcreteHostModel model, string? raw) =>
+        (raw ?? DefaultEffort) is { } requested && model.AllowedEfforts.Contains(requested)
+            ? requested
+            : model.DefaultEffort;
 
     public ConcreteHostModel Resolve(string? rawKey)
     {
@@ -206,20 +244,23 @@ internal sealed partial class HostModels
                 )
                 .ToArray()
             : Capture().Options;
+    internal IEnumerable<ConcreteHostModel> NonAliasOptions =>
+        Options.Where(model => model.ProviderType != "alias");
+
     internal IReadOnlyCollection<ConcreteHostModel> All =>
         owner is null ? entries.Values : Capture().All;
 
     public (
         ConcreteHostModel Model,
         string? RawModel,
-        string? RawEffort,
+        string? RequestedEffort,
         string? EffectiveEffort
     ) Select(SessionSnapshot snapshot) => Select(snapshot.AuthorityEnvelope);
 
     public (
         ConcreteHostModel Model,
         string? RawModel,
-        string? RawEffort,
+        string? RequestedEffort,
         string? EffectiveEffort
     ) Select(JsonObject envelope)
     {
@@ -228,11 +269,7 @@ internal sealed partial class HostModels
         var rawModel = SessionWait.Text(envelope["model"]);
         var rawEffort = SessionWait.Text(envelope["effort"]);
         var model = Resolve(rawModel);
-        var effective =
-            rawEffort is not null && model.AllowedEfforts.Contains(rawEffort)
-                ? rawEffort
-                : model.DefaultEffort;
-        return (model, rawModel, rawEffort, effective);
+        return (model, rawModel, rawEffort ?? DefaultEffort, EffectiveEffort(model, rawEffort));
     }
 
     // Explicit dependency injection for low-level host tests, not a runtime file format.
@@ -319,10 +356,21 @@ internal sealed partial class HostModels
     internal static HostModels Parse(
         JsonObject root,
         JsonObject app,
-        KnownModels? knownModels = null
+        KnownModels? knownModels = null,
+        PlatformModels? platform = null,
+        Func<string, string?>? lookupSecret = null,
+        bool install = false
     )
     {
         var known = knownModels ?? KnownModels.Default;
+        // Resolve a shared provider credential once for the whole captured catalog.
+        if (lookupSecret is { } lookup)
+        {
+            var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+            lookupSecret = name => values.TryGetValue(name, out var value)
+                ? value
+                : values[name] = lookup(name);
+        }
         Foxwarm.Secrets.SecretReferences.Validate(
             root,
             Foxwarm.Secrets.SecretSinks.Models,
@@ -333,10 +381,13 @@ internal sealed partial class HostModels
             throw new InvalidDataException(
                 "Expected root providers (preferred) or legacy models object in models config."
             );
-        var models = new Dictionary<string, ConcreteHostModel>(StringComparer.Ordinal);
+        // Platform leaves were resolved at deployment startup with no tenant app, defaults or secrets.
+        var models = platform?.TenantEntries(root, install) ?? new Dictionary<string, ConcreteHostModel>(StringComparer.Ordinal);
         var display = new List<string>();
+        var platformProviders = platform?.Catalog.Options.Select(leaf => leaf.ProviderKey).ToHashSet(StringComparer.Ordinal);
         var virtuals = new List<(string Key, JsonObject Config)>();
         var aliases = new List<(string Key, string Target)>();
+        var connections = new Dictionary<string, Connection>(StringComparer.Ordinal);
         var rawLeaves = new List<RawLeafSpec>();
         var rawLeavesByKey = new Dictionary<string, RawLeafSpec>(StringComparer.Ordinal);
         var llm = app["llm"] as JsonObject ?? new JsonObject();
@@ -399,6 +450,9 @@ internal sealed partial class HostModels
             var wsSettings = (
                 type == "openai-ws" ? wsDefaults : ResponsesWsSettings.Default
             ).Overlay(provider, type);
+            connections[providerKey] = ResolveConnection(
+                provider, null, type, declaredService, llm, known, lookupSecret
+            );
             var members = Members(provider);
             if (members.Length > 0 && provider.ContainsKey("pricing"))
                 throw new InvalidDataException(
@@ -525,16 +579,18 @@ internal sealed partial class HostModels
         {
             var visiting = new HashSet<string>(StringComparer.Ordinal) { spec.Key };
             var match = ResolveKnownMatch(spec, visiting);
-            var leaf = Build(spec, match, known, defaults, llm);
+            var leaf = Build(spec, match, known, defaults, llm, lookupSecret);
             models[spec.Key] = leaf;
             // The bare provider key of a single-model provider stays a lookup alias; the
             // provider-qualified key is the one listed and reported.
-            if (spec.SingleModelAlias)
+            if (spec.SingleModelAlias && platform?.Catalog.Contains(spec.ProviderKey) != true && platformProviders?.Contains(spec.ProviderKey) != true)
                 models[spec.ProviderKey] = leaf;
         }
         // A string alias selects its target leaf: the same entry, without routing or settings of
         // its own. Virtual targets below may name it and resolve to that leaf.
         var aliasKeys = aliases.Select(alias => alias.Key).ToHashSet(StringComparer.Ordinal);
+        if (platform is not null)
+            aliasKeys.UnionWith(platform.Catalog.namedAliases);
         foreach (var (key, target) in aliases)
         {
             if (
@@ -629,20 +685,38 @@ internal sealed partial class HostModels
         var compatibility = ModelHistoryCompatibility.Build(models);
         foreach (var key in models.Keys.ToArray())
             models[key] = models[key] with { HistoryCompatibility = compatibility };
-        var ordered = source
+        var ordered = (platform?.Catalog.displayKeys ?? []).Concat(source
             .SelectMany(provider =>
                 display.Where(key =>
                     (aliasKeys.Contains(key) ? key : models[key].ProviderKey) == provider.Key
                 )
-            )
+            ))
             .ToArray();
-        var requested = SessionWait.Text(root["default"]);
+        var requested = platform is null ? SessionWait.Text(root["default"]) : Text(root, "default") ?? platform.Catalog.DefaultKey;
         var selected =
             requested is not null && aliasKeys.Contains(requested) ? requested
             : requested is not null && models.TryGetValue(requested, out var named) ? named.Key
             : ordered.FirstOrDefault() ?? requested ?? "";
+        string? EffortPreference(string field)
+        {
+            if (!root.ContainsKey(field))
+                return null;
+            if (Text(root, field) is { } value && Efforts.Contains(value))
+                return value;
+            throw new InvalidDataException(field + " must be a canonical effort string.");
+        }
+        // A retired platform or local model must not prevent loading the remaining catalog.
+        var child = Text(root, "defaultChildModel")?.Trim();
+        if (child is null || !models.TryGetValue(child, out var childEntry))
+            child = null;
+        else if (!aliasKeys.Contains(child))
+            child = childEntry.Key;
         return new HostModels(selected, models, ordered, aliasKeys)
         {
+            DefaultEffort = EffortPreference("defaultEffort"),
+            DefaultChildModel = child,
+            DefaultChildEffort = EffortPreference("defaultChildEffort"),
+            ProviderConnections = connections,
             KnownLabels = TextRedactionKnownLabels.FromDefaults(defaults),
             defaultRetryIntervals = ReadRetryIntervals(defaults),
             PresentationContextLimit = PositiveSetting(
@@ -656,6 +730,16 @@ internal sealed partial class HostModels
             MemoryWarningThresholdFraction =
                 SessionWait.Number(llm["memoryWarningThresholdPercent"]) ?? .15,
         };
+    }
+
+    // Report only when loading a catalog, never while previewing drafts or rebuilding leaves.
+    internal void LogPricingWarnings()
+    {
+        foreach (var (key, model) in Entries)
+            if (key == model.Key && !model.IsPlatform && model.Resolution?.IgnoredPricingFields is { Count: > 0 } fields)
+                Console.Error.WriteLine(
+                    $"Warning: model {key} ignores unknown pricing fields: {string.Join(", ", fields)}.".ReplaceLineEndings(" ")
+                );
     }
 
     // Model entries of a concrete provider: `models`, or the singular `model` alias.
@@ -707,10 +791,11 @@ internal sealed partial class HostModels
     internal static string? Text(JsonObject data, string key) =>
         SessionWait.Text(data[key]) is { Length: > 0 } value ? value : null;
 
-    internal static double PositiveSetting(JsonNode? data, double fallback, string label)
+    internal static double PositiveSetting(JsonNode? data, double fallback, string label) =>
+        data is null ? fallback : PositiveSetting(data, label);
+
+    internal static double PositiveSetting(JsonNode? data, string label)
     {
-        if (data is null)
-            return fallback;
         var number = SessionWait.Number(data);
         return
             number is > 0

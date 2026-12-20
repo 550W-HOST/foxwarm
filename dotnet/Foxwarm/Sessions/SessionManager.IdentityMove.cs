@@ -39,8 +39,8 @@ internal sealed partial class SessionManager
     private volatile bool identityStartupComplete;
     private SessionIdentityMoveRecord? unresolvedIdentityMove;
     internal Func<string, string, Task>? BeforeIdentityStage { get; set; }
-    internal string ArchiveDatabase => Path.Combine(root, "state", "archive-store.sqlite");
-    private SessionIdentityMoveJournal IdentityJournal => new(root);
+    // The SQLite Archive file: read by the activity index, which still opens it directly, and by tests.
+    internal string ArchiveDatabase => ((SqliteArchiveStore)Storage.Archive).DatabasePath;
 
     internal WorkspaceTools IdentityWorkspace(
         SessionOwner owner,
@@ -55,14 +55,7 @@ internal sealed partial class SessionManager
             node == "master"
                 ? capturedCwd ?? (useLiveCwd && live.Node == "master" ? live.Cwd : null)
                 : null;
-        return new(
-            agents.AgentDirectory(owner.Agent),
-            pendingWrites,
-            owner.Id,
-            owner.Agent,
-            owner,
-            cwd
-        );
+        return AgentWorkspace(owner.Agent, pendingWrites, owner.Id, owner, cwd);
     }
 
     internal bool SameAdmittedLifetime(string first, string second)
@@ -190,7 +183,8 @@ internal sealed partial class SessionManager
         var input = SessionGoal.Trim(OptionalString(args, "sessionId") ?? caller.Id);
         if (input.Length == 0)
             input = caller.Id;
-        var owner = await RequiredAsync(input, token);
+        using var use = await UseRequiredAsync(input, token);
+        var owner = use.Owner;
         var old = owner.Id;
         var name = OptionalString(args, "newSessionId");
         var agentName = OptionalString(args, "newAgentName");
@@ -203,6 +197,9 @@ internal sealed partial class SessionManager
         var targetAgent =
             SessionCreationDefaults.MoveTargetAgent(agentName, create, owner.Agent)
             ?? throw new InvalidDataException("newAgentName is required when creating an Agent.");
+        // Before any revocation, stop or intent: the new Agent's name must be one it can have.
+        if (create)
+            AgentCatalog.ValidateNewName(targetAgent);
         if (purpose == IdentityMovePurpose.MoveSession && creator is not null)
             agents.RequireSessionTarget(creator.Agent, owner.Agent);
         if (
@@ -240,16 +237,12 @@ internal sealed partial class SessionManager
             throw new InvalidDataException("Destination Agent does not exist.");
         if (
             create
-            && (agents.Exists(targetAgent) || Directory.Exists(agents.SourceDirectory(targetAgent)))
+            && (agents.Exists(targetAgent) || agents.DirectoryReserved(targetAgent))
         )
             throw new InvalidDataException(
                 "Destination Agent already exists or its directory is reserved."
             );
-        ValidateExecutionEnvironment(
-            owner.Entry.Snapshot().AuthorityEnvelope,
-            agents.SourceDirectory(targetAgent),
-            Directory.GetCurrentDirectory()
-        );
+        ValidateExecutionEnvironment(owner.Entry.Snapshot().AuthorityEnvelope, "", "");
         var app = models.ConfigurationOwner?.AppConfiguration;
         if (
             SessionCatalog.Flag(
@@ -298,7 +291,7 @@ internal sealed partial class SessionManager
             }
             await targetCreation.WaitAsync(token);
             targetHeld = true;
-            if (IdentityJournal.Read() is not null)
+            if (Storage.Identities.ReadPendingMove() is not null)
                 throw new InvalidOperationException(
                     "A pending identity move requires recovery before another move can start."
                 );
@@ -307,8 +300,7 @@ internal sealed partial class SessionManager
                 create
                 && (
                     agents.Exists(targetAgent)
-                    || Directory.Exists(agents.SourceDirectory(targetAgent))
-                    || File.Exists(agents.SourceDirectory(targetAgent))
+                    || agents.DirectoryReserved(targetAgent)
                 )
             )
                 throw new InvalidDataException(
@@ -321,7 +313,7 @@ internal sealed partial class SessionManager
                 );
             if (await IdReservedAsync(target))
                 throw new InvalidDataException("Target Session ID is already reserved.");
-            archiveIdentities.ValidateRename(old, target);
+            Storage.Identities.ValidateRename(old, target);
             deletionChannels.ValidateIdentityAuthority();
             if (ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
             {
@@ -349,7 +341,7 @@ internal sealed partial class SessionManager
                 create ? targetAgent : null,
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 OwnedAgentPreparation: create ? ".create-" + Guid.NewGuid().ToString("N") : null,
-                PreviousAgentMetadata: create ? AgentMetadata[targetAgent] as JsonObject : null
+                PreviousAgentMetadata: create ? AgentMetadataSnapshot[targetAgent] as JsonObject : null
             );
             var children = Catalog
                 .IdentityChildren(old)
@@ -411,10 +403,10 @@ internal sealed partial class SessionManager
                 ownedAgentCreation!.Release();
             identityMoveGate.Release();
         }
-        return FinishMoveParent(owner, result, previousParent, parentProvided, parent);
+        return await FinishMoveParentAsync(owner, result, previousParent, parentProvided, parent);
     }
 
-    private JsonObject FinishMoveParent(
+    private async Task<JsonObject> FinishMoveParentAsync(
         SessionOwner owner,
         JsonObject result,
         string? previousParent,
@@ -429,7 +421,7 @@ internal sealed partial class SessionManager
             result["requestedParentSessionId"] = parent;
             try
             {
-                ChangePresentation(catalog => catalog.SetParent(owner.Id, parent));
+                await ChangePresentationAsync(catalog => catalog.SetParentAsync(owner.Id, parent));
             }
             catch (Exception error)
             {
@@ -450,6 +442,7 @@ internal sealed partial class SessionManager
         await Vector.WaitForInitializationAsync();
         var owner = operation.Owner;
         var record = operation.Record;
+        var binding = owner.Entry.WithState(state => state.AuthorityEnvelope["acpBinding"]?.DeepClone());
         var aliases = record
             .OldAliases.Concat([record.OldId, input])
             .Where(id => id != record.NewId)
@@ -474,7 +467,7 @@ internal sealed partial class SessionManager
         unresolvedIdentityMove = record;
         try
         {
-            IdentityJournal.Write(record);
+            Storage.Identities.WritePendingMove(record);
             if (record.OwnsAgent)
             {
                 await IdentityStageAsync(operation, "before-agent-copy");
@@ -492,7 +485,7 @@ internal sealed partial class SessionManager
                     }
                 );
                 if (copyMemory)
-                    agents.CopyIdentityMemory(record.OldAgent, record.OwnedAgent!);
+                    await agents.CopyIdentityMemoryAsync(record.OldAgent, record.OwnedAgent!);
                 await IdentityStageAsync(operation, "after-agent-copy");
             }
             await owner.Entry.SaveLane.MutateIdentityAsync(async () =>
@@ -502,7 +495,7 @@ internal sealed partial class SessionManager
                 await IdentityStageAsync(operation, "before-mutation");
                 mutated = true;
                 details["stage"] = "paths";
-                IdentityJournal.MoveArtifacts(
+                Storage.Identities.MoveArtifacts(
                     record.OldId,
                     record.NewId,
                     record.Version,
@@ -510,13 +503,15 @@ internal sealed partial class SessionManager
                 );
                 details["pathsMoved"] = true;
                 details["stage"] = "archive";
-                SqliteArchiveIdentityMove.Rename(ArchiveDatabase, record.OldId, record.NewId);
+                Storage.Archive.RenameIdentity(record.OldId, record.NewId);
                 details["archiveMoved"] = true;
                 vectorMoved = true;
                 await Vector.RenameAsync(record.OldId, record.NewId);
                 RebindIdentityOwner(owner, record.NewId, record.TargetAgent);
                 owner.Entry.WithState(state =>
                 {
+                    if (record.OldAgent != record.TargetAgent)
+                        state.AuthorityEnvelope.Remove("acpBinding");
                     state.AuthorityEnvelope["aliases"] = new JsonArray(
                         aliases.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
                     );
@@ -543,13 +538,13 @@ internal sealed partial class SessionManager
                 details["channelsMoved"] = true;
                 record = record with { Phase = "finishing" };
                 operation.Record = record;
-                IdentityJournal.Write(record);
+                Storage.Identities.WritePendingMove(record);
                 unresolvedIdentityMove = record;
                 await IdentityStageAsync(operation, "before-alias-commit");
                 details["stage"] = "alias";
                 try
                 {
-                    await archiveIdentities.CommitRenameAsync(record.OldId, record.NewId);
+                    await Storage.Identities.CommitRenameAsync(record.OldId, record.NewId);
                 }
                 catch (ArchiveIdentityCommittedException)
                 {
@@ -564,7 +559,7 @@ internal sealed partial class SessionManager
                         record.OwnedAgent!,
                         record.OwnedAgentPreparation
                     );
-                IdentityJournal.Clear();
+                Storage.Identities.ClearPendingMove();
                 unresolvedIdentityMove = null;
             });
         }
@@ -593,7 +588,7 @@ internal sealed partial class SessionManager
             try
             {
                 record = record with { Phase = "rolling-back" };
-                IdentityJournal.Write(record);
+                Storage.Identities.WritePendingMove(record);
                 unresolvedIdentityMove = record;
             }
             catch (Exception error)
@@ -620,15 +615,11 @@ internal sealed partial class SessionManager
                     await Attempt(async () =>
                     {
                         await IdentityStageAsync(operation, "reverse-archive");
-                        SqliteArchiveIdentityMove.Rename(
-                            ArchiveDatabase,
-                            record.NewId,
-                            record.OldId
-                        );
+                        Storage.Archive.RenameIdentity(record.NewId, record.OldId);
                     });
                     await Attempt(() =>
                     {
-                        IdentityJournal.MoveArtifacts(
+                        Storage.Identities.MoveArtifacts(
                             record.NewId,
                             record.OldId,
                             record.Version,
@@ -640,12 +631,15 @@ internal sealed partial class SessionManager
                     {
                         RebindIdentityOwner(owner, record.OldId, record.OldAgent);
                         owner.Entry.WithState(state =>
+                        {
+                            if (binding is not null)
+                                state.AuthorityEnvelope["acpBinding"] = binding;
                             state.AuthorityEnvelope["aliases"] = new JsonArray(
                                 record
                                     .OldAliases.Select(id => (JsonNode?)JsonValue.Create(id))
                                     .ToArray()
-                            )
-                        );
+                            );
+                        });
                         return Task.CompletedTask;
                     });
                     await Attempt(() =>
@@ -679,7 +673,7 @@ internal sealed partial class SessionManager
                 {
                     if (record.OwnsAgent)
                         await RemoveMoveOwnedAgentAsync(record);
-                    IdentityJournal.Clear();
+                    Storage.Identities.ClearPendingMove();
                     unresolvedIdentityMove = null;
                 }
                 catch (Exception error)
@@ -709,9 +703,9 @@ internal sealed partial class SessionManager
                 }
                 if (record.OwnsAgent)
                 {
-                    details["targetAgentDirectory"] = agents.SourceDirectory(record.OwnedAgent!);
+                    details["targetAgentDirectory"] = agents.FolderLocation(record.OwnedAgent!);
                     details["agentMetadataPath"] = Path.Combine(root, "state", "agents.json");
-                    if (record.OwnedAgentPreparation is not null)
+                    if (record.OwnedAgentPreparation is not null && agents.PhysicalFolders)
                         details["agentPreparationDirectory"] = agents.PreparationPath(
                             record.OwnedAgentPreparation
                         );
@@ -753,6 +747,7 @@ internal sealed partial class SessionManager
         try
         {
             Catalog.NotifyIdentityChanged();
+            await PendingBindingChecks().ConfigureAwait(false);
             owner.PublishStateChanged();
         }
         catch (Exception error)

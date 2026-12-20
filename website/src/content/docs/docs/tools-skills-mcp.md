@@ -22,11 +22,38 @@ You can inspect Skills with:
 /skill load <skill>
 ```
 
-Or ask the agent to load the relevant Skill. The bundled `about-foxwarm` Skill introduces the system; `mcp-management` covers outbound/inbound connections and explicit instance replies; `access-control` covers entry identities, scoped WebUI access, and concrete tool policy; `agent-management` covers Agent lifecycle, memory, inheritance, and Node isolation binding; `node-setup` covers Node pairing. Loading a Skill does not grant tools or change operating-system permissions.
+Or ask the agent to load the relevant Skill. In the WebUI (Full mode), **Management › Agents** › an Agent › **Skills** shows every skill the Agent can use.
+
+The bundled `about-foxwarm` Skill introduces the system; `mcp-management` covers outbound/inbound connections and explicit instance replies; `access-control` covers entry identities, scoped WebUI access, and concrete tool policy; `agent-management` covers Agent lifecycle, memory, inheritance, and Node isolation binding; `node-setup` covers Node pairing. Loading a Skill does not grant tools or change operating-system permissions.
+
+## Where skills come from
+
+An Agent finds skills in four places, in this order:
+
+1. **Its own skills**, in `agents/<agent>/skills/`.
+2. **Inherited skills**, from the Agents whose memory it [inherits](/docs/agents-sessions-memory/#sharing-memory-between-agents), nearest first.
+3. **Shared skills**, available to every Agent of the installation.
+4. **Built-in skills** that come with Foxwarm.
+
+When two places have a skill with the same name, the first one wins. So an Agent's own skill replaces a shared one of the same name, and a shared skill can replace a built-in one. The Agent's [rules](/docs/access-control/) still decide whether it may load or run a skill.
+
+### Shared skills
+
+Shared skills live in the `@skills` folder in the Agents directory, next to `00_SYSTEM.local.md` (`foxwarm-data/agents/@skills/` by default), one subfolder per skill with its `SKILL.md`. `@skills` can't be used as an Agent name. Exporting a single Agent doesn't include shared skills; a backup of the whole data directory does.
+
+The **Skills** tab of each Agent in **Management › Agents** shows its skills in the groups above, with the Agent's own first, and marks a skill that another one overrides. **New skill** creates a skill in the Agent or under **Shared**; **Open** opens a skill in Code.
+
+An agent can suggest a change to a shared skill, but can't make it directly:
+
+```text
+ctl skill propose <skill> <path> (--content @text | --edits @edits) --reason @reason
+```
+
+`--content` creates a new file and `--edits` changes an existing one. To change an existing shared skill this way, the Session must be allowed to load it. The proposal waits under **Proposals** at the top of the sidebar until an administrator accepts or rejects it; nothing changes before that.
 
 ## Connect an MCP tool server
 
-Foxwarm supports stdio, Streamable HTTP, and SSE servers. Load the `mcp-management` Skill and ask the agent to configure the server using Foxwarm's MCP management tools. For example:
+Foxwarm supports stdio, Streamable HTTP, and SSE servers. In Full mode or from Simple mode's **Model settings**, open **Management › MCP** and choose **Add server** to enter a server's name, transport, URL and authentication. You can also load the `mcp-management` Skill and ask the agent to configure the server using Foxwarm's MCP management tools. For example:
 
 > Add an MCP server named project-tools using Streamable HTTP at my server's MCP URL. Then list the tools it exposes.
 

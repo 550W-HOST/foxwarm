@@ -8,13 +8,25 @@ namespace Foxwarm.ToolScript;
 
 internal sealed partial class MainToolScript : IAsyncDisposable
 {
-    private readonly ToolScriptRunStore store;
+    private readonly IToolScriptRunStore store;
+
+    /// <summary>
+    /// Admission of one Monty process (the tenant's ToolScript limit); null admits at once.
+    /// </summary>
+    internal Func<bool, CancellationToken, ValueTask<IDisposable>>? AdmitWorker { get; set; }
+    internal Action<int>? WorkerStarted { get; set; }
+    internal Func<CancellationToken, ValueTask<IDisposable>>? AdmitProcess { get; set; }
+
+    // Runs after a worker's disposal; a test makes that disposal fail.
+    internal Func<Task>? WorkerDisposedForTest { get; set; }
     private readonly string binary;
     private readonly ConcurrentDictionary<string, ActiveRun> active = new(StringComparer.Ordinal);
     private volatile bool closing;
     private readonly HashSet<TaskCompletionSource> activities = [];
     private readonly object gate = new();
-    internal ToolScriptRunStore Store => store;
+    internal IToolScriptRunStore Store => store;
+
+    internal bool HasActiveRuns => !active.IsEmpty;
 
     private sealed class ActiveRun : IDisposable
     {
@@ -84,8 +96,11 @@ internal sealed partial class MainToolScript : IAsyncDisposable
     }
 
     internal MainToolScript(string root, string? binary = null)
+        : this(new ToolScriptRunStore(root), binary) { }
+
+    internal MainToolScript(IToolScriptRunStore store, string? binary = null)
     {
-        store = new(root);
+        this.store = store;
         this.binary = Path.GetFullPath(
             binary
                 ?? Path.Combine(

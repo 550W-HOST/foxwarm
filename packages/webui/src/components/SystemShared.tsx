@@ -72,7 +72,7 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
       className={`flex shrink-0 items-center rounded-lg transition-colors hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${global ? 'gap-3 px-3 py-1.5 text-left' : 'h-8 w-8 justify-center'}`}>
       <span aria-hidden="true" className={`${global ? 'h-8 w-8' : 'h-5 w-5'} shrink-0 rounded-full ring-1 ring-inset ring-fw-border/30`} style={{ background: total ? `conic-gradient(var(--foxwarm-color-text-subtle) 0% ${cached}%, var(--foxwarm-color-accent) ${cached}% ${inputEnd}%, var(--foxwarm-color-special) ${inputEnd}% 100%)` : 'var(--foxwarm-color-border)' }} />
       {global ? <>
-        <span className="flex flex-col gap-0.5"><span className="text-[10px] font-medium tracking-wide text-fw-text-muted">{t('system.usagePie.turns')}</span><strong className="text-lg font-semibold leading-none tabular-nums text-fw-text-strong">{usage ? usageNumber(total) : '—'}</strong></span>
+        <span className="flex flex-col gap-0.5"><span className="text-[10px] font-medium tracking-wide text-fw-text-muted">{t('system.usagePie.conversationTokens')}</span><strong className="text-lg font-semibold leading-none tabular-nums text-fw-text-strong">{usage ? usageNumber(total) : '—'}</strong></span>
         <ChevronRight aria-hidden="true" className={`ml-1 h-3.5 w-3.5 text-fw-text-muted transition-transform ${open ? '-rotate-90' : 'rotate-90'}`} />
       </> : null}
     </button>
@@ -85,7 +85,7 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
 }
 
 /** Owns a list's reload generation on the shared realtime connection. */
-export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timers-changed' | 'webhooks-changed') {
+export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timers-changed' | 'webhooks-changed', enabled = true) {
   const [rows, setRows] = useState<T[]>([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
@@ -104,6 +104,7 @@ export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timer
     }
   }, [load])
   useEffect(() => {
+    if (!enabled) return
     setLoaded(false)
     void reload()
     let pending: number | null = null
@@ -122,7 +123,7 @@ export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timer
       unsubscribe()
       generation.current++
     }
-  }, [reload, eventType])
+  }, [enabled, reload, eventType])
   return { rows, setRows, loaded, error, reload }
 }
 
@@ -150,4 +151,5 @@ export const SystemInspectorField = ({ label, children, mono = false }: { label:
 )
 
 export const SYSTEM_INSPECTOR_SECTION_CLASS = 'mt-4 border-t border-fw-border-muted pt-4'
-export const SYSTEM_INSPECTOR_HEADING_CLASS = 'text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'
+/** An inspector sub-section title: the `inspector` level of SectionHeading, for plain `<h3>`s. */
+export const SYSTEM_INSPECTOR_HEADING_CLASS = 'text-fw-control font-semibold text-fw-text-strong'

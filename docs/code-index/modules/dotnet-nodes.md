@@ -13,6 +13,7 @@ Main-owned [authorization forests](../behaviors/nodes-workspaces-and-permissions
 - [Node development workflow](../units/node-development-workflow.md) — portable provisioning, source/material transfer, Task-linked assignment, committed/evidence-only delivery and explicit release example.
 - [Native-aware Node bootstrap](../units/native-node-bootstrap.md) — generated platform selection, state/service paths and public download channel.
 - [.NET CLI Node](../units/dotnet-cli-node.md) — separate authenticated file/exec, fixed Code/optional terminal services, loopback trigger and Session client API executable.
+- [Temporary ACP workspace Nodes](../units/acp-agent.md#temporary-execution-authority) — editor-local execution and stdio MCP over an authenticated project attachment.
 - [.NET Node core library](../units/dotnet-node-core.md) — the embeddable Node core under the CLI and other host executables, and its host options.
 - [Node app shared layer](../units/node-app-shared.md) — the UI-neutral layer of the Foxwarm Node desktop apps: pairing links, settings, connection-state presentation, en/zh-CN strings and the controller over the Node core.
 - [Foxwarm Node for Windows](../units/node-app-windows.md) — the NativeAOT tray app, its Windows integration, per-user installer and qualification.
@@ -27,6 +28,7 @@ Main-owned [authorization forests](../behaviors/nodes-workspaces-and-permissions
 - [External Shell HTTP exec transport](../units/external-shell-http.md)
 - [External Node trust and ordinary tools](../units/external-nodes.md)
 - [External Node Code service transport](../units/external-node-services.md)
+- [Node HTTP previews](../units/node-previews.md) — `port-tunnel`, the preview proxy, hostnames, grants and the port tools.
 - [External Node file consumers](../units/external-node-files.md)
 - [External exec authority and Node Session events](../units/remote-exec.md)
 - [Unified tools and Session tool execution](../units/tools-registry.md)

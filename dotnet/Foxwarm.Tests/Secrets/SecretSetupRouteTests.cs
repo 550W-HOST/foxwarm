@@ -105,10 +105,11 @@ public sealed class SecretSetupRouteTests
         Assert.Contains("PAIRING_TOKEN", output);
         Assert.Equal(tokenFile, info["pairingTokenFile"]!.GetValue<string>());
         Assert.Equal(pairing + "\n", await File.ReadAllTextAsync(tokenFile));
-        Assert.Equal(
-            UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            File.GetUnixFileMode(tokenFile)
-        );
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                File.GetUnixFileMode(tokenFile)
+            );
         await Assert.ThrowsAsync<IOException>(() =>
             manager.NodeBootstrapInfoAsync(
                 new JsonObject { ["filePath"] = tokenFile },

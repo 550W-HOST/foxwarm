@@ -14,6 +14,16 @@ public sealed partial class SessionSaveLane
     private readonly object laneGate = new();
     private Task tail = Task.CompletedTask;
     private bool retired;
+
+    internal Task AcceptedSaves
+    {
+        get
+        {
+            lock (laneGate)
+                return tail;
+        }
+    }
+    private long enqueued;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<
         Exception,
         object
@@ -63,6 +73,31 @@ public sealed partial class SessionSaveLane
         this.entry = entry;
         this.store = store;
         this.migrateGoal = migrateGoal;
+    }
+
+    /// <summary>Operations accepted so far; idle release compares it before and after.</summary>
+    internal long EnqueuedOperations
+    {
+        get
+        {
+            lock (laneGate)
+                return enqueued;
+        }
+    }
+
+    /// <summary>
+    /// Retires an idle lane synchronously: no operation is pending and none was accepted since
+    /// <paramref name="observed"/>. Later operations fail as on deletion retirement.
+    /// </summary>
+    internal bool TryRetireIdle(long observed)
+    {
+        lock (laneGate)
+        {
+            if (retired || enqueued != observed || !tail.IsCompleted)
+                return false;
+            retired = true;
+            return true;
+        }
     }
 
     private async Task<(SessionSnapshot Snapshot, Action<SessionState> Publish)> PrepareGoalAsync(
@@ -116,19 +151,32 @@ public sealed partial class SessionSaveLane
     }
 
     /// <summary>Persist one owner snapshot before a model request; no request is sent on failure.</summary>
-    public Task CommitMemorySnapshotAsync(string snapshot) =>
+    // `profile` is the hosted profile the snapshot was built under (AgentMemory.Profile); file
+    // mode passes none and records none. `webSearch` is the capability it was built for; none
+    // (an external runtime) records none.
+    public Task CommitMemorySnapshotAsync(
+        string snapshot,
+        string? profile = null,
+        bool? webSearch = null
+    ) =>
         EnqueueOperationAsync(async () =>
         {
+            void Record(JsonObject envelope)
+            {
+                envelope["persistentMemorySnapshot"] = snapshot;
+                if (profile is not null)
+                    envelope[AgentMemory.ProfileKey] = profile;
+                AgentMemory.RecordWebSearch(envelope, webSearch);
+            }
             var staged = entry.WithState(state =>
             {
                 var next = state.Snapshot();
                 var envelope = (JsonObject)next.AuthorityEnvelope.DeepClone();
-                envelope["persistentMemorySnapshot"] = snapshot;
+                Record(envelope);
                 return next with { AuthorityEnvelope = envelope };
             });
             staged = await PrepareGoalOnlyAsync(staged).ConfigureAwait(false);
-            void Publish(SessionState state) =>
-                state.AuthorityEnvelope["persistentMemorySnapshot"] = snapshot;
+            void Publish(SessionState state) => Record(state.AuthorityEnvelope);
             try
             {
                 await store.CommitAsync(staged, SaveKind.Strict).ConfigureAwait(false);
@@ -223,6 +271,41 @@ public sealed partial class SessionSaveLane
             "exec-completion:" + execId
         );
 
+    // Roll the history and its membership in the same staged save and hot publication as the
+    // append. A slide changes storage only; existing history versions and seqs remain valid.
+    private (SessionSnapshot Snapshot, Action<SessionState> Publish) PrepareHistory(
+        SessionSnapshot snapshot,
+        Action<SessionState> publish,
+        int committed
+    )
+    {
+        if (
+            snapshot.History.Count < AcpHistory.RollAt
+            || store is not ISessionAuthority authority
+            || !ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+        )
+            return (snapshot, publish);
+        var submitted = entry.WithState(state =>
+            SessionWait.Number(state.AuthorityEnvelope["externalRuntime"]?["submittedThroughSeq"])
+            ?? 0
+        );
+        var rolled = AcpHistory.Roll(snapshot, authority.Archive, committed, submitted);
+        if (ReferenceEquals(snapshot, rolled))
+            return (snapshot, publish);
+        return (
+            rolled,
+            state =>
+            {
+                publish(state);
+                state.History.Reset(rolled.History);
+                state.Meta["messageCount"] = rolled.History.Count;
+                AcpHistory.Publish(rolled.AuthorityEnvelope, state);
+                if (rolled.AuthorityEnvelope["vectorIndexPosition"] is { } position)
+                    state.AuthorityEnvelope["vectorIndexPosition"] = position.DeepClone();
+            }
+        );
+    }
+
     private Task CommitCanonicalAppendCoreAsync(
         Func<SessionState, CanonicalAppendPreparation> prepare,
         CancellationToken cancellationToken = default
@@ -238,6 +321,7 @@ public sealed partial class SessionSaveLane
                 operation.AppendedMessages,
                 operation.Publish
             );
+            (redacted, publish) = PrepareHistory(redacted, publish, before.Count);
             var prepared = await PrepareGoalAsync(redacted, publish).ConfigureAwait(false);
             operation = operation with
             {
@@ -303,7 +387,11 @@ public sealed partial class SessionSaveLane
     public Task CommitCompactionAsync(
         Func<SessionState, CompactionPreparation> prepare,
         CancellationToken cancellationToken = default,
-        Func<SessionSnapshot, CancellationToken, Task<string?>>? refreshMemory = null
+        Func<
+            SessionSnapshot,
+            CancellationToken,
+            Task<(string Snapshot, bool WebSearch)?>
+        >? refreshMemory = null
     ) =>
         EnqueueOperationAsync(async () =>
         {
@@ -322,10 +410,11 @@ public sealed partial class SessionSaveLane
                 operation.Publish
             );
             operation = operation with { StagedSnapshot = redacted, Publish = redactedPublish };
-            if (memory is not null)
+            if (memory is { } refreshed)
             {
                 var envelope = (JsonObject)operation.StagedSnapshot.AuthorityEnvelope.DeepClone();
-                envelope["persistentMemorySnapshot"] = memory;
+                envelope["persistentMemorySnapshot"] = refreshed.Snapshot;
+                AgentMemory.RecordWebSearch(envelope, refreshed.WebSearch);
                 var publish = operation.Publish;
                 operation = operation with
                 {
@@ -333,7 +422,8 @@ public sealed partial class SessionSaveLane
                     Publish = state =>
                     {
                         publish(state);
-                        state.AuthorityEnvelope["persistentMemorySnapshot"] = memory;
+                        state.AuthorityEnvelope["persistentMemorySnapshot"] = refreshed.Snapshot;
+                        AgentMemory.RecordWebSearch(state.AuthorityEnvelope, refreshed.WebSearch);
                     },
                 };
             }
@@ -344,6 +434,14 @@ public sealed partial class SessionSaveLane
                 StagedSnapshot = preparedGoal.Snapshot,
                 Publish = preparedGoal.Publish,
             };
+            void Publish()
+            {
+                entry.WithState(operation.Publish);
+                var committed = entry.Snapshot();
+                entry.Foreground.Compacted(committed.HistoryVersion,
+                    operation.ArchivedMessages.Count == 0 ? null : committed.NextMessageSeq - 1);
+                entry.InvokeCommitted(committed);
+            }
             try
             {
                 if (store is not ICompactionAuthorityStore compact)
@@ -359,19 +457,19 @@ public sealed partial class SessionSaveLane
             }
             catch (AuthorityCommittedException)
             {
-                entry.WithState(operation.Publish);
-                entry.InvokeCommitted(entry.Snapshot());
+                Publish();
                 throw;
             }
-            entry.WithState(operation.Publish);
-            entry.InvokeCommitted(entry.Snapshot());
+            Publish();
         });
 
     private Task EnqueueAsync(SaveKind kind, CancellationToken cancellationToken) =>
         EnqueueOperationAsync(async () =>
         {
             var snapshot = entry.SnapshotForPersistence();
-            var prepared = await PrepareGoalAsync(snapshot, _ => { }).ConfigureAwait(false);
+            var history = PrepareHistory(snapshot, _ => { }, snapshot.History.Count);
+            var prepared = await PrepareGoalAsync(history.Snapshot, history.Publish)
+                .ConfigureAwait(false);
             try
             {
                 await store
@@ -380,10 +478,10 @@ public sealed partial class SessionSaveLane
             }
             catch (AuthorityCommittedException)
             {
-                prepared.Publish(entry.State);
+                entry.WithState(prepared.Publish);
                 throw;
             }
-            prepared.Publish(entry.State);
+            entry.WithState(prepared.Publish);
         });
 
     private Task EnqueueOperationAsync(Func<Task> operation)
@@ -398,6 +496,7 @@ public sealed partial class SessionSaveLane
                 return Task.FromException(
                     new InvalidOperationException("Session persistence lane has retired.")
                 );
+            enqueued++;
             var previous = tail;
             current = RunAfterAsync(launch.Task, previous, operation);
             tail = current;

@@ -4,7 +4,7 @@ Files: `dotnet/Foxwarm/Sessions/Storage/SessionCatalog.Projection.cs`, `dotnet/F
 
 ## Purpose
 
-Projects validated Session snapshots into bounded Main-owned list/architecture/presentation rows and serves exact, cursor, child, scope, count, and alias queries without hydrating Session authority.
+File implementation of `ISessionCatalogStore` together with the [mutation unit](./session-catalog-mutations.md) ([storage context](./storage-context.md#session-catalog)). Projects validated Session snapshots into bounded Main-owned list/architecture/presentation rows and serves exact, cursor, child, scope, count, and alias queries without hydrating Session authority.
 
 ## Stable methods and callers
 
@@ -33,3 +33,5 @@ Ordinary `Get` and `Resolve` calls no longer acquire the writer monitor after in
 ## Tests
 
 `SessionCatalogPublicationTests` exercises the durable authority/cold catalog boundary.
+
+`SessionCatalogContractTests` (`Sessions/SessionCatalogContractTests.cs`) runs on the file and [hosted](./hosted-session-catalog.md) catalogs. It covers typed queries with alias ambiguity and raw topology, batch lookups and their limits, keys no row can hold, cost summaries, startup selections, publication overlay, identity rewrite, deletion selection, maintained subtree times (deep chains, siblings, deletion, late and alias parents, a randomized comparison with a full recomputation of every maintained table), root, child and group pages with keyset continuation and byte order, maintained Node counts through topology changes, held-writer reads and the presentation rules.

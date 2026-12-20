@@ -42,7 +42,11 @@ internal sealed partial class SessionManager
         string ownerId,
         string name,
         JsonObject args
-    ) => await ExecuteTimerCommandAsync(await RequiredAsync(ownerId), name, args);
+    )
+    {
+        using var use = await UseRequiredAsync(ownerId);
+        return await ExecuteTimerCommandAsync(use.Owner, name, args);
+    }
 
     /// <summary>Reads the ToolScript run recorded for one of a timer's recent results.</summary>
     internal async Task<JsonObject> ReadTimerRunAsync(
@@ -104,6 +108,23 @@ internal sealed partial class SessionManager
         };
         ToolRegistry.Keys(args, allowed);
         var requested = TimerOwner(source, args);
+        JsonObject Result(string key, JsonNode value)
+        {
+            var result = new JsonObject { [key] = value };
+            if (Clock.TenantZone is { } zone)
+            {
+                // Promote the same snapshot that formatted nextRunLocal, even during a change.
+                var first = value is JsonArray rows ? rows.FirstOrDefault() : value;
+                result["timeZone"] = first is JsonObject item ? SessionWait.Text(item["timeZone"]) : zone.Id;
+                if (value is JsonArray list)
+                    foreach (var row in list.OfType<JsonObject>())
+                        row.Remove("timeZone");
+                else if (value is JsonObject row)
+                    row.Remove("timeZone");
+            }
+            return result;
+        }
+
         using var admitted = BeginOwnerMutation(source);
         JsonObject? creationCandidate = null;
         async Task PrepareAsync()
@@ -134,7 +155,7 @@ internal sealed partial class SessionManager
         {
             if (name == "list_timers")
             {
-                return new JsonObject { ["timers"] = timers.List(requested) };
+                return Result("timers", timers.List(requested));
             }
             var id = name == "create_timer" ? null : ToolRegistry.Text(args, "timerId");
             if (id is not null && name == "update_timer")
@@ -145,13 +166,14 @@ internal sealed partial class SessionManager
             {
                 token.ThrowIfCancellationRequested();
                 var deleted = await timers.DeleteAsync(id!, requested, token, PrepareAsync);
-                return new JsonObject { ["deleted"] = deleted };
+                return Result("deleted", deleted);
             }
             var existing = name == "update_timer" ? timers.Get(id!, requested) : null;
-            var owner = await RequiredAsync(
+            using var targetUse = await UseRequiredAsync(
                 existing is null ? requested : SessionWait.Text(existing["sessionId"])!,
                 token
             );
+            var owner = targetUse.Owner;
             await WaitForIdentityMutationAsync(source.Id, token);
             if (authorizeTool)
                 await AuthorizeToolAsync(source, new(name, "builtin", name, args), null, token);
@@ -169,15 +191,16 @@ internal sealed partial class SessionManager
                 ? MainTimers.CreateRow(
                     TimerArguments.Script(args) ? owner.Id : requested,
                     args,
-                    target
+                    target,
+                    Clock.TenantZone
                 )
-                : MainTimers.UpdateRow(existing, args, target);
+                : MainTimers.UpdateRow(existing, args, target, Clock.TenantZone);
             if (MainTimers.Flag(row["newSession"]))
             {
                 if (authorizeTool)
                     agents.RequireSessionTarget(source.Agent, SessionWait.Text(row["agentName"])!);
                 var agent = SessionWait.Text(row["agentName"])!;
-                if (!agents.Exists(agent) || !Directory.Exists(agents.AgentDirectory(agent)))
+                if (!agents.Exists(agent) || !agents.DirectoryExists(agent))
                     throw new InvalidDataException("Timer target Agent does not exist: " + agent);
                 NormalizeTimerSettings(row);
             }
@@ -212,7 +235,7 @@ internal sealed partial class SessionManager
                             );
                     }
                 );
-            return new JsonObject { ["timer"] = timer };
+            return Result("timer", timer);
         }
         catch (TimerCommittedException error)
         {
@@ -249,19 +272,25 @@ internal sealed partial class SessionManager
             row.Remove("effort");
     }
 
-    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer, CancellationToken shutdown)
+    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer, TimeZoneInfo zone, CancellationToken shutdown)
     {
+        var producerToken = producers?.StartupAborted ?? default;
+        producerToken.ThrowIfCancellationRequested();
         if (TimerArguments.Script(timer))
         {
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(producerToken, shutdown);
+            using var use =
+                await UseExistingAsync(SessionWait.Text(timer["sessionId"])!, lifetime.Token, acceptedScriptDelivery: true)
+                ?? throw new InvalidDataException("Timer owner Session not found.");
             var outcome = await RunOwnerScriptAsync(
-                SessionWait.Text(timer["sessionId"])!,
+                use.Owner,
                 (JsonObject)timer["script"]!,
-                "Timer owner Session not found.",
                 "Timer owner lifetime is unavailable.",
                 "timer",
                 SessionWait.Text(timer["id"]),
-                shutdown
+                lifetime.Token
             );
+            producerToken.ThrowIfCancellationRequested();
             if (outcome is JsonObject result && result["error"] is not null)
                 Console.Error.WriteLine(
                     "Timer ToolScript failed: "
@@ -271,13 +300,12 @@ internal sealed partial class SessionManager
                 );
             return outcome;
         }
-        SessionOwner target;
-        if (MainTimers.Flag(timer["newSession"]))
-            target = await CreateTimerSessionAsync(timer);
-        else
-            target = await RequiredAsync(SessionWait.Text(timer["sessionId"])!);
+        using var targetUse = MainTimers.Flag(timer["newSession"]) ? null
+            : await UseRequiredAsync(SessionWait.Text(timer["sessionId"])!, producerToken);
+        var target = targetUse?.Owner ?? await CreateTimerSessionAsync(timer, producerToken);
         using var admission = BeginOwnerMutation(target);
-        await WaitForIdentityMutationAsync(target.Id);
+        await WaitForIdentityMutationAsync(target.Id, producerToken);
+        producerToken.ThrowIfCancellationRequested();
         target.Entry.RequireIdentityAuthority();
         if (!IsCurrentOwner(target))
             throw new InvalidOperationException("Timer target lifetime is unavailable.");
@@ -285,7 +313,7 @@ internal sealed partial class SessionManager
             target.Id,
             new QueueItem(
                 QueueItemType.Background,
-                [new JsonObject { ["system"] = MainTimers.TriggeredMessage(timer) }]
+                [new JsonObject { ["system"] = MainTimers.TriggeredMessage(timer, zone) }]
             )
         );
         Overview.InputAdmitted(target.Id, "timer", SessionWait.Text(timer["id"]));
@@ -295,35 +323,33 @@ internal sealed partial class SessionManager
     /// <summary>
     /// Runs a verified webhook handler already started by its identity's delivery lane.
     /// </summary>
-    internal Task<JsonObject?> RunWebhookScriptAsync(
+    internal async Task<JsonObject?> RunWebhookScriptAsync(
         string sessionId,
         JsonObject script,
-        string webhookId,
-        CancellationToken shutdown
-    ) =>
-        RunOwnerScriptAsync(
-            sessionId,
+        string webhookId, CancellationToken shutdown
+    )
+    {
+        using var use = await UseExistingAsync(sessionId, shutdown, acceptedScriptDelivery: true) ?? throw new InvalidDataException("Webhook owner Session not found.");
+        return await RunOwnerScriptAsync(
+            use.Owner,
             script,
-            $"Session `{sessionId}` not found.",
             "Webhook target lifetime is unavailable.",
             "webhook",
             webhookId,
             shutdown
         );
+    }
 
     // Unattended ToolScript owned by one Session, shared by ToolScript timers and webhook handlers.
     private async Task<JsonObject?> RunOwnerScriptAsync(
-        string sessionId,
+        SessionOwner owner,
         JsonObject script,
-        string missing,
         string unavailable,
         string origin,
         string? originId,
         CancellationToken shutdown
     )
     {
-        var owner = await GetExistingAsync(sessionId, shutdown, acceptedScriptDelivery: true)
-            ?? throw new InvalidDataException(missing);
         using var input = BeginTransferInput(owner);
         await AdmitOwnerScriptAsync(owner, acceptedTimer: true, unavailable, shutdown);
         // A webhook handler counted as input when its delivery lane queued it.
@@ -371,12 +397,7 @@ internal sealed partial class SessionManager
         CancellationToken shutdown = default
     ) =>
         new(
-            new WorkspaceTools(
-                agents.AgentDirectory(owner.Agent),
-                pendingWrites,
-                owner.Id,
-                owner.Agent
-            ),
+            AgentWorkspace(owner.Agent, pendingWrites, owner.Id),
             owner,
             this,
             tools,
@@ -386,11 +407,11 @@ internal sealed partial class SessionManager
             grantExecution: grant
         ) { ScriptShutdown = shutdown };
 
-    private async Task<SessionOwner> CreateTimerSessionAsync(JsonObject timer)
+    private async Task<SessionOwner> CreateTimerSessionAsync(JsonObject timer, CancellationToken token)
     {
         var owner = AuthorizationTarget(SessionWait.Text(timer["sessionId"])!);
         var agent = TimerArguments.Optional(timer["agentName"]) ?? owner?.Agent ?? "main";
-        if (!agents.Exists(agent) || !Directory.Exists(agents.AgentDirectory(agent)))
+        if (!agents.Exists(agent) || !agents.DirectoryExists(agent))
             throw new InvalidDataException("Timer target Agent does not exist.");
         var settings = (JsonObject)timer.DeepClone();
         NormalizeTimerSettings(settings);
@@ -415,7 +436,7 @@ internal sealed partial class SessionManager
                     );
             var id = SessionIdentity.Build(agent, name);
             var key = CreationKey(id);
-            await key.WaitAsync();
+            await key.WaitAsync(token);
             try
             {
                 if (await IdReservedAsync(id))

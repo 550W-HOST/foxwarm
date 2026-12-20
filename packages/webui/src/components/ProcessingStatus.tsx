@@ -4,7 +4,8 @@ import RuntimeFox from './RuntimeFox'
 import FoxThinkingText from './FoxThinkingText'
 import WaitReasonText from './WaitReasonText'
 import { isRuntimeStateInactiveName, type SessionRuntimeState } from '../sessionRuntimeState'
-import { getRuntimeActivityText, getRuntimeStatusView, type RuntimeStatusView } from '../runtimeStatus'
+import { getRuntimeActivityText, getRuntimeStatusView, plainRuntimeLabel, type RuntimeStatusView } from '../runtimeStatus'
+import { usePlainPresentation } from '../plainPresentation'
 
 import type { SessionControlAction, SessionControlFeedback } from '../../../shared/src/sessionControlFeedback'
 import { listenForFocusIntoFrame } from './menuPositioning'
@@ -22,20 +23,30 @@ interface ProcessingStatusProps {
   pendingControl?: SessionControlAction | null
   controlFeedback?: SessionControlFeedback | null
   failure?: { title: string; details?: string } | null
+  /** The failure's own card is on screen with Retry, so this row doesn't repeat it. */
+  failureShown?: boolean
   onContinue?: () => void
   /** Ends the named retry wait; resolves false when the request didn't reach the server. */
   onRetryNow?: (waitId: string) => Promise<boolean>
   onCancelCompaction?: () => void
   /** Background-command control shown in the same row, also while idle. */
   backgroundControl?: ReactNode
+  /** When the current busy period began; plain presentation notes long work. */
+  busyStartedAt?: number | null
+  /** Plain presentation: after an interruption, asks for what is done so far. */
+  onAskForResults?: () => void
 }
+
+/** Plain presentation notes work that has gone on this long. */
+const LONG_RUNNING_MS = 10 * 60_000
 
 const controlButtonClass = 'inline-flex shrink-0 items-center rounded-md px-2 text-fw-text-muted transition-colors hover:bg-fw-hover hover:text-fw-text-strong focus-visible:underline disabled:cursor-not-allowed'
 const toneClasses = { accent: 'text-fw-accent', special: 'text-fw-special', warning: 'text-fw-warning', danger: 'text-fw-danger', muted: 'text-fw-text-muted' }
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, onContinue, onRetryNow, onCancelCompaction, backgroundControl }: ProcessingStatusProps) {
+const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, failureShown = false, onContinue, onRetryNow, onCancelCompaction, backgroundControl, busyStartedAt, onAskForResults }: ProcessingStatusProps) {
   const { t } = useI18n()
+  const plain = usePlainPresentation()
   const [now, setNow] = useState(Date.now)
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState<{ left: number; bottom?: number; top?: number; width: number; maxHeight: number } | null>(null)
@@ -57,7 +68,7 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
 
   let view: RuntimeStatusView | null = getRuntimeStatusView(runtimeState, sessionBusy, now)
   const state = runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')
-  const continuable = isRuntimeStateInactiveName(state) && !runtimeState?.processing && turnIncomplete && !loading && !pendingSend
+  const continuable = canContinueSession({ runtimeState, sessionBusy, turnIncomplete, loading, pendingSend })
   const interrupted = state === 'idle' && continuable
   if (interrupted) view = { kind: failure ? 'error' : 'interrupted', tone: failure ? 'danger' : 'warning', label: failure?.title || t('status.interrupted'), details: failure?.details ? [[t('runtimeStatus.detail.error'), failure.details]] : [] }
   // One send phase owns the window until the runtime reports real work: the pending input row is
@@ -72,8 +83,20 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
     tone: pendingControl === 'stop' || pendingControl === 'cancel-compaction' ? 'warning' : 'accent',
     label: pendingControl === 'stop' ? t('runtimeStatus.stopping') : pendingControl === 'cancel-compaction' ? t('status.cancellingCompaction') : pendingControl === 'dequeue' ? t('status.startingQueued') : pendingControl === 'compact' ? t('status.startingCompaction') : t('status.continuing'), details: view?.details || [],
   }
-  const hasDetails = !!view?.details.length || !!runtimeState?.compaction && !!onCancelCompaction
+  if (failureShown && view?.kind === 'error') view = null
+  // Plain presentation has no technical details: tool, Node, arguments and wait targets.
+  const hasDetails = !plain && (!!view?.details.length || !!runtimeState?.compaction && !!onCancelCompaction)
   const visible = !!view
+  // Long work, in plain presentation: how long it has gone on, checked every half minute.
+  const working = plain && !!view && !interrupted && ['request', 'tool', 'waiting', 'compact', 'unknown'].includes(view.kind) && !isRuntimeStateInactiveName(state)
+  const workingSince = working && typeof busyStartedAt === 'number' && busyStartedAt > 0 ? busyStartedAt : null
+  useEffect(() => {
+    if (workingSince === null) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [workingSince])
+  const longRunningMinutes = workingSince !== null && now - workingSince >= LONG_RUNNING_MS ? Math.floor((now - workingSince) / 60_000) : 0
 
   useBrowserLayoutEffect(() => {
     if (!open || !visible) return
@@ -109,24 +132,27 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
 
   // The owner's live activity: the later reasoning heading or tool summary, in every timeline view.
   // A wait's stated reason likewise replaces the wait label, which leads its tooltip.
-  const liveCaption = getRuntimeActivityText(runtimeState, view)
+  const liveCaption = getRuntimeActivityText(runtimeState, view, { plain })
   // Assistive technology reads the wait kind, then the reason shown.
   const accessibleLabel = view?.reason ? t('runtimeStatus.wait.withReason', { kind: view.label, reason: view.reason }) : view?.label
   const caption = view && <>
     <RuntimeFox kind={view.kind} />
     {liveCaption ? <span className="min-w-0 truncate" title={liveCaption}>{liveCaption}</span>
       : view.reason ? <WaitReasonText kind={view.label} reason={view.reason} data-runtime-wait-reason="" className="min-w-0 truncate" title={`${view.label} · ${view.reason}`} />
+      : plain ? <span className="min-w-0 truncate" data-plain-caption="">{plainRuntimeLabel(view, runtimeState)}</span>
       : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
   </>
   return <div data-processing-status-slot className={sessionQueueLength > 0 ? 'flex min-h-14 items-end pt-4' : 'flex min-h-14 items-end'}>
     {(view || backgroundControl || controlFeedback && controlFeedback.status !== 'accepted') && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>
       {view && <div role="status" aria-label={accessibleLabel} aria-atomic="true" className="fw-processing-main flex min-w-0 max-w-full items-center gap-3" data-processing-runtime-state={interrupted ? 'interrupted' : runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')} data-runtime-presentation={view.kind}>
-        {hasDetails ? <button data-runtime-caption ref={trigger} type="button" aria-label={t('status.detailsFor', { label: accessibleLabel ?? view.label })} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(previous => !previous)} className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 text-left ${view.secondary ? 'text-sm' : 'text-lg'} leading-7 ${toneClasses[view.tone]} hover:opacity-80 focus-visible:underline`}>
+        {hasDetails ? <button data-runtime-caption ref={trigger} type="button" aria-label={t('status.detailsFor', { label: accessibleLabel ?? view.label })} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(previous => !previous)} className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 text-left ${view.secondary ? 'text-sm' : 'text-fw-ui'} leading-7 ${toneClasses[view.tone]} hover:opacity-80 focus-visible:underline`}>
           {caption}
-        </button> : <div data-runtime-caption className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 ${view.secondary ? 'text-sm' : 'text-lg'} leading-7 ${toneClasses[view.tone]}`}>{caption}</div>}
+        </button> : <div data-runtime-caption className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 ${view.secondary ? 'text-sm' : 'text-fw-ui'} leading-7 ${toneClasses[view.tone]}`}>{caption}</div>}
         {continuable && onContinue && <button type="button" disabled={!!pendingControl} onClick={onContinue} className={`${controlButtonClass} h-8 text-sm`}>{t('status.continue')}</button>}
+        {plain && interrupted && onAskForResults && <button type="button" data-ask-for-results disabled={!!pendingControl} onClick={onAskForResults} className={`${controlButtonClass} h-8 text-sm`}>{t('status.plain.askForResults')}</button>}
         {view.retryWaitId && onRetryNow && <button type="button" data-retry-now disabled={retryRequestedFor === view.retryWaitId} onClick={() => { void retryNow(view!.retryWaitId!) }} className={`${controlButtonClass} h-8 text-sm`}>{t('status.retryNow')}</button>}
       </div>}
+      {longRunningMinutes > 0 && <div data-long-running-hint className={`w-full text-sm text-fw-text-muted ${isMobile ? '' : 'pl-[2.125rem]'}`}>{t('status.plain.longRunning', { count: longRunningMinutes })}</div>}
       {backgroundControl}
       {controlFeedback && controlFeedback.status !== 'accepted' && <div role={controlFeedback.status === 'error' ? 'alert' : 'status'} data-control-feedback className={`w-full text-xs ${controlFeedback.status === 'error' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{controlFeedback.message}{controlFeedback.details && <details className="mt-1 text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary><p className="mt-1 whitespace-pre-wrap break-words">{controlFeedback.details}</p></details>}</div>}
     </div>}
@@ -139,6 +165,18 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
 })
 
 export default ProcessingStatus
+
+/** Continue (Retry, after a failure) can resume the Session's unfinished turn now. */
+export function canContinueSession({ runtimeState, sessionBusy, turnIncomplete, loading, pendingSend = false }: {
+  runtimeState?: SessionRuntimeState
+  sessionBusy: boolean
+  turnIncomplete: boolean
+  loading: boolean
+  pendingSend?: boolean
+}): boolean {
+  const state = runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')
+  return isRuntimeStateInactiveName(state) && !runtimeState?.processing && turnIncomplete && !loading && !pendingSend
+}
 /** Queue controls belong to the final visible message, not the runtime status row. */
 export const QueuedMessageStatus = memo(function QueuedMessageStatus({ count, alignment, isMobile, onRunQueued, disabled = false }: {
   count: number
@@ -148,12 +186,13 @@ export const QueuedMessageStatus = memo(function QueuedMessageStatus({ count, al
   disabled?: boolean
 }) {
   const { t } = useI18n()
+  const plain = usePlainPresentation()
   if (count <= 0) return null
   return (
     <div data-processing-queue-footer data-alignment={alignment} className={`mt-1.5 flex w-full min-w-0 ${alignment === 'right' ? 'justify-end' : 'justify-start'}`}>
       <div data-processing-queue-status role="status" className={`flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs leading-5 text-fw-text-muted ${isMobile ? 'max-w-full' : 'max-w-[80%]'} ${alignment === 'right' ? 'justify-end text-right' : 'justify-start text-left'}`}>
-        <span>{t('status.queued', { count })}</span>
-        {onRunQueued && <button type="button" disabled={disabled} onClick={onRunQueued} className={`${controlButtonClass} text-xs leading-5`}>{t('status.runQueued')}</button>}
+        <span>{t(plain ? 'status.plain.queued' : 'status.queued', { count })}</span>
+        {onRunQueued && <button type="button" disabled={disabled} onClick={onRunQueued} className={`${controlButtonClass} text-xs leading-5`}>{t(plain ? 'status.plain.runQueued' : 'status.runQueued')}</button>}
       </div>
     </div>
   )

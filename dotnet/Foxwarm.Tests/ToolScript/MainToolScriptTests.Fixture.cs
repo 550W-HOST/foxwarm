@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
+using Foxwarm.Tests.Hosted;
 using Foxwarm.Tools;
 using Foxwarm.ToolScript;
 
@@ -22,7 +23,8 @@ public sealed partial class MainToolScriptTests
 
         internal static async Task<Fixture> Create(
             string? skillsRoot = null,
-            ResponsesClientOptions? suppliedOptions = null,
+            ResponsesClientOptions? suppliedOptions = null, Foxwarm.Limits.TenantLimits? limits = null,
+            Foxwarm.Limits.ReplicaLimits? replica = null,
             bool linkedDataRoot = false,
             HostModels? models = null,
             Foxwarm.Telemetry.FoxwarmTraces? traces = null
@@ -50,18 +52,15 @@ public sealed partial class MainToolScriptTests
                         "",
                         713
                     );
-                f.Manager = new(
-                    f.Data,
-                    f.Work,
-                    options,
-                    models ?? HostModels.ForTest(options),
-                    skillsRoot,
-                    traces: traces
-                );
+                // Cases write state/tool-authorization.yaml; with every Session store hosted,
+                // nothing else creates the state directory.
+                Directory.CreateDirectory(Path.Combine(f.Data, "state"));
+                f.Manager = new(f.Data, f.Work, options, models ?? HostModels.ForTest(options), skillsRoot,
+                    traces: traces, capabilities: RuntimeCapabilities.File with { Limits = limits }) { ReplicaLimits = replica };
                 await f.Manager.LoadMainHostAsync();
                 f.Owner = await f.Manager.CreateNamedAsync("main", "script", null, null);
                 f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
-                f.mcp = new(f.Data);
+                f.mcp = new(Foxwarm.Net.EgressPolicy.Unguarded, f.Data);
                 var definitions = WorkspaceTools.Definitions();
                 definitions.Add(ArchiveRecallTool.Definition());
                 foreach (var item in FileDeliveryDefinitions.Definitions())
@@ -91,6 +90,11 @@ public sealed partial class MainToolScriptTests
                 throw;
             }
         }
+
+        internal IToolScriptRunStore OpenRunStore() =>
+            HostedTestBackend.Active
+                ? HostedTestBackend.Create(Data).ToolScriptRuns
+                : new ToolScriptRunStore(Data);
 
         internal async Task<JsonObject> Call(string name, JsonObject args) =>
             (

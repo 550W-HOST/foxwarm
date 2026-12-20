@@ -252,6 +252,58 @@ public static class SessionContinuation
             );
     }
 
+    // The marker alone, or (a model-created child) the marker and its note in one string.
+    private static readonly Regex SessionOpeningMarker = new(
+        "^<foxwarm-system kind=\"session-boundary\"[^>]*\\bevent=\"(?:new-child|history-inherited|user-child-created)\"[^>]*\\/>(?:\\n([\\s\\S]*))?$",
+        RegexOptions.ECMAScript
+    );
+
+    private static string[]? SystemOnlyUserText(JsonElement message)
+    {
+        if (Text(Property(message, "role")) != "user")
+            return null;
+        var parts = Property(message, "parts");
+        if (parts.ValueKind != JsonValueKind.Array || parts.GetArrayLength() == 0)
+            return null;
+        var texts = new List<string>();
+        foreach (var part in parts.EnumerateArray())
+        {
+            if (
+                part.ValueKind != JsonValueKind.Object
+                || part.EnumerateObject().Count() != 1
+                || Text(Property(part, "system")) is not string system
+            )
+                return null;
+            texts.Add(system.Trim());
+        }
+        return texts.ToArray();
+    }
+
+    // Whether the history ends with a new Session's opening rows and nothing after them: the
+    // session-boundary marker a child or fork starts with, followed only by the plain system note
+    // explaining its origin. A Session the user just created or forked has no input waiting yet.
+    // A fork a tool call created is different: its instructions are the inherited call, whose
+    // child-side result sits right before the marker, so it still has a turn to run.
+    private static bool EndsWithSessionOpening(IReadOnlyList<HistoryMessage> messages, int last)
+    {
+        for (var index = last; index >= 0; index--)
+        {
+            if (SystemOnlyUserText(messages[index].Data) is not { } texts)
+                return false;
+            var opening = texts.Length == 1 ? SessionOpeningMarker.Match(texts[0]) : null;
+            if (opening is { Success: true })
+                return !opening
+                        .Groups[1]
+                        .Value.TrimStart()
+                        .StartsWith("<foxwarm-", StringComparison.Ordinal)
+                    && (index == 0 || Text(Property(messages[index - 1].Data, "role")) != "tool");
+            // Input, events and other wrapped rows are work for the model; only plain notes may follow the marker.
+            if (texts.Any(text => text.StartsWith("<foxwarm-", StringComparison.Ordinal)))
+                return false;
+        }
+        return false;
+    }
+
     public static bool IsIncomplete(IReadOnlyList<JsonObject> messages) =>
         IsIncomplete(SessionHistory.FromJson(messages));
 
@@ -267,7 +319,7 @@ public static class SessionContinuation
             return true;
         var role = Text(Property(message, "role"));
         if (role == "user")
-            return true;
+            return !EndsWithSessionOpening(messages, index);
         if (role == "tool")
             return !TerminalTools(messages, index);
         if (role != "model")

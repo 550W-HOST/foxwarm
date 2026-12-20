@@ -184,7 +184,8 @@ internal sealed class AnthropicMessageThreads(
         {
             if (
                 assistant is null
-                || SessionWait.Text(response?["id"]) is not { Length: > 0 } id
+                || response is null
+                || SessionWait.Text(response["id"]) is not { Length: > 0 } id
                 || SessionWait.Text(response["stop_reason"]) is not { Length: > 0 } reason
                 || reason == "refusal"
                 || (response["usage"]?["iterations"] as JsonArray)
@@ -325,7 +326,7 @@ internal sealed class AnthropicMessageThreads(
 
     internal sealed class ThreadError(string code, ModelAttemptFailure failure) : Exception(code)
     {
-        internal string Code => code;
+        internal string Code => Message;
         internal ModelAttemptFailure Failure => failure;
 
         internal static ThreadError? Parse(int status, string text)

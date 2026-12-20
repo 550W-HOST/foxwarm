@@ -1,26 +1,138 @@
+import { isMember, canWork, workAgents } from './memberAccess'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Search, SquarePen, X } from 'lucide-react'
+import { ChevronRight, LayoutPanelLeft, Menu, SquarePen, X } from 'lucide-react'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { requestMessageReveal, type MessageHit } from './globalSearch'
-import { modalUiActive, shortcutPlatform, workbenchShortcut, workbenchShortcutLabel } from './workbenchShortcuts'
+import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 import Chat from './components/Chat'
-import SimpleMenu from './components/SimpleMenu'
+import SimpleSidebar, { SimpleDrawer } from './components/SimpleSidebar'
+import SimpleAccountCard from './components/SimpleAccountCard'
+import { PageCatalog, useSimplePageCatalog } from './management/pageSearch'
+import type { ManagementSection } from './management/sections'
+import type { ManagementFocusTarget } from './pageCatalog'
+import type { ManagementNavigationRequest } from './management/StandaloneManagement'
+import { useLiveSystemRows } from './components/SystemShared'
+import { loadReminders } from './simpleReminders'
+import { useBackgroundWork, WORK_CHANGED_EVENT } from './simpleBackground'
+import type { TimerRow } from './systemTimers'
 import SimpleTopicPanel from './components/SimpleTopicPanel'
 import ChildConversationPanel from './components/ChildConversationPanel'
 import { progressCardName } from './components/ProgressCards'
-import { FoxwarmMark } from './components/FoxwarmMark'
 import { WebUiImageSessionContext } from './components/ImageParts'
 import { useChatPreferences, useMobileChatViewport } from './chatPreferences'
 import { useTheme } from './theme/useTheme'
 import { useI18n } from './i18n/react'
 import { API_BASE_PATH } from './config'
-import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
+import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
-import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
+import { confirmDiscardModels } from './management/modelsDraft'
+import { chooseTopic, createTopic, fetchTopics, reusableTopic, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
+import { useTopicActivity, type TopicNotice } from './topicActivity'
+import { PlainPresentationContext } from './plainPresentation'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
+import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
 
-const SetupView = lazy(() => import('./components/SetupView'))
+const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
+
+/** The Agent whose top-level Sessions are the topics. */
+const TOPIC_AGENT = 'main'
+const SIDEBAR_COLLAPSED_KEY = 'foxwarm_simple_sidebar_collapsed_v1'
+/** Marks the history entry that an open phone overlay (drawer, background-work view, Settings) holds. */
+const OVERLAY_STATE = 'simpleOverlay'
+
+/**
+ * Whether the topics' Agent is frozen for a transfer (an export from Setup). Read again after
+ * transfer actions, and every 30 seconds while frozen, since a Backup export unfreezes by itself.
+ */
+function useTopicsPaused() {
+  const [paused, setPaused] = useState(false)
+  const load = useCallback(async () => {
+    if (isMember()) return
+    try {
+      const response = await fetch(`${API_BASE_PATH}/agents`, { cache: 'no-store' })
+      if (!response.ok) return
+      const payload = await response.json().catch(() => ({}))
+      const agents: Array<{ id?: unknown; frozenForTransfer?: unknown }> = Array.isArray(payload.agents) ? payload.agents : []
+      publishFrozenAgents(agents)
+      setPaused(agents.some(agent => agent.id === TOPIC_AGENT && agent.frozenForTransfer === true))
+    } catch { /* Keep the last state. */ }
+  }, [])
+  useEffect(() => {
+    void load()
+    const onChanged = () => { void load() }
+    window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(AGENTS_CHANGED_EVENT, onChanged)
+  }, [load])
+  useEffect(() => {
+    if (!paused) return
+    const timer = window.setInterval(() => { void load() }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [load, paused])
+  return paused
+}
+
+function PausedNotice() {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const resume = async () => {
+    if (!window.confirm(t('simple.paused.resumeConfirm'))) return
+    setBusy(true)
+    setError(null)
+    try { await transfersApi.unfreeze(TOPIC_AGENT); notifyAgentsChanged() }
+    catch (failure) { setError(describeError(failure).message) }
+    finally { setBusy(false) }
+  }
+  return (
+    <div role="status" data-simple-paused className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-fw-info-border bg-fw-info-surface px-4 py-2 text-sm text-fw-info">
+      <span className="min-w-0 flex-1 basis-60">{t('simple.paused.notice')}</span>
+      <button type="button" data-simple-resume disabled={busy} onClick={() => void resume()} className="shrink-0 rounded-full border border-fw-info-border bg-fw-surface px-3 py-1 text-sm font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">{t('simple.paused.resume')}</button>
+      {error && <span role="alert" className="basis-full text-fw-danger">{error}</span>}
+    </div>
+  )
+}
+
+/** Another topic finished or waits for the user: a short notice that opens it, and goes by itself. */
+function TopicNoticeToast({ notice, onOpen, onDismiss }: { notice: TopicNotice; onOpen: (topicId: string) => void; onDismiss: () => void }) {
+  const { t } = useI18n()
+  useEffect(() => {
+    const timer = window.setTimeout(onDismiss, 10_000)
+    return () => window.clearTimeout(timer)
+  }, [notice, onDismiss])
+  const name = notice.name?.trim() || t('simple.header.untitled')
+  return (
+    <div role="status" data-simple-topic-notice={notice.kind}
+      className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
+      <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${notice.kind === 'waiting' ? 'bg-fw-warning' : 'bg-fw-accent'}`} />
+      <span className="min-w-0 truncate">{t(notice.kind === 'waiting' ? 'simple.notice.waiting' : 'simple.notice.done', { name })}</span>
+      <button type="button" data-simple-topic-notice-open onClick={() => { onDismiss(); onOpen(notice.topicId) }} className="shrink-0 rounded-full px-2.5 py-0.5 text-sm font-medium text-fw-accent hover:bg-fw-hover">{t('simple.notice.open')}</button>
+      <button type="button" onClick={onDismiss} aria-label={t('common.close')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover">
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
+/** Settings' way to everything else: full mode on the Management Center, after the Models draft check. */
+function MoreSettings({ onOpen }: { onOpen: () => Promise<void> }) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  return <>
+    <button type="button" data-simple-settings-more disabled={busy} onClick={async () => {
+      if (!confirmDiscardModels()) return
+      setBusy(true)
+      setFailed(false)
+      try { await onOpen() } catch { setFailed(true); setBusy(false) }
+    }} className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-fw-text hover:bg-fw-hover disabled:opacity-50">
+      <LayoutPanelLeft className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+      <span className="min-w-0 flex-1">{t('simple.settings.more')}</span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+    </button>
+    {failed && <p role="alert" className="px-2 pb-1 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</p>}
+  </>
+}
 
 const STATE_KEYS = {
   running: 'simple.background.state.running',
@@ -46,10 +158,40 @@ export default function SimpleApp() {
   const [creating, setCreating] = useState(false)
   const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
   const [setupNonce, setSetupNonce] = useState(0)
+  const [setupSection, setSetupSection] = useState<{ section: ManagementSection; focus?: ManagementFocusTarget }>({ section: 'models' })
+  const [setupRequest, setSetupRequest] = useState<ManagementNavigationRequest | null>(null)
+  const setupOpen = useRef(false)
+  setupOpen.current = setupNonce > 0
+  // Opens Settings at the section (and at a setting there for a search result). Open Settings
+  // switches section in place, as its navigation does, so a Models draft and its guard stay.
+  const openSettings = useCallback((section: ManagementSection, focus?: ManagementFocusTarget) => {
+    if (setupOpen.current) { setSetupRequest(current => ({ section, focus, nonce: (current?.nonce || 0) + 1 })); return }
+    setSetupSection({ section, focus })
+    setSetupNonce(value => value + 1)
+  }, [])
+  const pageCatalog = useSimplePageCatalog(openSettings)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY); return stored === null ? window.innerWidth < 1024 : stored === 'true' } catch { return false }
+  })
+  const toggleSidebar = useCallback(() => setSidebarCollapsed(value => {
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(!value)) } catch { /* storage unavailable */ }
+    return !value
+  }), [])
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const [branding, setBranding] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   // Setup edits the browser name and icon only once the saved values are known.
   const [brandingLoaded, setBrandingLoaded] = useState(false)
   const { subtree, reload } = useSessionSubtree(topicId)
+  const { topics, loaded: topicsLoaded, topicMarks, attention, notice, dismissNotice, reload: reloadTopics } = useTopicActivity(topicId)
+  const background = useBackgroundWork(topics, topicId, subtree)
+  // After a Stop, the open topic and the topics' activity are read again at once.
+  useEffect(() => {
+    const changed = () => { reload(); reloadTopics() }
+    window.addEventListener(WORK_CHANGED_EVENT, changed)
+    return () => window.removeEventListener(WORK_CHANGED_EVENT, changed)
+  }, [reload, reloadTopics])
+  const reminders = useLiveSystemRows<TimerRow>(loadReminders, 'timers-changed', !isMember())
+  const paused = useTopicsPaused()
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
   useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
   const updateCardMemory = useCallback((change: (memory: CardMemory) => CardMemory) => {
@@ -73,28 +215,54 @@ export default function SimpleApp() {
     storeTopic(sessionId)
   }, [])
 
+  const canCreate = !isMember() || workAgents().length > 0
   const newTopic = useCallback(async () => {
+    if (!canCreate) { setStartError(t('members.noSessions')); return }
     setCreating(true)
     setStartError(null)
-    try { openTopic(await createTopic()); setTopicName(null) }
+    try {
+      // A topic nobody has written in yet is reused, so the pen doesn't pile up empty "New
+      // conversation" entries; the composer takes focus either way.
+      const empty = reusableTopic((await fetchTopics(20, undefined, { empty: 'only' }).catch(() => [])).filter(row => !isMember() || row.agent === workAgents()[0]))
+      openTopic(empty ?? await createTopic())
+      setTopicName(null)
+      window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
+    }
     catch { setStartError(t('simple.newTopicFailed')) }
     finally { setCreating(false) }
   }, [openTopic, t])
 
+  // A topic that couldn't start while conversations were paused starts once they resume, but only
+  // after the first topic request found none and its own start isn't in flight: a quick Resume
+  // while that request still loads leaves the start to it, so only one topic is made.
+  const wasPaused = useRef(paused)
+  const noTopicFound = useRef(false)
+  const startOnResume = useRef(false)
+  useEffect(() => {
+    if (wasPaused.current && !paused) startOnResume.current = true
+    wasPaused.current = paused
+    if (topicId) { startOnResume.current = false; return }
+    if (paused || creating || !noTopicFound.current || !startOnResume.current) return
+    startOnResume.current = false
+    void newTopic()
+  }, [paused, topicId, creating, newTopic])
+
   // Open the remembered topic, otherwise the newest; an installation without one starts one.
   useEffect(() => {
     let active = true
-    fetchTopics(20).then(topics => {
+    const remembered = loadStoredTopic()
+    fetchTopics(20, undefined, { empty: 'hide', current: remembered }).then(topics => {
       if (!active) return
-      const chosen = chooseTopic(topics, loadStoredTopic())
+      const chosen = chooseTopic(topics, remembered)
       if (chosen) { openTopic(chosen); setTopicName(topics.find(topic => topic.id === chosen)?.displayName || null) }
-      else void newTopic()
+      else { noTopicFound.current = true; void newTopic() }
     }).catch(() => { if (active) setStartError(t('simple.menu.topicsFailed')) })
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
+    if (isMember()) return
     let active = true
     fetch(`${API_BASE_PATH}/webui/settings`).then(response => response.ok ? response.json() : null)
       .then(data => { if (active && data) { setBranding(normalizeWebUiBranding(data.settings)); setBrandingLoaded(true) } }).catch(() => {})
@@ -108,13 +276,16 @@ export default function SimpleApp() {
 
   const rootName = subtree?.root?.displayName?.trim() || topicName?.trim() || ''
   const title = rootName || t('simple.header.untitled')
+  // Topics that finished or wait for the user count in the tab title, as in a mail client.
   useEffect(() => {
-    const instance = branding.instanceName.trim()
-    document.title = instance ? `${instance} · Foxwarm` : 'Foxwarm'
-  }, [branding.instanceName])
+    const base = webUiTitle(branding.instanceName)
+    document.title = attention > 0 ? `(${attention}) ${base}` : base
+  }, [branding.instanceName, attention])
+  useEffect(() => { applyCustomTabIcon(branding.tabIcon) }, [branding.tabIcon])
 
   // A card's view follows the card: it closes when that work leaves the topic.
-  const child = openChild ? subtree?.sessions.find(session => session.id === openChild.id) ?? openChild : null
+  // The open view follows its work's latest state, also beyond the subtree's first page.
+  const child = openChild ? subtree?.sessions.find(session => session.id === openChild.id) ?? background.find(item => item.session.id === openChild.id)?.session ?? openChild : null
   const closeChild = useCallback(() => setOpenChild(null), [])
 
   const switchToFull = useCallback(async () => {
@@ -124,8 +295,14 @@ export default function SimpleApp() {
     try { await saveWebUiMode('full') }
     catch (error) { window.history.replaceState(null, '', previous || window.location.pathname + window.location.search); throw error }
   }, [topicId])
+  // Settings' More settings: full mode, on the Management Center.
+  const openFullSettings = useCallback(async () => {
+    const previous = window.location.hash
+    window.history.replaceState(null, '', '#system')
+    try { await saveWebUiMode('full') }
+    catch (error) { window.history.replaceState(null, '', previous || window.location.pathname + window.location.search); throw error }
+  }, [])
 
-  const setupRequest = useMemo(() => ({ tab: 'models' as const, nonce: setupNonce }), [setupNonce])
 
   // Search (D-webui-global-search): topics by name and the conversations of every topic,
   // from the header button or Ctrl/Cmd+K; Esc returns focus where it was.
@@ -175,35 +352,114 @@ export default function SimpleApp() {
     <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
   ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
 
+  // Desktop: Ctrl/Cmd+B folds the sidebar to its rail, as in full mode.
+  useEffect(() => {
+    if (isMobile) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (workbenchShortcut(event, shortcutPlatform()) !== 'toggle-sidebar' || modalUiActive()) return
+      event.preventDefault()
+      if (!event.repeat) toggleSidebar()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isMobile, toggleSidebar])
+
+  const openDrawer = useCallback(() => setDrawerOpen(true), [])
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
+  useEffect(() => { if (!isMobile) setDrawerOpen(false) }, [isMobile])
+
+  // Phone: while the drawer, a background-work view or Settings is open, one history entry is
+  // ours, so Back closes the topmost of them instead of leaving the page; closing them otherwise
+  // gives the entry back. Going from one to another (the drawer to a view) keeps the entry.
+  const overlayOpen = isMobile && (drawerOpen || !!child || setupNonce > 0)
+  const [historyTick, setHistoryTick] = useState(0)
+  // Giving the entry back is not the user's Back: its popstate closes nothing (for example when a
+  // wider window ends the phone layout while Settings or a view stays open).
+  const reclaiming = useRef(false)
+  useEffect(() => {
+    const ours = window.history.state?.[OVERLAY_STATE] === true
+    if (overlayOpen && !ours) window.history.pushState({ ...(window.history.state ?? {}), [OVERLAY_STATE]: true }, '')
+    else if (!overlayOpen && ours) { reclaiming.current = true; window.history.back() }
+  }, [overlayOpen, historyTick])
+  const overlays = useRef({ setup: false, child: false, drawer: false })
+  useEffect(() => { overlays.current = { setup: setupNonce > 0, child: !!child, drawer: drawerOpen } }, [setupNonce, child, drawerOpen])
+  useEffect(() => {
+    const onPop = () => {
+      if (reclaiming.current) { reclaiming.current = false; return }
+      if (window.history.state?.[OVERLAY_STATE] === true) return
+      const open = overlays.current
+      if (open.setup) { if (confirmDiscardModels()) setSetupNonce(0) }
+      else if (open.child) setOpenChild(null)
+      else if (open.drawer) setDrawerOpen(false)
+      // Whatever is still open takes a new entry.
+      setHistoryTick(value => value + 1)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const fromDrawer = useCallback((action: () => void) => () => { if (isMobile) closeDrawer(); action() }, [isMobile, closeDrawer])
+
+  const openBackground = useCallback((item: { session: SubtreeSession; topicId: string; topicName: string | null }) => {
+    if (item.topicId !== topicId) { openTopic(item.topicId); setTopicName(item.topicName) }
+    setOpenChild(item.session)
+  }, [openTopic, topicId])
+
+  const sidebarProps = {
+    instanceName: branding.instanceName,
+    topics, topicsLoaded, currentTopicId: topicId, topicMarks, attention, background,
+    reminders: { rows: reminders.rows, loaded: reminders.loaded, error: reminders.error },
+    newTopicDisabled: !canCreate || creating || paused,
+    onNewTopic: fromDrawer(() => void newTopic()),
+    onOpenSearch: fromDrawer(openSearch),
+    onOpenTopic: (id: string) => { if (isMobile) closeDrawer(); if (id !== topicId) { openTopic(id); setTopicName(null) } },
+    onOpenBackground: (item: { session: SubtreeSession; topicId: string; topicName: string | null }) => { if (isMobile) closeDrawer(); openBackground(item) },
+    touch: isMobile,
+  }
+  const accountCard = (variant: 'panel' | 'rail') => (
+    <SimpleAccountCard variant={variant} instanceName={branding.instanceName} onOpenSettings={section => { if (isMobile) closeDrawer(); openSettings(section) }} onSwitchToFull={switchToFull} />
+  )
+
   return (
-    <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col overflow-hidden bg-fw-canvas">
+    <PlainPresentationContext.Provider value={true}>
+    <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas">
+      {!isMobile && (sidebarCollapsed
+        ? <SimpleSidebar variant="rail" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('rail')} />
+        : <SimpleSidebar variant="panel" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('panel')} />)}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-simple-header data-frame-row="inline" data-frame-drag className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2">
-        <FoxwarmMark className="h-6 w-6 shrink-0" />
-        <h1 data-simple-topic-title className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fw-text-strong" title={title}>{title}</h1>
-        <button type="button" data-simple-search onClick={openSearch} aria-label={t('globalSearch.field')} title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
-          <Search className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <button type="button" data-simple-new-topic disabled={creating} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={t('simple.header.newTopic')}
-          className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm text-fw-text-strong hover:bg-fw-hover disabled:opacity-50 ${isMobile ? 'w-9' : 'border border-fw-border px-3'}`}>
+        {isMobile && <button type="button" data-simple-drawer-open onClick={openDrawer}
+          aria-label={attention > 0 ? t('simple.header.menuAttention', { count: attention }) : t('simple.header.menu')} title={t('simple.header.menu')}
+          className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
+          <Menu className="h-5 w-5" aria-hidden="true" />
+          {attention > 0 && <span data-simple-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-canvas" />}
+        </button>}
+        <h1 data-simple-topic-title className={`min-w-0 flex-1 truncate py-1 text-[15px] font-semibold text-fw-text-strong ${isMobile ? '' : 'px-2'}`} title={title}>{title}</h1>
+        {isMobile && <button type="button" data-simple-new-topic disabled={!canCreate || creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
           <SquarePen className="h-4 w-4" aria-hidden="true" />
-          {!isMobile && <span>{t('simple.header.newTopic')}</span>}
-        </button>
-        <SimpleMenu currentTopicId={topicId} onOpenTopic={sessionId => { openTopic(sessionId); setTopicName(null) }} onOpenModels={() => setSetupNonce(value => value + 1)} onSwitchToFull={switchToFull} />
+        </button>}
       </header>
-      {startError && <div role="alert" className="shrink-0 bg-fw-danger-surface px-4 py-2 text-sm text-fw-danger">{startError}</div>}
+      {paused && <PausedNotice />}
+      {/* While paused, the notice above explains why no topic could start. */}
+      {startError && !paused && <div role="alert" className="shrink-0 bg-fw-danger-surface px-4 py-2 text-sm text-fw-danger">{startError}</div>}
       <main className="min-h-0 flex-1">
         {topicId ? (
           <WebUiImageSessionContext.Provider value={topicId}>
-            <Chat key={topicId} sessionId={topicId} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
+            <Chat key={topicId} sessionId={topicId} webUiIdentityMode={!canWork(subtree?.root?.agent)} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
-              showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={preferences.fullWidth}
-              onOpenModelSettings={() => setSetupNonce(value => value + 1)} />
+              showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={false}
+              onOpenModelSettings={() => openSettings('models')} />
           </WebUiImageSessionContext.Provider>
         ) : !startError ? <div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div> : null}
       </main>
+      </div>
+      {isMobile && drawerOpen && (
+        <SimpleDrawer onClose={closeDrawer}>
+          <SimpleSidebar variant="drawer" {...sidebarProps} onToggle={closeDrawer} account={accountCard('panel')} />
+        </SimpleDrawer>
+      )}
       {child && (
-        <ChildConversationPanel sessionId={child.id} name={progressCardName(child, t('simple.background.untitled'))} stateLabel={t(STATE_KEYS[progressState(child)])}
+        <ChildConversationPanel session={child} name={progressCardName(child, t('simple.background.untitled'))} state={progressState(child)} stateLabel={t(STATE_KEYS[progressState(child)])}
           isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} />
       )}
       {!!messageGone && <div role="status" data-simple-message-gone
@@ -213,25 +469,26 @@ export default function SimpleApp() {
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>}
-      {searchOpen && <GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)}
+      {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
+      {searchOpen && <PageCatalog.Provider value={pageCatalog}><GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)} onOpenedPage={() => closeSearch(false)}
         onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setOpenChild(null) }}
-        onOpenHit={openHit} />}
+        onOpenHit={openHit} /></PageCatalog.Provider>}
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
           <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
-            <button type="button" data-simple-setup-close onClick={() => setSetupNonce(0)} aria-label={t('common.close')} title={t('common.close')} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
+            <button type="button" data-simple-setup-close onClick={() => { if (confirmDiscardModels()) setSetupNonce(0) }} aria-label={t('common.close')} title={t('common.close')} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
-              <SetupView tabRequest={setupRequest} webUiSettings={brandingLoaded ? branding : undefined}
-                onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setBranding)}
-                onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setBranding)} />
+              <StandaloneManagement key={setupNonce} simple initialSection={setupSection.section} initialFocus={setupSection.focus} navigationRequest={setupRequest} webUiSettings={brandingLoaded ? branding : undefined}
+                onBrandingSaved={setBranding} footer={<MoreSettings onOpen={openFullSettings} />} />
             </Suspense>
           </div>
         </div>
       )}
     </div>
+    </PlainPresentationContext.Provider>
   )
 }

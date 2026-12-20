@@ -151,10 +151,15 @@ internal static class ToolResponseFormatting
         && output.GetValueKind() == JsonValueKind.String
         && obj["content"] is JsonValue content
         && content.GetValueKind() == JsonValueKind.String
-        && (
-            output.GetValue<string>().StartsWith(content.GetValue<string>(), StringComparison.Ordinal)
-            || ShortensContent(output.GetValue<string>(), content.GetValue<string>())
-        );
+        && RepeatsContent(output.GetValue<string>(), content.GetValue<string>());
+
+    private static bool RepeatsContent(string output, string content)
+    {
+        // ExecDisplay can rejoin lines with LF even when the entire log fits the excerpt.
+        output = output.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        content = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        return output.StartsWith(content, StringComparison.Ordinal) || ShortensContent(output, content);
+    }
 
     private const string Placeholder = "[foxwarm: ";
 

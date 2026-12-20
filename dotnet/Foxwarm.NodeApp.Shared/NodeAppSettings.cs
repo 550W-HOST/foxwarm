@@ -1,23 +1,41 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Tools;
 
 namespace Foxwarm.NodeApp;
 
-// The paired connection's non-secret facts. Its token is in the credential store.
+// One paired connection's non-secret facts. Its token is in its credential store.
 internal sealed record NodeAppConnectionSettings(string BaseUrl, string NodeId)
 {
+    // The connection whose credential, state and Agent folder are the app's own locations,
+    // as before the app had several connections. Further connections have their own.
+    internal const string RootId = "c0";
+
+    internal string Id { get; init; } = RootId;
+
     // Pause persists: a restart or a login start while paused stays paused.
     internal bool Paused { get; init; }
+
+    // A further connection's folder beside the Agent folder (~/Foxwarm/<folder>/agents),
+    // named after its server when it was added. Null for the root connection.
+    internal string? Folder { get; init; }
+
+    internal bool Root => Id == RootId;
+
+    // Whether the credential belongs to this connection.
+    internal bool Matches(string? baseUrl, string? nodeId) =>
+        NodeId == nodeId && Foxwarm.CliNode.NodeServerAddress.Same(BaseUrl, baseUrl);
 }
 
 // settings.json in the state directory:
-// {"connection":{"baseUrl","nodeId","paused"},"loginStartDefaulted","updateCheckedAt","desktopControl"}.
-// One connection object, so a later connections[] can be read-old/write-new. Unreadable
-// settings read as defaults (not paused); the credential decides whether the app is paired.
-internal sealed record NodeAppSettings
+// {"connections":[{"id","baseUrl","nodeId","paused","folder"}],"loginStartDefaulted","updateCheckedAt","desktopControl"}.
+// Read-old/write-new: a file of the one-connection app has {"connection":{"baseUrl","nodeId","paused"}},
+// read as the root connection; every write uses "connections". Unreadable settings read as
+// defaults (not paused); each connection's credential decides whether it is paired.
+internal sealed partial record NodeAppSettings
 {
-    internal NodeAppConnectionSettings? Connection { get; init; }
+    internal IReadOnlyList<NodeAppConnectionSettings> Connections { get; init; } = [];
 
     // Set once Start at login was turned on after the first successful pairing.
     internal bool LoginStartDefaulted { get; init; }
@@ -28,22 +46,40 @@ internal sealed record NodeAppSettings
     // The desktop_* tools; on unless the person turned them off in the menu.
     internal bool DesktopControl { get; init; } = true;
 
+    internal NodeAppConnectionSettings? Connection(string id) => Connections.FirstOrDefault(connection => connection.Id == id);
+
+    // Replaces the connection with the same ID, or adds it at the end.
+    internal NodeAppSettings With(NodeAppConnectionSettings connection)
+    {
+        var connections = Connections.ToList();
+        var index = connections.FindIndex(existing => existing.Id == connection.Id);
+        if (index < 0)
+            connections.Add(connection);
+        else
+            connections[index] = connection;
+        return this with { Connections = connections };
+    }
+
+    internal NodeAppSettings Without(string id) => this with { Connections = Connections.Where(connection => connection.Id != id).ToList() };
+
     internal static NodeAppSettings Load(string path)
     {
         try
         {
             if (!File.Exists(path) || JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is not JsonObject stored)
                 return new();
-            NodeAppConnectionSettings? connection = null;
-            if (
-                stored["connection"] is JsonObject saved
-                && Text(saved, "baseUrl") is { Length: > 0 } baseUrl
-                && Text(saved, "nodeId") is { Length: > 0 } nodeId
-            )
-                connection = new(baseUrl, nodeId) { Paused = Flag(saved, "paused") };
+            var connections = new List<NodeAppConnectionSettings>();
+            if (stored["connections"] is JsonArray saved)
+            {
+                foreach (var item in saved)
+                    if (item is JsonObject entry && Read(entry, Text(entry, "id")) is { } connection && connections.All(other => other.Id != connection.Id))
+                        connections.Add(connection);
+            }
+            else if (stored["connection"] is JsonObject legacy && Read(legacy, NodeAppConnectionSettings.RootId) is { } connection)
+                connections.Add(connection);
             return new()
             {
-                Connection = connection,
+                Connections = connections,
                 LoginStartDefaulted = Flag(stored, "loginStartDefaulted"),
                 UpdateCheckedAt =
                     stored["updateCheckedAt"] is JsonValue checkedAt && checkedAt.TryGetValue<long>(out var at)
@@ -61,13 +97,24 @@ internal sealed record NodeAppSettings
     internal void Save(string path)
     {
         var content = new JsonObject();
-        if (Connection is { } connection)
-            content["connection"] = new JsonObject
-            {
-                ["baseUrl"] = connection.BaseUrl,
-                ["nodeId"] = connection.NodeId,
-                ["paused"] = connection.Paused,
-            };
+        if (Connections.Count > 0)
+            content["connections"] = new JsonArray(
+                Connections
+                    .Select(connection =>
+                    {
+                        var entry = new JsonObject
+                        {
+                            ["id"] = connection.Id,
+                            ["baseUrl"] = connection.BaseUrl,
+                            ["nodeId"] = connection.NodeId,
+                            ["paused"] = connection.Paused,
+                        };
+                        if (connection.Folder is { } folder)
+                            entry["folder"] = folder;
+                        return (JsonNode)entry;
+                    })
+                    .ToArray()
+            );
         content["loginStartDefaulted"] = LoginStartDefaulted;
         if (UpdateCheckedAt is { } at)
             content["updateCheckedAt"] = at;
@@ -85,12 +132,30 @@ internal sealed record NodeAppSettings
         }
     }
 
-    // Whether the stored connection is the one in the credential.
-    internal bool Matches(string? baseUrl, string? nodeId) =>
-        Connection is { } connection
-        && baseUrl is not null
-        && connection.NodeId == nodeId
-        && string.Equals(connection.BaseUrl.TrimEnd('/'), baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+    // A connection entry; null when it lacks a field or names a directory it can't own. IDs
+    // and folders become path segments, so only the forms the app writes are accepted.
+    private static NodeAppConnectionSettings? Read(JsonObject entry, string? id)
+    {
+        if (
+            id is null
+            || !ConnectionId().IsMatch(id)
+            || Text(entry, "baseUrl") is not { Length: > 0 } baseUrl
+            || Text(entry, "nodeId") is not { Length: > 0 } nodeId
+        )
+            return null;
+        var folder = id == NodeAppConnectionSettings.RootId ? null : Text(entry, "folder");
+        if (id != NodeAppConnectionSettings.RootId && (folder is null || NodeAppConnections.FolderName(folder) != folder))
+            return null;
+        return new(baseUrl, nodeId)
+        {
+            Id = id,
+            Paused = Flag(entry, "paused"),
+            Folder = folder,
+        };
+    }
+
+    [GeneratedRegex("^(c0|[a-z0-9]{6})$")]
+    private static partial Regex ConnectionId();
 
     private static string? Text(JsonObject source, string key) =>
         source[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

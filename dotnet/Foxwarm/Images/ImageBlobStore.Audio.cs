@@ -133,7 +133,16 @@ internal sealed partial class ImageBlobStore
         if (probe is null || AudioClip.LimitProblem(bytes.LongLength, probe.DurationMs) is not null)
             return null;
         var audioId = "audio_" + Guid.NewGuid();
-        var reference = await PutAudioAsync(bytes, audioId, token);
+        JsonObject reference;
+        try
+        {
+            reference = await PutAudioAsync(bytes, audioId, token);
+        }
+        catch (Foxwarm.Limits.TenantLimitException error) when (error.Limit == "blobBytes")
+        {
+            // The saved file remains readable even if there is no room for its inline copy.
+            return null;
+        }
         var part = new JsonObject
         {
             ["audioRef"] = reference,

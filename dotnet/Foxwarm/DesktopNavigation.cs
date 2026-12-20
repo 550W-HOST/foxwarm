@@ -51,10 +51,17 @@ internal static class DesktopNavigation
     /// <summary>Whether a URL is in the scope: same scheme, host and port, and within the base path.</summary>
     internal static bool IsApp(Uri scope, string? text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var uri)
-        && uri.Scheme == scope.Scheme
-        && string.Equals(uri.Host, scope.Host, StringComparison.OrdinalIgnoreCase)
-        && uri.Port == scope.Port
+        && SameOrigin(scope, uri)
         && InBasePath(scope.AbsolutePath, uri.AbsolutePath);
+
+    /// <summary>WebView2 reports the requesting origin without the page's base path.</summary>
+    internal static bool SameOrigin(Uri scope, string? text) =>
+        Uri.TryCreate(text, UriKind.Absolute, out var uri) && SameOrigin(scope, uri);
+
+    private static bool SameOrigin(Uri scope, Uri uri) =>
+        uri.Scheme == scope.Scheme
+        && string.Equals(uri.Host, scope.Host, StringComparison.OrdinalIgnoreCase)
+        && uri.Port == scope.Port;
 
     /// <summary>
     /// A base path <c>/a/</c> holds <c>/a</c> and everything below <c>/a/</c>, but not <c>/ab</c>.
@@ -69,13 +76,13 @@ internal static class DesktopNavigation
     }
 
     /// <summary>
-    /// A JavaScript expression that is true only in a top-level document of the scope. The
-    /// hosts guard their document-start frame state with it.
+    /// A JavaScript expression for a document of the scope. Window frame state is top-level
+    /// only. Notifications also serve the WebUI embedded in the Code workbench.
     /// </summary>
-    internal static string ScopeCondition(Uri scope)
+    internal static string ScopeCondition(Uri scope, bool includeFrames = false)
     {
         var origin = System.Text.Json.Nodes.JsonValue.Create(scope.GetLeftPart(UriPartial.Authority))!.ToJsonText();
-        var condition = "window === window.top && location.origin === " + origin;
+        var condition = (includeFrames ? "" : "window === window.top && ") + "location.origin === " + origin;
         var basePath = scope.AbsolutePath;
         if (basePath == "/")
             return condition;

@@ -106,6 +106,38 @@ function diffLineCount(before, after) {
   return changed
 }
 
+test('Overview recognizes request image limits and still lists custom provider fields', () => {
+  const raw = `providers:
+  relay:
+    providerType: openai-responses
+    maxRequestImageBytes: 1048576
+    maxRequestImages: 8
+    customFlag: true
+    models: [m]
+`
+  assert.deepEqual(mod.inspectModelsYaml(raw).otherEntries, [
+    { kind: 'providerExtra', key: 'relay', detail: 'customFlag' },
+  ])
+})
+
+test('provider idle Session lists preserve the distinction between inherited and empty', () => {
+  const raw = `defaults:
+  idleCompactSessions: &sessions ["*/main", "team/*"]
+providers:
+  a:
+    idleCompactSessions: *sessions
+    models: [m]
+  b:
+    models: [m]
+`
+  const info = mod.inspectModelsYaml(raw)
+  assert.deepEqual(info.providers.a.idleCompactSessions, ['*/main', 'team/*'])
+  assert.equal(info.providers.b.idleCompactSessions, undefined)
+  const edited = mod.updateProviderSettingsInYaml(raw, 'b', { idleCompactSessions: [] })
+  assert.deepEqual(mod.inspectModelsYaml(edited).providers.b.idleCompactSessions, [])
+  assert.equal(mod.updateProviderSettingsInYaml(edited, 'b', { idleCompactSessions: null }), raw)
+})
+
 test('minimal one-line diff preserves comments, quotes, anchors and flow sequences verbatim', () => {
   const original = `# Top file comment
 default: "relay/alpha-pro" # default comment
@@ -141,7 +173,7 @@ providers:
   assert.match(edited, /\*shared/)
 
   // 2. Updating default keeps double quotes and inline comment in a 1-line diff.
-  const defEdited = mod.setDefaultModelInYaml(edited, 'other/shared-model')
+  const defEdited = mod.setSessionDefaultInYaml(edited, 'default', 'other/shared-model')
   assert.equal(diffLineCount(edited, defEdited), 1)
   assert.match(defEdited, /default: "other\/shared-model" # default comment/)
   assert.match(defEdited, /extraFlags: \[yes,no\]/)
@@ -630,4 +662,270 @@ providers:
     providerType: 'openai-completions',
     baseUrl: 'https://gw.example/v1',
   })
+})
+
+test('model connection overrides are read, written and reset on the model object only', () => {
+  const raw = `providers:
+  relay:
+    service: openai
+    apiKey: \${secret:relay-key}
+    extraHeaders:
+      X-Team: core
+    models:
+      - plain # keep plain
+      - id: tuned
+        contextLimit: 100000
+`
+  const before = mod.inspectModelsYaml(raw)
+  assert.deepEqual(before.modelConnections, {})
+  assert.equal(mod.hasConnectionOverride(before.modelConnections['relay/plain']), false)
+
+  const withUrl = mod.setModelConnectionInYaml(raw, 'relay', 'plain', {
+    baseUrl: 'https://other.example/v1',
+    apiKey: '${secret:relay-plain-key}',
+  })
+  assert.match(withUrl, /- id: plain # keep plain\n\s+baseUrl: "https:\/\/other\.example\/v1"\n\s+apiKey: "\$\{secret:relay-plain-key\}"\n\s+- id: tuned/)
+  const after = mod.inspectModelsYaml(withUrl)
+  assert.deepEqual(after.modelConnections['relay/plain'], {
+    baseUrl: 'https://other.example/v1',
+    apiKey: '${secret:relay-plain-key}',
+  })
+  assert.equal(after.providers.relay.apiKey, '${secret:relay-key}')
+  assert.equal(after.providers.relay.baseUrl, undefined)
+
+  // Removing one field keeps the other; removing both collapses back to the bare ID.
+  const keyOnly = mod.setModelConnectionInYaml(withUrl, 'relay', 'plain', { baseUrl: null })
+  assert.deepEqual(mod.inspectModelsYaml(keyOnly).modelConnections['relay/plain'], { apiKey: '${secret:relay-plain-key}' })
+  assert.equal(mod.setModelConnectionInYaml(withUrl, 'relay', 'plain', { baseUrl: null, apiKey: null }), raw)
+
+  // A model that already has other fields keeps them across set and reset.
+  const tuned = mod.setModelConnectionInYaml(raw, 'relay', 'tuned', { apiKey: 'sk-direct' })
+  assert.match(tuned, /contextLimit: 100000\n\s+apiKey: sk-direct/)
+  assert.equal(mod.setModelConnectionInYaml(tuned, 'relay', 'tuned', { apiKey: null }), raw)
+  // Empty strings are never written.
+  assert.equal(mod.setModelConnectionInYaml(raw, 'relay', 'tuned', { baseUrl: '', apiKey: '' }), raw)
+})
+
+test('model test requests merge the model connection over the provider draft', () => {
+  const effectiveProvider = { serviceDeclared: 'openai', providerType: 'openai-responses', baseUrl: 'https://api.openai.com/v1' }
+  const rawProvider = { apiKey: '${secret:relay-key}', extraHeaders: { 'X-Team': 'core', 'X-Mode': 'a' } }
+  const base = { providerKey: 'relay', modelId: 'fast', upstreamModelId: 'gpt-fast', rawProvider, effectiveProvider }
+
+  // Key only: the provider's service and protocol stay.
+  assert.deepEqual(mod.buildModelTestRequest({ ...base, connection: { apiKey: '${secret:fast-key}' } }), {
+    providerKey: 'relay',
+    modelId: 'fast',
+    model: 'gpt-fast',
+    service: 'openai',
+    providerType: 'openai-responses',
+    apiKey: '${secret:fast-key}',
+    extraHeaders: { 'X-Team': 'core', 'X-Mode': 'a' },
+  })
+
+  // URL only: no service, the provider key is forwarded, model headers win per name.
+  assert.deepEqual(
+    mod.buildModelTestRequest({
+      ...base,
+      connection: { baseUrl: 'https://other.example/v1', extraHeaders: { 'X-Mode': 'b' } },
+    }),
+    {
+      providerKey: 'relay',
+      modelId: 'fast',
+      model: 'gpt-fast',
+      providerType: 'openai-responses',
+      baseUrl: 'https://other.example/v1',
+      apiKey: '${secret:relay-key}',
+      extraHeaders: { 'X-Team': 'core', 'X-Mode': 'b' },
+    }
+  )
+
+  // Without a service the provider URL is sent; a keyless provider sends no key; the local ID is the fallback model.
+  const keyless = mod.buildModelTestRequest({
+    ...base,
+    upstreamModelId: '',
+    rawProvider: {},
+    effectiveProvider: { serviceDeclared: null, providerType: 'openai-completions', baseUrl: 'http://127.0.0.1:9/v1' },
+    connection: undefined,
+  })
+  assert.deepEqual(keyless, {
+    providerKey: 'relay',
+    modelId: 'fast',
+    model: 'fast',
+    providerType: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:9/v1',
+  })
+  assert.equal(mod.secretNameForModel('Relay', 'gpt-5.1/fast'), 'relay-gpt-5-1-fast-key')
+})
+
+test('unique secret names keep room for the numeric suffix', async () => {
+  const urls = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    urls.push(url)
+    const taken = urls.length < 3
+    return new Response(JSON.stringify(taken ? { code: 'secret_exists' } : {}), { status: taken ? 409 : 200 })
+  }
+  try {
+    const base = mod.secretNameForModel('relay-provider-with-a-long-name', 'vendor/some-really-long-model-identifier-2026')
+    assert(base.length >= 64)
+    const result = await mod.createUniqueSecret('/api', base, 'sk-synthetic')
+    assert.equal(result.ok, true)
+    assert.equal(new Set(urls).size, 3)
+    assert.match(result.name, /-3$/)
+    assert(result.name.length <= 64)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('model test requests use the configured provider URL, not the decoded preview URL', () => {
+  const body = mod.buildModelTestRequest({
+    providerKey: 'relay',
+    modelId: 'fast',
+    upstreamModelId: 'fast',
+    rawProvider: { baseUrl: 'https://gw.example/provider%2Ftenant', apiKey: 'sk-provider' },
+    effectiveProvider: { serviceDeclared: null, providerType: 'openai-responses', baseUrl: 'https://gw.example/provider/tenant' },
+    connection: { apiKey: '${secret:fast-key}' },
+  })
+  assert.equal(body.baseUrl, 'https://gw.example/provider%2Ftenant')
+  assert.equal(body.apiKey, '${secret:fast-key}')
+})
+
+test('model URLs follow the server rule for http(s) URLs', () => {
+  for (const ok of ['http://127.0.0.1:8080/v1', 'https://api.example.com/v1', ' https://api.example.com ', 'HTTPS://api.example.com/v1']) {
+    assert.equal(mod.isConfigHttpUrl(ok), true, ok)
+  }
+  for (const bad of [
+    '',
+    'api.example.com/v1',
+    'ftp://api.example.com',
+    'https://api.example.com/v1?version=2',
+    'https://api.example.com/v1?',
+    'https://api.example.com/v1#frag',
+    'https://user:pass@api.example.com/v1',
+    'https://user@api.example.com/v1',
+    'https://api.example.com\\v1',
+    'https://api.example.com/v\u00011',
+  ]) {
+    assert.equal(mod.isConfigHttpUrl(bad), false, JSON.stringify(bad))
+  }
+})
+
+test('latest guards drop work that a newer start, cancel or close superseded', () => {
+  const guard = mod.createLatestGuard()
+  const first = guard.begin()
+  assert.equal(guard.isCurrent(first), true)
+  const second = guard.begin()
+  assert.equal(guard.isCurrent(first), false)
+  assert.equal(guard.isCurrent(second), true)
+  guard.invalidate()
+  assert.equal(guard.isCurrent(second), false)
+})
+
+test('model connections flag YAML merge keys on the model, the provider or their headers', () => {
+  const raw = `shared: &shared
+  apiKey: synthetic-model-key
+headers: &headers
+  X-Test: model
+providers:
+  merged-model:
+    baseUrl: https://provider.example/v1
+    models:
+      - id: fast
+        baseUrl: https://model.example/v1
+        <<: *shared
+      - id: headers
+        extraHeaders:
+          <<: *headers
+      - plain
+  merged-provider:
+    <<: *shared
+    baseUrl: https://provider.example/v1
+    models:
+      - bare
+  merged-provider-headers:
+    baseUrl: https://provider.example/v1
+    extraHeaders:
+      <<: *headers
+    models:
+      - bare
+  direct:
+    baseUrl: https://provider.example/v1
+    models:
+      - id: own
+        apiKey: synthetic-own-key
+`
+  const c = mod.inspectModelsYaml(raw).modelConnections
+  assert.equal(c['merged-model/fast'].merged, true)
+  assert.equal(c['merged-model/headers'].merged, true)
+  assert.equal(c['merged-model/plain'], undefined)
+  assert.deepEqual(c['merged-provider/bare'], { merged: true })
+  assert.deepEqual(c['merged-provider-headers/bare'], { merged: true })
+  assert.deepEqual(c['direct/own'], { apiKey: 'synthetic-own-key' })
+})
+
+test('platform context edits preserve tenant declarations, comments and unrelated settings', () => {
+  const base = '# my routes\r\nproviders: {fast: cloud/chat}\r\n'
+  const key = 'cloud/chat'
+  const set = (raw, value) => mod.setPlatformContextLimitInYaml(raw, key, value)
+  const added = set(base, 150000)
+  const outline = mod.inspectModelsYaml(added, true)
+  assert.equal(outline.platformContextLimits.get(key), 150000)
+  assert.deepEqual(outline.otherEntries, [])
+  assert.equal(set(added, null), base)
+  const raw = base + 'platformContextLimits:\r\n  cloud/chat: 100000 # short\r\n  cloud/other: 200000\r\n'
+  assert.equal(set(raw, 123456), raw.replace('100000', '123456'))
+  assert.equal(set(raw, null), raw.replace('  cloud/chat: 100000 # short\r\n', ''))
+  const flow = base + 'platformContextLimits: {cloud/chat: 100000, cloud/other: 200000}\r\n'
+  const next = mod.inspectModelsYaml(set(flow, 123456), true)
+  assert.deepEqual([...next.platformContextLimits], [[key, 123456], ['cloud/other', 200000]])
+  const shared = base + 'platformContextLimits: &shared {cloud/chat: 100000}\r\nextra: *shared\r\n'
+  assert.equal(mod.inspectModelsYaml(shared, true).platformContextLimits, null)
+  assert.equal(set(shared, 123456), shared)
+})
+
+test('removing a provider clears only child targets on that provider and preserves effort preferences', () => {
+  const base = `default: a/m
+defaultEffort: max
+defaultChildEffort: xhigh
+providers:
+  a: {models: [m]}
+  ab: {models: [n]}
+`
+  for (const key of ['a', 'a/m', 'ab/n']) {
+    const next = mod.removeProviderFromYaml(`defaultChildModel: ${key}\n` + base, 'a')
+    const { sessionDefaults } = mod.inspectModelsYaml(next)
+    assert.equal(sessionDefaults.default.value, 'ab/n')
+    assert.equal(sessionDefaults.defaultChildModel.value, key === 'ab/n' ? key : null)
+    assert.equal(sessionDefaults.defaultEffort.value, 'max')
+    assert.equal(sessionDefaults.defaultChildEffort.value, 'xhigh')
+  }
+})
+
+test('removing the last entry of a nested block map keeps an explicit empty mapping', () => {
+  // The last alias of a platform-only file: `providers:` alone would be null, which Main rejects.
+  assert.equal(mod.setAliasInYaml('providers:\n  only: cloud/gpt-6-luna\n', 'only', null), 'providers: {}\n')
+  assert.equal(mod.setAliasInYaml('default: only\nproviders:\n  advisor: cloud/gpt-6-luna\n', 'advisor', null), 'default: only\nproviders: {}\n')
+  assert.equal(mod.setAliasInYaml('providers:\r\n  only: cloud/gpt-6-luna\r\n', 'only', null), 'providers: {}\r\n')
+  // A comment between the key and the entry stays where it is.
+  assert.equal(mod.setAliasInYaml('providers:\n  # kept\n  only: cloud/gpt-6-luna\n', 'only', null), 'providers:\n  # kept\n  {}\n')
+  assert.equal(mod.removeProviderFromYaml('providers:\n  local:\n    baseUrl: http://127.0.0.1:9/v1\n    models: [m]\n', 'local'), 'providers: {}\n')
+  // Other entries are removed by their lines only, as before.
+  assert.equal(mod.setAliasInYaml('providers:\n  a: x/y\n  b: x/z\n', 'a', null), 'providers:\n  b: x/z\n')
+  // The emptied document stays editable: a new alias can be added.
+  const empty = mod.setAliasInYaml('providers:\n  only: cloud/gpt-6-luna\n', 'only', null)
+  assert.ok(mod.inspectModelsYaml(empty).ok)
+  assert.match(mod.setAliasInYaml(empty, 'fast', 'cloud/gpt-6-luna'), /fast: cloud\/gpt-6-luna/)
+})
+
+test('model key choices use the /effective preview only for the YAML it was computed from', () => {
+  const before = 'providers:\n  mine:\n    baseUrl: http://127.0.0.1:9/v1\n    models: [model]\n'
+  const after = 'providers:\n  mine:\n    baseUrl: http://127.0.0.1:9/v1\n    models: [changed]\n'
+  const preview = { yaml: before, data: { models: [{ key: 'mine/model', providerKey: 'mine', modelId: 'model', displayName: 'Model', fields: {} }] } }
+  const outline = mod.inspectModelsYaml(after)
+  assert.deepEqual(mod.modelKeyChoices(outline, preview, after, ['cloud/gpt-6-luna']).map((choice) => choice.value), ['mine/changed', 'cloud/gpt-6-luna'])
+  // The preview of the current text labels its models.
+  const current = { yaml: after, data: { models: [{ key: 'mine/changed', providerKey: 'mine', modelId: 'changed', displayName: 'Changed', fields: {} }] } }
+  assert.deepEqual(mod.modelKeyChoices(outline, current, after, []), [{ value: 'mine/changed', label: 'mine/changed · Changed' }])
+  assert.deepEqual(mod.modelKeyChoices(outline, null, after, []), [{ value: 'mine/changed', label: 'mine/changed' }])
 })

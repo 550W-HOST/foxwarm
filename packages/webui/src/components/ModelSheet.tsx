@@ -12,13 +12,21 @@ import {
   type EffectivePricing,
   type EffectiveProvider,
   type KnownModelRow,
+  type ModelConnectionFields,
+  type ModelConnectionPatch,
+  type RawProviderInfo,
 } from '../setupModels'
-import { modelInlineFieldClass, sameJsonValue, ModelDialog, ServiceAvatar, SourcePill, useModelFormatters } from './modelUiHelpers'
+import { ModelMarkTile } from './BrandMarks'
+import ModelConnectionRow from './ModelConnectionRow'
+import { modelInlineFieldClass, sameJsonValue, ModelDialog, SourcePill, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
 interface ModelSheetProps {
   leaf: EffectiveModelLeaf
   provider: Extract<EffectiveProvider, { kind: 'concrete' }> | null
+  rawProvider?: RawProviderInfo
+  /** Connection fields the model object declares in YAML. */
+  connection?: ModelConnectionFields
   asOf: string
   knownModels: readonly KnownModelRow[]
   editability?: EditabilityInfo
@@ -26,6 +34,7 @@ interface ModelSheetProps {
   effectiveCurrent?: boolean
   onSetField: (field: string, value: unknown) => void
   onRemoveField: (field: string) => void
+  onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
   onOpenYaml: () => void
   onClose: () => void
 }
@@ -47,6 +56,8 @@ type EditableField =
 export default function ModelSheet({
   leaf,
   provider,
+  rawProvider,
+  connection,
   asOf,
   knownModels,
   editability,
@@ -54,6 +65,7 @@ export default function ModelSheet({
   effectiveCurrent = true,
   onSetField,
   onRemoveField,
+  onApplyConnection,
   onOpenYaml,
   onClose,
 }: ModelSheetProps) {
@@ -230,12 +242,11 @@ export default function ModelSheet({
         return
       }
       const nextPricing: EffectivePricing = {
+        // Editing the three base rates preserves explicit cache-write, tool and long-context tariffs.
+        ...(field('pricing')?.source === 'model' ? existingPrice : {}),
         input: inputNum,
         cached: cachedNum,
         output: outputNum,
-        ...(existingPrice?.longContext && field('pricing')?.source === 'model'
-          ? { longContext: existingPrice.longContext }
-          : {}),
       }
       onSetField('pricing', nextPricing)
       setEditing(null)
@@ -320,6 +331,8 @@ export default function ModelSheet({
 
   const canMutateField = (name: string): boolean =>
     canMutate && !isFieldSharedLocked(name)
+
+  const connectionLocked = isFieldSharedLocked('baseUrl') || isFieldSharedLocked('apiKey') || connection?.merged === true
 
   const renderAction = (name: EditableField, customActionLabel?: string) => {
     const f = field(name)
@@ -460,7 +473,7 @@ export default function ModelSheet({
       <div className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
-          <ServiceAvatar serviceId={provider?.service} label={provider?.service || leaf.providerKey} size="md" />
+          <ModelMarkTile modelId={leaf.upstreamModelId || leaf.modelId} />
           <div className="min-w-0 flex-1">
             <h3 id="model-sheet-title" className="truncate text-base font-semibold text-fw-text-strong">
               {leaf.displayName || leaf.modelId}
@@ -752,7 +765,7 @@ export default function ModelSheet({
                   {priceVal.longContext && (
                     <div className="mt-0.5 text-xs text-fw-text-muted">
                       {t('setup.models.sheet.priceLong', {
-                        above: formatTokenCount(priceVal.longContext.above),
+                        above: formatTokenCount('above' in priceVal.longContext ? priceVal.longContext.above : priceVal.longContext.aboveInputTokens),
                         input: formatMoney(priceVal.longContext.input),
                         cached:
                           typeof priceVal.longContext.cached === 'number'
@@ -803,6 +816,25 @@ export default function ModelSheet({
             </div>
             <div className={actionCellClass}>{renderAction('upstreamModelId')}</div>
           </div>
+
+          {/* Connection */}
+          <ModelConnectionRow
+            leaf={leaf}
+            provider={provider}
+            rawProvider={rawProvider}
+            connection={connection}
+            canMutate={canMutate && !connectionLocked}
+            locked={editable && connectionLocked}
+            effectiveCurrent={effectiveCurrent}
+            rowClass={rowClass}
+            fromCellClass={fromCellClass}
+            actionCellClass={actionCellClass}
+            onApply={onApplyConnection}
+            onOpenYaml={() => {
+              onClose()
+              onOpenYaml()
+            }}
+          />
 
           {/* History reasoning field (Chat Completions) */}
           {showHistoryReasoning && (
@@ -899,7 +931,7 @@ export default function ModelSheet({
               ) : (
                 <div className="text-fw-text-strong">
                   {typeof idleField?.value === 'number' && idleField.value > 0
-                    ? t('setup.models.sheet.idleAfter', { minutes: idleField.value })
+                    ? t('setup.models.sheet.idleAfter', { count: idleField.value })
                     : t('setup.models.sheet.idleOff')}
                 </div>
               )}

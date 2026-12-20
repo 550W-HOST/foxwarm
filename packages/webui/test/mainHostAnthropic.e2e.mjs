@@ -10,6 +10,7 @@ import { gunzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const fixture = await createHostFixture('anthropic-stream', { onPage: page => page.evaluateOnNewDocument(() => {
   localStorage.setItem('foxwarm_timeline_view_v1', 'detailed')
@@ -204,7 +205,7 @@ try {
   await page.waitForFunction(() => !!window.foxwarmTest?.switchToSession)
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), searched)
   await assertSearchedBody()
-  if (process.env.FOXWARM_E2E_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.FOXWARM_E2E_SCREENSHOT_DIR, 'merged-answer.png'), fullPage: true })
+  if (screenshotDir(import.meta.url)) await page.screenshot({ path: join(screenshotDir(import.meta.url), 'merged-answer.png'), fullPage: true })
   await send(searched, 'search-follow')
   for (const key of ['refusal', 'pause', 'server', 'partial', 'watchdog']) {
     const id = await create(key, key === 'watchdog' ? 'watchdog' : 'a'), before = records.length; state = await send(id, key)

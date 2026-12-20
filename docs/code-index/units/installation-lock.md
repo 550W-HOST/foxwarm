@@ -18,7 +18,7 @@ Ensures that at most one Main process uses a data directory. Without it, two Mai
 - **When held elsewhere:** the entry fails with `InstallationLockedException`. Main exits with code 1 and its fatal line names the data directory. On Unix, where the file can be read with ordinary tools, it also points to the recorded PID.
 - **Startup timing:** the console's `lock` startup phase measures `Acquire` itself; because it never waits, time between an old Main's `Main stopped.` and the new process's start belongs to the control that started it ([restart phase timings](./dotnet-webui-logs.md#restart-phase-timings)).
 - **Controls:** source stop and restart, the Windows background service, and container restarts all wait for the previous Main to exit before starting another, so none of them meets a held lock. When a second foreground launch is refused, `scripts/main.js` restores the running Main's `foxwarm.pid` record instead of removing it ([source entry](./source-main-entry.md)).
-- **Hosted mode** has no data root. Tenant leases and fencing replace this lock there (storage design, P1).
+- **Hosted mode** has no data root. Tenant leases and fencing replace this lock there ([hosted write fence](./hosted-database.md#d-hosted-write-fence)).
 
 ## Tests
 

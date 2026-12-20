@@ -5,12 +5,24 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
+    private async Task<SessionListQueries> ListViewAsync(HttpRequest request)
+    {
+        var view = new SessionListQueries(runtime);
+        if (WebUiAccess.Request(request) is not { } member) return view;
+        var chat = await runtime.Catalog.QueryAsync(() => member.Principal.Sessions
+            .Where(binding => AccessConfiguration.ScopeAgent(binding) is null)
+            .Select(binding => SessionCatalog.Text(runtime.Catalog.Resolve(binding)["sessionId"])).ToHashSet());
+        var groups = member.Principal.Sessions.Select(AccessConfiguration.ScopeAgent).OfType<string>().ToHashSet();
+        return await view.RestrictAsync(row => member.Principal.CanWorkIn(row.Agent) || groups.Contains(row.Agent) || chat.Contains(row.Id),
+            member.Principal.CanWorkIn, id => member.Require(id));
+    }
+
     private void RegisterListRoutes(WebApplication app)
     {
         app.MapGet(
             "/api/session-list/sidebar",
             (HttpRequest request) =>
-                ListResult(() =>
+                ListResult(async () =>
                 {
                     var query = request.Query;
                     SessionListQueries.Keys(
@@ -37,9 +49,9 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_FOCUS_INVALID",
                             "focusSessionId accepts at most 8 bounded values."
                         );
-                    var view = new SessionListQueries(runtime);
+                    var view = await ListViewAsync(request);
                     // A grouped Sidebar pages the pinned section here and each group separately.
-                    var result = view.Page(
+                    var result = await view.PageAsync(
                         mode,
                         limit,
                         Query(query, "cursor"),
@@ -52,7 +64,7 @@ internal sealed partial class WebUIChannel
                     var groups =
                         mode == "flat-time"
                             ? []
-                            : view.ChildPages(
+                            : await view.ChildPagesAsync(
                                 rootIds.Select(id => (id, (string?)null)).ToArray(),
                                 mode,
                                 childLimit,
@@ -69,7 +81,7 @@ internal sealed partial class WebUIChannel
                     var children = new JsonArray(
                         groups.Select(group => (JsonNode?)group).ToArray()
                     );
-                    var focus = view.Exact(
+                    var focus = await view.ExactAsync(
                         focusIds.Cast<string>().Distinct(StringComparer.Ordinal).ToArray(),
                         true
                     );
@@ -95,18 +107,19 @@ internal sealed partial class WebUIChannel
                     result["children"] = children;
                     result["focus"] = focus["results"]!.DeepClone();
                     result["presentationPaths"] = focus["paths"]!.DeepClone();
-                    result["pathContext"] = view.Exact(context.ToArray(), false)[
+                    result["pathContext"] = (await view.ExactAsync(context.ToArray(), false))[
                         "results"
                     ]!.DeepClone();
                     result["forcedChildren"] = forced;
                     // The first page also carries Sessions with open questions, wherever they sit.
                     if (Query(query, "cursor") is null)
-                        result["questionSessions"] = view.QuestionSessions(50);
+                        result["questionSessions"] = await view.QuestionSessionsAsync(50);
                     if (grouping is not null)
                     {
-                        result["groups"] = view.Groups(grouping, mode, GroupNodes());
+                        var nodes = WebUiAccess.Request(request) is null ? GroupNodes() : [];
+                        result["groups"] = await view.GroupsAsync(grouping, mode, nodes);
                         // Tree paths are shown under their first row; Flat shows the focus row by itself.
-                        result["presentationGroups"] = view.PresentationGroups(
+                        result["presentationGroups"] = await view.PresentationGroupsAsync(
                             (focus["paths"] as JsonObject)!
                                 .Select(pair =>
                                     mode == "flat-time"
@@ -127,7 +140,7 @@ internal sealed partial class WebUIChannel
             async (HttpRequest request) =>
                 await ListBody(
                     request,
-                    body =>
+                    async body =>
                     {
                         SessionListQueries.Keys(
                             body.Select(pair => pair.Key),
@@ -149,14 +162,14 @@ internal sealed partial class WebUIChannel
                             );
                         var grouping = SessionListQueries.Grouping(BodyText(body, "group"));
                         var mode = SessionListQueries.Mode(BodyText(body, "mode"));
-                        var view = new SessionListQueries(runtime);
-                        var result = view.Exact(
+                        var view = await ListViewAsync(request);
+                        var result = await view.ExactAsync(
                             SessionListQueries.Ids(body["ids"]),
                             body["includePaths"]?.GetValue<bool>() == true
                         );
                         // Grouped Sidebars place exact rows outside a loaded page by these keys.
                         if (grouping is not null)
-                            result["presentationGroups"] = view.PresentationGroups(
+                            result["presentationGroups"] = await view.PresentationGroupsAsync(
                                 (result["results"] as JsonArray)!
                                     .Select(item =>
                                         SessionCatalog.Text(item?["resolution"]?["sessionId"])
@@ -174,7 +187,7 @@ internal sealed partial class WebUIChannel
             async (HttpRequest request) =>
                 await ListBody(
                     request,
-                    body =>
+                    async body =>
                     {
                         SessionListQueries.Keys(
                             body.Select(pair => pair.Key),
@@ -184,13 +197,13 @@ internal sealed partial class WebUIChannel
                             "agent"
                         );
                         var mode =
-                            !body.ContainsKey("mode") ? "default"
+                            !body.ContainsKey("mode") ? "time"
                             : body["mode"] is JsonValue modeValue
                             && modeValue.TryGetValue<string>(out var modeText)
                                 ? SessionListQueries.Mode(modeText)
                             : throw new SessionListQueryException(
                                 "SESSION_LIST_MODE_INVALID",
-                                "mode must be default, time, or flat-time."
+                                "mode must be time or flat-time."
                             );
                         var limit = BodyLimit(body, "limit", 10, 20);
                         var agent =
@@ -252,8 +265,8 @@ internal sealed partial class WebUIChannel
                             )
                                 recent.Add(id);
                         }
-                        var view = new SessionListQueries(runtime);
-                        var pages = view.ChildPages(
+                        var view = await ListViewAsync(request);
+                        var pages = await view.ChildPagesAsync(
                             requests.ToArray(),
                             mode,
                             limit,
@@ -280,7 +293,7 @@ internal sealed partial class WebUIChannel
             async (HttpRequest request) =>
                 await ListBody(
                     request,
-                    body =>
+                    async body =>
                     {
                         SessionListQueries.Keys(
                             body.Select(pair => pair.Key),
@@ -346,8 +359,8 @@ internal sealed partial class WebUIChannel
                             )
                                 windowed.Add(key);
                         }
-                        var view = new SessionListQueries(runtime);
-                        var result = view.GroupPages(
+                        var view = await ListViewAsync(request);
+                        var result = await view.GroupPagesAsync(
                             requests.ToArray(),
                             grouping,
                             mode,
@@ -358,7 +371,7 @@ internal sealed partial class WebUIChannel
                         var previews =
                             mode == "flat-time"
                                 ? []
-                                : view.ChildPages(
+                                : await view.ChildPagesAsync(
                                     result["groups"]!
                                         .AsArray()
                                         .SelectMany(group => group!["sessions"]!.AsArray())
@@ -394,12 +407,12 @@ internal sealed partial class WebUIChannel
             async (HttpRequest request) =>
                 await ListBody(
                     request,
-                    body =>
+                    async body =>
                     {
                         SessionListQueries.Keys(body.Select(pair => pair.Key), "ids");
                         var ids = SessionListQueries.Ids(body["ids"]);
-                        var view = new SessionListQueries(runtime);
-                        var counts = view.DescendantActivity(ids);
+                        var view = await ListViewAsync(request);
+                        var activity = await view.DescendantActivityAsync(ids);
                         return new JsonObject
                         {
                             ["version"] = 1,
@@ -410,7 +423,8 @@ internal sealed partial class WebUIChannel
                                             new JsonObject
                                             {
                                                 ["sessionId"] = id,
-                                                ["busy"] = counts.GetValueOrDefault(id),
+                                                ["busy"] = activity.GetValueOrDefault(id).Busy,
+                                                ["waiting"] = activity.GetValueOrDefault(id).Waiting,
                                             }
                                     )
                                     .ToArray()
@@ -422,7 +436,7 @@ internal sealed partial class WebUIChannel
         app.MapGet(
             "/api/session-list/search",
             (HttpRequest request) =>
-                ListResult(() =>
+                ListResult(async () =>
                 {
                     SessionListQueries.Keys(
                         request.Query.Keys,
@@ -450,7 +464,7 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_SEARCH_INVALID",
                             "scope must be topics."
                         );
-                    return new SessionListQueries(runtime).Search(
+                    return await (await ListViewAsync(request)).SearchAsync(
                         query,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
                         SessionListQueries.Offset(Query(request.Query, "offset")),
@@ -462,7 +476,7 @@ internal sealed partial class WebUIChannel
         app.MapGet(
             "/api/session-list/architecture",
             (HttpRequest request) =>
-                ListResult(() =>
+                ListResult(async () =>
                 {
                     SessionListQueries.Keys(
                         request.Query.Keys,
@@ -471,9 +485,9 @@ internal sealed partial class WebUIChannel
                         "childLimit",
                         "cursor"
                     );
-                    var view = new SessionListQueries(runtime);
+                    var view = await ListViewAsync(request);
                     var agent = Query(request.Query, "agent");
-                    var roots = view.Page(
+                    var roots = await view.PageAsync(
                         "time",
                         SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
                         Query(request.Query, "cursor"),
@@ -484,7 +498,7 @@ internal sealed partial class WebUIChannel
                         .OfType<JsonObject>()
                         .Select(row => row["id"]!.GetValue<string>())
                         .ToArray();
-                    var children = view.ChildPages(
+                    var children = await view.ChildPagesAsync(
                         rootIds.Select(id => (id, (string?)null)).ToArray(),
                         "time",
                         SessionListQueries.Limit(Query(request.Query, "childLimit"), 10, 20),
@@ -493,13 +507,16 @@ internal sealed partial class WebUIChannel
                     );
                     foreach (var child in children)
                         child.Remove("reset");
+                    var nodeCounts = await view.NodeCountsAsync();
+                    if (!sessions.Capabilities.MasterNode && nodeCounts.FirstOrDefault(row => (string?)row?["node"] == "master") is { } unassigned)
+                        nodeCounts.Remove(unassigned);
                     return new JsonObject
                     {
                         ["version"] = 1,
                         ["revision"] = view.Revision,
-                        ["summary"] = view.GlobalSummary(),
-                        ["agentCounts"] = view.AgentCounts(),
-                        ["nodeCounts"] = view.NodeCounts(),
+                        ["summary"] = await view.GlobalSummaryAsync(),
+                        ["agentCounts"] = await view.AgentCountsAsync(),
+                        ["nodeCounts"] = nodeCounts,
                         ["agent"] = agent,
                         ["roots"] = roots,
                         ["children"] = new JsonArray(
@@ -511,7 +528,7 @@ internal sealed partial class WebUIChannel
         app.MapGet(
             "/api/session-list/descendants/{id}",
             (string id, HttpRequest request) =>
-                ListResult(() =>
+                ListResult(async () =>
                 {
                     SessionListQueries.Keys(request.Query.Keys, "limit");
                     var raw = request
@@ -520,7 +537,7 @@ internal sealed partial class WebUIChannel
                         .Split('/')
                         .Last();
                     var canonical = Uri.UnescapeDataString(raw ?? id);
-                    return new SessionListQueries(runtime).Descendants(
+                    return await (await ListViewAsync(request)).DescendantsAsync(
                         canonical,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 20, 100)
                     );
@@ -559,6 +576,9 @@ internal sealed partial class WebUIChannel
                     SessionCatalog.Text(node["displayName"]) is { Length: > 0 } name ? name : id,
                     SessionCatalog.Flag(node["online"])
                 );
+        // Without a master Node, the master group holds the Sessions that have no Node.
+        if (!sessions.Capabilities.MasterNode)
+            nodes["master"] = new("No node", false);
         return nodes;
     }
 
@@ -571,11 +591,11 @@ internal sealed partial class WebUIChannel
             ? (int)number
         : throw new SessionListQueryException("SESSION_LIST_LIMIT_INVALID", "Invalid limit.");
 
-    private static IResult ListResult(Func<JsonObject> build)
+    private static async Task<IResult> ListResult(Func<Task<JsonObject>> build)
     {
         try
         {
-            return Results.Ok(JsonData.WebNode(build()));
+            return Results.Ok(JsonData.WebNode(await build()));
         }
         catch (SessionListQueryException error)
         {
@@ -604,7 +624,7 @@ internal sealed partial class WebUIChannel
 
     private static async Task<IResult> ListBody(
         HttpRequest request,
-        Func<JsonObject, JsonObject> build
+        Func<JsonObject, Task<JsonObject>> build
     )
     {
         try
@@ -618,7 +638,7 @@ internal sealed partial class WebUIChannel
                         ["code"] = "SESSION_LIST_DTO_INVALID",
                     }
                 )
-                : ListResult(() => build(body));
+                : await ListResult(() => build(body));
         }
         catch (System.Text.Json.JsonException)
         {
