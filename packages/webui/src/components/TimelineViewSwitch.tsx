@@ -10,17 +10,24 @@ const LABELS = { detailed: 'sessionMenu.view.detailed', grouped: 'sessionMenu.vi
 const DETAILS = { detailed: 'sessionMenu.view.detailedDetail', grouped: 'sessionMenu.view.groupedDetail', conversation: 'sessionMenu.view.conversationDetail' } as const
 
 /**
- * The Chat header's timeline view switch: the three views as icons that switch at once, each named
- * in its tooltip and accessible name, with the tooltip's second line saying what the view shows.
+ * The timeline view switch: the three views as icons that switch at once, each named in its tooltip
+ * and accessible name, with the tooltip's second line saying what the view shows. The Chat header
+ * shows it; below the header's label band the Session options panel shows it in a row instead.
  */
-export default function TimelineViewSwitch({ view, onChange }: { view: TimelineView; onChange: (view: TimelineView) => void }) {
+export default function TimelineViewSwitch({ view, onChange, size = 'default', attribute = 'data-timeline-view-switch' }: {
+  view: TimelineView
+  onChange: (view: TimelineView) => void
+  size?: 'default' | 'compact'
+  attribute?: `data-${string}`
+}) {
   const { t } = useI18n()
   return (
     <SegmentedControl
       label={t('sessionMenu.timelineView')}
       value={view}
       onChange={onChange}
-      attribute="data-timeline-view-switch"
+      attribute={attribute}
+      size={size}
       display="icon"
       options={VIEWS.map(mode => ({ value: mode, label: t(LABELS[mode]), description: t(DETAILS[mode]), icon: ICONS[mode] }))}
     />

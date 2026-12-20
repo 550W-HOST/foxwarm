@@ -2246,8 +2246,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             {!mobileUi && <button type="button" onClick={() => activateSearch()} aria-label={t('chat.header.find')} title={t('chat.header.find')} className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2 py-2 text-sm text-fw-text hover:bg-fw-hover dark:border-fw-border-strong dark:text-fw-text-strong dark:hover:bg-fw-hover">
               <Search className="h-4 w-4" /><span className="foxwarm-chat-sm-label">{t('chat.header.findShort')}</span>
             </button>}
-            {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view. */}
-            {!mobileUi && <TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} />}
+            {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view,
+                and below the sm band (where Find drops its label) the Session options panel does instead. */}
+            {!mobileUi && <div className="foxwarm-chat-sm-up"><TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} /></div>}
             {!mobileUi && onOpenTerminal && (
               <button
                 onClick={onOpenTerminal}

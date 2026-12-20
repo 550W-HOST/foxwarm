@@ -8,6 +8,7 @@ import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusInto
 import { modifierKeyLabel } from '../sendKey'
 import BottomSheet from './BottomSheet'
 import SegmentedControl from './SegmentedControl'
+import TimelineViewSwitch from './TimelineViewSwitch'
 import { listenForUserNavigation } from '../appNavigation'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
@@ -197,14 +198,21 @@ export default function SessionUiSettingsMenu({
               {onToggleSessionPanel && <button type="button" role="switch" aria-checked={sessionPanelOpen} data-session-menu-panel onClick={() => { setOpen(false); onToggleSessionPanel() }} className={toggleRowClass}>
                 <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{workbenchShortcutLabel('toggle-session-panel')}</span></span>{toggle(sessionPanelOpen)}
               </button>}
-              {/* The desktop header has its own view switch; the phone header has no room for it. */}
-              {mobile && <fieldset data-session-ui-timeline-view className="pb-2">
+              {/* The phone header has no room for the view switch: the sheet names the views in a row of their own.
+                  A narrow desktop pane hides the header switch, and the panel shows the same icons in one row,
+                  like the settings menu's color mode; the container band that shows one hides the other. */}
+              {mobile ? <fieldset data-session-ui-timeline-view className="min-w-0 pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>
                 <SegmentedControl label={t('sessionMenu.timelineView')} value={timelineView} onChange={onTimelineViewChange} attribute="data-timeline-view" fill
                   options={(['conversation', 'grouped', 'detailed'] as const).map(mode => ({ value: mode, label: t(TIMELINE_VIEW_LABELS[mode]) }))} />
-              </fieldset>}
+              </fieldset> : <div data-session-ui-timeline-view className="foxwarm-chat-below-sm">
+                <div className="flex items-center justify-between gap-2 py-0.5 pl-2">
+                  <span className="text-xs text-fw-text">{t('sessionMenu.timelineView')}</span>
+                  <TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} size="compact" attribute="data-timeline-view" />
+                </div>
+              </div>}
               {/* Detailed and Grouped only: Conversation headers keep their own purpose line. */}
-              {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="pb-2">
+              {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="min-w-0 pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.toolTitles')}</legend>
                 <SegmentedControl label={t('sessionMenu.toolTitles')} value={toolCardTitles} onChange={writeToolCardTitleMode} attribute="data-tool-titles" fill
                   options={(['summary', 'command'] as const).map(mode => ({ value: mode, label: t(mode === 'summary' ? 'sessionMenu.toolTitles.summary' : 'sessionMenu.toolTitles.command') }))} />
@@ -260,26 +268,13 @@ export default function SessionUiSettingsMenu({
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>
-              <fieldset data-session-ui-send-key className="pb-1">
+              <fieldset data-session-ui-send-key className="min-w-0 pb-1">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.input')}</legend>
-                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.input')}>
-                  {([
+                <SegmentedControl label={t('sessionMenu.input')} value={sendKeyMode} onChange={onSendKeyModeChange} attribute="data-send-key" fill
+                  options={([
                     { value: 'modEnter' as const, label: `${modifierLabel}+Enter` },
                     { value: 'enter' as const, label: 'Enter' },
-                  ]).map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={sendKeyMode === option.value}
-                      onClick={() => onSendKeyModeChange(option.value)}
-                      className={`flex-1 rounded px-2 py-1 text-xs ${sendKeyMode === option.value ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}
-                      title={t('sessionMenu.sendKey', { key: option.label })}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
+                  ]).map(option => ({ ...option, title: t('sessionMenu.sendKey', { key: option.label }) }))} />
               </fieldset>
               {onOpenDebugInfo && <button
                 type="button"

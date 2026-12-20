@@ -275,14 +275,19 @@ html.dark {
 
 .foxwarm-chat-sm-label,
 .foxwarm-chat-md-label,
-.foxwarm-chat-lg-label { display: none; }
+.foxwarm-chat-lg-label,
+.foxwarm-chat-sm-up { display: none; }
 
 .foxwarm-chat-root[data-compact-composer="true"] .foxwarm-inline-composer-editor .cm-content {
   min-height: 35px;
 }
 
+/* From the sm band a header control shows in the header (`sm-up`); below it the Session options
+ * panel shows its stand-in (`below-sm`), so exactly one of the two is present at any width. */
 @container foxwarm-chat (min-width: 640px) {
   .foxwarm-chat-sm-label { display: inline; }
+  .foxwarm-chat-sm-up { display: contents; }
+  .foxwarm-chat-below-sm { display: none; }
 }
 @container foxwarm-chat (min-width: 768px) {
   .foxwarm-chat-md-label { display: inline; }
@@ -375,10 +380,15 @@ html[data-foxwarm-display-effect="crt"] .foxwarm-display-effect-overlay::after {
   background-size: var(--foxwarm-background-size);
 }
 
-/* Icon-only segmented options are touch-sized under a coarse pointer. */
+/* Icon-only segmented options are touch-sized under a coarse pointer, and so is a segmented row of
+ * its own (`fill`, in a menu or sheet). Inline text groups keep the height of the toolbar or header
+ * controls beside them. */
 @media (pointer: coarse) {
   [data-segmented-display="icon"] {
     height: 48px !important;
+  }
+  [data-segmented-fill] {
+    height: 44px !important;
   }
 }
 

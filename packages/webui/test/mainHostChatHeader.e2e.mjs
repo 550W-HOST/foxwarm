@@ -86,7 +86,7 @@ test('the Chat header links a child to its parent and offers its Node actions', 
 
     // The view switch shows the three Timeline views as icons: each is named by its label, with a
     // tooltip line on what it shows, and a press switches at once.
-    const viewSwitch = '[data-chat-session-id="header-parent"] [role="group"][aria-label="Timeline view"]'
+    const viewSwitch = '[data-chat-session-id="header-parent"] [role="group"][aria-label="Timeline view"]:has([data-timeline-view-switch])'
     const views = () => page.$$eval(`${viewSwitch} button`, elements => elements.map(element => [element.dataset.timelineViewSwitch, element.getAttribute('aria-label'), element.title, element.getAttribute('aria-pressed')]))
     assert.deepEqual(await views(), [
       ['conversation', 'Conversation', 'Conversation\nMessages, with work folded into one line', 'true'],
@@ -99,6 +99,27 @@ test('the Chat header links a child to its parent and offers its Node actions', 
     assert.equal(await page.$('[role="menu"]'), null)
     await page.click(`${viewSwitch} [data-timeline-view-switch="conversation"]`)
     await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${viewSwitch} [data-timeline-view-switch="conversation"]`)
+
+    // From the width at which Find drops its label, the header drops the switch and the Session options
+    // panel shows the views instead. Resizing moves the entry at once, with the panel still open.
+    const menuViews = '[data-session-ui-settings-menu] [data-session-ui-timeline-view]'
+    const findLabel = '[data-chat-session-id="header-parent"] .foxwarm-chat-sm-label'
+    const visible = selector => page.$eval(selector, element => element.checkVisibility())
+    await page.click('[data-chat-session-id="header-parent"] button[aria-label="Open session options"]')
+    await page.waitForSelector('[data-session-ui-settings-menu]', { visible: true })
+    assert.deepEqual([await visible(viewSwitch), await visible(findLabel), await visible(menuViews)], [true, true, false])
+    await page.setViewport({ width: 800, height: 700 })
+    await page.waitForFunction(selector => !document.querySelector(selector).checkVisibility(), {}, viewSwitch)
+    assert.deepEqual([await visible(findLabel), await visible(menuViews)], [false, true])
+    assert.equal(await page.$eval(`${menuViews} [role="group"]`, element => element.getAttribute('aria-label')), 'Timeline view')
+    await page.click(`${menuViews} [data-timeline-view="grouped"]`)
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${menuViews} [data-timeline-view="grouped"]`)
+    await page.setViewport({ width: 1280, height: 800 })
+    await page.waitForFunction(selector => document.querySelector(selector).checkVisibility(), {}, viewSwitch)
+    assert.deepEqual([await visible(findLabel), await visible(menuViews), await visible('[data-session-ui-settings-menu]')], [true, false, true])
+    assert.deepEqual((await views()).map(view => view[3]), ['false', 'true', 'false'])
+    await page.keyboard.press('Escape')
+    await page.click(`${viewSwitch} [data-timeline-view-switch="conversation"]`)
 
     if (shots) {
       await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))

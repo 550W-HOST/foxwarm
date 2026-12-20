@@ -9,7 +9,7 @@ import type { LucideIcon } from 'lucide-react'
  * attribute that carries each option's value for tests and styling. `compact` fits page headers;
  * `display="icon"` shows each option's icon, with its label as the accessible name and tooltip
  * (the label over its `description` when there is one). `fill` spreads equal options across the
- * container, for a row of its own in a menu or sheet.
+ * container, for a row of its own in a menu or sheet; such a row is 44px tall under a coarse pointer.
  */
 export default function SegmentedControl<T extends string>({ label, value, options, onChange, attribute, size = 'default', display = 'text', fill = false, className = '' }: {
   label: string
@@ -31,7 +31,7 @@ export default function SegmentedControl<T extends string>({ label, value, optio
 }) {
   const icons = display === 'icon'
   return (
-    <div role="group" aria-label={label} data-segmented-control={size} data-segmented-display={display}
+    <div role="group" aria-label={label} data-segmented-control={size} data-segmented-display={display} data-segmented-fill={fill || undefined}
       className={`${fill ? 'flex w-full' : 'inline-flex max-w-full'} min-w-0 items-stretch gap-0.5 rounded-fw-control bg-fw-text-strong/[0.06] p-0.5 ${size === 'compact' ? 'h-fw-control-compact' : size === 'toolbar' ? 'h-9' : 'h-fw-control'} ${className}`}>
       {options.map(option => {
         const active = option.value === value
