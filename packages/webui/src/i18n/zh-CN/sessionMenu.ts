@@ -11,7 +11,6 @@ const zh: Translation<typeof en> = {
   'sessionMenu.view.detailed': '详细',
   'sessionMenu.view.grouped': '分组',
   'sessionMenu.view.conversation': '对话',
-  'sessionMenu.timelineViewCurrent': '时间线视图：{view}',
   'sessionMenu.view.detailedDetail': '每条消息和每次工具调用',
   'sessionMenu.view.groupedDetail': '消息之间的工具调用合成一组',
   'sessionMenu.view.conversationDetail': '只看消息，过程收成一行',

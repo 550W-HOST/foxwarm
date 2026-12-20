@@ -131,7 +131,7 @@ async function chooseTitles(value) {
   await page.click('[aria-label="Open session options"]')
   await page.waitForSelector('[data-session-ui-tool-titles]')
   await page.click(`[data-session-ui-tool-titles] [data-tool-titles="${value}"]`)
-  assert.equal(await page.$eval(`[data-tool-titles="${value}"]`, node => node.getAttribute('aria-checked')), 'true')
+  assert.equal(await page.$eval(`[data-tool-titles="${value}"]`, node => node.getAttribute('aria-pressed')), 'true')
   await page.keyboard.press('Escape')
 }
 
@@ -220,7 +220,7 @@ test('dark mode and zh-CN', async () => {
   await page.waitForSelector('[data-tool-summary-title]')
   await page.click('[aria-label="打开会话选项"]')
   await page.waitForSelector('[data-session-ui-tool-titles]')
-  assert.deepEqual(await page.$eval('[data-session-ui-tool-titles]', node => [node.querySelector('legend').textContent, ...[...node.querySelectorAll('[role=radio]')].map(radio => radio.textContent)]), ['工具卡片标题', '摘要', '命令'])
+  assert.deepEqual(await page.$eval('[data-session-ui-tool-titles]', node => [node.querySelector('legend').textContent, ...[...node.querySelectorAll('[data-tool-titles]')].map(option => option.textContent)]), ['工具卡片标题', '摘要', '命令'])
   if (shots) {
     const box = await page.$eval('[data-session-ui-settings-menu]', node => { const rect = node.getBoundingClientRect(); return { x: rect.left, y: rect.top, width: rect.width, height: rect.height } })
     await page.screenshot({ path: join(shots, 'menu-zh-CN.png'), captureBeyondViewport: false, clip: box })

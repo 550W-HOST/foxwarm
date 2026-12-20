@@ -263,13 +263,6 @@ test('a row menu button opened from the keyboard focuses its first item and take
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
   assert.equal(await page.$eval(button(id), element => element === document.activeElement), true, 'focus is back on the menu button')
-  // The Chat header's view switch, likewise.
-  await page.$eval('[data-timeline-view-switch]', element => element.focus())
-  await page.keyboard.press('Enter')
-  await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]'))
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
-  assert.equal(await page.$eval('[data-timeline-view-switch]', element => element === document.activeElement), true, 'focus is back on the view switch')
 })
 
 test('a menu taller than the viewport scrolls inside it, following the focused item', async () => {

@@ -84,6 +84,22 @@ test('the Chat header links a child to its parent and offers its Node actions', 
     assert.ok(await page.$(`${SUBTITLE('header-parent')} [data-session-header-node="master"]`))
     await shot(page, 'top-level-light')
 
+    // The view switch shows the three Timeline views as icons: each is named by its label, with a
+    // tooltip line on what it shows, and a press switches at once.
+    const viewSwitch = '[data-chat-session-id="header-parent"] [role="group"][aria-label="Timeline view"]'
+    const views = () => page.$$eval(`${viewSwitch} button`, elements => elements.map(element => [element.dataset.timelineViewSwitch, element.getAttribute('aria-label'), element.title, element.getAttribute('aria-pressed')]))
+    assert.deepEqual(await views(), [
+      ['conversation', 'Conversation', 'Conversation\nMessages, with work folded into one line', 'true'],
+      ['grouped', 'Grouped', 'Grouped\nTool calls grouped between messages', 'false'],
+      ['detailed', 'Detailed', 'Detailed\nEvery message and tool call', 'false'],
+    ])
+    await page.click(`${viewSwitch} [data-timeline-view-switch="grouped"]`)
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${viewSwitch} [data-timeline-view-switch="grouped"]`)
+    assert.deepEqual((await views()).map(view => view[3]), ['false', 'true', 'false'])
+    assert.equal(await page.$('[role="menu"]'), null)
+    await page.click(`${viewSwitch} [data-timeline-view-switch="conversation"]`)
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${viewSwitch} [data-timeline-view-switch="conversation"]`)
+
     if (shots) {
       await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
       await page.reload({ waitUntil: 'networkidle0' })

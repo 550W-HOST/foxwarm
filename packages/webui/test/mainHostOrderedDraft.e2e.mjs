@@ -47,13 +47,11 @@ peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
 await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} } }))
 await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${peer.address().port}`, models: ['wire'], contextLimit: 100000, asyncCompact: false } } }))
 await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
-// The Chat header's view switch opens a radio menu of the Timeline views.
+// The Chat header's view switch shows each Timeline view as a button.
 async function detailed(page, id) {
-  const viewSwitch = await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${id}"] [data-timeline-view-switch]`, { visible: true })
-  if (await viewSwitch.evaluate(button => button.getAttribute('data-timeline-view-switch')) === 'detailed') return
-  await viewSwitch.evaluate(button => button.click())
-  const item = await page.waitForSelector('[data-context-menu-key="detailed"]')
-  await item.evaluate(button => button.click())
+  const option = await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${id}"] [data-timeline-view-switch="detailed"]`, { visible: true })
+  if (await option.evaluate(button => button.getAttribute('aria-pressed')) === 'true') return
+  await option.evaluate(button => button.click())
 }
 const timeline = page => page.evaluate(() => ({
   reasoning: [...document.querySelectorAll('[data-model-thread-card="reasoning"]')].map(node => node.textContent.slice(0, 80)),

@@ -454,8 +454,7 @@ test('WS planning shares the Session cache key while BTW keeps its own key', asy
   assertCommittedCompaction(syncAuthority, syncBefore, 'compact_sync summary')
 
   // Conversation browses raw Archive; the ordinary context route still owns the summary.
-  await page.click('[data-timeline-view-switch]')
-  await page.click('[data-context-menu-key="conversation"]')
+  await page.click('[data-timeline-view-switch="conversation"]')
   await page.waitForSelector('[data-continuous-history]')
   await page.waitForSelector('[data-chat-message-anchor-key="seq-local-1"]')
   const raw = await api(`/api/sessions/${encodeURIComponent(syncId)}/history/continuous`)
@@ -464,8 +463,7 @@ test('WS planning shares the Session cache key while BTW keeps its own key', asy
   // The authority file can hold the commit a moment before the history route serves it.
   await waitForHistory(syncId, value => value.messages[0]?.__meta?.contextBlock?.id === 1)
   assert.equal(await page.$('[aria-label="Expand CTX-BLOCK B#1"]'), null)
-  await page.click('[data-timeline-view-switch]')
-  await page.click('[data-context-menu-key="detailed"]')
+  await page.click('[data-timeline-view-switch="detailed"]')
   await page.waitForSelector('[aria-label="Expand CTX-BLOCK B#1"]')
 
   const backgroundId = 'core-compact-background'

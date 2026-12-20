@@ -7,6 +7,7 @@ import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContext
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import BottomSheet from './BottomSheet'
+import SegmentedControl from './SegmentedControl'
 import { listenForUserNavigation } from '../appNavigation'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
@@ -197,30 +198,16 @@ export default function SessionUiSettingsMenu({
                 <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{workbenchShortcutLabel('toggle-session-panel')}</span></span>{toggle(sessionPanelOpen)}
               </button>}
               {/* The desktop header has its own view switch; the phone header has no room for it. */}
-              {mobile && <fieldset className="pb-2">
+              {mobile && <fieldset data-session-ui-timeline-view className="pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>
-                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.timelineView')}>
-                  {(['detailed', 'grouped', 'conversation'] as const).map(mode => (
-                    <button key={mode} type="button" role="radio" aria-checked={timelineView === mode}
-                      onClick={() => onTimelineViewChange(mode)}
-                      className={`flex-1 rounded px-2 py-1 text-xs ${timelineView === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}>
-                      {t(TIMELINE_VIEW_LABELS[mode])}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl label={t('sessionMenu.timelineView')} value={timelineView} onChange={onTimelineViewChange} attribute="data-timeline-view" fill
+                  options={(['conversation', 'grouped', 'detailed'] as const).map(mode => ({ value: mode, label: t(TIMELINE_VIEW_LABELS[mode]) }))} />
               </fieldset>}
               {/* Detailed and Grouped only: Conversation headers keep their own purpose line. */}
               {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.toolTitles')}</legend>
-                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.toolTitles')}>
-                  {(['summary', 'command'] as const).map(mode => (
-                    <button key={mode} type="button" role="radio" aria-checked={toolCardTitles === mode} data-tool-titles={mode}
-                      onClick={() => writeToolCardTitleMode(mode)}
-                      className={`flex-1 rounded px-2 py-1 text-xs ${toolCardTitles === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}>
-                      {t(mode === 'summary' ? 'sessionMenu.toolTitles.summary' : 'sessionMenu.toolTitles.command')}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl label={t('sessionMenu.toolTitles')} value={toolCardTitles} onChange={writeToolCardTitleMode} attribute="data-tool-titles" fill
+                  options={(['summary', 'command'] as const).map(mode => ({ value: mode, label: t(mode === 'summary' ? 'sessionMenu.toolTitles.summary' : 'sessionMenu.toolTitles.command') }))} />
               </fieldset>}
               {timelineView === 'conversation' && <>
                 <button type="button" role="switch" aria-checked={showInterAgentMessages} onClick={() => onShowInterAgentMessagesChange(!showInterAgentMessages)} className={toggleRowClass}>

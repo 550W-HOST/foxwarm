@@ -7,25 +7,32 @@ import type { LucideIcon } from 'lucide-react'
  * faint borderless track; the pressed one is a single raised layer (a soft shadow on light
  * surfaces, a lighter fill on dark ones) with a medium-weight label. `attribute` names the data
  * attribute that carries each option's value for tests and styling. `compact` fits page headers;
- * `display="icon"` shows each option's icon, with its label as the accessible name and tooltip.
+ * `display="icon"` shows each option's icon, with its label as the accessible name and tooltip
+ * (the label over its `description` when there is one). `fill` spreads equal options across the
+ * container, for a row of its own in a menu or sheet.
  */
-export default function SegmentedControl<T extends string>({ label, value, options, onChange, attribute, size = 'default', display = 'text', className = '' }: {
+export default function SegmentedControl<T extends string>({ label, value, options, onChange, attribute, size = 'default', display = 'text', fill = false, className = '' }: {
   label: string
   /** `null` when no option applies, such as a list narrowed some other way. */
   value: T | null
-  /** `lang` names an option written in another language, such as a language's own name. `icon` is required with `display="icon"`. */
-  options: ReadonlyArray<{ value: T; label: string; title?: string; lang?: string; icon?: LucideIcon }>
+  /**
+   * `lang` names an option written in another language, such as a language's own name. `icon` is
+   * required with `display="icon"`; `description` is a short line on what an icon option shows,
+   * added under its label in the tooltip but not to its accessible name.
+   */
+  options: ReadonlyArray<{ value: T; label: string; title?: string; description?: string; lang?: string; icon?: LucideIcon }>
   onChange: (value: T) => void
   attribute: `data-${string}`
   /** `toolbar` matches the height of toolbar filters (`Select variant="toolbar"`) in the same row. */
   size?: 'default' | 'compact' | 'toolbar'
   display?: 'text' | 'icon'
+  fill?: boolean
   className?: string
 }) {
   const icons = display === 'icon'
   return (
     <div role="group" aria-label={label} data-segmented-control={size} data-segmented-display={display}
-      className={`inline-flex min-w-0 max-w-full items-stretch gap-0.5 rounded-fw-control bg-fw-text-strong/[0.06] p-0.5 ${size === 'compact' ? 'h-fw-control-compact' : size === 'toolbar' ? 'h-9' : 'h-fw-control'} ${className}`}>
+      className={`${fill ? 'flex w-full' : 'inline-flex max-w-full'} min-w-0 items-stretch gap-0.5 rounded-fw-control bg-fw-text-strong/[0.06] p-0.5 ${size === 'compact' ? 'h-fw-control-compact' : size === 'toolbar' ? 'h-9' : 'h-fw-control'} ${className}`}>
       {options.map(option => {
         const active = option.value === value
         const Icon = option.icon
@@ -36,11 +43,11 @@ export default function SegmentedControl<T extends string>({ label, value, optio
             aria-pressed={active}
             aria-label={icons ? option.label : undefined}
             data-active={active}
-            title={option.title ?? (icons ? option.label : undefined)}
+            title={option.title ?? (icons ? [option.label, option.description].filter(Boolean).join('\n') : undefined)}
             lang={option.lang}
             {...{ [attribute]: option.value }}
             onClick={() => onChange(option.value)}
-            className={`foxwarm-system-view-tab inline-flex min-w-0 items-center justify-center whitespace-nowrap rounded-[max(0px,calc(var(--foxwarm-control-radius-px)-2px))] text-fw-control transition-colors duration-fw focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${icons ? 'aspect-square' : 'px-3'} ${active ? 'bg-fw-surface font-medium text-fw-text-strong shadow-[0_1px_2px_color-mix(in_srgb,var(--foxwarm-color-overlay)_35%,transparent)] dark:bg-fw-text-strong/[0.12] dark:shadow-none' : 'text-fw-text-muted hover:text-fw-text-strong'}`}
+            className={`foxwarm-system-view-tab inline-flex min-w-0 items-center justify-center whitespace-nowrap rounded-[max(0px,calc(var(--foxwarm-control-radius-px)-2px))] text-fw-control transition-colors duration-fw focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${icons ? 'aspect-square' : 'px-3'} ${fill ? 'flex-1' : ''} ${active ? 'bg-fw-surface font-medium text-fw-text-strong shadow-[0_1px_2px_color-mix(in_srgb,var(--foxwarm-color-overlay)_35%,transparent)] dark:bg-fw-text-strong/[0.12] dark:shadow-none' : 'text-fw-text-muted hover:text-fw-text-strong'}`}
           >
             {icons && Icon
               ? <Icon className="h-4 w-4" aria-hidden="true" />

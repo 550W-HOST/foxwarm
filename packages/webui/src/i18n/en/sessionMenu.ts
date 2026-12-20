@@ -9,7 +9,6 @@ export default {
   'sessionMenu.view.detailed': 'Detailed',
   'sessionMenu.view.grouped': 'Grouped',
   'sessionMenu.view.conversation': 'Conversation',
-  'sessionMenu.timelineViewCurrent': 'Timeline view: {view}',
   'sessionMenu.view.detailedDetail': 'Every message and tool call',
   'sessionMenu.view.groupedDetail': 'Tool calls grouped between messages',
   'sessionMenu.view.conversationDetail': 'Messages, with work folded into one line',
