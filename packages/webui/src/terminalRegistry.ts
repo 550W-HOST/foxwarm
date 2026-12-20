@@ -46,8 +46,8 @@ export function terminalKillConfirmation(terminal: { cwd?: string; nodeId?: stri
 }
 
 /** Ends a terminal's process. A terminal that is already gone counts as ended. */
-export async function requestTerminalKill(terminalId: string): Promise<void> {
-  const response = await fetch(`${API_BASE_PATH}/terminals/${encodeURIComponent(terminalId)}`, { method: 'DELETE' })
+export async function requestTerminalKill(terminalId: string, scope = ''): Promise<void> {
+  const response = await fetch(`${API_BASE_PATH}/terminals/${encodeURIComponent(terminalId)}${scope}`, { method: 'DELETE' })
   if (response.ok || response.status === 404) return
   const data = await response.json().catch(() => ({}))
   throw new Error(typeof data.error === 'string' && data.error ? data.error : t('terminal.error.kill', { status: response.status }))

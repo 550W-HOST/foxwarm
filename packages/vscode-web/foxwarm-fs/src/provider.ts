@@ -1,3 +1,4 @@
+import { sessionUrl } from '../../workSession';
 import * as vscode from 'vscode';
 import { codeWorkspaceDocumentName } from '../../../shared/src/codeWorkspace';
 import { codeWorkspaceKey } from '../../../shared/src/codeFileTarget';
@@ -145,7 +146,8 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
       throw vscode.FileSystemError.NoPermissions(newUri);
     }
 
-    const response = await fetch(`${this.apiBase}/rename${oldTarget.agentFiles ? `?${queryString({ agentFiles: oldTarget.realPath })}` : ''}`, {
+    const target = oldTarget.agentFiles ? { agentFiles: oldTarget.realPath } : { nodeId: oldTarget.nodeId };
+    const response = await fetch(sessionUrl(`${this.apiBase}/rename?${queryString(target)}`), {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -210,7 +212,7 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
       return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
     })();
     const query = queryString({ ...location, ...init?.query });
-    const url = `${this.apiBase}/${operation}?${query}`;
+    const url = sessionUrl(`${this.apiBase}/${operation}?${query}`);
     const response = init ? await fetch(url, { ...init, credentials: 'include' }) : await fetchRead(url);
     await this.ensureOk(uri, response);
     return response;

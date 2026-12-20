@@ -47,6 +47,23 @@ __export(extension_exports, {
 });
 module.exports = __toCommonJS(extension_exports);
 
+// ../workSession.ts
+var work = null;
+async function bindWorkSession(commands2) {
+  work = await commands2.executeCommand("foxwarm.workSession") ?? null;
+  return work;
+}
+function sessionUrl(url) {
+  if (!work) return url;
+  const target = new URL(url);
+  target.searchParams.set("sessionId", work.sessionId);
+  if (!target.searchParams.has("nodeId")) target.searchParams.set("nodeId", work.nodeId);
+  return target.toString();
+}
+function isWorkSession() {
+  return work !== null;
+}
+
 // ../../shared/src/nodeIdentity.ts
 var MAX_CORE_NODE_ID_LENGTH = 193;
 function isCoreNodeId(value) {
@@ -411,7 +428,8 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     if (codeWorkspaceKey(oldTarget) !== codeWorkspaceKey(newTarget)) {
       throw vscode.FileSystemError.NoPermissions(newUri);
     }
-    const response = await fetch(`${this.apiBase}/rename${oldTarget.agentFiles ? `?${queryString({ agentFiles: oldTarget.realPath })}` : ""}`, {
+    const target = oldTarget.agentFiles ? { agentFiles: oldTarget.realPath } : { nodeId: oldTarget.nodeId };
+    const response = await fetch(sessionUrl(`${this.apiBase}/rename?${queryString(target)}`), {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -468,7 +486,7 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
       return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
     })();
     const query = queryString({ ...location, ...init?.query });
-    const url = `${this.apiBase}/${operation}?${query}`;
+    const url = sessionUrl(`${this.apiBase}/${operation}?${query}`);
     const response = init ? await fetch(url, { ...init, credentials: "include" }) : await fetchRead(url);
     await this.ensureOk(uri, response);
     return response;
@@ -2114,7 +2132,7 @@ async function openFoxwarmFile(request, provider) {
       );
     }
   }
-  await vscode3.commands.executeCommand("foxwarm-webui.waitForEditorRestore");
+  if (!isWorkSession()) await vscode3.commands.executeCommand("foxwarm-webui.waitForEditorRestore");
   await vscode3.window.showTextDocument(document, { preview: true, selection });
   await revealWorkspaceRoot(uri);
   if (existing?.isDirty) {
@@ -2129,7 +2147,8 @@ async function handleOpenRequest(request, provider) {
   }
   return openFoxwarmFile(normalized, provider);
 }
-function activate(context) {
+async function activate(context) {
+  const work2 = await bindWorkSession(vscode3.commands);
   const provider = FoxwarmFileSystemProvider.fromExtensionContext(context);
   context.subscriptions.push(
     vscode3.workspace.registerFileSystemProvider("foxwarm", provider, {
@@ -2142,6 +2161,10 @@ function activate(context) {
     vscode3.commands.registerCommand("foxwarm-fs.addFolderToWorkspace", addExplorerFolderToWorkspace),
     vscode3.commands.registerCommand("foxwarm-fs.handleOpenRequest", (request) => handleOpenRequest(request, provider))
   );
+  if (work2) {
+    await vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
+    return;
+  }
   void provider.getWorkspaceRoots().then((roots) => {
     if (!roots) void vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
   }).catch(() => void 0);

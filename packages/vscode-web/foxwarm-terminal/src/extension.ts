@@ -1,3 +1,4 @@
+import { bindWorkSession, sessionUrl } from '../../workSession';
 import * as vscode from 'vscode';
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity';
 import { getWorkspaceTerminalTarget, parseFoxwarmUri } from './foxwarmUri';
@@ -46,7 +47,7 @@ function deriveOrigin(extensionUri: vscode.Uri): string {
 }
 
 function getTerminalWebSocketUrl(terminalId: string): string {
-  const url = new URL(terminalStreamBase, terminalRouteOrigin);
+  const url = new URL(sessionUrl(terminalStreamBase), terminalRouteOrigin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('terminalId', terminalId);
   url.searchParams.set('control', 'code');
@@ -62,13 +63,13 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
 }
 
 async function listBackendTerminals(): Promise<TerminalRecord[]> {
-  const response = await fetch(terminalApiBase, { credentials: 'include' });
+  const response = await fetch(sessionUrl(terminalApiBase), { credentials: 'include' });
   const payload = await readJsonResponse<{ terminals?: TerminalRecord[] }>(response);
   return Array.isArray(payload.terminals) ? payload.terminals : [];
 }
 
 async function createBackendTerminal(target: TerminalTarget, dimensions?: vscode.TerminalDimensions): Promise<TerminalRecord> {
-  const response = await fetch(terminalApiBase, {
+  const response = await fetch(sessionUrl(terminalApiBase), {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
@@ -80,7 +81,7 @@ async function createBackendTerminal(target: TerminalTarget, dimensions?: vscode
 }
 
 async function deleteBackendTerminal(terminalId: string): Promise<void> {
-  const response = await fetch(`${terminalApiBase}/${encodeURIComponent(terminalId)}`, {
+  const response = await fetch(sessionUrl(`${terminalApiBase}/${encodeURIComponent(terminalId)}`), {
     method: 'DELETE',
     credentials: 'include',
   });
@@ -321,7 +322,8 @@ async function restoreBackendTerminals(): Promise<void> {
   if (firstRestored) globalThis.setTimeout(() => firstRestored?.show(), 100);
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  await bindWorkSession(vscode.commands);
   terminalApiBase = deriveTerminalRouteBase(context.extensionUri, TERMINAL_API_PREFIX);
   terminalStreamBase = deriveTerminalRouteBase(context.extensionUri, TERMINAL_STREAM_PREFIX);
   terminalRouteOrigin = deriveOrigin(context.extensionUri);

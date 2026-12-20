@@ -114,7 +114,7 @@ internal sealed partial class CodeWorkbench
               <main>
                 <p class="eyebrow">{{Localized("Optional component", "可选组件")}}</p>
                 <h1>{{Localized("Code is not installed", "Code 未安装")}}</h1>
-            {{(nodes.MasterNode ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
+            {{(nodes.MasterNode && Channels.WebUi.MemberNodeAccess.For(context) is null ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
               </main>
             </body>
             </html>

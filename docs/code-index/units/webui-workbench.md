@@ -1,10 +1,10 @@
 # Unit: webui-workbench
 
-Files: packages/webui/src/memberAccess.ts, packages/webui/src/components/dragAccessibility.ts, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/WorkbenchLayout.tsx, packages/webui/src/components/WorkbenchPane.tsx, packages/webui/src/components/WorkbenchTabs.tsx, packages/webui/src/components/WorkbenchTabHeader.tsx, packages/webui/src/components/WorkbenchPaneDragArea.tsx, packages/webui/src/components/WorkbenchTabErrorBoundary.tsx, packages/webui/src/components/useWorkbenchTabMenu.tsx, packages/webui/src/workbench/store.ts, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/workbenchShortcuts.ts, packages/webui/test/workbenchShortcuts.test.mjs, packages/webui/test/sessionListAndWorkbenchState.test.mjs, packages/webui/test/workbenchPaneActions.test.mjs, packages/webui/test/mainHostPaneActions.e2e.mjs, packages/webui/test/mainHostDragOverlay.e2e.mjs
+Files: packages/webui/src/memberAccess.ts, packages/webui/src/useMemberNode.ts, packages/webui/src/components/dragAccessibility.ts, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/WorkbenchLayout.tsx, packages/webui/src/components/WorkbenchPane.tsx, packages/webui/src/components/WorkbenchTabs.tsx, packages/webui/src/components/WorkbenchTabHeader.tsx, packages/webui/src/components/WorkbenchPaneDragArea.tsx, packages/webui/src/components/WorkbenchTabErrorBoundary.tsx, packages/webui/src/components/useWorkbenchTabMenu.tsx, packages/webui/src/workbench/store.ts, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/workbenchShortcuts.ts, packages/webui/test/workbenchShortcuts.test.mjs, packages/webui/test/sessionListAndWorkbenchState.test.mjs, packages/webui/test/workbenchPaneActions.test.mjs, packages/webui/test/mainHostPaneActions.e2e.mjs, packages/webui/test/mainHostDragOverlay.e2e.mjs
 
 ## Purpose
 
-Manages a multi-pane workbench UI with tabbed panels, tab and whole-pane drag-and-drop, direction-aware pane collapse, resizable split layouts, and persistent state. Provides the layout tree structure, tab management store, and rendering components for a VS Code-style tabbed shell. [Workbench and Chat](../behaviors/workbench-and-chat.md) owns action/resource consequences; this unit retains layout algorithms, persistence normalization, gestures and source/test navigation.
+Owns the layout tree, tab store, split resizing, directional collapse, tab/pane drag-and-drop and persistence. [Workbench and Chat](../behaviors/workbench-and-chat.md) owns action and resource effects.
 
 ## Public surface
 
@@ -90,7 +90,7 @@ Manages a multi-pane workbench UI with tabbed panels, tab and whole-pane drag-an
 
 ## Behavior
 
-The [member Workbench](../modules/webui.md#d-webui-identity-session-scope) offers Tasks in Management and local appearance and mode preferences. The desktop list initially groups by Agent. Work Sessions support server-assigned creation, rename, same-Agent fork, model/effort and explicit controls. Extra chat rows use restricted Chat inside the same panes. Layout and last-active keys are separate from the administrator layout.
+The [member Workbench](../modules/webui.md#d-webui-identity-session-scope) has separate layout and last-active keys, Agent grouping on desktop, Tasks, local appearance/mode preferences and restricted Chat for extra bindings. `useMemberNode` discovers [work Session services](../threads/code-integration.md#d-member-node-access). Tabs retain `workSessionId`; Code frames are keyed by Node and Session.
 
 - Desktop App encloses Sidebar and pane surfaces in rounded, theme-token-based inset panels with small functional resize gutters. Corner styling never clips Sidebar dropdowns; split widths, DND targets, and Code iframe lifecycle remain owned by their existing mechanisms. Mobile and embedded leaf views remain edge-to-edge.
 - The current editor tab joins the content-header surface without an intervening border or scrollbar gutter; inactive tabs sit on the quieter strip. Close slots keep their width but show on current/hover/focus tabs (always on coarse pointers). Tab overflow retains wheel scrolling; an idle-hidden, keyboard-operable overlay range controls the horizontal scroll position without reserving a stripe between the current tab and content.

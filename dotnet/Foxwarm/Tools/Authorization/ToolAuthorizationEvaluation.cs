@@ -675,17 +675,45 @@ internal static class ToolAuthorizationEvaluation
     internal static UnrestrictedExecDecision EvaluateUnrestrictedMasterExec(
         ToolAuthorizationPolicy policy,
         ToolAuthorizationRequest request
+    ) => EvaluateExec(policy, UnrestrictedExecRequest(request), free: false);
+
+    // A terminal cannot enforce per-command conditions. An earlier possible deny or ask
+    // therefore rules it out; a conditional allow alone never establishes free execution.
+    internal static bool AllowsFreeExec(ToolAuthorizationPolicy policy, ToolAuthorizationRequest caller) =>
+        caller.CurrentNode is { Length: > 0 } current
+        && EvaluateExec(policy, UnrestrictedExecRequest(caller, current), free: true).Effect
+            == ToolAuthorizationEffect.Allow;
+
+    private static UnrestrictedExecDecision EvaluateExec(
+        ToolAuthorizationPolicy policy,
+        ToolAuthorizationRequest exec,
+        bool free
     )
     {
-        var exec = UnrestrictedExecRequest(request);
+        var operation = new AuthorizationOperation("env.exec",
+            new JsonObject { ["node"] = exec.TargetNode, ["path"] = null }, []);
         foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
         {
-            if (
-                rule["enabled"]!.GetValue<bool>()
-                && Version1(rule)
-                && EstablishesUnrestrictedExec(rule, exec)
-            )
-                return new(RuleEffect(rule, exec), rule);
+            if (!rule["enabled"]!.GetValue<bool>())
+                continue;
+            var possibleRestriction = free && Restrictive(rule);
+            if (Version1(rule))
+            {
+                var match = rule["match"]!.AsObject();
+                if (!Ordinary(match) || !Identity(match, exec, deny: Restrictive(rule)))
+                    continue;
+                if (!possibleRestriction && (match["args"] is JsonObject { Count: > 0 }
+                    || match["path"] is JsonObject { Count: > 0 }))
+                    continue;
+            }
+            else
+            {
+                var match = OperationRules.Match(rule, operation, exec, Restrictive(rule));
+                if (match == OperationMatch.No || !possibleRestriction && (match != OperationMatch.Yes
+                    || rule["with"] is not null || rule["resources"]?["path"] is not null))
+                    continue;
+            }
+            return new(RuleEffect(rule, exec), rule);
         }
         return new(Default(policy, exec), null);
     }
@@ -718,8 +746,7 @@ internal static class ToolAuthorizationEvaluation
             && Paths(match["path"] as JsonObject, request, Restrictive(rule));
     }
 
-    // The request of an unrestricted exec on master with the caller's identity facts.
-    internal static ToolAuthorizationRequest UnrestrictedExecRequest(ToolAuthorizationRequest request) =>
+    private static ToolAuthorizationRequest UnrestrictedExecRequest(ToolAuthorizationRequest request, string node = "master") =>
         request with
         {
             Source = "node",
@@ -727,9 +754,9 @@ internal static class ToolAuthorizationEvaluation
             Server = null,
             Args = new JsonObject(),
             Paths = [],
-            TargetNode = "master",
-            NodeTargets = ["master"],
-            NodeForest = null,
+            TargetNode = node,
+            NodeTargets = [node],
+            NodeForest = node == "master" ? null : request.NodeForest,
             SourceParent = null,
             SessionTarget = null,
             TaskOwnerSession = null,
@@ -737,17 +764,6 @@ internal static class ToolAuthorizationEvaluation
             OwnedSecrets = null,
             Operations = null,
         };
-
-    // Whether a version-1 rule decides unrestricted exec: it has no argument or path condition
-    // and matches exec on master.
-    internal static bool EstablishesUnrestrictedExec(JsonObject rule, ToolAuthorizationRequest exec)
-    {
-        var match = rule["match"]!.AsObject();
-        return Ordinary(match)
-            && match["args"] is not JsonObject { Count: > 0 }
-            && match["path"] is not JsonObject { Count: > 0 }
-            && Identity(match, exec, deny: Restrictive(rule));
-    }
 
     internal static ToolAuthorizationEffect DefaultEffect(
         ToolAuthorizationPolicy policy,

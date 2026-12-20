@@ -10,6 +10,19 @@ internal sealed partial class WebUIChannel
 {
     private void RegisterTerminalRoutes(WebApplication app)
     {
+        app.MapGet("/api/sessions/{id}/node-access", async (HttpContext context) =>
+        {
+            if (WebUiAccess.Request(context) is not { } viewer || RouteIdentity(context.Request) is not { } session)
+                return Results.NotFound();
+            var access = await MemberNodeAccess.ResolveAsync(sessions, viewer, session, context.RequestAborted);
+            return Results.Ok(new JsonObject
+            {
+                ["nodeId"] = access?.NodeId,
+                ["cwd"] = access?.Cwd,
+                ["code"] = access?.Code == true,
+                ["terminal"] = access?.Terminal == true,
+            });
+        });
         var terminalRouter = this.terminalRouter;
         if (terminalRouter is null)
         {
@@ -31,17 +44,17 @@ internal sealed partial class WebUIChannel
         }
         app.MapGet(
             "/api/terminals",
-            async (HttpRequest request) =>
-                Results.Ok(
-                    new JsonObject
-                    {
-                        ["terminals"] = JsonData.WebNode(
-                            await terminalRouter.ListAsync(request.HttpContext.RequestAborted)
-                        ),
-                        ["supported"] = terminalRouter.Supported,
-                        ["owner"] = "master",
-                    }
-                )
+            async (HttpContext context) =>
+            {
+                var owner = MemberNodeAccess.Owner(context);
+                var rows = await terminalRouter.ListAsync(context.RequestAborted, owner?.NodeId);
+                return Results.Ok(new JsonObject
+                {
+                    ["terminals"] = JsonData.WebNode(await terminalRouter.Owners.FilterAsync(owner, rows, context.RequestAborted)),
+                    ["supported"] = terminalRouter.Supported,
+                    ["owner"] = "master",
+                });
+            }
         );
         app.MapPost(
             "/api/terminals",
@@ -63,24 +76,24 @@ internal sealed partial class WebUIChannel
                 }
                 try
                 {
-                    var nodeId = body["nodeId"]?.GetValue<string>()?.Trim() ?? "master";
-                    var cwd = body["cwd"]?.GetValue<string>() ?? Environment.CurrentDirectory;
+                    var owner = MemberNodeAccess.Owner(request.HttpContext);
+                    var access = MemberNodeAccess.For(request.HttpContext);
+                    var nodeId = body["nodeId"]?.GetValue<string>()?.Trim() ?? owner?.NodeId ?? "master";
+                    if (owner is not null && nodeId != owner.NodeId) return Results.StatusCode(403);
+                    var cwd = body["cwd"]?.GetValue<string>() ?? access?.Cwd ?? Environment.CurrentDirectory;
                     var cols = body["cols"]?.GetValue<int>() ?? 100;
                     var rows = body["rows"]?.GetValue<int>() ?? 30;
-                    var record = await terminalRouter.CreateAsync(
-                        nodeId,
-                        cwd,
-                        cols,
-                        rows,
-                        request.HttpContext.RequestAborted
-                    );
+                    var token = request.HttpContext.RequestAborted;
+                    var record = await terminalRouter.Owners.CreateAsync(owner,
+                        () => terminalRouter.CreateAsync(nodeId, cwd, cols, rows, token), token);
+                    var scope = access is null ? "" : $"&sessionId={Uri.EscapeDataString(access.SessionId)}&nodeId={Uri.EscapeDataString(access.NodeId)}";
                     return Results.Ok(
                         new JsonObject
                         {
                             ["success"] = true,
                             ["terminal"] = JsonData.WebNode(record),
                             ["streamPath"] =
-                                $"/api/terminals/stream?terminalId={Uri.EscapeDataString(record["id"]!.GetValue<string>())}",
+                                $"/api/terminals/stream?terminalId={Uri.EscapeDataString(record["id"]!.GetValue<string>())}{scope}",
                         }
                     );
                 }
@@ -117,7 +130,9 @@ internal sealed partial class WebUIChannel
             {
                 try
                 {
-                    var record = await terminalRouter.GetAsync(id, context.RequestAborted);
+                    var owner = MemberNodeAccess.Owner(context);
+                    var record = terminalRouter.Owners.Matches(id, owner)
+                        ? await terminalRouter.GetAsync(id, context.RequestAborted, owner?.NodeId) : null;
                     return record is null
                         ? Results.NotFound(new JsonObject { ["error"] = "Terminal not found." })
                         : Results.Ok(new JsonObject { ["terminal"] = JsonData.WebNode(record) });
@@ -141,7 +156,9 @@ internal sealed partial class WebUIChannel
             {
                 try
                 {
-                    await terminalRouter.CloseAsync(id, "client", context.RequestAborted);
+                    var owner = MemberNodeAccess.Owner(context);
+                    if (!terminalRouter.Owners.Matches(id, owner)) return Results.NotFound();
+                    await terminalRouter.CloseAsync(id, "client", context.RequestAborted, owner?.NodeId);
                     return Results.Ok(new JsonObject { ["success"] = true, ["closed"] = true });
                 }
                 catch (CodeServiceException error)
@@ -173,9 +190,11 @@ internal sealed partial class WebUIChannel
                     context.Response.StatusCode = 400;
                     return;
                 }
+                var owner = MemberNodeAccess.Owner(context);
                 try
                 {
-                    if (await terminalRouter.GetAsync(id, context.RequestAborted) is null)
+                    if (!terminalRouter.Owners.Matches(id, owner)
+                        || await terminalRouter.GetAsync(id, context.RequestAborted, owner?.NodeId) is null)
                     {
                         context.Response.StatusCode = 404;
                         await context.Response.WriteAsJsonAsync(
@@ -209,7 +228,8 @@ internal sealed partial class WebUIChannel
                         id,
                         socket,
                         context.RequestAborted,
-                        context.Request.Query["control"] == "code"
+                        context.Request.Query["control"] == "code",
+                        owner?.NodeId
                     );
                 }
                 catch (CodeServiceException error)

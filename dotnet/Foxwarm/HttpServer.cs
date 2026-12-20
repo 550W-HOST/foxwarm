@@ -273,6 +273,7 @@ internal sealed class HttpServer
                     || code?.IsCapabilityRequest(context) == true
                     || McpNodeFileDownload.IsRequest(context.Request)
                         && authentication?.HasLoginCandidate(context.Request) != true
+                        && !context.Request.Query.ContainsKey("sessionId")
                     || WebhookHttp.IsRequest(context.Request.Path)
                 )
                 {
@@ -371,7 +372,7 @@ internal sealed class HttpServer
                         }
                         using var tracked = access.Track(context, scoped);
                         scoped.Require();
-                        await next();
+                        await MemberNodeAccess.InvokeAsync(context, scoped, sessions, next);
                     }
                     catch (WebUiAccessException) when (!context.Response.HasStarted)
                     {
@@ -500,7 +501,8 @@ internal sealed class HttpServer
             app,
             sessions,
             accessConfiguration,
-            request => request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "account", Role: "admin" }
+            request => MemberNodeAccess.For(request.HttpContext) is not null
+                || request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "account", Role: "admin" }
                 || Authorized(request, matches, browserCookie, out _),
             context => Foxwarm.Code.CodeWorkbench.DownloadAsync(context, sessions.NodeProviders, code)
         );

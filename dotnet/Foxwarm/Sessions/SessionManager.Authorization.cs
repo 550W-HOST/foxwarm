@@ -625,6 +625,16 @@ internal sealed partial class SessionManager
             )
             .ToArray();
 
+    internal async Task<bool> AllowsFreeExecAsync(string id, string agent, string node, CancellationToken token)
+    {
+        var forest = await NodeProviders.PrepareAuthorizationForestAsync([node], token);
+        var global = await authorization.LoadAsync(token);
+        var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
+            agent, id, node, toolWorkspace, agents.AuthorizationAgentRoot(agent), agents.AuthorizationMemoryRoot(agent),
+            NodeTargets: [node], CurrentNode: node, NodeForest: forest);
+        return EffectivePolicies(agent, global).All(policy => ToolAuthorizationEvaluation.AllowsFreeExec(policy, request));
+    }
+
     // Sharing warnings follow the same effective policy layers as ordinary tool calls.
     internal async Task<JsonArray> SharingAgentsAsync()
     {
@@ -637,9 +647,7 @@ internal sealed partial class SessionManager
                 agents.AuthorizationMemoryRoot(agent), CurrentNode: agents.EffectiveDefaultNode(agent) ?? "master");
             var policies = EffectivePolicies(agent, global);
             var unrestricted = Capabilities.MasterNode && policies.All(policy =>
-                (policy.HasOperationRules
-                    ? OperationEvaluation.UnrestrictedMasterExec(policy, policy.Value["rules"]!.AsArray().OfType<JsonObject>().ToArray(), request)
-                    : ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(policy, request)).Effect == ToolAuthorizationEffect.Allow);
+                ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(policy, request).Effect == ToolAuthorizationEffect.Allow);
             result.Add(new JsonObject
             {
                 ["id"] = agent, ["displayName"] = agents.DisplayName(agent),

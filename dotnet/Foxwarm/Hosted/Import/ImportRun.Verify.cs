@@ -327,7 +327,7 @@ internal sealed partial class ImportRun
         {
             StateDocumentName.Agents, StateDocumentName.Installation, StateDocumentName.Timers,
             StateDocumentName.Secrets, StateDocumentName.SecretExposures, StateDocumentName.McpOAuth,
-            StateDocumentName.Nodes, StateDocumentName.Channels, StateDocumentName.ChannelCursors, StateDocumentName.Previews,
+            StateDocumentName.Nodes, StateDocumentName.Channels, StateDocumentName.ChannelCursors, StateDocumentName.Previews, StateDocumentName.TerminalOwners,
         })
         {
             if (source.ReadDocument(name) is not { } expected)

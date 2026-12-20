@@ -1,3 +1,4 @@
+import { useMemberNode } from '../useMemberNode'
 import { isMember } from '../memberAccess'
 import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { sessionAgent } from '../agentTransfers'
@@ -256,6 +257,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
   } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
+  const memberNode = useMemberNode(sessionId, isMember() && workbench && !noControls ? sessionRecord?.currentNode : null, sessionRecord?.cwd)
+  const headerLaunch = !isMember() ? nodeLaunch : nodeLaunch && memberNode ? {
+    ...nodeLaunch, resolveNode: () => memberNode.target, onRefresh: memberNode.refresh,
+  } : undefined
   const historyMode = windowedHistory ? 'continuous' : sourceMode
   // Plain presentation: after an interruption, one action asks for what is done so far, as an ordinary message.
   const askForResults = useCallback(() => { void handleSend({ text: t('status.plain.askForResultsMessage'), attachments: [] }) }, [handleSend, t])
@@ -2199,8 +2204,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         icon={<MessageSquareText className="h-5 w-5" />}
         title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
         compact={mobileUi}
-        subtitle={webUiIdentityMode || isMember() || mobileUi ? null : (
-          <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={nodeLaunch} />
+        subtitle={webUiIdentityMode || mobileUi ? null : (
+          <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd || memberNode?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={headerLaunch} />
         )}
         onBack={isMobile ? onBack : undefined}
         sticky
@@ -2264,8 +2269,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               mobile={mobileUi}
               session={sessionRecord ? { id: sessionRecord.id, agent: sessionRecord.agent, aliases: sessionRecord.aliases, displayName: sessionDisplayName || sessionRecord.displayName } : undefined}
               onFind={() => activateSearch()}
-              onOpenCode={onOpenCode}
-              onOpenTerminal={onOpenTerminal}
+              onOpenCode={memberNode?.target.services['vscode-fs'] ? () => headerLaunch?.onOpenCode(memberNode.target.id, memberNode.cwd) : onOpenCode}
+              onOpenTerminal={memberNode?.target.services['vscode-pty'] ? () => headerLaunch?.onOpenTerminal(memberNode.target.id, memberNode.cwd) : onOpenTerminal}
               sendKeyMode={sendKeyMode}
               onSendKeyModeChange={onSendKeyModeChange}
               timelineView={timelineView}

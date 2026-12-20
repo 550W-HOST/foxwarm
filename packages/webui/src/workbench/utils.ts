@@ -524,7 +524,7 @@ export function normalizePersistedWorkbenchState(persisted: WorkbenchPersistedSt
   for (const [id, tab] of Object.entries(state.tabsById)) {
     if (tab.type !== 'vscode' || tab.agentFiles) continue
     const nodeId = isCoreNodeId(tab.nodeId) ? tab.nodeId : 'master'
-    const nextId = codeTabId(nodeId)
+    const nextId = codeTabId(nodeId, tab.workSessionId)
     const tabsById = { ...state.tabsById }
     delete tabsById[id]
     tabsById[nextId] = { ...tab, id: nextId, nodeId, path: tab.path || '/', title: `Code · ${nodeId}` }

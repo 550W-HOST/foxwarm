@@ -52,6 +52,34 @@ public sealed partial class OperationRulesTests
     private static string? RuleId(AuthorizationDecision decision) =>
         decision.Rule?["id"]?.GetValue<string>();
 
+    [Theory]
+    [InlineData("{tool: {source: node, name: exec}, args: {command: pwd}, action: deny}")]
+    [InlineData("{tool: {source: node, name: exec}, args: {command: pwd}, action: ask}")]
+    [InlineData("{op: env.exec, path: {within: /project}, action: deny}")]
+    [InlineData("{op: env.exec, path: {within: /project}, action: ask}")]
+    public void Terminal_rejects_possible_restrictions_that_leave_secret_fallback_unchanged(string rule)
+    {
+        var request = Request("node", "exec");
+        const string grant = "{op: env.exec, node: {current: true}, action: allow}";
+        var before = Yaml($"defaultAction: deny\nrules:\n- {rule}\n- {grant}\n");
+        var after = Yaml($"defaultAction: deny\nrules:\n- {grant}\n- {rule}\n");
+        Assert.False(ToolAuthorizationEvaluation.AllowsFreeExec(before, request));
+        Assert.True(ToolAuthorizationEvaluation.AllowsFreeExec(after, request));
+        Assert.Equal(ToolAuthorizationEffect.Allow,
+            ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(before, request).Effect);
+    }
+
+    [Fact]
+    public void Terminal_evaluates_the_current_node_and_the_ordinary_default()
+    {
+        var request = Request("node", "exec") with { CurrentNode = "studio" };
+        const string rules = "rules:\n- {op: env.exec, node: {exact: master}, action: deny}\n"
+            + "- {op: env.exec, path: {within: /project}, action: allow}\n";
+        Assert.True(ToolAuthorizationEvaluation.AllowsFreeExec(Yaml("defaultAction: allow\n" + rules), request));
+        Assert.False(ToolAuthorizationEvaluation.AllowsFreeExec(Yaml("defaultAction: deny\n" + rules), request));
+        Assert.False(ToolAuthorizationEvaluation.AllowsFreeExec(Yaml(rules), request with { CurrentNode = "master" }));
+    }
+
     [Fact]
     public void Op_rules_parse_beside_version1_rules_and_validate_against_declarations()
     {

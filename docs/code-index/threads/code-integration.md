@@ -12,6 +12,14 @@ Foxwarm hosts optional official Code for the Web assets in a separate workbench 
 - [shared VS Code node service](../units/shared-vscode-node-service.md) — fixed filesystem/Git service implementation.
 - [node communication](./node-communication.md) — versioned service transport.
 
+## D-member-node-access
+
+[2026-12-21] Members enter Code and terminals through a work Session. `MemberNodeAccess` binds `sessionId` to the current catalog owner, requires work in that Agent, compares `nodeId` with the Session’s actual execution Node, verifies the Node offers both `exec` and the requested service, and checks [free execution](../units/tool-authorization.md#free-execution-on-the-current-node). The target is one Session, never a user Node list or a union of Agent capabilities. Additional chat bindings grant neither files nor PTYs. Node management, port previews, administrator workspaces, Agent virtual roots and setup stay private to administrators.
+
+Each service request repeats that decision. Scope and credential revocation use tracked browser requests; while a request or WS is open a one-second check also observes moves and policy reloads (including the policy loader’s ordinary refresh interval for direct edits). Failed checks terminate the connection. Commands already run and writes already performed stand. A PTY retains its [browser owner](../units/terminal.md#browser-ownership) independently of that check.
+
+Members get a single folder: Session cwd, then Node default (Agent directory on `master`), then the usual `/` launch fallback for a Node without a declared default. It is an initial location, not a file boundary. The per-Session frame loads the file extension and the offered Git and terminal extensions. Administrators keep the multi-root model and nested WebUI described below.
+
 ## Workbench and URI model
 
 - Official workbench assets are optional and excluded from the main WebUI bundle, Git, and ordinary build.

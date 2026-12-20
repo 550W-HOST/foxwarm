@@ -1,6 +1,6 @@
 # Unit: Terminal and Code helper services
 
-Files: `dotnet/Foxwarm/Terminal/TerminalClient.cs`, `dotnet/Foxwarm/Terminal/TerminalRegistry.cs`, `dotnet/Foxwarm/Terminal/TerminalRouter.cs`, `dotnet/Foxwarm/Terminal/TerminalRouter.Remote.cs`
+Files: `dotnet/Foxwarm/Terminal/TerminalOwners.cs`, `dotnet/Foxwarm/Terminal/TerminalClient.cs`, `dotnet/Foxwarm/Terminal/TerminalRegistry.cs`, `dotnet/Foxwarm/Terminal/TerminalRouter.cs`, `dotnet/Foxwarm/Terminal/TerminalRouter.Remote.cs`
 
 ## Purpose
 
@@ -13,6 +13,12 @@ Owns local PTY registry, native process/session lifecycle, terminal client proto
 - `TerminalClient` validates client messages/acks and maps them to registry/native operations; `CodeHelperServer` serves the shared Code helper IPC endpoint with auth/path checks. Windows uses a current-user-only named pipe and PowerShell/cmd launchers for the same executable. `NativeHelperEntry.TryRunAsync` dispatches that helper before either Main composition or Desktop UI/mutex initialization, including the reduced Desktop package. The CLI dispatches the same helper before connection/pairing. Helper JSON is explicit and native-publish compatible; managed launchers use the actual entry command, not the shared library DLL. Main alone supplies its Windows Code path mapping. See [Code path mapping](../threads/code-integration.md#d-code-real-path-uri) for drive-path presentation and native dispatch.
 
 Callers: host `Program.cs`/`HttpServer`, `WebUIChannel.Terminal`, Code workbench routes, React terminal/workbench units, and shared Code IPC. Terminal process state is not Session history authority.
+
+## Browser ownership
+
+[2026-12-21] Administrators, including the instance token, share the original pool. A member’s terminal is listed, looked up, attached or closed only by that verified principal (kind and stable ID), through a [currently authorized work Session](../threads/code-integration.md#d-member-node-access) on its Node. The Session authorizes a connection, not the process lifetime. Multiple users on the same Node can share an OS account, files and processes.
+
+`TerminalOwners` records member ownership at creation before publishing a list. The private `terminal-owners.json` state document retains remote ownership across Main restarts because resident Nodes keep detached PTYs. Local ownership ends with the local process. Legacy terminals without a member entry belong to the administrator pool. Ordinary detach and transport loss keep ownership; confirmed exit and close release it.
 
 ## Remote router
 

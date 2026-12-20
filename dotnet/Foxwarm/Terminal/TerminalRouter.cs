@@ -36,8 +36,12 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
     private readonly CancellationTokenSource stopping = new();
     private readonly CancellationToken lifetime;
 
-    internal TerminalRouter(TerminalRegistry? local, NodeProviderRegistry nodes)
+    internal TerminalOwners Owners { get; }
+
+    internal TerminalRouter(TerminalRegistry? local, NodeProviderRegistry nodes, Storage.IStateDocuments documents)
     {
+        Owners = new(documents.Open(Storage.StateDocumentName.TerminalOwners));
+        if (local is not null) local.Removed += Owners.Forget;
         this.local = local;
         this.nodes = nodes;
         lifetime = stopping.Token;
@@ -149,13 +153,14 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
         return result;
     }
 
-    internal async Task<IReadOnlyList<JsonObject>> ListAsync(CancellationToken token)
+    internal async Task<IReadOnlyList<JsonObject>> ListAsync(CancellationToken token, string? node = null)
     {
-        var result = local?.List().ToList() ?? [];
+        var result = node is null or "master" ? local?.List().ToList() ?? [] : new List<JsonObject>();
         // Listing never starts a Provider channel: only resident Nodes and Provider Nodes whose
         // channel is already live are asked. Opening Code or a terminal on a Provider Node starts it.
         foreach (var nodeId in nodes.LiveServiceNodes("vscode-pty"))
         {
+            if (node is not null && nodeId != node) continue;
             try
             {
                 var target = nodes.LiveServiceTarget(nodeId, "vscode-pty", 1);
@@ -180,19 +185,21 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
         return result.OrderByDescending(item => SessionWait.Number(item["createdAt"])).ToArray();
     }
 
-    private async Task<RemoteTerminal?> FindAsync(string id, CancellationToken token)
+    private async Task<RemoteTerminal?> FindAsync(string id, CancellationToken token, string? node)
     {
-        if (remote.TryGetValue(id, out var record))
-            return record;
-        await ListAsync(token);
-        return remote.GetValueOrDefault(id);
+        if (!remote.TryGetValue(id, out var record))
+        {
+            await ListAsync(token, node);
+            record = remote.GetValueOrDefault(id);
+        }
+        return node is null || record?.NodeId == node ? record : null;
     }
 
-    internal async Task<JsonObject?> GetAsync(string id, CancellationToken token)
+    internal async Task<JsonObject?> GetAsync(string id, CancellationToken token, string? node = null)
     {
-        if (local is not null && local.TryGet(id, out var localRecord))
+        if (node is null or "master" && local is not null && local.TryGet(id, out var localRecord))
             return localRecord!.Describe();
-        var record = await FindAsync(id, token);
+        var record = await FindAsync(id, token, node);
         if (record is null)
             return null;
         var target = await nodes.ServiceAsync(record.NodeId, "vscode-pty", 1, token);
@@ -214,28 +221,29 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
         string id,
         WebSocket socket,
         CancellationToken token,
-        bool codeControl
+        bool codeControl,
+        string? node = null
     )
     {
-        if (local is not null && local.TryGet(id, out var record))
+        if (node is null or "master" && local is not null && local.TryGet(id, out var record))
         {
             await using var client = await record!.AttachAsync(socket, token, codeControl);
             return;
         }
         var remoteRecord =
-            await FindAsync(id, token)
+            await FindAsync(id, token, node)
             ?? throw new CodeServiceException("FileNotFound", "Terminal not found.");
         await remoteRecord.AttachAsync(socket, token, codeControl);
     }
 
-    internal async Task CloseAsync(string id, string reason, CancellationToken token)
+    internal async Task CloseAsync(string id, string reason, CancellationToken token, string? node = null)
     {
-        if (local is not null && local.TryGet(id, out _))
+        if (node is null or "master" && local is not null && local.TryGet(id, out _))
         {
             await local.CloseAsync(id, reason);
             return;
         }
-        var record = await FindAsync(id, token);
+        var record = await FindAsync(id, token, node);
         if (record is null)
             return;
         var target = await nodes.ServiceAsync(record.NodeId, "vscode-pty", 1, token);
@@ -252,6 +260,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
     {
         remote.TryRemove(new KeyValuePair<string, RemoteTerminal>(record.Id, record));
         await record.DisconnectAsync(error);
+        Owners.Forget(record.Id);
     }
 
     private void OnEvent(NodeServiceEvent value)
@@ -273,6 +282,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (local is not null) local.Removed -= Owners.Forget;
         nodes.ServiceReceived -= OnEvent;
         nodes.ServicesDisconnected -= OnDisconnect;
         stopping.Cancel();

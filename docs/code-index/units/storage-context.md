@@ -120,6 +120,8 @@ The write half (`WriteAsync` with a generation check, `DeleteAsync`, `RenameAsyn
 
 **Derived design.** [2026-11-26] Chosen instead of one interface per state file. Timers, the running-exec registry, channel bindings, the Node registry, MCP OAuth grants, Agent and installation metadata and the encrypted secret documents share one semantics: read the whole document, replace it atomically. One `IStateDocuments` store serves them, with a closed name set: a name is added with its owning class, never chosen by a caller. The file implementation keeps each file's existing failure classification and file mode as per-name rules. A database context maps it to one documents table keyed by tenant and name, with replace under the tenant's lease fence.
 
+`StateDocumentName.TerminalOwners` (`state/terminal-owners.json`, owner-only file; `terminal-owners` in PostgreSQL) preserves [remote member terminal ownership](./terminal.md#browser-ownership) across a Main restart. Hosted import and export copy the document.
+
 `StateDocumentName.Previews` (`state/previews.json`, owner-only file; `previews` in PostgreSQL) holds the [Node HTTP previews](./node-previews.md#identity-persistence-and-hostnames) catalog; hosted import copies it.
 
 ## D-session-authority-representations

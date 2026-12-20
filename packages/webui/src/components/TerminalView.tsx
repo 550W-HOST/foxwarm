@@ -47,6 +47,7 @@ interface TerminalViewProps {
   initialCwd?: string
   initialNodeId?: string
   initialTerminalId?: string
+  workSessionId?: string
   createMode?: 'new' | 'reuse'
   onBack?: () => void
   onSessionsChanged?: () => void
@@ -57,7 +58,7 @@ interface TerminalViewProps {
   onTerminalKilled?: (terminalId: string) => void
 }
 
-export default function TerminalView({ initialCwd, initialNodeId, initialTerminalId, createMode = 'reuse', onBack, onSessionsChanged, onTerminalReady, onTerminalClosed, onTerminalKilled }: TerminalViewProps) {
+export default function TerminalView({ initialCwd, initialNodeId, initialTerminalId, workSessionId, createMode = 'reuse', onBack, onSessionsChanged, onTerminalReady, onTerminalClosed, onTerminalKilled }: TerminalViewProps) {
   const tabHeader = useWorkbenchTabHeader()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const xtermRef = useRef<Terminal | null>(null)
@@ -93,6 +94,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
   }
 
   const requestedTarget = useMemo(() => normalizeTerminalTarget({ nodeId: initialNodeId, cwd: initialCwd }), [initialCwd, initialNodeId])
+  const scope = workSessionId ? '?' + new URLSearchParams({ sessionId: workSessionId, nodeId: requestedTarget.nodeId }) : ''
   const requestedTargetRef = useRef(requestedTarget)
   const initialTerminalIdRef = useRef<string | undefined>(initialTerminalId)
   const createModeRef = useRef<'new' | 'reuse'>(createMode)
@@ -281,7 +283,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
         let terminalId = terminalIdRef.current || initialTerminalIdRef.current || null
 
         if (terminalId) {
-          const lookupRes = await fetch(`${API_BASE_PATH}/terminals/${encodeURIComponent(terminalId)}`)
+          const lookupRes = await fetch(`${API_BASE_PATH}/terminals/${encodeURIComponent(terminalId)}${scope}`)
           const lookupData = await lookupRes.json().catch(() => ({}))
           if (disposed) return
           if (lookupRes.status === 404) {
@@ -299,7 +301,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
         }
 
         if (!terminalId && createModeRef.current !== 'new') {
-          const listRes = await fetch(`${API_BASE_PATH}/terminals`)
+          const listRes = await fetch(`${API_BASE_PATH}/terminals${scope}`)
           const listData = await listRes.json().catch(() => ({}))
           if (!listRes.ok) {
             throw new Error(listData.error || t('terminal.error.list'))
@@ -317,7 +319,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
         if (disposed) return
 
         if (!terminalId) {
-          const createRes = await fetch(`${API_BASE_PATH}/terminals`, {
+          const createRes = await fetch(`${API_BASE_PATH}/terminals${scope}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(buildTerminalCreateRequest(requestedTargetRef.current, cols, rows)),
@@ -335,6 +337,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
         terminalIdRef.current = terminalId
 
         const wsUrl = makeWebSocketUrl('/terminals/stream')
+        if (scope) wsUrl.search = scope
         wsUrl.searchParams.set('terminalId', terminalId)
         const ws = new WebSocket(wsUrl)
         wsRef.current = ws
@@ -419,7 +422,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
       wsRef.current = null
       ws?.close()
     }
-  }, [connectionAttempt])
+  }, [connectionAttempt, scope])
 
   const showReconnect = status === 'disconnected' || status === 'error' || (status === 'connecting' && reconnecting)
 
@@ -445,7 +448,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
     if (!terminalId) return
     if (!window.confirm(terminalKillConfirmation(terminalInfo ?? requestedTarget))) return
     try {
-      await requestTerminalKill(terminalId)
+      await requestTerminalKill(terminalId, scope)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       return

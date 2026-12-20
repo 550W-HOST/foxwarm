@@ -27,7 +27,7 @@ internal sealed partial class WebUIChannel(
     private readonly Foxwarm.Terminal.TerminalRouter? terminalRouter = sessions
         .Capabilities
         .CodeWorkbench
-        ? new(terminals, sessions.NodeProviders)
+        ? new(terminals, sessions.NodeProviders, sessions.Storage.Documents)
         : null;
 
     private static IResult FrozenConflict(AgentFrozenException error, IReadOnlyList<JsonObject>? saved = null)

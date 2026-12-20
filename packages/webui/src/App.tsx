@@ -327,13 +327,14 @@ function formatTerminalTabTitle(cwd: string, nodeId?: string): string {
   return nodeId && nodeId !== 'master' ? `${lastSegment} · ${nodeId}` : lastSegment
 }
 
-function makeTerminalDraftTab(nodeId: string, cwd: string): WorkbenchTab {
+function makeTerminalDraftTab(nodeId: string, cwd: string, workSessionId?: string): WorkbenchTab {
   return {
     id: `terminal-draft:${Date.now()}:${Math.random().toString(16).slice(2)}`,
     type: 'terminal',
     nodeId,
     cwd,
     createMode: 'new',
+    workSessionId,
     title: formatTerminalTabTitle(cwd, nodeId),
   }
 }
@@ -349,8 +350,12 @@ function makeTerminalTabFromRecord(record: TerminalRegistryRecord): WorkbenchTab
   }
 }
 
-function makeVscodeWebTab(target: CodeFolderTarget): WorkbenchTab {
-  return { id: codeTabId(codeWorkspaceKey(target)), type: 'vscode', title: codeTitle(target), path: target.path, ...(target.agentFiles ? { agentFiles: true } : { nodeId: target.nodeId }) }
+function frameKey(tab: Extract<WorkbenchTab, { type: 'vscode' }>) {
+  return tab.workSessionId ? tab.id : codeWorkspaceKey(tab)
+}
+
+function makeVscodeWebTab(target: CodeFolderTarget, workSessionId?: string): WorkbenchTab {
+  return { id: codeTabId(codeWorkspaceKey(target), workSessionId), workSessionId, type: 'vscode', title: codeTitle(target), path: target.path, ...(target.agentFiles ? { agentFiles: true } : { nodeId: target.nodeId }) }
 }
 
 function managementTab(section: ManagementSection, detached = false): WorkbenchTab {
@@ -412,6 +417,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // Setup edits the browser name and icon only once the saved values are known, never the empty defaults.
   const [webUiSettingsLoaded, setWebUiSettingsLoaded] = useState(false)
   const codeFrames = useCodeFrames(request => {
+    if (isMember()) return
     void requestEmbeddedCode(request, request).catch(error => {
       if (error instanceof Error && error.name === 'AbortError') return
       window.alert(`${t('workbench.code.couldNotOpen')}\n\n${error instanceof Error ? error.message : String(error)}`)
@@ -483,11 +489,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   for (const tab of allTabs) {
     if (tab.type !== 'vscode') continue
     // A restored master tab starts only once master is known to be offered; otherwise it is closed.
-    if (!nodeTargetAllowed(tab.nodeId, masterState)) continue
-    let frame = codeFrames.get(codeWorkspaceKey(tab))
+    if (!tab.workSessionId && !nodeTargetAllowed(tab.nodeId, masterState)) continue
+    let frame = codeFrames.get(frameKey(tab))
     if (!frame) {
-      frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, tab, { embedded: true }).toString())
-      codeFrames.set(codeWorkspaceKey(tab), frame)
+      frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, tab, { embedded: true, workSessionId: tab.workSessionId }).toString())
+      codeFrames.set(frameKey(tab), frame)
     }
     const pane = findPaneContainingTab(root, tab.id)
     if (pane && (isMobile || !pane.collapsed) && pane.activeTabId === tab.id
@@ -1018,7 +1024,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     codeFrames.delete(nodeId)
   }
 
-  const openCode = (target: CodeFolderTarget, forceNewWindow = false) => {
+  const openCode = (target: CodeFolderTarget, forceNewWindow = false, workSessionId?: string) => {
+    if (workSessionId) {
+      const tab = makeVscodeWebTab(target, workSessionId)
+      upsertTab(tab, { activate: true })
+      navigateToTab(tab.id)
+      return
+    }
     if (!nodeTargetAllowed(target.nodeId, masterState)) return
     if (codeOpenInNewWindow || forceNewWindow) {
       window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target).toString(), '_blank', 'noopener,noreferrer')
@@ -1480,7 +1492,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       && stateBeforeClose.focusedPaneId === paneBeforeClose.id
 
     if (targetTab?.type === 'vscode') {
-      closeCodeFrame(codeWorkspaceKey(targetTab))
+      closeCodeFrame(frameKey(targetTab))
     }
 
     if (currentRouteTabIdRef.current === tabId) {
@@ -1527,14 +1539,14 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (targetTab.type === 'terminal' && !targetTab.terminalId) return
     // A restored master tab waits for the capability; it moves once master is known to be offered.
     if ((targetTab.type === 'terminal' || targetTab.type === 'vscode' && !targetTab.agentFiles)
-      && !nodeTargetAllowed(targetTab.type === 'terminal' ? normalizeNodeId(targetTab.nodeId) : targetTab.nodeId, masterState)) return
+      && !targetTab.workSessionId && !nodeTargetAllowed(targetTab.type === 'terminal' ? normalizeNodeId(targetTab.nodeId) : targetTab.nodeId, masterState)) return
 
     if ((targetTab.type === 'agents' || targetTab.type === 'manage' && RETAINED_SECTIONS.has(targetTab.section))
       && !window.confirm(t('management.moveWindow'))) return
 
     let url: URL
     if (targetTab.type === 'vscode') {
-      url = makeVscodeWebUrl(API_BASE_PATH, window.location.origin, targetTab)
+      url = makeVscodeWebUrl(API_BASE_PATH, window.location.origin, targetTab, { workSessionId: targetTab.workSessionId })
     } else {
       const popupTarget: FoxwarmPopupTarget = targetTab.type === 'chat'
         ? { kind: 'chat', sessionId: targetTab.sessionId, title: targetTab.title }
@@ -1559,7 +1571,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       && stateBeforeMove.focusedPaneId === paneBeforeMove.id
 
     if (targetTab.type === 'vscode') {
-      closeCodeFrame(codeWorkspaceKey(targetTab))
+      closeCodeFrame(frameKey(targetTab))
     }
     if (currentRouteTabIdRef.current === tabId) {
       closingRouteTabIdsRef.current.add(tabId)
@@ -1882,7 +1894,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
           onToggleSessionPanel={isMobile || isMember() ? undefined : toggleSessionPanel}
           resolveSessionName={id => { const parent = sessions.find(session => session.id === id || session.aliases?.includes(id)); return parent ? sessionDisplayTitle(parent) : undefined }}
-          nodeLaunch={isMember() ? undefined : {
+          nodeLaunch={isMember() ? {
+            resolveNode: () => undefined,
+            onOpenCode: (nodeId, path) => openCode(resolveSessionCodeTarget(nodeId, path), false, tab.sessionId),
+            onOpenTerminal: (nodeId, path) => placeTerminalTab(makeTerminalDraftTab(nodeId, path || '/', tab.sessionId), sourcePaneId || null),
+          } : {
             resolveNode: id => nodeTargets.find(node => node.id === id) ?? missingNodeTarget(id, !nodeTargetsLoaded),
             onRefresh: () => { void refreshNodeDirectory() },
             onOpenCode: (nodeId, path) => openCode(resolveSessionCodeTarget(nodeId, path)),
@@ -1935,11 +1951,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
 
     if (tab.type === 'vscode') {
-      return <VscodeWebFrameHost frame={codeFrames.get(codeWorkspaceKey(tab))!} nodeId={tab.nodeId} title={codeTitle(tab)} />
+      return <VscodeWebFrameHost frame={codeFrames.get(frameKey(tab))!} nodeId={tab.nodeId} title={codeTitle(tab)} />
     }
 
     // A restored tab for master connects only once master is known to be offered; otherwise it is closed.
-    if (!nodeTargetAllowed(normalizeNodeId(tab.nodeId), masterState)) return <LazyViewFallback label={t('terminal.loading')} />
+    if (!tab.workSessionId && !nodeTargetAllowed(normalizeNodeId(tab.nodeId), masterState)) return <LazyViewFallback label={t('terminal.loading')} />
 
     return (
       <Suspense fallback={<LazyViewFallback label={t('terminal.loading')} />}>
@@ -1948,6 +1964,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           initialCwd={tab.cwd}
           initialNodeId={normalizeNodeId(tab.nodeId)}
           initialTerminalId={tab.terminalId}
+          workSessionId={tab.workSessionId}
           createMode={tab.createMode || 'reuse'}
           onBack={onBack}
           onSessionsChanged={() => { void fetchActiveTerminals() }}
@@ -2032,7 +2049,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       onMoveTabToNewWindow: moveWorkbenchTabToNewWindow,
       canMoveTabToNewWindow: (tabId) => {
         const tab = tabsById[tabId]
-        return !!tab && (tab.type !== 'terminal' || !!tab.terminalId)
+        return !!tab && (isMember() ? tab.type === 'vscode' : tab.type !== 'terminal' || !!tab.terminalId)
       },
       onCloseOtherTabs: (tabId) => { void closePaneTabsByPredicate(paneId, (tab) => tab.id !== tabId) },
       onCloseAllTabs: () => { void closePaneTabsByPredicate(paneId, () => true) },
@@ -2227,8 +2244,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       && (!isMobile || (!showSessionList && pane.id === mobilePaneId))
     // History already retains hidden views; Code starts lazily then keeps its frame.
     // Ordinary tabs retain their existing semantic hide/unmount policy.
-    if (!visible && tab.type !== 'search' && !(tab.type === 'vscode' && codeFrames.get(codeWorkspaceKey(tab))?.started)) return null
-    if (tab.type === 'vscode' && !codeFrames.get(codeWorkspaceKey(tab))?.started) return null
+    if (!visible && tab.type !== 'search' && !(tab.type === 'vscode' && codeFrames.get(frameKey(tab))?.started)) return null
+    if (tab.type === 'vscode' && !codeFrames.get(frameKey(tab))?.started) return null
     const props = getPaneProps(pane.id, getPaneCollapseDirection(root, pane.id))!
     return <WorkbenchContentHost key={tab.id} {...props} tab={tab} visible={visible}
       navigationPending={pendingChatNavigation?.paneId === pane.id ? pendingChatNavigation : null}

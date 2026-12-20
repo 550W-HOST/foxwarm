@@ -1,8 +1,8 @@
 import { codeFileUri, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { t } from './i18n/core'
 import { isCoreNodeId } from '../../shared/src/nodeIdentity'
-export function codeTabId(nodeId: string): string {
-  return `vscode-web:${nodeId}`
+export function codeTabId(nodeId: string, workSessionId?: string): string {
+  return workSessionId ? `vscode-web:${nodeId}@${workSessionId}` : `vscode-web:${nodeId}`
 }
 export const CODE_OPEN_NEW_WINDOW_STORAGE_KEY = 'foxwarm_code_open_new_window_v1'
 export const CODE_WORKSPACE_PATH_STORAGE_KEY = 'foxwarm_code_workspace_path_v1'
@@ -161,10 +161,11 @@ export function makeCodeWorkspaceUri(target: CodeFolderTarget): string {
   return codeFileUri({ ...target, path })
 }
 
-export function makeVscodeWebUrl(apiBasePath: string, origin: string, target?: CodeFolderTarget, options: { embedded?: boolean; nodeId?: string; openFile?: CodeFileRequest; openCommit?: CodeCommitTarget } = {}): URL {
+export function makeVscodeWebUrl(apiBasePath: string, origin: string, target?: CodeFolderTarget, options: { embedded?: boolean; workSessionId?: string; nodeId?: string; openFile?: CodeFileRequest; openCommit?: CodeCommitTarget } = {}): URL {
   const url = new URL(getVscodeWebPath(apiBasePath), origin)
   if (target?.agentFiles) url.searchParams.set('agentFiles', 'true')
   else url.searchParams.set('nodeId', options.nodeId || options.openCommit?.nodeId || options.openFile?.nodeId || target?.nodeId || 'master')
+  if (options.workSessionId) url.searchParams.set('sessionId', options.workSessionId)
   if (options.embedded) url.searchParams.set('embedded', 'true')
   if (target && !options.openCommit) url.searchParams.set('initialFolderUri', makeCodeWorkspaceUri(target))
   if (options.openFile) {

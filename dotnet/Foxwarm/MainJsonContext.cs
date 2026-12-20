@@ -31,6 +31,7 @@ namespace Foxwarm;
 [JsonSerializable(typeof(VectorSearchResult))]
 [JsonSerializable(typeof(ArchiveBlockRecord))]
 [JsonSerializable(typeof(LogWindow))]
+[JsonSerializable(typeof(Dictionary<string, Terminal.TerminalOwner>))]
 [JsonSerializable(typeof(Microsoft.AspNetCore.Mvc.ProblemDetails))]
 internal partial class MainJsonContext : JsonSerializerContext
 {

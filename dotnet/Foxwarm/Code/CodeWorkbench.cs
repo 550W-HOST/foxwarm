@@ -328,6 +328,7 @@ internal sealed partial class CodeWorkbench
     {
         var address = publicAddress;
         var origin = address.Origin;
+        var member = Channels.WebUi.MemberNodeAccess.For(context);
         var agentWorkspace = context.Request.Query.ContainsKey("agentFiles");
         if (agentWorkspace && context.Request.Query.ContainsKey("nodeId"))
             throw new CodeServiceException("InvalidPath", "Choose one Code workspace.");
@@ -357,17 +358,22 @@ internal sealed partial class CodeWorkbench
             if (FolderNode(folder) != nodeId)
                 folder = "foxwarm://node+" + Uri.EscapeDataString(nodeId) + "/";
         }
+        if (member is not null)
+        {
+            persistentWorkspace = false;
+            var path = CodeNativePaths.Transport(member.Cwd);
+            folder = "foxwarm://node+" + Uri.EscapeDataString(member.NodeId)
+                + string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
+        }
         var route = address.Prefix.ToUriComponent() + RoutePath;
         var baseUrl = origin + route + "/static";
         var extensions = new JsonArray();
-        foreach (
-            var name in hasPty && !agentWorkspace
-                ? new[] { "foxwarm-fs", "foxwarm-scm", "foxwarm-webui", "foxwarm-terminal" }
-                : new[] { "foxwarm-fs", "foxwarm-scm", "foxwarm-webui" }
-        )
-            extensions.Add(UriParts(origin + route + "/extensions/" + name));
-        if (HasYaml)
-            extensions.Add(UriParts(origin + route + "/extensions/redhat-vscode-yaml"));
+        void Add(string name) => extensions.Add(UriParts(origin + route + "/extensions/" + name));
+        Add("foxwarm-fs");
+        if (member?.Git != false) Add("foxwarm-scm");
+        if (member is null) Add("foxwarm-webui");
+        if (hasPty && !agentWorkspace && member?.Terminal != false) Add("foxwarm-terminal");
+        if (member is null && HasYaml) Add("redhat-vscode-yaml");
         var configuration = new JsonObject
         {
             [persistentWorkspace ? "workspaceUri" : "folderUri"] = UriParts(
@@ -403,8 +409,11 @@ internal sealed partial class CodeWorkbench
             .Replace("@@BASEURL@@", JsonValue.Create(baseUrl)!.ToHtmlJson())
             .Replace("@@WEBVIEWROUTE@@", JsonValue.Create(capabilityRoute)!.ToHtmlJson())
             .Replace("@@CALLBACK@@", JsonValue.Create(route + "/callback")!.ToHtmlJson())
-            .Replace("@@HASYAML@@", HasYaml ? "true" : "false")
-            .Replace("@@HASPTY@@", hasPty && !agentWorkspace ? "true" : "false");
+            .Replace("@@WORKSESSION@@", member is null ? "null" : new JsonObject
+            {
+                ["sessionId"] = member.SessionId,
+                ["nodeId"] = member.NodeId,
+            }.ToHtmlJson());
     }
 
     private static (string? Color, bool Dark) InitialThemeFromCookie(HttpContext context)
