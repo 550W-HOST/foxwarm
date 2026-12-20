@@ -41,7 +41,7 @@ public sealed partial class SessionSaveLane
                     var removed = (binding["deletedSeqs"] ??= new JsonArray()).AsArray();
                     foreach (var row in count > 0 ? before.History.Take(deleted) : before.History.Skip(history.Count))
                         if (row.Sequence is long seq)
-                            removed.Add(seq);
+                            removed.Add(JsonValue.Create(seq));
                 }
                 envelope.Remove("indexingState");
                 if (SessionWait.Number(envelope["vectorIndexPosition"]) is double position)
