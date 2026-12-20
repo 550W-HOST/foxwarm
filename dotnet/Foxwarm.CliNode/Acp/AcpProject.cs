@@ -27,6 +27,8 @@ internal sealed class AcpProject(string cwd, JsonArray servers, string temp, Can
         {
             if (item is not JsonObject config || config["type"] is not null && Text(config["type"]) != "stdio"
                 || Required(config, "command").Contains('\0') || !names.Add(Required(config, "name"))
+                || Text(config["name"]) is not { Length: <= 96 } name
+                || name.Any(char.IsControl) || string.IsNullOrWhiteSpace(name)
                 || config["args"] is not JsonArray args || args.Any(arg => Text(arg) is not { } text || text.Contains('\0'))
                 || config["env"] is not JsonArray env)
                 throw new InvalidDataException();
@@ -122,13 +124,14 @@ internal sealed class AcpProject(string cwd, JsonArray servers, string temp, Can
             {
                 var args = call["args"]!.AsObject();
                 var name = Required(call, "name");
+                var programmatic = call["programmatic"]?.GetValue<bool>() == true;
                 lifetime.ThrowIfCancellationRequested();
                 if (Text(call["server"]) is { } server)
                     receipt["result"] = await clients[server].CallAsync(name, args);
                 else if (name == "exec" && !args.ContainsKey("secretEnv"))
-                    receipt["result"] = await ExecuteAsync(id, Required(call, "execId"), args);
+                    receipt["result"] = await ExecuteAsync(id, Required(call, "execId"), args, programmatic);
                 else if (name is "read" or "write" or "edit" or "get_default_cwd")
-                    receipt["result"] = await new NodeFileTools(paths).Execute(name, args, null, cwd, false);
+                    receipt["result"] = await new NodeFileTools(paths, project: true).Execute(name, args, null, cwd, programmatic);
                 else
                     throw new InvalidDataException();
             }
@@ -147,7 +150,7 @@ internal sealed class AcpProject(string cwd, JsonArray servers, string temp, Can
         catch (Exception) { await stop.CancelAsync(); }
     }
 
-    private async Task<JsonObject> ExecuteAsync(string id, string execId, JsonObject args)
+    private async Task<JsonObject> ExecuteAsync(string id, string execId, JsonObject args, bool programmatic)
     {
         // No server-provided launch environment, wrapper path or owner namespace.
         var request = new JsonObject
@@ -162,7 +165,7 @@ internal sealed class AcpProject(string cwd, JsonArray servers, string temp, Can
             if (await exec.Wait(entry, 60, lifetime) is not { } status)
                 continue;
             var text = await NodeExecManager.Foreground(entry, status, null);
-            var result = await NodeExecManager.Result(entry, status, text, true);
+            var result = await NodeExecManager.Result(entry, status, text, programmatic);
             await exec.Remove(entry);
             return result;
         }

@@ -13,7 +13,9 @@ internal sealed class AcpProfile(string name)
     {
         get
         {
-            var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create);
+            var root = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "XDG_DATA_HOME");
+            if (string.IsNullOrEmpty(root))
+                root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create);
             if (!Path.IsPathFullyQualified(root) || name.Length is 0 or > 80
                 || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
                 throw new InvalidDataException("Invalid ACP profile name or user data directory.");

@@ -132,7 +132,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
             if (args["protocolVersion"] is not JsonValue version || !version.TryGetValue<int>(out var v) || v < 1)
                 throw new InvalidDataException();
             initialized = true;
-            notices = args["clientCapabilities"]?["session"]?["notices"]?.GetValueKind() == JsonValueKind.True;
+            notices = args["clientCapabilities"]?["session"]?["notices"] is JsonObject;
             await replies.Writer.WriteAsync(Reply(id, new JsonObject
             {
                 ["protocolVersion"] = 1,
@@ -177,9 +177,11 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
             var servers = AcpProject.Validate(args["mcpServers"]);
             // Only the editor may name local commands or supply their arguments/environment.
             // Rebuild the setup frame from an allowlist, including no opaque client metadata.
-            var setup = new JsonObject { ["cwd"] = root, ["sessionId"] = Text(args["sessionId"]) };
-            rpc["params"] = setup;
-            rpc.Remove("_meta");
+            frame["rpc"] = new JsonObject
+            {
+                ["jsonrpc"] = "2.0", ["id"] = id!.DeepClone(), ["method"] = method,
+                ["params"] = new JsonObject { ["cwd"] = root, ["sessionId"] = Text(args["sessionId"]) },
+            };
             var key = Guid.NewGuid().ToString("N");
             frame["project"] = key;
             projects[key] = new Project(this, key, root, servers);
@@ -235,6 +237,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
     {
         private readonly Channel<JsonObject> calls = Channel.CreateBounded<JsonObject>(64);
         private Task? running;
+        private CancellationTokenSource? lifetime;
 
         internal void Post(JsonObject frame, CancellationToken token)
         {
@@ -242,7 +245,8 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
             {
                 if (Text(frame["kind"]) != "prepare")
                     throw new InvalidDataException();
-                running = Task.Run(() => ServeAsync(token));
+                lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+                running = Task.Run(() => ServeAsync(lifetime.Token));
             }
             if (!calls.Writer.TryWrite(frame))
                 throw new IOException();
@@ -255,6 +259,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
                 var start = ExecNative.SelfStart();
                 start.ArgumentList.Add("acp");
                 start.ArgumentList.Add("--workspace");
+                start.WorkingDirectory = cwd;
                 start.UseShellExecute = false;
                 start.RedirectStandardInput = start.RedirectStandardOutput = true;
                 start.StandardInputEncoding = start.StandardOutputEncoding = new UTF8Encoding(false);
@@ -264,7 +269,10 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
                 async Task WriteCallsAsync()
                 {
                     await foreach (var call in calls.Reader.ReadAllAsync(token))
+                    {
+                        token.ThrowIfCancellationRequested();
                         await process.StandardInput.WriteLineAsync(call.ToJsonText().AsMemory(), token);
+                    }
                 }
                 async Task ReadReceiptsAsync()
                 {
@@ -297,9 +305,12 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
 
         internal async Task CloseAsync()
         {
+            if (lifetime is not null)
+                await lifetime.CancelAsync();
             calls.Writer.TryComplete();
             if (running is not null)
                 await running;
+            lifetime?.Dispose();
         }
     }
 }

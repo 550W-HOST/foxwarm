@@ -42,11 +42,14 @@ internal sealed class AcpMcp : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        await RequestAsync("initialize", new JsonObject
+        var remote = await RequestAsync("initialize", new JsonObject
         {
             ["protocolVersion"] = "2025-06-18", ["capabilities"] = new JsonObject(),
             ["clientInfo"] = new JsonObject { ["name"] = "foxwarm", ["version"] = "1" },
         }, timeout.Token);
+        if (Text(remote["protocolVersion"]) is not ("2025-06-18" or "2025-03-26" or "2024-11-05")
+            || remote["capabilities"]?["tools"] is not JsonObject)
+            throw new InvalidDataException();
         await process.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
         var result = new JsonArray();
         var page = new JsonObject();

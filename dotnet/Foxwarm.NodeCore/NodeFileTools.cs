@@ -6,7 +6,7 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.CliNode;
 
-internal sealed class NodeFileTools(NodePaths paths)
+internal sealed class NodeFileTools(NodePaths paths, bool project = false)
 {
     internal async Task<JsonObject> Execute(
         string tool,
@@ -22,7 +22,7 @@ internal sealed class NodeFileTools(NodePaths paths)
                 ["output"] = agent is null ? paths.StartupDirectory : paths.AgentDirectory(agent),
             };
         // External Source contexts do not request programmatic capture or resolved-path sidecars.
-        programmatic &= agent is not null;
+        programmatic &= project || agent is not null;
         args ??= new JsonObject();
         var resolved = new JsonArray();
         string? activePath = null;
